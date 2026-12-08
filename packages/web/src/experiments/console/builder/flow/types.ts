@@ -14,8 +14,8 @@ export interface XYPosition {
 
 /**
  * The data payload on each canvas node: the whole `BuilderNode` plus its
- * registry display label, so the node renderer and `flowToBuilder` both reach
- * the data-layer node without lossy flattening.
+ * registry display label, so the node renderer reaches the data-layer node
+ * without lossy flattening.
  */
 export interface BuilderNodeData {
   node: BuilderNode;

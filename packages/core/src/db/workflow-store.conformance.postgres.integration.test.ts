@@ -14,6 +14,7 @@ import {
   makeSqlConformanceHarness,
   describeSqlStatusReadConformance,
 } from './workflow-store.conformance-harness';
+import { describeInstallHoldResumeConformance } from './install-hold-resume.conformance';
 import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
@@ -351,6 +352,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   }
 
   describeSqlStatusReadConformance(makeHarness);
+  describeInstallHoldResumeConformance(makeHarness);
   describeRunItemListingConformance(makeHarness);
   describeItemLinkConformance(makeHarness);
   describeItemLandingConformance(makeHarness);

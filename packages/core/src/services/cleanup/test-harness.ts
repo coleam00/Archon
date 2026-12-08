@@ -187,6 +187,7 @@ export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
 export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({
     gitDir: '/workspace/repo',

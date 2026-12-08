@@ -48,6 +48,7 @@ const validDashboardWorkflowRun = {
   item_key: null,
   item_title: null,
   active_nodes: [],
+  queued_nodes: [],
   current_step_name: null,
   total_steps: null,
   current_step_status: null,

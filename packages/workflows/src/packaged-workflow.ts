@@ -113,8 +113,7 @@ function qualifyNodeResources(
   node: WorkflowDefinition['nodes'][number],
   owner: WorkflowResourceOwner
 ): void {
-  // An include directive carries no resources of its own to qualify here (matches
-  // prior behavior — it fell through every check unmutated before #2486 too).
+  // An include directive carries no resources of its own to qualify here.
   if (isIncludeDirective(node)) return;
   if (isAgentNode(node) && node.source.kind === 'command') {
     node.source.name = qualifyResourceReference(node.source.name, owner);

@@ -24,6 +24,7 @@ import {
   EXECUTION_CLAIM_METADATA_KEY,
   currentExecutionOwner,
   FAN_OUT_CANCEL_REASONS,
+  InstallHeldError,
   WorkflowNotResumableError,
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
@@ -46,8 +47,10 @@ import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
   heldItemRefusal,
+  lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
+  readInstallHold,
   removeResourceSlotHolder,
   resourceStartOccupancy,
   runLimitRefusal,
@@ -109,12 +112,14 @@ type PriorRunRow = Pick<
 > & {
   resource_key?: string | null;
   item_id?: string | null;
+  parent_run_id?: string | null;
 };
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.working_path
+    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.working_path,
+            w.parent_run_id
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -295,8 +300,11 @@ async function casResumeRun(
 const canResume = (status: WorkflowRun['status']): boolean =>
   status === 'failed' || !isTerminalRunStatus(status);
 
-/** Why the run cannot continue at its checkout or, with none recorded, at `workingPath`. */
-async function resumePlaceRefusal(
+/**
+ * Why the run cannot continue at its checkout or, with none recorded, at `workingPath`; else
+ * why the install hold keeps it from starting its work again.
+ */
+async function resumeRefusalBeforeAdmission(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow,
@@ -304,7 +312,23 @@ async function resumePlaceRefusal(
 ): Promise<Error | undefined> {
   const moved = movedCheckoutRefusal({ id, working_path: prior.working_path }, workingPath);
   if (moved && canResume(workflowRunStatusSchema.parse(prior.status))) return moved;
-  return runCheckoutReleased(query, id, workingPath);
+  return (await runCheckoutReleased(query, id, workingPath)) ?? installHoldRefusal(query, prior);
+}
+
+/**
+ * The install hold's refusal of a failed top-level run's resume: the hold means nothing new
+ * starts, and a failed run starts its work again. A paused or running run never gave up its
+ * place, and a child belongs to a parent that already runs, so neither is held. Read under
+ * `lockAdmission`, which `archon hold set` takes, so no failed run resumes after it returns.
+ */
+async function installHoldRefusal(
+  query: TransactionQuery,
+  prior: PriorRunRow
+): Promise<InstallHeldError | undefined> {
+  if (prior.status !== 'failed' || prior.parent_run_id != null) return undefined;
+  await lockAdmission(query);
+  const hold = await readInstallHold(query);
+  return hold ? new InstallHeldError(hold) : undefined;
 }
 
 export async function resumeWorkflowRun(
@@ -338,14 +362,14 @@ export async function resumeWorkflowRun(
       if (unknown.length > 0)
         return { refused: new ResumeOutcomeUnknownError(id, status, unknown) };
       // Refused before any write, so the run keeps its status.
-      const refused = await resumePlaceRefusal(query, id, prior, use.workingPath);
+      const refused = await resumeRefusalBeforeAdmission(query, id, prior, use.workingPath);
       if (refused) return { refused };
       // A paused or running run still holds its item; a failed one gave it up.
-      const held =
+      const itemHeld =
         prior.status === 'failed' && prior.item_id != null
           ? await heldItemRefusal(query, id, ['failed'])
           : undefined;
-      if (held) return { busy: held };
+      if (itemHeld) return { busy: itemHeld };
       // A resume needs room unless its tree still counts (`runLimitRefusal`): a failed tree's
       // does. Checked before the slot is taken, so a refusal leaves nothing behind.
       const full = await runLimitRefusal(query, id);

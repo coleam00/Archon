@@ -83,7 +83,7 @@ export async function getUniqueCommitCount(
 
 /**
  * Removal must see untracked and submodule changes regardless of user status settings.
- * Unlike the legacy helper, command failures propagate instead of becoming dirty evidence.
+ * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
  * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
  * cleanup, which has ruled out an open PR, may let untouched copies go
  * (`readUncommittedWork` in `copy-record.ts`).

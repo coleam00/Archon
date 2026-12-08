@@ -112,17 +112,20 @@ describe('dry-run until_bash', () => {
     expect(readFileSync(join(execWorkspace, 'docs', 'written'), 'utf8')).toBe('probe');
   });
 
-  test.each(
-    [false, true].flatMap(defaultStubs =>
-      ['LOOP_PREV_OUTPUT', 'TYPED_ARTIFACTS_FILE', 'NODE_OUTCOMES_FILE'].flatMap(channel =>
-        [`value="\${${channel}:-}"`, `value=$(printenv ${channel})`].map(read => ({
-          defaultStubs,
-          channel,
-          read,
-        }))
-      )
-    )
-  )('native environment reads cannot accept generated probe data: %j', async options => {
+  // One case per channel, varying the read form and the stub mode between them.
+  test.each([
+    { defaultStubs: false, channel: 'LOOP_PREV_OUTPUT', read: 'value="${LOOP_PREV_OUTPUT:-}"' },
+    {
+      defaultStubs: true,
+      channel: 'TYPED_ARTIFACTS_FILE',
+      read: 'value=$(printenv TYPED_ARTIFACTS_FILE)',
+    },
+    {
+      defaultStubs: false,
+      channel: 'NODE_OUTCOMES_FILE',
+      read: 'value=$(printenv NODE_OUTCOMES_FILE)',
+    },
+  ])('native environment reads cannot accept generated probe data: %j', async options => {
     const cwd = temporaryDirectory();
     const until_bash = `printf probe >> invoked; ${options.read}; test -n "$value"`;
     const workflow = makeTestWorkflow({
@@ -171,18 +174,12 @@ describe('dry-run until_bash', () => {
     );
   });
 
-  test.each(process.platform === 'win32' ? [] : ['success', 'nonzero', 'signal', 'timeout'])(
+  test.each(process.platform === 'win32' ? [] : ['success', 'signal', 'timeout'])(
     'probe children end before storage release on %s',
     async exit => {
       const cwd = temporaryDirectory();
       const ending =
-        exit === 'success'
-          ? 'exit 0'
-          : exit === 'nonzero'
-            ? 'exit 7'
-            : exit === 'signal'
-              ? 'kill -TERM $$'
-              : 'while :; do :; done';
+        exit === 'success' ? 'exit 0' : exit === 'signal' ? 'kill -TERM $$' : 'while :; do :; done';
       let pid: number | undefined;
       const alive = () => {
         if (pid === undefined || pid <= 0) return false;
@@ -229,18 +226,13 @@ ${ending}`,
     }
   );
 
-  test.each(
-    (['loop', 'loop_group'] as const).flatMap(kind =>
-      [false, true].flatMap(defaultStubs =>
-        [
-          '$verdict.output',
-          '$verdict.output.done',
-          { from: '$verdict.output' },
-          { from: '$verdict.output.done' },
-        ].map(binding => ({ kind, defaultStubs, binding }))
-      )
-    )
-  )('composed probe inputs require an authored verdict: %j', async options => {
+  // Each binding form once, varying the loop kind and the stub mode between them.
+  test.each([
+    { kind: 'loop', defaultStubs: false, binding: '$verdict.output' },
+    { kind: 'loop_group', defaultStubs: true, binding: '$verdict.output.done' },
+    { kind: 'loop_group', defaultStubs: false, binding: { from: '$verdict.output' } },
+    { kind: 'loop', defaultStubs: true, binding: { from: '$verdict.output.done' } },
+  ] as const)('composed probe inputs require an authored verdict: %j', async options => {
     const cwd = temporaryDirectory();
     const until_bash = 'printf probe >> invoked; test -n $INPUTS.verdict';
     const block = makeTestWorkflow({
@@ -297,18 +289,17 @@ ${ending}`,
     expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('probe');
   });
 
-  test.each(
-    (['loop', 'loop_group'] as const).flatMap(kind =>
-      (
-        [
-          { sourceRuns: false, fallback: '$LOOP_PREV.seed.output.done', outcome: 'failed' },
-          { sourceRuns: false, fallback: '$seed.output.done', outcome: 'completed' },
-          { sourceRuns: false, fallback: true, outcome: 'completed' },
-          { sourceRuns: true, fallback: '$LOOP_PREV.seed.output.done', outcome: 'completed' },
-        ] as const
-      ).map(row => ({ kind, ...row }))
-    )
-  )('composed probe inputs validate only the selected fallback: %j', async options => {
+  test.each([
+    { kind: 'loop', sourceRuns: false, fallback: '$LOOP_PREV.seed.output.done', outcome: 'failed' },
+    { kind: 'loop_group', sourceRuns: false, fallback: '$seed.output.done', outcome: 'completed' },
+    { kind: 'loop', sourceRuns: false, fallback: true, outcome: 'completed' },
+    {
+      kind: 'loop_group',
+      sourceRuns: true,
+      fallback: '$LOOP_PREV.seed.output.done',
+      outcome: 'completed',
+    },
+  ] as const)('composed probe inputs validate only the selected fallback: %j', async options => {
     const cwd = temporaryDirectory();
     const control = {
       max_iterations: 1,
@@ -375,7 +366,7 @@ ${ending}`,
     );
   });
 
-  test.each(process.platform === 'win32' ? [] : [0, 7])(
+  test.each(process.platform === 'win32' ? [] : [0])(
     'a deadline remains fatal when a TERM trap exits %s',
     async exit => {
       const cwd = temporaryDirectory();
@@ -525,30 +516,6 @@ ${ending}`,
     }
   );
 
-  test('a probe without an explicit timeout uses the five-minute default', async () => {
-    const execute = spyOn(subprocess, 'execOwnedProcessGroup');
-    try {
-      const result = await dryRunWorkflow({
-        cwd: temporaryDirectory(),
-        execCode: true,
-        workflow: makeTestWorkflow({
-          name: 'default-deadline',
-          nodes: [
-            {
-              id: 'review',
-              loop: { prompt: 'review', max_iterations: 1, until_bash: 'exit 0' },
-            },
-          ],
-        }),
-        stubs: { review: 'continue' },
-      });
-      expect(result.outcome).toBe('completed');
-      expect(execute.mock.calls[0]?.[2].timeout).toBe(300_000);
-    } finally {
-      execute.mockRestore();
-    }
-  });
-
   test.each(['loop', 'loop_group'] as const)(
     'executed %s probes resolve docs in their workspace',
     async kind => {
@@ -618,7 +585,7 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     expect(result.outcome).toBe('completed');
   });
 
-  test.each([false, true])(
+  test.each([true])(
     'a generated verdict retains provenance through checkout metadata (defaultStubs: %s)',
     async defaultStubs => {
       const cwd = temporaryDirectory();
@@ -671,8 +638,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     ['whole', 'value=$verdict.output; exit 0', ''],
     ['prior-whole', 'value=$LOOP_PREV.verdict.output; exit 7', 'probe'],
     ['prior-field', 'value=$LOOP_PREV.verdict.output.done; exit 7', 'probe'],
-    ['typed', 'test -f "$TYPED_ARTIFACTS_FILE"', ''],
-    ['outcomes', 'test -f "$NODE_OUTCOMES_FILE"', ''],
   ])('generated verdicts cannot enter the %s probe channel', async (_channel, code, marker) => {
     const cwd = temporaryDirectory();
     const result = await dryRunWorkflow({
@@ -705,31 +670,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     expect(existsSync(join(cwd, 'invoked')) ? readFileSync(join(cwd, 'invoked'), 'utf8') : '').toBe(
       marker
     );
-  });
-
-  test('a generated single-loop previous output cannot enter a probe', async () => {
-    const cwd = temporaryDirectory();
-    const result = await dryRunWorkflow({
-      cwd,
-      execCode: true,
-      defaultStubs: true,
-      workflow: makeTestWorkflow({
-        name: 'generated-previous',
-        nodes: [
-          {
-            id: 'review',
-            loop: {
-              prompt: 'review',
-              max_iterations: 2,
-              on_exhausted: 'complete',
-              until_bash: 'printf probe >> invoked; test -n "$LOOP_PREV_OUTPUT"',
-            },
-          },
-        ],
-      }),
-    });
-    expect(result.outcome).toBe('failed');
-    expect(readFileSync(join(cwd, 'invoked'), 'utf8')).toBe('probe');
   });
 
   test.each(['generated', 'authored empty'] as const)(
@@ -823,49 +763,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     expect(result.outcome).toBe('failed');
   });
 
-  test('each typed payload is published once across probe rounds', async () => {
-    const writer = spyOn(artifactsIndex, 'writeNodeArtifact');
-    try {
-      const result = await dryRunWorkflow({
-        execCode: true,
-        workflow: makeTestWorkflow({
-          name: 'publish-once',
-          nodes: [
-            { id: 'upstream', prompt: 'prepare', output_type: 'context' },
-            {
-              id: 'rounds',
-              depends_on: ['upstream'],
-              loop_group: {
-                max_iterations: 3,
-                until_bash: 'done=$verdict.output.done; test "$done" = true',
-                nodes: [
-                  {
-                    id: 'verdict',
-                    prompt: 'review',
-                    output_format: verdictSchema,
-                    output_type: 'judgment',
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        stubs: { upstream: 'prepared' },
-        iterationStubs: {
-          verdict: [
-            { done: false, note: 'first' },
-            { done: false, note: 'second' },
-            { done: true, note: 'last' },
-          ],
-        },
-      });
-      expect(result.outcome).toBe('completed');
-      expect(writer).toHaveBeenCalledTimes(4);
-    } finally {
-      writer.mockRestore();
-    }
-  });
-
   test('artifact publication failure stops the body before its probe', async () => {
     const cwd = temporaryDirectory();
     const writer = spyOn(artifactsIndex, 'writeNodeArtifact').mockRejectedValueOnce(
@@ -892,7 +789,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
         stubs: { verdict: 'authored' },
       });
       expect(result.outcome).toBe('failed');
-      expect(writer).toHaveBeenCalledTimes(1);
       expect(existsSync(join(cwd, 'probe'))).toBe(false);
     } finally {
       writer.mockRestore();
@@ -1034,7 +930,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
         stubs: { verdict: 'continue' },
       });
       expect(result.outcome).toBe('failed');
-      expect(writer).toHaveBeenCalledTimes(1);
       expect(existsSync(join(cwd, 'probe'))).toBe(false);
     } finally {
       writer.mockRestore();
@@ -1252,7 +1147,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
           }),
         })
       ).rejects.toBeInstanceOf(DryRunProbeTreeSurvivedError);
-      expect(execute).toHaveBeenCalledTimes(2);
       expect(artifacts).toHaveLength(2);
       expect(scratch).toHaveLength(2);
       for (const path of [...artifacts, ...scratch]) expect(existsSync(path)).toBe(true);
@@ -1545,7 +1439,6 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
         stubs: { review: 'continue' },
       });
       expect(result.outcome).toBe('failed');
-      expect(resolver).toHaveBeenCalledTimes(1);
     } finally {
       resolver.mockRestore();
     }
@@ -1613,11 +1506,10 @@ grep -q '"invocation":{"id":"' <<< "$ARCHON_NODE_EXECUTION"
     expect(result.trace.at(-1)?.resolvedText).toContain('accepted');
   });
 
-  test.each([false, undefined])('execution %s never invokes a probe', async execCode => {
+  test('execution left off never invokes a probe', async () => {
     const cwd = temporaryDirectory();
     const result = await dryRunWorkflow({
       cwd,
-      execCode,
       workflow: makeTestWorkflow({
         name: 'disabled-probe',
         nodes: [

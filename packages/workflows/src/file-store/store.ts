@@ -11,6 +11,8 @@ import {
   NODE_LIFECYCLE_EVENT_TYPES,
   WorkflowResourceBusyError,
   foldActiveNodeIds,
+  foldQueuedNodes,
+  queuedNodesOf,
   pauseCursorMatches,
 } from '../store';
 import { createFileStateDocumentStore } from './state-documents';
@@ -283,7 +285,12 @@ export async function createFileWorkflowStore(
             throw new PendingClaimRefusedError(id, 'admission_revoked');
           const checkout = await checkoutOf(admission, run, { ...use, workingPath: path });
           if (checkout.heldBy)
-            throw new CheckoutHeldError(id, checkout.heldBy.runId, checkout.heldBy.path);
+            throw new CheckoutHeldError(
+              id,
+              checkout.heldBy.runId,
+              checkout.heldBy.path,
+              checkout.heldBy.heldByCaller
+            );
           ({ checkoutShared } = checkout);
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
@@ -514,9 +521,11 @@ export async function createFileWorkflowStore(
         result.runs.map(async run => {
           const events = await eventsFor([run.id]);
           const active = new Set<string>();
+          const queued = new Map<string, string>();
           for (const event of events) {
             const type = NODE_LIFECYCLE_EVENT_TYPES.find(type => type === event.event_type);
             if (type) foldActiveNodeIds(active, event.step_name, type);
+            foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }
           const activeNodes = [...active];
           const parallel = events
@@ -525,6 +534,7 @@ export async function createFileWorkflowStore(
           return {
             ...run,
             active_nodes: activeNodes,
+            queued_nodes: queuedNodesOf(queued, active),
             current_step_name: activeNodes.length === 1 ? (activeNodes[0] ?? null) : null,
             current_step_status: activeNodes.length === 1 ? ('running' as const) : null,
             agents_completed: events.filter(

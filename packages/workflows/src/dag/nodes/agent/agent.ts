@@ -27,6 +27,7 @@ import {
   cutOffClause,
   unsettledTurnError,
   NodeFailure,
+  slotWaitRecorder,
 } from '../../ai-turn';
 import { bindAgentNode, type AgentBinding } from './agent-binding';
 import { loadAgentPrompt } from './agent-prompt';
@@ -163,6 +164,13 @@ export async function executeAgentNode(
     activity: { at: 0 },
     nodeStartTime,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,
+    recordSlotWait: slotWaitRecorder({
+      store: deps.store,
+      runId: workflowRun.id,
+      stepName,
+      nodeId: node.id,
+      iteration,
+    }),
     stallMessenger: createStallMessenger({
       store: deps.store,
       logDir,

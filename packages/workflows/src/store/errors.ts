@@ -75,13 +75,15 @@ export class WorkflowItemHeldError extends Error {
 
 /**
  * Another run holds the checkout this run would start in (`decideCheckout`). Thrown by
- * `claimPendingWorkflowRun`; nothing was written and the run is still pending.
+ * `claimPendingWorkflowRun`; nothing was written and the run is still pending. `heldByCaller`:
+ * the holder is the run that started this one from a node, or one of its ancestors.
  */
 export class CheckoutHeldError extends Error {
   constructor(
     public readonly runId: string,
     public readonly holderRunId: string,
-    public readonly workingPath: string
+    public readonly workingPath: string,
+    public readonly heldByCaller = false
   ) {
     super(`Checkout '${workingPath}' is held by run ${holderRunId}.`);
     this.name = 'CheckoutHeldError';

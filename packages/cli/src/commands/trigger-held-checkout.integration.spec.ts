@@ -2,14 +2,16 @@
 /**
  * A trigger start whose checkout is found held only at its claim: a read-only run joined it after
  * admission, or a run works in a worktree Archon has no record of, so admission knew the branch
- * and not the path. Real git and SQLite; the admitted start runs here as its `trigger execute`
- * owner would.
+ * and not the path. It waits, keeping the slot and item admission gave it, and runs once the
+ * holder ends. Real git and SQLite; the admitted start runs here as its `trigger execute` owner
+ * would.
  */
 import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDatabase } from '@archon/core/db/connection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import {
   drain,
   execute,
@@ -17,11 +19,11 @@ import {
   inProcess,
   registerTriggerScratch,
 } from '../test-support/trigger-scratch';
-import { workflowAttentionCommand, workflowResumeCommand, workflowRunsCommand } from './workflow';
+import { workflowRunsCommand } from './workflow';
 
 registerTriggerScratch();
 
-test('a trigger start whose checkout is held at its claim fails, is seen, and resumes there once it is free', async () => {
+test('a trigger start whose checkout is held at its claim waits, says for which run, and runs there once it is free', async () => {
   const fixture = await heldTriggerRun('late-path');
   const ran = join(fixture.root, 'ran');
   writeFileSync(
@@ -61,7 +63,7 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
       })
     ).value;
 
-  const refusedThenResumed = async (mutatesCheckout: boolean, item?: string) => {
+  const waitsThenRuns = async (mutatesCheckout: boolean, item?: string) => {
     writeFileSync(ran, '');
     // A writer is there before the start, in a worktree admission has no record of. A read-only
     // run joins between admission and claim.
@@ -72,58 +74,40 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
     const before = mutatesCheckout ? await hold(mutatesCheckout) : undefined;
     const id = await admit(item);
     const holder = before ?? (await hold(mutatesCheckout));
-    expect(await start(id)).toBe(false);
-    expect(await Bun.file(ran).text()).toBe('');
-
-    const error = expect.stringMatching(new RegExp(`^Run ${holder} holds .* resume ${id}$`));
-    expect(await run(id)).toMatchObject({ status: 'failed', metadata: { error } });
-    const { runs } = await printed(host => workflowRunsCommand(host, cwd, { json: true }));
-    expect(runs).toContainEqual(
-      expect.objectContaining({
-        id,
-        status: 'failed',
-        metadata: expect.objectContaining({ error }),
+    const { waiting, ranWhileWaiting, started } = (
+      await inProcess(archonHome, async host => {
+        const { store } = host.deps;
+        const execution = execute(host, hostId, id);
+        for (let tries = 0; ; tries++) {
+          const row = await store.getWorkflowRun(id);
+          const recorded = row ? readStartWait(row) : undefined;
+          if (recorded) {
+            const ranWhileWaiting = await Bun.file(ran).text();
+            await store.cancelWorkflowRun(holder);
+            return { waiting: recorded, ranWhileWaiting, started: (await execution).success };
+          }
+          if (tries > 400) throw new Error('The start did not record a wait');
+          await Bun.sleep(25);
+        }
       })
-    );
-    const { items } = await printed(host =>
-      workflowAttentionCommand(host, cwd, undefined, { json: true, labels: [] })
-    );
-    // On an item the failure stops it; on no item it is listed as a failed run of its own,
-    // which names a launch failure by its fixed reason, as the watch does.
-    expect(items.filter((listed: { failed?: unknown }) => listed.failed)).toEqual([
-      item === undefined
-        ? expect.objectContaining({
-            kind: 'run_failed',
-            failedIn: expect.objectContaining({ runId: id }),
-            failed: { error: 'launch failed before the first node' },
-          })
-        : expect.objectContaining({
-            stoppedIn: expect.objectContaining({ runId: id }),
-            failed: { error },
-          }),
-    ]);
-
-    if (item !== undefined) {
-      // It never ran, so it leaves no gap in what the item spent.
-      const { spend } = await printed(host => workflowRunsCommand(host, cwd, { item, json: true }));
-      expect(spend.coverage.usd).toMatchObject({ state: 'not_applicable', gaps: [] });
-    }
-
-    // Nothing starts it again by itself, and while the checkout is held neither does a resume.
-    const resume = () => inProcess(archonHome, host => workflowResumeCommand(host, id, false, cwd));
-    expect((await inProcess(archonHome, host => drain(host, hostId))).value).toEqual([]);
-    await expect(resume()).rejects.toThrow(holder);
-    await inProcess(archonHome, host => host.deps.store.cancelWorkflowRun(holder));
-    expect((await inProcess(archonHome, host => drain(host, hostId))).value).toEqual([]);
-    expect(await run(id)).toMatchObject({ status: 'failed' });
-    await resume();
-    expect(await run(id)).toMatchObject({ status: 'completed', working_path: path });
+    ).value;
+    expect(waiting).toMatchObject({ kind: 'checkout', heldBy: holder });
+    expect(ranWhileWaiting).toBe('');
+    expect(started).toBe(true);
+    const ended = await run(id);
+    expect(ended).toMatchObject({ status: 'completed', working_path: path });
+    expect(ended && readStartWait({ ...ended, status: 'pending' })).toBeUndefined();
     expect(await Bun.file(ran).text()).toBe('ran\n');
+    if (item !== undefined) {
+      // It ran once, after its wait: the wait leaves no gap in what the item spent.
+      const { spend } = await printed(host => workflowRunsCommand(host, cwd, { item, json: true }));
+      expect(spend.coverage.usd.gaps).toEqual([]);
+    }
   };
-  await refusedThenResumed(false);
-  await refusedThenResumed(false, 'issue-1');
-  await refusedThenResumed(true);
-  await refusedThenResumed(true, 'issue-2');
+  await waitsThenRuns(false);
+  await waitsThenRuns(false, 'issue-1');
+  await waitsThenRuns(true);
+  await waitsThenRuns(true, 'issue-2');
 
   // The worktree is registered again, so admission sees a live run there: the start waits, and
   // is judged again when its turn comes.

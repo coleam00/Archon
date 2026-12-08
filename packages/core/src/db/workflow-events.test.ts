@@ -47,7 +47,7 @@ import {
   persistWorkflowEvent,
   persistWorkflowEventIfRunning,
   listWorkflowEvents,
-  listActiveWorkflowNodeIds,
+  listRunNodeActivity,
   listEventsForRuns,
   getDagResumeSnapshot,
 } from './workflow-events';
@@ -272,7 +272,10 @@ describe('workflow-events', () => {
     });
   });
 
-  describe('listActiveWorkflowNodeIds', () => {
+  describe('listRunNodeActivity', () => {
+    const activeOf = (result: Map<string, { active: string[] }>) =>
+      new Map([...result].map(([runId, { active }]) => [runId, active]));
+
     test('folds parallel, terminal, skipped, duplicate, and retry lifecycle rows in order', async () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
@@ -296,9 +299,9 @@ describe('workflow-events', () => {
         ])
       );
 
-      const result = await listActiveWorkflowNodeIds(['run-a', 'run-b', 'run-c']);
+      const result = await listRunNodeActivity(['run-a', 'run-b', 'run-c']);
 
-      expect(result).toEqual(
+      expect(activeOf(result)).toEqual(
         new Map([
           ['run-a', ['alpha']],
           ['run-b', ['parallel-a', 'parallel-b']],
@@ -319,6 +322,7 @@ describe('workflow-events', () => {
           'node_failed',
           'node_skipped',
           'node_skipped_prior_success',
+          'provider_slot_wait',
         ]
       );
     });
@@ -335,9 +339,9 @@ describe('workflow-events', () => {
         ])
       );
 
-      const result = await listActiveWorkflowNodeIds(['run-active', 'run-retry']);
+      const result = await listRunNodeActivity(['run-active', 'run-retry']);
 
-      expect(result).toEqual(
+      expect(activeOf(result)).toEqual(
         new Map([
           ['run-active', ['zeta', 'alpha']],
           ['run-retry', ['alpha', 'zeta']],
@@ -345,15 +349,60 @@ describe('workflow-events', () => {
       );
     });
 
+    test('queues an active node from its slot wait until admission or its terminal event', async () => {
+      const wait = (state: 'waiting' | 'admitted', provider = 'claude'): string =>
+        JSON.stringify({ state, nodeId: 'n', provider, attemptId: 'a', capacity: 1 });
+      const row = (run: string, step: string, event_type: string, data = '{}') => ({
+        id: `${run}-${step}-${event_type}`,
+        workflow_run_id: run,
+        step_name: step,
+        event_type,
+        data,
+      });
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          row('run-q', 'queued', 'node_started'),
+          row('run-q', 'queued', 'provider_slot_wait', wait('waiting', 'codex')),
+          row('run-q', 'admitted', 'node_started'),
+          row('run-q', 'admitted', 'provider_slot_wait', wait('waiting')),
+          row('run-q', 'admitted', 'provider_slot_wait', wait('admitted')),
+          row('run-q', 'ended', 'node_started'),
+          row('run-q', 'ended', 'provider_slot_wait', wait('waiting')),
+          row('run-q', 'ended', 'node_failed'),
+          // A retry starts the node again; the earlier attempt's wait does not carry over.
+          row('run-q', 'retried', 'node_started'),
+          row('run-q', 'retried', 'provider_slot_wait', wait('waiting')),
+          row('run-q', 'retried', 'node_failed'),
+          row('run-q', 'retried', 'node_started'),
+          // SQLite hands the JSON column back as text, PostgreSQL as a value.
+          { ...row('run-q', 'parsed', 'node_started') },
+          {
+            ...row('run-q', 'parsed', 'provider_slot_wait'),
+            data: JSON.parse(wait('waiting')) as unknown,
+          },
+        ])
+      );
+
+      const result = await listRunNodeActivity(['run-q']);
+
+      expect(result.get('run-q')).toEqual({
+        active: ['queued', 'admitted', 'retried', 'parsed'],
+        queued: [
+          { node_id: 'queued', provider: 'codex' },
+          { node_id: 'parsed', provider: 'claude' },
+        ],
+      });
+    });
+
     test('returns an empty map without querying for an empty run list', async () => {
-      expect(await listActiveWorkflowNodeIds([])).toEqual(new Map());
+      expect(await listRunNodeActivity([])).toEqual(new Map());
       expect(mockQuery).not.toHaveBeenCalled();
     });
 
     test('propagates query failures', async () => {
       mockQuery.mockRejectedValueOnce(new Error('connection refused'));
 
-      await expect(listActiveWorkflowNodeIds(['run-a'])).rejects.toThrow('connection refused');
+      await expect(listRunNodeActivity(['run-a'])).rejects.toThrow('connection refused');
     });
   });
 

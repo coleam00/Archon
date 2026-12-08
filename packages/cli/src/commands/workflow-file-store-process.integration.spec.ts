@@ -205,7 +205,11 @@ test('a hand start waits while its resource is full and --no-wait refuses it', a
 
   const refused = await run('quick', '--no-wait');
   expect(refused.code, refused.output + refused.error).not.toBe(0);
-  expect(refused.output + refused.error).toContain("resource 'build'");
+  // Admission finds the run on its resource working in this checkout, and a refused start names
+  // that run the way a start without a resource does.
+  expect(refused.output + refused.error).toContain(
+    'Workflow already active on this path (running): held'
+  );
   expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
 
   const quick = ['workflow', 'run', 'quick', '--folder', '--no-worktree'];

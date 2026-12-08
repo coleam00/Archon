@@ -174,4 +174,34 @@ describe('device-flow', () => {
       await expect(fetchGithubUser('ghu_x')).rejects.toBeInstanceOf(DeviceFlowError);
     });
   });
+
+  test('with GITHUB_URL set, every request goes to that Enterprise Server', async () => {
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://github.example.com:8443';
+    try {
+      enqueue({
+        device_code: 'dc',
+        user_code: 'ABCD-1234',
+        verification_uri: 'https://github.example.com:8443/login/device',
+        expires_in: 900,
+        interval: 5,
+      });
+      enqueue({ access_token: 'ghu_x', token_type: 'bearer', scope: '' });
+      enqueue({ access_token: 'ghu_y', token_type: 'bearer', scope: '' });
+      enqueue({ id: 1, login: 'octo', name: null, email: null });
+      await startDeviceFlow('Iv1.client');
+      await pollDeviceFlowOnce('Iv1.client', 'dc');
+      await refreshUserToken('Iv1.client', 'ghr_x');
+      await fetchGithubUser('ghu_x');
+      expect(calls.map(call => call.url)).toEqual([
+        'https://github.example.com:8443/login/device/code',
+        'https://github.example.com:8443/login/oauth/access_token',
+        'https://github.example.com:8443/login/oauth/access_token',
+        'https://github.example.com:8443/api/v3/user',
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
+  });
 });

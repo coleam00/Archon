@@ -189,6 +189,7 @@ export function makeDashboardRun(
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
+    queued_nodes: [],
     current_step_name: null,
     total_steps: null,
     current_step_status: null,
@@ -357,6 +358,7 @@ mock.module('../../db/workflows', () => ({
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock<typeof WorkflowEventDb.listWorkflowEvents>(async () => []),

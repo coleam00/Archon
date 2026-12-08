@@ -203,7 +203,7 @@ export function resetWorktreeMocks(): void {
   mockReadFile.mockRejectedValue(errno('ENOENT'));
   mockRm.mockResolvedValue(undefined);
 
-  addSafeDirectorySpy.mockResolvedValue(undefined);
+  addSafeDirectorySpy.mockResolvedValue(false);
   execSpy.mockImplementation(async (_cmd, args) => ({
     stdout: forkHeadPresent(args) ? `${FORK_HEAD.commit}\n` : '',
     stderr: '',

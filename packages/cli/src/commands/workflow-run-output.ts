@@ -1,6 +1,8 @@
 import { formatDuration } from '@archon/paths/duration';
 import { toolCallDisplayName } from '@archon/provider-contract';
 import {
+  describeProviderSlotWait,
+  providerSlotWaitEventDataSchema,
   describeStallMessage,
   stallMessageEventDataSchema,
   type WorkflowEventRow,
@@ -162,6 +164,12 @@ export function workflowEventLine(
       return verbose ? toolLine(row, openToolCalls) : undefined;
     case 'stall_message':
       return stallMessageLine(row);
+    case 'provider_slot_wait': {
+      const parsed = providerSlotWaitEventDataSchema.safeParse(row.data);
+      return parsed.success
+        ? describeProviderSlotWait(row.step_name ?? '?', parsed.data)
+        : undefined;
+    }
     default:
       // Workflow-level, loop, artifact, and cancelled events are intentionally not rendered.
       return undefined;

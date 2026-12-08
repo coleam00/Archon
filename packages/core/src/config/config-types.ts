@@ -138,7 +138,6 @@ export const retentionConfigSchema = z
   .object({ days: z.union([z.number().int().min(1), z.literal(false)]).optional() })
   // Strict: a misspelled `days: false` must refuse the config, not leave retention on.
   .strict();
-export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
 
 /**
  * Global configuration (non-secret user preferences)

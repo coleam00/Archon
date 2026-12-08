@@ -6088,6 +6088,7 @@ export interface components {
       | 'node_deferred_usage'
       | 'run_budget_work_unit'
       | 'node_retry_scheduled'
+      | 'provider_slot_wait'
       | 'script_tool_call'
       | 'loop_iteration_started'
       | 'loop_iteration_completed'
@@ -7382,6 +7383,10 @@ export interface components {
       worker_platform_id: string | null;
       parent_platform_id: string | null;
       active_nodes: string[];
+      queued_nodes: {
+        node_id: string;
+        provider: string;
+      }[];
       current_step_name: string | null;
       total_steps: number | null;
       /** @enum {string|null} */
@@ -8023,6 +8028,7 @@ export interface components {
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
+      start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
     } & {
       [key: string]: unknown;
@@ -8332,6 +8338,14 @@ export interface components {
     CancelledByNodeMetadata: {
       node_id: string;
       reason: string;
+    };
+    /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
+    StartWait: {
+      /** @enum {string} */
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';
+      heldBy?: string;
+      /** Format: date-time */
+      since: string;
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -13139,6 +13153,7 @@ export interface components {
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
+        | 'install_held'
         | 'checkout_released'
         | 'checkout_missing';
       holderRunId?: string;

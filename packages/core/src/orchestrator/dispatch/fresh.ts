@@ -86,6 +86,10 @@ export async function submitFreshForeground(
       },
       options: {
         codebaseId: codebase.id,
+        // This start runs inside the conversation's lock, so a typed answer to the run that
+        // holds the checkout would queue behind it: refuse instead of waiting. Removed when
+        // chat starts leave the lock (#6955). Every other wait of a chat start stays.
+        refuseHeldCheckout: true,
         source,
         preparedSource: captured.preparedSource,
         preparedAiConfiguration,
