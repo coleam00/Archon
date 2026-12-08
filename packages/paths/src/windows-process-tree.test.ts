@@ -111,9 +111,14 @@ describe('terminateWindowsTree', () => {
   test('finds a child spawned during the stop, and rejects naming what never ends', async () => {
     const root = row(10, 1, 100);
     const late = row(12, 10, 250);
-    const stop = scripted([listing(200, [root]), listing(300, [late])], async () => undefined);
+    // It refuses the kill with EPERM and stays listed past the deadline.
+    const stop = scripted(
+      [listing(200, [root]), listing(300, [late])],
+      async () => undefined,
+      eperm
+    );
     await expect(terminateWindowsTree(10, stop.deps)).rejects.toThrow(
-      'processes 12 (p12.exe) are still running after 1500 ms'
+      'processes 12 (p12.exe) are still running after 1500 ms (kill() failed: EPERM'
     );
     expect(stop.killed).toEqual([12]);
     expect(stop.elapsed()).toBeGreaterThanOrEqual(1500);
