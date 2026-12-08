@@ -128,8 +128,15 @@ export async function checkTriggers(
     ...checked.asksSettled,
     ...checked.bindings,
   ].filter(entry => entry.problems.length > 0).length;
-  if (broken > 0)
-    throw new Error(`${String(broken)} trigger binding(s) have problems; see "problems" above.`);
-  if (none !== undefined && options.requireBindings)
-    throw new Error(`${none} --require-bindings asks for at least one.`);
+  // One error naming every reason the check fails, so a broken fire-only file does not hide
+  // that no `on` binding is registered.
+  const failures = [
+    ...(broken > 0
+      ? [`${String(broken)} trigger binding(s) have problems; see "problems" above.`]
+      : []),
+    ...(none !== undefined && options.requireBindings
+      ? [`${none} --require-bindings asks for at least one.`]
+      : []),
+  ];
+  if (failures.length > 0) throw new Error(failures.join(' '));
 }

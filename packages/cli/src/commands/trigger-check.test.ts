@@ -286,7 +286,29 @@ describe('tells a missing triggers directory, an empty one and registered bindin
       });
 
     expect((await run([])).status).toBe(0);
-    expect((await run(['--require-bindings'])).status).toBe(1);
+    // The report on stdout shows the check ran: a flag the parser refused would also exit 1.
+    const required = await run(['--require-bindings']);
+    expect(required.status).toBe(1);
+    expect(JSON.parse(required.stdout.slice(required.stdout.indexOf('{\n')))).toMatchObject({
+      directoryExists: false,
+    });
+  });
+
+  test('with --require-bindings, a broken fire-only file and no `on` binding fail with one error naming both', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    // Undeclared input `b`: a problem on a fire-only file, which registers no `on` binding.
+    await writeFile(
+      join(archonHome, 'triggers', 'fire-only.json'),
+      JSON.stringify(config({ b: 1 }, false))
+    );
+
+    const required = await check({ requireBindings: true });
+
+    const message = (required.error as Error).message;
+    expect(message).toContain('have problems');
+    expect(message).toContain('(0 of each)');
+    expect(required.stderr).toBe('');
   });
 
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
