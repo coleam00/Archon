@@ -915,6 +915,44 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('refuses a pack binding that restarts the workflow whose end fires it on the same item', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [], errors: [] });
+    await writeFile(
+      join(validationCwd, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'factory',
+        description: 'Factory workflows',
+        entrypoints: { land: 'land/land.yaml' },
+      })
+    );
+    await mkdir(join(validationCwd, '.pack'), { recursive: true });
+    await writeFile(
+      join(validationCwd, '.pack', 'pack.yaml'),
+      'bindings:\n  land-after-land-moved:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: { workflow: land, outcome: moved }\n'
+    );
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(1);
+      const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: validator.WorkflowValidationResult[];
+      };
+      expect(results.find(r => r.workflowName === 'factory: .pack/pack.yaml')?.issues).toEqual([
+        expect.objectContaining({
+          level: 'error',
+          field: 'pack_bindings',
+          // The text `archon pack bindings` refuses the same binding with.
+          message:
+            "Binding 'land-after-land-moved' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item",
+          hint: expect.stringContaining('run_ended.linked'),
+        }),
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('rejects bundled @custom model refs via discovered source', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
       workflows: [
