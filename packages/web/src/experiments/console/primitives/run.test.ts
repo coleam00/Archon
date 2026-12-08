@@ -413,6 +413,7 @@ describe('toRun — durable wait', () => {
     name: string;
     wait: RawWait;
     expected: NormalizedWait;
+    attention?: Raw['attention'];
     label: string;
   }> = [
     {
@@ -459,7 +460,54 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'rerun-ci',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'legacy:rerun-ci',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
+    },
+    {
+      // The server asks nothing of an answered wait; it waits for a host to continue it.
+      name: 'node attention answered',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      label: 'Answered, continuing',
+    },
+    {
+      // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
+      name: 'node attention unanswered without server attention',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      label: 'Paused',
     },
     {
       name: 'node usage limit',
@@ -499,6 +547,15 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'recover-ci.pause',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'legacy:recover-ci.pause',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
     },
   ];
@@ -514,6 +571,7 @@ describe('toRun — durable wait', () => {
             approval: { nodeId: 'old-gate', message: 'Stale approval' },
             wait: waitCase.wait,
           },
+          attention: waitCase.attention ?? null,
         })
       );
 
@@ -522,6 +580,20 @@ describe('toRun — durable wait', () => {
       expect(runStatusLabel(r)).toBe(waitCase.label);
     });
   }
+});
+
+test('an operator pause reads as one, not as a wait for approval', () => {
+  const requested = { by: null, via: 'cli', at: '2026-08-25T09:00:00.000Z', fromRun: null };
+  const r = toRun(
+    raw({
+      id: 'r1',
+      workflow_name: 'durable-wait',
+      status: 'paused',
+      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      attention: null,
+    })
+  );
+  expect(runStatusLabel(r)).toBe('Paused by operator');
 });
 
 describe('stop reason', () => {

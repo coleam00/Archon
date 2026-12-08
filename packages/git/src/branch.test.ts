@@ -102,15 +102,42 @@ describe('git utilities', () => {
       for (const setting of ['--base', 'worktree.baseBranch', 'default_branch'])
         await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.toThrow(setting);
     });
-    test('a failed remote query retains evidence', async () => {
+    test('a failed remote query reports the exit code and stderr', async () => {
       execSpy.mockImplementation(async (_cmd, args) => {
         if (args.includes('ls-remote'))
-          throw Object.assign(new Error('connection refused'), { code: 128 });
+          throw Object.assign(new Error('Command failed: git ls-remote'), {
+            code: 128,
+            stderr: 'fatal: repository not found\n',
+          });
         return output('.git');
       });
-      await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.toThrow(
-        'connection refused'
-      );
+      const error = await git.getDefaultBranch(repo('/workspace/repo')).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(String(error)).toContain('exited with code 128');
+      expect(String(error)).toContain('fatal: repository not found');
+    });
+    test('a remote read stopped by the time limit reports a timeout, not an exit', async () => {
+      execSpy.mockImplementation(async (_cmd, args) => {
+        if (!args.includes('ls-remote')) return output('.git');
+        throw new git.GitFailure(
+          'timeout',
+          'git ls-remote failed',
+          Object.assign(new Error('Command failed'), { killed: true, code: null, stderr: '' })
+        );
+      });
+      const read = await git.inspectRemoteDefaultBranch({
+        kind: 'local',
+        repoPath: repo('/workspace/repo'),
+        remote: 'https://oauth2:private-token@git.example.com/repo',
+      });
+      expect(read.status).toBe('unavailable');
+      if (read.status !== 'unavailable') return;
+      expect(read.evidence).toContain('timed out after 10s');
+      expect(read.evidence).not.toContain('exited with code');
+      // The 10 s the evidence names is the deadline the read actually ran under.
+      const lsRemote = execSpy.mock.calls.find(([, args]) => args.includes('ls-remote'));
+      expect(lsRemote?.[2]?.timeout).toBe(10_000);
+      expect(read.evidence).not.toContain('private-token');
     });
     test('remote inspection scopes credentials, sanitizes failures, and leaves native helpers available without credentials', async () => {
       execSpy.mockImplementation(async (_cmd, args, options) => {
@@ -118,29 +145,49 @@ describe('git utilities', () => {
         expect(options?.env?.GIT_TERMINAL_PROMPT).toBe('0');
         if (options?.env?.ARCHON_GIT_PASSWORD) {
           expect(args).toContain('credential.helper=');
-          throw Object.assign(new Error('private-token denied'), { code: 128 });
+          throw Object.assign(new Error('Command failed'), {
+            code: 128,
+            stderr: 'fatal: private-token denied',
+          });
         }
         expect(args).not.toContain('credential.helper=');
         return output();
       });
-      expect(
-        await git.inspectRemoteBranches({
-          kind: 'url',
-          url: 'https://git.example.com/repo',
-          credentials: { username: 'oauth2', password: 'private-token' },
-        })
-      ).toEqual({ status: 'unavailable', evidence: '*** denied' });
+      const denied = await git.inspectRemoteDefaultBranch({
+        kind: 'url',
+        url: 'https://git.example.com/repo',
+        credentials: { username: 'oauth2', password: 'private-token' },
+      });
+      expect(denied.status).toBe('unavailable');
+      if (denied.status === 'unavailable') {
+        expect(denied.evidence).toContain('exited with code 128');
+        expect(denied.evidence).toContain('*** denied');
+        expect(denied.evidence).not.toContain('private-token');
+      }
       expect(process.env.ARCHON_GIT_PASSWORD).toBeUndefined();
       expect(
-        await git.inspectRemoteBranches({ kind: 'url', url: 'https://git.example.com/repo' })
-      ).toEqual({ status: 'available', defaultBranch: null, branches: [] });
+        await git.inspectRemoteDefaultBranch({ kind: 'url', url: 'https://git.example.com/repo' })
+      ).toEqual({ status: 'available', defaultBranch: null });
     });
     test('rejects credential-bearing URLs before git is called', async () => {
       await expect(
-        git.inspectRemoteBranches({ kind: 'url', url: 'https://user:secret@git.example.com/repo' })
+        git.inspectRemoteDefaultBranch({
+          kind: 'url',
+          url: 'https://user:secret@git.example.com/repo',
+        })
       ).rejects.toThrow('must not include credentials');
       expect(execSpy).not.toHaveBeenCalled();
     });
+    test.each(['a*', 'a?b', 'a[b', '-x'])(
+      'refuses branch name %j before the remote is read',
+      async name => {
+        await expect(
+          git.inspectRemoteBranch({ kind: 'url', url: 'https://git.example.com/repo' }, name)
+        ).rejects.toBeInstanceOf(git.InvalidBaseBranchError);
+        // Refused before any git runs, not by git's own check-ref-format.
+        expect(execSpy).not.toHaveBeenCalled();
+      }
+    );
     test('local failures propagate before querying a remote', async () => {
       execSpy.mockRejectedValue(new Error('permission denied'));
       await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.toThrow(

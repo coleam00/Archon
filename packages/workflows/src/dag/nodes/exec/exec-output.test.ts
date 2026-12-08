@@ -5,7 +5,7 @@ import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import * as git from '@archon/git';
-import * as pluginProcess from '@archon/paths/plugin-process';
+import * as ownedTree from '@archon/paths/owned-tree';
 import * as subprocess from '../../../subprocess';
 import { recordNodeProcessTrees } from '../../../subprocess';
 import {
@@ -185,9 +185,16 @@ describe('executeDagWorkflow -- exec timeout outcomes', () => {
     'fails an opted-in %s timeout whose process tree could not be ended',
     async (label, nodeInput) => {
       const store = createMockStore();
-      const terminateSpy = spyOn(pluginProcess, 'terminateTree').mockRejectedValue(
-        new Error('group refused the signal')
-      );
+      const realSpawn = ownedTree.spawnOwnedTree;
+      const terminateSpy = spyOn(ownedTree, 'spawnOwnedTree').mockImplementation((...args) => {
+        const tree = realSpawn(...args);
+        return {
+          ...tree,
+          stop: async () => {
+            throw new Error('group refused the signal');
+          },
+        };
+      });
       // POSIX ends the tree only for a recorded node; Windows ends it on every owner path.
       const trees = recordNodeProcessTrees();
 
