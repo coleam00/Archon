@@ -918,6 +918,40 @@ test.each([
   expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 
+// Discovery collapses a workflow-level `provider:` onto the nodes and removes it, so the
+// run checks what the author declared even when no node inherits it.
+test.each([
+  ['no AI node', [{ id: 'local', bash: 'echo hi' }]],
+  [
+    'every AI node overriding it with an installed provider',
+    [
+      { id: 'local', bash: 'echo hi' },
+      { id: 'ai', prompt: 'p', provider: 'claude' },
+    ],
+  ],
+])('run and dry run refuse an uninstalled workflow-level provider with %s', async (_, nodes) => {
+  const { deps } = fixture();
+  deps.loadConfig.mockResolvedValue(config);
+  const workflow = makeTestComposedWorkflow(
+    [makeTestWorkflow({ name: 'retired-default', provider: 'retired', nodes })],
+    'retired-default'
+  );
+  expect(workflow.provider).toBeUndefined();
+  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
+    "Unknown provider: 'retired'"
+  );
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      config,
+      buildBaseAiProfile({}, config),
+      undefined
+    )
+  ).toThrow("Unknown provider: 'retired'");
+  expect(deps.getAgentProvider).not.toHaveBeenCalled();
+});
+
 test('an unset default permits deterministic nodes and explicitly selected AI nodes', async () => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });
