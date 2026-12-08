@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'os';
 import { basename, dirname, join, resolve } from 'path';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'fs';
-import { mkdir, writeFile, lstat, readlink } from 'fs/promises';
+import { mkdir, writeFile, lstat, readlink, symlink } from 'fs/promises';
 import { removeTempTree, usePathEnvSnapshot } from './test-utils';
 import {
   toSafeNameSegment,
@@ -12,8 +12,6 @@ import {
   getProjectRoot,
   getProjectSourcePath,
   getProjectWorktreesPath,
-  getProjectArtifactsPath,
-  getProjectLogsPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
   getProjectStoragePaths,
@@ -21,13 +19,12 @@ import {
   projectKeyForCodebase,
   slugifyFolderName,
   getFolderProjectRoot,
-  getFolderProjectArtifactsPath,
-  getFolderProjectLogsPath,
   ProjectSourceOccupiedError,
+  ensureFolderProjectStructure,
   ensureProjectStructure,
   createProjectSourceSymlink,
 } from './project-paths';
-import { resolveRunStorageRoot, getFolderRunArtifactsPath } from './run-paths';
+import { resolveRunStorageRoot } from './run-paths';
 
 const isWindows = process.platform === 'win32';
 const cwdDigest = (cwd: string): string => createHash('sha256').update(resolve(cwd)).digest('hex');
@@ -368,28 +365,6 @@ describe('project-paths', () => {
     });
   });
 
-  describe('getProjectArtifactsPath', () => {
-    test('appends artifacts/ to project root', () => {
-      delete process.env.WORKSPACE_PATH;
-      delete process.env.ARCHON_HOME;
-      delete process.env.ARCHON_DOCKER;
-      expect(getProjectArtifactsPath('acme', 'widget')).toBe(
-        join(homedir(), '.archon', 'workspaces', 'acme', 'widget', 'artifacts')
-      );
-    });
-  });
-
-  describe('getProjectLogsPath', () => {
-    test('appends logs/ to project root', () => {
-      delete process.env.WORKSPACE_PATH;
-      delete process.env.ARCHON_HOME;
-      delete process.env.ARCHON_DOCKER;
-      expect(getProjectLogsPath('acme', 'widget')).toBe(
-        join(homedir(), '.archon', 'workspaces', 'acme', 'widget', 'logs')
-      );
-    });
-  });
-
   describe('sanitizeScopeSegment', () => {
     test('keeps safe characters unchanged', () => {
       expect(sanitizeScopeSegment('my-workflow_v2')).toBe('my-workflow_v2');
@@ -454,36 +429,6 @@ describe('project-paths', () => {
         join(homedir(), '.archon', 'workspaces', '_folder', 'platform')
       );
     });
-
-    test('getFolderProjectArtifactsPath returns _folder/<slug>/artifacts/', () => {
-      clearEnv();
-      expect(getFolderProjectArtifactsPath('platform')).toBe(
-        join(homedir(), '.archon', 'workspaces', '_folder', 'platform', 'artifacts')
-      );
-    });
-
-    test('getFolderProjectLogsPath returns _folder/<slug>/logs/', () => {
-      clearEnv();
-      expect(getFolderProjectLogsPath('platform')).toBe(
-        join(homedir(), '.archon', 'workspaces', '_folder', 'platform', 'logs')
-      );
-    });
-
-    test('getFolderRunArtifactsPath returns _folder/<slug>/artifacts/runs/{id}/', () => {
-      clearEnv();
-      expect(getFolderRunArtifactsPath('platform', 'run-123')).toBe(
-        join(
-          homedir(),
-          '.archon',
-          'workspaces',
-          '_folder',
-          'platform',
-          'artifacts',
-          'runs',
-          'run-123'
-        )
-      );
-    });
   });
 });
 
@@ -508,10 +453,11 @@ describe('ensureProjectStructure', () => {
   test('creates all four project subdirectories', async () => {
     await ensureProjectStructure('acme', 'widget');
 
-    const sourcePath = getProjectSourcePath('acme', 'widget');
-    const worktreesPath = getProjectWorktreesPath('acme', 'widget');
-    const artifactsPath = getProjectArtifactsPath('acme', 'widget');
-    const logsPath = getProjectLogsPath('acme', 'widget');
+    const projectRoot = join(tempArchonHome, 'workspaces', 'acme', 'widget');
+    const sourcePath = join(projectRoot, 'source');
+    const worktreesPath = join(projectRoot, 'worktrees');
+    const artifactsPath = join(projectRoot, 'artifacts');
+    const logsPath = join(projectRoot, 'logs');
 
     // All directories should exist
     expect((await lstat(sourcePath)).isDirectory()).toBe(true);
@@ -537,6 +483,16 @@ describe('ensureProjectStructure', () => {
 
     expect(error).toBeInstanceOf(ProjectSourceOccupiedError);
     expect(error).toMatchObject({ sourcePath });
+  });
+
+  test('creates only artifacts/ and logs/ for a folder project', async () => {
+    await ensureFolderProjectStructure('ops');
+
+    const projectRoot = join(tempArchonHome, 'workspaces', '_folder', 'ops');
+    expect((await lstat(join(projectRoot, 'artifacts'))).isDirectory()).toBe(true);
+    expect((await lstat(join(projectRoot, 'logs'))).isDirectory()).toBe(true);
+    expect(await lstat(join(projectRoot, 'worktrees')).catch(() => null)).toBeNull();
+    expect(await lstat(join(projectRoot, 'source')).catch(() => null)).toBeNull();
   });
 });
 
@@ -580,17 +536,49 @@ describe('createProjectSourceSymlink', () => {
     await ensureProjectStructure('acme', 'widget');
     await createProjectSourceSymlink('acme', 'widget', tempTarget);
 
-    const otherTarget = join(tmpdir(), 'other-target');
+    const otherTarget = join(tempTarget, 'other-target');
     await mkdir(otherTarget, { recursive: true });
 
-    try {
-      await expect(createProjectSourceSymlink('acme', 'widget', otherTarget)).rejects.toThrow(
-        'already points to'
-      );
-    } finally {
-      await removeTempTree(otherTarget);
-    }
+    await expect(createProjectSourceSymlink('acme', 'widget', otherTarget)).rejects.toThrow(
+      'already points to'
+    );
   });
+
+  // Two spellings of one directory: `real/repo`, and `alias/repo` through a linked parent
+  // (as macOS `/tmp` is a link to `/private/tmp`).
+  async function twoSpellings(): Promise<{ real: string; alias: string }> {
+    const realRoot = join(tempTarget, 'real');
+    const aliasRoot = join(tempTarget, 'alias');
+    await mkdir(join(realRoot, 'repo'), { recursive: true });
+    await symlink(realRoot, aliasRoot, 'dir');
+    return { real: join(realRoot, 'repo'), alias: join(aliasRoot, 'repo') };
+  }
+
+  test.skipIf(isWindows)(
+    'accepts an existing link spelled through another path to the same directory',
+    async () => {
+      const { real, alias } = await twoSpellings();
+      await ensureProjectStructure('acme', 'widget');
+      await createProjectSourceSymlink('acme', 'widget', alias);
+
+      await createProjectSourceSymlink('acme', 'widget', real);
+
+      expect(await readlink(getProjectSourcePath('acme', 'widget'))).toBe(alias);
+    }
+  );
+
+  test.skipIf(isWindows)(
+    'accepts a registration spelled through another path to the linked directory',
+    async () => {
+      const { real, alias } = await twoSpellings();
+      await ensureProjectStructure('acme', 'widget');
+      await createProjectSourceSymlink('acme', 'widget', real);
+
+      await createProjectSourceSymlink('acme', 'widget', alias);
+
+      expect(await readlink(getProjectSourcePath('acme', 'widget'))).toBe(real);
+    }
+  );
 
   test('refuses a populated source belonging to another checkout', async () => {
     await ensureProjectStructure('acme', 'widget');
@@ -614,7 +602,7 @@ describe('createProjectSourceSymlink', () => {
     await writeFile(join(source, 'README.md'), 'foreign checkout');
     await expect(
       createProjectSourceSymlink('acme', 'widget', join(tempTarget, 'missing'))
-    ).rejects.toThrow();
+    ).rejects.toThrow(ProjectSourceOccupiedError);
     expect(readFileSync(join(source, 'README.md'), 'utf8')).toBe('foreign checkout');
   });
 
@@ -634,6 +622,14 @@ describe('createProjectSourceSymlink', () => {
     await writeFile(join(source, 'README.md'), '# Hello');
     await createProjectSourceSymlink('acme', 'widget', source);
     expect((await lstat(source)).isDirectory()).toBe(true);
+
+    // The same directory spelled through a linked parent is still that directory. A junction
+    // needs no privilege on Windows; elsewhere the link type is ignored.
+    const alias = join(tempTarget, 'alias');
+    await symlink(getProjectRoot('acme', 'widget'), alias, 'junction');
+    await createProjectSourceSymlink('acme', 'widget', join(alias, basename(source)));
+    expect((await lstat(source)).isDirectory()).toBe(true);
+    expect(readFileSync(join(source, 'README.md'), 'utf8')).toBe('# Hello');
   });
 
   test.skipIf(isWindows)(

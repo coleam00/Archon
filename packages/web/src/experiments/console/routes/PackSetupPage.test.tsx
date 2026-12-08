@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { bindingState, providerState, watcherLine } from './PackSetupPage';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { bindingState, PackSetupPage, providerState, watcherLine } from './PackSetupPage';
 import type { PackGraph } from '../skills/items';
 
 type Arrow = PackGraph['arrows'][number];
@@ -82,4 +84,15 @@ test('the watcher line names the last watcher exit with its code and reason', ()
   expect(line).toStartWith('The wake watcher last read');
   expect(line).toContain('A watcher (pid 42) exited with code 1');
   expect(line).toContain('database is locked');
+});
+
+test('the header links back to the board of the project, not of the pack', () => {
+  const html = renderToStaticMarkup(
+    <MemoryRouter initialEntries={['/console/p/project-1/packs/sdlc/setup']}>
+      <Routes>
+        <Route path="/console/p/:projectId/packs/:pack/setup" element={<PackSetupPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  expect(html).toContain('href="/console/p/project-1/board"');
 });

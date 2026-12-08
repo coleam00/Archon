@@ -22,10 +22,10 @@ import { startTriggerExecutor, TriggerExecutorRelayError } from './run-job-escap
  * start for a connected user. The handoff marker keeps Archon's env files from replacing
  * that identity when the executor loads them.
  *
- * The token rides GH_TOKEN alone, which gh and the run's git helper read. In the
- * executor's own env, GITHUB_TOKEN is install configuration: next to App credentials it
- * reads as PAT mode and the executor refuses to start. So it is emptied, which also keeps
- * a spawner's own token from reaching the run. Nodes set both keys for themselves.
+ * The token rides GH_TOKEN alone, which gh and the run's git helper read. The handoff
+ * marker also tells the auth mode selector that the token is the run's identity, so it
+ * is not read as a PAT next to App credentials. GITHUB_TOKEN is emptied so a spawner's
+ * own token cannot reach the run. Nodes set both keys for themselves.
  */
 export async function spawnAdmitted(
   host: {
