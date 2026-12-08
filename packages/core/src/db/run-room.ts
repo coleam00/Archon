@@ -28,7 +28,7 @@ import {
   type TransactionQuery,
 } from './resource-slots';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 /**
  * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
@@ -140,7 +140,7 @@ export async function readUsageLimitedStarts(
     held.map(start => start.requestId)
   );
   const queuedAt = new Map(
-    queued.rows.map(row => [String(row.id), toHydratedTimestamp(row.created_at).toISOString()])
+    queued.rows.map(row => [String(row.id), toIsoTimestamp(row.created_at)])
   );
   return held.map(start => ({ ...start, queuedAt: queuedAt.get(start.requestId) ?? null }));
 }

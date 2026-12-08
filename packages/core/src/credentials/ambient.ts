@@ -16,7 +16,7 @@ import { join } from 'node:path';
  */
 export function isAmbientConfigured(
   vendor: string,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined>
 ): boolean {
   if (vendor === 'amazon-bedrock') {
     return !!(

@@ -20,6 +20,7 @@ import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/
 import { z } from 'zod';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { RunAttention, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { toIsoTimestamp } from '../db/timestamps';
 import { toError } from '../utils/error';
 import {
   CancelRefusedError,
@@ -320,18 +321,6 @@ async function handleList(ctx: ManageRunContext): Promise<string> {
   return `${runs.length.toString()} run(s) (most recent first):\n${lines.join('\n')}`;
 }
 
-/**
- * Runtime-safe timestamp formatter. The run schema declares these fields as
- * Date, but rows are cast, never Zod-parsed: Postgres hydrates TIMESTAMPTZ
- * into Date objects while SQLite returns TEXT ('YYYY-MM-DD HH:MM:SS', UTC)
- * as-is (#2078). Mirrors the API serializer (routes/api-serializers.ts
- * toISOString): pass strings through verbatim — re-parsing with new Date()
- * would misread the UTC wall-clock string as local time — and format Dates.
- */
-function formatTimestamp(val: Date | string): string {
-  return typeof val === 'string' ? val : val.toISOString();
-}
-
 function formatRunDetail(run: WorkflowRun): string {
   const parts = formatRunSummary(run);
   parts.push(...formatRunAttention(run), ...formatRunGate(run));
@@ -343,8 +332,8 @@ function formatRunSummary(run: WorkflowRun): string[] {
   const parts = [`Run ${run.id.slice(0, 8)} · ${run.workflow_name}`, `status: ${run.status}`];
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) parts.push(`authored outcome: ${outcome}`);
-  parts.push(`started: ${formatTimestamp(run.started_at)}`);
-  if (run.completed_at !== null) parts.push(`finished: ${formatTimestamp(run.completed_at)}`);
+  parts.push(`started: ${toIsoTimestamp(run.started_at)}`);
+  if (run.completed_at !== null) parts.push(`finished: ${toIsoTimestamp(run.completed_at)}`);
   const error = run.metadata.error;
   if (typeof error === 'string' && error.length > 0) parts.push(`error: ${error.slice(0, 300)}`);
   return parts;

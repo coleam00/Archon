@@ -6,7 +6,7 @@ import { githubPolicy } from './policy';
 import { Octokit } from '@octokit/rest';
 import { randomUUID } from 'crypto';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
-import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
+import type { IPlatformAdapter, MessageMetadata, TokenProject } from '@archon/core';
 import {
   ConversationNotFoundError,
   handleMessage,
@@ -121,15 +121,18 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Resolve a fresh installation token for the (owner, repo). App mode only —
-   * throws in PAT mode so the server's internal endpoint surface fails fast if
-   * mis-registered.
+   * Resolve a token for `requested` within `project`'s token reach (see
+   * `IGitHubAppAuthProvider.getProjectToken`). App mode only — throws in PAT mode so the
+   * server's internal endpoint surface fails fast if mis-registered.
    */
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
+  async getProjectToken(
+    project: TokenProject,
+    requested: { owner: string; repo: string }
+  ): Promise<string> {
     if (this.auth.kind !== 'app') {
-      throw new Error('getInstallationToken is only available in App mode');
+      throw new Error('getProjectToken is only available in App mode');
     }
-    return this.auth.provider.getInstallationToken(owner, repo);
+    return this.auth.provider.getProjectToken(project, requested);
   }
 
   /**
@@ -440,7 +443,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
+    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,

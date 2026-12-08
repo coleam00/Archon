@@ -9,14 +9,11 @@ import {
   addWebPushSubscription,
   deleteWebPushSubscription,
   listWebPushSubscriptions,
+  type StoredWebPushSubscription,
 } from '@archon/core/db/web-push-subscriptions';
 import { hasAnyAttentionNotice } from '@archon/core/db/workflow-events';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
-import type {
-  WebPushSubscription,
-  WebPushSubscriptionRow,
-  WebPushPayload,
-} from '@archon/core/schemas/web-push';
+import type { WebPushSubscription, WebPushPayload } from '@archon/core/schemas/web-push';
 import {
   recordActivationBaseline,
   type PushDestination,
@@ -122,7 +119,7 @@ export class WebPushDestination implements PushDestination {
   }
 
   private async sendToSubscription(
-    subscription: WebPushSubscriptionRow,
+    subscription: StoredWebPushSubscription,
     payload: string,
     keys: z.infer<typeof vapidSchema>
   ): Promise<'delivered' | 'expired' | 'failed'> {

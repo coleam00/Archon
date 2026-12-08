@@ -75,7 +75,7 @@ export {
 } from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { InstallHeldError, RunLimitError } from '@archon/workflows/store';
 
 /** Start requests are the run holder's durable FIFO waiters for a resource slot. */
@@ -446,7 +446,7 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
     role: launchRunsStep(row.launch),
     resource: row.resource_key,
     hostId: row.host_id,
-    queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
+    queuedAt: toIsoTimestamp(row.created_at),
     // Postgres returns COUNT(*) as a string.
     ahead: Number(row.ahead),
     blockedBy:

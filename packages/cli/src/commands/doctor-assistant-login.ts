@@ -7,6 +7,7 @@ import { getRegistration, providerRegistry } from '@archon/providers';
 import type { IAgentProvider } from '@archon/providers';
 import { doctorLog, loadMergedConfig, type CheckResult } from './doctor-check';
 import { loadProviderDeps } from './doctor-connected-providers';
+import { resolveCliUserId } from '../utils/cli-user';
 
 export interface AssistantLoginDeps {
   assistant: string;
@@ -116,16 +117,16 @@ async function loadAssistantLoginDeps(env: NodeJS.ProcessEnv): Promise<Assistant
   const { credentials } = registration;
   const usableVendors =
     credentials.kind === 'static' ? credentials.specs.map(spec => spec.vendor) : [];
-  const cliId = env.ARCHON_USER_ID || env.USER || env.USERNAME;
+  const cliId = resolveCliUserId(env);
   const vendor = credentials.vendorFor(model);
   let connectedVendors: string[] = [];
   let unconsumedConnectionReason: string | undefined;
   if (usableVendors.length > 0 && cliId) {
     try {
       const deps = await loadProviderDeps();
-      const user = await deps.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
+      const user = await deps.findUserByPlatformIdentity('cli', cliId);
       // Delivery normalizes legacy agent-keyed rows to their vendor; so does this lookup.
-      const rows = (await deps.listUserProviderKeys(user.id)).map(row => ({
+      const rows = (user ? await deps.listUserProviderKeys(user.id) : []).map(row => ({
         vendor: normalizeCredentialVendor(row.provider),
         kind: row.kind,
       }));

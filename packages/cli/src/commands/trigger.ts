@@ -89,6 +89,7 @@ type TriggerOptions = FireFlagOptions & {
   owner?: string;
   yes?: boolean;
   limit?: string;
+  requireBindings?: boolean;
 };
 
 /**
@@ -717,13 +718,17 @@ export interface TriggerDependencies {
   preparationWait?: PreparationWait;
 }
 
+/**
+ * Runs one `archon trigger` action. `check` returns its exit status after printing its report;
+ * every other action returns nothing and throws on failure.
+ */
 export async function triggerCommand(
   host: WorkflowHost,
   action: string | undefined,
   args: string[],
   options: TriggerOptions,
   dependencies: TriggerDependencies = {}
-): Promise<void> {
+): Promise<number | void> {
   const dispatch: TriggerDispatch =
     dependencies.dispatch ??
     (async (requestId, hostId) => {
@@ -739,7 +744,9 @@ export async function triggerCommand(
     case 'add':
       return addTrigger(args);
     case 'check':
-      return checkTriggers(host, dependencies.schedules ?? {});
+      return checkTriggers(host, dependencies.schedules ?? {}, {
+        requireBindings: options.requireBindings === true,
+      });
     case 'fire':
       return triggerFire(
         host,

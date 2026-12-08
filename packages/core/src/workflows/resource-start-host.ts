@@ -42,7 +42,7 @@ import {
   withCapturedSource,
 } from '@archon/workflows/run-source';
 import { preparedSourceConfigRoot, runProjectConfigRoot } from '@archon/workflows/workflow-source';
-import { canonicalValueText, type JsonValue } from '@archon/workflows/output-ref';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   readWorkflowRunConfigMetadata,
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
@@ -69,7 +69,7 @@ import type {
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import {
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
@@ -186,20 +186,6 @@ function resolveBindingIsolation(
     : { kind: 'in-place' };
 }
 
-// The row holds the authored inputs and those naming the judged repository. The run fixes
-// its settings and defaults on the row at start (resolveRunDispatch); a resume reads that.
-function authoredInputsMetadata(inputs: Record<string, JsonValue>): Record<string, JsonValue> {
-  if (Object.keys(inputs).length === 0) return {};
-  return {
-    [SUBRUN_METADATA_KEYS.inputs]: Object.fromEntries(
-      Object.entries(inputs).map(([name, value]) => [name, canonicalValueText(value)])
-    ),
-    ...(Object.values(inputs).some(value => typeof value !== 'string')
-      ? { [SUBRUN_METADATA_KEYS.inputsValues]: inputs }
-      : {}),
-  };
-}
-
 function bindingRunMetadata(
   workflow: ResolvedWorkflow,
   sourceRecord: JsonValue,
@@ -220,7 +206,9 @@ function bindingRunMetadata(
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
     ...observesItemMetadata(workflow),
-    ...authoredInputsMetadata(inputs),
+    // The authored inputs and those naming the judged repository. The run fixes its
+    // settings and defaults on the row at start (resolveRunDispatch); a resume reads that.
+    ...(Object.keys(inputs).length > 0 ? runInputsMetadata(inputs) : {}),
     ...(preparedAi.runConfigMetadata
       ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAi.runConfigMetadata }
       : {}),

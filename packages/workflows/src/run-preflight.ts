@@ -128,6 +128,7 @@ type PreflightDeps = Pick<
   | 'getAgentProvider'
   | 'sealRunConfig'
   | 'unsealRunConfig'
+  | 'readRecordedProviderDefaults'
 > & { store: Pick<WorkflowDeps['store'], 'getCodebaseEnvVars'> };
 
 interface EffectiveRunConfig {
@@ -150,7 +151,7 @@ async function prepareAiConfiguration(
     ? await deps.store.getCodebaseEnvVars(options.codebaseId)
     : {};
   const config = applyRunEnvironment(fileConfig, dbEnvVars, effectiveRunConfig?.layer);
-  const snapshot = readRecordedAiConfiguration(deps.providers, options);
+  const snapshot = readRecordedAiConfiguration(deps, options);
   if (snapshot) restoreRunAiConfigurationDefaults(deps.providers, config, snapshot);
   const baseAiProfile = snapshot
     ? snapshot.baseAiProfile
@@ -238,12 +239,12 @@ function resolveEffectiveRunConfig(
  * caller asked to inherit it.
  */
 function readRecordedAiConfiguration(
-  providers: ProviderRegistry,
+  deps: Pick<WorkflowDeps, 'providers' | 'readRecordedProviderDefaults'>,
   options: RunAiConfigurationOptions
 ): RunAiConfigurationSnapshot | undefined {
   const snapshot =
-    readRunAiConfigurationSnapshot(providers, options.continuationRun?.metadata) ??
-    readRunAiConfigurationSnapshot(providers, options.aiConfigurationRun?.metadata);
+    readRunAiConfigurationSnapshot(deps, options.continuationRun?.metadata) ??
+    readRunAiConfigurationSnapshot(deps, options.aiConfigurationRun?.metadata);
   if (
     snapshot &&
     options.aiConfigurationRun &&
@@ -603,11 +604,7 @@ async function checkNativeCredential(
 
 type CredentialCheckDeps = Pick<
   WorkflowDeps,
-  | 'providers'
-  | 'getAgentProvider'
-  | 'isPerUserProviderKeysEnabled'
-  | 'getUserProviderCredential'
-  | 'credentialStore'
+  'providers' | 'getAgentProvider' | 'getUserProviderCredential' | 'credentialStore'
 >;
 
 /** Stored credentials and statuses already read for this preflight, by vendor. */
@@ -669,15 +666,13 @@ async function checkStoredCredential(
 ): Promise<StoredCredentialOutcome> {
   const { provider, vendor } = requirement;
   const userId = prepared.executionUserId;
-  if (
-    deps.credentialStore === 'files' ||
-    !userId ||
-    !deps.isPerUserProviderKeysEnabled?.() ||
-    !vendor
-  ) {
+  const getStored = deps.getUserProviderCredential;
+  // A file store, or a host without the stored-credential port, holds no stored
+  // credentials: the provider authenticates natively.
+  if (deps.credentialStore === 'files' || !getStored || !userId || !vendor) {
     return { connected: false };
   }
-  const stored = await storedCredentialFor(deps, userId, requirement, vendor, reads);
+  const stored = await storedCredentialFor(getStored, userId, requirement, vendor, reads);
   // A stored credential this provider cannot consume is never delivered to it, so the
   // provider must authenticate natively; the stored kind only explains a missing login.
   if (
@@ -701,21 +696,16 @@ async function checkStoredCredential(
 }
 
 async function storedCredentialFor(
-  deps: Pick<WorkflowDeps, 'getUserProviderCredential'>,
+  getStored: NonNullable<WorkflowDeps['getUserProviderCredential']>,
   userId: string,
   requirement: RunCredentialRequirement,
   vendor: string,
   reads: StoredCredentialReads
 ): Promise<StoredProviderCredential | undefined> {
-  if (!deps.getUserProviderCredential)
-    throw new WorkflowCredentialPreflightError(
-      requirement,
-      'credential adapter has no stored status port'
-    );
   if (reads.credentials.has(vendor)) return reads.credentials.get(vendor);
   let stored: StoredProviderCredential | undefined;
   try {
-    stored = await deps.getUserProviderCredential(userId, vendor);
+    stored = await getStored(userId, vendor);
   } catch {
     throw new WorkflowCredentialPreflightError(
       requirement,

@@ -105,12 +105,14 @@ test('file host records persist across hosts and released worktrees fence pendin
     default_branch: null,
     kind: 'repo',
   });
+  expect(await host.records.users.findUserByPlatformIdentity('cli', 'operator')).toBeNull();
   const user = await host.records.users.findOrCreateUserByPlatformIdentity(
     'cli',
     'operator',
     'Operator'
   );
   expect(user).toMatchObject({ display_name: 'Operator' });
+  expect(await host.records.users.findUserByPlatformIdentity('cli', 'operator')).toEqual(user);
   expect(await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator')).toEqual(
     user
   );

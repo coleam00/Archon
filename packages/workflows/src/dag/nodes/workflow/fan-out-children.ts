@@ -1,7 +1,7 @@
 import { CANCELLED_REASON_METADATA_KEY } from '../../../schemas/run-metadata';
 import type { WorkflowDeps } from '../../../deps';
 import type { WorkflowNode, WorkflowRun } from '../../../schemas';
-import { readSubrunMetadata, isTerminalRunStatus } from '../../../schemas';
+import { readSubrunMetadata, isLiveRunStatus, isTerminalRunStatus } from '../../../schemas';
 import { FAN_OUT_CANCEL_REASONS } from '../../../store';
 import { canonicalValueText } from '../../../output-ref';
 import { getLog } from '../../log';
@@ -104,10 +104,6 @@ export async function findFanOutChildRuns(
   );
 }
 
-function isLive(child: WorkflowRun): boolean {
-  return child.status === 'running' || child.status === 'pending' || child.status === 'paused';
-}
-
 /**
  * S2: a non-deterministic items producer may have changed the item at this index between
  * attempts. Resume still re-keys by index (safe under the cached-output invariant), but
@@ -157,7 +153,7 @@ export async function indexExistingChildren(
         { parentRunId, nodeId: node.id, childRunId: child.id, status: child.status },
         'workflow.fan_out_child_missing_index'
       );
-      if (isLive(child)) await cancelOrphan(child.id);
+      if (isLiveRunStatus(child.status)) await cancelOrphan(child.id);
       continue;
     }
     // I2: a child_index beyond the (now-shorter) item list — the items producer shrank
@@ -174,7 +170,7 @@ export async function indexExistingChildren(
         },
         'workflow.fan_out_child_index_out_of_range'
       );
-      if (isLive(child)) await cancelOrphan(child.id);
+      if (isLiveRunStatus(child.status)) await cancelOrphan(child.id);
       continue;
     }
     // S4: a duplicate child_index (two rows for one index) is anomalous — last write

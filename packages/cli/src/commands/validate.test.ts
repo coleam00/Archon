@@ -112,6 +112,24 @@ describe('validateWorkflowsCommand', () => {
     expect(output).toContain(`${path}: setting 'merge_lane'`);
   });
 
+  test('shows a load error with the file it came from', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [],
+      errors: [
+        {
+          filename: 'bad.yaml',
+          workflowName: 'v1..2',
+          error: "Invalid workflow name 'v1..2'",
+          errorType: 'validation_error',
+        },
+      ],
+    });
+    expect(await validateWorkflowsCommand(validationCwd)).toBe(1);
+    const output = mockConsoleLog.mock.calls.flat().join('\n');
+    expect(output).toContain('v1..2 (bad.yaml)');
+    expect(output).toContain("Invalid workflow name 'v1..2'");
+  });
+
   test('reports a load error that names its node field on that node and field', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValue({
       workflows: [],
@@ -1051,6 +1069,45 @@ describe('validateWorkflowsCommand', () => {
       expect(await validateWorkflowsCommand(validationCwd, ...args)).toBe(1);
     } finally {
       await removeTempTree(source);
+    }
+  });
+
+  test('reports a named resume whose source a tier moves to another provider on the consumer', async () => {
+    mockLoadConfig.mockResolvedValue({
+      assistant: 'claude',
+      aliases: {},
+      tiers: { large: { provider: 'codex', model: 'gpt-5.1' } },
+      assistants: { claude: {} },
+      envVars: undefined,
+    });
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [
+        makeTestWorkflowWithSource(
+          {
+            name: 'resume-pair',
+            nodes: [
+              { id: 'a', prompt: 'Draft.', model: 'large' },
+              { id: 'b', prompt: 'Review.', depends_on: ['a'], context: { resume: 'a' } },
+            ],
+          },
+          'project'
+        ),
+      ],
+      errors: [],
+    });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'resume-pair', true)).toBe(1);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: { issues: { level: string; nodeId?: string; field?: string }[] }[];
+      };
+      expect(
+        output.results[0]?.issues
+          .filter(issue => issue.level === 'error')
+          .map(({ level, nodeId, field }) => ({ level, nodeId, field }))
+      ).toEqual([{ level: 'error', nodeId: 'b', field: 'context' }]);
+    } finally {
+      write.mockRestore();
     }
   });
 

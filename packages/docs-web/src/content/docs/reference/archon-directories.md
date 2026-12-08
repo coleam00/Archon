@@ -59,7 +59,7 @@ layout below. Existing projects keep their names and storage.
 │           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
-├── worktrees/                      # Legacy global worktrees (repos not in workspaces/)
+├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)
 ├── plugins/                        # Installed plugins: executables, installed/**/receipt.json, packs/
 ├── server/<version>/               # Cached server executable (archon serve, binary only)
@@ -129,7 +129,7 @@ layout below. Existing projects keep their names and storage.
   workflow sources, artifacts, logs and worktrees take, and what retention would free.
 - `workspaces/<project>/state/` - `$STATE_DIR`. Cross-run workflow state, shared by every
   workflow in the project. Survives worktree teardown; never visible to git.
-- `worktrees/` - Legacy fallback for repos not registered under `workspaces/`
+- `worktrees/` - Worktrees older versions created here. Archon no longer creates any; `archon home status` reports their size
 - `plugins/` - Everything `archon plugin add` and `archon provider add` write.
   Plugin executables such as `archon-provider-codex` (`.exe` on Windows) sit at the top,
   each plugin's receipt is `installed/<owner>/<repo>[/<path>]/receipt.json`, and
@@ -227,7 +227,7 @@ getArchonHome(): string
 getArchonWorkspacesPath(): string
 // Returns: ${ARCHON_HOME}/workspaces
 
-// Get global worktrees directory (legacy fallback)
+// Get the directory older versions put worktrees in (no longer created)
 getArchonWorktreesPath(): string
 // Returns: ${ARCHON_HOME}/worktrees
 

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
 import { removeTempTree } from './test-utils';
 
-import { parseSettingSources, resolveSkillDirectories } from './skills';
+import { parseSettingSources, resolveSkillDirectories, skillSearchRoots } from './skills';
 
 type FakeWorld = {
   root: string;
@@ -155,5 +155,22 @@ describe('parseSettingSources', () => {
   test('drops unrecognized entries, narrowing rather than widening', () => {
     expect(parseSettingSources(['project', 'local', { nope: 1 }])).toEqual(['project']);
     expect(parseSettingSources(['projct'])).toEqual([]);
+  });
+});
+
+describe('skillSearchRoots', () => {
+  const originalHome = process.env.HOME;
+
+  afterEach(() => {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+  });
+
+  test('an empty HOME still gives absolute user-global roots', () => {
+    process.env.HOME = '';
+    const roots = skillSearchRoots('/some/cwd');
+    expect(roots.every(root => isAbsolute(root))).toBe(true);
+    expect(roots).toContain(join(homedir(), '.agents', 'skills'));
+    expect(roots).toContain(join(homedir(), '.claude', 'skills'));
   });
 });
