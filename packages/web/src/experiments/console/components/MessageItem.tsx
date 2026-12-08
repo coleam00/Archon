@@ -101,11 +101,6 @@ const ERROR_BLOCK = (msg: string): ReactElement => (
  *  - `user` → meta line + right-aligned outlined-magenta bubble (all lengths).
  *  - `assistant`/`system` → meta line + 30px gradient-ring avatar + soft
  *    surface-elevated card containing the markdown body.
- *
- * Borders use inline `style.borderColor` because the console scope has a
- * wildcard `border-color: var(--border)` rule that would repaint Tailwind's
- * border-utility colors otherwise (see `theme.css`, mirrored in
- * `StreamCard.tsx`).
  */
 export function MessageItem({ message, variant = 'chat' }: MessageItemProps): ReactElement {
   const kind = message.role;

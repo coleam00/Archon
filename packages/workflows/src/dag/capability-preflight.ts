@@ -13,7 +13,10 @@ import {
   type LoopGroupNode,
   type LoopNode,
   type ResolvedWorkflow,
+  isIncludeDirective,
+  isNodeContextResume,
   isOutputFormatEnforced,
+  namedResumeProblem,
   sessionCapabilityProblem,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
@@ -24,6 +27,7 @@ import {
   resolveNodeModelScope,
 } from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
+import type { RestoredRunState } from './resume-state';
 import { readComposedFanOutBody } from '../compiled-command';
 import {
   type ScopedCapability,
@@ -167,17 +171,8 @@ function resolveInvoked(
   }
 }
 
-/** The scope a preflight walk starts from: only the provider is known. */
-function workflowProviderScope(workflowProvider: string | undefined): WorkflowModelScope {
-  return {
-    provider: workflowProvider,
-    providerOrigin: 'workflow',
-    model: undefined,
-    preset: undefined,
-    tier: undefined,
-    effort: undefined,
-  };
-}
+/** Where a run's preflight walk starts: the scope, defaults and profile dispatch resolves with. */
+export type RunModelStart = Pick<ProviderWalkStart, 'scope' | 'assistantModels' | 'aiProfile'>;
 
 /**
  * Visit every provider-invoking node with its resolved provider, throwing as the run
@@ -187,24 +182,14 @@ function workflowProviderScope(workflowProvider: string | undefined): WorkflowMo
  */
 export function visitProviderInvokingNodes(
   nodes: readonly (DagNode | IncludeDirective)[],
-  workflowProvider: string | undefined,
-  aiProfile: ResolvedAiProfile | undefined,
+  start: RunModelStart,
   visit: (node: DagNode, provider: string) => void
 ): void {
-  walkProviderInvokingNodes(
-    nodes,
-    {
-      scope: workflowProviderScope(workflowProvider),
-      assistantModels: {},
-      aiProfile,
-      persistSessions: false,
-    },
-    ({ node, resolved }) => {
-      if (!resolved.ok) throw resolved.error;
-      const { provider } = resolved.resolution;
-      if (provider !== undefined) visit(node, provider);
-    }
-  );
+  walkProviderInvokingNodes(nodes, { ...start, persistSessions: false }, ({ node, resolved }) => {
+    if (!resolved.ok) throw resolved.error;
+    const { provider } = resolved.resolution;
+    if (provider !== undefined) visit(node, provider);
+  });
 }
 
 /**
@@ -218,11 +203,10 @@ export function visitProviderInvokingNodes(
 export function collectContainerIncompatibleProviders(
   providers: ProviderRegistry,
   nodes: readonly DagNode[],
-  workflowProvider: string | undefined,
-  aiProfile?: ResolvedAiProfile
+  start: RunModelStart
 ): Set<string> {
   const incompatible = new Set<string>();
-  visitProviderInvokingNodes(nodes, workflowProvider, aiProfile, (_node, provider) => {
+  visitProviderInvokingNodes(nodes, start, (_node, provider) => {
     const descriptor = providers.get(provider);
     if (descriptor && !descriptor.capabilities.containerExec) incompatible.add(provider);
   });
@@ -244,11 +228,10 @@ export interface ScopedCapabilityMismatch {
 export function collectScopedCapabilityMismatches(
   providers: ProviderRegistry,
   nodes: readonly DagNode[],
-  workflowProvider: string | undefined,
-  aiProfile?: ResolvedAiProfile
+  start: RunModelStart
 ): ScopedCapabilityMismatch[] {
   const mismatches: ScopedCapabilityMismatch[] = [];
-  visitProviderInvokingNodes(nodes, workflowProvider, aiProfile, (node, provider) => {
+  visitProviderInvokingNodes(nodes, start, (node, provider) => {
     const descriptor = providers.get(provider);
     if (!descriptor) return;
     const capabilities = unsupportedScopedCapabilities(node, descriptor.capabilities);
@@ -282,11 +265,10 @@ export type StrictSchemaViolation = PreparedStrictSchemaIssue & {
 export function collectStrictSchemaViolations(
   providers: ProviderRegistry,
   nodes: readonly (DagNode | IncludeDirective)[],
-  workflowProvider: string | undefined,
-  aiProfile?: ResolvedAiProfile
+  start: RunModelStart
 ): StrictSchemaViolation[] {
   const violations: StrictSchemaViolation[] = [];
-  visitProviderInvokingNodes(nodes, workflowProvider, aiProfile, (node, provider) => {
+  visitProviderInvokingNodes(nodes, start, (node, provider) => {
     if (!providers.get(provider)?.capabilities.requiresAllPropertiesRequired) return;
     // Only nodes whose output_format is enforced by the engine — gate/loop_group
     // schemas are inert even when present, so their issues cost nothing.
@@ -299,45 +281,171 @@ export function collectStrictSchemaViolations(
   return violations;
 }
 
+/** A `context.resume` consumer that cannot fork its source's session. */
+export interface NamedResumeProblem {
+  nodeId: string;
+  message: string;
+}
+
+/** A node in a resume scope, with the top-level node it runs under (itself at top level). */
+interface ResumeParty {
+  node: DagNode;
+  root: DagNode;
+}
+
+/** A `context.resume` consumer and the source it names; no source for an include or unknown id. */
+export interface NamedResumePair {
+  consumer: ResumeParty & { node: AgentNode };
+  sourceId: string;
+  source: ResumeParty | undefined;
+}
+
+/** The providers a pair is judged on. */
+export interface NamedResumeProviders {
+  /** The provider the consumer dispatches on; undefined when it is not judged. */
+  consumer(pair: NamedResumePair): string | undefined;
+  /** Every provider the source's session may be on; empty when none is known. */
+  source(pair: NamedResumePair): readonly string[];
+}
+
+/**
+ * Every `context.resume` consumer, paired with the source its scope names. A loop_group
+ * body and a composed fan-out body each extend their enclosing scope; sibling bodies may
+ * reuse an id, so each pairs within its own.
+ */
+function namedResumePairs(nodes: readonly (DagNode | IncludeDirective)[]): NamedResumePair[] {
+  const pairs: NamedResumePair[] = [];
+  collectResumePairs(nodes, new Map(), undefined, pairs);
+  return pairs;
+}
+
+function collectResumePairs(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  enclosing: ReadonlyMap<string, ResumeParty>,
+  root: DagNode | undefined,
+  pairs: NamedResumePair[]
+): void {
+  const parties = nodes.flatMap(node =>
+    isIncludeDirective(node) ? [] : [{ node, root: root ?? node }]
+  );
+  const scope = new Map(enclosing);
+  for (const party of parties) scope.set(party.node.id, party);
+  for (const party of parties) {
+    const body = resumeScopeBody(party.node);
+    if (body !== undefined) collectResumePairs(body, scope, party.root, pairs);
+    else if (party.node.kind === 'agent' && isNodeContextResume(party.node.context)) {
+      const sourceId = party.node.context.resume;
+      pairs.push({
+        consumer: { ...party, node: party.node },
+        sourceId,
+        source: scope.get(sourceId),
+      });
+    }
+  }
+}
+
+/** The nodes a group or composed fan-out runs in its own scope. */
+function resumeScopeBody(node: DagNode): readonly (DagNode | IncludeDirective)[] | undefined {
+  const invocation = providerInvocation(node);
+  if (invocation.kind === 'group') return invocation.node.loop_group.nodes;
+  if (invocation.kind === 'composed') return invocation.body;
+  return undefined;
+}
+
+/**
+ * Judge every named resume with {@link namedResumeProblem} on the providers the caller
+ * resolves, so a tier or `@alias` counts. One pair per consumer covers any chain or group
+ * export: every resumer of a source forks a session whose provider was checked against
+ * that source's, so each consumer meets the source's provider at dispatch. A mismatch is
+ * reported only when the consumer's provider is none of the source's possible ones; with
+ * none known (an unexpanded include), only the consumer's fork capability is judged.
+ */
+export function collectNamedResumeProblems(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  providers: ProviderRegistry,
+  providersOf: NamedResumeProviders
+): NamedResumeProblem[] {
+  return namedResumePairs(nodes).flatMap(pair => {
+    const provider = providersOf.consumer(pair);
+    const descriptor = provider === undefined ? undefined : providers.get(provider);
+    // An unresolved or uninstalled provider is reported by its own check.
+    if (provider === undefined || !descriptor) return [];
+    const sources = providersOf.source(pair);
+    const message = namedResumeProblem(
+      pair.consumer.node.id,
+      `'${pair.sourceId}'`,
+      sources.includes(provider) ? undefined : sources[0],
+      provider,
+      descriptor.capabilities
+    );
+    return message === undefined ? [] : [{ nodeId: pair.consumer.node.id, message }];
+  });
+}
+
+/**
+ * The providers a run start judges a named resume on. A node this pass reuses (an earlier
+ * pass completed it and it is not `always_run`) is not dispatched unless a dependency's
+ * value changed, so it is judged only at dispatch; as a source, its session is the
+ * recorded one, or the resolved one if it runs again. Every other node dispatches on its
+ * resolved provider.
+ */
+function runStartResumeProviders(
+  resolved: ReadonlyMap<DagNode, string>,
+  reused: ReusedRunState | undefined
+): NamedResumeProviders {
+  const isReused = (party: ResumeParty): boolean => reused?.nodeOutputs.has(party.root.id) === true;
+  return {
+    consumer: ({ consumer }) => (isReused(consumer) ? undefined : resolved.get(consumer.node)),
+    source: ({ source }) => {
+      const current = source === undefined ? undefined : resolved.get(source.node);
+      if (source === undefined || current === undefined) return [];
+      if (!isReused(source)) return [current];
+      // A body node's session lives under its group's export key, not its own id.
+      const recorded =
+        source.root === source.node
+          ? reused?.nodeSessionHandles.get(source.node.id)?.provider
+          : undefined;
+      return recorded === undefined ? [] : [recorded, current];
+    },
+  };
+}
+
+/** What a continued run reuses from an earlier pass: completed outputs and their sessions. */
+export type ReusedRunState = Pick<RestoredRunState, 'nodeOutputs' | 'nodeSessionHandles'>;
+
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
  * a run that a later node would fail: a node whose MCP servers, skills or plugins cannot
  * load, a `context: same` or `persist_session` node whose provider cannot resume a
- * session, a container run whose AI nodes resolve to a provider that cannot spawn
- * in-container (no silent downgrade to the host: the user asked for isolation and must get it or a
- * clear error), or an AI node whose `output_format` a strict provider rejects at its first
+ * session, a `context.resume` node whose source runs on another provider or whose
+ * provider cannot fork a session, a container run whose AI nodes resolve to a provider
+ * that cannot spawn in-container (no silent downgrade to the host: the user asked for
+ * isolation and must get it or a clear error), or an AI node whose `output_format` a strict provider rejects at its first
  * turn (OpenAI/Codex requires explicit object properties and complete required coverage;
- * this applies on the host too).
+ * this applies on the host too). On a continued run, `reused` is what the earlier pass
+ * left: a named resume is judged on the sessions those nodes recorded.
  */
 export function assertRunCapabilities(
   providers: ProviderRegistry,
   workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions'>,
-  workflowProvider: string | undefined,
-  aiProfile: ResolvedAiProfile | undefined,
-  execContext: ExecutionContext
+  start: RunModelStart,
+  execContext: ExecutionContext,
+  reused?: ReusedRunState
 ): void {
-  const capabilityMismatches = collectScopedCapabilityMismatches(
-    providers,
-    workflow.nodes,
-    workflowProvider,
-    aiProfile
-  );
+  const capabilityMismatches = collectScopedCapabilityMismatches(providers, workflow.nodes, start);
   if (capabilityMismatches.length > 0) {
     throw new Error(scopedCapabilityMismatchMessage(capabilityMismatches));
   }
 
+  const resolvedProviders = new Map<DagNode, string>();
   walkProviderInvokingNodes(
     workflow.nodes,
-    {
-      scope: workflowProviderScope(workflowProvider),
-      assistantModels: {},
-      aiProfile,
-      persistSessions: workflow.persist_sessions === true,
-    },
+    { ...start, persistSessions: workflow.persist_sessions === true },
     ({ node, resolved, persistSessionsDefault }) => {
       const provider = resolved.ok ? resolved.resolution.provider : undefined;
       const descriptor = provider === undefined ? undefined : providers.get(provider);
       if (provider === undefined || !descriptor) return;
+      resolvedProviders.set(node, provider);
       const problem = sessionCapabilityProblem(
         node,
         persistSessionsDefault,
@@ -347,14 +455,15 @@ export function assertRunCapabilities(
       if (problem?.level === 'error') throw new Error(problem.message);
     }
   );
+  const [resumeProblem] = collectNamedResumeProblems(
+    workflow.nodes,
+    providers,
+    runStartResumeProviders(resolvedProviders, reused)
+  );
+  if (resumeProblem) throw new Error(resumeProblem.message);
 
   if (execContext.kind === 'container') {
-    const incompatible = collectContainerIncompatibleProviders(
-      providers,
-      workflow.nodes,
-      workflowProvider,
-      aiProfile
-    );
+    const incompatible = collectContainerIncompatibleProviders(providers, workflow.nodes, start);
     if (incompatible.size > 0) {
       const list = [...incompatible].sort().join(', ');
       throw new Error(
@@ -365,12 +474,7 @@ export function assertRunCapabilities(
     }
   }
 
-  const violations = collectStrictSchemaViolations(
-    providers,
-    workflow.nodes,
-    workflowProvider,
-    aiProfile
-  );
+  const violations = collectStrictSchemaViolations(providers, workflow.nodes, start);
   if (violations.length === 0) return;
   const [first] = violations;
   const more = violations.length > 1 ? ` (+${violations.length - 1} more)` : '';

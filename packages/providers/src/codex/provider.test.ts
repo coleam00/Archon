@@ -2770,13 +2770,11 @@ test('Codex streams carry identical chunks from the in-process factory', async (
   );
 });
 
-test('Codex diagnostics carry binary resolution and legacy setup posture without token values', async () => {
+test('Codex diagnostics carry binary resolution, in process and over streams', async () => {
   const resolver = spyOn(binaryResolver, 'resolveCodexBinaryWithSource').mockResolvedValue({
     path: process.execPath,
     source: 'config',
   });
-  const previous = process.env.CODEX_ID_TOKEN;
-  process.env.CODEX_ID_TOKEN = 'p4-legacy-token-secret';
   try {
     const request = {
       signal: new AbortController().signal,
@@ -2784,14 +2782,10 @@ test('Codex diagnostics carry binary resolution and legacy setup posture without
     };
     const direct = await createProvider().diagnose(request);
     expect(await overStreams(createProvider, descriptor).diagnose!(request)).toEqual(direct);
-    expect(direct.checks.map(check => check.status)).toEqual(['ok', 'warn']);
-    expect(direct.checks[1].message).toContain('CODEX_ID_TOKEN -> ARCHON_CODEX_ID_TOKEN');
-    expect(JSON.stringify(direct)).not.toContain(process.env.CODEX_ID_TOKEN);
+    expect(direct.checks.map(check => [check.id, check.status])).toEqual([['codex-binary', 'ok']]);
     expect(resolver).toHaveBeenCalledWith(process.execPath);
   } finally {
     resolver.mockRestore();
-    if (previous === undefined) delete process.env.CODEX_ID_TOKEN;
-    else process.env.CODEX_ID_TOKEN = previous;
   }
 });
 

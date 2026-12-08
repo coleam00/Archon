@@ -18,7 +18,6 @@ import {
   bindingShellContext,
   hasAuthoredStub,
   loadDryRunCommand,
-  nodeType,
   recordFailed,
   resolveText,
   stubFor,
@@ -26,6 +25,7 @@ import {
   dryRunHandle,
   type DryRunContext,
 } from '../context';
+import { nodeTypeName } from '../../node-type-name';
 import type { DryRunTraceEntry } from '../schemas';
 import { namedStart, ownsBodySessionCursor } from '../../dag/resume-lineage';
 import { completedOutput, generatedStubFor, type DryRunStubValue } from '../stubs';
@@ -181,7 +181,7 @@ async function executeLocally(
   outputs.set(node.id, { state: 'completed', ...executed });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'completed',
     reason: 'executed locally',
     resolvedText,
@@ -220,7 +220,7 @@ function hydrateStub(
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: nodeType(node),
+      nodeType: nodeTypeName(node),
       state: 'stubbed',
       ...(tolerated ? { reason: TOLERATED_STUB_REASON } : {}),
       resolvedText,

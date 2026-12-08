@@ -20,6 +20,7 @@ import {
   readRepository,
   type Fetch,
 } from './api';
+import { namesRepository } from './api-url';
 import { actor, authorField, userSchema } from './actor';
 import { applied, failure, refused, unreadable, unverified, type Submit } from './mutation-outcome';
 
@@ -51,11 +52,7 @@ export function itemRecord(
   item: Pick<Issue, 'number' | 'repository_url' | 'html_url' | 'state' | 'pull_request'>,
   number = item.number
 ): ForgeSubjectRecord {
-  const { root, path } = location(repo);
-  if (
-    item.number !== number ||
-    item.repository_url.toLowerCase() !== `${root}/repos/${path}`.toLowerCase()
-  ) {
+  if (item.number !== number || !namesRepository(item.repository_url, location(repo).path)) {
     throw new GitHubError(
       {
         kind: 'invalid_response',
