@@ -71,7 +71,6 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
       loadConfig: mock(async () => structuredClone(config)),
       store: { getCodebaseEnvVars: mock(async () => ({ DB_SETTING: 'db' })) },
       getAgentProvider: mock(() => provider),
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderCredential,
     },
   };
@@ -906,6 +905,16 @@ test('files report a missing native login at preflight with a CLI user', async (
   );
   expect(checkCredential).toHaveBeenCalledTimes(1);
   expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
+});
+
+test('a host without a stored-credential port leaves an identified run to native authentication', async () => {
+  const { deps, checkCredential } = fixture();
+  const { getUserProviderCredential: _absent, ...host } = deps;
+  const ai = makeTestResolvedWorkflow({ name: 'ai', provider: 'claude' });
+  const prepared = await prepareRunAiConfiguration(host, ai, '/p', { userId: 'origin' });
+  await expect(assertRunCredentials(host, prepared, { cwd: '/p' })).resolves.toEqual([]);
+  expect(checkCredential).toHaveBeenCalledTimes(1);
+  expect(prepared.connectedVendors.size).toBe(0);
 });
 
 test.each([

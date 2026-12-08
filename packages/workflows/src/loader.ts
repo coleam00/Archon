@@ -47,6 +47,7 @@ import { unknownProviderError } from './loader/provider-checks';
 import { validateDagStructure } from './loader/dag-structure';
 import { locateYamlError, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
+import { isValidWorkflowName, WORKFLOW_NAME_RULE } from './command-validation';
 
 export { parseYaml } from './loader/yaml';
 
@@ -167,6 +168,23 @@ function parseWorkflowDocument(
 
   const header = parseWorkflowHeader(raw, filename);
   if (typeof header === 'string') return reject(header);
+
+  // The HTTP routes address a workflow by this rule, so a name they would refuse does not
+  // load. The error carries the name so `workflow run <name>` finds it instead of "not found".
+  // An installed pack's workflow is addressed as `owner/pack:<manifest key>`, which the
+  // manifest schema keeps valid; its `name:` only names it inside the pack.
+  if (pack?.pack.source !== 'installed' && !isValidWorkflowName(header.name)) {
+    getLog().debug({ filename }, 'workflow_invalid_name');
+    return {
+      workflow: null,
+      error: {
+        filename,
+        workflowName: header.name,
+        error: `Invalid workflow name '${header.name}': ${WORKFLOW_NAME_RULE}`,
+        errorType: 'validation_error',
+      },
+    };
+  }
 
   const schemaError = resolveNamedSchemas(header.nodes, pack);
   if (schemaError !== null) {

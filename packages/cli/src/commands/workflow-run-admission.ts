@@ -46,9 +46,10 @@ import {
   type WorkflowLoadError,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { recordedLaunchInputs } from './workflow-run-restart';
 import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { admitFromSource, withSourceContext } from './workflow-run-source-check';
@@ -144,8 +145,8 @@ export interface OwnedRunAdmission extends RunSelection {
    * The inputs this invocation supplied, read once: an adopt lane re-gates this same map
    * against its branch's YAML rather than reading `--input-file` again.
    */
-  readonly suppliedInputs: Record<string, string> | undefined;
-  resolvedInputs: Record<string, string> | undefined;
+  readonly suppliedInputs: Record<string, JsonValue> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
   aiConfigurationRun: WorkflowRun | undefined;
 }
 
@@ -546,7 +547,7 @@ export async function admitRunExecution(
   const suppliedInputs = options.resume
     ? undefined
     : selection.preCreatedRun
-      ? recordedLaunchInputs(selection.preCreatedRun)
+      ? readSubrunMetadata(selection.preCreatedRun.metadata).inputs
       : await readSuppliedInputs(options);
   const resolvedInputs = options.resume
     ? undefined
@@ -591,7 +592,7 @@ export async function admitRunExecution(
  */
 export async function readSuppliedInputs(
   options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles' | 'recordedInputs'>
-): Promise<Record<string, string> | undefined> {
+): Promise<Record<string, JsonValue> | undefined> {
   const supplied = options.inputs ? parseInputAssignments(options.inputs) : {};
   for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
     if (Object.hasOwn(supplied, name)) {

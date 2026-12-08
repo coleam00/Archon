@@ -23,9 +23,6 @@ mock.module('@archon/core/config/run-config', () => ({
     }
   },
 }));
-mock.module('@archon/core/credentials/config', () => ({
-  isPerUserProviderKeysEnabled: () => false,
-}));
 mock.module('@archon/core/db/env-vars', () => ({ getCodebaseEnvVars: async () => ({}) }));
 mock.module('@archon/core/workflows/branch-launch-source', () => ({
   withBranchLaunchSource: async (

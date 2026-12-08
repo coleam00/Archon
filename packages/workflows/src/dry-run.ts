@@ -8,7 +8,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readComposedBindings } from './compiled-command';
 import { declaredOutcome, outcomeFromValue } from './completed-outcome';
-import { parseWholeExecutionCheckoutRef } from './output-ref';
+import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
@@ -145,7 +145,7 @@ interface DryRunOptions {
    * `result_of` input previews as `null` and an unsupplied `history_of` input as `[]`: the
    * values an item with no such run gives.
    */
-  inputs?: Record<string, string>;
+  inputs?: Record<string, JsonValue>;
   /**
    * Where exec-code nodes execute. Undefined means `cwd` — the direct
    * `--dry-run --exec-code` path. `workflow test` supplies an isolated scratch

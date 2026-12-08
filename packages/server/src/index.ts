@@ -9,23 +9,13 @@
 // into the server process. stripCwdEnv() removes them before ~/.archon/.env loads.
 import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
-import { envPath } from './boot/load-env';
-import { BUNDLED_IS_BINARY, getArchonEnvPath } from '@archon/paths';
-// Pure env→bool boot helper. Decides the Claude global-auth sentinel posture.
-import { shouldDefaultClaudeGlobalAuth } from './boot/claude-auth-posture';
+import './boot/load-env';
+import { BUNDLED_IS_BINARY } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
-
-// Smart default: fall back to Claude Code's built-in OAuth (`claude /login`)
-// ONLY for solo installs with no explicit credentials. Per-user installs
-// (TOKEN_ENCRYPTION_KEY) deliver Claude auth per-request, so the global-auth
-// sentinel is skipped there — it's misleading, not load-bearing (#1983).
-if (shouldDefaultClaudeGlobalAuth(process.env)) {
-  process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
-}
 
 import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
@@ -81,7 +71,6 @@ import {
   getPort,
   initializeWorkflowGitHubAppAuth,
   isPerUserGitHubEnabled,
-  isPerUserProviderKeysEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
   type IGitHubAppAuthProvider,
@@ -96,7 +85,7 @@ import {
   captureArchonActive,
 } from '@archon/paths';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
-import { closeAuth, isWebAuthEnabled, assertWebAuthAtBoot } from './auth';
+import { closeAuth, isWebAuthEnabled, installHasDistinctUsers, assertWebAuthAtBoot } from './auth';
 // From the pure config module: tests mock './auth', and the header name must stay real.
 import { webAuthHeaderName } from './auth/config';
 import {
@@ -168,16 +157,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info('server_starting');
   reportDeploymentShape(chatPlugins);
 
-  // Validate the encryption key the moment per-user provider keys are
-  // enabled, regardless of GitHub App configuration. TOKEN_ENCRYPTION_KEY alone
-  // is the gate — a malformed key must fail boot here rather than at the first
-  // PUT /api/auth/providers/* (when an operator is already wired in).
-  // No-op when the feature is disabled.
+  // Resolve the credential vault key at boot, regardless of GitHub App
+  // configuration: a malformed TOKEN_ENCRYPTION_KEY must fail boot here rather
+  // than at the first PUT /api/auth/providers/* (when an operator is already wired in).
   assertProviderKeysKeyAtBoot();
 
   // Database auto-detected: SQLite (default) or PostgreSQL (if DATABASE_URL set)
   // No required environment variables - SQLite works out of the box
-  await requireAiCredentials();
+  reportAiCredentials();
   await connectDatabase();
   const storeId = ensureStoreId();
 
@@ -353,7 +340,7 @@ function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
   const deploymentShape = {
     dbKind: getDatabaseType(),
     webAuthEnabled: isWebAuthEnabled(),
-    multiUser: isPerUserProviderKeysEnabled(),
+    multiUser: installHasDistinctUsers(),
     githubAuthMode: selectGitHubAuthMode(process.env).kind,
     chatPluginIds: chatPlugins.map(plugin => plugin.descriptor.id),
   };
@@ -373,15 +360,12 @@ function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
 }
 
 /**
- * Validate AI assistant credentials: warn on each missing provider, exit when none is set.
- * A per-user install (TOKEN_ENCRYPTION_KEY) is a valid posture even with no
- * shared Claude key — auth is delivered per request from the encrypted store,
- * so it must NOT trip the no-credentials exit (#1983).
+ * Warn about each agent with no credential Archon can see. Never exits: the agent may
+ * be signed in natively, and run preflight refuses one that cannot authenticate. Runs
+ * after `registerHostProviders()`, because the matrix reads the provider registry.
  */
-async function requireAiCredentials(): Promise<void> {
-  const check = checkAiAuth(process.env, BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath);
-  for (const event of check.events) getLog()[event.level](event.fields, event.msg);
-  if (check.exit) await exitAfterTelemetryFlush(1);
+function reportAiCredentials(): void {
+  for (const event of checkAiAuth(process.env)) getLog()[event.level](event.fields, event.msg);
 }
 
 async function connectDatabase(): Promise<void> {
