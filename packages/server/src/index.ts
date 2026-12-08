@@ -229,7 +229,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   // App credentials are a server credential, not part of the webhook adapter: they serve
   // /internal/git-credential and API clones with or without WEBHOOK_SECRET. Incomplete
-  // App settings, or App credentials beside GITHUB_TOKEN, fail boot here.
+  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
   const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
   if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
     getLog().warn(
