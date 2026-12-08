@@ -45,7 +45,7 @@ mock.module('@octokit/auth-app', () => ({
 import { createGitHubAppAuthProvider } from './auth';
 import { loadAppPrivateKey } from './private-key';
 import { AppNotInstalledError, AppPrivateKeyError, OutsideTokenReachError } from './errors';
-import type { TokenReachResolver } from './types';
+import type { TokenReach, TokenReachResolver } from './types';
 
 const REAL_PEM =
   '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----';
@@ -275,7 +275,7 @@ describe('token reach', () => {
 });
 
 describe('getProjectToken', () => {
-  const factory = { owner: 'acme', repo: 'factory' };
+  const factory = { kind: 'repository' as const, owner: 'acme', repo: 'factory' };
 
   test('reach is matched whatever the case of the project, the listed and the requested names', async () => {
     const provider = makeProvider({
@@ -287,7 +287,7 @@ describe('getProjectToken', () => {
 
     expect(
       await provider.getProjectToken(
-        { owner: 'ACME', repo: 'Factory' },
+        { kind: 'repository', owner: 'ACME', repo: 'Factory' },
         { owner: 'acme', repo: 'WIDGETS' }
       )
     ).toBe('ghs_widgets');
@@ -302,6 +302,35 @@ describe('getProjectToken', () => {
       provider.getProjectToken(factory, { owner: 'acme', repo: 'secrets' })
     ).rejects.toBeInstanceOf(OutsideTokenReachError);
     expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  test("a folder project's token covers its listed repositories in that installation, and nothing without an entry", async () => {
+    let reach: TokenReach = [
+      { kind: 'repository', owner: 'acme', repo: 'api' },
+      { kind: 'repository', owner: 'acme', repo: 'web' },
+    ];
+    const keys: string[] = [];
+    const provider = makeProvider({
+      reach: async key => {
+        keys.push(key);
+        return reach;
+      },
+    });
+    provider.primeInstallationLookup('acme', 'api', 7);
+    provider.primeInstallationLookup('acme', 'web', 7);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_folder', 3600));
+    const folder = { kind: 'folder' as const, slug: 'services' };
+
+    expect(await provider.getProjectToken(folder, { owner: 'acme', repo: 'api' })).toBe(
+      'ghs_folder'
+    );
+    expect(keys).toEqual(['_folder/services']);
+    expect(tokenRequests()).toEqual([{ installation_id: 7, repositories: ['api', 'web'] }]);
+
+    reach = [];
+    await expect(
+      provider.getProjectToken(folder, { owner: 'acme', repo: 'api' })
+    ).rejects.toBeInstanceOf(OutsideTokenReachError);
   });
 
   test("a listed repository in another installation gets that installation's token, limited to the reach there", async () => {

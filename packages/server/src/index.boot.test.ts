@@ -9,7 +9,7 @@ import {
   getRegisteredPlatformPolicies,
 } from '@archon/core/platforms/registry';
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
-import type { IGitHubAppAuthProvider, GitHubAuth } from '@archon/core';
+import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
 import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
@@ -198,10 +198,8 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
-  getProjectToken: (
-    _project: { owner: string; repo: string },
-    requested: { owner: string; repo: string }
-  ) => mockInstallationToken(requested.owner, requested.repo),
+  getProjectToken: (_project: TokenProject, requested: { owner: string; repo: string }) =>
+    mockInstallationToken(requested.owner, requested.repo),
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -229,7 +227,7 @@ class MockGitHubAdapter {
     return GITHUB_COM_HOST;
   }
   async getProjectToken(
-    project: { owner: string; repo: string },
+    project: TokenProject,
     requested: { owner: string; repo: string }
   ): Promise<string> {
     if (this.auth.kind !== 'app') throw new Error('Expected App mode');

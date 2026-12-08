@@ -131,6 +131,7 @@ export {
   AppNotInstalledError,
   AppPrivateKeyError,
   type IGitHubAppAuthProvider,
+  type TokenProject,
   type GitHubAuth,
   isPerUserGitHubEnabled,
   loadDeviceFlowConfig,
