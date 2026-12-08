@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { WorkflowNodeType } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { expandWorkflowIncludes } from './include-expander';
 import { mapOf, wf } from './include-expander.fixtures';
@@ -102,7 +103,7 @@ function graphOf(
 
 const plain = (id: string, dependsOn: string[] = []) => ({
   id,
-  kind: 'exec',
+  kind: 'bash' as WorkflowNodeType,
   dependsOn,
   loopGroup: null as string | null,
   blocks: [] as { include: string; workflow: string }[],
@@ -641,6 +642,36 @@ describe('a pack graph', () => {
     ]);
   });
 
+  test("each node's kind names what it does, not the engine discriminator", () => {
+    const deliver = wf('deliver', [
+      { id: 'sh', bash: 'true' },
+      { id: 'ts', script: 'console.log(1)', runtime: 'bun' },
+      { id: 'ask', prompt: 'hi' },
+      { id: 'cmd', command: 'review' },
+      { id: 'gate', approval: { message: 'ok?' } },
+      { id: 'stop', cancel: 'done' },
+      { id: 'pause', depends_on: ['gate'], wait: { until: '2030-01-01T00:00:00Z' } },
+      { id: 'child', depends_on: ['pause'], workflow: 'other' },
+      {
+        id: 'rounds',
+        loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'body', bash: 'true' }] },
+      },
+    ]);
+    const graph = graphOf(stages(deliver), { declared: undefined, installed: [] });
+    expect(graph.stages[0]?.nodes.map(n => [n.id, n.kind])).toEqual([
+      ['sh', 'bash'],
+      ['ts', 'script'],
+      ['ask', 'prompt'],
+      ['cmd', 'command'],
+      ['gate', 'approval'],
+      ['stop', 'cancel'],
+      ['pause', 'wait'],
+      ['child', 'workflow'],
+      ['rounds', 'loop_group'],
+      ['rounds.body', 'bash'],
+    ]);
+  });
+
   test('a fan-out include stays one node, and its body is listed once under its workflow', () => {
     const fan = (id: string, include: string, dependsOn: string) => ({
       id,
@@ -663,7 +694,7 @@ describe('a pack graph', () => {
 
     const fanned = (id: string, dependsOn: string, workflow: string) => ({
       ...plain(id, [dependsOn]),
-      kind: 'compose_fan_out',
+      kind: 'compose_fan_out' as const,
       fanOut: { workflow },
     });
     expect(graph.stages[0]?.nodes).toEqual([
