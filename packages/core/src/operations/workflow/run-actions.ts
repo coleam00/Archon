@@ -5,10 +5,11 @@ import {
   readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
+  recordedResumeRefusal,
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { restartFrom, resumesInCheckout } from '@archon/workflows/schemas/resource-start';
+import { restartFrom } from '@archon/workflows/schemas/resource-start';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
@@ -123,9 +124,11 @@ export async function resumeWorkflow(
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
-  // Its frozen source and artifacts are gone; a restart reads only its row.
-  const retired = runFilesRetiredMessage(run);
-  if (retired) {
+  // What the record alone refuses, decided where attention's `resumable` decides it.
+  const refusal = recordedResumeRefusal(run);
+  if (refusal === 'files_retired') {
+    // Its frozen source and artifacts are gone; a restart reads only its row.
+    const retired = runFilesRetiredMessage(run) ?? '';
     const restart = restartCommandFor(run);
     throw notResumableError(
       restart ? `${retired} Start it again with: ${restart}` : retired,
@@ -134,7 +137,7 @@ export async function resumeWorkflow(
   }
   if (run.status === 'running') {
     await assertNoLiveOwner(ctx, run);
-    assertHasCheckout(run);
+    if (refusal === 'no_checkout') throw noCheckoutError(run);
     return run;
   }
   // Abandon removes a run's worktree, so a cancelled run has no checkout left to continue.
@@ -164,7 +167,7 @@ export async function resumeWorkflow(
         'Answer it with answer instead of resuming it.',
     });
   }
-  assertHasCheckout(run);
+  if (refusal === 'no_checkout') throw noCheckoutError(run);
   return run;
 }
 
@@ -192,15 +195,14 @@ export function restartCommandFor(
 }
 
 /**
- * Refuse a run that has no checkout to continue in. A start fails this way when its
+ * The refusal of a run that has no checkout to continue in. A start fails this way when its
  * worktree could not be prepared: the run was recorded first, with no working path, and
  * failed before it got one. Preparing a checkout now would be a new start, so the refusal
  * names the command that makes one.
  */
-function assertHasCheckout(run: WorkflowRun): void {
-  if (resumesInCheckout(run)) return;
+function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
   const restart = restartCommandFor(run);
-  throw notResumableError(
+  return notResumableError(
     `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
       (restart ? ` Start it again with: ${restart}` : ''),
     restart

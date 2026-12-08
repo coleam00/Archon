@@ -265,8 +265,9 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
      */
     restart: z.enum(['record', 'binding']),
     /**
-     * Whether `workflow resume` accepts the run (`resumesInCheckout`): not one that failed
-     * before its checkout was prepared, as a launch failure can.
+     * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
+     * not one whose files retention retired, or one that failed before its checkout was
+     * prepared, as a launch failure can.
      */
     resumable: z.boolean(),
   }),
