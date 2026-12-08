@@ -1497,8 +1497,10 @@ a running run whose open `calls` made no progress since `quietSince`; it takes n
 `stopped` is an
 item that nothing moves: its last step failed, ended in an outcome no step followed and left
 no ask or wait, left asks or waits that have all closed with no step after them, or was a
-top-level run that was cancelled or abandoned (`cancelled: true`); an item with parts, or
-one that depends on an open item, is not listed for a quiet stop. It takes no
+top-level run that was cancelled or abandoned (`cancelled: true`). Nothing is listed while
+anything on the item still moves it (an open ask or wait, a queued or unprepared step start,
+or another step pending, running or paused), and an item with parts, or one that depends on
+an open item, is not listed for a quiet stop. It takes no
 answer, and its text gives the two actions that close it: a new step on the item (not a run
 of a workflow that observes it), or [ending the item](#workflow-end); so does
 [recording its merge](#workflow-merged) ([kinds](/getting-started/operate/)). A run

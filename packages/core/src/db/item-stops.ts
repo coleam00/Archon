@@ -48,13 +48,15 @@ import { getLog } from './workflow-run-shared';
  * it to the second, by insertion order within a second. Any step after this one, in any
  * status, ends the stop, and so does one deleted since (`moved_on_at` on the item, recorded
  * by the delete). A stage the run's end, settled asks or nodes started on its item is such a
- * step once its run exists; until then the store adapter holds the stop back while that start
- * is a step or unprepared, and holds it back for any unprepared start on the item whatever
- * caused it (`listItemStarts`), so whether anything followed is never decided at
- * completion, and a run that observes the item leaves the stop listed. A run that still
- * has an open ask is not listed: the ask is in attention and is what needs someone, and the
- * stop shows once it closes. Nor is one with an open wait, unless its stop names a refused
- * start: a wait not yet overdue is in no list, so the refusal beside it would show nowhere.
+ * step once its run exists; until then the store adapter holds the stop back while any start
+ * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so
+ * whether anything followed is never decided at completion, and a run that observes the
+ * item leaves the stop listed. Nothing is listed
+ * while anything on the item still moves it, whichever run it came from, so the stop and the
+ * item's standing (`itemStanding`) agree: an open ask, which is in attention and is what
+ * needs someone; another step pending, running or paused; or an open wait, unless the stop
+ * names a refused start: a wait not yet overdue is in no list, so the refusal beside it would
+ * show nowhere. The stop shows once the last of them closes.
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
@@ -165,11 +167,17 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
                         WHERE i.id = r.item_id
                           AND (i.moved_on_at > r.started_at
                             OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie})))
+       -- Anything still moving the item, from this run or an earlier one, holds the stop back:
+       -- an open ask, an open wait, or a step that is pending, running or paused.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
-                        WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL)
+                        WHERE item_id = r.item_id AND closed_as IS NULL)
        AND (${getDialect().jsonText('r.metadata', `${ITEM_STOPPED_METADATA_KEY}.refused`)} IS NOT NULL
          OR NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
-                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL))))
+                         WHERE item_id = r.item_id AND closed_as IS NULL))
+       AND NOT EXISTS (
+         SELECT 1 FROM remote_agent_workflow_runs p
+         WHERE p.item_id = r.item_id AND ${stepRun('p')}
+           AND p.status IN ('pending', 'running', 'paused'))))
      ORDER BY r.started_at, r.${tie}`;
 }
 

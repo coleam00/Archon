@@ -44,7 +44,7 @@ const openAsks = async (fixture: Fixture) =>
     JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
     ) as {
-      items: { ref: string; message: string }[];
+      items: { kind: string; ref: string; message: string }[];
     }
   ).items;
 
@@ -148,6 +148,11 @@ describe('an asks-settled binding', () => {
     expect(text).toContain(`waits to be prepared on host ${HOST}`);
     expect(text).toContain('wake watcher');
     expect(text).toContain(`archon trigger drain --host ${HOST}`);
+    // The settled asks closed with no next run yet, but the start that waits to be prepared
+    // holds the asking run's stop back: attention lists no stop for the item.
+    expect(
+      (await openAsks(fixture)).filter(item => item.kind === 'stopped').map(item => item.ref)
+    ).toEqual([]);
 
     await fixture.cli(route.wake, ['workflow', 'wake']);
     await fixture.cli(route.wake, ['workflow', 'wake']);

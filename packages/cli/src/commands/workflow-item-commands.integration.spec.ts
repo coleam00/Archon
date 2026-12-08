@@ -811,6 +811,64 @@ test.serial(
 );
 
 test.serial(
+  'workflow cancel --item and abandon --item leave the item stopped: a run cancel decides nothing about it',
+  async () => {
+    const pending = async (key: string) => {
+      let id = '';
+      const result = await captureWorkflowCommand(archonHome, async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The seed run did not register the project');
+        id = (
+          await host.deps.store.createWorkflowRun({
+            workflow_name: 'item-proof',
+            user_message: 'go',
+            codebase_id: codebase.id,
+            working_path: projectRoot,
+            item_key: key,
+          })
+        ).id;
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return id;
+    };
+    const stops = async () =>
+      (
+        succeeded(
+          await invoke(host =>
+            workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
+          )
+        ) as { items: { kind: string; ref: string; cancelled?: true }[] }
+      ).items.filter(item => item.kind === 'stopped');
+
+    const cancelled = await pending('item-cancel');
+    const abandoned = await pending('item-abandon');
+    expect(await stops()).toEqual([]);
+    succeeded(
+      await invoke(host =>
+        workflowCommands.workflowCancelItemCommand(host, 'item-cancel', projectRoot, {
+          json: true,
+        })
+      )
+    );
+    succeeded(
+      await invoke(host =>
+        workflowCommands.workflowAbandonItemCommand(host, 'item-abandon', projectRoot, {
+          json: true,
+        })
+      )
+    );
+    const listed = await stops();
+    expect(listed).toHaveLength(2);
+    for (const runId of [cancelled, abandoned])
+      expect(listed).toContainEqual(
+        expect.objectContaining({ ref: `stopped:${runId}`, cancelled: true })
+      );
+    for (const key of ['item-cancel', 'item-abandon'])
+      expect((await readItemJson(key)).standing.state).toBe('stopped');
+  }
+);
+
+test.serial(
   'workflow end takes a stopped item out of attention, and the item read says who ended it and why',
   async () => {
     const attention = async () =>
