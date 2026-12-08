@@ -87,6 +87,14 @@ describe('resolveSkillDirectories', () => {
     expect(result.missing).toEqual([]);
   });
 
+  test('prefers cwd/.agents over cwd/.claude when the same name exists in both', () => {
+    const agentsDir = fake.stageSkill('cwd', '.agents', 'epsilon');
+    fake.stageSkill('cwd', '.claude', 'epsilon');
+    const result = resolveSkillDirectories(fake.cwd, ['epsilon']);
+    expect(result.paths).toEqual([agentsDir]);
+    expect(result.missing).toEqual([]);
+  });
+
   test('falls back to home/.agents/skills when both cwd locations miss', () => {
     const dir = fake.stageSkill('home', '.agents', 'gamma');
     const result = resolveSkillDirectories(fake.cwd, ['gamma']);

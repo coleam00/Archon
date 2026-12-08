@@ -152,7 +152,7 @@ export function buildDefaultModelChoices(
       label: currentModel ? `Keep current (${currentModel})` : 'Keep SDK default',
       ...(currentModel ? {} : { hint: 'set one later with `archon ai default`' }),
     },
-    ...curated.map(o => ({ value: o.value, label: o.value, hint: o.hint })),
+    ...curated.map(o => ({ value: o.value, label: o.value, ...(o.hint ? { hint: o.hint } : {}) })),
     { value: CUSTOM_MODEL, label: 'Other…', hint: 'type a model id' },
   ];
 }

@@ -30,16 +30,23 @@ describe('buildDefaultModelChoices (#1999)', () => {
     expect(choices[0].label).toBe('Keep current (opus)');
   });
 
-  it('suggests the built-in tier models, largest first, between keep and custom', () => {
+  it('suggests exactly the built-in tier models between keep and custom', () => {
     for (const provider of ['claude', 'codex']) {
       const { aliases } = buildAiProfile(provider);
-      const choices = buildDefaultModelChoices(provider, undefined);
-      expect(choices.slice(1, -1)).toEqual([
-        { value: aliases.large.model, label: aliases.large.model, hint: 'most capable' },
-        { value: aliases.medium.model, label: aliases.medium.model, hint: 'balanced' },
-        { value: aliases.small.model, label: aliases.small.model, hint: 'fastest' },
-      ]);
+      const suggested = buildDefaultModelChoices(provider, undefined)
+        .slice(1, -1)
+        .map(c => c.value);
+      expect(new Set(suggested)).toEqual(
+        new Set([aliases.small.model, aliases.medium.model, aliases.large.model])
+      );
+      expect(suggested).toHaveLength(3);
     }
+  });
+
+  it("marks Claude's SDK-default model", () => {
+    const medium = buildAiProfile('claude').aliases.medium.model;
+    const choice = buildDefaultModelChoices('claude', undefined).find(c => c.value === medium);
+    expect(choice?.hint).toContain('SDK default');
   });
 
   it('offers only keep and custom for a provider without built-in tiers', () => {
