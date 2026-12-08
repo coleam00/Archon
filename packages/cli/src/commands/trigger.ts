@@ -591,7 +591,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   await writeJsonLine({
     ...value,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
-    usageLimit: value.status === 'queued' ? await heldForUsageLimit(host, value.id) : null,
+    usageLimit: await heldForUsageLimit(host, value),
     run: runId
       ? {
           ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
@@ -630,10 +630,11 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
  */
 async function heldForUsageLimit(
   host: WorkflowHost,
-  requestId: string
+  request: { id: string; status: string }
 ): Promise<{ provider: string; resetAt: string; runId: string } | null> {
+  if (request.status !== 'queued') return null;
   const held = (await host.deps.store.listUsageLimitedStarts()).find(
-    start => start.requestId === requestId
+    start => start.requestId === request.id
   );
   if (!held) return null;
   const { provider, resumeAt, runId } = held.usageLimit;

@@ -147,8 +147,8 @@ const startCheckoutSchema = z.string().nullable();
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `usage_limited_start` is a queued
- * start a provider's usage limit holds, which the first drain after the reset admits and which
- * takes no answer; `no_waker` is the install's due
+ * start a provider's usage limit (`resetAt`, the paused run `heldBy`) holds, which the first
+ * drain after the reset admits and which takes no answer; `no_waker` is the install's due
  * continuations while no waker can pass (`noWakerItems`), which takes no answer.
  *
  * `run` is the run that holds the item. A gate, a usage-limit wait, a stall and an
@@ -334,12 +334,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('usage_limited_start'),
     ...itemBase,
-    /**
-     * A queued start that a provider's usage limit holds, as the next drain decides it: it has
-     * no run, worktree or branch yet. The first drain after `resetAt` admits it in queue order,
-     * or sooner once the paused run `heldBy` leaves its wait. `pausedAt` is when it was queued,
-     * null where the store records no time. It needs no answer.
-     */
+    /** A queued start with no run yet; `pausedAt` is when it queued, null if not recorded. */
     start: z.object({
       requestId: z.string(),
       resource: z.string(),
@@ -429,11 +424,6 @@ export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused
 export type PreparationLostQueueItem = Extract<AttentionQueueItem, { kind: 'preparation_lost' }>;
 /** An unreadable queued request's queue item. */
 export type UnreadableStartQueueItem = Extract<AttentionQueueItem, { kind: 'unreadable_start' }>;
-/** A queued start a provider's usage limit holds, as its queue item. */
-export type UsageLimitedStartQueueItem = Extract<
-  AttentionQueueItem,
-  { kind: 'usage_limited_start' }
->;
 
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {

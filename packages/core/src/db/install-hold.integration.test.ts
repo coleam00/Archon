@@ -7,10 +7,10 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { InstallHeldError, deadlineWaitCursor } from '@archon/workflows/store';
 import {
-  START_PROVIDERS_METADATA_KEY,
   type PreparedWorkflowLaunch,
   type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from '@archon/workflows/schemas/prepared-launch';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { createSqlWorkflowHost } from '../workflows/sql-host';

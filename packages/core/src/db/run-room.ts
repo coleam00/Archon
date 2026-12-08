@@ -29,6 +29,7 @@ import {
 } from './resource-slots';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { toIsoTimestamp } from './timestamps';
+import { sqlInList } from './sql-in-list';
 
 /**
  * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
@@ -134,10 +135,14 @@ export async function readUsageLimitedStarts(
       : await resourceDrainVerdicts(query, readOnly)
   );
   if (held.length === 0) return [];
-  const queued = await query<{ id: string; created_at: string | Date }>(
-    `SELECT id, created_at FROM remote_agent_resource_start_requests
-      WHERE id IN (${held.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+  const params: unknown[] = [];
+  const ids = sqlInList(
+    params,
     held.map(start => start.requestId)
+  );
+  const queued = await query<{ id: string; created_at: string | Date }>(
+    `SELECT id, created_at FROM remote_agent_resource_start_requests WHERE id IN (${ids})`,
+    params
   );
   const queuedAt = new Map(
     queued.rows.map(row => [String(row.id), toIsoTimestamp(row.created_at)])

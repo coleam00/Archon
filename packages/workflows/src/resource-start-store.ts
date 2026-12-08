@@ -8,8 +8,8 @@ import {
   AdmissionMetadataError,
   DEFAULT_RESOURCE_CAPACITY,
   readAdmissionCheckoutGuard,
-  readStartProviders,
 } from './schemas/resource-start';
+import { readStartProviders } from './schemas/prepared-launch';
 import {
   usageLimitHolder,
   type ProviderUsageLimits,

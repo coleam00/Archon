@@ -470,9 +470,10 @@ async function readLiveUsageLimits(
       metadata: normalizeMetadata(run.metadata, { workflowRunId: String(run.id) }),
     }));
   return liveUsageLimits(paused, Date.now(), async ids => {
+    const params: unknown[] = [];
     const rows = await query<{ workflow_run_id: string; step_name: string | null; data: unknown }>(
-      runEventsSql('workflow_run_id, step_name, data', ids.length, 1),
-      [...ids, 'node_failed']
+      runEventsSql('workflow_run_id, step_name, data', params, ids, ['node_failed']),
+      params
     );
     const byRun = new Map<string, { step_name: string | null; data: Record<string, unknown> }[]>();
     for (const row of rows.rows) {

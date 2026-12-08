@@ -1,10 +1,8 @@
 import { expect, test } from 'bun:test';
 import { itemHoldKey } from './item-hold';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
-import {
-  START_PROVIDERS_METADATA_KEY,
-  type PreparedWorkflowLaunch,
-} from './schemas/resource-start';
+import { type PreparedWorkflowLaunch } from './schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 import { decideStart, storedBlocker, type StartFacts } from './start-admission';
 
 function launch(id: string, isolation: PreparedWorkflowLaunch['execution']['isolation']) {

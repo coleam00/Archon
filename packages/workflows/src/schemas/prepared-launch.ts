@@ -3,7 +3,7 @@
  * whether admission guards its checkout.
  */
 import { z } from 'zod';
-import { jsonValueSchema } from '../output-ref';
+import { jsonValueSchema, type JsonValue } from '../output-ref';
 import { workflowRunOriginSchema } from './workflow-run';
 
 const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
@@ -112,6 +112,21 @@ export function readAdmissionCheckoutGuard(launch: PreparedWorkflowLaunch): bool
       'a boolean'
     );
   return value;
+}
+
+/**
+ * The admission facts a binding start's launch records at preparation: whether it guards its
+ * checkout (`readAdmissionCheckoutGuard`) and the distinct providers its nodes invoke
+ * (`readStartProviders`), from the run's credential requirements.
+ */
+export function admissionMetadata(
+  workflow: { mutates_checkout?: boolean },
+  requirements: readonly { provider: string }[]
+): Record<string, JsonValue> {
+  return {
+    [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
+    [START_PROVIDERS_METADATA_KEY]: [...new Set(requirements.map(({ provider }) => provider))],
+  };
 }
 
 const startProvidersSchema = z.array(z.string().min(1));

@@ -1,10 +1,8 @@
 import { expect, test } from 'bun:test';
 import { decideHostStarts } from './host-start-decision';
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
-import {
-  START_PROVIDERS_METADATA_KEY,
-  type PreparedWorkflowLaunch,
-} from './schemas/resource-start';
+import { type PreparedWorkflowLaunch } from './schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 
 function start(
   id: string,

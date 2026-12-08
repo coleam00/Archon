@@ -34,10 +34,9 @@ export {
   preparedWorkflowLaunchSchema,
   type PreparedWorkflowLaunch,
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
-  START_PROVIDERS_METADATA_KEY,
   AdmissionMetadataError,
+  admissionMetadata,
   readAdmissionCheckoutGuard,
-  readStartProviders,
 } from './prepared-launch';
 
 /** Run metadata key naming the receipt binding that requested a resource start. */

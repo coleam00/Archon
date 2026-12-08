@@ -26,10 +26,10 @@ import {
 import { usageLimitHolder, type UsageLimit } from './provider-usage-limits';
 import {
   readAdmissionCheckoutGuard,
-  readStartProviders,
   type InstallHold,
   type ResourceStartIntent,
 } from './schemas/resource-start';
+import { readStartProviders } from './schemas/prepared-launch';
 import type { RunLimit } from './schemas/run-limit';
 import {
   readCapacityWait,

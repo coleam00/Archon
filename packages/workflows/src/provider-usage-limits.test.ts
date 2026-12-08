@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
 import { liveUsageLimits, usageLimitHolder } from './provider-usage-limits';
-import {
-  START_PROVIDERS_METADATA_KEY,
-  type PreparedWorkflowLaunch,
-} from './schemas/resource-start';
+import { type PreparedWorkflowLaunch } from './schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 const now = Date.parse('2026-12-08T12:00:00.000Z');

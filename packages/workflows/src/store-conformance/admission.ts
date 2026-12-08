@@ -1,6 +1,7 @@
 import { resourceStartFixtures } from '../resource-start-conformance';
 import { DIRECT_START_HOST_ID } from '../resource-start-store';
-import { START_PROVIDERS_METADATA_KEY, type ResourceStartIntent } from '../schemas/resource-start';
+import { type ResourceStartIntent } from '../schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from '../schemas/prepared-launch';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   WorkflowNotResumableError,

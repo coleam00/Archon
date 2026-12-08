@@ -23,11 +23,10 @@ import { z } from 'zod';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
   AdmissionMetadataError,
-  START_PROVIDERS_METADATA_KEY,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
-  readStartProviders,
 } from './schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
 
 describe('prepared checkout guard declaration', () => {

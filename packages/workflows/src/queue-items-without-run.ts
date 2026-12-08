@@ -46,7 +46,6 @@ import {
   type RefusedStartQueueItem,
   type StoppedQueueItem,
   type UnreadableStartQueueItem,
-  type UsageLimitedStartQueueItem,
 } from './attention-queue';
 import { projectRef, projectRefForRun } from './project-ref';
 import type { AttentionQueueItemSources } from './run-queue-items';
@@ -596,8 +595,8 @@ export type UsageLimitedStartItemStore = Pick<
  */
 export async function usageLimitedStartItems(
   store: UsageLimitedStartItemStore
-): Promise<UsageLimitedStartQueueItem[]> {
-  const items: UsageLimitedStartQueueItem[] = [];
+): Promise<Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[]> {
+  const items: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[] = [];
   for (const start of await store.listUsageLimitedStarts()) {
     const { item, priority } = await queueItemOf(store, start.itemId);
     const codebase = item === null ? await store.getCodebase(start.codebaseId) : null;
