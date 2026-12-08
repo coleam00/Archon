@@ -1410,6 +1410,41 @@ describe('provider resolution -- regression for #1610', () => {
     await removeTempTree(testDir);
   });
 
+  it('node with explicit provider: claude routes to claude even when workflowProvider is codex', async () => {
+    // When provider: claude is set on the node, it must override workflowProvider.
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform,
+        conversationId: 'conv-provider',
+        cwd: testDir,
+        // Node has both model: opus[1m] AND provider: claude
+        workflow: {
+          name: 'provider-explicit',
+          nodes: [
+            {
+              id: 'implement',
+              kind: 'agent',
+              source: { kind: 'command', name: 'my-cmd' },
+              model: 'opus[1m]',
+              provider: 'claude',
+            },
+          ],
+        },
+        workflowRun,
+        workflowProvider: 'codex',
+        config: { ...minimalConfig, assistant: 'codex' },
+      })
+    );
+
+    // getAgentProvider must have been called with 'claude'
+    expect(mockGetAgentProviderDag).toHaveBeenCalledWith('claude');
+  });
+
   it('node with no provider annotation routes to workflowProvider (codex), not to model-implied provider', async () => {
     // Regression: a node with model: opus[1m] but no provider: must route to
     // workflowProvider ('codex' when defaultAssistant: codex), not to 'claude'.
