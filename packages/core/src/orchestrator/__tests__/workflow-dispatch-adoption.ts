@@ -480,6 +480,55 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(mockResolveWorkflowSourceRoot).not.toHaveBeenCalledWith('/wt/adopted');
   });
 
+  // The adopted worktree may hold another version of the workflow than the one the dispatch
+  // checked; the version the run executes decides the adoption policy.
+  test('adopt with reuse-worktree is refused when the captured workflow disables worktrees', async () => {
+    const capture = mockPrepareWorkflowSource.getMockImplementation();
+    if (!capture) throw new Error('the harness captures a source by default');
+    mockPrepareWorkflowSource.mockImplementationOnce(async (...args) => {
+      const prepared = await capture(...args);
+      return { ...prepared, manifest: { ...prepared.manifest, scopes: ['project'] } };
+    });
+    mockDiscoverWorkflowsWithConfig.mockImplementationOnce(() =>
+      Promise.resolve({
+        workflows: [
+          makeTestWorkflowWithSource({ name: 'test-workflow', worktree: { enabled: false } }),
+        ],
+        errors: [],
+      })
+    );
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockHandleCommand.mockReturnValueOnce(
+      Promise.resolve(fixture.makeWorkflowResult({ args: 'test message' }))
+    );
+    mockResolveWorkflowAdoption.mockImplementationOnce(() =>
+      Promise.resolve({
+        adoptedRun: makeResumableRun({
+          id: '11111111-1111-4111-8111-111111111111',
+          status: 'completed',
+        }),
+        lane: {
+          kind: 'reuse-worktree',
+          environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
+        },
+      })
+    );
+
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+      workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
+    });
+
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-1',
+      expect.stringContaining('disables worktrees')
+    );
+    expect(mockLaunchRun).not.toHaveBeenCalled();
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
   // R10: a checkout-branch adoption runs in a worktree on the adopted branch,
   // so its frozen source must come from that worktree — not from the parent checkout.
   test('adopt with checkout-branch captures workflow source from the created worktree', async () => {

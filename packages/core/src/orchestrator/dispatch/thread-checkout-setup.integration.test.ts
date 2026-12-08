@@ -6,8 +6,9 @@
  */
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createCodebase } from '../../db/codebases';
 import { getDatabase } from '../../db/connection';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import {
@@ -19,6 +20,7 @@ import {
   postedInThread,
   runOf,
   status,
+  THREAD,
   threadRunPaths,
   useThreadRunFixture,
   waitFor,
@@ -116,4 +118,30 @@ test("a start waiting for the thread's worktree setup is cancelled by a typed ca
       .filter(message => message.metadata?.workflowResult?.runId === queued)
       .map(card => card.text.split('\n')[0])
   ).toEqual([expect.stringContaining('was cancelled')]);
+}, 60_000);
+
+test("a project switch typed while the thread's worktree is set up keeps the switch's binding", async () => {
+  const { setupStarted, releaseSetup } = await coldThreadCheckout();
+  const other = join(threadRunPaths().root, 'other');
+  await mkdir(other, { recursive: true });
+  const { id: otherId } = await createCodebase({ name: 'other', default_cwd: other });
+  const thread = await openThread();
+  await thread.type('/workflow run gated-wt');
+  const holder = (await runOf('gated-wt')).id;
+  await waitFor(() => existsSync(setupStarted), 'the worktree setup to start');
+  await thread.type('/setproject other');
+  await releaseSetup();
+
+  // The run keeps the checkout it was started for; the thread now names the other project,
+  // with no checkout, as the switch left it.
+  await paused(holder, 'review');
+  await thread.settled();
+  const { rows } = await getDatabase().query<{
+    codebase_id: string | null;
+    isolation_env_id: string | null;
+  }>(
+    'SELECT codebase_id, isolation_env_id FROM remote_agent_conversations WHERE platform_conversation_id = $1',
+    [THREAD]
+  );
+  expect(rows[0]).toEqual({ codebase_id: otherId, isolation_env_id: null });
 }, 60_000);

@@ -41,9 +41,14 @@ const mockUpdateConversation = mock(async () => {});
 const mockGetOrCreateConversation = mock(async (_platformType: string, _platformId: string) =>
   makeConversation({ id: 'worker-db', platform_conversation_id: 'mock-worker-1' })
 );
+// The thread as it is when the run's checkout is resolved: an earlier start bound a checkout.
+const mockGetConversationById = mock(async (id: string) =>
+  makeConversation({ id, codebase_id: 'codebase-1', isolation_env_id: 'bound-later' })
+);
 const realConversations = { ...(await import('../../db/conversations')) };
 mock.module('../../db/conversations', () => ({
   ...realConversations,
+  getConversationById: mockGetConversationById,
   getOrCreateConversation: mockGetOrCreateConversation,
   updateConversation: mockUpdateConversation,
 }));
@@ -265,6 +270,8 @@ describe('launchRun', () => {
     expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
     const [conversation, , , messagesTo, passedHints] = mockResolveIsolation.mock.calls[0] ?? [];
     expect(conversation?.id).toBe('thread-db');
+    // Resolved detached, so it reads the thread's binding then, not the message's snapshot.
+    expect(conversation?.isolation_env_id).toBe('bound-later');
     expect(messagesTo).toBe('thread-1');
     expect(passedHints).toEqual(hints);
     const [, , conversationId, cwd, , , origin] = mockExecuteWorkflow.mock.calls[0] ?? [];

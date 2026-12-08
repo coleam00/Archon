@@ -691,47 +691,29 @@ beforeEach(() => {
 
 // ─── Helpers for handleMessage tests ─────────────────────────────────────────
 
-// Loaded after every module it reads is mocked. A fresh launch runs for real, but the mock
-// awaits the run it detaches before returning, so a test reads the executor's call once
-// `handleMessage` returns. The detached behaviour itself is tested in
-// `dispatch/detached-launch.test.ts`.
+// Loaded after every module it reads is mocked. A fresh launch runs for real, but the default
+// mock returns only once the run it detaches settles, so a test reads the executor's calls
+// when `handleMessage` returns. `realLaunchRun` is taken before the mock replaces it.
 const realLaunch = await import('../orchestrator/dispatch/launch');
-// Taken before the mock below replaces the module's binding.
 export const realLaunchRun = realLaunch.launchRun;
-/** The harness's default launch: the real one, returning once the run it detaches settles. */
 export const settlingLaunchRun: typeof realLaunchRun = async (scope, launch) => {
-  const detached: Promise<void>[] = [];
-  await realLaunchRun(
-    {
-      ...scope,
-      options: {
-        ...scope.options,
-        onRunDetached: run => {
-          detached.push(run.settled);
-          scope.options?.onRunDetached?.(run);
-        },
-      },
-    },
-    launch
-  );
-  await Promise.all(detached);
+  const runs = detachedRuns(scope.options?.onRunDetached);
+  await realLaunchRun({ ...scope, options: { ...scope.options, ...runs } }, launch);
+  await runs.settled();
 };
 export const mockLaunchRun = mock<typeof realLaunchRun>(settlingLaunchRun);
 mock.module('../orchestrator/dispatch/launch', () => ({ ...realLaunch, launchRun: mockLaunchRun }));
 
-/** Collects the runs a dispatch detaches, so a test can wait for them to settle. */
-export function detachedRuns(): {
-  onRunDetached: NonNullable<HandleMessageContext['onRunDetached']>;
-  settled: () => Promise<void>;
-} {
+type OnRunDetached = NonNullable<HandleMessageContext['onRunDetached']>;
+/** Collects the runs a dispatch detaches, passing each on, so a test can await them all. */
+export function detachedRuns(next?: OnRunDetached) {
   const runs: Promise<void>[] = [];
   return {
-    onRunDetached: ({ settled }) => {
-      runs.push(settled);
+    onRunDetached: (run: Parameters<OnRunDetached>[0]) => {
+      runs.push(run.settled);
+      next?.(run);
     },
-    settled: async () => {
-      await Promise.all(runs);
-    },
+    settled: async () => void (await Promise.all(runs)),
   };
 }
 

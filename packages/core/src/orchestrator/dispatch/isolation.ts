@@ -4,6 +4,7 @@ import { toBranchName } from '@archon/git';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as db from '../../db/conversations';
+import { ConversationNotFoundError, type Conversation } from '../../types';
 import { toError } from '../../utils/error';
 import type { createWorkflowDeps } from '../../workflows/store-adapter';
 import { createRunWorktreeSetupExecutor } from '../../workflows/worktree-setup';
@@ -109,6 +110,12 @@ async function resolveNewIsolation(
   { adoptionLane, deps, run, preparedAiConfiguration, landing }: RunCheckoutInput
 ): Promise<RunCheckout> {
   const { platform, conversationId, codebase, userId } = scope;
+  // A thread's checkout is resolved detached, after earlier starts in the thread may have
+  // bound one to it, so its binding is read now rather than when the message arrived.
+  const conversation =
+    estate.kind === 'thread'
+      ? await currentConversation(estate.conversation.id)
+      : estate.conversation;
   const ownCheckout =
     estate.kind === 'worker' ||
     adoptionLane?.kind === 'checkout-branch' ||
@@ -120,7 +127,7 @@ async function resolveNewIsolation(
     // checkout-branch or fresh-worktree adoption's, or a landing start's. Null it out, the
     // same shape the `stale_cleaned` retry sees.
     {
-      ...estate.conversation,
+      ...conversation,
       codebase_id: codebase.id,
       ...(ownCheckout ? { isolation_env_id: null } : {}),
     },
@@ -153,6 +160,12 @@ async function resolveNewIsolation(
         resolvedBaseBranch: result.resolvedBaseBranch,
         worktreeEnvId: result.env?.id,
       };
+}
+
+async function currentConversation(id: string): Promise<Conversation> {
+  const conversation = await db.getConversationById(id);
+  if (!conversation) throw new ConversationNotFoundError(id);
+  return conversation;
 }
 
 /**

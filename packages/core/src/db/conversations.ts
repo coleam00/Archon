@@ -187,6 +187,28 @@ export async function updateConversation(
 }
 
 /**
+ * Bind a conversation to a checkout of `codebaseId`, or clear its checkout, only while the
+ * conversation still names that project. A run's checkout can be prepared long after the
+ * message that started it, by which time the conversation may have been switched to another
+ * project; that switch cleared the binding, and an old run must not restore it. False when
+ * the conversation names another project or no longer exists.
+ */
+export async function bindConversationCheckout(
+  id: string,
+  codebaseId: string,
+  checkout: { cwd?: string; isolation_env_id: string | null }
+): Promise<boolean> {
+  assertPublicConversation(id);
+  const result = await pool.query(
+    `UPDATE remote_agent_conversations
+     SET isolation_env_id = $1, cwd = COALESCE($2, cwd), updated_at = ${getDialect().now()}
+     WHERE id = $3 AND codebase_id = $4`,
+    [checkout.isolation_env_id, checkout.cwd ?? null, id, codebaseId]
+  );
+  return result.rowCount > 0;
+}
+
+/**
  * List the conversations `visibility` lets the caller reach, ordered by recent activity.
  * `userId` is a narrowing filter on every platform, unlike `visibility`, which
  * leaves chat and forge rows reachable by everyone.

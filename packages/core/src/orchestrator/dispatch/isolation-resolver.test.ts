@@ -19,11 +19,11 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
 }));
 
-const mockUpdateConversation = mock(() => Promise.resolve());
+const mockBindConversationCheckout = mock(() => Promise.resolve(true));
 const realConversations = await import('../../db/conversations');
 mock.module('../../db/conversations', () => ({
   ...realConversations,
-  updateConversation: mockUpdateConversation,
+  bindConversationCheckout: mockBindConversationCheckout,
 }));
 
 const mockUpdateIsolationStatus = mock(() => Promise.resolve());
@@ -140,7 +140,7 @@ describe('validateAndResolveIsolation', () => {
 
   beforeEach(() => {
     platform = new MockPlatformAdapter();
-    mockUpdateConversation.mockClear();
+    mockBindConversationCheckout.mockClear();
     mockResolve.mockClear();
     mockReleaseUnlinked.mockClear();
     mockUpdateIsolationStatus.mockClear();
@@ -157,7 +157,7 @@ describe('validateAndResolveIsolation', () => {
       const resolution = resolvedIsolation(method);
       mockResolve.mockResolvedValueOnce(resolution);
       const linkError = new Error('conversation update failed');
-      mockUpdateConversation.mockRejectedValueOnce(linkError);
+      mockBindConversationCheckout.mockRejectedValueOnce(linkError);
 
       await expect(
         validateAndResolveIsolation(makeConversation(), makeCodebase(), platform, 'conv-1')

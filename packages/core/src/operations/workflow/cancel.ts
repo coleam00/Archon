@@ -165,6 +165,19 @@ export async function cancelWorkflow(
   };
 }
 
+/** The pending run's live-owner lock, or `refused()` when a live process holds it. */
+async function takePendingOwner(
+  runId: string,
+  refused: () => CancelRefusedError
+): Promise<RunLiveOwner> {
+  try {
+    return await startRunLiveOwner(runId);
+  } catch (error) {
+    if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refused();
+    throw error;
+  }
+}
+
 /**
  * A pending run has not started its workflow. A process that starts one takes the run's
  * exclusive live-owner lock and, under it, confirms the run is still pending before it
@@ -203,15 +216,10 @@ async function cancelPendingRun(
   // comes: the pending-only write withdraws it, and the claim it would make next finds it
   // cancelled. Only a start still preparing needs the lock. A queued thread start keeps its
   // record while it then prepares; cancel withdraws it there too, and the claim stops it.
-  let owner: RunLiveOwner | undefined;
-  if (readStartWait(run) === undefined) {
-    try {
-      owner = await startRunLiveOwner(run.id);
-    } catch (error) {
-      if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refuseStarting(run.id);
-      throw error;
-    }
-  }
+  const owner =
+    readStartWait(run) === undefined
+      ? await takePendingOwner(run.id, () => refuseStarting(run.id))
+      : undefined;
   let cancelled: boolean;
   try {
     ({ cancelled } = await ctx.store.cancelWorkflowRun(

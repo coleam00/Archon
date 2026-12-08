@@ -9,7 +9,10 @@ import { prepareWorkflowSource, type CapturedSourceOwner } from '@archon/workflo
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { loadConfig } from '../../config/config-loader';
-import { resolveRegisteredWorktree } from '../../operations/workflow-adoption';
+import {
+  assertAdoptionWorktreePolicy,
+  resolveRegisteredWorktree,
+} from '../../operations/workflow-adoption';
 import type { WorkflowRequest } from '../../types';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
@@ -102,6 +105,7 @@ async function captureFreshRunSource(
   const lane = adoption?.lane;
   if (lane?.kind === 'checkout-branch') {
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
+    if (branch && adoption) assertAdoptionWorktreePolicy(adoption, branch.workflow);
     return branch && { kind: 'fresh', ...branch, adoptedEnvironment };
   }
   const captureCwd =
@@ -115,6 +119,9 @@ async function captureFreshRunSource(
     lane?.kind === 'reuse-worktree' ? captureCwd : undefined
   );
   if (!captured) return undefined; // capture failed, message already sent
+  // The definition the run executes is the captured one, which an adopted checkout may hold
+  // in a different version than the requested one the dispatch checked.
+  if (adoption) assertAdoptionWorktreePolicy(adoption, captured.workflow);
   return {
     kind: 'fresh',
     workflow: captured.workflow,
