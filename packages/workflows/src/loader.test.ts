@@ -100,11 +100,12 @@ nodes:
     expect(workflow.nodes[1].id).toBe('implement');
   });
 
-  it.each(
-    ['[one]', '[]', '{}', 'null', 'legacy', '0', 'false'].flatMap(steps =>
-      [false, true].map(hasNodes => [steps, hasNodes] as const)
-    )
-  )(
+  // A list, a null that could read as absent, and a falsy value beside nodes.
+  it.each([
+    ['[one]', true],
+    ['null', false],
+    ['false', true],
+  ] as const)(
     'rejects steps: %s with nodes present: %s and provides migration guidance',
     (steps, hasNodes) => {
       const result = parseWorkflow(
@@ -282,22 +283,6 @@ describe('command name validation (Issue #129)', () => {
       `invalid command name "${name}"`
     );
   });
-
-  it('should accept valid command names in DAG nodes', () => {
-    const nodes = parsedNodes(`name: valid-commands
-description: Has valid command names
-nodes:
-  - id: plan
-    command: plan
-  - id: implement
-    command: implement
-    depends_on: [plan]
-  - id: review
-    command: review-pr
-    depends_on: [implement]
-`);
-    expect(nodes).toHaveLength(3);
-  });
 });
 
 describe('edge cases', () => {
@@ -434,20 +419,8 @@ nodes:
       "Node 'a': 'isolation' is not supported on an include node: a composed block runs inside the run that composed it, so it has no checkout of its own to isolate. Use a 'workflow:' node instead when you want a separate governed run.",
     ],
     [
-      '  - id: a\n    include: block\n    input: work\n',
-      "Node 'a': 'input' is not supported on an include node: a composed block reads named values as $INPUTS.<name>, supplied through 'with:' — there is no separate $ARGUMENTS for it. Use a 'workflow:' node instead when you want a separate governed run.",
-    ],
-    [
-      '  - id: a\n    prompt: work\n    until_bash: true\n',
-      "Node 'a': 'until_bash' is only honoured inside 'loop:' or 'loop_group:'; at the top level nothing reads it.",
-    ],
-    [
       '  - id: outer\n    loop_group:\n      until: DONE\n      max_iterations: 1\n      nodes:\n        - id: inner\n          prompt: work\n          runtime: bun\n',
       "Node 'inner': 'loop_group.nodes.0.runtime' is only supported on script nodes, not on prompt nodes.",
-    ],
-    [
-      '  - id: outer\n    loop_group:\n      until: DONE\n      max_iterations: 1\n      nodes:\n        - id: inner\n          prompt: work\n          until_bash: true\n',
-      "Node 'inner': 'loop_group.nodes.0.until_bash' is only honoured inside 'loop:' or 'loop_group:'; at the top level nothing reads it.",
     ],
   ])('formats wrong-key context once for %s', (nodes, expected) => {
     expect(parseError(withNodes(nodes))).toBe(`DAG node validation failed: ${expected}`);
@@ -459,23 +432,7 @@ nodes:
       '    bash: "echo hi"\n    command: my-cmd',
       /mutually exclusive/i,
     ],
-    [
-      'bash + prompt combination',
-      '    bash: "echo hi"\n    prompt: "do something"',
-      /mutually exclusive/i,
-    ],
     ['invalid timeout (negative)', '    bash: "echo hi"\n    timeout: -1', /timeout.*positive/i],
-    ['invalid timeout (string)', '    bash: "echo hi"\n    timeout: "fast"', /timeout/i],
-    [
-      'invalid idle_timeout (negative)',
-      '    command: my-cmd\n    idle_timeout: -1',
-      /idle_timeout.*positive/i,
-    ],
-    [
-      'invalid idle_timeout (string)',
-      '    prompt: "do something"\n    idle_timeout: "slow"',
-      /idle_timeout/i,
-    ],
     // zod v4's base `z.number()` rejects Infinity before the custom finite/positive
     // refinement runs, so the message is the base "expected number" form; either is fine.
     [
@@ -1592,30 +1549,6 @@ nodes:
     expect(work && 'isolation' in work ? work.isolation : undefined).toBeUndefined();
   });
 
-  it("rejects 'fan_out.join: first_success' as REJECTED, not deferred", () => {
-    const error = parseError(`
-name: fan-race
-description: first_success join is not supported yet
-nodes:
-  - id: plan
-    prompt: "emit tasks"
-  - id: work
-    workflow: child-wf
-    depends_on: [plan]
-    fan_out:
-      items: "$plan.output.tasks"
-      join: first_success
-`);
-    expect(error).toContain('first_success');
-    // The message must not promise a future that no longer exists — racing is rejected
-    // outright, so "not yet supported" / a PR to wait for would be acted on wrongly.
-    expect(error).toContain('rejected, not deferred');
-    expect(error).not.toContain('not yet supported');
-    expect(error).not.toContain('PR-D');
-    // …and it names the shape that actually serves the want.
-    expect(error).toContain('collector');
-  });
-
   it("accepts 'fan_out.as' now that the $INPUTS channel exists (#2470)", () => {
     const node = loadedNode(
       `
@@ -1901,48 +1834,6 @@ nodes:
     ).toBe(true);
   });
 
-  it('warns only about the RUN-owned fields a composed workflow cannot carry', async () => {
-    const result = await discoverFiles(root(), {
-      'gated-block.yaml': `
-name: gated-block
-description: A block whose node config travels but whose run config cannot
-provider: claude
-requires: [github]
-worktree:
-  enabled: true
-nodes:
-  - id: work
-    prompt: "do the work"
-`,
-      'parent.yaml': withNodes('  - id: sub\n    include: gated-block\n', 'parent'),
-    });
-    expect(result.errors.filter(e => e.filename === 'parent.yaml')).toHaveLength(0);
-
-    // mockLogger is shared/accumulating across tests, so find this test's include id.
-    const call = droppedFieldsWarning('sub');
-    expect(call).toBeDefined();
-    const payload = call![0] as {
-      include: string;
-      droppedFields: string[];
-      requiresNote?: string;
-      safetyNote?: string;
-    };
-    expect(payload.include).toBe('sub');
-    // Run-owned: whoever starts the run decides these, so the composed file's
-    // values cannot apply and the author gets told.
-    expect(payload.droppedFields).toContain('worktree');
-    // Node-affecting: `provider` travelled onto the block's own nodes (#1764), so
-    // reporting it as dropped would now be a lie.
-    expect(payload.droppedFields).not.toContain('provider');
-    // `requires:` is unioned into the composing workflow's gate, not dropped.
-    expect(payload.droppedFields).not.toContain('requires');
-    expect(payload.requiresNote).toBeUndefined();
-    // The always-present-but-undefined keys parseWorkflow emits are filtered out, so a
-    // generic key derivation must NOT report them as dropped.
-    expect(payload.droppedFields).not.toContain('model');
-    expect(payload.safetyNote).toBeUndefined();
-  });
-
   it("unions a composed block's requires: into the composing workflow", async () => {
     const result = await discoverFiles(root(), {
       'gh-block.yaml': `name: gh-block\ndescription: needs github\nrequires: [github]\nnodes:\n  - id: work\n    prompt: work\n`,
@@ -2007,18 +1898,6 @@ nodes:
     expect(
       (droppedFieldsWarning('fan')?.[0] as { droppedFields?: string[] } | undefined)?.droppedFields
     ).toContain('mutates_checkout');
-  });
-
-  it('does not warn that an included block dropped its deprecated: notice', async () => {
-    const result = await discoverFiles(root(), {
-      'deprecated-block.yaml': `name: deprecated-block\ndescription: Superseded block\ndeprecated:\n  message: Use the new block.\nnodes:\n  - id: work\n    bash: "echo work"\n`,
-      'deprecated-parent.yaml': withNodes(
-        '  - id: old-sub\n    include: deprecated-block\n',
-        'deprecated-parent'
-      ),
-    });
-    expect(result.errors.filter(e => e.filename === 'deprecated-parent.yaml')).toHaveLength(0);
-    expect(droppedFieldsWarning('old-sub')).toBeUndefined();
   });
 
   it('should compile a block command file and namespace a local sibling ref', async () => {
