@@ -383,13 +383,13 @@ describe('unreadable usage rows', () => {
     data: { type: 'agent', node_output: 'built', cost_usd: 0.25 },
   };
 
-  it('reruns a node whose completion is not JSON, with cost partial and budget cost unavailable', async () => {
+  it('reruns a node whose completion is not JSON, with cost partial', async () => {
     const snapshot = await foldDagResumeSnapshot(
       [build, { step_name: 'review', event_type: 'node_completed', data: '{' }],
       'run'
     );
     expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
-    expect(snapshot.budget.costUnavailable).toEqual({ path: 'review', reason: 'incomplete' });
+    expect(snapshot.budget.costUnavailable).toBeUndefined();
     expect(snapshot.completedNodeOutputs.has('review')).toBe(false);
     expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('built');
   });

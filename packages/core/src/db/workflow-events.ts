@@ -28,7 +28,7 @@ import {
   type ProviderEventRecord,
 } from '@archon/workflows/schemas/provider-event';
 import { toHydratedTimestamp } from './timestamps';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
@@ -483,7 +483,7 @@ export async function listUsageHistories(
   if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
   const result = await pool.query<DagUsageEventRow & { workflow_run_id: string }>(
     runEventsSql(
-      'workflow_run_id, step_name, event_type, data',
+      `workflow_run_id, step_name, event_type, ${EVENT_DATA_AS_TEXT}`,
       workflowRunIds.length,
       eventTypes.length
     ),
@@ -497,11 +497,11 @@ export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagRe
   const result = await pool.query<{
     step_name: string | null;
     event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
-    data: string | Record<string, unknown>;
-  }>(runEventsSql('step_name, event_type, data', 1, DAG_RESUME_EVENT_TYPES.length), [
-    workflowRunId,
-    ...DAG_RESUME_EVENT_TYPES,
-  ]);
+    data: string;
+  }>(
+    runEventsSql(`step_name, event_type, ${EVENT_DATA_AS_TEXT}`, 1, DAG_RESUME_EVENT_TYPES.length),
+    [workflowRunId, ...DAG_RESUME_EVENT_TYPES]
+  );
   return foldDagResumeSnapshot(result.rows, workflowRunId);
 }
 

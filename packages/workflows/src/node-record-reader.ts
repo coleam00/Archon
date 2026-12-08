@@ -135,8 +135,58 @@ export function limitFailureProvider(
   return serializedNodeDataSchema.shape.provider.safeParse(latest?.data.provider).data;
 }
 
+/** A stored row's `data` decoded once, or why it holds no record. */
+export type DecodedEventData =
+  | { readable: true; data: Record<string, unknown> }
+  | { readable: false; failure: 'not_json' | 'not_record'; error: Error };
+
+/**
+ * Decode a stored row's `data`: the one place that tells encoded text from a decoded value.
+ * Text is what a SQL read returns (they select `data` as text) and is parsed once; anything
+ * else is already decoded. A decoded value that is not a record, a JSON string included, is
+ * `not_record` and is never parsed again. The errors carry no row text.
+ */
+export function decodeEventData(value: unknown): DecodedEventData {
+  let decoded: unknown = value ?? {};
+  if (typeof decoded === 'string') {
+    try {
+      decoded = JSON.parse(decoded);
+    } catch {
+      // The parser's own error is dropped: its message quotes the rejected text.
+      return {
+        readable: false,
+        failure: 'not_json',
+        error: new SyntaxError('event data is not JSON'),
+      };
+    }
+  }
+  const parsed = eventDataSchema.safeParse(decoded);
+  return parsed.success
+    ? { readable: true, data: parsed.data }
+    : {
+        readable: false,
+        failure: 'not_record',
+        error: new TypeError('event data is not a record'),
+      };
+}
+
+/** A stored row's data as a record (`decodeEventData`); throws when it holds none. */
 export function readNodeRecordData(value: unknown): Record<string, unknown> {
-  return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : (value ?? {}));
+  const decoded = decodeEventData(value);
+  if (!decoded.readable) throw decoded.error;
+  return decoded.data;
+}
+
+/**
+ * The record in a node row's data. A row whose data is not JSON holds no record, so every
+ * node-row fold skips it, as resume reruns its node; the usage fold names it unreadable. Data
+ * that decodes to something other than a record fails the read.
+ */
+function readRecordData(data: unknown): Record<string, unknown> | undefined {
+  const decoded = decodeEventData(data);
+  if (decoded.readable) return decoded.data;
+  if (decoded.failure === 'not_json') return undefined;
+  throw decoded.error;
 }
 
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {
@@ -209,7 +259,9 @@ export function readNodeRecordEvent(
 ): ReadNodeRecordEvent | undefined {
   if (!envelope.step_name || !eventTypes.has(envelope.event_type)) return undefined;
   const eventType = envelope.event_type as SerializedNodeEvent['event_type'];
-  const raw = readableRequestEvidence(readNodeRecordData(envelope.data), recordUsageKeys, {
+  const recordData = readRecordData(envelope.data);
+  if (recordData === undefined) return undefined;
+  const raw = readableRequestEvidence(recordData, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });
@@ -269,7 +321,9 @@ export function readDeferredNodeUsageEvent(envelope: NodeRecordEventEnvelope):
   | undefined {
   if (!envelope.step_name || envelope.event_type !== DEFERRED_NODE_USAGE_EVENT_TYPE)
     return undefined;
-  const raw = readableRequestEvidence(readNodeRecordData(envelope.data), recordUsageKeys, {
+  const recordData = readRecordData(envelope.data);
+  if (recordData === undefined) return undefined;
+  const raw = readableRequestEvidence(recordData, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });

@@ -58,7 +58,7 @@ const {
   listProviderEvents,
   listAttentionNotices,
 } = await import('./workflow-events');
-const { cancelWorkflowRun, completeWorkflowRun } = await import('./workflows');
+const { cancelWorkflowRun, completeWorkflowRun, resumeWorkflowRun } = await import('./workflows');
 const { getWorkflowRun, getWorkflowRunsByIds } = await import('./workflow-run-reads');
 const { insertTerminalWorkflowEvent, observeRunTerminalArtifacts } = await import(
   './workflow-terminal-event'
@@ -485,7 +485,8 @@ test.each(['node_failed', 'node_suspended'] as const)(
 
 // An unreadable usage row through the reads each usage reader makes against the store: resume
 // (getDagResumeSnapshot), compose fan-out recovery (listUsageHistories with the resume types,
-// folded by the snapshot) and the usage report (`archon workflow runs`). The node row is a
+// folded by the snapshot) and the usage report (`archon workflow runs`), then the automatic
+// redrive claim and the terminal completion. The node row is a
 // `node_failed`: SQLite cannot hold a `node_completed` row that is not JSON, because the metrics
 // index evaluates json_extract on its data at insert.
 test.each(['node_failed', 'node_deferred_usage'])(
@@ -546,5 +547,19 @@ test.each(['node_failed', 'node_deferred_usage'])(
       reason: 'record_unreadable',
     });
     expect(JSON.stringify(report)).not.toContain('PRIVATE_OUTPUT');
+
+    // The run can then be claimed by itself and finish: the unknown-outcome rule of the
+    // automatic claim and the terminal record both skip the row, as resume does.
+    expect((await resumeWorkflowRun(runId, { kind: 'redrive' })).status).toBe('running');
+    await completeWorkflowRun(runId, { duration_ms: 1 });
+    expect((await getWorkflowRun(runId))?.status).toBe('completed');
+    const terminal = await db.query<WorkflowEventRow>(
+      "SELECT * FROM remote_agent_workflow_events WHERE workflow_run_id = $1 AND event_type = 'workflow_completed'",
+      [runId]
+    );
+    expect(getTerminalRecord('completed', terminal.rows)?.nodes).toContainEqual({
+      node_id: 'build',
+      state: 'completed',
+    });
   }
 );

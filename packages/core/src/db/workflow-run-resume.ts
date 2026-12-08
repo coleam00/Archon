@@ -58,7 +58,7 @@ import {
 } from './resource-slots';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import {
   isAutomaticClaim,
   liveUnknownOutcomes,
@@ -153,17 +153,18 @@ async function liveUnknownOutcomesOf(
   id: string,
   prior: PriorRunRow
 ): Promise<string[]> {
-  const { rows } = await query<{ event_type: string; step_name: string | null; data: unknown }>(
-    runEventsSql('event_type, step_name, data', 1, UNKNOWN_OUTCOME_EVENT_TYPES.length),
+  // The rule's fold decodes each row's data once and skips one that is not JSON.
+  const { rows } = await query<{ event_type: string; step_name: string | null; data: string }>(
+    runEventsSql(
+      `event_type, step_name, ${EVENT_DATA_AS_TEXT}`,
+      1,
+      UNKNOWN_OUTCOME_EVENT_TYPES.length
+    ),
     [id, ...UNKNOWN_OUTCOME_EVENT_TYPES]
   );
-  const events = rows.map(row => ({
-    ...row,
-    data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
-  }));
   return liveUnknownOutcomes(
     { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
-    events
+    rows
   );
 }
 

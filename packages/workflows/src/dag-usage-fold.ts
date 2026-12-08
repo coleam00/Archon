@@ -2,6 +2,7 @@ import { createLogger } from '@archon/paths';
 import { mergeTokenUsage, modelCallUsageSchema, type TokenUsage } from '@archon/provider-contract';
 import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
+  decodeEventData,
   readDeferredNodeUsageEvent,
   readNodeRecordEvent,
   type ReadNodeRecordEvent,
@@ -170,26 +171,25 @@ export type UsageRowRead =
  * one place that decides a usage row is unreadable: it records the row's path on
  * `fold.unreadable`, which marks cost partial, and warns once. Any other row is ignored.
  *
- * `failure` says which step failed: `not_json` when the data does not parse, `invalid` when
- * the parsed data fails the record check. A caller that owns run state may treat them apart.
+ * `failure` says which step failed: `not_json` when the data does not parse
+ * (`decodeEventData`), `invalid` when the decoded data is not a record or fails the record
+ * check. A caller that owns run state may treat them apart.
  */
 export function foldUsageRow(fold: DagUsageFold, row: DagUsageRow): UsageRowRead {
   const deferred = row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE;
   if (!deferred && !NODE_STATE_EVENT_TYPES.some(type => type === row.event_type)) {
     return { readable: true };
   }
-  let data: unknown;
-  try {
-    data = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data ?? {});
-  } catch (error) {
-    return unreadableRow(fold, row, 'not_json', error);
+  const decoded = decodeEventData(row.data);
+  if (!decoded.readable) {
+    return unreadableRow(
+      fold,
+      row,
+      decoded.failure === 'not_json' ? 'not_json' : 'invalid',
+      decoded.error
+    );
   }
-  // The record readers decode a string again, so decoded text (a JSON string literal) must not
-  // reach them: it is not a record, and a second parse would quote it in its error.
-  if (typeof data === 'string') {
-    return unreadableRow(fold, row, 'invalid', new TypeError('usage row data is not a record'));
-  }
-  const envelope = { workflow_run_id: fold.runId, ...row, data };
+  const envelope = { workflow_run_id: fold.runId, ...row, data: decoded.data };
   // Only the record readers sit inside the catch: a throw from folding a record that read is a
   // defect in this file, not an unreadable row.
   if (deferred) {

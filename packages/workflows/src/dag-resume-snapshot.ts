@@ -311,13 +311,12 @@ async function foldNodeRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
   if (!read.readable) {
     // A completion that is JSON but fails its record check refuses resume rather than replay
     // its side effects. Data that is not JSON at all reruns the node; the reader already
-    // marked cost partial, and the budget fails closed on the attempt it can no longer see.
+    // marked cost partial.
     if (read.failure === 'invalid') {
       throw new Error(`Invalid node execution record for '${row.step_name}' in run ${fold.runId}`, {
         cause: read.error,
       });
     }
-    fold.budget.costUnavailable ??= { path: row.step_name, reason: 'incomplete' };
     return;
   }
   const record = read.record;
@@ -362,8 +361,7 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
  * run. Used by the DAG executor to restore state when resuming a failed run.
  * Throws on a node record that is JSON but fails validation; caller owns the degradation policy.
  * Skips an unreadable usage row (a deferred-usage row, or a node row whose data is not JSON)
- * and marks cost partial; a skipped node row also marks budget cost unavailable, and the node
- * reruns.
+ * and marks cost partial; the node of a skipped node row reruns.
  *
  * Both usage axes are summed from `node_completed`, `node_failed` and `node_deferred_usage`
  * rows, and only from rows whose `nodeCostScope` is their own spend. Failed rows contribute

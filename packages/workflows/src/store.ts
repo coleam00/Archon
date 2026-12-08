@@ -66,7 +66,10 @@ import type {
   WorkflowWaitPause,
 } from './store/run-writes';
 
-/** A workflow event row as a usage fold reads it: `data` as the backend stored it. */
+/**
+ * A workflow event row as a usage fold reads it: `data` is the stored JSON text (a SQL read) or
+ * an already-decoded record (the file store). `decodeEventData` tells the two apart.
+ */
 export interface DagUsageEventRow {
   step_name?: string | null;
   event_type: string;

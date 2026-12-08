@@ -10,7 +10,7 @@ import type { TerminalRecord } from '@archon/workflows/schemas/terminal-record';
 import { NODE_STATE_EVENT_TYPES } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabase } from './connection';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { insertWorkflowEvent, type WorkflowEventInput } from './workflow-events';
@@ -45,7 +45,7 @@ export async function insertTerminalWorkflowEvent(
   // The record folds only node-state rows (readNodeRecordEvent), so inside the write lock
   // the read asks for only those and leaves provider payloads in the table.
   const eventResult = await query<TerminalRecordEvent>(
-    runEventsSql('event_type, step_name, data', 1, NODE_STATE_EVENT_TYPES.length),
+    runEventsSql(`event_type, step_name, ${EVENT_DATA_AS_TEXT}`, 1, NODE_STATE_EVENT_TYPES.length),
     [event.workflow_run_id, ...NODE_STATE_EVENT_TYPES]
   );
   const run = normalizeWorkflowRun(row);
