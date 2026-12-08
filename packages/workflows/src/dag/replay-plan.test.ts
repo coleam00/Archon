@@ -18,7 +18,7 @@ import { type DagNode, type NodeOutput, dagNodeSchema, isIncludeDirective } from
 import type { PersistedNodeOutput, PriorFailedNode } from '../store';
 import { scopedCapabilityMismatchMessage } from './provider-resolution';
 import * as replayPlanModule from './replay-plan';
-import { type NodeFate, type ReplayPlan, planReplay } from './replay-plan';
+import { type NodeFate, type ReplayPlan, dispatches, planReplay } from './replay-plan';
 
 function nodes(raw: readonly unknown[]): DagNode[] {
   return raw.map(n => {
@@ -28,13 +28,12 @@ function nodes(raw: readonly unknown[]): DagNode[] {
   });
 }
 
-/** `gate`, then an include whose one `entry` node runs only when the gate outputs `run`. */
-function gatedBlock(): { dag: DagNode[]; entry: string } {
-  const child = {
-    name: 'block',
-    description: 'block',
-    nodes: nodes([{ id: 'entry', bash: 'echo e' }]),
-  };
+/** `gate`, then an include of `block` (one `entry` by default) that runs only when the gate outputs `run`. */
+function gatedBlock(block: readonly unknown[] = [{ id: 'entry', bash: 'echo e' }]): {
+  dag: DagNode[];
+  entry: string;
+} {
+  const child = { name: 'block', description: 'block', nodes: nodes(block) };
   const parent = {
     name: 'parent',
     description: 'parent',
@@ -136,14 +135,27 @@ describe('planReplay', () => {
     expect(plan(chain, { b: 'B' })).toEqual({ a: 'run', b: 'may_run' });
   });
 
-  it('may run a completed node whose include boundary is now inactive', () => {
+  it('skips a node whose include boundary a fixed gate has ruled out, and the block after it', () => {
     const { dag, entry } = gatedBlock();
 
-    expect(plan(dag, { gate: 'skip', [entry]: 'E' })).toEqual({
-      gate: 'reuse',
-      [entry]: 'may_run',
-    });
+    expect(plan(dag, { gate: 'skip', [entry]: 'E' })).toEqual({ gate: 'reuse', [entry]: 'skip' });
+    expect(plan(dag, { gate: 'skip' })).toEqual({ gate: 'reuse', [entry]: 'skip' });
+    const after = gatedBlock([
+      { id: 'entry', bash: 'echo e' },
+      { id: 'next', bash: 'echo n', depends_on: ['entry'] },
+    ]).dag;
+    expect(Object.values(plan(after, { gate: 'skip' }))).toEqual(['reuse', 'skip', 'skip']);
     expect(plan(dag, { gate: 'run', [entry]: 'E' })).toEqual({ gate: 'reuse', [entry]: 'reuse' });
+  });
+
+  it('may run a node behind a gate that runs again this pass', () => {
+    const dag = gatedBlock().dag;
+    const gate = dag.find(n => n.id === 'gate');
+    if (gate) gate.always_run = true;
+    expect(Object.values(plan(dag, { gate: 'skip', [dag[1].id]: 'E' }))).toEqual([
+      'run',
+      'may_run',
+    ]);
   });
 });
 
@@ -253,13 +265,18 @@ describe('a continued run executes the plan its preflight checked', () => {
       expect([id, plan.get(id)]).toEqual([id, expect.stringMatching(/^(run|may_run)$/)]);
     for (const [id, fate] of plan) {
       if (fate === 'reuse') expect(replayed).toContain(id);
-      if (fate === 'reuse' || fate === 'replay_failure') expect(dispatched).not.toContain(id);
+      if (!dispatches(fate)) expect(dispatched).not.toContain(id);
       if (fate === 'run') expect(dispatched).toContain(id);
     }
   });
 
-  it('skips a completed node whose include boundary is now inactive, rather than reusing it', async () => {
-    const { dag, entry } = gatedBlock();
+  it('admits a continuation whose ruled-out block holds a mismatched named resume, and skips the block', async () => {
+    // The source moved to Codex while its Claude consumer forks it: refused were the block to run.
+    const { dag } = gatedBlock([
+      { id: 'source', prompt: 'source', provider: 'codex', skills: ['review'] },
+      { id: 'consumer', prompt: 'consumer', depends_on: ['source'], context: { resume: 'source' } },
+    ]);
+    const block = dag.filter(n => n.id !== 'gate').map(n => n.id);
     const store = createMockStore();
     await executeDagWorkflow(
       dagOptions({
@@ -269,16 +286,21 @@ describe('a continued run executes the plan its preflight checked', () => {
         workflowRun: makeWorkflowRun('replay-boundary-run'),
         priorCompletedNodes: new Map([
           ['gate', { output: 'skip' }],
-          [entry, { output: 'E' }],
+          ...block.map(id => [id, { output: `prior ${id}` }] as const),
         ]),
       })
     );
 
-    const entryEvents = store.createWorkflowEvent.mock.calls
-      .map(([event]) => event as { event_type: string; step_name?: string })
-      .filter(event => event.step_name === entry)
-      .map(event => event.event_type);
-    expect(entryEvents).toEqual(['node_skipped']);
+    const events = store.createWorkflowEvent.mock.calls.map(
+      ([event]) => event as { event_type: string; step_name?: string }
+    );
+    for (const id of block) {
+      expect(events.filter(e => e.step_name === id).map(e => e.event_type)).toEqual([
+        'node_skipped',
+      ]);
+    }
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 
   it('dispatches a may_run consumer whose always_run dependency produced another value', async () => {

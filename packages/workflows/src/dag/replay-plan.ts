@@ -1,6 +1,6 @@
 /**
  * What a pass does with each node an earlier pass already settled: reuse its success,
- * replay its failure, or run it. The layer walker executes this plan and run-start
+ * replay its failure, skip it, or run it. The layer walker executes this plan and run-start
  * preflight reads the same object, so preflight checks exactly the nodes that can
  * dispatch. The rule for reusing a prior success lives here too: the walker applies it
  * live to the nodes the plan cannot settle in advance.
@@ -21,6 +21,11 @@ export type NodeFate =
   | 'reuse'
   /** An earlier pass failed it and later nodes ran on the failure: the failure is replayed. */
   | 'replay_failure'
+  /**
+   * Everything it reads is fixed and its include boundary or trigger rule already rules it
+   * out: the walker admits it live and records the same skip.
+   */
+  | 'skip'
   /** No earlier success, or `always_run`: it is admitted as on a fresh pass. */
   | 'run'
   /**
@@ -96,11 +101,11 @@ export function priorSuccessFate(
 
 /**
  * Plan a pass over `layers`, read-only. Without `prior` every node runs. With it, a node is
- * `reuse` only when every dependency's value is fixed before the pass starts: reused, or a
- * replayed failure whose own dependencies are fixed. The loader keeps every ref a reuse
- * decision reads (`depends_on`, composed boundaries) upstream, so such a node is judged on
- * exactly the values the walker will hold when it reaches it. Any other completed node is
- * `may_run`.
+ * settled (`reuse` or `skip`) only when every dependency's value is fixed before the pass
+ * starts: a dependency that does not dispatch and whose own dependencies are fixed. The
+ * loader keeps every ref these decisions read (`depends_on`, composed boundaries) upstream,
+ * so such a node is judged on exactly the values the walker will hold when it reaches it.
+ * Any other node runs, or may run when an earlier pass completed it.
  */
 export function planReplay(layers: GraphPlan['layers'], prior?: PriorPass): ReplayPlan {
   const plan = new Map<string, NodeFate>();
@@ -110,7 +115,7 @@ export function planReplay(layers: GraphPlan['layers'], prior?: PriorPass): Repl
     for (const node of layer) {
       const depsFixed = (node.depends_on ?? []).every(dep => fixed.has(dep));
       const fate = prior === undefined ? 'run' : priorFate(node, depsFixed, prior, outputs);
-      if (fate === 'reuse' || (fate === 'replay_failure' && depsFixed)) fixed.add(node.id);
+      if (depsFixed && !dispatches(fate)) fixed.add(node.id);
       plan.set(node.id, fate);
     }
   }
@@ -130,8 +135,10 @@ function priorFate(
     outputs.set(node.id, replayedFailureOutput(failure));
     return 'replay_failure';
   }
-  if (!prior.completedNodes.has(node.id) || node.always_run) return 'run';
-  if (!depsFixed) return 'may_run';
+  const completed = prior.completedNodes.has(node.id);
+  // What the walker cannot settle before reaching the node: a completed node may be reused.
+  const unsettled: NodeFate = completed && !node.always_run ? 'may_run' : 'run';
+  if (!depsFixed) return unsettled;
   let boundary: TriggerRuleDecision;
   try {
     boundary = checkComposedBlockBoundaries(node, outputs, prior.inputs, {
@@ -139,15 +146,20 @@ function priorFate(
     });
   } catch {
     // An entry gate that cannot be evaluated fails the node when the walker admits it,
-    // with its own `node_failed` event; planning only marks it as one that may run.
-    return 'may_run';
+    // with its own `node_failed` event; planning leaves it unsettled.
+    return unsettled;
   }
-  const fate = priorSuccessFate(
-    node,
-    boundary,
-    outputs,
-    prior.completedNodes,
-    prior.replayedFailures
-  );
-  return fate.kind === 'reuse' ? 'reuse' : 'may_run';
+  if (
+    completed &&
+    priorSuccessFate(node, boundary, outputs, prior.completedNodes, prior.replayedFailures).kind ===
+      'reuse'
+  ) {
+    return 'reuse';
+  }
+  // The walker's own admission order: the include boundary, then the node's trigger rule.
+  const admission = boundary.decision === 'skip' ? boundary : checkTriggerRule(node, outputs);
+  if (admission.decision === 'run') return unsettled;
+  // Later nodes see the skip, as they will when the walker records it.
+  outputs.set(node.id, { state: 'skipped', output: '', cause: admission.cause });
+  return 'skip';
 }

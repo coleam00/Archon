@@ -224,8 +224,8 @@ function replayPriorFailure(ctx: RunLayersContext, node: DagNode): LayerNodeResu
 /**
  * Decide whether a node dispatches. Returns the node's settled result when it does not:
  * replayed from a prior pass, or skipped by an enclosing include boundary, its trigger
- * rule, or its `when:` condition. The replay plan settles what it could decide before the
- * pass started; every other node is decided here, on the outputs as they now stand.
+ * rule, or its `when:` condition. Reuse and replayed failures follow the replay plan; every
+ * other node, a planned skip included, is decided here on the outputs as they now stand.
  */
 async function admitNode(
   ctx: RunLayersContext,
