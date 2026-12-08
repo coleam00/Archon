@@ -17,6 +17,7 @@ import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { recordSetupRunSource, retainSetupRunSource } from '../../workflows/worktree-setup';
 import { submitFreshForeground } from './fresh';
 import { resolveForegroundIsolation } from './isolation';
+import type { DispatchLanding } from './landing';
 import type { Continuation } from './request';
 import { continueForegroundResume } from './resume';
 import type {
@@ -37,6 +38,8 @@ export interface ForegroundLaunch {
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
   resolvedInputs: Record<string, string> | undefined;
   deferredInputError: Error | undefined;
+  /** A fresh run's landing branch and the identity that fetches it. */
+  landing: DispatchLanding | undefined;
 }
 
 /**
@@ -91,9 +94,10 @@ export async function dispatchForeground(
       setupDeps,
       setupRun,
       preparedAiConfiguration,
+      landing: launch.landing,
     });
     if (isolation === undefined) return;
-    const { cwd, cutFromCommit, resolvedBaseBranch, ownedWorktree } = isolation;
+    const { cwd, cutFromCommit, resolvedBaseBranch, ownedWorktree, worktreeEnvId } = isolation;
 
     if (adoptionLane?.kind === 'checkout-branch' && freshCaptured) {
       freshCaptured = {
@@ -108,7 +112,7 @@ export async function dispatchForeground(
     // resumable state (paused — including approved-awaiting-resume, but excluding an
     // attention wait unless explicitly resumed — or failed) in this conversation+
     // codebase is continued rather than dispatched fresh. This ensures chat platforms
-    // (slack, telegram, discord, github) resume after approval gates just like web does.
+    // (slack, github, other chat plugins) resume after approval gates just like web does.
     if (resumableRun?.working_path) {
       await continueForegroundResume(scope, {
         workflow,
@@ -124,10 +128,12 @@ export async function dispatchForeground(
         cutFromCommit,
         resolvedBaseBranch,
         ownedWorktree,
+        worktreeEnvId,
         preparedAiConfiguration,
         setupRun,
         setupOwner,
         resolvedInputs: launch.resolvedInputs,
+        baseOverride: launch.landing?.branch,
         onSubmitted: () => {
           foregroundSubmitted = true;
         },

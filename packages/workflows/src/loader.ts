@@ -43,12 +43,7 @@ import {
 } from './loader/workflow-fields';
 import { parseDagNodes } from './loader/node-parse';
 import { withoutDisplayProblems } from './loader/display-contract';
-import {
-  persistSessionError,
-  sameContextProviderError,
-  sessionResumeProviderError,
-  unknownProviderError,
-} from './loader/provider-checks';
+import { sessionResumeProviderError, unknownProviderError } from './loader/provider-checks';
 import { validateDagStructure } from './loader/dag-structure';
 import { locateYamlError, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
@@ -188,7 +183,17 @@ function parseWorkflowDocument(
     };
   }
   const parsedNodes = parseDagNodes(header.nodes, filename);
-  if (typeof parsedNodes === 'string') return reject(parsedNodes);
+  if ('error' in parsedNodes) {
+    return {
+      workflow: null,
+      error: {
+        filename,
+        error: parsedNodes.error,
+        errorType: 'validation_error',
+        problems: parsedNodes.problems,
+      },
+    };
+  }
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
   const graphError = nodeGraphError(dagNodes, filename);
@@ -286,9 +291,7 @@ function parseWorkflowFields(
   const persistSessions = raw.persist_sessions === true;
   const providerError =
     unknownProviderError(provider, dagNodes, providers) ??
-    sessionResumeProviderError(dagNodes, provider, providers) ??
-    persistSessionError(dagNodes, persistSessions, provider, providers, parseWarnings) ??
-    sameContextProviderError(dagNodes, provider, providers, parseWarnings);
+    sessionResumeProviderError(dagNodes, provider, providers);
   if (providerError !== null) return providerError;
 
   const modelReasoningEffort = parseOptionalField(

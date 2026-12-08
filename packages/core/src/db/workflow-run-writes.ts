@@ -29,10 +29,11 @@ import {
   type RunFilesKeptReason,
   type RunFilesRetention,
 } from '@archon/workflows/store';
-import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
 import { stepRun } from './item-step';
+import { closeObserverFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
 
@@ -70,7 +71,7 @@ export async function setToolCallAttention(
   const changed = await getDatabase().withTransaction(async query => {
     const row = await lockedRunRow(query, runId);
     if (row?.status !== 'running') return false;
-    const metadata = normalizeMetadata(row.metadata);
+    const metadata = normalizeMetadata(row.metadata, { workflowRunId: runId });
     const combined = replaceStreamToolCallAttention(
       metadata[TOOL_CALL_ATTENTION_METADATA_KEY],
       streamId,
@@ -314,7 +315,7 @@ const NO_LIVE_ADOPTERS = `NOT EXISTS (
 async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   // The same order `listStoppedItemRuns` reads runs in: start time, then this tie-break.
-  const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const tie = getDialect().rowOrderTieBreaker;
   const list = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
   const deleted = await query<{ item_id: string; started_at: unknown; tie: unknown }>(
     `SELECT item_id, started_at, ${tie} AS tie FROM remote_agent_workflow_runs
@@ -398,8 +399,7 @@ function assertWindowDays(olderThanDays: number): void {
  * resumes between the select and the delete would otherwise be deleted while running, and
  * its files removed. `FOR UPDATE` makes such a resume wait for this transaction, and a resume
  * that committed first leaves its row failing the status check, so it is not selected.
- * SQLite needs no lock: a write committed after this transaction read reruns it from the
- * start. A sub-run that starts in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
+ * SQLite needs no lock: the transaction holds the write lock from BEGIN. A sub-run that starts in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
  */
 export async function deleteOldWorkflowRuns(
   olderThanDays: number
@@ -418,6 +418,7 @@ export async function deleteOldWorkflowRuns(
         const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
         const list = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
         await recordItemsMovedOn(query, ids);
+        await closeObserverFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
@@ -717,6 +718,7 @@ export async function deleteWorkflowRun(id: string): Promise<void> {
         );
       }
       await recordItemsMovedOn(query, [id]);
+      await closeObserverFailuresBefore(query, [id]);
       await query('DELETE FROM remote_agent_workflow_events WHERE workflow_run_id = $1', [id]);
       await query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
     });

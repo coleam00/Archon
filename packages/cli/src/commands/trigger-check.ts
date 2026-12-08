@@ -1,13 +1,10 @@
 /** `archon trigger check`: what every binding this install can start would do, read only. */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  getTriggersPath,
-  readOnBindings,
-  runEndedTriggerCheck,
-  type OnBinding,
-} from '@archon/core/workflows/run-ended';
+import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
+import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
+import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   registeredProjectForPath,
@@ -24,7 +21,7 @@ import { writeJsonLine } from '../utils/stdout';
  * started workflow accepts its inputs as a start would. Bindings with `on`: for run-ended,
  * the ended workflow declares the outcome and every input the binding reads from it; for
  * asks-settled, the asking workflow declares `returns.asks` and every input the
- * binding reads. A run whose end or asks could fire such a binding is refused before it
+ * binding reads; for run-failed, the failed workflow declares every input the binding reads. A run whose end or asks could fire such a binding is refused before it
  * starts, by the same check. It also reports what no run is refused for: a missing
  * `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
  * start the same stage. Every other binding, including installed timers' config files
@@ -42,7 +39,7 @@ export async function checkTriggers(
   // The file store has no items, so a binding with `on` can never start anything there.
   if (host.deps.credentialStore === 'files' && bindings.length > 0)
     throw new FileStoreUnsupportedError(
-      `Run-ended and asks-settled triggers (${bindings.map(entry => entry.file).join(', ')})`
+      `Run-ended, run-failed and asks-settled triggers (${bindings.map(entry => entry.file).join(', ')})`
     );
   // One read of each base and project for the whole check, not one per binding.
   const deps = withOneDefinitionsRead({
@@ -53,15 +50,21 @@ export async function checkTriggers(
     projectOf: (cwd: string) => registeredProjectForPath(cwd, host.records.codebases),
   });
   const runEnded = bindings.filter(entry => 'runEnded' in entry);
+  const runFailed = bindings.filter(entry => 'runFailed' in entry);
   const asksSettled = bindings.filter(entry => 'asksSettled' in entry);
   const runEndedProblems = await runEndedTriggerCheck(runEnded, deps);
+  const runFailedProblems = await runFailedTriggerCheck(runFailed, deps);
   const asksSettledProblems = await asksSettledTriggerCheck(asksSettled, deps);
   const listed = (entry: OnBinding, problems: string[] | undefined) => ({
     file: entry.file,
     sourceInstanceId: entry.sourceInstanceId,
     bindingId: entry.binding.bindingId,
     hostId: entry.binding.hostId,
-    ...('runEnded' in entry ? { runEnded: entry.runEnded } : { asksSettled: entry.asksSettled }),
+    ...('runEnded' in entry
+      ? { runEnded: entry.runEnded }
+      : 'runFailed' in entry
+        ? { runFailed: entry.runFailed }
+        : { asksSettled: entry.asksSettled }),
     workflowName: entry.binding.launch.workflowName,
     cwd: entry.binding.launch.cwd,
     problems: problems ?? [],
@@ -74,6 +77,7 @@ export async function checkTriggers(
   );
   const checked = {
     runEnded: runEnded.map((entry, index) => listed(entry, runEndedProblems[index])),
+    runFailed: runFailed.map((entry, index) => listed(entry, runFailedProblems[index])),
     asksSettled: asksSettled.map((entry, index) => listed(entry, asksSettledProblems[index])),
     bindings: fire.checked,
   };
@@ -91,9 +95,12 @@ export async function checkTriggers(
     // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
     ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
   });
-  const broken = [...checked.runEnded, ...checked.asksSettled, ...checked.bindings].filter(
-    entry => entry.problems.length > 0
-  ).length;
+  const broken = [
+    ...checked.runEnded,
+    ...checked.runFailed,
+    ...checked.asksSettled,
+    ...checked.bindings,
+  ].filter(entry => entry.problems.length > 0).length;
   if (broken > 0)
     throw new Error(`${String(broken)} trigger binding(s) have problems; see "problems" above.`);
 }

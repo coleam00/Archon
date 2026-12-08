@@ -19,14 +19,15 @@ import {
   type SessionCheckpoint,
   type SessionResumeIntent,
 } from '../../run-context';
+import type { ResumeFork } from '../../resume-lineage';
 import { substituteLoopBodyText } from '../../loop-scope';
 import { rejectedArtifactPointer } from '../../node-output';
-import { lastNodeCancelCheck, lastNodeActivityUpdate } from '../../run-control';
 import {
   formatWatchdogResetDiagnostic,
   cutOffClause,
   unsettledTurnError,
   NodeFailure,
+  slotWaitRecorder,
 } from '../../ai-turn';
 import { bindAgentNode, type AgentBinding } from './agent-binding';
 import { loadAgentPrompt } from './agent-prompt';
@@ -49,7 +50,7 @@ export async function executeAgentNode(
   iteration?: number,
   checkpointSession?: SessionCheckpoint,
   listings?: InvocationListings,
-  resumeIntent: SessionResumeIntent = 'ordinary',
+  sessionStart: SessionStart = { intent: 'ordinary' },
   /** `$REJECTION_REASON` for an approval gate's rework prompt; undefined elsewhere. */
   rejectionReason?: string
 ): Promise<NodeExecutionResult> {
@@ -60,6 +61,7 @@ export async function executeAgentNode(
   // '' for the top-level DAG → identical to node.id. The in-process emitter payloads
   // below stay raw (node.id) — live SSE/CLI consumers key off those. See #2090.
   const stepName = stepNamePrefix + node.id;
+  const resumeIntent = sessionStart.intent;
   const session: AttemptSession = {
     resumeSessionId,
     resumeIntent,
@@ -84,19 +86,19 @@ export async function executeAgentNode(
     resumeSessionId,
     resumeIntent,
     namedResumeSourceNodeId: session.namedResumeSourceNodeId,
+    fork: sessionStart.fork,
     iteration,
     nodeContext,
   });
   const { execution, nodeMcp } = binding;
-  const state = createAttemptState(ctx, node.id);
-  const nodeKey = `${workflowRun.id}:${node.id}`;
+  const state = createAttemptState();
 
-  const failAgentNode = async (
+  const failAgentNode = (
     error: string,
     failureKind: NodeFailureKind,
     extras: { output?: string; providerFailure?: ProviderFailure; providerNotCalled?: boolean } = {}
-  ): Promise<NodeExecutionResult> => {
-    const result = await recordNodeState(
+  ): Promise<NodeExecutionResult> =>
+    recordNodeState(
       { store: deps.store, logDir },
       finishNodeExecution(
         execution,
@@ -122,10 +124,6 @@ export async function executeAgentNode(
         }
       )
     );
-    lastNodeCancelCheck.delete(nodeKey);
-    lastNodeActivityUpdate.delete(nodeKey);
-    return result;
-  };
 
   const prompt = loadAgentPrompt(ctx, node, stepName, commandPrompt, {
     listings,
@@ -154,18 +152,25 @@ export async function executeAgentNode(
     stepName,
     provider,
     capabilities: binding.capabilities,
-    nodeMcp,
+    configuredMcpServers: nodeMcp.kind === 'load' ? nodeMcp.servers : new Set(),
     aiClient: binding.aiClient,
-    nodeOptions,
     queryOptions: attemptQueryOptions(ctx, binding, nodeOptions, session, abortController),
     attemptEvents: createAttemptEventSequence(execution.attempt.id),
     nodeContext,
     streamingMode: platform.getStreamingMode(),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    nodeKey,
+    statusCheckAt: 0,
+    activity: { at: 0 },
     nodeStartTime,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,
+    recordSlotWait: slotWaitRecorder({
+      store: deps.store,
+      runId: workflowRun.id,
+      stepName,
+      nodeId: node.id,
+      iteration,
+    }),
     stallMessenger: createStallMessenger({
       store: deps.store,
       logDir,
@@ -178,7 +183,7 @@ export async function executeAgentNode(
     }),
   };
 
-  const toolsError = await offerDeclaredTools(pc, execution);
+  const toolsError = await offerDeclaredTools(pc, node, execution);
   if (toolsError !== undefined) {
     return failAgentNode(toolsError, 'config', { providerNotCalled: true });
   }
@@ -200,7 +205,7 @@ export async function executeAgentNode(
   getLog().info({ nodeId: node.id, durationMs: duration }, 'dag_node_completed');
 
   const { namedResumeSourceNodeId } = session;
-  const completed = await recordNodeState(
+  return recordNodeState(
     { store: deps.store, logDir },
     finishNodeExecution(
       execution,
@@ -235,12 +240,6 @@ export async function executeAgentNode(
     ),
     { resumed: result.resumed }
   );
-
-  // Clean up throttle entries on completion
-  lastNodeCancelCheck.delete(nodeKey);
-  lastNodeActivityUpdate.delete(nodeKey);
-
-  return completed;
 }
 
 /**
@@ -249,17 +248,24 @@ export async function executeAgentNode(
  */
 async function offerDeclaredTools(
   pc: AgentPassContext,
+  node: AgentNode,
   execution: AgentBinding['execution']
 ): Promise<string | undefined> {
-  if (!pc.node.tools) return undefined;
+  if (!node.tools) return undefined;
   try {
-    const tools = await createScriptTools(pc.ctx, pc.node, execution);
+    const tools = await createScriptTools(pc.ctx, node, execution);
     pc.queryOptions.nativeTools = [...(pc.queryOptions.nativeTools ?? []), ...tools];
     return undefined;
   } catch (error) {
     if (error instanceof RunSourceUnreadableError) throw error;
     return (error as Error).message;
   }
+}
+
+/** How an agent node starts its session: its intent, and for a named fork, the point it forks. */
+export interface SessionStart {
+  intent: SessionResumeIntent;
+  fork?: ResumeFork;
 }
 
 /** The session the attempt resumes, and what it must prove about the session it ends on. */
@@ -403,7 +409,7 @@ async function finishTurnOutput(
 
   if (pc.streamingMode === 'batch' && state.batchMessages.length > 0) {
     const batchContent =
-      state.structuredOutput !== undefined && pc.nodeOptions?.outputFormat
+      state.structuredOutput !== undefined && pc.queryOptions.outputFormat
         ? state.outputText
         : state.batchMessages.join('\n\n');
     await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext, {

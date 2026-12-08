@@ -19,7 +19,10 @@ import { pool, getDialect } from './connection';
 import type { QueryResult } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
-import { foldDagResumeSnapshot } from '@archon/workflows/dag-resume-snapshot';
+import {
+  DAG_RESUME_EVENT_TYPES,
+  foldDagResumeSnapshot,
+} from '@archon/workflows/dag-resume-snapshot';
 import {
   type ProviderEventQuery,
   type ProviderEventRecord,
@@ -30,8 +33,10 @@ import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
   foldActiveNodeIds,
-  DURABLE_WORKFLOW_EVENT_TYPES,
-  type DurableWorkflowEventType,
+  foldQueuedNodes,
+  queuedNodesOf,
+  PROVIDER_SLOT_WAIT_EVENT_TYPE,
+  type QueuedNode,
   type NodeLifecycleEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
@@ -58,14 +63,20 @@ export type { WorkflowEventRow } from '../schemas/workflow-event';
  */
 function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
   if (typeof row.data !== 'string') return row;
+  return { ...row, data: parseEventData(row) as Record<string, unknown> };
+}
+
+/** A row's `data`, parsed when the backend returns JSON text; `{}`, logged, when it does not parse. */
+function parseEventData(row: { id: string; workflow_run_id: string; data: unknown }): unknown {
+  if (typeof row.data !== 'string') return row.data;
   try {
-    return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+    return JSON.parse(row.data) as unknown;
   } catch {
     getLog().warn(
       { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
     );
-    return { ...row, data: {} };
+    return {};
   }
 }
 
@@ -215,11 +226,11 @@ export async function listWorkflowEvents(
        ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
       [workflowRunId, ...excluded]
     );
-    return [...result.rows].map(row => ({
-      ...row,
-      data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
-    }));
+    return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
+    // Already logged by id, and its message names no event text: pass it up as it is, so a
+    // caller can tell an unreadable row from a storage failure.
+    if (error instanceof UnreadableEventDataError) throw error;
     getLog().error({ err: error as Error, runId: workflowRunId }, 'db.workflow_events_list_failed');
     throw new Error(`Failed to list workflow events: ${(error as Error).message}`);
   }
@@ -270,36 +281,59 @@ export async function listProviderEvents(
   );
 }
 
-interface NodeLifecycleEvent {
-  step_name: string | null;
-  event_type: NodeLifecycleEventType;
-}
-
-interface NodeLifecycleEventRow extends NodeLifecycleEvent {
+interface NodeActivityEventRow {
+  id: string;
   workflow_run_id: string;
+  step_name: string | null;
+  event_type: NodeLifecycleEventType | typeof PROVIDER_SLOT_WAIT_EVENT_TYPE;
+  data: unknown;
 }
 
-export async function listActiveWorkflowNodeIds(
+/** Which nodes of a run are active, and which of those wait for a provider slot. */
+export interface RunNodeActivity {
+  active: string[];
+  queued: QueuedNode[];
+}
+
+const NODE_ACTIVITY_EVENT_TYPES = [
+  ...NODE_LIFECYCLE_EVENT_TYPES,
+  PROVIDER_SLOT_WAIT_EVENT_TYPE,
+] as const;
+
+export async function listRunNodeActivity(
   workflowRunIds: readonly string[]
-): Promise<Map<string, string[]>> {
+): Promise<Map<string, RunNodeActivity>> {
   if (workflowRunIds.length === 0) return new Map();
 
-  const activeByRun = new Map(workflowRunIds.map(id => [id, new Set<string>()]));
-  const result = await pool.query<NodeLifecycleEventRow>(
+  const byRun = new Map(
+    workflowRunIds.map(id => [id, { active: new Set<string>(), queued: new Map<string, string>() }])
+  );
+  const result = await pool.query<NodeActivityEventRow>(
     runEventsSql(
-      'workflow_run_id, step_name, event_type',
+      'id, workflow_run_id, step_name, event_type, data',
       workflowRunIds.length,
-      NODE_LIFECYCLE_EVENT_TYPES.length
+      NODE_ACTIVITY_EVENT_TYPES.length
     ),
-    [...workflowRunIds, ...NODE_LIFECYCLE_EVENT_TYPES]
+    [...workflowRunIds, ...NODE_ACTIVITY_EVENT_TYPES]
   );
 
   for (const row of result.rows) {
-    const activeNodeIds = activeByRun.get(row.workflow_run_id);
-    if (activeNodeIds) foldActiveNodeIds(activeNodeIds, row.step_name, row.event_type);
+    const run = byRun.get(row.workflow_run_id);
+    if (!run) continue;
+    if (row.event_type === PROVIDER_SLOT_WAIT_EVENT_TYPE) {
+      foldQueuedNodes(run.queued, row.step_name, row.event_type, parseEventData(row));
+      continue;
+    }
+    foldActiveNodeIds(run.active, row.step_name, row.event_type);
+    foldQueuedNodes(run.queued, row.step_name, row.event_type, undefined);
   }
 
-  return new Map([...activeByRun].map(([runId, activeNodeIds]) => [runId, [...activeNodeIds]]));
+  return new Map(
+    [...byRun].map(([runId, run]) => [
+      runId,
+      { active: [...run.active], queued: queuedNodesOf(run.queued, run.active) },
+    ])
+  );
 }
 
 /**
@@ -439,16 +473,12 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
   const result = await pool.query<{
     step_name: string | null;
-    event_type: DurableWorkflowEventType | 'fan_out_instances';
+    event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
     data: string | Record<string, unknown>;
-  }>(
-    `SELECT step_name, event_type, data FROM remote_agent_workflow_events
-     WHERE workflow_run_id = $1 AND event_type IN (${DURABLE_WORKFLOW_EVENT_TYPES.map(
-       (_, index) => `$${String(index + 2)}`
-     ).join(', ')}, $${String(DURABLE_WORKFLOW_EVENT_TYPES.length + 2)})
-     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-    [workflowRunId, ...DURABLE_WORKFLOW_EVENT_TYPES, 'fan_out_instances']
-  );
+  }>(runEventsSql('step_name, event_type, data', 1, DAG_RESUME_EVENT_TYPES.length), [
+    workflowRunId,
+    ...DAG_RESUME_EVENT_TYPES,
+  ]);
   return foldDagResumeSnapshot(result.rows, workflowRunId);
 }
 

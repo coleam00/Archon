@@ -83,11 +83,19 @@ export async function getUniqueCommitCount(
 
 /**
  * Removal must see untracked and submodule changes regardless of user status settings.
- * Unlike the legacy helper, command failures propagate instead of becoming dirty evidence.
+ * Unlike `hasUncommittedChanges`, command failures propagate instead of becoming dirty evidence.
+ * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
+ * cleanup, which has ruled out an open PR, may let untouched copies go
+ * (`readUncommittedWork` in `copy-record.ts`).
  */
 export async function hasUncommittedChangesStrict(
   workingPath: RepoPath | WorktreePath
 ): Promise<boolean> {
+  return (await readRemovalStatus(workingPath)).length > 0;
+}
+
+/** The `git status --porcelain=v1 -z` output removal judges a checkout by. */
+export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): Promise<string> {
   const { stdout } = await execFileAsync(
     'git',
     [
@@ -101,7 +109,32 @@ export async function hasUncommittedChangesStrict(
     ],
     { timeout: 5 * 60 * 1000 }
   );
-  return stdout.length > 0;
+  return stdout;
+}
+
+/**
+ * Whether the checkout's index holds what a plain status cannot see: a submodule, or a
+ * skip-worktree or assume-unchanged flag that can hide edits.
+ */
+export async function hasIndexHidingChanges(
+  workingPath: RepoPath | WorktreePath
+): Promise<boolean> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
+    // Enough for a large checkout's full index listing: tens of MB at worst.
+    { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
+  );
+  return stdout.split('\0').some(isUnsafeIndexEntry);
+}
+
+/**
+ * Whether one `ls-files -v --stage -z` record can hide changes from a plain
+ * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
+ * flag (a lowercase flag letter). The mode begins after the flag and a space.
+ */
+function isUnsafeIndexEntry(entry: string): boolean {
+  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
 }
 
 /**
@@ -450,21 +483,31 @@ export async function countCommitsAhead(
 }
 
 /**
- * Count commits reachable from `revs` (a worktree's `HEAD`, a branch ref) that no
- * remote-tracking ref reaches: the commits that exist only in this clone. Throws
- * when git cannot answer, so a caller deciding whether deletion loses work never
- * reads an error as zero.
+ * Count commits reachable from `revs` (a worktree's `HEAD`, a branch ref) that none of
+ * `tips` reaches. A tip this clone lacks covers nothing. Throws when git cannot answer,
+ * an unknown rev included, so a caller deciding whether deletion loses work never reads
+ * an error as zero.
  */
-export async function countCommitsMissingFromRemotes(
+export async function countCommitsNotReachedBy(
   workingPath: RepoPath | WorktreePath,
-  revs: readonly string[]
+  revs: readonly string[],
+  tips: readonly string[]
 ): Promise<number> {
   if (revs.length === 0) return 0;
   try {
+    // `--ignore-missing` lets a tip this clone lacks pass; it would pass an unknown rev
+    // too, so the revs are resolved first.
+    await execFileAsync(
+      'git',
+      ['-C', workingPath, 'rev-parse', ...revs.map(rev => `${rev}^{commit}`)],
+      {
+        timeout: 10000,
+      }
+    );
     const { stdout } = await execFileAsync(
       'git',
-      ['-C', workingPath, 'rev-list', '--count', ...revs, '--not', '--remotes'],
-      { timeout: 10000 }
+      ['-C', workingPath, 'rev-list', '--count', '--ignore-missing', '--stdin'],
+      { timeout: 10000, input: [...revs, '--not', ...tips].join('\n') }
     );
     return parseInt(stdout.trim(), 10);
   } catch (error) {

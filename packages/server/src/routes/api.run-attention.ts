@@ -29,12 +29,16 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
 import {
   listAttentionQueue,
-  parseAttentionQueueRequest,
   readAttentionQueueItem,
+  heldRunOf,
+  isHeldByRun,
+} from '@archon/workflows/attention-queue';
+import {
+  parseAttentionQueueRequest,
   selectAttentionQueue,
   type AttentionQueueScope,
-  heldRunOf,
-} from '@archon/workflows/attention-queue';
+} from '@archon/workflows/attention-query';
+import { attentionItemWithoutRunLines, stalledLines } from '@archon/workflows/attention-text';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
@@ -155,7 +159,9 @@ const withdrawAttentionItemRoute = createRoute({
       content: { 'application/json': { schema: attentionItemActionResponseSchema } },
       description: 'Withdrawn, or already withdrawn',
     },
-    400: jsonError('The ref names an item a paused run holds, which is answered, not withdrawn'),
+    400: jsonError(
+      'The ref names an item that cannot be withdrawn: only an ask, or the open waits, a completed run left can be'
+    ),
     404: jsonError('Nothing the caller may withdraw has this ref'),
     409: jsonError('The ask was already answered or replaced, or the waits met or replaced'),
     500: jsonError('Server error'),
@@ -404,19 +410,32 @@ export function registerRunAttentionRoutes(
           ...reports,
         });
       const selected = selectAttentionQueue(items, { scope, labels, order });
-      const ids = new Set(selected.map(item => heldRunOf(item)?.id));
-      const runs = splitAttentionRead(rows).values.filter(run => ids.has(run.id));
+      // A run whose owner is gone has nothing to answer: its item is all there is to show.
+      const ids = new Set(
+        selected.flatMap(item => (item.kind === 'owner_lost' ? [] : (heldRunOf(item)?.id ?? [])))
+      );
+      // A stalled run's row is running, not a pause to answer: the console shows it by its
+      // lines, or as `owner_lost` once its owner is gone.
+      const runs = splitAttentionRead(rows).values.filter(
+        run => run.status === 'paused' && ids.has(run.id)
+      );
       const actor = await resolveRunActor(c);
       const answerRefusals: Record<string, string> = {};
       for (const item of selected) {
         const permission = await answerPermission(answerDeps, item, actor);
         if (permission.kind === 'refused') answerRefusals[item.ref] = permission.reason;
       }
+      // The CLI's own text for a stall and what no run holds, so every surface says the same thing.
+      const lines: Record<string, string[]> = {};
+      for (const item of selected)
+        if (item.kind === 'stalled') lines[item.ref] = stalledLines(item);
+        else if (!isHeldByRun(item)) lines[item.ref] = attentionItemWithoutRunLines(item);
       // A row is a paused run, and only a running run has an owner to observe.
       return c.json({
         runs: runs.map(run => toApiDashboardWorkflowRun(run, null, null)),
         items: selected,
         answerRefusals,
+        lines,
         ...reports,
       });
     } catch (error) {
@@ -464,7 +483,11 @@ export function registerRunAttentionRoutes(
         case 'unknown':
           return apiError(c, 404, `Nothing you may withdraw has ref '${body.ref}'`);
         case 'not_an_ask':
-          return apiError(c, 400, `Item '${body.ref}' is held by a paused run; answer it instead`);
+          return apiError(
+            c,
+            400,
+            `Item '${body.ref}' cannot be withdrawn: only an ask, or the open waits, a completed run left can be`
+          );
         case 'refused':
           return apiError(c, 409, `Item '${body.ref}' was already ${result.closedAs}`);
       }

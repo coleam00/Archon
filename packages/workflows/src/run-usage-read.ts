@@ -10,7 +10,6 @@ import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
   aggregateUsageReports,
   collectRunUsageEvidence,
-  itemRunUsageReport,
   notStartedUsageReport,
   toRunUsageReport,
   unknownRunUsageEvidence,
@@ -23,7 +22,7 @@ import {
   type RunUsageReport,
   type UsageLimitation,
 } from './schemas/run-usage-report';
-import { parseRunUsage } from './schemas/run-usage';
+import { readRunStopReason } from './schemas/run-metadata';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -212,28 +211,6 @@ function resolveEvidence(
   return { result: { evidence }, cycleCut };
 }
 
-export async function readRunUsageReports(
-  store: RunUsageReadStore,
-  roots: readonly WorkflowRun[]
-): Promise<Map<string, RunUsageReport>> {
-  const histories = new Map<string, UsageHistory>();
-  const unavailable = new Map<string, UsageEvidence>();
-  await loadHistories(store, roots, histories, unavailable);
-  await loadReferencedChildren(store, roots, histories, unavailable);
-  const cache = new Map<string, UsageEvidence>();
-  const result = new Map<string, RunUsageReport>();
-  for (const root of roots) {
-    const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
-    result.set(
-      root.id,
-      'evidence' in resolved.result
-        ? toRunUsageReport(resolved.result.evidence)
-        : unknownRunUsageReport(root, 'history_unavailable')
-    );
-  }
-  return result;
-}
-
 export async function readRunUsageReport(
   store: RunUsageReadStore,
   run: WorkflowRun,
@@ -253,6 +230,53 @@ export async function readRunUsageReport(
     : unknownRunUsageReport(run, 'history_unavailable');
 }
 
+export async function readRunUsageReports(
+  store: RunUsageReadStore,
+  roots: readonly WorkflowRun[]
+): Promise<Map<string, RunUsageReport>> {
+  const histories = new Map<string, UsageHistory>();
+  const unavailable = new Map<string, UsageEvidence>();
+  await loadHistories(store, roots, histories, unavailable);
+  await loadReferencedChildren(store, roots, histories, unavailable);
+  const cache = new Map<string, UsageEvidence>();
+  const reports = new Map<string, RunUsageReport>();
+  for (const root of roots) {
+    const resolved = resolveEvidence(root.id, histories, unavailable, cache, new Set());
+    reports.set(
+      root.id,
+      'evidence' in resolved.result
+        ? toRunUsageReport(resolved.result.evidence)
+        : unknownRunUsageReport(root, 'history_unavailable')
+    );
+  }
+  return reports;
+}
+
+/**
+ * Whether a run's start never executed, so no AI node ran and no metric applies to it. Only a
+ * row that has not begun, one cancelled before it ran (a start refused for the item), or one
+ * that failed at launch (a trigger start whose checkout another run holds) can be one, and the
+ * reader proves it from a history that read and holds nothing: no total, no recorded node, and
+ * no gap but the absent history and the total never recorded. A record the read could not
+ * decode, or a figure the row did record, keeps the run's own report.
+ */
+function neverStarted(run: WorkflowRun, report: RunUsageReport): boolean {
+  const failedAtLaunch =
+    run.status === 'failed' && readRunStopReason(run.metadata)?.reason === 'launch_failed';
+  if (run.status !== 'pending' && run.status !== 'cancelled' && !failedAtLaunch) return false;
+  if (Object.values(report.totals).some(amount => amount !== null)) return false;
+  return USAGE_METRICS.every(metric => {
+    const coverage = report.coverage[metric];
+    return (
+      coverage.recordedNodes === 0 &&
+      coverage.gaps.some(gap => gap.reason === 'history_absent') &&
+      coverage.gaps.every(
+        gap => gap.reason === 'history_absent' || gap.reason === 'total_unavailable'
+      )
+    );
+  });
+}
+
 /**
  * The usage of an item's own runs: one report per run, built once from the run histories,
  * and their sum. An own run the item read could not load reports itself as unavailable, so
@@ -266,21 +290,8 @@ export async function readItemUsage(
   const read = await readRunUsageReports(store, runs);
   const reports = runs.map(run => {
     const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
-    // An admitted run that never started has no AI node to account for. A readable but empty
-    // history is the evidence; an unreadable one stays unknown.
-    const notStarted =
-      run.status === 'pending' &&
-      Object.values(resolved.totals).every(amount => amount === null) &&
-      USAGE_METRICS.every(metric =>
-        resolved.coverage[metric].gaps.some(gap => gap.reason === 'history_absent')
-      );
-    return itemRunUsageReport(run, notStarted ? notStartedUsageReport() : resolved);
+    return neverStarted(run, resolved) ? notStartedUsageReport() : resolved;
   });
-  const aggregate = aggregateUsageReports(reports, {
-    missingRunIds,
-    // A recorded figure with only one token axis says the token totals are unknown, as the
-    // item's spend is the sum of whole runs.
-    unknownTokens: runs.some(run => parseRunUsage(run.metadata).tokensUnknown === true),
-  });
+  const aggregate = aggregateUsageReports(reports, { missingRunIds });
   return { reports, aggregate };
 }

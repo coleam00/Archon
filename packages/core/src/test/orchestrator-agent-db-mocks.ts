@@ -207,6 +207,6 @@ export const mockListUserProviderKeys = mock(async (userId: string) =>
 );
 
 // Per-user AI prefs (Phase 3). Default: empty — config-only behavior.
-export const mockGetUserAiPrefsDb = mock(
+export const mockRequireUserAiPrefs = mock(
   async (_userId: string) => ({}) as Record<string, unknown>
 );

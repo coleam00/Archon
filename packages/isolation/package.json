@@ -6,7 +6,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./types": "./src/types.ts"
+    "./types": "./src/types.ts",
+    "./worktree-config": "./src/worktree-config.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -15,7 +16,8 @@
     "@archon/git": "workspace:*",
     "@archon/paths": "workspace:*",
     "@archon/provider-contract": "workspace:*",
-    "@archon/workflows": "workspace:*"
+    "@archon/workflows": "workspace:*",
+    "zod": "^4.4.3"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

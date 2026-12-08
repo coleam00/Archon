@@ -19,11 +19,13 @@ export const worktreeHelp: HelpGroup = {
       command: 'isolation',
       subcommand: 'cleanup',
       spec: 'isolation cleanup --merged [--json]',
-      description: 'Remove worktrees covered by Git integration or a merged PR',
+      description:
+        "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
       scopedFlags: [
         {
           spec: '--merged',
-          description: 'Remove worktrees covered by Git integration or a merged PR',
+          description:
+            "Remove merged worktrees, and ended runs' worktrees whose commits are all on the remote",
         },
         {
           spec: '--include-closed',

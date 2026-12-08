@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { EmptyState } from '../components/EmptyState';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
 import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
 import { RunsViewControls } from '../components/RunsViewControls';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
-import { PendingInputBanner } from '../components/PendingInputBanner';
 import { useBrowserPreference } from '../lib/browser-preference';
-import { usePendingInput } from '../lib/pending-input';
+import { waitingCount } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
 import { useKeymap, type Binding } from '../lib/keymap';
@@ -22,16 +21,6 @@ interface FeedData {
   counts: RunCounts;
   total: number;
 }
-
-const EMPTY_COUNTS: RunCounts = {
-  all: 0,
-  running: 0,
-  paused: 0,
-  failed: 0,
-  completed: 0,
-  cancelled: 0,
-  pending: 0,
-};
 
 /**
  * The runs a tab shows. The Running tab also keeps a run that finished after
@@ -97,7 +86,6 @@ export function RunsPage(): ReactElement {
   );
 
   const allRuns = useMemo(() => data?.runs ?? [], [data]);
-  const counts = data?.counts ?? EMPTY_COUNTS;
   useRunsRefresh(
     scope,
     allRuns.some(run => run.status === 'running')
@@ -116,7 +104,6 @@ export function RunsPage(): ReactElement {
     [allRuns, query, watchingSince]
   );
 
-  const pending = usePendingInput(scope);
   const selectedRunId = useRunsKeymap(runs, setFilter, searchRef);
 
   const scopedProject = scope !== 'all' && project !== undefined ? project : null;
@@ -140,7 +127,7 @@ export function RunsPage(): ReactElement {
             A box that scrolls sideways clips downward too, so it reaches one
             pixel over the hairline to hold the underline that overlaps it. */}
         <div className="-mb-px min-w-0 flex-1 overflow-x-auto pb-px">
-          <FilterChips value={filter} onChange={setFilter} counts={counts} />
+          <FilterChips value={filter} onChange={setFilter} counts={data?.counts} />
         </div>
         <RunsViewControls
           view={view}
@@ -149,29 +136,6 @@ export function RunsPage(): ReactElement {
           onExpandedChange={on => setDetails(on ? 'on' : 'off')}
         />
       </div>
-
-      {pending.error !== undefined ? (
-        <p role="alert" className="px-6 py-3 text-error">
-          Could not load runs needing your input: {pending.error.message}
-        </p>
-      ) : null}
-      {pending.degraded.map((report, index) => (
-        <p key={report.runId ?? index} role="alert" className="px-6 py-3 text-error">
-          Attention coverage incomplete:{' '}
-          {report.runId === undefined ? 'a paused run' : `run ${report.runId}`} could not be read.
-          Check operator logs, repair the stored run, then reload.
-        </p>
-      ))}
-      {/* A project's waiting asks live on its Needs you tab; only the install-wide view lists them here. */}
-      {scope === 'all' ? (
-        <PendingInputBanner
-          runs={pending.visible}
-          ownerLost={pending.ownerLost}
-          showProject
-          onDismiss={pending.dismiss}
-          itemAsks={pending.itemAsks}
-        />
-      ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-7.5 pb-7.5 pt-5.5">
         <SearchElsewhereHint
@@ -191,7 +155,6 @@ export function RunsPage(): ReactElement {
           runs={runs}
           draftProject={draftProject}
           selectedRunId={selectedRunId}
-          promotedRunIds={pending.promotedRunIds}
           view={view}
           expanded={details === 'on'}
         />
@@ -412,13 +375,46 @@ function RunsHeader({
       </div>
 
       {scope === 'all' ? (
-        <div className="rounded border border-dashed border-border bg-surface-inset/60 px-3 py-2 text-console-12 text-text-tertiary">
-          Choose a project to start a run.
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded border border-dashed border-border bg-surface-inset/60 px-3 py-2 text-console-12 text-text-tertiary">
+          <span>Choose a project to start a run.</span>
+          <WaitingLink />
         </div>
       ) : (
         <ProjectViewTabs projectId={scope} active="runs" />
       )}
     </header>
+  );
+}
+
+/**
+ * Where what waits is listed, with the count the rail's Needs you shows: the same read and the
+ * same `waitingCount`. A paused run is still answered on its own card below.
+ */
+function WaitingLink(): ReactElement {
+  const { data, error } = useEntity<skill.RunsAttention>(K.railAttention, () =>
+    skill.listRunsNeedingAttention()
+  );
+  // A read that failed or could not cover every run is never an all-clear: the list kept from
+  // before may be stale. Needs you says what is missing.
+  const unsure = error !== undefined || (data?.degraded.length ?? 0) > 0;
+  const count =
+    data === undefined || (unsure && waitingCount(data) === 0) ? null : waitingCount(data);
+  return (
+    <Link
+      to="/console/needs-you"
+      data-waiting-link
+      className={
+        count === null || count === 0
+          ? 'underline hover:text-text-primary'
+          : 'text-warning underline hover:text-text-primary'
+      }
+    >
+      {count === null
+        ? 'Needs you'
+        : count === 0
+          ? 'Nothing needs you'
+          : `${String(count)} waiting · Needs you`}
+    </Link>
   );
 }
 
@@ -438,7 +434,6 @@ function RunsFeedBody({
   runs,
   draftProject,
   selectedRunId,
-  promotedRunIds,
   view,
   expanded,
 }: RunsFeedBodyProps): ReactElement {
@@ -465,7 +460,6 @@ function RunsFeedBody({
       showProject={scope === 'all'}
       draftProject={draftProject}
       selectedRunId={selectedRunId}
-      promotedRunIds={promotedRunIds}
       recentLabel={filter === 'running' ? 'Finished recently' : 'Recent'}
       view={view}
       expanded={expanded}

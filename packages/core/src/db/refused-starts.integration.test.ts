@@ -10,9 +10,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { readItem } from '@archon/workflows/item-read';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { deleteWorkflowRun } from './workflow-run-writes';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
@@ -164,6 +166,7 @@ test('a start refused in preparation names its reason and detail until the bindi
       start: expect.objectContaining({ reason: 'file_setting_missing', fileSetting }),
     }),
   ]);
+  expect(JSON.stringify(await refused())).not.toContain('checkoutHeld');
 
   // The same binding starting a workflow that observes the item leaves it listed; starting a
   // step on the item later closes it.
@@ -179,6 +182,129 @@ test('a start refused in preparation names its reason and detail until the bindi
   expect(await refused()).toHaveLength(1);
   const next = await claimed(intent());
   await store().completeStartBindingPreparation({ ...next, launch: launch() });
+  expect(await refused()).toEqual([]);
+});
+
+test('a linked start refused before launch also stops its own item, naming the run that caused it, until a step starts there', async () => {
+  const source = attentionQueueSource(store(), {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+  });
+  // The linked item exists: a run already worked it.
+  const earlier = await store().createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+  });
+  await store().claimPendingWorkflowRun(earlier.id);
+  await store().completeWorkflowRun(earlier.id, { duration_ms: 1 });
+  const projectKey = String((await store().getItem(String(earlier.item_id)))?.projectKey);
+  // A run on another item ends, and the start it caused on issue-1 is refused in preparation.
+  const causing = await store().createWorkflowRun({
+    workflow_name: 'deliver',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-0',
+  });
+  await store().claimPendingWorkflowRun(causing.id);
+  await store().completeWorkflowRun(causing.id, { duration_ms: 1 });
+  const linked = await claimed(intent(), { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id });
+  await store().failStartBindingPreparation({
+    ...linked,
+    error: 'launch_preparation_failed',
+    retryable: false,
+    refusal: 'no_default_provider',
+  });
+
+  const onTarget = expect.objectContaining({
+    kind: 'refused_start',
+    item: expect.objectContaining({ key: 'issue-1' }),
+    start: expect.objectContaining({
+      reason: 'no_default_provider',
+      causedBy: { runId: causing.id, workflow: 'deliver' },
+    }),
+  });
+  expect(await refused()).toEqual([onTarget]);
+  const read = await readItem(source, projectKey, 'issue-1');
+  expect(read?.standing.state).toBe('stopped');
+  expect(read?.questions).toEqual([onTarget]);
+  // The causing run still shows it on its own item.
+  const stops = (await listAttentionQueue(source)).filter(
+    item => 'kind' in item && item.kind === 'stopped'
+  );
+  expect(stops).toEqual([
+    expect.objectContaining({ stoppedIn: expect.objectContaining({ runId: causing.id }) }),
+  ]);
+
+  // A step started on issue-1 since the refusal clears it there; the causing run's own stop
+  // on issue-0 is not what clears it.
+  const step = await store().createWorkflowRun({
+    workflow_name: 'build',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+  });
+  // The refusal and the step share a second on SQLite; the step follows it.
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute') WHERE id = $1",
+    [step.id]
+  );
+  expect(await refused()).toEqual([]);
+});
+
+test('a linked refusal outlives the causing stop, keeps no cause once that run is deleted, and clears when its binding starts a step there', async () => {
+  const runOn = async (workflow: string, itemKey: string) => {
+    const run = await store().createWorkflowRun({
+      workflow_name: workflow,
+      user_message: '',
+      codebase_id: CODEBASE_ID,
+      item_key: itemKey,
+    });
+    await store().claimPendingWorkflowRun(run.id);
+    await store().completeWorkflowRun(run.id, { duration_ms: 1 });
+    return run;
+  };
+  await runOn('plan', 'issue-1');
+  const causing = await runOn('deliver', 'issue-0');
+  const linked = await claimed(intent(), { source: RUN_ENDED_SOURCE_ACTOR, id: causing.id });
+  await store().failStartBindingPreparation({
+    ...linked,
+    error: 'launch_preparation_failed',
+    retryable: false,
+    refusal: 'no_default_provider',
+  });
+  const listed = (causedBy?: unknown) =>
+    expect.objectContaining({
+      item: expect.objectContaining({ key: 'issue-1' }),
+      start:
+        causedBy === undefined
+          ? expect.not.objectContaining({ causedBy: expect.anything() })
+          : expect.objectContaining({ causedBy }),
+    });
+
+  // A later step on the causing run's own item closes that run's stop, not this listing.
+  const later = await runOn('deliver', 'issue-0');
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '+1 minute') WHERE id = $1",
+    [later.id]
+  );
+  expect(await refused()).toEqual([listed({ runId: causing.id, workflow: 'deliver' })]);
+
+  // Deleting the causing run drops only the cause.
+  await deleteWorkflowRun(causing.id);
+  expect(await refused()).toEqual([listed()]);
+
+  // The same binding preparing a step on the item later clears it by itself: the run it
+  // launched is dated before the refusal, so no step started on the item since.
+  await getDatabase().query(
+    "UPDATE remote_agent_start_receipt_bindings SET updated_at = datetime(updated_at, '-1 minute') WHERE receipt_id = $1",
+    [linked.receiptId]
+  );
+  const next = await claimed(intent());
+  await store().completeStartBindingPreparation({ ...next, launch: launch() });
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-1 hour')"
+  );
   expect(await refused()).toEqual([]);
 });
 

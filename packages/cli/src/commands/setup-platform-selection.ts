@@ -1,6 +1,5 @@
 export const SETUP_PLATFORMS = [
   { value: 'github', label: 'GitHub', hint: 'Respond to issues/PRs via webhooks' },
-  { value: 'telegram', label: 'Telegram', hint: 'Chat bot via BotFather' },
   { value: 'slack', label: 'Slack', hint: 'Workspace app with Socket Mode' },
 ] as const;
 

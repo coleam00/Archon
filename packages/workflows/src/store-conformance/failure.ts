@@ -1,3 +1,4 @@
+import { observesItemMetadata } from '../schemas/item-role';
 import { expect, test } from 'bun:test';
 import { DETACHED_LAUNCH_METADATA_KEY, executionClaim } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
@@ -161,6 +162,29 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
         expect(await store.getWorkflowRun(run.id)).toEqual(before);
         expect(await store.listWorkflowEvents(run.id)).toEqual(events);
       }
+    }
+  );
+  test.each([true, false])(
+    'a failure records observer_failed only on a run that observes its item, until a resume (observes=%j)',
+    async observes => {
+      const { store } = getHarness();
+      const run = await store.createWorkflowRun({
+        workflow_name: 'inspect',
+        user_message: '',
+        metadata: observesItemMetadata({ observes }),
+      });
+      const recorded = async (): Promise<unknown> =>
+        (await store.getWorkflowRun(run.id))?.metadata.observer_failed;
+      await store.claimPendingWorkflowRun(run.id);
+      expect(await recorded()).toBeUndefined();
+      await store.failWorkflowRun(run.id, 'first');
+      expect(await recorded()).toBe(observes ? true : undefined);
+      await store.resumeWorkflowRun(run.id);
+      expect(await recorded()).toBeUndefined();
+      await store.failWorkflowRun(run.id, 'second');
+      expect(await recorded()).toBe(observes ? true : undefined);
+      // It observes no item, so nothing lists it.
+      expect(await store.listFailedObserverRuns()).toEqual([]);
     }
   );
 }

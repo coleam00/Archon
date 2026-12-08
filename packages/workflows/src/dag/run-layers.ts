@@ -32,12 +32,12 @@ import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
 import {
   beginExecution,
-  ownsBodySessionCursor,
   type LayerNodeResult,
   type RunLayersContext,
   walkInvocation,
 } from './run-context';
 import { resolveRunInputs } from './references';
+import { deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
@@ -361,6 +361,7 @@ async function replayPriorSuccess(
   );
   if (staleDeps.length > 0) {
     await recordPriorCacheInvalidated(ctx, node, priorCompletedNodes, staleDeps);
+    deleteSessionsOf(ctx.nodeSessionHandles, node);
     return undefined;
   }
   return replayCachedSuccess(ctx, node, priorCompletedNodes);
@@ -544,7 +545,6 @@ async function recordPreExecutionFailure(
   node: DagNode,
   error: unknown
 ): Promise<LayerNodeResult> {
-  // This dispatch boundary also owns provider/binding preparation failures.
   // Durable-write rejection and a budget refusal must reach run recovery
   // without becoming a node outcome: a refused node never started.
   if (
@@ -555,7 +555,8 @@ async function recordPreExecutionFailure(
     throw error;
 
   const err = error as Error;
-  getLog().error({ err, nodeId: node.id }, 'dag_node_pre_execution_failed');
+  const workflowRunId = ctx.workflowRun.id;
+  getLog().error({ err, workflowRunId, nodeId: node.id }, 'dag_node_pre_execution_failed');
   // Before the node's execution began, this is a preparation fault (provider,
   // binding, session source). After it, the executor itself threw something
   // it did not classify, such as a store read failing between iterations.
@@ -580,7 +581,7 @@ async function recordPreExecutionFailure(
     ctx.platform,
     ctx.conversationId,
     `Node '${node.id}' failed before execution: ${err.message}`,
-    { workflowId: ctx.workflowRun.id, nodeName: node.id }
+    { workflowId: workflowRunId, nodeName: node.id }
   );
   return {
     nodeId: node.id,
@@ -656,6 +657,7 @@ function completedSession({
   output,
   sessionProvider,
   sessionModel,
+  sessionRecord,
 }: LayerNodeResult): SessionCursor | undefined {
   if (output.state !== 'completed' || output.sessionId === undefined) return undefined;
   if (sessionProvider === undefined) return undefined;
@@ -663,6 +665,7 @@ function completedSession({
     sessionId: output.sessionId,
     provider: sessionProvider,
     ...(sessionModel !== undefined ? { model: sessionModel } : {}),
+    ...sessionRecord,
   };
 }
 
@@ -674,7 +677,7 @@ function recordSessionCursors(
 ): void {
   const session = completedSession(result);
   if (session === undefined) return;
-  if (ctx.nodeSessionHandles !== undefined && ctx.namedResumeSourceIds?.has(result.nodeId)) {
+  if (ctx.nodeSessionHandles !== undefined && ctx.forkableSessionNodeIds?.has(result.nodeId)) {
     ctx.nodeSessionHandles.set(result.nodeId, session);
   }
   if (node && ownsBodySessionCursor(node, bodyNodeIds)) {

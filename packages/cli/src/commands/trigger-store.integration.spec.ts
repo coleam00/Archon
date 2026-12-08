@@ -44,19 +44,28 @@ import type {
   PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import {
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 import { registerFolder, registerRepository } from '@archon/core/handlers/clone';
 import { drainHost, triggerCommand } from './trigger';
 import { workflowGetCommand } from './workflow-query';
 import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
+import { createFileWorkflowStore } from '@archon/workflows/file-store';
 
 const tempRoots = trackTempRoots();
 
-function hostForTest(): WorkflowHost {
+/** A host over `store`, or over a scratch file store whose directory goes to `onRoot`. */
+async function hostForTest(
+  options: { store?: WorkflowHost['deps']['store']; onRoot?: (root: string) => void } = {}
+): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store =
+    options.store ??
+    (await createScratchWorkflowStore(root => {
+      options.onRoot?.(root);
+      return tempRoots(root);
+    }, records));
   const deps = {
     store,
     providers: providerRegistry,
@@ -78,7 +87,7 @@ function hostForTest(): WorkflowHost {
       getUserRole: async id => (await records.users.getUserById(id))?.role,
       requestDetachedRunStop: unsupported,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unsupported,
       reclaimContainerEnv: unsupported,
     }),
@@ -114,7 +123,8 @@ function launch(codebaseId: string): PreparedWorkflowLaunch {
 }
 
 test('admission preserves FIFO, skips overlap, deduplicates receipts and fences preparation', async () => {
-  const host = hostForTest();
+  let root = '';
+  const host = await hostForTest({ onRoot: path => (root = path) });
   const store = host.deps.store;
   const codebase = await host.records.codebases.createCodebase({
     name: 'portable',
@@ -140,6 +150,10 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
     store.admitResourceStart(intent(third)),
   ]);
   expect(decisions.map(item => item.status)).toEqual(['admitted', 'queued', 'queued']);
+  // The fixture's store is the real file store: the queue is on disk for another opening.
+  expect(
+    await (await createFileWorkflowStore({ root })).getResourceStartRequest(second.run.id)
+  ).toMatchObject({ status: 'queued' });
   expect(await store.admitResourceStart(intent(skip, 'skip'))).toMatchObject({ status: 'skipped' });
   expect(await store.getWorkflowRun(second.run.id)).toBeNull();
   expect(await store.getWorkflowRun(skip.run.id)).toBeNull();
@@ -240,7 +254,7 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
 
 test('trigger withdraw removes queued recorded source and preserves admitted source', async () => {
   const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-withdraw-')));
-  const host = hostForTest();
+  const host = await hostForTest();
   const store = host.deps.store;
   const codebase = await host.records.codebases.createCodebase({
     name: 'portable',
@@ -295,9 +309,8 @@ test('trigger withdraw succeeds when the queued request has an unsupported block
     spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
   ];
   try {
-    const original = hostForTest();
     const store = createWorkflowStore();
-    const host = { ...original, deps: { ...original.deps, store } };
+    const host = await hostForTest({ store });
     const codebaseId = randomUUID();
     await db.query(
       "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test', $2)",
@@ -345,7 +358,7 @@ test('trigger withdraw succeeds when the queued request has an unsupported block
 });
 
 test('trigger preparation recovery requires confirmation before releasing the recorded owner', async () => {
-  const host = hostForTest();
+  const host = await hostForTest();
   const store = host.deps.store;
   const binding: ResourceStartBindingIntent = {
     bindingId: 'binding',
@@ -397,7 +410,7 @@ test('receipt preparation and real engine execution use supplied ports without S
     join(project, '.archon/workflows/portable.yaml'),
     'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo executed >> count; echo done\n'
   );
-  const host = hostForTest();
+  const host = await hostForTest();
   // Register through the production owner so default_cwd is the canonical path the
   // binding's cwd resolves to (macOS /var -> /private/var, Windows RUNNER~1 short names).
   await registerFolder(host.records.codebases, project, 'portable');
@@ -588,7 +601,7 @@ test('a start cancelled before its starter holds the owner lock never prepares',
     join(project, '.archon/workflows/portable.yaml'),
     'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    bash: echo done\n'
   );
-  const host = hostForTest();
+  const host = await hostForTest();
   await registerFolder(host.records.codebases, project, 'portable');
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
   if (!user) throw new Error('Expected test identity');
@@ -707,8 +720,8 @@ test("a binding start reads the base branch with the checkout's uncommitted conf
   registerBuiltinProviders();
   setPlatformPolicies([]);
   try {
-    const host = hostForTest();
-    // The worktree lane registers the checkout it cuts; the test store keeps it in memory.
+    const host = await hostForTest();
+    // The worktree lane registers the checkout it cuts; the test host keeps it in memory.
     const environments = new Map<string, IsolationEnvironmentRow>();
     host.records.isolation.create = async params => {
       const row = {
@@ -797,8 +810,8 @@ test("a binding start reads the base branch with the checkout's uncommitted conf
   }
 });
 
-test('receipt inspection rejects invalid limits through the in-memory store', async () => {
-  const store = hostForTest().deps.store;
+test('receipt inspection rejects invalid limits through the file store', async () => {
+  const store = (await hostForTest()).deps.store;
   for (const limit of [NaN, 1.5, 0, 1001]) {
     expect(await store.listStartReceipts(limit).catch((error: unknown) => error)).toMatchObject({
       message: 'Receipt limit must be an integer from 1 to 1000.',
@@ -809,7 +822,7 @@ test('receipt inspection rejects invalid limits through the in-memory store', as
 });
 
 test('trigger list shows a refused binding with its forge refusal and omits the others', async () => {
-  const host = hostForTest();
+  const host = await hostForTest();
   const binding = (bindingId: string): ResourceStartBindingIntent => ({
     bindingId,
     bindingRevision: null,
@@ -865,6 +878,7 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
         status: 'rejected',
         error: 'launch_preparation_failed',
         forgeRefusal,
+        refusal: null,
       },
     ]);
   } finally {
@@ -872,8 +886,67 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
   }
 });
 
+test('trigger list shows the typed refusal a database store recorded beside its error', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-list-refusal-')));
+  const db = new SqliteAdapter(join(root, 'store.db'));
+  const spies = [
+    spyOn(connection, 'getDatabase').mockReturnValue(db),
+    spyOn(connection, 'getDialect').mockReturnValue(sqliteDialect),
+    spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
+  ];
+  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
+    _chunk: unknown,
+    callback?: () => void
+  ) => {
+    callback?.();
+    return true;
+  }) as typeof process.stdout.write);
+  try {
+    const host = await hostForTest({ store: createWorkflowStore() });
+    const binding: ResourceStartBindingIntent = {
+      bindingId: 'refused',
+      bindingRevision: null,
+      hostId: 'host',
+      runAsUserId: 'operator',
+      resource: 'one',
+      capacity: 1,
+      overlap: 'queue',
+      launch: { cwd: root, workflowName: 'build', inputs: {}, isolation: { kind: 'in-place' } },
+    };
+    const accepted = acceptance(binding, 'typed');
+    await host.deps.store.acceptStartReceipt(accepted);
+    const identity = { receiptId: accepted.receipt.id, bindingId: 'refused', ownerId: 'owner' };
+    expect(await host.deps.store.claimStartBindingPreparation(identity)).toBe(true);
+    expect(
+      await host.deps.store.failStartBindingPreparation({
+        ...identity,
+        retryable: false,
+        error: 'launch_preparation_failed',
+        refusal: 'no_default_provider',
+      })
+    ).toBe(true);
+    await triggerCommand(host, 'list', [], {});
+    const [listed] = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as {
+      refusedBindings: unknown[];
+    }[];
+    expect(listed.refusedBindings).toEqual([
+      {
+        bindingId: 'refused',
+        status: 'rejected',
+        error: 'launch_preparation_failed',
+        forgeRefusal: null,
+        refusal: { reason: 'no_default_provider' },
+      },
+    ]);
+  } finally {
+    stdout.mockRestore();
+    for (const spy of spies) spy.mockRestore();
+    await db.close();
+  }
+});
+
 test('trigger list names the run limit on a receipt whose queued start only the limit holds', async () => {
-  const host = hostForTest();
+  const host = await hostForTest();
   const accepted = acceptance(
     {
       bindingId: 'queued',
@@ -893,7 +966,7 @@ test('trigger list names the run limit on a receipt whose queued start only the 
     'limited'
   );
   await host.deps.store.acceptStartReceipt(accepted);
-  // The in-memory store keeps no run limit; stand in for one with a start queued under it,
+  // The file store keeps no run limit; stand in for one with a start queued under it,
   // or admitted by a drain after the limit was read (`admittedSince`).
   let admittedSince = false;
   const read = host.deps.store.getStartReceipt.bind(host.deps.store);
@@ -970,7 +1043,7 @@ async function prepareTriggerInputs(
   process.env.ARCHON_HOME = join(root, 'home');
   registerBuiltinProviders();
   setPlatformPolicies([]);
-  const host = hostForTest();
+  const host = await hostForTest();
   await registerFolder(host.records.codebases, project, 'portable');
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
   if (!user) throw new Error('Expected test identity');
@@ -1070,7 +1143,7 @@ async function fireFixture(fileStore = false): Promise<{
   registerBuiltinProviders();
   setPlatformPolicies([]);
   const stateRoot = join(root, 'state');
-  const host = fileStore ? await createFileWorkflowHost(stateRoot) : hostForTest();
+  const host = fileStore ? await createFileWorkflowHost(stateRoot) : await hostForTest();
   await registerFolder(host.records.codebases, project, 'portable');
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
   if (!user) throw new Error('Expected test identity');
@@ -1613,7 +1686,7 @@ test('keyed replays fail for every receipt queued on a resource whose drain fail
 });
 
 test('a queued start that fails is attributed to the receipt that requested it', async () => {
-  const host = hostForTest();
+  const host = await hostForTest();
   const store = host.deps.store;
   const codebase = await host.records.codebases.createCodebase({
     name: 'portable',
@@ -1651,7 +1724,7 @@ test('a queued start that fails is attributed to the receipt that requested it',
 });
 
 test('preparation preserves both failures when rejection cannot be persisted', async () => {
-  const host = hostForTest();
+  const host = await hostForTest();
   const statusError = new Error('status write unavailable');
   const receipt = acceptance(
     {
@@ -1731,7 +1804,7 @@ test('a triggered run pauses at a gate and an attention wait and continues after
   registerBuiltinProviders();
   setPlatformPolicies([]);
   try {
-    const host = hostForTest();
+    const host = await hostForTest();
     await registerFolder(host.records.codebases, project, 'portable');
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
     if (!user) throw new Error('Expected test identity');
@@ -1868,6 +1941,29 @@ test("a fire's config and models are stored with the receipt, and the start it e
     } finally {
       stdout.mockRestore();
     }
+  } finally {
+    restore();
+  }
+}, 60_000);
+
+test('trigger execute accepts a start that ends at its own cancel node', async () => {
+  const { host, project, configPath, restore } = await fireFixture();
+  await writeFile(
+    join(project, '.archon/workflows/portable.yaml'),
+    'name: portable\ndescription: Portable trigger\nworktree:\n  enabled: false\nnodes:\n  - id: stop\n    cancel: nothing to start\n'
+  );
+  try {
+    await triggerCommand(host, 'fire', [], { binding: configPath }, { dispatch: noDispatch });
+    const [receipt] = await host.deps.store.listStartReceipts(10);
+    const disposition = (await host.deps.store.getStartReceipt(receipt.id))?.bindings[0]
+      ?.disposition;
+    if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
+
+    await triggerCommand(host, 'execute', [disposition.requestId], { host: 'host' });
+    expect(await host.deps.store.getWorkflowRun(disposition.runId)).toMatchObject({
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to start' } },
+    });
   } finally {
     restore();
   }

@@ -16,8 +16,6 @@ export const RESERVED_CHAT_PLATFORMS: ReadonlyMap<string, string> = new Map([
   ['cli', 'host CLI adapter'],
   ['api', 'host API surface'],
   ['github', 'bundled GitHub forge adapter'],
-  ['gitea', 'bundled Gitea forge adapter'],
-  ['gitlab', 'bundled GitLab forge adapter'],
 ]);
 
 const envVarSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
@@ -33,6 +31,8 @@ export const chatPluginDescriptorSchema = z.object({
     defaultWorkflowDispatch: z.enum(['foreground', 'background']),
     resultFooter: z.literal(true).optional(),
     runEvents: z.literal(true).optional(),
+    /** Takes the `stalled` attention notice; needs `attentionNotices`. */
+    stallNotices: z.literal(true).optional(),
   }),
   workflowCommand: z.object({ prefix: z.string().min(1) }).optional(),
   policy: z.object({

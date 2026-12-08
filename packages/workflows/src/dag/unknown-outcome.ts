@@ -4,7 +4,6 @@
  * stop reason `outcome_unknown`, under its own claim, so also a row its own parallel wait or
  * gate paused.
  */
-import { spellWorkflowCommand } from '../deps';
 import { measureFailedChangeSize } from '../change-size';
 import { logWorkflowError } from '../logger';
 import { safeSendMessage } from '../platform-messages';
@@ -12,10 +11,14 @@ import { executionClaim } from '../store';
 import { composeFanOutScopeSegment } from '../fan-out-identity';
 import { loopBodyStepNamePrefix } from '../graph-plan';
 import type { DagNode } from '../schemas';
-import { readUnknownOutcomes, type UnknownOutcome } from '../unknown-outcome';
+import {
+  readUnknownOutcomes,
+  unknownOutcomeStopMessage,
+  type UnknownOutcome,
+} from '../unknown-outcome';
 import { getLog } from './log';
 import type { LayerNodeResult, RunLayersContext } from './run-context';
-import { failRun } from './run-terminal';
+import { failRun } from './fail-run';
 
 /** Fail the run with stop reason `outcome_unknown` naming `nodes`, under the pass's own claim. */
 export async function failRunOnUnknownOutcome(
@@ -35,12 +38,7 @@ export async function failRunOnUnknownOutcome(
   nodes: readonly string[]
 ): Promise<void> {
   const { deps, workflowRun, platform } = ctx;
-  const named = nodes.map(node => `'${node}'`).join(', ');
-  const failMsg =
-    `Workflow '${ctx.workflowName}' stopped: the outcome of node${nodes.length > 1 ? 's' : ''} ${named} is unknown, ` +
-    `so nothing continues the run by itself. Check what ${nodes.length > 1 ? 'they' : 'it'} did, then resume it ` +
-    `(${spellWorkflowCommand(platform, `resume ${workflowRun.id}`)}) or abandon it ` +
-    `(${spellWorkflowCommand(platform, `abandon ${workflowRun.id}`)}).`;
+  const failMsg = unknownOutcomeStopMessage(platform, ctx.workflowName, workflowRun.id, nodes);
   getLog().warn({ workflowRunId: workflowRun.id, nodes }, 'dag.outcome_unknown_run_ended');
   await logWorkflowError(ctx.logDir, workflowRun.id, failMsg, {
     ...(ctx.totalCostUsd !== undefined ? { cost_usd: ctx.totalCostUsd } : {}),

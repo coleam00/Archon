@@ -102,8 +102,19 @@ export function workflowWakeScheduleConfig(
 const failureText = (errors: readonly string[]): string =>
   errors.join('; ') || 'run archon workflow wake --json to see why';
 
-/** For an operator: when the last pass ran, and when and why this watcher last failed one. */
+/**
+ * For an operator: when the last pass ran, when and why this watcher last failed one, and
+ * the latest watcher that exited with a failure, which the job then started again.
+ */
 export function describeWakeLastPass(pass: WakeLastPass): string {
+  const exit = pass.lastExit;
+  const exited = exit
+    ? ` A watcher (pid ${String(exit.pid)}) exited with code ${String(exit.code)} at ${exit.at}: ${exit.reason}.`
+    : '';
+  return `${describePasses(pass)}${exited}`;
+}
+
+function describePasses(pass: WakeLastPass): string {
   const last = pass.ok
     ? `Its last pass, at ${pass.at}, succeeded.`
     : `Its last pass, at ${pass.at}, failed: ${failureText(

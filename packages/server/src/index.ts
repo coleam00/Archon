@@ -1,6 +1,6 @@
 /**
  * Remote Coding Agent - Main Entry Point
- * Multi-platform AI coding assistant (Telegram, Discord, GitHub, Gitea, chat plugins)
+ * Multi-platform AI coding assistant (Web UI, GitHub, chat plugins)
  */
 
 // Strip CWD .env keys FIRST — before any application imports read process.env.
@@ -11,12 +11,8 @@ import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
 import { envPath } from './boot/load-env';
 import { BUNDLED_IS_BINARY, getArchonEnvPath } from '@archon/paths';
-// Pure env→bool boot helper (zero deps) — safe to import before the heavier
-// application imports below. Decides the Claude global-auth sentinel posture.
-import {
-  shouldDefaultClaudeGlobalAuth,
-  hasClaudeBootAuthPosture,
-} from './boot/claude-auth-posture';
+// Pure env→bool boot helper. Decides the Claude global-auth sentinel posture.
+import { shouldDefaultClaudeGlobalAuth } from './boot/claude-auth-posture';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
@@ -31,22 +27,24 @@ if (shouldDefaultClaudeGlobalAuth(process.env)) {
   process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
 }
 
-import { getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
-import { formatCodexSetupDeprecation } from '@archon/providers/codex/setup-env';
-import { CODEX_BOOT_CHECKED, readCodexBootAuth } from './boot/codex-auth-posture';
+import { checkAiAuth } from './boot/ai-auth-check';
 
 await registerHostProviders();
 
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { validationErrorHook } from './routes/openapi-defaults';
-import type { TelegramAdapter } from '@archon/adapters';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
-import { retiredAdapterNotices } from '@archon/adapters/retired-adapters';
-import { loadPlatformPolicies, loadChatPlugins } from '@archon/core/platforms/chat-plugins';
+import { removedAdapterNotices, retiredAdapterNotices } from '@archon/adapters/retired-adapters';
+import {
+  loadChatPlugins,
+  platformPolicies,
+  type LoadedChatPlugin,
+} from '@archon/core/platforms/chat-plugins';
+import { loadConfiguredChatPlugins } from '@archon/core/platforms/configured-chat-plugins';
 import { createChatHost } from './chat-host/runtime';
-import type { InstalledChatPlugin } from './chat-host/supervisor';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
@@ -102,12 +100,8 @@ import { closeAuth, isWebAuthEnabled, assertWebAuthAtBoot } from './auth';
 import { webAuthHeaderName } from './auth/config';
 import {
   NO_PLATFORM_ADAPTERS,
-  giteaEnv,
-  gitlabEnv,
   startPlatformAdapters,
-  startTelegramAdapter,
   type PlatformAdapterContext,
-  type PlatformAdapters,
   type PlatformRegistry,
 } from './platform-adapters';
 import {
@@ -162,9 +156,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // that run's node trees, and each node's watcher ends its tree if the server dies.
   // The server never ends every tree at once, so the handle is not kept.
   recordNodeProcessTrees();
-  setPlatformPolicies(await loadPlatformPolicies(getPluginsPath(), defaultPlatformPolicies));
+  const installedChat = await loadChatPlugins(getPluginsPath());
+  const configuredChat = opts.skipPlatformAdapters
+    ? []
+    : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
+  const knownChat = [...installedChat, ...configuredChat];
+  setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
+  // Cleanup needs the installed plugins' policies even when this server hosts no chat.
+  const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');
-  const chatPlugins = opts.skipPlatformAdapters ? [] : await loadChatPlugins(getPluginsPath());
   reportDeploymentShape(chatPlugins);
 
   // Phase 2: validate the encryption key the moment per-user provider keys are
@@ -267,9 +267,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   process.env.ARCHON_PORT = String(server.port);
   getLog().info({ port: server.port, hostname }, 'server_listening');
 
-  // Telegram starts after the listener (skipped in CLI serve mode).
-  const telegram = opts.skipPlatformAdapters ? null : await startTelegramAdapter(adapterContext);
-
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
   startWorkflowContinuationScheduler(
@@ -282,7 +279,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   );
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
-  const shutdown = createShutdown({ web, dashboard, chat, tracker, adapters, telegram });
+  const shutdown = createShutdown({ web, dashboard, chat, tracker });
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   // Published only once shutdown is wired, so a clean stop always removes it.
@@ -340,17 +337,13 @@ async function assertSqlStore(): Promise<void> {
  * derived from which integrations are configured, never the config values
  * themselves. loadArchonEnv() ran at module load, so process.env is final here.
  */
-function reportDeploymentShape(chatPlugins: readonly InstalledChatPlugin[]): void {
+function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
   const deploymentShape = {
     dbKind: getDatabaseType(),
     webAuthEnabled: isWebAuthEnabled(),
     multiUser: isPerUserProviderKeysEnabled(),
     githubAuthMode: selectGitHubAuthMode(process.env).kind,
     chatPluginIds: chatPlugins.map(plugin => plugin.descriptor.id),
-    adapterTelegram: Boolean(process.env.TELEGRAM_BOT_TOKEN),
-    adapterDiscord: Boolean(process.env.DISCORD_BOT_TOKEN),
-    adapterGitea: giteaEnv(process.env) !== undefined,
-    adapterGitlab: gitlabEnv(process.env) !== undefined,
   };
   // assertSqlStore refused the file store at boot, so the store is the database.
   captureArchonStarted({ surface: 'server', store: deploymentShape.dbKind, ...deploymentShape });
@@ -374,45 +367,9 @@ function reportDeploymentShape(chatPlugins: readonly InstalledChatPlugin[]): voi
  * so it must NOT trip the no-credentials exit (#1983).
  */
 async function requireAiCredentials(): Promise<void> {
-  const hasClaudeCredentials = hasClaudeBootAuthPosture(process.env);
-  const codexAuth = readCodexBootAuth(process.env);
-  if (codexAuth.deprecated.length > 0) {
-    getLog().warn(
-      { hint: formatCodexSetupDeprecation(codexAuth.deprecated) },
-      'codex_setup_env_deprecated'
-    );
-  }
-  const hasCodexCredentials = codexAuth.hasCredentials;
-
-  if (!hasClaudeCredentials && !hasCodexCredentials) {
-    getLog().fatal(
-      {
-        checked: {
-          claude: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_USE_GLOBAL_AUTH'],
-          codex: CODEX_BOOT_CHECKED,
-        },
-        hints: [
-          'Set CLAUDE_USE_GLOBAL_AUTH=true in .env (requires `claude /login` first)',
-          'Or set CLAUDE_API_KEY in .env',
-          `Or set ${CODEX_BOOT_CHECKED.join(' + ')} in .env`,
-          'See .env.example for all options',
-        ],
-        envFile: BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath,
-      },
-      'no_ai_credentials'
-    );
-    await exitAfterTelemetryFlush(1);
-  }
-
-  if (!hasClaudeCredentials) {
-    getLog().warn(
-      { checked: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_USE_GLOBAL_AUTH'] },
-      'claude_credentials_missing'
-    );
-  }
-  if (!hasCodexCredentials) {
-    getLog().warn({ checked: CODEX_BOOT_CHECKED }, 'codex_credentials_missing');
-  }
+  const check = checkAiAuth(process.env, BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath);
+  for (const event of check.events) getLog()[event.level](event.fields, event.msg);
+  if (check.exit) await exitAfterTelemetryFlush(1);
 }
 
 async function connectDatabase(): Promise<void> {
@@ -487,6 +444,12 @@ function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
       'chat.bundled_adapter_retired'
     );
   }
+  for (const notice of removedAdapterNotices(process.env, installedChatIds)) {
+    getLog().warn(
+      { platform: notice.id, hint: notice.message },
+      'platform.bundled_adapter_removed'
+    );
+  }
 }
 
 interface ChatHosting {
@@ -496,7 +459,7 @@ interface ChatHosting {
 }
 
 async function startChatHosting(
-  chatPlugins: readonly InstalledChatPlugin[],
+  chatPlugins: readonly LoadedChatPlugin[],
   config: MergedConfig,
   lockManager: ConversationLockManager,
   registry: PlatformRegistry
@@ -644,8 +607,6 @@ interface ServerServices {
   dashboard: DashboardFeed;
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
-  adapters: PlatformAdapters;
-  telegram: TelegramAdapter | null;
 }
 
 /** Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. */
@@ -679,14 +640,7 @@ function createShutdown(services: ServerServices): () => void {
   };
 }
 
-async function stopServices({
-  web,
-  dashboard,
-  chat,
-  tracker,
-  adapters,
-  telegram,
-}: ServerServices): Promise<void> {
+async function stopServices({ web, dashboard, chat, tracker }: ServerServices): Promise<void> {
   try {
     await tracker?.stop();
   } catch (error) {
@@ -700,10 +654,6 @@ async function stopServices({
   }
   // Stop adapters (these should not throw, but be defensive)
   try {
-    telegram?.stop();
-    adapters.discord?.stop();
-    adapters.gitea?.stop();
-    adapters.gitlab?.stop();
     dashboard.pgNotifyListener?.stop();
     dashboard.poller.stop();
     await web.adapter.stop();

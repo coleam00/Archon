@@ -69,6 +69,23 @@ nodes:
 `;
 }
 
+/** A reader that returns the runs its \`history_of\` input read, so the value is checkable. */
+export function historyReader(name: string, source: string, resetOn?: string): string {
+  const reset = resetOn === undefined ? '' : `, reset_on: ${resetOn}`;
+  return `name: ${name}
+description: Return the runs of ${source} on the item.
+mutates_checkout: false
+inputs:
+  rounds: { history_of: ${source}${reset} }
+returns: echo
+nodes:
+  - id: echo
+    bash: |
+      printf '{"rounds": %s}' "$INPUTS_ROUNDS"
+    output_format: { type: object, properties: { rounds: {} }, required: [rounds] }
+`;
+}
+
 // Its returns node completes, then a later node fails the run.
 export const FAILS_LATE = `name: fails-late
 description: Return a result, then fail.
@@ -143,6 +160,7 @@ export const WORKFLOWS: Record<string, string> = {
   'stage-a': STAGE_A,
   'stage-b': STAGE_B,
   'stage-c': reader('stage-c', 'stage-a'),
+  'stage-d': historyReader('stage-d', 'stage-a', 'stage-b'),
   'reads-failed': reader('reads-failed', 'fails-late'),
   'fails-late': FAILS_LATE,
   again: AGAIN,
@@ -341,7 +359,7 @@ nodes:
       required: [landed, message]
 `;
 
-// A read-only check, which takes no path lock: it marks that it is judging, then waits
+// A read-only check, which skips the checkout rule: it marks that it is judging, then waits
 // for another process to commit in its checkout.
 export const CHECK = `name: check
 description: Check the change without writing to it.

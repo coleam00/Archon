@@ -83,8 +83,13 @@ const mockLoadConfig = mock(async () => loadConfigResult);
 // Per-user prefs store (Phase 3 --scope user surface)
 let userPrefsResult: Record<string, unknown> = {};
 const mockGetUserAiPrefs = mock(async (_userId: string) => userPrefsResult);
-const mockSetUserTiers = mock(async (_userId: string, _patch: unknown) => {});
-const mockSetUserAliases = mock(async (_userId: string, _patch: unknown) => {});
+type Dropped = { kind: 'entries'; names: string[] } | undefined;
+const mockSetUserTiers = mock(
+  async (_userId: string, _patch: unknown): Promise<Dropped> => undefined
+);
+const mockSetUserAliases = mock(
+  async (_userId: string, _patch: unknown): Promise<Dropped> => undefined
+);
 const mockSetUserDefault = mock(
   async (_userId: string, _provider: string | null, _model: string | null) => {}
 );
@@ -116,9 +121,21 @@ mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
 
 // @archon/providers is NOT mocked — register the providers exercised by the
 // tier/default commands so isRegisteredProvider() resolves them.
-import { registerBuiltinProviders, registerOpencodeProvider } from '@archon/providers/in-process';
+import { registerBuiltinProviders, registerProvider } from '@archon/providers/in-process';
+import { getProviderCapabilities } from '@archon/providers';
 registerBuiltinProviders();
-registerOpencodeProvider();
+// A provider with no reasoning control, as a community plugin may declare.
+registerProvider({
+  id: 'no-effort',
+  displayName: 'no-effort',
+  builtIn: false,
+  capabilities: { ...getProviderCapabilities('claude'), effortControl: false },
+  credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+  parseConfig: raw => raw,
+  factory: () => {
+    throw new Error('the ai command tests never run a provider');
+  },
+});
 
 import {
   aiKeySetCommand,
@@ -352,10 +369,8 @@ describe('aiTierSetCommand', () => {
   });
 
   it('effort for a provider without reasoning control → 1, no write', async () => {
-    expect(await aiTierSetCommand('large', 'opencode', 'anthropic/claude-sonnet-4-6', 'high')).toBe(
-      1
-    );
-    expect(out()).toContain("Provider 'opencode' does not support effort");
+    expect(await aiTierSetCommand('large', 'no-effort', 'some-model', 'high')).toBe(1);
+    expect(out()).toContain("Provider 'no-effort' does not support effort");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
@@ -445,13 +460,6 @@ describe('aiDefaultCommand', () => {
     });
   });
 
-  it('a deprecated provider prints its notice; a supported one does not', async () => {
-    expect(await aiDefaultCommand('opencode', undefined)).toBe(0);
-    expect(out()).toContain('OpenCode is deprecated');
-    expect(await aiDefaultCommand('codex', undefined)).toBe(0);
-    expect(out().match(/is deprecated/g)).toHaveLength(1);
-  });
-
   it('unknown provider → 1, no write', async () => {
     expect(await aiDefaultCommand('nope', undefined)).toBe(1);
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
@@ -484,6 +492,15 @@ describe('--scope user (per-user prefs, Phase 3)', () => {
     expect(await aiTierUnsetCommand('medium', 'user')).toBe(0);
     expect(mockSetUserTiers).toHaveBeenCalledWith('u1', { medium: null });
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('a tier or alias set names the invalid stored entries it removed', async () => {
+    mockSetUserTiers.mockResolvedValueOnce({ kind: 'entries', names: ['medium'] });
+    expect(await aiTierSetCommand('small', 'claude', 'opus', undefined, 'user')).toBe(0);
+    expect(out()).toContain('medium');
+    mockSetUserAliases.mockResolvedValueOnce({ kind: 'entries', names: ['@broken'] });
+    expect(await aiAliasSetCommand('@other', 'claude', 'opus', undefined, 'user')).toBe(0);
+    expect(out()).toContain('@broken');
   });
 
   it('default --scope user → per-user default provider (model pin cleared)', async () => {

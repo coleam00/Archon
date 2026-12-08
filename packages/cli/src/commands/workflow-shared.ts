@@ -2,6 +2,7 @@
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
  * run destination, run-id resolution and the CLI's refusal spelling.
  */
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   findProjectRunsByReference,
   isFullRunId,
@@ -14,8 +15,9 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   ChildRunRedirectError,
-  ResumeRefusedError,
+  resumeRefusalOf,
   workflowOperationErrorMessage,
+  type ResumeRefusal,
 } from '@archon/core/operations/workflow-operations';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
@@ -27,7 +29,6 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { generateConversationId } from '../utils/conversation-id';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { writeJsonLine } from '../utils/stdout';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -251,23 +252,6 @@ export async function resolveRunDestination(
   return { kind: 'headless', correlationId: options.conversationId ?? generateConversationId() };
 }
 
-/**
- * Format age of a run from started_at to now.
- */
-export function formatAge(startedAt: Date | string): string {
-  const date = new Date(startedAt);
-  if (Number.isNaN(date.getTime())) return 'unknown';
-  const ms = Date.now() - date.getTime();
-  const secs = Math.floor(ms / 1000);
-  if (secs < 60) return `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ${mins % 60}m`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h`;
-}
-
 export async function resolveRunTranscriptPath(
   host: WorkflowHost,
   run: WorkflowRun
@@ -321,6 +305,51 @@ export function withItemHint(error: unknown): unknown {
   return error;
 }
 
+/**
+ * A resume refusal as the CLI reports it. Once the run was read, `workflowName` names it;
+ * the CLI adds only its own next step to the refusal. When it adds nothing, the thrown error
+ * is returned as is, so its type still classifies it; otherwise it is the new error's cause.
+ */
+export function cliResumeRefusalError(
+  refusal: ResumeRefusal,
+  cause: unknown,
+  workflowName?: string
+): unknown {
+  const subject = (detail: string): string =>
+    workflowName === undefined
+      ? refusal.message
+      : `Cannot resume workflow '${workflowName}'${detail}: ${refusal.message}`;
+  let text: string;
+  switch (refusal.kind) {
+    case 'resource_busy':
+    case 'item_held':
+    case 'checkout_held':
+    case 'run_limit_full':
+    case 'install_held':
+      text = subject(' now');
+      break;
+    case 'live_owner':
+      // Cancel is not the next step: it records the run `cancelled`, which resume refuses.
+      text = `${subject('')}\nResume it once that process is gone; cancel would end the run for good.`;
+      break;
+    case 'not_resumable':
+    case 'awaiting_answer':
+    case 'owner_unreachable':
+    case 'already_continuing':
+    case 'run_files_retired':
+    case 'checkout_released':
+    case 'checkout_missing':
+    case 'outcome_unknown':
+      text = subject('');
+      break;
+    default: {
+      const unhandled: never = refusal;
+      throw new Error(`cliResumeRefusalError: unhandled refusal ${JSON.stringify(unhandled)}`);
+    }
+  }
+  return text === refusal.message ? cause : new Error(text, { cause });
+}
+
 export function printJsonWriteError(runId: string, action: string, error: unknown): Promise<void> {
   return writeJsonLine(jsonWriteError(runId, action, error));
 }
@@ -331,7 +360,13 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
  * not read it out of the error text.
  */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
-  const restartCommand = error instanceof ResumeRefusedError ? error.restartCommand : undefined;
+  const refusal = resumeRefusalOf(error);
+  const restartCommand =
+    refusal?.kind === 'not_resumable' ||
+    refusal?.kind === 'checkout_released' ||
+    refusal?.kind === 'checkout_missing'
+      ? refusal.restartCommand
+      : undefined;
   return {
     ok: false,
     runId,

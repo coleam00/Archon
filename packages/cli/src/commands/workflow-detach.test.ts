@@ -295,6 +295,47 @@ describe('workflowRunCommand — detach', () => {
     expect(spawnCmd).not.toContain('--workflow-source');
   });
 
+  it('refuses a worktree-disabled adoption before forking the detached child', async () => {
+    // Real timers: without the refusal this path spawns and waits out the startup window,
+    // so the assertions below must be reachable rather than parked on an unadvanced fake timer.
+    jest.useRealTimers();
+    const adoptedRunId = '0b1ee8da-1111-2222-3333-444455556666';
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    const workflowDb = await import('@archon/core/db/workflows');
+    const { resolveWorkflowAdoption } = await import('@archon/core/operations/workflow-adoption');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'assist', worktree: { enabled: false } })],
+      errors: [],
+    });
+    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
+      makeContinuationRun({ id: adoptedRunId }),
+    ]);
+    (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
+      adoptedRun: makeContinuationRun({ id: adoptedRunId }),
+      lane: { kind: 'fresh-worktree' },
+    });
+
+    const child = createDetachedChildFixture();
+    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
+    const savedArgv = process.argv;
+    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', 'assist', 'hello', '--detach'];
+
+    try {
+      await expect(
+        workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
+          detach: true,
+          adoptRunId: '0b1ee8da',
+        })
+      ).rejects.toThrow(/disables worktrees/);
+      expect(spawnSpy).not.toHaveBeenCalled();
+    } finally {
+      process.argv = savedArgv;
+      spawnSpy.mockRestore();
+    }
+
+    expect(consoleSpy).not.toHaveBeenCalledWith("Started 'assist' in the background.");
+  });
+
   // #2872 — the launch printed `Started` and exited 0 while the child died on adoption
   // resolution, so no run row was ever created and the failure existed only inside the
   // detached child's log. The refusal has to reach the launching terminal.
@@ -685,7 +726,10 @@ describe('workflowRunCommand — detach', () => {
       workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
       errors: [],
     });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
+    // The run's project lookup and registration each look the path up.
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null);
     mockCreateWorkflowRun.mockClear();
     (workflowDb.failWorkflowRun as ReturnType<typeof mock>).mockClear();
 
@@ -713,7 +757,10 @@ describe('workflowRunCommand — detach', () => {
       workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
       errors: [],
     });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
+    // The run's project lookup and registration each look the path up.
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null);
 
     const child = createDetachedChildFixture();
     const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
@@ -1040,6 +1087,7 @@ describe('workflowRunCommand — detach', () => {
 
 describe('workflowRunCommand — detached child adopts the pre-created run (#2872)', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
+  let priorUserId: string | undefined;
 
   const preCreatedRow = {
     origin: { conversationId: 'conv-1' },
@@ -1055,6 +1103,8 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
   beforeEach(() => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
     process.env.ARCHON_DETACHED_RUN_OWNER = '1';
+    priorUserId = process.env.ARCHON_USER_ID;
+    process.env.ARCHON_USER_ID = 'cli-tester';
     process.env.ARCHON_DETACHED_LAUNCH_TOKEN = 'launch-token';
     mockStartRunLiveOwner.mockClear();
   });
@@ -1062,6 +1112,8 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
   afterEach(() => {
     consoleSpy.mockRestore();
     delete process.env.ARCHON_DETACHED_RUN_OWNER;
+    if (priorUserId === undefined) delete process.env.ARCHON_USER_ID;
+    else process.env.ARCHON_USER_ID = priorUserId;
     delete process.env.ARCHON_DETACHED_LAUNCH_TOKEN;
   });
 
@@ -1092,6 +1144,7 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
     );
     const launchedRow = {
       ...preCreatedRow,
+      user_id: 'launching-user',
       metadata: { ...preCreatedRow.metadata, ai_configuration: snapshot },
     };
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
@@ -1100,12 +1153,19 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
     (prepareWorkflowSource as ReturnType<typeof mock>).mockClear();
     (executeWorkflow as ReturnType<typeof mock>).mockClear();
 
+    // The row records the user the run executes as, so this lookup may fail.
+    const usersDb = await import('@archon/core/db/users');
+    const lookup = usersDb.findOrCreateUserByPlatformIdentity as ReturnType<typeof mock>;
+    lookup.mockClear();
+    lookup.mockRejectedValueOnce(new Error('lookup failed'));
+
     await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
       detachedRunId: 'run-precreated',
       conversationId: 'cli-123',
       noWorktree: true,
     });
 
+    expect(lookup).toHaveBeenCalledTimes(1);
     expect(prepareWorkflowSource).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ runId: 'run-precreated' })
@@ -1116,6 +1176,7 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
       priorCompletedNodes?: unknown;
     };
     expect(opts.preCreatedRun?.id).toBe('run-precreated');
+    expect(opts.preparedAiConfiguration?.executionUserId).toBe('launching-user');
     expect(opts.preparedAiConfiguration?.config.assistant).toBe('codex');
     expect(opts.preparedAiConfiguration?.config.assistants.codex.model).toBe('launch-model');
     // A fresh pre-created row is NOT a resume: prior state would make the executor
@@ -1849,7 +1910,7 @@ describe('workflowApproveCommand / workflowRejectCommand / workflowResumeCommand
     try {
       await expect(
         workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow('the working path from the run no longer exists');
+      ).rejects.toThrow('its working path no longer exists');
       expect(spawnSpy.mock.calls.length).toBe(0);
     } finally {
       spawnSpy.mockRestore();

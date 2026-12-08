@@ -17,6 +17,7 @@ import {
   type Fixture,
   itemRuns,
   makeFixture,
+  historyReader,
   reader,
   run,
   STAGE_A,
@@ -68,6 +69,7 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
     'stage-c': reader('stage-c', 'stage-a'),
     'reads-project': reader('reads-project', 'stage-b'),
     again: AGAIN,
+    history: historyReader('history', 'stage-a'),
   });
   writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'stage-b.yaml'), STAGE_B);
   await fixture.cli(route.run, run('acme/stages:stage-a', 'tag=pack'));
@@ -90,6 +92,13 @@ test("an installed pack's bare result_of reads that pack's own workflow (#6357)"
   expect(await value(4)).toEqual({ read: { done: true } });
   expect(await value(5)).toEqual({ round: 1 });
   expect(await value(6)).toEqual({ round: 2 });
+  // A bare history_of reads the pack's own runs too, not the project's `stage-a`.
+  await fixture.cli(route.run, run('acme/stages:history'));
+  const historyRun = (await itemRuns(fixture)).at(-1);
+  const history = (await detail(fixture, historyRun?.id)).terminal_record.returns.value as {
+    rounds: { run_id: string }[];
+  };
+  expect(history.rounds.map(round => round.run_id)).toEqual([String(packA?.id)]);
 });
 
 test('a reader with no item is refused before it starts, unless the value is supplied', async () => {

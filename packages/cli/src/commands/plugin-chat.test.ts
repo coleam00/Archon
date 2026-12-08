@@ -19,11 +19,9 @@ import { loadProviderPlugins } from '@archon/core/providers/load-provider-plugin
 import { listInstalledPacks } from '@archon/workflows/workflow-source';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { GitHubAdapter } from '@archon/adapters';
-import { GiteaAdapter } from '@archon/adapters/community/forge/gitea';
-import { GitLabAdapter } from '@archon/adapters/community/forge/gitlab';
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { installPinnedPlugin } from './plugin-install';
 
 const windows = process.platform === 'win32';
@@ -177,9 +175,10 @@ afterAll(async () => {
   if (root) await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = trackRoot(await mkdtemp(join(tmpdir(), 'archon-chat-install-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     projectDir: home,
     archonVersion: '0.11.1',
@@ -196,7 +195,7 @@ async function configure(id = 'slack', mode = 'valid'): Promise<void> {
 }
 
 async function command(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   action: string,
   id?: string
 ): Promise<{ code: number; output: string }> {
@@ -430,17 +429,10 @@ integration('chat receipts do not interfere with provider and pack discovery', a
 
 // The server owns WebAdapter and proves its identity in its own adapter tests.
 test('reserved identities conform to bundled adapters', () => {
-  for (const adapter of [CLIAdapter, GitHubAdapter, GiteaAdapter, GitLabAdapter]) {
+  for (const adapter of [CLIAdapter, GitHubAdapter]) {
     expect(RESERVED_CHAT_PLATFORMS.get(adapter.prototype.getPlatformType())).toBeDefined();
   }
-  expect([...RESERVED_CHAT_PLATFORMS.keys()].sort()).toEqual([
-    'api',
-    'cli',
-    'gitea',
-    'github',
-    'gitlab',
-    'web',
-  ]);
+  expect([...RESERVED_CHAT_PLATFORMS.keys()].sort()).toEqual(['api', 'cli', 'github', 'web']);
 });
 
 integration('image preparation checks the release commit before executing any bytes', async () => {

@@ -3,23 +3,6 @@ import type { components } from '@/lib/api.generated';
 type Detail = components['schemas']['WorkflowRunDetail'];
 export type TerminalRecord = NonNullable<Detail['run']['terminal_record']>;
 
-type Spend = components['schemas']['ItemRead']['spend'];
-
-/** A spend nobody recorded; the coverage says so rather than looking complete. */
-export function unrecordedSpend(): Spend {
-  const none = (): Spend['coverage']['usd'] => ({
-    state: 'not_applicable',
-    recordedNodes: 0,
-    expectedNodes: null,
-    gaps: [],
-  });
-  return {
-    usd: null,
-    inputTokens: null,
-    outputTokens: null,
-    coverage: { usd: none(), inputTokens: none(), outputTokens: none() },
-  };
-}
 const unknownCoverage: Detail['run']['usage']['coverage']['usd'] = {
   state: 'unknown',
   recordedNodes: 0,
@@ -87,6 +70,9 @@ export const detailFixture: Detail = {
     platform_type: 'cli',
     conversation_platform_id: null,
     owner_observation: null,
+    continued_from_run_id: null,
+    adopted_by: [],
+    current_item: null,
     terminal_record: terminalRecord({
       availability: 'available',
       node_id: 'outcome',

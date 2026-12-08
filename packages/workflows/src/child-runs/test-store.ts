@@ -2,24 +2,23 @@ import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
 import { readEventsForRuns } from './test-events';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
-import type { IWorkflowStore } from '../store';
+import { onePath } from '../checkout-keys';
+import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
+import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
+  CheckoutHeldError,
+  cancelledByNodeMetadata,
   FAN_OUT_CANCEL_REASONS,
   waitCompletionEvents,
   WorkflowRunPauseConflictError,
 } from '../store';
 import type { WorkflowRun, WorkflowWaitContext } from '../schemas/workflow-run';
 
-// A run in one of these statuses still holds the ancestor-aware path lock; this
-// must stay in lockstep with the production collision check in dag-executor.ts.
-export const holdsPathLock = (status: WorkflowRun['status']): boolean =>
-  status === 'pending' || status === 'running' || status === 'paused';
-
 // ---------------------------------------------------------------------------
 // Stateful in-memory store — implements just enough of IWorkflowStore to drive
 // the real run lifecycle (create / pause / resume / complete / fail / cancel),
 // event log (for DAG resume snapshots), the run tree (findChildRuns /
-// getRunAncestry), and the ancestor-aware path lock.
+// getRunAncestry), and the checkout rule at a pending run's claim.
 // ---------------------------------------------------------------------------
 
 // The merged interface declares the store methods the class leaves out; at runtime the
@@ -83,13 +82,40 @@ export class InMemoryStore {
     return Promise.resolve(this.clone(row));
   };
 
-  claimPendingWorkflowRun: IWorkflowStore['claimPendingWorkflowRun'] = (id, workingPath) => {
+  /** Every recorded run path; this store keeps no worktree records. */
+  listCheckoutPaths = (): Promise<StoredCheckoutPath[]> =>
+    Promise.resolve(
+      [...this.runs.values()].flatMap(run =>
+        run.working_path === null ? [] : [{ path: run.working_path, worktree: false }]
+      )
+    );
+
+  // Prototype method (not an arrow-field) so store doubles can call it via `super`.
+  async claimPendingWorkflowRun(
+    id: string,
+    workingPath?: string,
+    use?: CheckoutUse
+  ): Promise<CheckoutClaimedRun | null> {
     const row = this.runs.get(id);
-    if (!row || row.status !== 'pending') return Promise.resolve(null);
+    if (!row || row.status !== 'pending') return null;
+    const path = row.working_path ?? workingPath;
+    let checkoutShared: boolean | undefined;
+    if (use?.mutatesCheckout !== false && path !== undefined) {
+      const live = [...this.runs.values()].map(run => ({ ...run, admitted: false }));
+      const decision = decideCheckout({
+        id,
+        path: onePath(path),
+        holders: checkoutHolderIds(onePath(path), live, []),
+        runs: this.runs,
+        alreadyHolds: false,
+      });
+      if (decision.heldBy !== undefined) throw new CheckoutHeldError(id, decision.heldBy, path);
+      checkoutShared = decision.shared;
+    }
     row.status = 'running';
     row.working_path ??= workingPath ?? null;
-    return Promise.resolve(this.clone(row));
-  };
+    return { ...this.clone(row), checkoutShared };
+  }
 
   recordWorkflowRunCheckoutBaseline: IWorkflowStore['recordWorkflowRunCheckoutBaseline'] = (
     id,
@@ -134,18 +160,6 @@ export class InMemoryStore {
     }
     return Promise.resolve(out);
   };
-
-  // Prototype method (not an arrow-field) so store doubles can call it via `super`.
-  getActiveWorkflowRunByPath(
-    workingPath: string,
-    self?: { id: string; startedAt: Date; excludeRunIds?: string[] }
-  ): Promise<WorkflowRun | null> {
-    const exclude = new Set([self?.id, ...(self?.excludeRunIds ?? [])].filter(Boolean));
-    const active = [...this.runs.values()]
-      .filter(r => r.working_path === workingPath && holdsPathLock(r.status) && !exclude.has(r.id))
-      .sort((a, b) => a.started_at.getTime() - b.started_at.getTime());
-    return Promise.resolve(active[0] ? this.clone(active[0]) : null);
-  }
 
   resumeWorkflowRun = (id: string): Promise<WorkflowRun> => {
     const r = this.runs.get(id);
@@ -309,11 +323,15 @@ export class InMemoryStore {
       r.status !== 'cancelled' &&
       (!options?.pendingOnly || r.status === 'pending')
     ) {
+      const byNode = r.status !== 'failed' ? cancelledByNodeMetadata(event) : undefined;
+      r.metadata = { ...r.metadata, ...byNode };
       r.status = 'cancelled';
       r.completed_at = new Date();
+      const nodeEvent = byNode ? options?.nodeEvent : undefined;
+      if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
       this.events.push({ workflow_run_id: id, event_type: 'workflow_cancelled', step_name, data });
-      return Promise.resolve({ cancelled: true });
+      return Promise.resolve({ cancelled: true, ...(nodeEvent ? { nodeEvent } : {}) });
     }
     return Promise.resolve({ cancelled: false });
   };

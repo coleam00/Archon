@@ -10,7 +10,6 @@ import { NO_ITEM_ASKS } from '../components/ItemAsksSection';
 import { OverviewPage } from './OverviewPage';
 import { packBoard } from '../factory/lib/board-numbers';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
-import { unrecordedSpend } from '../primitives/run.test-fixtures';
 import type { Project } from '../primitives/project';
 import type { ItemAsk } from '../primitives/run';
 import { graphWords } from '../factory/lib/graph-view';
@@ -39,7 +38,6 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
     standing: { runId: `run-${key}`, state, pack: stage === null ? null : 'flow' },
-    spend: unrecordedSpend(),
     runs: [
       {
         id: `run-${key}`,
@@ -50,21 +48,24 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
         outcome: null,
         startedAt: '2026-11-20T10:00:00.000Z',
         completedAt: null,
+        cancelledByNode: null,
         cause: null,
         awaitingExecution: null,
         startLimit: null,
-        spend: unrecordedSpend(),
+        spend: { usd: null, inputTokens: null, outputTokens: null },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
     ],
     queued: [],
     skipped: [],
     hold: null,
     held: [],
+    preparing: [],
     runLimit: null,
     startLimits: [],
     waits: [],
@@ -200,9 +201,10 @@ test('each open item is under the stage it stands at, in the order the pack grap
     item('issue-3', 'check', 'failed'),
   ]);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
+    entries: [],
     asks: [ask],
     answerRefusals: {},
     itemIds: new Set(['id-issue-2']),
@@ -279,9 +281,10 @@ test("a column header's chips count its cards: needs you by their buttons, the r
   ];
   seedBoard(reads);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
+    entries: [],
     // issue-a holds two asks: the header counts cards with a button (2), not asks (3).
     asks: [askOn('issue-a'), { ...askOn('issue-a'), ref: 'ask:issue-a-2' }, askOn('issue-c')],
     answerRefusals: {},
@@ -360,7 +363,7 @@ test('the board page hands its headers the asks as unread until the attention li
   seedBoard([item('issue-a', 'build', 'waiting')]);
   set(K.packGraph('web', 'flow'), graph);
   // The attention list has not answered: the header waits rather than guessing 0.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('web'));
   const page = render('/console/p/web/board', <BoardPage />);
   const column = page.querySelector('[data-pack="flow"] [data-stage="build"]');
   expect(column?.querySelector('[data-chip-reading]')).not.toBeNull();
@@ -580,19 +583,24 @@ test('only a project with an item on a pack stage gets the board tab', () => {
 
 test("the Needs you tab counts the project's open asks, not another project's (#263)", () => {
   set(K.projects, [project('web', ['flow'])]);
-  set(K.runsAttention, {
+  const attention = (asks: ItemAsk[]) => ({
     runs: [],
-    ownerLost: [],
-    asks: [
-      askOn('issue-a'),
-      askOn('issue-b'),
-      { ...askOn('issue-c'), project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' } },
-    ],
+    stuck: [],
+    asks,
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set<string>(),
     degraded: [],
   });
+  const own = [askOn('issue-a'), askOn('issue-b')];
+  const docs = {
+    ...askOn('issue-c'),
+    project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' },
+  };
+  // The tab counts the list the server selected for the project, not the install's.
+  set(K.runsAttention, attention([...own, docs]));
+  set(K.projectAttention('web'), attention(own));
   const page = render('/console/p/web', <ProjectViewTabs projectId="web" active="runs" />);
   expect(page.querySelector('a[href$="/needs-you"] [data-needs-count]')?.textContent).toBe('2');
 });
@@ -606,15 +614,17 @@ const untitled = (key: string, stage: string): ItemRead => {
 function seedBoard(reads: ItemRead[]): void {
   set(K.projects, [project('web', ['flow'])]);
   set(K.boardOrders('web'), reads);
-  set(K.runsAttention, {
+  const none = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('web'), none);
 }
 
 /**
@@ -719,6 +729,27 @@ test("the decision strip shows the every-item read's failed and stopped items in
     expect(keysIn(strip() as unknown as ParentNode)).toHaveLength(6);
   } finally {
     await board.unmount();
+  }
+});
+
+test('the board fills the window only while a column holds a card, so stopped items are not pushed down', async () => {
+  for (const [reads, area] of [
+    [[item('issue-1', 'check', 'stopped'), item('issue-2', 'check', 'failed')], 'fits'],
+    [[item('issue-1', 'check', 'stopped'), item('issue-3', 'plan', 'running')], 'fills'],
+  ] as const) {
+    seedBoard([...reads]);
+    set(K.packGraph('web', 'flow'), graph);
+    const board = await mountBoard(nothingFetched);
+    try {
+      expect(
+        board.container.querySelector('[data-board-area]')?.getAttribute('data-board-area')
+      ).toBe(area);
+      expect(board.container.querySelector('[data-decide-total]')?.textContent).toBe(
+        area === 'fits' ? '2' : '1'
+      );
+    } finally {
+      await board.unmount();
+    }
   }
 });
 
@@ -1192,7 +1223,7 @@ test('a board whose asks could not be read says so once, and claims no needs-you
   seedBoard([item('issue-1', 'build', 'waiting'), item('issue-2', 'build', 'running')]);
   set(K.packGraph('web', 'flow'), graph);
   // Never read: the board's read is the first, and it fails.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('web'));
   const board = await mountBoard(attentionDown);
   try {
     await board.act(async () => new Promise(resolve => setTimeout(resolve, 10)));
@@ -1229,20 +1260,22 @@ test('a board whose asks could not be read says so once, and claims no needs-you
 test('a failed re-read of the asks keeps the asks read before, with no alert (#258)', async () => {
   seedBoard([item('issue-2', 'build', 'waiting')]);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  const read = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [askOn('issue-2')],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(['id-issue-2']),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('web'), read);
   const board = await mountBoard(attentionDown);
   try {
     // The attention list is read again, and that read fails.
     await board.act(async () => {
-      invalidate(K.runsAttention);
+      invalidate(K.projectAttention('web'));
       await new Promise(resolve => setTimeout(resolve, 10));
     });
     const page = board.container;

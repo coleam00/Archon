@@ -44,7 +44,7 @@ import {
   type WorkflowStatusData,
 } from './workflow/run-actions';
 
-export type { RunActionStore, WorkflowOperationsDeps } from './workflow/context';
+export type { WorkflowOperationsDeps } from './workflow/context';
 export {
   assertAnswerAdmissible,
   ChildRunRedirectError,
@@ -57,7 +57,6 @@ export {
   assertAnswerable,
   AttentionAnswerInvalidError,
   attentionAnswerFor,
-  attentionSugarRequest,
   type AttentionAnswerOperationResult,
   type AttentionAnswerRequest,
   RecommendationRefusedError,
@@ -73,7 +72,7 @@ export {
   isRejectableUnreadableGate,
   type RejectionOperationResult,
 } from './workflow/reject';
-export { assertRespondable, assertResponseAccepted } from './workflow/respond';
+export { assertResponseAccepted } from './workflow/respond';
 export {
   describeAbandonOwner,
   type AbandonOwnerOutcome,
@@ -85,22 +84,10 @@ export {
   describeReleasedWorktrees,
   type AbandonConversationRunsResult,
 } from './workflow/abandon';
-export {
-  CancelRefusedError,
-  isCancellableRun,
-  type CancelRefusal,
-  type CancelWorkflowResult,
-} from './workflow/cancel';
-export {
-  PauseRefusedError,
-  type PauseRefusal,
-  type PauseWorkflowResult,
-} from './workflow/pause';
-export {
-  ResumeRefusedError,
-  restartCommandFor,
-  type WorkflowStatusData,
-} from './workflow/run-actions';
+export { CancelRefusedError, isCancellableRun, type CancelWorkflowResult } from './workflow/cancel';
+export { PauseRefusedError, type PauseWorkflowResult } from './workflow/pause';
+export { restartCommandFor, type WorkflowStatusData } from './workflow/run-actions';
+export { ResumeRefusedError, resumeRefusalOf, type ResumeRefusal } from './workflow/resume-refusal';
 
 export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;

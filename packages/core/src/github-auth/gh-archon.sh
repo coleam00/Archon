@@ -5,12 +5,16 @@
 # GH_TOKEN is the App installation token, and sets:
 #   ARCHON_PORT             the App-mode server serving /internal/git-credential
 #   ARCHON_GITHUB_APP_REPO  owner/repo the run's dispatch token was minted for
+#   ARCHON_GITHUB_APP_URL   web root of that repository's GitHub host, e.g.
+#                           https://github.com or https://github.example.com
 #
 # Each call asks that loopback endpoint, through git-credential-archon in the
 # parent directory, for a current installation token and execs the real `gh`
-# with it in GH_TOKEN/GITHUB_TOKEN, so a run outlives its dispatch-time token.
-# A GH_TOKEN that is not an installation token (`ghs_` prefix, e.g. one a step
-# set itself) passes through unchanged. When a refresh is due but fails, the
+# with it in GH_TOKEN/GITHUB_TOKEN, and in the Enterprise keys gh reads for a
+# GitHub Enterprise Server host when the run holds the installation token there,
+# so a run outlives its dispatch-time token. A GH_TOKEN that is not an
+# installation token (`ghs_` prefix, e.g. one a step set itself) passes through
+# unchanged. When a refresh is due but fails, the
 # shim exits 1 without running `gh`: a stale token would only turn the failure
 # into a later 401. The token travels in the environment only, never in argv
 # or output, except for the explicit `gh auth token` credential request.
@@ -53,15 +57,19 @@ esac
 # exits 0 with no password on failure, after printing its own diagnostic.
 helper="$(dirname "$self")/../git-credential-archon"
 [ -x "$helper" ] || fail "credential helper not found at $helper"
-token=$(printf 'host=github.com\npath=%s\n\n' "${ARCHON_GITHUB_APP_REPO:-}" \
-  | "$helper" get | sed -n 's/^password=//p')
+app_url="${ARCHON_GITHUB_APP_URL:-}"
+protocol="${app_url%%://*}"
+host="${app_url#*://}"
+[ -n "$protocol" ] && [ "$protocol" != "$app_url" ] || fail 'ARCHON_GITHUB_APP_URL is not set'
+token=$(printf 'protocol=%s\nhost=%s\npath=%s\n\n' "$protocol" "$host" \
+  "${ARCHON_GITHUB_APP_REPO:-}" | "$helper" get | sed -n 's/^password=//p')
 if [ -z "$token" ]; then
   fail 'credential helper returned no token'
 fi
 
 # Forge operations use this credential request without needing the real CLI.
 if [ "$#" -eq 4 ] && [ "$1" = auth ] && [ "$2" = token ] && \
-  [ "$3" = --hostname ] && [ "$4" = github.com ]; then
+  [ "$3" = --hostname ] && [ "$4" = "${host%%:*}" ]; then
   printf '%s\n' "$token"
   exit 0
 fi
@@ -69,4 +77,9 @@ fi
 GH_TOKEN=$token
 GITHUB_TOKEN=$token
 export GH_TOKEN GITHUB_TOKEN
+# gh reads these for an Enterprise Server host; Archon sets them only there.
+case "${GH_ENTERPRISE_TOKEN:-}" in ghs_*) GH_ENTERPRISE_TOKEN=$token; export GH_ENTERPRISE_TOKEN ;; esac
+case "${GITHUB_ENTERPRISE_TOKEN:-}" in
+  ghs_*) GITHUB_ENTERPRISE_TOKEN=$token; export GITHUB_ENTERPRISE_TOKEN ;;
+esac
 exec_real_gh "$@"

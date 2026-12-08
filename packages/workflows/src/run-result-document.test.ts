@@ -39,3 +39,18 @@ test('a completed run whose terminal record does not parse fails the read', () =
   const events = [{ event_type: 'workflow_completed', data: { terminal_record: {} } }];
   expect(() => runResultOf(completed, events)).toThrow();
 });
+
+test('a run ended by its own cancel node names the node and its reason; a cancel by the operator names none', () => {
+  const ended = {
+    ...run,
+    status: 'cancelled' as const,
+    completed_at: new Date(),
+    metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+  };
+  expect(runResultOf(ended, []).cancelledByNode).toEqual({
+    nodeId: 'stop',
+    reason: 'nothing to ship',
+  });
+  const cancelled = { ...run, status: 'cancelled' as const, completed_at: new Date() };
+  expect(runResultOf(cancelled, []).cancelledByNode).toBeNull();
+});

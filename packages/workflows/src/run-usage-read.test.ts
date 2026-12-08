@@ -1,5 +1,6 @@
 // @archon-test-isolated
-import { describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
 import {
   readItemUsage,
@@ -10,7 +11,10 @@ import {
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { makeRun } from './engine-contract-fixtures';
+import { makeRun, opsCwd } from './engine-contract-fixtures';
+
+// `makeRun` gives each run a real checkout; this file removes it.
+afterAll(() => removeTempTree(opsCwd()));
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
 
@@ -521,7 +525,7 @@ describe('strict usage history reads', () => {
 });
 
 describe('item usage', () => {
-  it('sums own-run totals once and names a run the item could not load', async () => {
+  it('sums the own-run totals once and leaves a missing run out of the sum, not the coverage', async () => {
     const roots = [run('one'), run('two')];
     const fixture = source(
       roots,
@@ -545,21 +549,158 @@ describe('item usage', () => {
     });
   });
 
-  it('keeps the item token total unknown when a run recorded one axis', async () => {
-    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4 });
-    const fixture = source([single], [agentEvent('one')]);
-    const usage = await readItemUsage(fixture.store, [single], []);
-    expect(usage.reports[0].totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: null });
-    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: null, outputTokens: null });
-    expect(usage.aggregate.coverage.inputTokens.state).toBe('unknown');
+  it('reads an item whose every run is unreadable as unknown, not empty', async () => {
+    const fixture = source([], []);
+    const usage = await readItemUsage(fixture.store, [], ['gone']);
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'unknown',
+      recordedNodes: 0,
+      expectedNodes: null,
+      gaps: [{ runId: 'gone', reason: 'history_unavailable' }],
+    });
   });
 
-  it('reports an admitted run that never started as not applicable', async () => {
+  it('sums each token axis on its own, so a run that recorded one axis keeps the item input', async () => {
+    const both = run('both', { total_cost_usd: 0.25, total_tokens_in: 8, total_tokens_out: 2 });
+    const inputOnly = run('input', { total_cost_usd: 0.25, total_tokens_in: 8 });
+    const measured = { costUsd: 0.25, tokens: { input: 8, output: 2 } };
+    const fixture = source(
+      [both, inputOnly],
+      [agentEvent('both', measured), agentEvent('input', measured)]
+    );
+    const usage = await readItemUsage(fixture.store, [both, inputOnly], []);
+    expect(usage.reports[1].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 8,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.5, inputTokens: 16, outputTokens: 2 });
+    expect(usage.aggregate.coverage.inputTokens).toEqual({
+      state: 'complete',
+      recordedNodes: 2,
+      expectedNodes: 2,
+      gaps: [],
+    });
+    expect(usage.aggregate.coverage.outputTokens.state).not.toBe('complete');
+    expect(usage.reports[1].coverage.outputTokens.gaps).toContainEqual({
+      reason: 'total_unavailable',
+    });
+  });
+
+  it('sums the axis a run recorded and names the invalid one in the coverage', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: -1 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 4,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: null });
+    expect(usage.aggregate.coverage.outputTokens.state).not.toBe('complete');
+    expect(usage.reports[0].coverage.outputTokens.gaps).toContainEqual({
+      reason: 'total_invalid',
+    });
+  });
+
+  it('reports an admitted run that never started as not applicable, not unknown spend', async () => {
     const pending = { ...run('pending', {}), status: 'pending' as const };
     const fixture = source([pending], []);
     const usage = await readItemUsage(fixture.store, [pending], []);
     expect(usage.reports[0].coverage.usd.state).toBe('not_applicable');
     expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
     expect(usage.aggregate.coverage.usd.state).toBe('not_applicable');
+  });
+
+  it('keeps a pending run unknown when its history cannot be read', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const store: RunUsageReadStore = {
+      listEventsForRuns: async () => {
+        throw new Error('database down');
+      },
+      getWorkflowRunsByIds: async () => [],
+    };
+    const usage = await readItemUsage(store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('unknown');
+  });
+
+  it('counts a start refused before execution as not started, so the item coverage stays known', async () => {
+    const recorded = run('recorded');
+    const refused = { ...run('refused', {}), status: 'cancelled' as const };
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const usage = await readItemUsage(fixture.store, [recorded, refused], []);
+    expect(usage.reports[1].coverage.usd.state).toBe('not_applicable');
+    expect(usage.aggregate.coverage.usd).toEqual({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
+      gaps: [],
+    });
+  });
+
+  it('keeps an unreadable record in a run that has not started, instead of erasing it', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const row = agentEvent('pending');
+    row.step_name = null;
+    const fixture = source([pending], [row]);
+    const usage = await readItemUsage(fixture.store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('unknown');
+    expect(usage.reports[0].coverage.usd.gaps).toContainEqual({ reason: 'record_unreadable' });
+    // The item cannot read as if the record were not there.
+    expect(usage.aggregate.coverage.usd.state).toBe('unknown');
+  });
+
+  it('reads the same item report with and without a start refused before execution', async () => {
+    const recorded = run('recorded');
+    const refused = { ...run('refused', {}), status: 'cancelled' as const };
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const without = await readItemUsage(fixture.store, [recorded], []);
+    const withRefused = await readItemUsage(fixture.store, [recorded, refused], []);
+    expect(withRefused.reports[1].coverage.usd.state).toBe('not_applicable');
+    expect(withRefused.aggregate).toEqual(without.aggregate);
+  });
+
+  it('counts a start that failed at launch as not started, but not any other failed run without history', async () => {
+    const recorded = run('recorded');
+    const failed = (reason: string) => ({
+      ...run('failed', { stop_reason: { reason } }),
+      status: 'failed' as const,
+    });
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const usdWith = async (other: WorkflowRun) =>
+      (await readItemUsage(fixture.store, [recorded, other], [])).aggregate.coverage.usd.state;
+    expect(await usdWith(failed('launch_failed'))).toBe('complete');
+    expect(await usdWith(failed('node_error'))).toBe('partial');
+  });
+
+  it('keeps what a cancelled run recorded instead of calling it not started', async () => {
+    const cancelled = { ...run('cancelled'), status: 'cancelled' as const };
+    const fixture = source([cancelled], [agentEvent('cancelled')]);
+    const usage = await readItemUsage(fixture.store, [cancelled], []);
+    expect(usage.reports[0].totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(usage.reports[0].coverage.usd.state).toBe('complete');
+  });
+
+  it("does not add a child run's usage to the item total twice", async () => {
+    const parent = run('parent', {
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const child = run('child', {
+      parent_run_id: 'parent',
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const fixture = source([child], [parentEvent(['child']), agentEvent('child')]);
+    const usage = await readItemUsage(fixture.store, [parent], []);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(usage.reports[0].coverage.usd).toMatchObject({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
+    });
   });
 });

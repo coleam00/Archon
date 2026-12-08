@@ -17,11 +17,12 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
+import { readItemOfRun } from '@archon/workflows/item-read';
 import { answerAttentionItem } from '../operations/attention-items';
 import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
 
 /** Create a run of `workflow` on item `key`, as a step of it unless it `observes` it. */
-async function createOnItem(
+export async function createOnItem(
   harness: Harness,
   workflow: string,
   key = 'pr-7',
@@ -38,7 +39,11 @@ async function createOnItem(
 }
 
 /** Fail a new run of `workflow` on item `key`. */
-async function failOnItem(harness: Harness, workflow: string, key = 'pr-7'): Promise<string> {
+export async function failOnItem(
+  harness: Harness,
+  workflow: string,
+  key = 'pr-7'
+): Promise<string> {
   const id = await createOnItem(harness, workflow, key);
   await harness.store.claimPendingWorkflowRun(id);
   await harness.store.failWorkflowRun(id, 'the queue run failed');
@@ -46,7 +51,7 @@ async function failOnItem(harness: Harness, workflow: string, key = 'pr-7'): Pro
 }
 
 /** Run `workflow` on item `key` to completion with `outcome`, recording a stop when `stop`. */
-async function completeOnItem(
+export async function completeOnItem(
   harness: Harness,
   workflow: string,
   outcome: string,
@@ -123,11 +128,144 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       const stop = await completeOnItem(harness, 'deliver', 'replan', 'The plan missed it.');
       const later = await completeOnItem(harness, 'plan', 'landed');
       expect(await stopped()).toEqual([]);
+      // The stored marker is the deleted run's own tie value, which older binaries also read:
+      // SQLite's rowid, PostgreSQL's id.
+      const { getDatabaseType } = await import('./connection');
+      const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+      const deletedTie = (
+        await harness.db.query<{ tie: unknown }>(
+          `SELECT ${tie} AS tie FROM remote_agent_workflow_runs WHERE id = $1`,
+          [later]
+        )
+      ).rows[0]?.tie;
       const { deleteWorkflowRun } = await import('./workflow-run-writes');
       await deleteWorkflowRun(later);
       expect(await stopped()).toEqual([]);
+      const stored = await harness.db.query<{ moved_on_tie: unknown }>(
+        `SELECT i.moved_on_tie FROM remote_agent_items i
+          JOIN remote_agent_workflow_runs r ON r.item_id = i.id WHERE r.id = $1`,
+        [stop]
+      );
+      expect(String(stored.rows[0]?.moved_on_tie)).toBe(String(deletedTie));
       // Nothing about the stop was erased: its run still records it.
       expect((await harness.store.getWorkflowRun(stop))?.metadata).toHaveProperty('item_stopped');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the item read and attention agree on whether a failed item is stopped', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const reads = async (runId: string) => {
+        const read = await readItemOfRun(deps.queue, runId);
+        const stops = (await listAttentionQueue(deps.queue)).filter(
+          item =>
+            'kind' in item &&
+            item.kind === 'stopped' &&
+            item.item !== undefined &&
+            item.item.key === read?.item.key
+        );
+        const [stop] = stops;
+        return {
+          state: read?.standing.state,
+          stops: stops.length,
+          // A failed item stands at the run its listed stop names.
+          ...(read?.standing.state === 'failed'
+            ? {
+                runId: read.standing.runId,
+                stopRunId: stop !== undefined && 'stoppedIn' in stop ? stop.stoppedIn.runId : null,
+              }
+            : {}),
+        };
+      };
+      const schedule = () => {
+        const resumeAt = new Date(Date.now() + 60_000).toISOString();
+        return { reason: 'quota', attempt: 1, maxAttempts: 3, resumeAt, deadlineAt: resumeAt };
+      };
+
+      // The rule both read: a failed last step is stopped, and the item stands failed.
+      const plain = await failOnItem(harness, 'build', 'plain');
+      expect(await reads(plain)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: plain,
+        stopRunId: plain,
+      });
+
+      // A failed run with a scheduled resume resumes by itself: it waits.
+      const scheduled = await failOnItem(harness, 'build', 'scheduled');
+      await harness.store.updateWorkflowRun(scheduled, {
+        metadata: { scheduled_resume: schedule() },
+      });
+      expect(await reads(scheduled)).toEqual({ state: 'waiting', stops: 0 });
+
+      // An older scheduled failure does not hide a newer failure attention lists.
+      const older = await failOnItem(harness, 'build', 'older');
+      await harness.store.updateWorkflowRun(older, {
+        metadata: { scheduled_resume: schedule() },
+      });
+      const newer = await failOnItem(harness, 'plan', 'older');
+      expect(await reads(newer)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: newer,
+        stopRunId: newer,
+      });
+
+      // A merge recorded on an item whose failed step waits for a scheduled resume is done.
+      const merging = await failOnItem(harness, 'build', 'merging');
+      await harness.store.updateWorkflowRun(merging, {
+        metadata: { scheduled_resume: schedule() },
+      });
+      const projectKey = (await readItemOfRun(deps.queue, merging))?.item.projectKey ?? '';
+      await harness.store.recordItemMerge({
+        projectKey,
+        key: 'merging',
+        change: 'https://example.test/pull/2',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      expect(await reads(merging)).toEqual({ state: 'done', stops: 0 });
+
+      // A failure with an unknown outcome stays listed after a later run completes: the item
+      // stands failed, at the failed run.
+      const unknown = await createOnItem(harness, 'build', 'unknown');
+      await harness.store.claimPendingWorkflowRun(unknown);
+      await harness.store.failWorkflowRun(unknown, 'write timed out', {
+        exitReason: 'outcome_unknown',
+      });
+      const after = await completeOnItem(harness, 'plan', 'planned', undefined, 'unknown');
+      expect(await reads(after)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: unknown,
+        stopRunId: unknown,
+      });
+
+      // The same holds when the run that failed observes the item.
+      const observing = await createOnItem(harness, 'check', 'observed', true);
+      await harness.store.claimPendingWorkflowRun(observing);
+      await harness.store.failWorkflowRun(observing, 'write timed out', {
+        exitReason: 'outcome_unknown',
+      });
+      const next = await completeOnItem(harness, 'plan', 'planned', undefined, 'observed');
+      expect(await reads(next)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: observing,
+        stopRunId: observing,
+      });
+
+      // A later run moved the item on, and deleting it does not undo that.
+      const failed = await failOnItem(harness, 'build', 'moved');
+      const later = await completeOnItem(harness, 'plan', 'landed', undefined, 'moved');
+      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await deleteWorkflowRun(later);
+      expect(await reads(failed)).toEqual({ state: 'resting', stops: 0 });
     } finally {
       await harness.close();
     }
@@ -215,6 +353,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // A step its end started on the item holds the stop back while it waits in the queue.
       await queue('build', { deliveryId: 'y', sourceActor: endedBy, itemKey: 'pr-7' });
       expect(await stopped()).toEqual([]);
+      // A read scoped to the run holds it back too.
+      expect(await store.listStoppedItemRuns({ runs: [planned], items: [] })).toEqual([]);
 
       // So does a step one of its nodes fired onto the item.
       const again = await completeOnItem(harness, 'review', 'not_ready', 'Not ready.');
@@ -285,6 +425,11 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           summary: null,
         },
       ]);
+      // A quiet watch read that shows it lists it as the whole read does.
+      const shown = (
+        (await deps.queue.itemsWithoutRun?.({ shown: [failed], changed: [] })) ?? []
+      ).filter(item => 'kind' in item && item.kind === 'stopped');
+      expect(shown).toEqual(await stopped());
 
       // Any later run on the item closes it, as its restart does.
       await createOnItem(harness, 'check');
@@ -365,6 +510,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
 
       // The ask is what needs someone; the stop it also leaves is not listed beside it.
       expect(await stopped()).toEqual([]);
+      // Nor by a read scoped to the run, as a quiet attention watch reads.
+      expect(await harness.store.listStoppedItemRuns({ runs: [run], items: [] })).toEqual([]);
       const [askRef] = await openRefs(harness);
       expect(askRef).toBeDefined();
 
@@ -372,6 +519,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // The stop case above already pins the ref, workflow and outcome; this one pins that
       // the answered-ask path puts the run's own stop back in the list.
       expect(await stopped()).toMatchObject([{ stoppedIn: { runId: run } }]);
+      const scoped = await harness.store.listStoppedItemRuns({ runs: [run], items: [] });
+      expect(scoped.map(listed => 'id' in listed && listed.id)).toEqual([run]);
     } finally {
       await harness.close();
     }
@@ -421,12 +570,19 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       const deps = itemDeps(harness);
       // Repeated so a tie broken by random ids would show; insertion order breaks it truly.
       for (let round = 0; round < 5; round++) {
-        await completeOnItem(harness, 'deliver', 'replan', 'first');
+        const first = await completeOnItem(harness, 'deliver', 'replan', 'first');
         const later = await completeOnItem(harness, 'review', 'blocked', 'second');
         const listed = (await listAttentionQueue(deps.queue)).filter(
           item => 'kind' in item && item.kind === 'stopped'
         );
         expect(listed).toMatchObject([{ stoppedIn: { runId: later }, summary: 'second' }]);
+        // A read scoped to the item lists its last step, which a tie within the second
+        // orders as the whole read does; one scoped to the earlier run lists nothing.
+        const itemId = (await harness.store.getWorkflowRun(first))?.item_id ?? '';
+        const scoped = async (scope: { runs: string[]; items: string[] }) =>
+          (await harness.store.listStoppedItemRuns(scope)).map(run => 'id' in run && run.id);
+        expect(await scoped({ runs: [], items: [itemId] })).toEqual([later]);
+        expect(await scoped({ runs: [first], items: [] })).toEqual([]);
       }
     } finally {
       await harness.close();

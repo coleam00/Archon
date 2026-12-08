@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   cpSync,
   lstatSync,
   mkdirSync,
@@ -246,7 +247,43 @@ describe("a run's definitions", () => {
     expect((await compose(checkout)).read('.archon/config.yaml')).toBe('env: {}\n');
 
     write(checkout, '.archon/config.yaml', 'env: [still-a-list]\n');
-    expect((await refusal(checkout)).message).toContain('env must be a map of names');
+    expect((await refusal(checkout)).message).toContain('Invalid env config');
+  });
+
+  test('refuse a config that is not valid YAML, naming the copy, rather than read it as no command folder', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { '.archon/config.yaml': 'commands: [\n' });
+    expect((await refusal(checkout)).message).toMatch(
+      /\.archon\/config\.yaml, the copy on origin\/dev, is invalid.*not valid YAML/
+    );
+    write(checkout, '.archon/config.yaml', 'commands: [\n');
+    const local = (await refusal(checkout)).message;
+    expect(local).toContain(join(checkout, '.archon', 'config.yaml'));
+    expect(local).toContain('not valid YAML');
+  });
+
+  test('refuse a config path that cannot be read, rather than read it as no command folder', async () => {
+    const { checkout, upstream } = project();
+    rmSync(join(checkout, '.archon', 'config.yaml'));
+    mkdirSync(join(checkout, '.archon', 'config.yaml'));
+    // The project's own copy is valid, so only the checkout's command-folder read meets the
+    // directory.
+    const error = await withLayeredDefinitions(
+      { checkout, repoPath: upstream },
+      async () => {}
+    ).catch((caught: unknown) => caught);
+    expect((error as NodeJS.ErrnoException).code).toBe('EISDIR');
+  });
+
+  test("read the commands of an uncommitted repair's folder over a base config that is not valid YAML", async () => {
+    const { checkout, upstream } = project();
+    land(upstream, {
+      '.archon/config.yaml': 'commands: [\n',
+      'custom/fix.md': 'fix command\n',
+    });
+    git(checkout, 'pull', '-q', '--ff-only');
+    write(checkout, '.archon/config.yaml', 'commands:\n  folder: custom\n');
+    expect((await compose(checkout)).read('custom/fix.md')).toBe('fix command\n');
   });
 
   test('take a local change the base made identically', async () => {
@@ -498,6 +535,69 @@ describe("a run's definitions", () => {
     ]);
   });
 
+  test.skipIf(process.platform === 'win32')(
+    'carry a tracked script made executable with its bytes unchanged, listed and at 0755',
+    async () => {
+      const { checkout } = project();
+      chmodSync(join(checkout, '.archon/scripts/check.ts'), 0o755);
+
+      const { mode, definitions } = await withLayeredDefinitions({ checkout }, async composed => ({
+        mode: statSync(join(composed.root, '.archon/scripts/check.ts')).mode & 0o777,
+        definitions: composed.definitions,
+      }));
+
+      expect(mode).toBe(0o755);
+      expect(definitions.local_files).toEqual([
+        { path: '.archon/scripts/check.ts', change: 'modified' },
+      ]);
+    }
+  );
+
+  test('compare by content alone in a checkout that does not track the executable bit', async () => {
+    const { checkout } = project();
+    git(checkout, 'config', 'core.fileMode', 'false');
+    chmodSync(join(checkout, '.archon/scripts/check.ts'), 0o755);
+
+    const { definitions } = await compose(checkout);
+
+    expect(definitions.local_files).toEqual([]);
+  });
+
+  test('read landed bytes through a clean link to a directory, listing nothing', async () => {
+    const { checkout, upstream } = project();
+    write(upstream, 'shared/flows/linked.yaml', 'name: linked\nversion: old\n');
+    symlinkSync('../../shared/flows', join(upstream, '.archon/workflows/linked'));
+    commitAll(upstream, 'linked dir');
+    git(upstream, 'push', '-q', 'origin', 'dev');
+    git(checkout, 'pull', '-q');
+    land(upstream, { 'shared/flows/linked.yaml': 'name: linked\nversion: new\n' });
+
+    const { read, definitions } = await compose(checkout);
+
+    expect(read('.archon/workflows/linked/linked.yaml')).toContain('version: new');
+    expect(definitions.local_files).toEqual([]);
+  });
+
+  test('refuse a local edit to the old target of a link the base retargeted to equal content', async () => {
+    const { checkout, upstream } = project();
+    write(upstream, 'shared/old.yaml', 'name: same\n');
+    write(upstream, 'shared/new.yaml', 'name: same\n');
+    rmSync(join(upstream, '.archon/workflows/build.yaml'));
+    symlinkSync('../../shared/old.yaml', join(upstream, '.archon/workflows/build.yaml'));
+    commitAll(upstream, 'old link');
+    git(upstream, 'push', '-q', 'origin', 'dev');
+    git(checkout, 'pull', '-q');
+    rmSync(join(upstream, '.archon/workflows/build.yaml'));
+    symlinkSync('../../shared/new.yaml', join(upstream, '.archon/workflows/build.yaml'));
+    commitAll(upstream, 'retarget');
+    git(upstream, 'push', '-q', 'origin', 'dev');
+    write(checkout, 'shared/old.yaml', 'name: same\nlocal: edit\n');
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('.archon/workflows/build.yaml: uncommitted in');
+  });
+
   const checkDeps = (checkout: string, default_branch: string | null) => ({
     loadConfig: async () => ({
       assistant: 'claude' as const,
@@ -597,6 +697,40 @@ describe("a run's definitions", () => {
     expect(next).toContain('later-stage');
     expect(projectReads).toBe(2);
   }, 30_000);
+
+  test('a binding check reads the checkout for a workflow pinned in place, with a base that composes', async () => {
+    const { checkout, upstream } = project();
+    const pinned = (description: string) =>
+      `name: inplace\ndescription: ${description}\nworktree:\n  enabled: false\nnodes:\n  - id: one\n    bash: echo one\n`;
+    land(upstream, { '.archon/workflows/inplace.yaml': pinned('checkout') });
+    git(checkout, 'pull', '-q');
+    // Landed after the checkout pulled: the base composes, and the start reads the checkout.
+    land(upstream, { '.archon/workflows/inplace.yaml': pinned('landed') });
+    const launch = {
+      cwd: checkout,
+      workflowName: 'inplace',
+      isolation: { kind: 'default' as const },
+    };
+
+    const read = await discoverBindingWorkflows(launch, checkDeps(checkout, 'dev'));
+
+    if ('refused' in read) throw new Error(read.refused);
+    const found = read.discovered.workflows.find(entry => entry.workflow.name === 'inplace');
+    expect(found?.workflow.description).toBe('checkout');
+  });
+
+  test('compose a local file that replaces a tracked directory', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { '.archon/scripts/lib/x.ts': 'x\n' });
+    git(checkout, 'pull', '-q');
+    rmSync(join(checkout, '.archon/scripts/lib'), { recursive: true });
+    write(checkout, '.archon/scripts/lib', 'now a file\n');
+
+    const { read } = await compose(checkout);
+
+    expect(read('.archon/scripts/lib')).toBe('now a file\n');
+    expect(read('.archon/scripts/lib/x.ts')).toBeUndefined();
+  });
 
   test('a binding check reads the checkout for a workflow pinned in place, with no remote', async () => {
     const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));

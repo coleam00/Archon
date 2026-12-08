@@ -1,0 +1,166 @@
+import { describe, expect, test } from 'bun:test';
+import { InvalidProviderRunConfigError, type ProviderConfigScope } from '@archon/provider-contract';
+import type { ProviderPluginDescriptor } from '@archon/provider-contract/plugin';
+import type { z } from 'zod';
+import { descriptor as claude } from './claude/descriptor';
+import { configSchemas as claudeSchemas } from './claude/config';
+import { descriptor as codex } from './codex/descriptor';
+import { configSchemas as codexSchemas } from './codex/config';
+import { descriptor as pi } from './community/pi/descriptor';
+import { configSchemas as piSchemas } from './community/pi/config';
+import { descriptorRegistration } from './descriptor-registration';
+
+function hostError(
+  descriptor: ProviderPluginDescriptor,
+  raw: Record<string, unknown>,
+  scope: ProviderConfigScope
+): { fieldPath: string; message: string } {
+  // A JSON round trip leaves only what a descriptor carries over the plugin protocol.
+  const { parseConfig } = descriptorRegistration(JSON.parse(JSON.stringify(descriptor)), () => {
+    throw new Error('not started');
+  });
+  try {
+    parseConfig(raw, scope);
+  } catch (error) {
+    if (!(error instanceof InvalidProviderRunConfigError)) throw error;
+    return { fieldPath: error.fieldPath, message: error.message };
+  }
+  throw new Error('config was accepted');
+}
+
+function declaredMessage(
+  schemas: Record<ProviderConfigScope, z.ZodType>,
+  raw: Record<string, unknown>,
+  scope: ProviderConfigScope
+): string {
+  const parsed = schemas[scope].safeParse(raw);
+  if (parsed.success) throw new Error('the provider schema accepted the config');
+  return parsed.error.issues[0].message;
+}
+
+describe('the host reports the message a provider schema declares', () => {
+  test.each([
+    ['a Pi model without a vendor prefix', pi, piSchemas, { model: 'minimax-m3' }, 'run', 'model'],
+    ['a blank Claude model', claude, claudeSchemas, { model: '  ' }, 'run', 'model'],
+    [
+      'an unknown Claude setting source',
+      claude,
+      claudeSchemas,
+      { settingSources: ['projekt'] },
+      'install',
+      'settingSources.0',
+    ],
+    [
+      'an unknown Codex effort',
+      codex,
+      codexSchemas,
+      { modelReasoningEffort: 'extreme' },
+      'install',
+      'modelReasoningEffort',
+    ],
+    ['Pi env in a run', pi, piSchemas, { env: { A: 'b' } }, 'run', 'env'],
+  ] as const)('%s', (_label, descriptor, schemas, raw, scope, fieldPath) => {
+    expect(hostError(descriptor, raw, scope)).toEqual({
+      fieldPath,
+      message: declaredMessage(schemas, raw, scope),
+    });
+  });
+
+  test('a refused value is not repeated, with or without a declared message', () => {
+    const secret = 'sk-ant-not-a-real-key';
+    for (const [descriptor, raw, fieldPath] of [
+      [pi, { model: secret }, 'model'],
+      [claude, { settingSources: [secret] }, 'settingSources.0'],
+      [codex, { webSearchMode: secret }, 'webSearchMode'],
+    ] as const) {
+      const error = hostError(descriptor, raw, 'install');
+      expect(error.fieldPath).toBe(fieldPath);
+      expect(error.message).not.toContain(secret);
+    }
+  });
+});
+
+describe('a hand-written descriptor', () => {
+  const declared = 'declared message';
+  const annotated = { type: 'string', minLength: 3, 'x-archon-error': declared };
+  const plain = { type: 'string', minLength: 3 };
+  const errorFor = (schema: ProviderPluginDescriptor['configSchema'], raw = { model: 'x' }) =>
+    hostError(
+      { ...claude, config: { install: schema, run: schema, snapshot: schema } },
+      raw,
+      'run'
+    );
+
+  test.each([
+    ['a pattern property', { patternProperties: { '^mod': annotated } }],
+    [
+      'a reference target',
+      { properties: { model: { $ref: '#/$defs/m' } }, $defs: { m: annotated } },
+    ],
+    [
+      'an annotation beside a reference',
+      {
+        properties: { model: { $ref: '#/$defs/m', 'x-archon-error': declared } },
+        $defs: { m: plain },
+      },
+    ],
+    [
+      'an annotation on a composed field',
+      { properties: { model: { anyOf: [plain, { type: 'null' }], 'x-archon-error': declared } } },
+    ],
+  ])('reports the message of %s', (_label, schema) => {
+    expect(errorFor({ type: 'object', ...schema })).toEqual({
+      fieldPath: 'model',
+      message: declared,
+    });
+  });
+
+  test.each([
+    [
+      'another conjunct refused the value',
+      {
+        properties: { model: { allOf: [{ type: 'string', 'x-archon-error': declared }, plain] } },
+      },
+    ],
+    [
+      'an overlapping pattern refused the value',
+      {
+        properties: { model: { type: 'string', 'x-archon-error': declared } },
+        patternProperties: { '^mod': plain },
+      },
+    ],
+    [
+      'the record value rule beside propertyNames refused the value',
+      {
+        propertyNames: { type: 'string' },
+        properties: { model: { type: 'string', 'x-archon-error': declared } },
+        additionalProperties: plain,
+      },
+    ],
+    [
+      'the message belongs to undeclared keys',
+      { properties: { model: plain }, additionalProperties: annotated },
+    ],
+    [
+      'the message belongs to one union branch',
+      { properties: { model: { anyOf: [annotated, { type: 'number' }] } } },
+    ],
+  ])('keeps the generic message when %s', (_label, schema) => {
+    const error = errorFor({ type: 'object', ...schema });
+    expect(error.fieldPath).toBe('model');
+    expect(error.message).not.toBe(declared);
+  });
+
+  test('keeps the generic message when the key was refused, not its value', () => {
+    const error = errorFor(
+      {
+        type: 'object',
+        propertyNames: { type: 'string', maxLength: 2 },
+        additionalProperties: annotated,
+      },
+      { model: 'long enough' }
+    );
+    expect(error.fieldPath).toBe('model');
+    expect(error.message).not.toBe(declared);
+  });
+});

@@ -246,6 +246,51 @@ test('receipt-linked requests validate their binding and inspection follows ever
   expect(await store.getResourceStartRequest(first.launch.run.id)).not.toHaveProperty('position');
 });
 
+test('the pull request a binding starts on is kept when its intent is rebuilt', async () => {
+  const { store } = await fixture();
+  const receiptId = randomUUID();
+  const checkoutPr = { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 };
+  const intent = {
+    bindingId: 'binding',
+    bindingRevision: '1',
+    hostId: 'host',
+    runAsUserId: 'operator',
+    resource: 'resource',
+    overlap: 'queue' as const,
+    launch: {
+      cwd: '/test',
+      workflowName: 'test',
+      inputs: {},
+      isolation: { kind: 'default' as const },
+    },
+  };
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: 'digest',
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'matched',
+    bindings: [{ ...intent, checkoutPr }],
+  });
+  const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+  expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+  expect(
+    await store.replaceStartBindingIntent({
+      ...identity,
+      intent: { ...intent, bindingRevision: '2' },
+    })
+  ).toBe(true);
+  expect((await store.getStartReceipt(receiptId))?.bindings[0]?.intent).toMatchObject({
+    bindingRevision: '2',
+    checkoutPr,
+  });
+});
+
 test("a fire's overrides sit beside the stored intent, not inside it", async () => {
   const { root, store } = await fixture();
   const receiptId = randomUUID();
@@ -624,7 +669,6 @@ async function corruptRequest(
 for (const corruption of ['launch', 'json', 'missing'] as const) {
   for (const status of [
     'pending',
-    'expired-pending',
     'running',
     'paused',
     'completed',
@@ -641,8 +685,9 @@ for (const corruption of ['launch', 'json', 'missing'] as const) {
       const active = status === 'pending' || status === 'running' || status === 'paused';
       await commitModule.commit(root, [id], async runs => {
         const run = runs.get(id)!;
-        run.status = status === 'expired-pending' ? 'pending' : status;
-        run.started_at = new Date(Date.now() - (status === 'expired-pending' ? 600_000 : 0));
+        run.status = status;
+        // Age never releases a hold.
+        run.started_at = new Date(Date.now() - 600_000);
         run.working_path = '/test';
         return { result: undefined, changes: { runs: [{ run }] } };
       });

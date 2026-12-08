@@ -4,6 +4,7 @@ import type {
   ChatAttentionNoticeResponse,
   ChatContext,
   ChatRunAction,
+  RunActionResult,
 } from '@archon/chat-contract';
 import type { BlockAction, ViewSubmitAction } from '@slack/bolt';
 import {
@@ -15,6 +16,7 @@ import {
   buildComposeView,
   buildNoticeTerminalBlocks,
   buildSettledNoticeBlocks,
+  buildStallNoticeBlocks,
   parseNoticeAction,
 } from './blocks';
 import { SlackAdapter, splitConversationId, type SlackMessageRef } from './adapter';
@@ -24,7 +26,7 @@ import { logFailure } from './log';
 const UNUSABLE_CONTROL =
   ':warning: This control could not be read. Answer in the Archon web console.';
 
-type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' }>;
+type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;
 
 /** Where a notice control was used: the notice message, when Slack names it, and who acted. */
 interface Origin {
@@ -80,14 +82,18 @@ export class SlackAttentionNotices {
       return {};
     }
     const [channel, threadTs] = splitConversationId(destination);
-    const { blocks, fallbackText } = buildAttentionNoticeBlocks(notice);
+    const { blocks, fallbackText } =
+      notice.type === 'stalled'
+        ? buildStallNoticeBlocks(notice)
+        : buildAttentionNoticeBlocks(notice);
     const { ts } = await client.chat.postMessage({
       channel,
       thread_ts: threadTs,
       text: fallbackText,
       blocks,
     });
-    if (!ts) return {};
+    // A stall has no controls to close and no follow-up to thread.
+    if (notice.type === 'stalled' || !ts) return {};
     this.remember(`${channel}:${ts}`, notice);
     return { conversationId: `${channel}:${threadTs ?? ts}` };
   }
@@ -188,7 +194,7 @@ export class SlackAttentionNotices {
           await this.settle(
             origin.notice,
             action.runId,
-            `${settledVerb(action)} by <@${origin.user}>${note ? ` (${note})` : ''}`
+            `${settledVerb(action, response.result)} by <@${origin.user}>${note ? ` (${note})` : ''}`
           );
           return;
         }
@@ -268,7 +274,7 @@ function parseComposeMetadata(metadata: string): { value?: string; notice?: Slac
   }
 }
 
-function settledVerb(action: ChatRunAction): string {
+function settledVerb(action: ChatRunAction, result: RunActionResult): string {
   switch (action.action) {
     case 'answer':
       return action.response.choose.length > 0
@@ -287,7 +293,10 @@ function settledVerb(action: ChatRunAction): string {
     case 'reject':
       return ':x: Rejected';
     case 'resume':
-      return ':arrow_forward: Resumed';
+      // A resume that did not continue says so; its note gives the reason.
+      return 'resumed' in result && !result.resumed
+        ? ':arrow_forward: Resume attempted'
+        : ':arrow_forward: Resumed';
     case 'cancel':
       return ':no_entry: Cancelled';
   }

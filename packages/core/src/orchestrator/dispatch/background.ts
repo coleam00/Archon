@@ -1,4 +1,5 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import { refuseStart, type LaunchReporter } from '../../operations/workflow/launch-outcome';
 import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 // Background dispatch: run a workflow in a hidden worker conversation, bridged to the
@@ -8,6 +9,7 @@ import type { ResolvedRunContinuation } from '../../operations/workflow-continua
 import { createLogger } from '@archon/paths';
 import type { IsolationHints } from '@archon/isolation';
 import { readWorktreeBaseBranch } from '@archon/isolation';
+import { toBranchName } from '@archon/git';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { providerRegistry } from '@archon/providers';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
@@ -53,6 +55,7 @@ import {
 import { startRunLiveOwner } from '../../services/run-live-owner';
 import { validateAndResolveIsolation } from './isolation-resolver';
 import { runInBackground, type BackgroundRun, type WorkerCheckout } from './background-run';
+import { prepareDispatchLanding, type DispatchLanding } from './landing';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -94,6 +97,8 @@ export interface WorkflowRoutingContext {
    * worker isolation environment, and downstream workflow_run row.
    */
   readonly userId?: string;
+  /** The run route's launch reporter (`launch-outcome.ts`); absent on every other surface. */
+  readonly reportLaunch?: LaunchReporter;
   /**
    * Discovery source of the workflow — telemetry only (bundled workflows
    * report their real name, custom ones report "custom"). Optional; defaults
@@ -186,6 +191,18 @@ async function dispatchBackgroundWorkflowOwned(
       : await prepare(estate.adoptedEnvironment?.working_path ?? ctx.cwd);
   if (!prepared) return;
   const { workflow, preparedAiConfiguration } = prepared;
+  // Decided on the definition this path captured and the checkout it runs in, before the
+  // run is published, so the run executes what the landing check judged.
+  const landing = estate.codebase
+    ? await prepareDispatchLanding({
+        deps: workflowDeps,
+        codebase: estate.codebase,
+        continuedRun: ctx.declaredContinuation?.run,
+        workflow,
+        inAdoptedWorktree: estate.adoptedEnvironment !== undefined,
+        userId: ctx.userId,
+      })
+    : undefined;
   let { preparedSource } = prepared;
 
   const { workerPlatformId, workerConv } = await createWorkerConversation(ctx);
@@ -202,6 +219,7 @@ async function dispatchBackgroundWorkflowOwned(
   let preCreatedRun: PreCreatedRun;
   try {
     preCreatedRun = await preCreateRun(workflowDeps, ctx, workflow, prepared, workerConv);
+    ctx.reportLaunch?.({ started: true, runId: preCreatedRun.id });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, workflowName: workflow.name }, 'pre_create_workflow_run_failed');
@@ -223,6 +241,7 @@ async function dispatchBackgroundWorkflowOwned(
       ctx,
       workflow,
       estate,
+      landing,
       workflowDeps,
       preCreatedRun,
       preparedAiConfiguration,
@@ -397,8 +416,9 @@ async function captureLaunchSource(
     // Reclaim before returning: this branch is the console's default dispatch path, and
     // leaving the tree behind here leaks one capture per failed dispatch.
     getLog().error({ err, workflowName: workflow.name }, 'workflow.source_capture_failed');
-    await ctx.platform.sendMessage(
-      ctx.conversationId,
+    await refuseStart(
+      { platform: ctx.platform, conversationId: ctx.conversationId, options: ctx },
+      'source_unavailable',
       `Could not capture the workflow source for **${workflow.name}**: ${err.message}. ` +
         'Nothing has been started.'
     );
@@ -471,6 +491,7 @@ interface WorkerCheckoutInput {
   ctx: WorkflowRoutingContext;
   workflow: ResolvedWorkflow;
   estate: LaunchEstate;
+  landing: DispatchLanding | undefined;
   workflowDeps: WorkflowDeps;
   preCreatedRun: PreCreatedRun;
   preparedAiConfiguration: PreparedRunAiConfiguration;
@@ -499,7 +520,11 @@ async function resolveWorkerCheckout(input: WorkerCheckoutInput): Promise<Worker
     },
     workflowDeps
   );
-  const shared = { baseBranch, resolveChildIsolation };
+  const shared = {
+    baseBranch,
+    resolveChildIsolation,
+    ...(input.landing ? { baseOverride: input.landing.branch } : {}),
+  };
   if (workflow.worktree?.enabled === false && !adoptedEnvironment) {
     // Respect an explicit worktree opt-out: skip isolation and run in the parent's cwd.
     getLog().info(
@@ -515,6 +540,7 @@ async function resolveWorkerCheckout(input: WorkerCheckoutInput): Promise<Worker
   if (adoptedEnvironment) {
     return {
       cwd: await inheritAdoptedWorktree(input, adoptedEnvironment),
+      worktreeEnvId: adoptedEnvironment.id,
       resolvedBaseBranch: readWorktreeBaseBranch(adoptedEnvironment.metadata),
       ...shared,
     };
@@ -561,18 +587,30 @@ async function inheritAdoptedWorktree(
 async function createWorkerWorktree(
   input: WorkerCheckoutInput,
   codebase: Codebase
-): Promise<Pick<WorkerCheckout, 'cwd' | 'cutFromCommit' | 'resolvedBaseBranch' | 'ownedWorktree'>> {
+): Promise<
+  Pick<
+    WorkerCheckout,
+    'cwd' | 'cutFromCommit' | 'resolvedBaseBranch' | 'ownedWorktree' | 'worktreeEnvId'
+  >
+> {
   const { ctx, workerPlatformId, workerConv } = input;
   // The worker id is unique to this run: a task checkout on its generated branch,
   // which completion removes. An adoption lane checks out the adopted exact branch.
-  const hints: IsolationHints =
-    ctx.adoptionLane?.kind === 'checkout-branch'
+  const hints: IsolationHints = {
+    workflowType: 'task',
+    workflowId: workerPlatformId,
+    ...(ctx.adoptionLane?.kind === 'checkout-branch'
+      ? { taskBranch: ctx.adoptionLane.taskBranch }
+      : {}),
+    ...(input.landing
       ? {
-          workflowType: 'task',
-          workflowId: workerPlatformId,
-          taskBranch: ctx.adoptionLane.taskBranch,
+          landing: {
+            branch: toBranchName(input.landing.branch),
+            remoteEnv: input.landing.remoteEnv,
+          },
         }
-      : { workflowType: 'task', workflowId: workerPlatformId };
+      : {}),
+  };
   const result = await validateAndResolveIsolation(
     workerConv,
     codebase,
@@ -590,14 +628,16 @@ async function createWorkerWorktree(
   await db.updateConversation(workerConv.id, { cwd: result.cwd }).catch((e: unknown) => {
     getLog().warn({ err: toError(e), workerPlatformId }, 'orchestrator.worker_cwd_persist_failed');
   });
+  const worktreeEnvId = result.env?.id;
   return result.status === 'new'
     ? {
         cwd: result.cwd,
         cutFromCommit: result.cutFromCommit,
         resolvedBaseBranch: result.resolvedBaseBranch,
         ownedWorktree: result.ownedWorktree,
+        worktreeEnvId,
       }
-    : { cwd: result.cwd, resolvedBaseBranch: result.resolvedBaseBranch };
+    : { cwd: result.cwd, resolvedBaseBranch: result.resolvedBaseBranch, worktreeEnvId };
 }
 
 /** Notify parent chat that workflow is dispatching */

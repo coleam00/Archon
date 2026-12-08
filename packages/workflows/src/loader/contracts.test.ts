@@ -2,9 +2,16 @@
 import { clearRegistry, providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { describe, it, expect } from 'bun:test';
-import { isAgentNode, isExecNode, workflowDefinitionSchema, type DagNode } from '../schemas';
+import {
+  isAgentNode,
+  isExecNode,
+  isLoopGroupNode,
+  workflowDefinitionSchema,
+  type DagNode,
+} from '../schemas';
+import { withEngineResultSchemas } from '../completed-asks';
 import { parseWorkflow as parseWorkflowWithProviders, type ParseResult } from '../loader';
-import { resolveWorkflow } from '../graph-plan';
+import { resolveWorkflow, resolvedBodyNodes } from '../graph-plan';
 import { findPreparedStrictSchemaIssues } from '@archon/provider-contract';
 import { itemAsksJsonSchema, parseItemAsks, storedItemAskSchema } from '../schemas/item-ask';
 import { itemWaitsJsonSchema } from '../schemas/item-wait';
@@ -543,8 +550,8 @@ nodes:${node}
   - id: decide
     prompt: decide`
     );
-    expect(error?.error).toContain("returns.asks: 'asks' selects node 'decide'");
-    expect(error?.error).toContain('no output_format');
+    expect(error?.error).toContain("returns.asks: 'asks' needs node 'decide'");
+    expect(error?.error).toContain('an output_format the engine enforces');
   });
 
   it('refuses asks naming the outcome property', () => {
@@ -718,6 +725,153 @@ nodes:
     const { workflow, error } = parse(returns);
     expect(workflow).toBeNull();
     expect(error).not.toBeNull();
+  });
+});
+
+describe('node asks: true', () => {
+  const parse = (nodes: string, returns = `{ node: end, asks: asks, options: ${OPTIONS} }`) =>
+    parseWorkflow(
+      `
+name: judges-early
+description: an earlier node judges, the returns node passes its asks on
+returns: ${returns}
+nodes:${nodes}
+  - id: end
+    prompt: pass the asks on
+    depends_on: [verdict]
+    output_format:
+      type: object
+      properties:
+        summary: { type: string }
+`,
+      'judges-early.yaml'
+    );
+  const OPTIONS = `[
+      { id: send-back, does: The builder continues., cost: A round. },
+      { id: take-as-is, does: The change goes on as it is., cost: Nothing more is built. }
+    ]`;
+  const VERDICT = `
+  - id: verdict
+    prompt: judge
+    asks: true
+    output_format:
+      type: object
+      properties:
+        verdict: { type: string }
+      required: [verdict]`;
+  const ask = {
+    question: 'Which way?',
+    context: 'Nothing settles it.',
+    recommendation: { option: 'take-as-is', why: 'It is done.' },
+    artifacts: [],
+  };
+
+  it('gives the node a required asks property limited to the declared options', () => {
+    const { workflow, error } = parse(VERDICT);
+    expect(error).toBeNull();
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const declared = workflow.result?.options ?? [];
+    const resolved = resolveWorkflow(workflow);
+    expect(validateWorkflowResultContract(resolved)).toBeNull();
+    const schema = resolved.nodes.find(node => node.id === 'verdict')?.output_format;
+    if (schema === undefined) throw new Error('Expected an output_format');
+    expect(schema.properties).toEqual({
+      verdict: { type: 'string' },
+      asks: itemAsksJsonSchema(declared),
+    });
+    expect(schema.required).toEqual(['verdict', 'asks']);
+
+    // The node's own output is refused when it recommends an option the workflow does not
+    // declare or writes options of its own, before any script reads it.
+    const check = (asks: unknown[]) => validateStructuredOutput({ verdict: 'v', asks }, schema);
+    expect(check([ask])).toEqual({ valid: true });
+    expect(check([]).valid).toBe(true);
+    expect(check([{ ...ask, recommendation: { option: 'drop', why: 'x' } }]).valid).toBe(false);
+    expect(check([{ ...ask, options: declared }]).valid).toBe(false);
+  });
+
+  it('lets a later node read the asks the engine adds', () => {
+    const { error } = parse(`${VERDICT}
+  - id: relay
+    bash: echo '$verdict.output.asks'
+    depends_on: [verdict]`);
+    expect(error).toBeNull();
+  });
+
+  it('gives a loop body node the schema too', () => {
+    const { workflow, error } = parse(`
+  - id: verdict
+    loop_group:
+      max_iterations: 2
+      until_bash: 'true'
+      nodes:${VERDICT.replace('id: verdict', 'id: judge').replaceAll('\n', '\n    ')}`);
+    expect(error).toBeNull();
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    const resolved = resolveWorkflow(workflow);
+    const group = resolved.nodes.find(node => node.id === 'verdict');
+    if (group === undefined || !isLoopGroupNode(group)) throw new Error('Expected the group');
+    const body = resolvedBodyNodes(group.loop_group).find(node => node.id === 'judge');
+    expect(body?.output_format?.properties).toHaveProperty(
+      'asks',
+      itemAsksJsonSchema(workflow.result?.options)
+    );
+  });
+
+  it.each([
+    ['omits asks', VERDICT.replace('\n    asks: true', '')],
+    ['declares asks: false', VERDICT.replace('asks: true', 'asks: false')],
+  ])(
+    'gives no asks property to a node that %s, though the workflow declares options',
+    (_case, nodes) => {
+      const { workflow, error } = parse(nodes);
+      expect(error).toBeNull();
+      if (workflow === null) throw new Error('Expected the workflow to load');
+      const verdict = resolveWorkflow(workflow).nodes.find(node => node.id === 'verdict');
+      expect(verdict?.output_format).toEqual({
+        type: 'object',
+        properties: { verdict: { type: 'string' } },
+        required: ['verdict'],
+      });
+      // With no returns.asks either, resolving changes nothing.
+      const { workflow: plain } = parse(nodes, '{ node: end }');
+      if (plain === null) throw new Error('Expected the workflow to load');
+      expect(withEngineResultSchemas(plain)).toBe(plain);
+    }
+  );
+
+  it('warns that asks: true on an include node is ignored', () => {
+    const { workflow, warnings } = parse(`
+  - id: verdict
+    include: verdict-block
+    asks: true`);
+    if (workflow === null) throw new Error('Expected the workflow to load');
+    expect(warnings).toContainEqual(expect.stringContaining("Node 'verdict': 'asks' is ignored"));
+  });
+
+  it.each([
+    ['with no output_format', VERDICT.split('    output_format:')[0], undefined],
+    [
+      'with an authored asks property',
+      VERDICT.replace('verdict: { type: string }', 'asks: { type: array }'),
+      undefined,
+    ],
+    [
+      'on a wait node',
+      VERDICT.replace('prompt: judge', 'wait: { duration_ms: 1000 }').split(
+        '    output_format:'
+      )[0],
+      undefined,
+    ],
+    [
+      'on the returns node, which already writes returns.asks',
+      VERDICT,
+      `{ node: verdict, asks: asks, options: ${OPTIONS} }`,
+    ],
+  ])('refuses asks: true %s', (_case, nodes, returns) => {
+    // The same workflow loads with a valid verdict node (above), so asks: true is why.
+    const { workflow, error } = parse(nodes, returns);
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain("Node 'verdict': asks: true");
   });
 });
 

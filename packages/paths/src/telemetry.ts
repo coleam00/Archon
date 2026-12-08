@@ -82,7 +82,7 @@ export function captureWorkflowNoMatch(transport: 'native_tool' | 'cli'): void {
 
 /**
  * Capture a `chat_turn_handled` event — one per direct-chat AI turn across all
- * platforms (slack/telegram/discord/github/web/cli). Workflow runs are excluded
+ * platforms (web, cli, github and chat plugins such as Slack). Workflow runs are excluded
  * by construction (they emit `workflow_invoked` from the executor instead; the
  * orchestrator capture sites sit on the chat-only completion paths). Carries
  * categorical context, duration, and provider-reported usage (including cache

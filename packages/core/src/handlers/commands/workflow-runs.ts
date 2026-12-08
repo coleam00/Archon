@@ -1,3 +1,4 @@
+import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
 import { findProjectRunsByReference } from '../../workflows/run-id';
 import {
   displayedRunOutcome,
@@ -15,8 +16,10 @@ import {
   type CancelWorkflowResult,
   describeAbandonOwner,
   describeReleasedWorktrees,
+  resumeRefusalOf,
   type WorkflowOperations,
 } from '../../operations/workflow-operations';
+import { chatResumeRefusalText } from '../../orchestrator/dispatch/resume';
 import * as workflowDb from '../../db/workflows';
 import type { CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
@@ -199,7 +202,7 @@ export async function listActiveWorkflowRuns(input: WorkflowCommand): Promise<Co
       msg += `  ID: ${run.id}\n`;
       msg += `  Path: ${run.working_path ?? '(unknown)'}\n`;
       if (run.active_nodes.length > 0) {
-        msg += `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${run.active_nodes.join(', ')}\n`;
+        msg += `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}\n`;
       }
       msg += `  Started: ${new Date(run.started_at).toISOString()}\n`;
       msg += runAttentionLines(run, surface);
@@ -241,6 +244,8 @@ export async function resumeWorkflowRun(input: WorkflowCommand): Promise<Command
       workflow: continuation.workflow,
     };
   } catch (error) {
+    const refusal = resumeRefusalOf(error);
+    if (refusal) return { success: false, message: chatResumeRefusalText(refusal) };
     const err = error as Error;
     getLog().error({ err, runId }, 'cmd.workflow_resume_failed');
     return { success: false, message: `Failed to resume workflow run: ${err.message}` };

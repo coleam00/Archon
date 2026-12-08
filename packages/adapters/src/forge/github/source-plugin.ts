@@ -35,7 +35,11 @@ import type {
   WebhookSourcePluginFactory,
   WebhookSourceResult,
 } from '@archon/workflows/webhook-source-plugin';
-import { githubSourceBindingSchema, githubWebhookSourceConfigSchema } from './source-config';
+import {
+  githubSourceBindingSchema,
+  githubWebhookSourceConfigSchema,
+  prHeadCheckout,
+} from './source-config';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
 
 type GitHubSourceBinding = z.infer<typeof githubSourceBindingSchema>;
@@ -79,7 +83,7 @@ function evaluateBinding(
   event: ForgeEvent
 ): { start: ResourceStartBindingIntent } | { skipped: EvaluatedBinding } {
   const bindingRevision = createHash('sha256').update(JSON.stringify(binding)).digest('hex');
-  const { selector, inputMapping, item, wake, ...intent } = binding;
+  const { selector, inputMapping, item, wake, checkout, ...intent } = binding;
   // The item is mapped first, so a refusal past it says which item it was for.
   const itemKey = item ? mappedItemKey(item, readForgeEventField(event, item.field)) : undefined;
   const skipped = (status: EvaluatedBinding['status'], reason: string) => ({
@@ -97,6 +101,8 @@ function evaluateBinding(
   if (!mapped.ok) return skipped('rejected', `Input '${mapped.input}': ${mapped.reason}`);
   const woken = wake ? wakeOf(wake, event) : undefined;
   if (woken && 'reason' in woken) return skipped('rejected', woken.reason);
+  const prHead = prHeadCheckout(checkout, event);
+  if ('reason' in prHead) return skipped('rejected', prHead.reason);
   // Field mappings carry event content; literal mappings are the operator's own values.
   const literalInputs: Record<string, JsonValue> = {};
   const eventInputs: Record<string, JsonValue> = {};
@@ -110,6 +116,7 @@ function evaluateBinding(
       eventInputs,
       ...(itemKey ? { itemKey: itemKey.key } : {}),
       ...(woken ? { wake: woken.wake } : {}),
+      ...prHead,
     }),
   };
 }

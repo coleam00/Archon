@@ -1,3 +1,4 @@
+import { skippedFireNotice } from '../skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '../workflow-notice';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import {
@@ -14,7 +15,8 @@ import {
   type Receipt,
   type Binding,
 } from './admission-documents';
-import { holdsWorkflowPath } from '../workflow-path-lock';
+import { onePath } from '../checkout-keys';
+import { holdsCheckout, sharesCheckout } from '../checkout-rule';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -32,16 +34,16 @@ import {
   capacityWaiters,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
-  skippedFireNotice,
   heldCheckouts,
   type ReusableCheckout,
   resourceResumeBlocker,
-  resourceStartBlocker,
   type QueuedStart,
   type ResourceBlocker,
+  type StartBlocker,
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
+import { decideStart, storedBlocker } from '../start-admission';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -90,7 +92,7 @@ export interface AdmissionTransaction {
     resource: string,
     capacity: number,
     launch: Request['launch']
-  ): Promise<ResourceBlocker | null>;
+  ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
@@ -243,7 +245,8 @@ export function createAdmissionTransaction(
         kind: 'unknown' as const,
         run: { ...run, launch: preparedWorkflowLaunchSchema.parse(envelope.launch) },
       };
-    if (!holdsWorkflowPath(run)) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign || envelope !== null }))
+      return null;
     const launch = envelope ? preparedWorkflowLaunchSchema.parse(envelope.launch) : undefined;
     return {
       kind: 'foreign' as const,
@@ -256,7 +259,7 @@ export function createAdmissionTransaction(
     knownForeign: boolean,
     error: z.ZodError | SyntaxError
   ) {
-    if (!holdsWorkflowPath(run)) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign })) return null;
     // A released paused run may still be local. Only proven foreign membership
     // permits the corruption fallback, which allows read-only concurrency.
     if (!knownForeign) throw error;
@@ -291,9 +294,11 @@ export function createAdmissionTransaction(
   }
   // Paused runs, and so waiters, live only on run rows: finding them scans every run, as
   // the due scan does.
+  // With `besideSharers` the checkouts of the runs `launch` works beside are left out.
   async function occupancy(
     resource: string,
-    launch?: Request['launch']
+    launch?: Request['launch'],
+    besideSharers = false
   ): Promise<ResourceSlotOccupancy> {
     const row = await live(resource);
     const queued = await queuedStarts(resource, row.queue);
@@ -329,6 +334,10 @@ export function createAdmissionTransaction(
         if (holder.unknown) unknownForeignCheckoutHolder ??= run.id;
       }
     }
+    const byId = new Map(runs.map(run => [run.id, run]));
+    const keepsOut = (run: WorkflowRun): boolean =>
+      !(besideSharers && launch) ||
+      !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
       capacity: (await resourceCapacity(resource)) ?? row.capacity,
       reusableCheckouts: reusable,
@@ -337,8 +346,8 @@ export function createAdmissionTransaction(
         admittedRuns.filter(run => !row.holders.some(h => h.kind === 'run' && h.id === run.id))
       ),
       ...queued,
-      heldCheckouts: heldCheckouts(possiblyLocal, reusable),
-      foreignHeldCheckouts: heldCheckouts(foreign, reusable),
+      heldCheckouts: heldCheckouts(possiblyLocal.filter(keepsOut), reusable),
+      foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
       unknownForeignCheckoutHolder,
       heldItems: new Map(),
       // This store holds no items, so no start has priority.
@@ -376,11 +385,15 @@ export function createAdmissionTransaction(
     const previous = await request(intent.launch.run.id);
     if (previous) return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
-    const blocker = resourceStartBlocker(
-      await occupancy(intent.resource, launch),
-      launch,
-      intent.hostId,
-      null
+    const blocker = storedBlocker(
+      decideStart({
+        resource: {
+          slot: await occupancy(intent.resource, launch),
+          launch,
+          hostId: intent.hostId,
+          itemId: null,
+        },
+      })
     );
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     const row: Request = {
@@ -408,7 +421,7 @@ export function createAdmissionTransaction(
     resourceName: string,
     declaredCapacity: number,
     launch: Request['launch']
-  ): Promise<ResourceBlocker | null> {
+  ): Promise<StartBlocker | null> {
     const id = launch.run.id;
     const resource = await slot(resourceName);
     const previous = await request(id);
@@ -417,15 +430,18 @@ export function createAdmissionTransaction(
     const run = await readSnapshot(root, id);
     if (run?.status !== 'pending')
       throw new Error(`Run '${id}' is ${run?.status ?? 'missing'}, not pending`);
-    const blocker = resourceStartBlocker(
-      {
-        ...(await occupancy(resourceName, launch)),
-        capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+    // This store has no install hold, items or run limit: only the resource decides.
+    const blocker = decideStart({
+      resource: {
+        slot: {
+          ...(await occupancy(resourceName, launch, true)),
+          capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+        },
+        launch,
+        hostId: DIRECT_START_HOST_ID,
+        itemId: null,
       },
-      launch,
-      DIRECT_START_HOST_ID,
-      null
-    );
+    });
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {

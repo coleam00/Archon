@@ -574,7 +574,7 @@ describe('project storage collisions', () => {
         await gitCheckout(target, _url);
         return { ok: true, value: undefined };
       });
-      const safe = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safe = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       try {
         const result = await cloneRepository(store, url);
         expect(result.codebaseId).toBe(project.id);
@@ -1081,7 +1081,7 @@ describe('project storage collisions', () => {
         await mkdir(join(path, '.git'), { recursive: true });
         return { ok: true, value: undefined };
       });
-      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       let insertionError: unknown;
       const racingStore = {
         ...codebases,
@@ -1140,7 +1140,7 @@ describe('project storage collisions', () => {
         await gitCheckout(path, url);
         return { ok: true, value: undefined };
       });
-      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       let ownerId: string | undefined;
       const racingStore = {
         ...codebases,
@@ -1615,4 +1615,30 @@ describe('project storage collisions', () => {
       expect(again.codebaseId).toBe(registered.codebaseId);
     }
   );
+});
+
+describe('clone sources the remote parser does not read', () => {
+  test('a relative path clones into its parent and base name', async () => {
+    const root = await makeHome();
+    execFileSync('git', ['init', '-q', '--bare', join(root, 'mirrors', 'app.git')]);
+    const store = (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      const result = await cloneRepository(store, 'mirrors/app.git');
+      expect(result.defaultCwd).toBe(getProjectSourcePath('mirrors', 'app'));
+      await access(join(result.defaultCwd, '.git'));
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  test('a checkout whose remote is a local path registers under its directory name', async () => {
+    const root = await makeHome();
+    const store = (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+    const upstream = join(root, 'srv', 'git', 'app.git');
+    execFileSync('git', ['init', '-q', '--bare', upstream]);
+    const checkout = await gitCheckout(join(root, 'checkout'), upstream);
+    expect((await registerInStore(store, checkout)).name).toBe('checkout');
+  });
 });

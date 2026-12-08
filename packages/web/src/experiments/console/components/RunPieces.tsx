@@ -25,7 +25,10 @@ const stopPropagation = (event: { stopPropagation: () => void }): void => {
   event.stopPropagation();
 };
 
-/** The run's one status dot: live blue, still blue once not live, amber when quiet or paused. */
+/**
+ * The run's one status dot: live blue, still blue once not live, amber when quiet, paused or
+ * waiting to start.
+ */
 export function RunStatusDot({
   run,
   isLive,
@@ -35,7 +38,8 @@ export function RunStatusDot({
   isLive: boolean;
   quiet: boolean;
 }): ReactElement {
-  if (run.status === 'running' && !quiet) return <RunningDot live={isLive} />;
+  if (run.status === 'running' && !quiet && run.waitingToStart !== true)
+    return <RunningDot live={isLive} />;
   return (
     <span
       aria-hidden
@@ -376,17 +380,15 @@ export function RunActions({ run, className }: { run: Run; className: string }):
       {error !== null ? (
         <span className="whitespace-pre-line font-mono text-console-11 text-error">{error}</span>
       ) : null}
-      {run.id.startsWith('demo-') ? null : (
-        <Link
-          to={runDetailPath(run)}
-          onClick={stopPropagation}
-          className={`${ACTION_CLASS} text-text-primary hover:bg-surface-hover`}
-          style={{ borderColor: 'var(--border-bright)' }}
-        >
-          <AlignLeft aria-hidden className="h-3 w-3" />
-          Log
-        </Link>
-      )}
+      <Link
+        to={runDetailPath(run)}
+        onClick={stopPropagation}
+        className={`${ACTION_CLASS} text-text-primary hover:bg-surface-hover`}
+        style={{ borderColor: 'var(--border-bright)' }}
+      >
+        <AlignLeft aria-hidden className="h-3 w-3" />
+        Log
+      </Link>
       {run.status === 'running' ? (
         <button
           type="button"

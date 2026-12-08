@@ -1,8 +1,8 @@
 import type { paths } from '@/lib/api.generated';
 import type { ListRunsOptions, RunsAttention } from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
-import { requestJson, buildApiUrl } from '../lib/http';
-import { isItemAsk, toOwnerLostHolders, toRun, type Run } from '../primitives/run';
+import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
+import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
 import type { KnownPath } from '../lib/run-paths';
 import type { components } from '@/lib/api.generated';
@@ -42,24 +42,37 @@ export async function listRuns(
   };
 }
 
-export async function listRunsNeedingAttention(): Promise<RunsAttention> {
-  const res = await requestJson('/api/runs/attention', 'get');
+/**
+ * The attention list: the whole install's, or, given a project (its registered id), what
+ * `archon workflow attention --project` lists for it, selected by the server's queue rule.
+ */
+export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
+  const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
+  // A sub-run's row names no item; the queue gives it its root run's.
+  const itemKeys = new Map(
+    res.items.flatMap(item =>
+      'run' in item && item.run !== undefined ? [[item.run.id, item.item?.key ?? null]] : []
+    )
+  );
+  const stuck = toStuckRuns(res.items);
+  const isStuck = new Set(stuck.map(run => run.runId));
   return {
-    runs: res.runs.map(toRun),
-    ownerLost: toOwnerLostHolders(res.items),
+    // A run nothing can read or continue has a row too, and is drawn from its entry instead.
+    runs: res.runs
+      .filter(raw => !isStuck.has(raw.id))
+      .map(raw => {
+        const run = toRun(raw);
+        return { ...run, itemKey: itemKeys.get(run.id) ?? run.itemKey };
+      }),
+    stuck,
     asks: res.items.filter(isItemAsk),
+    entries: toAttentionEntries(res.items, res.lines),
     answerRefusals: res.answerRefusals,
     itemIds: new Set(res.items.flatMap(item => (item.item === undefined ? [] : [item.item.id]))),
     refs: new Set(res.items.map(item => item.ref)),
     degraded: res.degraded ?? [],
   };
-}
-
-export async function listGlobalCounts(): Promise<RunCounts> {
-  // Counts without any codebase filter — used by top chrome pill.
-  const res = await requestJson('/api/dashboard/runs', 'get', { query: { limit: '1' } });
-  return normalizeCounts(res.counts);
 }
 
 export async function getRun(
@@ -153,19 +166,10 @@ export async function listRunArtifacts(runId: string): Promise<ArtifactFile[]> {
 
 /** Fetch a single artifact file as text (markdown or plain). */
 export async function fetchArtifact(runId: string, path: string): Promise<string> {
-  const res = await fetch(
-    buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', { params: { runId, filename: path } })
-  );
-  if (!res.ok) {
-    const body: unknown = await res.json().catch(() => ({}));
-    const error: ArtifactError['error'] | undefined =
-      typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string'
-        ? body.error
-        : undefined;
-    throw new Error(error ?? `Failed to fetch artifact: ${res.status.toString()}`);
-  }
+  const url = buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
+    params: { runId, filename: path },
+  });
+  const res = await fetch(url);
+  if (!res.ok) throw await failedResponse(res, url);
   return res.text();
 }
-
-type ArtifactError =
-  paths['/api/artifacts/{runId}/{filename}']['get']['responses'][400]['content']['application/json'];

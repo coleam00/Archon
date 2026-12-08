@@ -1,6 +1,5 @@
 import { requireProvider } from '@archon/provider-contract';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/provider-contract';
-import { DEFAULT_SETTING_SOURCES, parseSettingSources } from '@archon/paths/skills';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { isSourceReadFailure } from '../../../workflow-source';
@@ -16,8 +15,10 @@ import {
   type RunLayersContext,
   type SessionResumeIntent,
 } from '../../run-context';
+import type { ResumeFork } from '../../resume-lineage';
 import { isInsideAny } from '../../checkout-guard';
 import {
+  nodeSkillSources,
   resolveNodeMcp,
   resolveNodeSkills,
   type NodeMcpResolution,
@@ -36,6 +37,8 @@ export interface AgentBindingRequest {
   resumeIntent: SessionResumeIntent;
   /** The node named by `context: { resume }`, when it resumes one. */
   namedResumeSourceNodeId: string | undefined;
+  /** The point a named resume forks, when it forks one. */
+  fork: ResumeFork | undefined;
   /** Only inside a loop_group body; tags lifecycle rows with the iteration. */
   iteration: number | undefined;
   nodeContext: SendMessageContext;
@@ -60,7 +63,7 @@ export async function bindAgentNode(
   request: AgentBindingRequest
 ): Promise<AgentBinding> {
   const { deps, cwd, workflowSourceRoots } = ctx;
-  const { stepName, provider, namedResumeSourceNodeId } = request;
+  const { stepName, provider } = request;
   const homeMcpDirectory = readHomeMcpDirectory(node);
   const verifiedMcpFiles =
     homeMcpDirectory !== undefined
@@ -72,7 +75,7 @@ export async function bindAgentNode(
     cwd,
     discovery: descriptor.skillDiscovery,
     env: ctx.config.envVars,
-    sources: skillSources(node, capabilities, ctx.config.assistants[provider]),
+    sources: nodeSkillSources(node, capabilities, ctx.config.assistants[provider]),
   });
   const nodeMcp = await resolveNodeMcp(
     node.mcp,
@@ -109,12 +112,7 @@ export async function bindAgentNode(
     }),
     diagnostics: {
       ...(request.iteration !== undefined ? { iteration: request.iteration } : {}),
-      ...(namedResumeSourceNodeId !== undefined
-        ? {
-            sessionSourceNodeId: namedResumeSourceNodeId,
-            sessionForkRequested: request.resumeIntent !== 'owner-continuation',
-          }
-        : {}),
+      ...namedSessionDiagnostics(request),
       ...(nodeMcp.kind === 'unavailable' ? { mcpUnavailable: nodeMcp.record } : {}),
       ...skillsDiagnostic(nodeSkills.unavailable),
     },
@@ -165,19 +163,6 @@ async function reportOptionalSkills(
   );
 }
 
-function skillSources(
-  node: AgentNode,
-  capabilities: ProviderCapabilities,
-  assistant: unknown
-): readonly ('project' | 'user')[] | undefined {
-  if (!capabilities.settingSources) return undefined;
-  const configured =
-    assistant !== null && typeof assistant === 'object' && 'settingSources' in assistant
-      ? assistant.settingSources
-      : undefined;
-  return node.settingSources ?? parseSettingSources(configured) ?? DEFAULT_SETTING_SOURCES;
-}
-
 function optionalSkillsLine(
   nodeId: string,
   provider: string,
@@ -194,4 +179,21 @@ function optionalSkillsLine(
   }
   const parts = unavailable.map(entry => `${entry.name}: ${why(entry.reason)}`).join('; ');
   return `Node '${nodeId}' runs without its optional skills (${parts}).`;
+}
+
+/** What a named resume's start record says about the session it continues. */
+function namedSessionDiagnostics({
+  namedResumeSourceNodeId: source,
+  resumeIntent,
+  fork,
+}: AgentBindingRequest): Partial<NodeExecutionRecord['diagnostics']> {
+  if (source === undefined) return {};
+  return {
+    sessionSourceNodeId: source,
+    sessionForkRequested: resumeIntent !== 'owner-continuation',
+    ...(fork !== undefined && fork.forkKey !== source ? { sessionForkedNodeId: fork.forkKey } : {}),
+    ...(fork !== undefined && fork.dropped.length > 0
+      ? { sessionDroppedBranches: [...fork.dropped] }
+      : {}),
+  };
 }

@@ -328,6 +328,30 @@ export async function closePullRequest(
     : unverified(request, 'Pull request close read-back did not match', leaveBehind, { pr });
 }
 
+/**
+ * The ref GitHub keeps at a pull request's head in the base repository, wherever the head
+ * branch lives, a fork included.
+ */
+export function githubPullHeadRef(number: number): string {
+  return `refs/pull/${String(number)}/head`;
+}
+
+export async function handleGithubPrHead(
+  request: Extract<ForgeRequest, { op: 'pr.head' }>,
+  fetchImpl: Fetch,
+  token: string
+): Promise<ForgeResponse> {
+  const pull = await readPull(fetchImpl, token, request.ref);
+  return {
+    operationId: request.operationId,
+    ok: true,
+    result: {
+      op: 'pr.head',
+      value: { pr: request.ref, revision: pull.head.sha, ref: githubPullHeadRef(pull.number) },
+    },
+  };
+}
+
 export async function handleGithubPrView(
   request: Extract<ForgeRequest, { op: 'pr.view' }>,
   fetchImpl: Fetch,

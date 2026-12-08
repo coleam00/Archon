@@ -13,11 +13,11 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
-  runEndedBindingCheck,
   type OnBinding,
   type OnBindingFile,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { runEndedBindingCheck } from './run-ended-checks';
 
 /**
  * An outcome after which a run's item stops: see `runEndedStops`. `unless` names what the

@@ -2,31 +2,15 @@
  * Public surface for the GitHub App auth module.
  */
 export { createGitHubAppAuthProvider } from './auth';
-export { loadAppPrivateKey } from './private-key';
 export { AppNotInstalledError, AppPrivateKeyError } from './errors';
 export { installCredentialHelper } from './credential-helper-install';
-export type { GitHubAppConfig, IGitHubAppAuthProvider, CachedInstallationToken } from './types';
+export type { IGitHubAppAuthProvider } from './types';
 export { loadGitHubAppConfig, resolveGitHubTokenFromEnv } from './config';
 
 // Per-user device flow (PR-C)
-export { isPerUserGitHubEnabled, loadDeviceFlowConfig, assertEncryptionKeyAtBoot } from './config';
-export type { DeviceFlowConfig } from './config';
+export { isPerUserGitHubEnabled, loadDeviceFlowConfig } from './config';
 export { connectGithubForUser, persistGithubConnection } from './connect-service';
-export type { ConnectGithubResult, ConnectGithubOptions } from './connect-service';
-export {
-  startDeviceFlow,
-  pollDeviceFlow,
-  pollDeviceFlowOnce,
-  refreshUserToken,
-  fetchGithubUser,
-  DeviceFlowError,
-} from './device-flow';
-export type {
-  DeviceCodeResponse,
-  DeviceAccessToken,
-  GithubUserProfile,
-  PollOnceResult,
-} from './device-flow';
+export { startDeviceFlow, pollDeviceFlowOnce, DeviceFlowError } from './device-flow';
 
 import type { IGitHubAppAuthProvider } from './types';
 

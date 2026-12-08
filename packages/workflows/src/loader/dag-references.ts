@@ -11,10 +11,9 @@ import {
 } from '../schemas';
 import { attentionOptionSchema } from '../schemas/wait-node';
 import {
-  findUnsupportedNestedWhenRef,
-  assertSupportedWhenOutputRefs,
   parseWhenExpression,
   splitOutsideQuotes,
+  unsupportedWhenReference,
   type WhenAtom,
 } from '../when-atom';
 import {
@@ -43,9 +42,6 @@ import { z } from 'zod';
 // builds its own RegExp from it, because a `g` regex carries mutable `lastIndex` and sharing a
 // single instance across call sites is how that turns into skipped matches.
 
-/** `when:` also accepts `$nodeId.field` as shorthand for `$nodeId.output.field`. */
-const WHEN_REF_SOURCE = String.raw`\$([a-zA-Z_][a-zA-Z0-9_-]*)\.([a-zA-Z_][a-zA-Z0-9_]*)`;
-
 /**
  * Why a producer's WHOLE output cannot be compared to a literal in a `when:` (#2566),
  * or `null` when it can.
@@ -61,11 +57,8 @@ const WHEN_REF_SOURCE = String.raw`\$([a-zA-Z_][a-zA-Z0-9_-]*)\.([a-zA-Z_][a-zA-
  *                      the node's output text with the validated JSON document. So
  *                      declaring one is both the fix (compare a field) and the opt-out
  *                      (the whole output is then a document the author controls, not
- *                      prose). `loop:` joined this group in #2563 — it runs its own
- *                      sendQuery, so the schema reaches the provider and each iteration's
- *                      payload is validated against it. Before that it was its own kind,
- *                      because the field was dropped at parse and declaring one was a
- *                      no-op; that is no longer true and the separate kind is gone.
+ *                      prose). A `loop:` runs its own sendQuery, so the schema reaches
+ *                      the provider and each iteration's payload is validated against it.
  *   'loop-group'     — `loop_group:`: `output_format` survives the transform here too,
  *                      but the group never calls the provider itself — its completion
  *                      returns `output: lastIterationOutput` with no `structuredOutput`
@@ -82,11 +75,6 @@ const WHEN_REF_SOURCE = String.raw`\$([a-zA-Z_][a-zA-Z0-9_-]*)\.([a-zA-Z_][a-zA-
  * leave the same hazard reachable by moving the prompt.
  */
 function freeFormAiProducerKind(node: DagNode): 'schema-capable' | 'loop-group' | null {
-  // A `loop:` node is schema-capable since #2563: it makes its own sendQuery, so a
-  // declared `output_format` reaches the provider and its output becomes the
-  // validated JSON — exactly like a prompt/command node. It therefore gets the same
-  // verdict and the same remedy, and there is no longer a separate 'loop' kind. (A
-  // `loop_group:` still has none of that: it never calls the provider itself.)
   if (isLoopGroupNode(node)) return 'loop-group';
   if (!isLoopNode(node) && !isAgentNode(node)) return null;
   return node.output_format === undefined ? 'schema-capable' : null;
@@ -213,11 +201,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The load error for a `when:` that `parseWhenExpression` rejects. The grouping hint is
+ * The load error for a `when:` that `parseWhenExpression` rejects: the unsupported
+ * reference form when that is the cause, else a syntax error. The grouping hint is
  * added only when a parenthesis sits outside a quoted literal, so a typo like
  * `$a.output = 'x'` is not blamed on grouping.
  */
 function unsupportedConditionSyntax(nodeId: string, field: string, text: string): string {
+  const unsupported = unsupportedWhenReference(text);
+  if (unsupported !== undefined) return `Node '${nodeId}' field '${field}': ${unsupported}`;
   const hasGrouping = ['(', ')'].some(paren => splitOutsideQuotes(text, paren).length > 1);
   const hint = hasGrouping ? 'Grouping parentheses are not supported; use' : 'Use';
   return `Node '${nodeId}' field '${field}' has unsupported condition syntax: "${text}". ${hint} comparisons joined by '&&'/'||' (AND binds tighter), or compute a decision in a script node`;
@@ -281,7 +272,8 @@ function templateReferenceSources(
     visitNodeTemplateSlots(
       node,
       slot => {
-        if (!slot.outputReference) return;
+        // `when:` is checked from its parsed atoms by `checkWhenCondition`.
+        if (!slot.outputReference || slot.surface === 'condition') return;
         sources.push({
           field: slot.path,
           text: slot.value,
@@ -303,8 +295,8 @@ function templateReferenceSources(
  * The body of the command file `node` reads when it runs, with the same include-alias
  * rename the runtime applies. Undefined when the node reads no command file, an include
  * already compiled its loop command into `loop.compiled_prompt`, or discovery found no
- * readable, non-empty body: a missing, unreadable or empty command is reported by the
- * command validator and the runtime, not as a reference error.
+ * readable, non-empty body: an empty command is refused by discovery
+ * (`emptyCommandProblems`), a missing or unreadable one by the validator and the run.
  */
 function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSource | undefined {
   let field: string;
@@ -323,7 +315,7 @@ function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSou
     return undefined;
   }
   const command = scope.commandContents?.get(name);
-  if (command?.kind !== 'found' || command.content.trim().length === 0) return undefined;
+  if (command?.kind !== 'found') return undefined;
   return {
     field: `${field} ${command.path}`,
     text: resolveIncludeOutputAliases(node, command.content),
@@ -346,8 +338,7 @@ function checkTemplateReferenceSource(
 ): string | null {
   const unsupported = unsupportedReferenceError(nodeId, source);
   if (unsupported !== null) return unsupported;
-  const refs = outputPathRefs(nodeId, source, scope);
-  if (typeof refs === 'string') return refs;
+  const refs = textOutputPathRefs(source.text);
   return (
     unknownPriorNodeError(nodeId, source, refs, scope) ??
     declaredOutputPathError(nodeId, source, refs, scope) ??
@@ -410,40 +401,24 @@ function unknownPriorNodeError(
 
 function unsupportedReferenceError(nodeId: string, source: TemplateReferenceSource): string | null {
   try {
-    if (source.surface === 'condition') assertSupportedWhenOutputRefs(source.text);
-    else assertSupportedOutputRefs(source.text);
+    assertSupportedOutputRefs(source.text);
   } catch (error) {
     return `Node '${nodeId}' field '${source.field}': ${error instanceof Error ? error.message : String(error)}`;
-  }
-  if (source.surface === 'condition') {
-    const unsupported = findUnsupportedNestedWhenRef(source.text);
-    if (unsupported)
-      return `Node '${nodeId}' field '${source.field}' contains nested shorthand '${unsupported.reference}'; use canonical '.output' spelling.`;
   }
   return null;
 }
 
-/** The source's `$node.output.path` references, or the condition's syntax error. */
-function outputPathRefs(
-  nodeId: string,
-  source: TemplateReferenceSource,
-  scope: DagScope
-): OutputPathRef[] | string {
-  if (source.surface !== 'condition') return textOutputPathRefs(source.text);
-  const expression = parseWhenExpression(source.text, scope.enclosingNodes !== undefined);
-  if (expression === null) {
-    return unsupportedConditionSyntax(nodeId, source.field, source.text);
-  }
+/** The node-output references a parsed `when:` reads; `$INPUTS` atoms are inputs. */
+function whenOutputPathRefs(expression: readonly (readonly WhenAtom[])[]): OutputPathRef[] {
   const refs: OutputPathRef[] = [];
-  for (const atom of expression.flat()) {
-    if (atom.ref.kind === 'input') continue;
-    const { nodeId: producerId, field } = atom.ref;
-    const prior = atom.ref.kind === 'loop_prev';
+  for (const { ref } of expression.flat()) {
+    if (ref.kind === 'input') continue;
+    const prior = ref.kind === 'loop_prev';
     refs.push({
-      nodeId: producerId,
-      field,
+      nodeId: ref.nodeId,
+      field: ref.field,
       prior,
-      reference: outputRefText(producerId, field, prior ? 'prior' : 'current'),
+      reference: outputRefText(ref.nodeId, ref.field, prior ? 'prior' : 'current'),
     });
   }
   return refs;
@@ -603,26 +578,40 @@ function checkWhenCondition(node: DagNode | IncludeDirective, scope: DagScope): 
   if (expression === null) {
     return unsupportedConditionSyntax(node.id, 'when', node.when);
   }
+  // A real node's references are checked against producers' declared outputs here; an
+  // include directive's are checked once it is flattened into real nodes.
+  if (!isIncludeDirective(node)) {
+    const source: TemplateReferenceSource = {
+      field: 'when',
+      text: node.when,
+      surface: 'condition',
+    };
+    const refs = whenOutputPathRefs(expression);
+    const error =
+      unknownPriorNodeError(node.id, source, refs, scope) ??
+      declaredOutputPathError(node.id, source, refs, scope);
+    if (error !== null) return error;
+  }
   return (
-    unknownWhenReferenceError(node.id, node.when, scope) ??
+    unknownWhenNodeError(node.id, node.when, expression, scope) ??
     wholeOutputComparisonError(node.id, expression, scope)
   );
 }
 
-function unknownWhenReferenceError(nodeId: string, when: string, scope: DagScope): string | null {
-  const { nodesById, enclosingNodes } = scope;
-  const whenRefPattern = new RegExp(WHEN_REF_SOURCE, 'g');
-  let m: RegExpExecArray | null;
-  while ((m = whenRefPattern.exec(when)) !== null) {
-    const refNodeId = m[1];
-    const field = m[2];
-    // `$INPUTS.name` is an include-time macro at load and a run-time input scope in
-    // a sub-run — either way it is not a node reference.
-    if (refNodeId === INPUTS_SCOPE) continue;
-    if (refNodeId === 'LOOP_PREV' && enclosingNodes !== undefined) continue;
-    if (refNodeId !== undefined && !nodesById.has(refNodeId) && !enclosingNodes?.has(refNodeId)) {
-      return `Node '${nodeId}' field 'when' references unknown node '$${refNodeId}.${field ?? ''}'. In a composed workflow, pass caller data through declared 'inputs:' and caller 'with:' instead of referencing a caller node directly`;
-    }
+/**
+ * A current-iteration node an atom names must exist in this or an enclosing scope.
+ * `$INPUTS` atoms are inputs, and `$LOOP_PREV` atoms are checked by `unknownPriorNodeError`.
+ */
+function unknownWhenNodeError(
+  nodeId: string,
+  when: string,
+  expression: readonly (readonly WhenAtom[])[],
+  scope: DagScope
+): string | null {
+  for (const { ref, refSpan } of expression.flat()) {
+    if (ref.kind !== 'node') continue;
+    if (scope.nodesById.has(ref.nodeId) || scope.enclosingNodes?.has(ref.nodeId)) continue;
+    return `Node '${nodeId}' field 'when' references unknown node '${when.slice(...refSpan)}'. In a composed workflow, pass caller data through declared 'inputs:' and caller 'with:' instead of referencing a caller node directly`;
   }
   return null;
 }
@@ -635,10 +624,8 @@ function unknownWhenReferenceError(nodeId: string, when: string, scope: DagScope
  * while having quietly done less than the author asked for. Caught here, before
  * any spend, with the fix in the message.
  *
- * The atom decomposition comes from the shared `when-atom` parser (the same one
- * the evaluator runs), because the coarse `WHEN_REF_SOURCE` sweep in
- * `unknownWhenReferenceError` captures only the first path segment and so cannot tell
- * `$n.output` from `$n.output.field`.
+ * The atom decomposition comes from the shared `when-atom` parser, the same one
+ * the evaluator runs.
  */
 function wholeOutputComparisonError(
   nodeId: string,

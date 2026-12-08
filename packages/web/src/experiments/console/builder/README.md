@@ -35,20 +35,22 @@ navigation through the project rail do not currently run that guard.
 - `types/` owns builder and generated wire type aliases.
 - `variants/` converts each supported node variant.
 - `model/` imports and exports workflow definitions.
-- `validation/` performs synchronous client validation.
 - `flow/`, `editor/`, and `yaml/` contain pure canvas, history, and serialization
   logic.
 - `components/` and `BuilderPage.tsx` render the controlled editor.
 - `BuilderConnected.tsx` and `connect/` own project selection, API calls, and
-  navigation.
+  navigation. They also own validation. The builder holds no copy of the
+  engine's rules: after each pause in editing, `connect/use-live-validation.ts`
+  sends the draft to `POST /api/workflows/validate` with the project's `cwd`,
+  and the panel shows what the server reports, as `archon validate workflows`
+  would. The `when:` field is plain text for the same reason.
 
 Runtime API calls go through console skills, and reactive server state goes
 through `store/cache.ts`. Generated API shapes are imported type-only through
 `types/wire.ts`.
 
-The builder's unit tests focus on pure conversions, validation, serialization,
-history, clipboard, and layout logic. `/console/_preview` provides fixture-backed
-visual examples.
+The builder's unit tests focus on pure conversions, serialization, history,
+clipboard, and layout logic.
 
 ## Current round-trip limit
 
@@ -59,5 +61,5 @@ the builder does not represent. Use YAML to edit existing workflows until the
 linked fixes land. Canvas positions are UI state and never enter workflow YAML.
 
 Generated YAML normalizes key order. Workflow names are tied to their filenames.
-Workflows in nested `.archon/workflows/` directories cannot be loaded through
-the single-name route.
+A workflow one folder deep, such as `triage/review`, opens and saves like any
+other.

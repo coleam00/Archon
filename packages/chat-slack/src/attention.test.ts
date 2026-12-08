@@ -98,6 +98,25 @@ function sent(): unknown {
   return runAction.mock.calls.at(-1)?.[0];
 }
 
+test('a stall posts the node and its open tools without controls', async () => {
+  await plugin.attentionNotice({
+    destination: 'C9:thread',
+    notice: {
+      type: 'stalled',
+      runId: 'run-1',
+      workflowName: 'deploy',
+      nodeId: 'inspect',
+      quietSince: '2026-12-07T02:36:00.000Z',
+      tools: ['shell', 'web_search'],
+    },
+  });
+  expect(slack.posts[0]).toMatchObject({ channel: 'C9', thread_ts: 'thread' });
+  const shown = JSON.stringify(blocksOf(0));
+  for (const fact of ['deploy', '`inspect`', '`shell`, `web_search`', 'end-turn run-1'])
+    expect(shown).toContain(fact);
+  expect(buttons()).toEqual([]);
+});
+
 test('a gate posts to the destination with its decisions and answers with the pause identity', async () => {
   const conversationId = await notify({
     type: 'gate',
@@ -236,6 +255,36 @@ test('a wait without a pause id offers resume', async () => {
   await click(button('Resume'));
   expect(sent()).toEqual({ action: 'resume', runId: 'run-1', sender: { platformUserId: 'U1' } });
 });
+
+for (const [name, result, note] of [
+  [
+    'refused',
+    {
+      kind: 'resumed',
+      resumed: false,
+      refusal: { kind: 'item_held', message: 'Another run holds the item' },
+    },
+    'not resumed: Another run holds the item',
+  ],
+  [
+    'waiting for capacity',
+    { kind: 'resumed', resumed: false, waitingForCapacity: true },
+    'waiting for capacity',
+  ],
+] as const) {
+  test(`a resume that did not continue (${name}) settles as attempted, with its reason`, async () => {
+    await notify({ ...wait('select', [{ id: 'eu' }]), pauseId: undefined });
+    runAction.mockResolvedValueOnce({ status: 'done', result });
+    await click(button('Resume'));
+    const update = slack.updates.at(-1);
+    // The fallback text and the section blocks both carry the outcome.
+    const shown = JSON.stringify(update);
+    expect(shown).toContain('Resume attempted by <@U1>');
+    expect(shown).toContain(note);
+    expect(shown).not.toContain('Resumed by');
+    expect(shown).not.toContain('recorded');
+  });
+}
 
 const outcomes: [string, ChatRunActionResponse, 'ephemerals' | 'posts'][] = [
   ['forbidden', { status: 'forbidden', message: 'Only the starter may act' }, 'ephemerals'],

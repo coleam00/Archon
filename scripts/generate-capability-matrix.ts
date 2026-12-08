@@ -29,7 +29,7 @@
  */
 import { readFile, writeFile } from 'fs/promises';
 import { join, resolve } from 'path';
-import { getRegisteredProviders, DEPRECATED_PROVIDERS_DOCS_PATH } from '@archon/providers';
+import { getRegisteredProviders } from '@archon/providers';
 import { registerInProcessProviders } from '@archon/providers/in-process';
 import type { ProviderCapabilities, ProviderRegistration } from '@archon/providers';
 import { providerCapabilitiesSchema } from '../packages/provider-contract/src/capabilities';
@@ -102,15 +102,7 @@ const SKIP_KEYS = new Set<keyof ProviderCapabilities>(['knownToolNames', 'rename
  * not duplicate them here. `resolveCaveats` fails the generator on stale
  * entries (unknown provider, axis-less key, or a caveat on a ❌ cell).
  */
-const CAVEATS: readonly { provider: string; key: keyof ProviderCapabilities; note: string }[] = [
-  {
-    provider: 'opencode',
-    key: 'agents',
-    note:
-      'Config-file-based agent selection (named agents from `opencode.json`) with per-call ' +
-      'model/tools overrides — not inline sub-agent definitions.',
-  },
-];
+const CAVEATS: readonly { provider: string; key: keyof ProviderCapabilities; note: string }[] = [];
 
 const SUPERSCRIPT_DIGITS = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'] as const;
 
@@ -197,11 +189,7 @@ function resolveCaveats(providers: ProviderRegistration[]): ResolvedCaveat[] {
 }
 
 function providerTags(p: ProviderRegistration): string {
-  const tags = [
-    ...(p.builtIn ? [] : ['community provider']),
-    ...(p.deprecationNotice ? [`[deprecated](${DEPRECATED_PROVIDERS_DOCS_PATH})`] : []),
-  ];
-  return tags.length > 0 ? ` *(${tags.join(', ')})*` : '';
+  return p.builtIn ? '' : ' *(community provider)*';
 }
 
 function buildMarkdown(providers: ProviderRegistration[], caveats: ResolvedCaveat[]): string {

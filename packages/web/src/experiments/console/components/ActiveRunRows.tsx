@@ -1,3 +1,4 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import type { ReactElement, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { RunAttention } from './RunAttention';
@@ -19,8 +20,9 @@ import {
 import { RunStepList, RunStepStrip } from './RunStepStrip';
 import { runDetailPath, type Run } from '../primitives/run';
 import { runActivity } from '../lib/run-view';
-import { isRunLive, runStatusLabel, statusTextClass } from '../lib/run-status';
-import { useStallClock } from '../lib/use-now';
+import { isRunLive, isStalled, runStatusLabel, runTone, statusTextClass } from '../lib/run-status';
+import { useNow } from '../lib/use-now';
+import { StartWaitNote } from './StartWaitNote';
 
 /**
  * One grid template for the header and every row, so the columns line up: dot | Item |
@@ -128,56 +130,74 @@ function RunRowDetails({
   );
 }
 
+/** A moving run's last activity; any other run's state, a stall or a wait to start included. */
+function RowActivity({
+  run,
+  activity,
+}: {
+  run: Run;
+  activity: ReturnType<typeof runActivity>;
+}): ReactElement {
+  const stuck = useStuckRun(run);
+  if (
+    stuck === undefined &&
+    run.status === 'running' &&
+    !isStalled(run) &&
+    run.waitingToStart !== true
+  )
+    return <RunActivityText activity={activity} />;
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className={statusTextClass[stuck === undefined ? runTone(run) : 'failed']}>
+        {stuck?.label ?? runStatusLabel(run)}
+      </span>
+      <StartWaitNote run={run} />
+    </span>
+  );
+}
+
 function ActiveRunRow({
   run,
   showProject,
   selected,
-  inputPromoted,
   expanded,
 }: {
   run: Run;
   showProject: boolean;
   selected: boolean;
-  inputPromoted: boolean;
   expanded: boolean;
 }): ReactElement {
   const navigate = useNavigate();
-  const now = useStallClock(run, 30_000);
+  const now = useNow(30_000);
   const isLive = isRunLive(run);
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
-  const canOpen = !run.id.startsWith('demo-');
+  const amber = quietMinutes !== null || isStalled(run);
   const open = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
   return (
     <div
       data-run-id={run.id}
-      className={`border-t ${quietMinutes !== null ? 'bg-warning/10' : ''} ${
+      className={`border-t ${amber ? 'bg-warning/10' : ''} ${
         selected ? 'ring-2 ring-inset ring-accent-bright/40' : ''
       }`}
       style={{ borderColor: 'var(--border)' }}
     >
       <div
-        role={canOpen ? 'button' : undefined}
-        tabIndex={canOpen ? 0 : undefined}
+        role="button"
+        tabIndex={0}
         onClick={open}
-        onKeyDown={
-          canOpen
-            ? (e): void => {
-                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault();
-                  open();
-                }
-              }
-            : undefined
-        }
-        className={`${ROW_GRID} min-h-10.5 py-2 text-console-12 transition-colors hover:bg-surface-hover ${
-          canOpen ? 'cursor-pointer focus-visible:outline-none' : ''
-        }`}
+        onKeyDown={(e): void => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            open();
+          }
+        }}
+        className={`${ROW_GRID} min-h-10.5 py-2 text-console-12 transition-colors hover:bg-surface-hover cursor-pointer focus-visible:outline-none`}
       >
         <span className="flex w-3.5 justify-center">
-          <RunStatusDot run={run} isLive={isLive} quiet={quietMinutes !== null} />
+          <RunStatusDot run={run} isLive={isLive} quiet={amber} />
         </span>
         <span className="min-w-0">
           <RunItemLine run={run} className="font-semibold text-text-primary" />
@@ -195,7 +215,7 @@ function ActiveRunRow({
               size="mini"
               live={isLive}
               paused={run.status === 'paused'}
-              quiet={quietMinutes !== null}
+              quiet={amber}
             />
           ) : null}
           <span className="hidden min-w-0 truncate sm:inline">
@@ -216,15 +236,11 @@ function ActiveRunRow({
           ) : null}
         </span>
         <span className={`${ACTIVITY_CELL} text-console-11`}>
-          {run.status === 'running' ? (
-            <RunActivityText activity={activity} />
-          ) : (
-            <span className={statusTextClass[run.status]}>{runStatusLabel(run, now)}</span>
-          )}
+          <RowActivity run={run} activity={activity} />
         </span>
       </div>
       <div className="px-3.5 pb-2.5 empty:hidden sm:pl-10.5">
-        <RunAttention run={run} now={now} inputPromoted={inputPromoted} />
+        <RunAttention run={run} />
       </div>
       {expanded ? <RunRowDetails run={run} isLive={isLive} quietMinutes={quietMinutes} /> : null}
     </div>
@@ -241,13 +257,11 @@ export function ActiveRunRows({
   runs,
   showProject,
   selectedRunId,
-  promotedRunIds,
   expanded,
 }: {
   runs: readonly Run[];
   showProject: boolean;
   selectedRunId: string | null;
-  promotedRunIds: ReadonlySet<string>;
   expanded: boolean;
 }): ReactElement | null {
   if (runs.length === 0) return null;
@@ -263,7 +277,6 @@ export function ActiveRunRows({
           run={run}
           showProject={showProject}
           selected={run.id === selectedRunId}
-          inputPromoted={promotedRunIds.has(run.id)}
           expanded={expanded}
         />
       ))}

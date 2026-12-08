@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { mkdtemp } from 'node:fs/promises';
@@ -16,6 +16,9 @@ import {
   type AttentionQueueItemWithoutRun,
   heldRunOf,
 } from './attention-queue';
+import { emitWorkflowNotice } from './workflow-notice';
+import { stalledCall } from './store-conformance/fixtures';
+import type { AttentionScope } from './attention-scope';
 import {
   attentionStreamLineSchema,
   watchAttentionQueue,
@@ -1438,6 +1441,147 @@ describe('watchAttentionQueue', () => {
     expect(portless.lines.filter(line => line.type === 'owner_lost')).toEqual([]);
   });
 
+  /** What the stream said about stalls, in order: each open and each close, by ref. */
+  const stallLines = (lines: readonly AttentionStreamLine[]): string[] =>
+    lines.flatMap(line =>
+      line.type === 'attention' && line.item.kind === 'stalled'
+        ? [`open ${line.item.ref}`]
+        : line.type === 'resolved'
+          ? [`${line.reason} ${line.ref}`]
+          : []
+    );
+  const openedStall = (line: AttentionStreamLine): string => {
+    if (line.type !== 'attention' || line.item.kind !== 'stalled') throw new Error('not a stall');
+    return line.item.ref;
+  };
+
+  test('each stalled stream opens once and closes when it progresses or the run ends, also for a quiet watcher', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const stream = await watch(store);
+    const refs: string[] = [];
+    try {
+      for (const node of ['one', 'two']) {
+        await store.setToolCallAttention(runId, node, [stalledCall(node, { nodeId: node })]);
+        refs.push(
+          openedStall(
+            await stream.next(
+              line =>
+                line.type === 'attention' &&
+                line.item.kind === 'stalled' &&
+                line.item.run.node === node
+            )
+          )
+        );
+      }
+      // Another event of the run changes neither stall, so neither is sent again.
+      await store.persistWorkflowEvent({
+        workflow_run_id: runId,
+        event_type: 'node_started',
+        step_name: 'other',
+      });
+      await store.setToolCallAttention(runId, 'one', []);
+      await stream.next(line => line.type === 'resolved' && line.ref === refs[0]);
+      await store.completeWorkflowRun(runId, { duration_ms: 1 });
+      await stream.next(ofRun(runId, 'terminal'));
+    } finally {
+      await stream.close();
+    }
+    const [one, two] = refs;
+    expect(one).not.toBe(two);
+    expect(stallLines(stream.lines)).toEqual([
+      `open ${one}`,
+      `open ${two}`,
+      `withdrawn ${one}`,
+      `withdrawn ${two}`,
+    ]);
+    const quiet = attentionWatchReader('quiet');
+    const shown = stream.lines.flatMap(line => quiet(line) ?? []);
+    expect(stallLines(shown)).toEqual(stallLines(stream.lines));
+    expect(shown.flatMap(line => (line.type === 'attention' ? [line.needs] : []))).toEqual([
+      'look',
+      'look',
+    ]);
+  });
+
+  test("a lost owner closes only its own run's stall, while another owner check is still pending", async () => {
+    const store = await makeStore();
+    const [slow, gone, other] = [await running(store), await running(store), await running(store)];
+    for (const runId of [slow, gone])
+      await store.setToolCallAttention(runId, 'stream', [stalledCall('stream')]);
+    const died = Promise.withResolvers<void>();
+    const stream = await watch(
+      store,
+      {},
+      {
+        ...host,
+        ownerLoss: async (runId, signal) => {
+          if (runId === gone) {
+            await died.promise;
+            return { observedStatus: 'running' };
+          }
+          // The other owners never answer while the stream is open.
+          return new Promise(resolve => signal.addEventListener('abort', () => resolve(null)));
+        },
+      }
+    );
+    const ref = openedStall(await stream.next(attentionOf(gone)));
+    const notice = async (runId: string, text: string): Promise<void> => {
+      await emitWorkflowNotice(store, { runId, node: 'inspect', text, labels: {} });
+      await stream.next(line => line.type === 'notice' && line.text === text);
+    };
+    try {
+      died.resolve();
+      await stream.next(ofRun(gone, 'owner_lost'));
+      await stream.next(line => line.type === 'resolved' && line.ref === ref);
+      await notice(other, 'unrelated');
+      await notice(gone, 'late');
+      await notice(slow, 'still here');
+    } finally {
+      await stream.close();
+    }
+    const about = (runId: string) => stallLines(stream.lines).filter(line => line.includes(runId));
+    expect(about(gone)).toEqual([`open ${ref}`, `withdrawn ${ref}`]);
+    expect(about(slow)).toHaveLength(1);
+  });
+
+  test("an unreadable run keeps its stall and does not keep another lost run's open", async () => {
+    const store = await makeStore();
+    const unreadable = await running(store);
+    const orphan = await running(store);
+    for (const runId of [unreadable, orphan])
+      await store.setToolCallAttention(runId, 'stream', [stalledCall('stream')]);
+    const died = Promise.withResolvers<void>();
+    let failing = false;
+    const reads: IWorkflowStore = Object.create(store);
+    reads.getWorkflowRun = async id =>
+      failing && id === unreadable
+        ? Promise.reject(new Error('database unavailable'))
+        : store.getWorkflowRun(id);
+    const stream = await watch(
+      reads,
+      {},
+      {
+        ...host,
+        ownerLoss: async () => {
+          await died.promise;
+          return { observedStatus: 'running' };
+        },
+      }
+    );
+    try {
+      failing = true;
+      died.resolve();
+      await stream.next(ofRun(unreadable, 'owner_lost'));
+      await stream.next(ofRun(orphan, 'resolved'));
+      expect(stream.lines.some(ofRun(unreadable, 'resolved'))).toBe(false);
+      failing = false;
+      await stream.next(ofRun(unreadable, 'resolved'));
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('a run claimed after ready, before its first event, is still watched for owner loss', async () => {
     const store = await makeStore();
     const stream = await watch(
@@ -1452,6 +1596,58 @@ describe('watchAttentionQueue', () => {
       expect(await stream.next(ofRun(runId, 'owner_lost'))).toMatchObject({
         observedStatus: 'running',
       });
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('a paused parent is not reported while a resumed sub-run is the one to name', async () => {
+    const store = await makeStore();
+    const parent = await running(store);
+    const child = (
+      await store.createWorkflowRun({
+        workflow_name: 'alpha',
+        user_message: '',
+        parent_run_id: parent,
+      })
+    ).id;
+    await store.claimPendingWorkflowRun(child);
+    await store.failWorkflowRun(child, 'boom');
+    await store.pauseWorkflowRun(parent, {
+      nodeId: 'work',
+      message: '',
+      type: 'child_workflow',
+      childRunId: child,
+    });
+    const died = Promise.withResolvers<void>();
+    let checks = 0;
+    const stream = await watch(
+      store,
+      { bookmarkIntervalMs: 0 },
+      {
+        ...host,
+        // The parent's watch, armed while the sub-run was failed, follows the resumed sub-run.
+        ownerLoss: async (runId, signal) => {
+          if (runId !== parent)
+            return new Promise(resolve => signal.addEventListener('abort', () => resolve(null)));
+          checks++;
+          await died.promise;
+          return { observedStatus: 'paused' };
+        },
+      }
+    );
+    try {
+      await stream.next(line => line.type === 'ready');
+      await store.resumeWorkflowRun(child);
+      died.resolve();
+      await emitWorkflowNotice(store, { runId: child, node: 'work', text: 'on', labels: {} });
+      await stream.next(line => line.type === 'notice');
+      expect(checks).toBe(1);
+      expect(stream.lines.some(ofRun(parent, 'owner_lost'))).toBe(false);
+      // Once the sub-run ends, the parent is the run to name again.
+      await store.completeWorkflowRun(child, { duration_ms: 1 });
+      await stream.next(ofRun(parent, 'owner_lost'));
+      expect(checks).toBe(2);
     } finally {
       await stream.close();
     }
@@ -1910,4 +2106,193 @@ test('an open ask whose row turns unreadable stays open, with one degraded line'
     'degraded',
     'attention',
   ]);
+});
+
+describe('items runs stopped', () => {
+  const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
+  const stop = (runId: string): AttentionQueueItemWithoutRun => ({
+    kind: 'stopped',
+    ref: `stopped:${runId}`,
+    priority: false,
+    project,
+    revision: 1,
+    labels: {},
+    pausedAt: '2026-11-13T00:00:00.000Z',
+    stoppedIn: { runId, workflow: 'wf', outcome: null },
+    summary: null,
+    checkout: null,
+  });
+  /**
+   * A source that narrows its stops to a scope the way the queue does: the stops of the shown
+   * and changed runs, and those on the items of the changed runs (`itemOf`). It records each
+   * scope it is given.
+   */
+  const stoppedSource = (): {
+    stops: AttentionQueueItemWithoutRun[];
+    itemOf: Map<string, string>;
+    scopes: (AttentionScope | undefined)[];
+    failScoped: boolean;
+    /** Called inside every whole read, as the read's own time passing. */
+    duringWhole: () => void;
+    host: AttentionWatchHost;
+  } => {
+    const state = {
+      stops: [] as AttentionQueueItemWithoutRun[],
+      itemOf: new Map<string, string>(),
+      scopes: [] as (AttentionScope | undefined)[],
+      failScoped: false,
+      duringWhole: () => {},
+      host,
+    };
+    state.host = {
+      ...host,
+      itemsWithoutRun: async scope => {
+        state.scopes.push(scope);
+        if (scope === undefined) {
+          state.duringWhole();
+          return state.stops;
+        }
+        if (state.failScoped) throw new Error('database unavailable');
+        const runs = new Set([...scope.shown, ...scope.changed]);
+        const items = new Set(scope.changed.map(runId => state.itemOf.get(runId)));
+        return state.stops.filter(item => {
+          if (item.kind !== 'stopped') return false;
+          const itemId = state.itemOf.get(item.stoppedIn.runId);
+          return runs.has(item.stoppedIn.runId) || (itemId !== undefined && items.has(itemId));
+        });
+      },
+    };
+    return state;
+  };
+  const about = (ref: string, type: AttentionStreamLine['type']) => (line: AttentionStreamLine) =>
+    line.type === type &&
+    (line.type === 'attention' ? line.item.ref === ref : 'ref' in line && line.ref === ref);
+  const ticks = async (scopes: unknown[], count: number): Promise<void> => {
+    const until = scopes.length + count;
+    while (scopes.length < until) await Bun.sleep(5);
+  };
+  const event = async (store: IWorkflowStore, runId: string): Promise<void> => {
+    await store.createWorkflowEvent({
+      workflow_run_id: runId,
+      event_type: 'workflow_started',
+      data: {},
+    });
+  };
+  const quiet = (shown: string[]): AttentionScope => ({ shown, changed: [] });
+
+  test('a quiet tick reads only the stops it shows', async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 3);
+      // The snapshot is the one whole read.
+      expect(source.scopes[0]).toBeUndefined();
+      expect(source.scopes.slice(1)).toEqual(source.scopes.slice(1).map(() => quiet(['r1'])));
+
+      // A new stop no event announces waits for the sweep.
+      source.stops = [stop('r1'), stop('r2')];
+      await ticks(source.scopes, 3);
+      expect(stream.lines.some(about('stopped:r2', 'attention'))).toBe(false);
+
+      // A shown stop that ended closes on the next quiet tick.
+      source.stops = [stop('r2')];
+      await stream.next(about('stopped:r1', 'resolved'));
+      expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test("a tick with events reads the stops a change to their runs' items can show", async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 1);
+      // A run starts on an item and releases the stop an earlier step left there.
+      const runId = await running(store);
+      source.itemOf.set(runId, 'pr-7').set('earlier', 'pr-7');
+      source.stops = [stop('r1'), stop('earlier')];
+      await event(store, runId);
+      await stream.next(about('stopped:earlier', 'attention'));
+      expect(source.scopes).toContainEqual({ shown: ['r1'], changed: [runId] });
+      expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
+      // Once read, the run leaves the scope.
+      await ticks(source.scopes, 2);
+      expect(source.scopes.at(-1)).toEqual(quiet(['r1', 'earlier']));
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('a run whose read failed stays in the scope until one succeeds', async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      source.failScoped = true;
+      const runId = await running(store);
+      source.stops = [stop(runId)];
+      await event(store, runId);
+      while (source.scopes.filter(scope => scope?.changed.includes(runId)).length < 3)
+        await Bun.sleep(5);
+      source.failScoped = false;
+      await stream.next(about(`stopped:${runId}`, 'attention'));
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('a sweep 30 seconds after the last whole read finds a stop no event announces, and logs its cost', async () => {
+    const start = Date.parse('2026-12-06T00:00:00.000Z');
+    setSystemTime(new Date(start));
+    const logger = paths.createLogger('test');
+    const info = spyOn(logger, 'info').mockImplementation(() => {});
+    const log = spyOn(paths, 'createLogger').mockReturnValue(logger);
+    const store = await makeStore();
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      source.stops = [stop('r1')];
+      setSystemTime(new Date(start + 29_999));
+      await ticks(source.scopes, 3);
+      expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      // The sweep's whole read takes 250 ms of the controlled clock.
+      source.duringWhole = () => setSystemTime(new Date(start + 30_250));
+      setSystemTime(new Date(start + 30_000));
+      await stream.next(about('stopped:r1', 'attention'));
+      // The sweep read whole, logged what it cost, and restarted the interval.
+      expect(source.scopes.filter(scope => scope === undefined)).toHaveLength(2);
+      expect(info).toHaveBeenCalledWith(
+        { durationMs: 250, stops: 1 },
+        'workflow.attention_watch_sweep_completed'
+      );
+      await ticks(source.scopes, 2);
+      expect(source.scopes.at(-1)).toEqual(quiet(['r1']));
+    } finally {
+      await stream.close();
+      setSystemTime();
+      log.mockRestore();
+      info.mockRestore();
+    }
+  });
+
+  test("a shown stop's priority shows on a quiet tick", async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      source.stops = [{ ...stop('r1'), priority: true }];
+      await stream.next(
+        line => line.type === 'attention' && line.item.ref === 'stopped:r1' && line.item.priority
+      );
+      expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
+    } finally {
+      await stream.close();
+    }
+  });
 });

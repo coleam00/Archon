@@ -32,7 +32,7 @@ import {
   getUserGithubNoreplyEmail,
   getUserGithubAuthor,
 } from './user-github-token-store';
-import type { UserGithubTokenRow } from '../schemas/user-github-token-row';
+import type { UserGithubTokenRow } from './user-github-token-store';
 
 function tokenRow(overrides: Partial<UserGithubTokenRow> = {}): UserGithubTokenRow {
   const key = getEncryptionKey();
@@ -102,17 +102,6 @@ describe('user-github-token-store', () => {
       expect(await getDecryptedAccessToken('user-x')).toBeNull();
     });
 
-    test('refreshes when within the expiry buffer and returns the fresh token', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([tokenRow({ access_token_expires_at: new Date(Date.now() + 60 * 1000) })])
-      );
-      // saveUserGithubToken (the persist after refresh) consumes the next query
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      const result = await getDecryptedAccessToken('user-1');
-      expect(mockRefresh).toHaveBeenCalledTimes(1);
-      expect(result).toBe('ghu_refreshed');
-    });
-
     test('returns null when expired with no refresh token', async () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
@@ -131,7 +120,7 @@ describe('user-github-token-store', () => {
       // in-flight promise so the single-use refresh token is consumed only once.
       const nearExpiry = tokenRow({ access_token_expires_at: new Date(Date.now() + 60 * 1000) });
       mockQuery.mockResolvedValueOnce(createQueryResult([nearExpiry])); // one SELECT
-      mockQuery.mockResolvedValueOnce(createQueryResult([])); // one save after refresh
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 1)); // one save after refresh
 
       const [a, b] = await Promise.all([
         getDecryptedAccessToken('user-1'),
@@ -170,7 +159,7 @@ describe('user-github-token-store', () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([tokenRow({ access_token_expires_at: new Date(Date.now() + 60 * 1000) })])
       );
-      mockQuery.mockRejectedValueOnce(new Error('db write failed')); // saveUserGithubToken
+      mockQuery.mockRejectedValueOnce(new Error('db write failed')); // the persist after refresh
       expect(await getDecryptedAccessToken('user-1')).toBe('ghu_refreshed');
       expect(mockRefresh).toHaveBeenCalledTimes(1);
     });
@@ -207,8 +196,9 @@ describe('user-github-token-store', () => {
   describe('getUserGithubTokenRecord / deleteUserGithubToken', () => {
     test('getUserGithubTokenRecord returns the row', async () => {
       const row = tokenRow();
-      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-      expect(await getUserGithubTokenRecord('user-1')).toEqual(row);
+      // PostgreSQL returns the BIGINT `github_user_id` as a string; the record holds a number.
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ ...row, github_user_id: '42' }]));
+      expect(await getUserGithubTokenRecord('user-1')).toEqual({ ...row, github_user_id: 42 });
     });
 
     test('deleteUserGithubToken issues a DELETE', async () => {

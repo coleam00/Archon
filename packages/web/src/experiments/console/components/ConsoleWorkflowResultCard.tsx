@@ -6,7 +6,7 @@ import * as skill from '../skills';
 import { countTerminalNodes } from '../primitives/event';
 import { runPhaseStart } from '../primitives/run';
 import type { RunStatus } from '../lib/run-status';
-import { statusLabel } from '../lib/run-status';
+import { ENDED_BY_WORKFLOW_LABEL, statusLabel, workflowEnding } from '../lib/run-status';
 import { formatElapsed, elapsedSince, formatCost } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
@@ -121,7 +121,10 @@ export function ConsoleWorkflowResultCard({
 
   const { completed, total } = countTerminalNodes(data?.nodes ?? []);
   const glyph = RESULT_GLYPH[run.status] ?? '•';
-  const label = RESULT_LABEL[run.status] ?? `Workflow ${statusLabel[run.status].toLowerCase()}`;
+  const label =
+    workflowEnding(run) !== null
+      ? ENDED_BY_WORKFLOW_LABEL
+      : (RESULT_LABEL[run.status] ?? `Workflow ${statusLabel[run.status].toLowerCase()}`);
   const duration = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
   const cost =
     run.costUsd !== null ? `Reported cost ${formatCost(run.costUsd)} (may be partial)` : null;

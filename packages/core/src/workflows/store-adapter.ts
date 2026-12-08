@@ -1,4 +1,6 @@
+import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
  * WorkflowStore adapter — bridges @archon/core DB modules to the
@@ -13,6 +15,7 @@ import {
   type WorkflowEventCursor,
   type WorkflowEventPage,
   type IWorkflowStore,
+  type StoppedItemRunsScope,
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
@@ -46,9 +49,12 @@ import {
 } from '../db/workflow-run-writes';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
+import { pendingRunSlotFull } from '../db/resource-slots';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
+import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -68,15 +74,15 @@ import type { IIsolationStore } from '@archon/isolation';
 import * as envVarDb from '../db/env-vars';
 import { getAgentProvider } from '../services/provider-admission';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
-import { loadConfig as loadMergedConfig } from '../config/config-loader';
+import { loadConfig as loadMergedConfig, loadGlobalConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   getTriggersPath,
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { createRunEndedPreflight } from './run-ended-checks';
 import {
   createAsksCheckout,
   createAsksSettledPreflight,
@@ -92,6 +98,7 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
+import { tokenReachFor } from '../github-auth/token-reach';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
@@ -136,7 +143,7 @@ async function requiredCredentialRows(
   });
 }
 
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 
 // Compile-time assertion: MergedConfig must remain a structural subtype of WorkflowConfig.
@@ -209,8 +216,10 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
  * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
  */
-async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
-  const candidates = await itemStopsDb.listStoppedItemRuns();
+async function listStoppedItemRuns(
+  scope?: StoppedItemRunsScope
+): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
+  const candidates = await itemStopsDb.listStoppedItemRuns(scope);
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   const stopped: Awaited<ReturnType<IWorkflowStore['listStoppedItemRuns']>> = [];
   for (const run of candidates) {
@@ -228,7 +237,7 @@ async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItem
         start.phase === 'unprepared' ||
         (start.role !== 'observer' &&
           start.cause !== null &&
-          start.cause.kind !== 'receipt' &&
+          'runId' in start.cause &&
           start.cause.runId === run.id)
     );
     if (!heldBack) stopped.push(run);
@@ -317,9 +326,11 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
+    pendingRunSlotFull,
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
@@ -376,6 +387,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns,
+    listFailedObserverRuns: itemStopsDb.listFailedObserverRuns,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
@@ -421,10 +433,10 @@ export function createWorkflowStore(): IWorkflowStore {
     recordWorkflowRunCheckoutBaseline: workflowDb.recordWorkflowRunCheckoutBaseline,
     getWorkflowRun: workflowDb.getWorkflowRun,
     getWorkflowRunsByIds: workflowDb.getWorkflowRunsByIds,
+    getWorkflowRunItemIds,
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    getActiveWorkflowRunByPath: workflowDb.getActiveWorkflowRunByPath,
     listDueWorkflowContinuations: (now, limit = 25) =>
       workflowDb.listDueWorkflowContinuations(now, limit),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
@@ -438,6 +450,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
+    readCheckoutRefusal,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,
     recoverCancelledFanOutRun: workflowDb.recoverCancelledFanOutRun,
     updateWorkflowRun: workflowDb.updateWorkflowRun,
@@ -492,7 +505,10 @@ export function initializeWorkflowGitHubAppAuth(
   if (registeredGitHubAppAuthProvider) return registeredGitHubAppAuthProvider;
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
-  const provider = createGitHubAppAuthProvider(config);
+  // Looked up on every mint in the process's loaded global config.
+  const provider = createGitHubAppAuthProvider(config, async (owner, repo) =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, owner, repo)
+  );
   registerGitHubAppAuthProvider(provider);
   return provider;
 }
@@ -539,10 +555,7 @@ const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
   return {
     cleanup,
     store: isolationDb.createIsolationStore(),
-    readers: {
-      getCodebase: codebaseDb.getCodebase,
-      getLiveRunOwningEnv: isolationDb.getLiveRunOwningEnv,
-    },
+    readers: { getCodebase: codebaseDb.getCodebase },
   };
 });
 
@@ -573,6 +586,11 @@ export function createWorkflowDeps(
     store,
     credentialStore,
     runEndedStarts: createRunEndedStarts({
+      ...onBindings,
+      endedCheckout,
+      listItemAsks: id => store.listItemAsks(id),
+    }),
+    runFailedStarts: createRunFailedStarts({
       ...onBindings,
       endedCheckout,
       listItemAsks: id => store.listItemAsks(id),
@@ -684,20 +702,7 @@ export function createWorkflowDeps(
             }
             return { env, files, protectedValues: [...protectedValues] };
           },
-          // Per-user AI prefs (Phase 3): personal tiers/aliases/default-provider,
-          // folded into buildAiProfile as the highest-precedence layer. Non-throwing —
-          // a DB failure means the run falls back to install-wide config.
-          getUserAiPrefs: async (userId: string): Promise<UserAiPrefs> => {
-            try {
-              return await getUserAiPrefs(userId);
-            } catch (err) {
-              getLog().warn(
-                { err: err as Error, userId },
-                'workflow_deps.user_ai_prefs_resolve_failed'
-              );
-              return {};
-            }
-          },
+          getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
         { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),

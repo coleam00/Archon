@@ -29,7 +29,7 @@ Five request types, all extending `IsolationRequestBase` (which carries `codebas
 | `IssueIsolationRequest` | `'issue'` | `issue-{identifier}` | GitHub issue |
 | `PRIsolationRequest` | `'pr'` | actual PR branch (same-repo) or `pr-{N}-review` (fork) | GitHub PR |
 | `ReviewIsolationRequest` | `'review'` | `review-{identifier}` | PR review workflow |
-| `ThreadIsolationRequest` | `'thread'` | `thread-{8-hex-hash}` | Slack/Telegram/Discord |
+| `ThreadIsolationRequest` | `'thread'` | `thread-{8-hex-hash}` | Slack or another chat plugin |
 | `TaskIsolationRequest` | `'task'` | `task-{slugified}` (max 50 chars) | CLI or manual task |
 
 `IsolationHints` carries the same data loosely typed, flowing from adapters through to the resolver.
@@ -192,7 +192,7 @@ For each active environment:
 1. Filesystem gone → `removeEnvironment()`
 2. Merged (see "How cleanup decides a branch is merged") → remove (if no uncommitted changes, no workflow run can still claim it)
 3. Open PR, failed PR lookup, or unverifiable merge state → kept and reported
-4. Otherwise stale (14+ days, non-Telegram) → remove (same checks)
+4. Otherwise stale (14+ days, and the creating platform's policy does not retain workspaces) → remove (same checks)
 
 After environment cleanup: `sessionDb.deleteOldSessions(30)` (session retention).
 

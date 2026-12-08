@@ -1,6 +1,6 @@
 /**
- * The refs of the attention queue items no run holds: an ask a completed run left, the waits
- * it left, and the item it stopped. Each is built and read back only here. A run id is a
+ * The refs of the attention queue items no run holds, such as an ask a completed run left, the
+ * waits it left, and the item it stopped. Each is built and read back only here. A run id is a
  * UUID, so no run ref takes any of these forms.
  */
 
@@ -52,6 +52,13 @@ export function stoppedRunIdOfRef(ref: string): string | undefined {
     : undefined;
 }
 
+const OBSERVER_FAILED_REF_PREFIX = 'observer-failed:';
+
+/** The ref of a failed run that observes its item; nothing reads it back. */
+export function observerFailedRef(runId: string): string {
+  return `${OBSERVER_FAILED_REF_PREFIX}${runId}`;
+}
+
 const REFUSED_REF_PREFIX = 'refused:';
 
 /** The ref of a refused start no run caused; nothing reads it back. */
@@ -82,6 +89,8 @@ export function isItemWithoutRunRef(ref: string): boolean {
     askIdOfRef(ref) !== undefined ||
     waitRunIdOfRef(ref) !== undefined ||
     stoppedRunIdOfRef(ref) !== undefined ||
+    (ref.startsWith(OBSERVER_FAILED_REF_PREFIX) &&
+      ref.length > OBSERVER_FAILED_REF_PREFIX.length) ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&

@@ -4,7 +4,8 @@
  * nothing here knows a pack's words, which come from the pack graph (`lib/graph-view.ts`).
  */
 import type { components, paths } from '@/lib/api.generated';
-import { HttpError } from '../lib/http';
+import { failedResponse } from '../lib/http';
+import { withBasePath } from '@/lib/base-path';
 
 export type RunRecords = components['schemas']['RunRecords'];
 export type RunRecord = RunRecords['records'][number];
@@ -13,33 +14,15 @@ export type ForgeSubjects = components['schemas']['ForgeSubjects'];
 /** At most this many runs, or issues and changes, per read: what the two routes take. */
 export const READ_MAX = 100;
 
-function refusal(body: string): { error?: string; detail?: string } {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (typeof parsed !== 'object' || parsed === null) return {};
-    const { error, detail } = parsed as Record<string, unknown>;
-    return {
-      ...(typeof error === 'string' ? { error } : {}),
-      ...(typeof detail === 'string' ? { detail } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-
 /**
  * A GET whose query repeats a parameter once per value, which the console's request helper
  * cannot send (it joins an array into one value), so this builds the query itself and fails
  * the way that helper does.
  */
 async function getRepeated<T>(path: keyof paths, query: URLSearchParams): Promise<T> {
-  const res = await fetch(`${path}?${query.toString()}`, { credentials: 'same-origin' });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    const { error, detail } = refusal(body);
-    const snippet = body.length > 200 ? `${body.slice(0, 200)}...` : body;
-    throw new HttpError(res.status, path, snippet, error, detail);
-  }
+  const url = `${withBasePath(path)}?${query.toString()}`;
+  const res = await fetch(url, { credentials: 'same-origin' });
+  if (!res.ok) throw await failedResponse(res, url);
   return (await res.json()) as T;
 }
 

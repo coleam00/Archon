@@ -16,10 +16,16 @@ import {
 import { createMockLogger } from '../../test/mocks/logger';
 import { GitFailure, toBranchName } from '@archon/git';
 import type {
+  CheckoutRemoval,
+  CheckoutRemovalLease,
   ContainerBackend,
+  FailedRunRelease,
   IIsolationProvider,
   IsolationEnvironmentRow,
+  WaitingHandoff,
 } from '@archon/isolation';
+import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { CheckoutHolders } from '../../db/isolation-env-users';
 import type { Codebase, Conversation } from '../../types';
 import type * as Git from '@archon/git';
 import type * as Isolation from '@archon/isolation';
@@ -179,17 +185,21 @@ export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
 export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
-export const mockCountCommitsMissingFromRemotes = mock<typeof Git.countCommitsMissingFromRemotes>();
+export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({
     gitDir: '/workspace/repo',
     commonGitDir: '/workspace/repo',
     linkedWorktree: false,
   }),
-  countCommitsMissingFromRemotes: mockCountCommitsMissingFromRemotes,
+  countCommitsNotReachedBy: mockCountCommitsNotReachedBy,
   execFileAsync: mockExecFileAsync,
   hasUncommittedChangesStrict: mockHasUncommittedChanges,
+  // The copy-aware read answers as the strict mock does; real git proves the copy rule.
+  readUncommittedWork: async (path: Git.WorktreePath) =>
+    (await mockHasUncommittedChanges(path)) ? 'work' : 'none',
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
@@ -228,6 +238,7 @@ const {
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
 } = await import('@archon/isolation');
+const { handoffHolder, runHolder } = await import('@archon/isolation/types');
 mock.module('@archon/isolation', () => ({
   checkWorktreeStartable: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
@@ -256,9 +267,20 @@ mock.module('@archon/isolation', () => ({
 
 export const mockListAllActiveWithCodebase =
   mock<typeof IsolationEnvironmentDb.listAllActiveWithCodebase>();
-export const mockMarkWorktreeDestroyed =
-  mock<typeof IsolationEnvironmentDb.markWorktreeDestroyed>();
-export const mockGetLiveRunOwningEnv = mock<typeof IsolationEnvironmentDb.getLiveRunOwningEnv>();
+/** Observes the registration a removal claim retires. */
+export const mockMarkDestroyed = mock((_observed: IsolationEnvironmentRow) => Promise.resolve());
+/**
+ * The holder read's run arm: the newest run that holds the environment, and with a
+ * release, the newest left once it applies. The released owner is asked for only behind a
+ * failed owner, as the database read would find it.
+ */
+export const mockLiveRunOwner =
+  mock<
+    (
+      envId: string,
+      release?: FailedRunRelease
+    ) => Promise<{ id: string; status: WorkflowRunStatus } | null>
+  >();
 export const mockGetById = mock<typeof IsolationEnvironmentDb.getById>();
 export const mockListByCodebase = mock<typeof IsolationEnvironmentDb.listByCodebase>();
 export const mockListByCodebaseWithAge =
@@ -267,18 +289,47 @@ export const mockListActiveContainerEnvironments =
   mock<typeof IsolationEnvironmentDb.listActiveContainerEnvironments>();
 // The real settlement list, read before the module is mocked, so the mocks below cannot
 // drift from the statuses production derives from the workflow-run schema.
-const { SETTLEABLE_WORKFLOW_STATUSES } = await import('../../db/isolation-env-users');
+const isolationEnvUsers = { ...(await import('../../db/isolation-env-users')) };
 const isSettleable = (status: string): boolean =>
-  (SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
+  (isolationEnvUsers.SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
+
+export const mockGetWaitingHandoffOfEnv = mock<() => Promise<WaitingHandoff | null>>();
+async function readCheckoutHolders(
+  envId: string,
+  options: { release?: FailedRunRelease } = {}
+): Promise<CheckoutHolders> {
+  const owner = await mockLiveRunOwner(envId);
+  const holdingRun =
+    options.release && owner && isSettleable(owner.status)
+      ? await mockLiveRunOwner(envId, options.release)
+      : owner;
+  const handoff = await mockGetWaitingHandoffOfEnv();
+  return {
+    holder: holdingRun ? runHolder(holdingRun) : handoff ? handoffHolder(handoff) : null,
+    releasedRun: holdingRun ? null : owner,
+  };
+}
+mock.module('../../db/isolation-env-users', () => ({
+  ...isolationEnvUsers,
+  readCheckoutHolders,
+  readClaimableRunPaths: mock(async () => []),
+}));
+
+// The lease as the database runs it: the holder read inside the claim, unless forced.
 mock.module('../../db/isolation-environments', () => ({
   listAllActiveWithCodebase: mockListAllActiveWithCodebase,
   updateStatus: mock(() => Promise.resolve()),
-  markWorktreeDestroyed: mockMarkWorktreeDestroyed,
-  withWorktreeRegistration: async (
+  withCheckoutRemoval: async <T>(
     env: IsolationEnvironmentRow,
-    remove: Parameters<typeof IsolationEnvironmentDb.withWorktreeRegistration>[1]
-  ) => remove(() => mockMarkWorktreeDestroyed(env)),
-  getLiveRunOwningEnv: mockGetLiveRunOwningEnv,
+    lease: CheckoutRemovalLease,
+    remove: (markDestroyed: () => Promise<void>) => Promise<T>
+  ): Promise<CheckoutRemoval<T>> => {
+    const { holder } = lease.force
+      ? { holder: null }
+      : await readCheckoutHolders(env.id, { release: lease.release });
+    if (holder) return { kind: 'held', holder };
+    return { kind: 'claimed', result: await remove(() => mockMarkDestroyed(env)) };
+  },
   isSettleableRunStatus: isSettleable,
   getById: mockGetById,
   listByCodebase: mockListByCodebase,
@@ -286,27 +337,6 @@ mock.module('../../db/isolation-environments', () => ({
   countActiveByCodebase: mock(() => Promise.resolve(0)),
   listActiveContainerEnvironments: mockListActiveContainerEnvironments,
   createIsolationStore: () => ({}),
-}));
-
-export const mockGetWaitingHandoffOfEnv =
-  mock<() => Promise<import('../../db/isolation-env-users').WaitingHandoff | null>>();
-// getEnvUse in one read; tests drive its runs through mockGetLiveRunOwningEnv, called as
-// the separate reads were: the released owner is asked for only behind a failed owner.
-mock.module('../../db/isolation-env-users', () => ({
-  getEnvUse: async (
-    envId: string,
-    release?: import('../../db/isolation-env-users').FailedRunRelease
-  ) => {
-    const owner = await mockGetLiveRunOwningEnv(envId);
-    const releasedOwner =
-      release && owner && isSettleable(owner.status)
-        ? await mockGetLiveRunOwningEnv(envId, release)
-        : null;
-    return { owner, releasedOwner, handoff: await mockGetWaitingHandoffOfEnv() };
-  },
-  liveRunOwnerSql: mock(),
-  runOwnsEnvSql: mock(),
-  SETTLEABLE_WORKFLOW_STATUSES,
 }));
 
 export const mockGetWorkflowRun = mock<typeof WorkflowDb.getWorkflowRun>(async () => null);
@@ -389,7 +419,7 @@ export function resetCleanupMocks(): void {
   mockGetLastCommitDate.mockReset().mockResolvedValue(null);
   // Default: the local branch tip is the PR's head commit (or behind it).
   mockIsRevCoveredBy.mockReset().mockResolvedValue(true);
-  mockCountCommitsMissingFromRemotes.mockReset().mockResolvedValue(0);
+  mockCountCommitsNotReachedBy.mockReset().mockResolvedValue(0);
   mockDestroy.mockReset().mockResolvedValue({
     worktreeRemoved: true,
     branchDeleted: true,
@@ -403,8 +433,8 @@ export function resetCleanupMocks(): void {
   mockContainerDestroy.mockReset().mockResolvedValue(undefined);
   mockContainerOptions.mockReset();
   mockListAllActiveWithCodebase.mockReset().mockResolvedValue([]);
-  mockMarkWorktreeDestroyed.mockReset().mockResolvedValue(undefined);
-  mockGetLiveRunOwningEnv.mockReset().mockResolvedValue(null);
+  mockMarkDestroyed.mockReset().mockResolvedValue(undefined);
+  mockLiveRunOwner.mockReset().mockResolvedValue(null);
   mockGetWaitingHandoffOfEnv.mockReset().mockResolvedValue(null);
   mockGetById.mockReset().mockResolvedValue(null);
   mockListByCodebase.mockReset().mockResolvedValue([]);

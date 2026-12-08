@@ -62,7 +62,7 @@ function sortValue(
       return row.columnOrder;
     case 'state':
       // An item with open asks, whose cell carries its Needs you button, sorts as Needs you.
-      return CHIP_ORDER.indexOf(shownChip(read, progress.asks !== null));
+      return CHIP_ORDER.indexOf(shownChip(read, progress.needsYou !== null));
     case 'round':
       return progress.round?.dots.length ?? 0;
     case 'returned':

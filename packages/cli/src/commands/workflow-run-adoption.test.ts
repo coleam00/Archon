@@ -247,6 +247,8 @@ describe('workflowRunCommand — adopt lane source recapture (#2660/#2747)', () 
     const executed = (executeWorkflow as ReturnType<typeof mock>).mock.calls.at(-1) as unknown[];
     expect((executed[4] as { description: string }).description).toBe('Branch vintage');
     expect(executed[3]).toBe('/wt/adopted');
+    // The run works in a registered worktree it was handed: the id reaches execution.
+    expect((executed.at(-1) as { worktreeEnvId?: string }).worktreeEnvId).toBe('env-9');
     expect((isolationDb.updateMetadata as ReturnType<typeof mock>).mock.calls).toEqual([
       [
         'env-9',
@@ -466,5 +468,28 @@ describe('workflowRunCommand — adopt lane source recapture (#2660/#2747)', () 
     expect(existsSync(originalRoot as string)).toBe(false);
     // ...and the replacement it was superseded BY survives.
     expect(existsSync(join(replacementRoot as string, 'manifest.json'))).toBe(true);
+  });
+
+  it('refuses a fresh-worktree adoption on a workflow that disables worktrees, before execution', async () => {
+    setupAdoptMocks({ kind: 'fresh-worktree' });
+    const discoverMock = require('@archon/workflows/workflow-discovery')
+      .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
+    discoverMock.mockReset();
+    discoverMock.mockResolvedValue({
+      workflows: [makeTestWorkflowWithSource({ name: 'assist', worktree: { enabled: false } })],
+      errors: [],
+    });
+    const { executeWorkflow } = await import('@archon/workflows/executor');
+    (executeWorkflow as ReturnType<typeof mock>).mockClear();
+    const isolationDb = await import('@archon/core/db/isolation-environments');
+    (isolationDb.updateMetadata as ReturnType<typeof mock>).mockClear();
+
+    await expect(
+      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
+        adoptRunId: '11111111-1111-4111-8111-111111111111',
+      })
+    ).rejects.toThrow(/disables worktrees/);
+    expect(executeWorkflow).not.toHaveBeenCalled();
+    expect(isolationDb.updateMetadata).not.toHaveBeenCalled();
   });
 });

@@ -9,7 +9,8 @@
  * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is recorded on it
  * (`getItemMerge`); a completed quiet stop is also left out while the item depends on an open
  * item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
- * are left out too: an item at rest asks nothing.
+ * are left out too: an item at rest asks nothing. A failed run that observes its item is listed
+ * apart from the stops (`failedObserverItems`).
  */
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
@@ -17,34 +18,37 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  observerFailedRef,
   preparingItemRef,
   refusedStartRef,
   stoppedItemRef,
   unreadableStartRef,
   waitItemRef,
 } from './attention-item-refs';
+import { refusalText } from './attention-text';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
-  projectRef,
-  projectRefForRun,
   queueItemOf,
   runProject,
   withPriority,
   type AskQueueItem,
-  type AttentionQueueItemSources,
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
   type AttentionQueueItem,
+  type ObserverFailedQueueItem,
   type OverdueWaitQueueItem,
   type PreparationLostQueueItem,
   type RefusedStartQueueItem,
   type StoppedQueueItem,
   type UnreadableStartQueueItem,
 } from './attention-queue';
+import { projectRef, projectRefForRun } from './project-ref';
+import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
 import { readOwnClose } from './work-order';
+import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { getTerminalRecord, terminalReason } from './terminal-record';
 import type { TerminalRecord } from './schemas/terminal-record';
@@ -59,6 +63,7 @@ import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
 import type { IWorkflowStore, WorkflowStoreKind } from './store';
+import type { PreparingStart } from './resource-start-store';
 
 /** The store reads an ask's queue item needs. */
 export type AskItemStore = Pick<
@@ -229,6 +234,9 @@ export async function overdueWaitItems(
   return items;
 }
 
+/** The store reads whether an item needs nothing more takes (`isItemDone`). */
+type ItemDoneStore = Parameters<typeof readOwnClose>[0];
+
 /** The store reads a stopped item's queue item needs. */
 export type StoppedItemStore = Pick<
   IWorkflowStore,
@@ -239,6 +247,7 @@ export type StoppedItemStore = Pick<
   | 'getCodebase'
   | 'getItemMerge'
   | 'listItemLinks'
+  | 'getWorkflowRunItemIds'
 > &
   ItemEndStore;
 
@@ -265,12 +274,7 @@ export async function stoppedQueueItem(
     : readItemStopped(run.metadata);
   if (stopped === undefined || (run.item_id === null && !isOutcomeUnknownRun(run))) return null;
   const { item, priority } = await queueItemOf(store, run.item_id);
-  let codebase: AttentionQueueItemSources['codebase'] = null;
-  if (run.codebase_id !== null) {
-    const read = codebases.get(run.codebase_id) ?? store.getCodebase(run.codebase_id);
-    codebases.set(run.codebase_id, read);
-    codebase = await read;
-  }
+  const codebase = await runCodebase(store, run, codebases);
   return {
     kind: 'stopped',
     ref: stoppedItemRef(run.id),
@@ -287,6 +291,18 @@ export async function stoppedQueueItem(
     ...(failed ? { failed: failedStop(run, failedEvents, unknownNodes) } : {}),
     checkout: codebase?.default_cwd ?? null,
   };
+}
+
+/** The codebase `run` is in, read once per listing; null when it is in none. */
+async function runCodebase(
+  store: Pick<StoppedItemStore, 'getCodebase'>,
+  run: WorkflowRun,
+  codebases: CodebaseCache
+): Promise<AttentionQueueItemSources['codebase']> {
+  if (run.codebase_id === null) return null;
+  const read = codebases.get(run.codebase_id) ?? store.getCodebase(run.codebase_id);
+  codebases.set(run.codebase_id, read);
+  return read;
 }
 
 /**
@@ -325,14 +341,16 @@ function failedStop(
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done.
+ * a run that failed after the merge leaves the item done. With `scope`, only the stops it covers
+ * (`AttentionScope`).
  */
 export async function stoppedItems(
-  store: StoppedItemStore
+  store: StoppedItemStore,
+  scope?: AttentionScope
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
-  const runs = await store.listStoppedItemRuns();
+  const runs = await store.listStoppedItemRuns(await stoppedRunsScope(store, scope));
   const failedIds = runs.flatMap(run =>
     !isAttentionDegraded(run) && run.status === 'failed' ? [run.id] : []
   );
@@ -375,9 +393,9 @@ export async function stoppedItems(
 
 /**
  * Whether item `itemId` needs nothing more: its end holds or its merge is recorded. An
- * unreadable end or merge row reads as not done, so it does not hide the stop.
+ * unreadable end or merge row reads as not done, so it does not hide what is listed.
  */
-async function isItemDone(store: StoppedItemStore, itemId: string | null): Promise<boolean> {
+async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<boolean> {
   return itemId !== null && (await readOwnClose(store, itemId)) !== null;
 }
 
@@ -389,8 +407,63 @@ async function waitsOnOpenItem(store: StoppedItemStore, run: WorkflowRun): Promi
   if (run.status !== 'completed' || run.item_id === null) return false;
   const stopped = readItemStopped(run.metadata);
   if (stopped?.limit !== undefined || stopped?.refused !== undefined) return false;
-  const links = await store.listItemLinks(run.item_id);
+  const links = await store.listItemLinks(run.item_id, { active: true });
   return waitsOn(await readDependsOn(store, run.item_id, links)).length > 0;
+}
+
+/** The store reads a failed observing run's queue item needs. */
+export type FailedObserverItemStore = ItemDoneStore &
+  Pick<
+    IWorkflowStore,
+    'listFailedObserverRuns' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getCodebase'
+  >;
+
+/**
+ * The failed runs that observe their item, for `AttentionQueueSource.itemsWithoutRun`, but for
+ * those on an item that needs nothing more (`isItemDone`). The one rule for the list, the read
+ * by ref and the watch: `listFailedObserverRuns` decides what a later run, a resume or an
+ * abandon closed. None of them stops its item or says where it stands (`itemStanding`).
+ * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
+ * other run's change can, but for a step that reopens an ended item, which the next whole read
+ * shows.
+ */
+export async function failedObserverItems(
+  store: FailedObserverItemStore,
+  scope?: AttentionScope
+): Promise<AttentionRead<ObserverFailedQueueItem>[]> {
+  const runs = await store.listFailedObserverRuns(
+    scope === undefined ? undefined : [...new Set([...scope.shown, ...scope.changed])]
+  );
+  const ids = runs.flatMap(run => (isAttentionDegraded(run) ? [] : [run.id]));
+  const events =
+    ids.length === 0
+      ? new Map<string, WorkflowEventRow[]>()
+      : await store.listEventsForRuns(ids, ['workflow_failed']);
+  const codebases: CodebaseCache = new Map();
+  const items: AttentionRead<ObserverFailedQueueItem>[] = [];
+  for (const run of runs) {
+    if (isAttentionDegraded(run)) {
+      items.push(run);
+      continue;
+    }
+    if (await isItemDone(store, run.item_id)) continue;
+    const { item, priority } = await queueItemOf(store, run.item_id);
+    const codebase = await runCodebase(store, run, codebases);
+    items.push({
+      kind: 'observer_failed',
+      ref: observerFailedRef(run.id),
+      project: projectRefForRun(run, codebase),
+      ...(item === null ? {} : { item }),
+      priority,
+      revision: 1,
+      labels: {},
+      pausedAt: run.completed_at?.toISOString() ?? null,
+      failedIn: { runId: run.id, workflow: run.workflow_name },
+      failed: failedStop(run, events.get(run.id) ?? [], []),
+      checkout: codebase?.default_cwd ?? null,
+    });
+  }
+  return items;
 }
 
 /** The store reads a lost preparation's queue item needs. */
@@ -407,10 +480,12 @@ export type PreparingItemStore = Pick<
  * or changed owner after the list was read is not listed: its preparer finished.
  */
 export async function preparationLostItems(
-  store: PreparingItemStore
+  store: PreparingItemStore,
+  /** The preparing starts a caller already read, so it and this list see one snapshot. */
+  preparing?: readonly PreparingStart[]
 ): Promise<PreparationLostQueueItem[]> {
   const items: PreparationLostQueueItem[] = [];
-  for (const start of await store.listPreparingStarts()) {
+  for (const start of preparing ?? (await store.listPreparingStarts())) {
     if (start.preparer === null || !isOwnerProvablyGone(start.preparer)) continue;
     const { receiptId, bindingId, hostId, workflow, itemKey, ownerId } = start;
     const binding = (await store.getStartReceipt(receiptId))?.bindings.find(
@@ -477,7 +552,7 @@ export async function unreadableStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts no run caused that are still their item's newest step, as queue items,
+ * The refused starts listed on their own item (`RefusedStart`) that are still its newest step, as queue items,
  * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are; nothing
  * here changes them.
  */
@@ -506,8 +581,11 @@ export async function refusedStartItems(
         workflow,
         itemKey,
         reason: refusal.reason,
+        reasonText: refusalText(refusal.reason),
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
+        ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
+        ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });
   }

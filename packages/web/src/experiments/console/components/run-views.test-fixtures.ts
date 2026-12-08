@@ -75,6 +75,7 @@ export function activeRuns() {
     workingPath: null,
     userMessage: 'Implement the change',
     activeNodes: ['implement'],
+    queuedNodes: [],
   };
 
   /** A titled item, seven steps, at step 3 on one model, with a cost and a worktree. */

@@ -21,6 +21,7 @@ import type {
   StartLimit,
 } from '@archon/workflows/schemas/resource-start';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import {
   startLimitRefusal,
   startLimitStanding,
@@ -147,7 +148,7 @@ interface StartLimitRequestRow {
  */
 const startLimitRowsSql =
   (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit,
-       CASE WHEN q.status = 'admitted' AND w.status IN ('completed', 'failed', 'cancelled')
+       CASE WHEN q.status = 'admitted' AND w.status IN (${TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})
              AND ${getDialect().jsonText('w.metadata', EXECUTION_OWNER_METADATA_KEY)} IS NULL
             THEN 1 ELSE 0 END AS ended_unstarted
        FROM remote_agent_resource_start_requests q
@@ -176,7 +177,8 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * what the start's request records, or why it is refused. A limited start on no item is
  * refused: the count is per item, and letting it through would start it without a limit.
  * A grant on no item raises nothing. A start refused at its limit may stop its item
- * (`recordRefusedStartStop`); `start` names the receipt, binding and launch it was for.
+ * (`recordRefusedStartStop`). `start` names the receipt, the binding and the refused start's
+ * stored intent.
  */
 export async function countStartLimits(
   query: Query,
@@ -210,7 +212,7 @@ export async function countStartLimits(
       bindingId,
       workflow: persisted.launch.workflowName,
     };
-    await recordRefusedStartStop(query, start.receiptId, { limit: stop, itemKey: item.key });
+    await recordRefusedStartStop(query, start.receiptId, { limit: stop });
     return { refused: startLimitRefusal(standing, item.key), limit: stop };
   }
   return { startLimit: JSON.stringify(limit), grantsLimit };

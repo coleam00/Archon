@@ -11,7 +11,7 @@ import { itemMergeChangeSchema } from '@archon/workflows/schemas/item-merge';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
-import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
+import { type ItemTarget, resolveItemTarget, itemWriteFailed } from './item-target';
 
 export type WorkflowChangeRequest = ItemTarget & { change: string };
 
@@ -38,13 +38,6 @@ export async function workflowChangeCommand(
     else console.log(`Item ${key}'s change is ${change.change}.`);
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (json)
-      await writeJsonLine({
-        ok: false,
-        error: error instanceof NoRunItemError ? 'no_item' : message,
-      });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return itemWriteFailed(error, json);
   }
 }

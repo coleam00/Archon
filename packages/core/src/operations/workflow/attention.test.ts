@@ -50,10 +50,10 @@ async function setup(
           throw new Error('unused');
         },
         updateStatus: async () => {},
-        withWorktreeRegistration: async () => {
+        readCheckoutHolder: async () => null,
+        withCheckoutRemoval: async () => {
           throw new Error('Unexpected worktree removal');
         },
-        markWorktreeDestroyed: async () => {},
         updateMetadata: async () => undefined,
         countActiveByCodebase: async () => 0,
       },
@@ -62,7 +62,7 @@ async function setup(
       throw new Error('unused');
     },
     isRunOwnedByThisProcess: () => false,
-    isRunOwnerAnswering: async () => false,
+    probeRunOwner: async () => 'absent',
     reclaimContainerEnv: async () => {},
     reclaimRunWorktree: async () => ({ warnings: [] }),
   });
@@ -76,7 +76,8 @@ async function paused(
   const run = await store.createWorkflowRun({
     workflow_name: 'ask',
     user_message: '',
-    working_path: '/workspace/ask',
+    // Each paused run holds its checkout, so each works in its own.
+    working_path: `/workspace/ask/${crypto.randomUUID()}`,
   });
   await store.claimPendingWorkflowRun(run.id);
   await store.pauseWorkflowRunForWait(

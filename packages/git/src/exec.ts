@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { maskRemoteCredentials, maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
 import { existsSync } from 'fs';
@@ -165,6 +166,20 @@ async function classifyGitFailure(
 }
 
 /**
+ * Mask remote credentials in a failed git command before anything can log, return or
+ * wrap it: its message repeats the command line, and git and ssh repeat the address.
+ */
+function maskGitFailure(cause: unknown, args: readonly string[]): void {
+  if (!(cause instanceof Error)) return;
+  const addresses = args.filter(arg => maskRemoteCredentials(arg) !== arg);
+  const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
+  for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
+    const value = fields[key];
+    if (typeof value === 'string') fields[key] = maskRemoteCredentialsInText(value, addresses);
+  }
+}
+
+/**
  * Wrapper around child_process.execFile for test mockability.
  *
  * `windowsHide` DEFAULTS TO TRUE, and that default is the whole point of it living
@@ -210,16 +225,14 @@ export async function execFileAsync(
   const result = await pending.catch(async (cause: unknown) => {
     if (cause instanceof TypeError || cause instanceof RangeError) throw cause;
     if (cmd !== 'git') throw cause;
+    maskGitFailure(cause, args);
     const detail = cause instanceof Error ? cause.message : String(cause);
     const kind = await classifyGitFailure(cause, args, execOptions);
     throw new GitFailure(kind, detail, cause);
   });
   if (inputError) throw Object.assign(inputError, { stdout: result.stdout, stderr: result.stderr });
-  // The `.toString()` these two lines used to carry is gone deliberately. Passing an
-  // options OBJECT unconditionally (rather than possibly `undefined`) resolves
-  // execFile to its string-encoding overload, so both fields are already strings and
-  // the conversion became provably redundant -- which is what the type-aware lint rule
-  // reported. Node defaults execFile's encoding to utf8, so this is the same value.
+  // An options object (never `undefined`) selects execFile's string overload, so both
+  // fields are already utf8 strings.
   return {
     stdout: result.stdout ?? '',
     stderr: result.stderr ?? '',

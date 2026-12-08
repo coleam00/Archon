@@ -10,7 +10,7 @@ interface WindowClient {
   navigate: (url: string) => Promise<unknown>;
 }
 
-function worker(windows: WindowClient[] = []) {
+function worker(windows: WindowClient[] = [], scope = 'https://archon.example/') {
   const listeners = new Map<string, (event: unknown) => void>();
   const showNotification = mock(async (_title: string, _options: NotificationOptions) => {});
   const openWindow = mock(async (_url: string) => {});
@@ -22,7 +22,7 @@ function worker(windows: WindowClient[] = []) {
         location: { origin: 'https://archon.example' },
         addEventListener: (name: string, listener: (event: unknown) => void) =>
           listeners.set(name, listener),
-        registration: { showNotification },
+        registration: { showNotification, scope },
         // Mirrors Clients.matchAll: uncontrolled tabs are listed only on request.
         clients: {
           matchAll: async (options: { includeUncontrolled?: boolean } = {}) =>
@@ -51,12 +51,21 @@ test('the service worker names the workflow and attention kind and collapses dup
     gate: 'Waiting for your decision',
     attention: 'Needs attention',
     terminal: 'Run finished',
+    stalled: 'No progress at inspect: shell, web_search still open',
   };
   for (const kind of Object.keys(bodies))
     await sw.dispatch('push', {
-      data: { json: () => ({ runId: 'run-1', workflowName: 'nightly', kind }) },
+      data: {
+        json: () => ({
+          runId: 'run-1',
+          workflowName: 'nightly',
+          kind,
+          ...(kind === 'stalled' ? { nodeId: 'inspect', tools: ['shell', 'web_search'] } : {}),
+        }),
+      },
     });
   expect(sw.showNotification.mock.calls.map(call => call[0])).toEqual([
+    'nightly',
     'nightly',
     'nightly',
     'nightly',
@@ -65,6 +74,7 @@ test('the service worker names the workflow and attention kind and collapses dup
     { body: 'Waiting for your decision', tag: 'run-1', data: { runId: 'run-1' } },
     { body: 'Needs attention', tag: 'run-1', data: { runId: 'run-1' } },
     { body: 'Run finished', tag: 'run-1', data: { runId: 'run-1' } },
+    { body: bodies.stalled, tag: 'run-1', data: { runId: 'run-1' } },
   ]);
 });
 
@@ -95,4 +105,11 @@ test('click opens a new window when the open console tab is not controlled by th
   await sw.dispatch('notificationclick', event);
   expect(navigate).not.toHaveBeenCalled();
   expect(sw.openWindow).toHaveBeenCalledWith('https://archon.example/runs/run-1');
+});
+
+test('click opens the run under the base path the worker was registered at', async () => {
+  const event = { notification: { close: mock(() => {}), data: { runId: 'run-1' } } };
+  const sw = worker([], 'https://archon.example/tools/archon/');
+  await sw.dispatch('notificationclick', event);
+  expect(sw.openWindow).toHaveBeenCalledWith('https://archon.example/tools/archon/runs/run-1');
 });

@@ -1,5 +1,3 @@
-import type { WorktreeCreateConfig } from '@archon/isolation';
-import type { WorkflowStoreKind } from '@archon/workflows/store';
 import type { ResolvedWorkflowPolicy } from '@archon/workflows/schemas/run-config';
 /**
  * Configuration types for Archon YAML config files
@@ -10,6 +8,11 @@ import type { ResolvedWorkflowPolicy } from '@archon/workflows/schemas/run-confi
  */
 import { z } from '@hono/zod-openapi';
 import { identityPlatformSchema } from '../schemas/user';
+import type {
+  containerConfigSchema,
+  globalConfigFileSchema,
+  repoConfigFileSchema,
+} from './config-schema';
 
 export const streamingModeSchema = z.enum(['stream', 'batch']);
 export const platformStreamingSchema = z.record(identityPlatformSchema, streamingModeSchema);
@@ -31,8 +34,9 @@ export const attentionNoticeRoutesSchema = z
     const seen = new Set<string>();
     for (const [index, route] of routes.entries()) {
       const id = attentionNoticeRouteId(route);
+      // Config errors never repeat values: the destination can identify a person or channel.
       if (seen.has(id))
-        ctx.addIssue({ code: 'custom', path: [index], message: `duplicate route '${id}'` });
+        ctx.addIssue({ code: 'custom', path: [index], message: 'duplicates an earlier route' });
       seen.add(id);
     }
   });
@@ -63,7 +67,7 @@ const trackedProjectSchema = z.object({
           ctx.addIssue({
             code: 'custom',
             path: [index, 'prefix'],
-            message: `prefix '${rule.prefix}' overlaps prefix '${rules[other]?.prefix ?? ''}'`,
+            message: `overlaps the prefix of rule ${other}`,
           });
       }
     }),
@@ -82,13 +86,47 @@ export const itemTrackerConfigSchema = z.object({
           ctx.addIssue({
             code: 'custom',
             path: [index, 'project'],
-            message: `duplicate project '${project.project}'`,
+            message: 'duplicates an earlier project',
           });
         seen.add(project.project);
       }
     }),
 });
 export type ItemTrackerConfig = z.infer<typeof itemTrackerConfigSchema>;
+
+/** A GitHub repository as `owner/repo`, in the characters GitHub allows in each part. */
+const githubRepositorySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, { error: 'must be owner/repo' });
+
+/** A listed repository, or `owner/*` for every repository the owner's installation reaches. */
+const githubReachEntrySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]+\/([A-Za-z0-9._-]+|\*)$/, { error: 'must be owner/repo or owner/*' });
+
+/**
+ * GitHub App settings. `tokenRepositories` maps a repository project, by its `owner/repo`,
+ * to the other repositories its installation tokens may reach; `owner/*` names every
+ * repository that owner's installation can reach. A project without an entry gets tokens
+ * for its own repository only. Global-only, so a repository cannot widen its own credential.
+ */
+export const githubAppConfigSchema = z
+  .object({
+    tokenRepositories: z
+      .record(githubRepositorySchema, z.array(githubReachEntrySchema))
+      .superRefine((entries, ctx) => {
+        // GitHub names are case-insensitive, so two spellings would be one project.
+        const seen = new Set<string>();
+        for (const key of Object.keys(entries)) {
+          const folded = key.toLowerCase();
+          if (seen.has(folded))
+            ctx.addIssue({ code: 'custom', path: [key], message: 'duplicates an earlier project' });
+          seen.add(folded);
+        }
+      }),
+  })
+  .partial();
+export type GitHubAppSettings = z.infer<typeof githubAppConfigSchema>;
 
 /**
  * Run-file retention: how many days an ended run keeps its frozen workflow source,
@@ -100,7 +138,6 @@ export const retentionConfigSchema = z
   .object({ days: z.union([z.number().int().min(1), z.literal(false)]).optional() })
   // Strict: a misspelled `days: false` must refuse the config, not leave retention on.
   .strict();
-export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
 
 /**
  * Global configuration (non-secret user preferences)
@@ -112,7 +149,6 @@ export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
 import type {
   ClaudeProviderDefaults,
   CodexProviderDefaults,
-  CopilotProviderDefaults,
   PiProviderDefaults,
   ProviderDefaultsMap,
 } from '@archon/providers/types';
@@ -125,7 +161,6 @@ import {
 export type {
   ClaudeProviderDefaults,
   CodexProviderDefaults,
-  CopilotProviderDefaults,
   PiProviderDefaults,
   ProviderDefaultsMap,
 };
@@ -163,242 +198,19 @@ export type AssistantDefaults = ProviderDefaultsMap & {
   codex: CodexProviderDefaults;
 };
 
-/**
- * Container isolation backend settings (folder projects only). Valid on both
- * global and repo config; repo overrides global per-field. Defaults are applied
- * when the CLI builds the backend config, not here (all fields optional).
- */
-export interface ContainerConfig {
-  /**
-   * Runner image tag. Defaults to `archon-runner:latest` — the `build:runner-image`
-   * script tags both `archon-runner:<version>` and `:latest`, and defaulting to
-   * `:latest` avoids coupling to the dev-vs-binary version string. Pin an explicit
-   * version tag here for reproducibility.
-   * @default 'archon-runner:latest'
-   */
-  image?: string;
+/** Container isolation backend settings (folder projects); defaults apply where it is consumed. */
+export type ContainerConfig = z.output<typeof containerConfigSchema>;
 
-  /**
-   * Container network mode. `none` disables egress; `bridge` is default NAT.
-   * @default 'bridge'
-   */
-  network?: 'bridge' | 'none';
-
-  /**
-   * Hard memory cap in MiB (`docker run --memory <n>m`).
-   * @default 4096
-   */
-  memoryMb?: number;
-
-  /**
-   * Process cap (`docker run --pids-limit <n>`) — a fork-bomb guard.
-   * @default 512
-   */
-  pidsLimit?: number;
-
-  /**
-   * Opt folder projects into the container backend WITHOUT the `--container`
-   * flag. The flag still wins when passed; workflow-level `container.enabled`
-   * sits between the flag and this config default.
-   * @default false
-   */
-  enabled?: boolean;
-}
-
-export interface GlobalConfig {
-  store?: WorkflowStoreKind;
-  /**
-   * Bot display name (shown in messages)
-   * @default 'Archon'
-   */
-  botName?: string;
-
-  /**
-   * Default AI assistant when no codebase-specific preference
-   * @default 'claude'
-   */
-  defaultAssistant?: string;
-
-  /**
-   * Assistant-specific defaults (model, reasoning effort, etc.)
-   */
-  assistants?: AssistantDefaultsConfig;
-
-  /**
-   * Named model aliases accessible in workflow/node `model:` fields.
-   * Keys must use `@<name>` prefix (e.g. `@cheap`) — bare names are not
-   * reachable as aliases. Reserved names (enforced at runtime): small, medium, large.
-   */
-  aliases?: RawAliasesConfig;
-
-  /**
-   * Cross-provider model tier presets accessible as small/medium/large in
-   * workflow/node `model:` fields.
-   */
-  tiers?: RawTiersConfig;
-
-  /**
-   * Platform streaming preferences
-   */
-  streaming?: PlatformStreaming;
-
-  /**
-   * Chat routes that receive a notice when a run needs attention, and a follow-up
-   * when it ends. Global only: repository config never carries routes.
-   */
-  attentionNotices?: AttentionNoticeRoute[];
-
-  /**
-   * Work items whose tracker shows a status comment, kept current by `archon serve`, by a
-   * CLI process that started, paused or ended a run before it exits, and by
-   * `archon tracker sync`. Global only: repository config never carries it. Absent means
-   * off.
-   */
-  itemTracker?: ItemTrackerConfig;
-
-  /**
-   * Run-file retention (`retentionConfigSchema`). Global only: the pass covers every
-   * project of the install.
-   */
-  retention?: RetentionConfig;
-
-  /**
-   * Install-wide worktree defaults. Only `linkFiles` is honoured here; it applies to
-   * every project whose `.archon/config.yaml` does not set its own `worktree.linkFiles`.
-   */
-  worktree?: Pick<WorktreeCreateConfig, 'linkFiles'>;
-
-  /**
-   * Concurrency limits
-   */
-  concurrency?: {
-    /**
-     * Maximum concurrent AI conversations
-     * @default 10
-     */
-    maxConversations?: number;
-    /**
-     * Opt-in install-wide cap on simultaneous provider attempts, keyed by provider
-     * registration ID (e.g. `claude: 4`). Pi also honors `assistants.pi.maxConcurrent`.
-     * Read fresh and strictly at every attempt by `loadProviderConcurrencyCaps`; a settings
-     * write refuses a value that read would refuse.
-     */
-    providers?: Record<string, number>;
-  };
-
-  /**
-   * Container isolation backend defaults (folder projects). Repo config
-   * overrides these per-field.
-   */
-  container?: ContainerConfig;
-
-  /** Operator policy for live tool attention and quota continuation. */
-  workflows?: WorkflowContinuationConfig;
-}
+/** `~/.archon/config.yaml`, as `globalConfigFileSchema` reads it. */
+export type GlobalConfig = z.output<typeof globalConfigFileSchema>;
 
 // Ordinary global/repo config remains forward-compatible: unlike the explicitly
 // selected run layer, it strips extension keys it does not understand yet.
 export const workflowContinuationConfigSchema = workflowInstallContinuationConfigSchema.strip();
 export type { WorkflowContinuationConfig };
 
-/**
- * Repository configuration (project-specific settings)
- * Located at .archon/config.yaml in any repository
- */
-export interface RepoConfig {
-  /**
-   * AI assistant preference for this repository
-   * Overrides global default
-   */
-  assistant?: string;
-
-  /**
-   * Assistant-specific defaults for this repository
-   */
-  assistants?: AssistantDefaultsConfig;
-
-  /** Repo-level model aliases — override global aliases with same name. */
-  aliases?: RawAliasesConfig;
-
-  /** Repo-level model tier presets — override global tiers with same name. */
-  tiers?: RawTiersConfig;
-
-  /** Project override for live tool attention and quota continuation. */
-  workflows?: WorkflowContinuationConfig;
-
-  /**
-   * Commands configuration
-   */
-  commands?: {
-    /**
-     * Custom command folder path (relative to repo root)
-     * @default '.archon/commands'
-     */
-    folder?: string;
-
-    /**
-     * Auto-load commands on clone
-     * @default true
-     */
-    autoLoad?: boolean;
-  };
-
-  /**
-   * Worktree settings for this repository
-   */
-  worktree?: WorktreeCreateConfig;
-
-  /**
-   * Documentation directory settings
-   */
-  docs?: {
-    /**
-     * Path to documentation directory (relative to repo root)
-     * @default 'docs/'
-     */
-    path?: string;
-  };
-
-  /**
-   * Container isolation backend settings for this repo (folder projects).
-   * Overrides global `container` per-field.
-   */
-  container?: ContainerConfig;
-
-  /**
-   * Per-project environment variables injected into Claude SDK subprocess env.
-   * Values here override process.env for workflow node execution.
-   * Sensitive — do not commit actual secrets to version-controlled repos.
-   */
-  env?: Record<string, string>;
-
-  /**
-   * Repo-owner-curated list of recommended workflow names, in display order.
-   * The console new-run picker shows these under "Recommended for this project"
-   * and remaining choices under "Other workflows". Names not matching any
-   * discovered workflow are silently ignored (advisory).
-   */
-  recommendedWorkflows?: string[];
-
-  /**
-   * Default commands/workflows configuration
-   */
-  defaults?: {
-    /**
-     * Load app's bundled default commands at runtime
-     * Set to false to only use repo-specific commands
-     * @default true
-     */
-    loadDefaultCommands?: boolean;
-
-    /**
-     * Load app's bundled default workflows at runtime
-     * Set to false to only use repo-specific workflows
-     * @default true
-     */
-    loadDefaultWorkflows?: boolean;
-  };
-}
+/** A repository's `.archon/config.yaml`, as `repoConfigFileSchema` reads it. */
+export type RepoConfig = z.output<typeof repoConfigFileSchema>;
 
 /**
  * Merged configuration (global + repo + env vars)

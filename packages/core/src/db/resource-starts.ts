@@ -1,22 +1,17 @@
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { skippedFireNotice } from '@archon/workflows/skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
-import {
-  DIRECT_START_HOST_ID,
-  preparedBindingStart,
-  skippedFireNotice,
-  resourceStartBlocker,
-  validateStartReceiptLimit,
-} from '@archon/workflows/resource-start-store';
+import { DIRECT_START_HOST_ID, preparedBindingStart } from '@archon/workflows/resource-start-store';
+import { decideStart, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
   PreparedBindingInput,
   RefusedPreparation,
-  StartBindingInspection,
-  StartReceiptInspection,
-  ResourceBlocker,
+  StartBlocker,
   ResourceStartRequestInspection,
+  ReturnedQueuedStart,
   QueuedResourceStartInspection,
   SkippedItemStart,
 } from '@archon/workflows/resource-start-store';
@@ -36,27 +31,29 @@ import type {
 import {
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
-  checkoutHandoffSchema,
-  forgeRefusalSchema,
-  type ForgeRefusal,
+  readResourceStartOrigin,
 } from '@archon/workflows/schemas/resource-start';
-import { countStartLimits, storedLimitFields, type StartLimitColumns } from './start-limits';
-import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
+import { countStartLimits, type StartLimitColumns } from './start-limits';
 export { readItemStartLimits } from './start-limits';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
+  admissionCapacity,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
   readInstallHold,
-  runLimitRefusal,
+  runLimitFact,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
-import { drainAdmits, runLimitBlocker } from './run-room';
+import { checkoutSharers } from './checkout-claim';
+import { drainAdmits } from './run-room';
+import { newStartRunLimitFact } from './start-facts';
+import { PromisedCheckoutError } from '@archon/isolation/types';
+import { promisedBranch } from './promised-checkout';
 import {
   isQueuedAhead,
   PRIORITY_ITEMS_CTE,
@@ -64,29 +61,23 @@ import {
   queueOrderSql,
   queueRankSql,
 } from './item-priorities';
-import { loadResourceCapacities } from '../config/concurrency-config';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { storableIntent } from './start-receipt-writes';
-import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
+import { parseStoredJson } from './stored-intent';
+import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
+export {
+  getStartReceipt,
+  listPendingStartBindings,
+  listStartReceipts,
+} from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
-import { InstallHeldError } from '@archon/workflows/store';
-
-interface RequestRow {
-  id: string;
-  resource_key: string;
-  host_id: string;
-  overlap_policy: ResourceStartRequestInspection['overlap'];
-  status: ResourceStartRequestInspection['status'];
-  blocker_run_id: string | null;
-  blocker_kind: NonNullable<ResourceStartRequestInspection['blocker']>['kind'] | null;
-  launch: unknown;
-}
+import { InstallHeldError, RunLimitError } from '@archon/workflows/store';
 
 /** Start requests are the run holder's durable FIFO waiters for a resource slot. */
 async function admitExisting(
@@ -112,25 +103,6 @@ async function admitExisting(
   return { status: 'admitted', requestId: start.id, runId: start.id };
 }
 
-function disposition(row: RequestRow): ResourceStartDisposition {
-  if (row.status === 'admitted') return { status: 'admitted', requestId: row.id, runId: row.id };
-  if (row.status === 'skipped' && row.blocker_run_id) {
-    return {
-      status: 'skipped',
-      requestId: row.id,
-      blocker: { kind: row.blocker_kind ?? 'run', id: row.blocker_run_id },
-    };
-  }
-  if (row.status === 'queued' && row.blocker_run_id && row.blocker_kind) {
-    return {
-      status: 'queued',
-      requestId: row.id,
-      blocker: { kind: row.blocker_kind, id: row.blocker_run_id },
-    };
-  }
-  throw new Error(`Resource start request '${row.id}' has no executable disposition`);
-}
-
 async function admitResourceStartWithQuery(
   query: Query,
   intent: ResourceStartIntent,
@@ -147,11 +119,18 @@ async function admitResourceStartWithQuery(
 
   const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
   const slot = await resourceStartOccupancy(query, intent.resource, capacity);
-  // The limit is asked last, when the resource admits the start; `overlap` then acts on
-  // whichever blocker holds it, as it does on a resource blocker.
-  const blocker =
-    resourceStartBlocker(slot, launch, intent.hostId, itemId) ??
-    (await runLimitBlocker(query, intent.hostId, intent.resource, slot, itemId));
+  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start.
+  // The run limit is read only when nothing else holds the start, as it decides only then:
+  // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
+  // resource would otherwise pay once each. Unreadable, it is reported only then too.
+  const resource = { slot, launch, hostId: intent.hostId, itemId };
+  const blocker = storedBlocker(
+    decideStart({ resource }) ??
+      decideStart({
+        resource,
+        runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
+      })
+  );
   const status = blocker && intent.overlap === 'skip' ? 'skipped' : 'queued';
   await query(
     `INSERT INTO remote_agent_resource_start_requests
@@ -237,14 +216,14 @@ export async function admitPendingRun(input: {
   resource: string;
   capacity: number;
   launch: PreparedWorkflowLaunch;
-}): Promise<ResourceBlocker | null> {
+}): Promise<StartBlocker | null> {
   const launch = preparedWorkflowLaunchSchema.parse(input.launch);
   const id = launch.run.id;
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
-    const capacity = (await loadResourceCapacities()).get(input.resource) ?? input.capacity;
+    const capacity = await admissionCapacity(input.resource, input.capacity);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]
@@ -252,26 +231,34 @@ export async function admitPendingRun(input: {
     const request = existing.rows[0];
     if (request?.status === 'admitted') return null;
     if (request) throw new Error(`Run '${id}' already has a ${request.status} resource request`);
-    const run = await query<{ status: string; item_id: string | null }>(
-      'SELECT status, item_id FROM remote_agent_workflow_runs WHERE id = $1',
-      [id]
-    );
+    const run = await query<{
+      status: string;
+      item_id: string | null;
+      parent_run_id: string | null;
+    }>('SELECT status, item_id, parent_run_id FROM remote_agent_workflow_runs WHERE id = $1', [id]);
     const status = run.rows[0]?.status;
     // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
-    const hold = await readInstallHold(query);
-    if (hold) throw new InstallHeldError(hold);
+    const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;
-    const blocker = resourceStartBlocker(
-      await resourceStartOccupancy(query, input.resource, capacity),
-      launch,
-      DIRECT_START_HOST_ID,
-      itemId == null ? null : String(itemId)
-    );
-    if (blocker) return blocker;
-    // Thrown: the caller waits for the limit, not a resource. A sub-run of a counted tree passes.
-    const refusal = await runLimitRefusal(query, id);
-    if (refusal) throw refusal;
+    const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
+    const held = decideStart({
+      // A child belongs to a parent that already runs: the hold keeps it out of no slot, as the
+      // claim lets it through (`claimAdmissionRefusal`).
+      hold: topLevel ? await readInstallHold(query) : null,
+      resource: {
+        slot: await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
+        launch,
+        hostId: DIRECT_START_HOST_ID,
+        itemId: itemId == null ? null : String(itemId),
+      },
+      // A sub-run of a counted tree passes.
+      runLimit: await runLimitFact(query, id),
+    });
+    // The hold and the limit are thrown: the caller waits for them, not for a resource.
+    if (held?.holds === 'install') throw new InstallHeldError(held.hold);
+    if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
+    if (held) return held;
     await query(
       `INSERT INTO remote_agent_resource_start_requests
          (id, resource_key, host_id, overlap_policy, status, launch, admitted_at)
@@ -283,20 +270,32 @@ export async function admitPendingRun(input: {
   });
 }
 
-/** Admit this host's queued requests that fit the slot and the run limit; none under the hold. */
+/**
+ * Admit this host's queued requests that fit the slot and the run limit; none under the hold.
+ * One whose named branch was promised to another start while it waited goes back to
+ * preparation, whose own admission refuses it on its receipt (`promisedBranch`).
+ */
 export async function drainResourceStarts(options: {
   resource: string;
   hostId: string;
-}): Promise<ResourceStartDisposition[]> {
+}): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]> {
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
     const { capacity } = await lockResourceSlotForAdmission(query, options.resource);
     if (await readInstallHold(query)) return [];
     const slot = await resourceStartOccupancy(query, options.resource, capacity);
-    const admitted: ResourceStartDisposition[] = [];
-    for (const start of await drainAdmits(query, options.hostId, options.resource, slot))
-      admitted.push(await admitExisting(query, options.resource, start));
-    return admitted;
+    const decided: (ResourceStartDisposition | ReturnedQueuedStart)[] = [];
+    for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
+      if (await promisedBranch(query, start.launch)) {
+        const origin = readResourceStartOrigin(start.launch.run.metadata);
+        const launch =
+          origin && (await returnToPreparation(query, { requestId: start.id, ...origin }));
+        if (launch) decided.push({ status: 'returned', requestId: start.id, launch });
+        continue;
+      }
+      decided.push(await admitExisting(query, options.resource, start));
+    }
+    return decided;
   });
 }
 
@@ -309,200 +308,6 @@ export async function hasStartReceiptForDelivery(
     [sourceInstanceId, deliveryId]
   );
   return found.rows.length > 0;
-}
-
-/**
- * Reverses `storableIntent` in `./start-receipt-writes`.
- *
- * The row is the argument rather than one parameter per column: the intent and the fields kept
- * beside it are paired by construction, so a reader that gained a column could not be called
- * with the arguments in a different order.
- */
-function readStoredIntent(row: Record<string, unknown>): ResourceStartBindingIntent {
-  const parsed = {
-    ...parseStoredResourceStartIntent(parseStoredJson(row.intent)),
-    ...storedLimitFields(row.start_limit, row.grants_limit),
-  };
-  const stored = withEventInputs(
-    typeof row.item_key === 'string' ? { ...parsed, itemKey: row.item_key } : parsed,
-    row.event_input_names
-  );
-  const withOverrides =
-    row.start_overrides == null
-      ? stored
-      : {
-          ...stored,
-          startOverrides: startOverridesSchema.parse(parseStoredJson(row.start_overrides)),
-        };
-  // A malformed field beside the intent throws like a malformed intent: read as absent, the
-  // start would run on a config the operator did not choose, or with no commit pin.
-  return row.checkout_from == null
-    ? withOverrides
-    : {
-        ...withOverrides,
-        checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(row.checkout_from)),
-      };
-}
-
-function withEventInputs(
-  stored: ResourceStartBindingIntent,
-  eventInputNames: unknown
-): ResourceStartBindingIntent {
-  if (eventInputNames == null) return stored;
-  const names = new Set(z.array(z.string()).parse(parseStoredJson(eventInputNames)));
-  for (const name of names)
-    if (!Object.hasOwn(stored.launch.inputs, name))
-      throw new Error(`Stored binding intent lacks its event input '${name}'`);
-  const entries = Object.entries(stored.launch.inputs);
-  return {
-    ...stored,
-    launch: {
-      ...stored.launch,
-      inputs: Object.fromEntries(entries.filter(([name]) => !names.has(name))),
-    },
-    eventInputs: Object.fromEntries(entries.filter(([name]) => names.has(name))),
-  };
-}
-
-function readForgeRefusal(stored: unknown): ForgeRefusal | null {
-  return stored == null ? null : forgeRefusalSchema.parse(parseStoredJson(stored));
-}
-
-function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
-  const requestStatus =
-    row.request_status === 'queued' ||
-    row.request_status === 'admitted' ||
-    row.request_status === 'skipped' ||
-    row.request_status === 'withdrawn'
-      ? row.request_status
-      : null;
-  let requestDisposition: ResourceStartDisposition | null = null;
-  if (
-    typeof row.request_id === 'string' &&
-    (requestStatus === 'queued' || requestStatus === 'admitted' || requestStatus === 'skipped')
-  ) {
-    requestDisposition = disposition({
-      id: row.request_id,
-      resource_key: '',
-      host_id: '',
-      overlap_policy: 'queue',
-      status: requestStatus,
-      blocker_run_id: typeof row.request_blocker_id === 'string' ? row.request_blocker_id : null,
-      blocker_kind:
-        row.request_blocker_kind === 'run' || row.request_blocker_kind === 'request'
-          ? row.request_blocker_kind
-          : null,
-      launch: null,
-    });
-  }
-  return {
-    receiptId: String(row.receipt_id),
-    bindingId: String(row.binding_id),
-    bindingRevision: typeof row.binding_revision === 'string' ? row.binding_revision : null,
-    hostId: typeof row.host_id === 'string' ? row.host_id : null,
-    status: row.preparation_status as StartBindingInspection['status'],
-    ownerId: typeof row.preparation_owner === 'string' ? row.preparation_owner : null,
-    error: typeof row.preparation_error === 'string' ? row.preparation_error : null,
-    forgeRefusal: readForgeRefusal(row.forge_refusal),
-    intent: row.intent == null ? null : readStoredIntent(row),
-    requestStatus,
-    disposition: requestDisposition,
-  };
-}
-
-export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,
-            r.blocker_run_id AS request_blocker_id, r.blocker_kind AS request_blocker_kind
-       FROM remote_agent_start_receipt_bindings b
-       LEFT JOIN remote_agent_resource_start_requests r
-         ON r.receipt_id = b.receipt_id AND r.binding_id = b.binding_id
-      WHERE b.receipt_id = $1 ORDER BY b.binding_id`;
-
-export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
-  const receipt = await getDatabase().query<Record<string, unknown>>(
-    'SELECT * FROM remote_agent_start_receipts WHERE id = $1',
-    [id]
-  );
-  if (!receipt.rows[0]) return null;
-  const bindings = await getDatabase().query<Record<string, unknown>>(receiptBindingsSql, [id]);
-  const row = receipt.rows[0];
-  return {
-    id: String(row.id),
-    sourceInstanceId: String(row.source_instance_id),
-    deliveryId: typeof row.delivery_id === 'string' ? row.delivery_id : null,
-    contentDigest: String(row.content_digest),
-    receivedAt:
-      row.received_at instanceof Date ? row.received_at.toISOString() : String(row.received_at),
-    occurredAt:
-      row.occurred_at instanceof Date
-        ? row.occurred_at.toISOString()
-        : typeof row.occurred_at === 'string'
-          ? row.occurred_at
-          : null,
-    sourceActor: sourceReceiptInputSchema.shape.sourceActor.parse(
-      parseStoredJson(row.source_actor)
-    ),
-    itemKey: typeof row.item_key === 'string' ? row.item_key : null,
-    outcome: row.outcome as StartReceiptInspection['outcome'],
-    reason: typeof row.reason === 'string' ? row.reason : null,
-    bindings: bindings.rows.map(inspectBinding),
-  };
-}
-
-export async function listStartReceipts(
-  limit?: number
-): Promise<
-  Pick<
-    StartReceiptInspection,
-    'id' | 'sourceInstanceId' | 'deliveryId' | 'itemKey' | 'outcome' | 'reason' | 'receivedAt'
-  >[]
-> {
-  const receiptLimit = validateStartReceiptLimit(limit);
-  // SQLite's date functions round fractions to milliseconds. Keep the schema's UTC precision.
-  const receivedAtOrder =
-    getDatabase().dialect === 'sqlite'
-      ? `CASE WHEN length(received_at) = 17 THEN substr(received_at, 1, 16) || ':00'
-              ELSE substr(received_at, 1, 19) END || '.' ||
-         CASE WHEN instr(received_at, '.') = 0 THEN ''
-              ELSE rtrim(substr(received_at, 21, length(received_at) - 21), '0') END`
-      : 'received_at';
-  const result = await getDatabase().query<{
-    id: string;
-    source_instance_id: string;
-    delivery_id: string | null;
-    item_key: string | null;
-    outcome: StartReceiptInspection['outcome'];
-    reason: string | null;
-    received_at: string | Date;
-  }>(
-    `SELECT id, source_instance_id, delivery_id, item_key, outcome, reason, received_at FROM remote_agent_start_receipts ORDER BY ${receivedAtOrder} DESC, id DESC LIMIT $1`,
-    [receiptLimit]
-  );
-  return result.rows.map(row => ({
-    id: row.id,
-    sourceInstanceId: row.source_instance_id,
-    deliveryId: row.delivery_id,
-    itemKey: row.item_key,
-    outcome: row.outcome,
-    reason: row.reason,
-    receivedAt: row.received_at instanceof Date ? row.received_at.toISOString() : row.received_at,
-  }));
-}
-
-export async function listPendingStartBindings(options: {
-  hostId: string;
-  limit?: number;
-  receiptIds?: readonly string[];
-}): Promise<StartBindingInspection[]> {
-  const receiptIds = options.receiptIds;
-  if (receiptIds?.length === 0) return [];
-  const receiptFilter = receiptIds
-    ? ` AND receipt_id IN (${receiptIds.map((_, index) => `$${String(index + 3)}`).join(', ')})`
-    : '';
-  const result = await getDatabase().query<Record<string, unknown>>(
-    `SELECT * FROM remote_agent_start_receipt_bindings WHERE host_id = $1 AND preparation_status IN ('pending','failed')${receiptFilter} ORDER BY created_at, binding_id LIMIT $2`,
-    [options.hostId, options.limit ?? 100, ...(receiptIds ?? [])]
-  );
-  return result.rows.map(inspectBinding);
 }
 
 function inspectJoinedRunStatus(runId: string, storedStatus: string | null) {
@@ -658,11 +463,6 @@ export async function withdrawQueuedResourceStart(
   id: string
 ): Promise<{ launch: PreparedWorkflowLaunch | null } | null> {
   return getDatabase().withTransaction(async query => {
-    // SQLite transactions are deferred. Write before taking the snapshot so a
-    // concurrent commit cannot make the later write fail its lock upgrade.
-    if (getDatabase().dialect === 'sqlite') {
-      await query('UPDATE remote_agent_resource_start_requests SET id = id WHERE id = $1', [id]);
-    }
     const selected = await query<{ launch: unknown }>(
       `SELECT launch FROM remote_agent_resource_start_requests WHERE id = $1 AND status = 'queued'${getDialect().rowLock()}`,
       [id]
@@ -695,20 +495,9 @@ export async function completeStartBindingPreparation(
   input: PreparedBindingInput & { ownerId: string }
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   return getDatabase().withTransaction(async query => {
-    // See withdrawQueuedResourceStart: acquire SQLite's writer lock before the read.
-    if (getDatabase().dialect === 'sqlite') {
-      await query(
-        'UPDATE remote_agent_start_receipt_bindings SET binding_id = binding_id WHERE receipt_id = $1 AND binding_id = $2',
-        [input.receiptId, input.bindingId]
-      );
-    }
-    const binding = await query<{
-      intent: unknown;
-      item_key: string | null;
-      start_limit: unknown;
-      grants_limit: unknown;
-    }>(
-      `SELECT intent, item_key, start_limit, grants_limit FROM remote_agent_start_receipt_bindings
+    const binding = await query<Record<string, unknown> & { item_key: string | null }>(
+      // Every column `readStoredIntent` reads.
+      `SELECT * FROM remote_agent_start_receipt_bindings
         WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3${getDialect().rowLock()}`,
       [input.receiptId, input.bindingId, input.ownerId]
     );
@@ -720,10 +509,15 @@ export async function completeStartBindingPreparation(
       await resetStartBindingPreparation(input, query);
       return { status: 'held', hold };
     }
-    const persisted = parseStoredResourceStartIntent(parseStoredJson(row.intent));
-    const { limit, grants } = storedLimitFields(row.start_limit, row.grants_limit);
+    // Thrown, so nothing is written here; the host records the refusal on the binding.
+    const promised = await promisedBranch(query, input.launch);
+    if (promised) throw new PromisedCheckoutError(promised);
+    const persisted = readStoredIntent(row);
     const item = await namedItem(query, input, row.item_key);
-    const counted = await countStartLimits(query, item, limit, grants, { ...input, persisted });
+    const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
+      ...input,
+      persisted,
+    });
     if ('refused' in counted) {
       await query(
         `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', preparation_error = $4, forge_refusal = NULL, refusal = $5, updated_at = ${getDialect().now()}
@@ -782,12 +576,14 @@ export async function replaceStartBindingIntent(input: {
   intent: ResourceStartBindingIntent;
 }): Promise<boolean> {
   const { intent } = input;
-  // The hand-off column is kept: a rebuilt intent carries the hand-off it was recorded with.
+  // The hand-off and pull-request columns are kept: a rebuilt intent carries what it was
+  // recorded with. `updated_at` is kept too: while the binding prepares it is the claim's
+  // time, which `listPreparingStarts` reports as `claimedAt`, and a rewrite is not a claim.
   const [stored, eventInputNames] = storableIntent(intent);
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings
         SET intent = $4, event_input_names = $5, item_key = $6, start_limit = $7, grants_limit = $8,
-            binding_revision = $9, host_id = $10, updated_at = ${getDialect().now()}
+            binding_revision = $9, host_id = $10
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
     [
       input.receiptId,
@@ -806,46 +602,48 @@ export async function replaceStartBindingIntent(input: {
 }
 
 /** See `IResourceStartStore.returnQueuedStartToPreparation`. */
-export async function returnQueuedStartToPreparation(input: {
-  requestId: string;
-  receiptId: string;
-  bindingId: string;
-}): Promise<PreparedWorkflowLaunch | null> {
+export async function returnQueuedStartToPreparation(
+  input: QueuedBindingStart
+): Promise<PreparedWorkflowLaunch | null> {
   return getDatabase().withTransaction(async query => {
-    // See withdrawQueuedResourceStart: acquire SQLite's writer lock before the read.
-    if (getDatabase().dialect === 'sqlite')
-      await query('UPDATE remote_agent_resource_start_requests SET id = id WHERE id = $1', [
-        input.requestId,
-      ]);
     await lockAdmission(query);
-    const selected = await query<{ launch: unknown }>(
-      `SELECT launch FROM remote_agent_resource_start_requests
-        WHERE id = $1 AND status = 'queued' AND receipt_id = $2 AND binding_id = $3${getDialect().rowLock()}`,
-      [input.requestId, input.receiptId, input.bindingId]
-    );
-    const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
-    if (!launch) return null;
-    // Withdrawn, so `trigger inspect <request>` still finds it, and detached from its
-    // binding: a binding's requests are joined on its receipt and binding, and the request
-    // its next preparation writes is its one disposition.
-    await query(
-      `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
-        WHERE id = $1 AND status = 'queued'`,
-      [input.requestId]
-    );
-    const reset = await query(
-      `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
-        WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
-      [input.receiptId, input.bindingId]
-    );
-    // Thrown, so the request stays queued rather than vanish beside a binding that cannot
-    // be prepared again.
-    if (reset.rowCount !== 1)
-      throw new Error(
-        `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
-      );
-    return launch;
+    return returnToPreparation(query, input);
   });
+}
+
+type QueuedBindingStart = { requestId: string; receiptId: string; bindingId: string };
+
+async function returnToPreparation(
+  query: Query,
+  input: QueuedBindingStart
+): Promise<PreparedWorkflowLaunch | null> {
+  const selected = await query<{ launch: unknown }>(
+    `SELECT launch FROM remote_agent_resource_start_requests
+      WHERE id = $1 AND status = 'queued' AND receipt_id = $2 AND binding_id = $3${getDialect().rowLock()}`,
+    [input.requestId, input.receiptId, input.bindingId]
+  );
+  const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
+  if (!launch) return null;
+  // Withdrawn, so `trigger inspect <request>` still finds it, and detached from its
+  // binding: a binding's requests are joined on its receipt and binding, and the request
+  // its next preparation writes is its one disposition.
+  await query(
+    `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
+      WHERE id = $1 AND status = 'queued'`,
+    [input.requestId]
+  );
+  const reset = await query(
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
+      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
+    [input.receiptId, input.bindingId]
+  );
+  // Thrown, so the request stays queued rather than vanish beside a binding that cannot
+  // be prepared again.
+  if (reset.rowCount !== 1)
+    throw new Error(
+      `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
+    );
+  return launch;
 }
 
 export async function resetStartBindingPreparation(

@@ -9,6 +9,7 @@ import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
 import type { StartExecutorObservation } from '@archon/workflows/schemas/start-executor';
 import {
+  isTerminalRunStatus,
   readStartExecutor,
   TOOL_CALL_ATTENTION_METADATA_KEY,
   type ExecutionOwnerRecord,
@@ -20,13 +21,16 @@ import {
 import {
   isOwnerEndpointLocal,
   resolveRunAttention,
+  runExecutor,
   type RunAttentionReadStore,
+  type RunExecutorReadStore,
   type RunResolution,
 } from '@archon/workflows/run-attention-resolution';
 import { executionClaim } from '@archon/workflows/store';
 import type { RunOwnerLossWatch } from '@archon/workflows/attention-watch';
 
 import {
+  isRunOwnedByThisProcess,
   watchRunLiveOwner,
   type RunLiveOwnerWatch,
   type RunLiveOwnerWatchEvent,
@@ -35,7 +39,7 @@ import {
 import { DETACHED_RUN_STOP_HANDOFF_GRACE_MS } from './run-stop-bounds';
 import type { RunOwnerObservation } from '../schemas/workflow-run';
 
-export type { RunAttentionReadStore };
+export type { RunExecutorReadStore };
 export type RunDoorbell = (runId: string, onDoorbell: () => void) => Promise<(() => void) | null>;
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -95,31 +99,37 @@ type WakeSource =
 type OwnerRequired = Extract<RunResolution, { kind: 'owner_required' }>;
 
 type RunOwnerAttachment =
-  | { kind: 'attached'; runId: string; handle: RunLiveOwnerWatch }
-  | { kind: 'unreachable' | 'unproven' | 'unknown' };
+  | { kind: 'attached'; handle: RunLiveOwnerWatch }
+  | { kind: 'unreachable' | 'unproven' }
+  | { kind: 'unknown'; recordedOwner: ExecutionOwnerRecord | undefined };
 
 /**
- * Attach to the first owner candidate that answers. No answer from any candidate is
- * `unreachable` only when the recorded owner's endpoint lives on this host and user;
- * otherwise this process cannot observe it and the result is `unknown`.
+ * Attach to the first endpoint that answers for a run the resolution needs (`runExecutor`).
+ * No answer is `unreachable` only when every recorded owner's endpoint would be on this host
+ * and user; otherwise this process cannot observe it and the result is `unknown`.
  */
 async function attachRunOwner(
-  resolution: OwnerRequired,
-  onEvent: (event: RunLiveOwnerWatchEvent) => void
+  store: RunExecutorReadStore,
+  { activeRuns }: OwnerRequired,
+  attach: (runId: string) => Promise<RunLiveOwnerWatchResult>
 ): Promise<RunOwnerAttachment> {
-  let attachment: 'unreachable' | 'unproven' = 'unreachable';
-  for (const candidate of resolution.ownerCandidateIds) {
-    const result = await watchRunLiveOwner(candidate, onEvent);
-    if (result.kind === 'attached')
-      return { kind: 'attached', runId: candidate, handle: result.handle };
-    if (result.kind === 'unproven') attachment = 'unproven';
+  let missed: Exclude<RunOwnerAttachment, { kind: 'attached' }> = { kind: 'unreachable' };
+  for (const run of activeRuns) {
+    const executor = await runExecutor(store, run);
+    for await (const candidate of executor.endpointRunIds()) {
+      const result = await attach(candidate);
+      if (result.kind === 'attached') return result;
+      if (result.kind === 'unproven') missed = result;
+    }
+    if (missed.kind === 'unreachable' && !isOwnerEndpointLocal(executor.recordedOwner))
+      missed = { kind: 'unknown', recordedOwner: executor.recordedOwner };
   }
-  return {
-    kind:
-      attachment === 'unreachable' && !isOwnerEndpointLocal(resolution.recordedOwner)
-        ? 'unknown'
-        : attachment,
-  };
+  return missed;
+}
+
+/** The executions an attached endpoint answers for; a later claim needs its own. */
+function executionsKey({ activeRuns }: OwnerRequired): string {
+  return JSON.stringify(activeRuns.map(run => [run.id, executionClaim(run.metadata)]));
 }
 
 function isNonTerminalStatus(status: WorkflowRunStatus): status is NonTerminalWorkflowRunStatus {
@@ -143,7 +153,7 @@ type OwnerRecheck =
 
 /** Block until durable attention, owner loss, deadline, or caller abort. */
 export async function waitForRunAttention(
-  store: RunAttentionReadStore,
+  store: RunExecutorReadStore,
   runId: string,
   opts: RunAttentionWaitOptions = {}
 ): Promise<RunWaitResult> {
@@ -173,7 +183,7 @@ export async function waitForRunAttention(
  * close every watch it opened.
  */
 function openAttentionWait(
-  store: RunAttentionReadStore,
+  store: RunExecutorReadStore,
   runId: string,
   opts: RunAttentionWaitOptions,
   deadlineAt: number | undefined
@@ -187,7 +197,8 @@ function openAttentionWait(
   const signal = opts.signal;
   let pendingWake: WakeSource | undefined;
   let wake: ((source: WakeSource) => void) | null = null;
-  let ownerWatch: { runId: string; handle: RunLiveOwnerWatch } | undefined;
+  let ownerWatch: { executions: string; handle: RunLiveOwnerWatch } | undefined;
+  let unobservableOwner: ExecutionOwnerRecord | undefined;
   let ownerWatchEnded = false;
   let controlHandoffUntil: number | undefined;
   let attached = false;
@@ -264,12 +275,15 @@ function openAttentionWait(
   };
 
   const attachOwner = async (resolution: OwnerRequired): Promise<OwnerAttachmentKind> => {
-    if (ownerWatch && !ownerWatchEnded && resolution.ownerCandidateIds.includes(ownerWatch.runId))
-      return 'attached';
+    const executions = executionsKey(resolution);
+    if (ownerWatch?.executions === executions && !ownerWatchEnded) return 'attached';
     discardOwnerWatch();
-    const attachment = await attachRunOwner(resolution, onOwnerEvent);
+    const attachment = await attachRunOwner(store, resolution, id =>
+      watchRunLiveOwner(id, onOwnerEvent)
+    );
+    if (attachment.kind === 'unknown') unobservableOwner = attachment.recordedOwner;
     if (attachment.kind !== 'attached') return attachment.kind;
-    ownerWatch = { runId: attachment.runId, handle: attachment.handle };
+    ownerWatch = { executions, handle: attachment.handle };
     return ownerWatchEnded ? 'unproven' : 'attached';
   };
 
@@ -350,7 +364,7 @@ function openAttentionWait(
     if (ownerAttachment === 'unknown' && resolution.kind === 'owner_required') {
       await deliverAttached(observedStatus, {
         kind: 'unknown',
-        recordedOwner: resolution.recordedOwner,
+        recordedOwner: unobservableOwner,
       });
     }
     if (ownerAttachment === 'attached' && !attached) return verifyAttached();
@@ -392,9 +406,10 @@ function openAttentionWait(
  * and keeps asking for their owner. Polls only; one notification
  * listener per running run would hold one database connection each.
  */
-export function runOwnerLossWatch(store: RunAttentionReadStore): RunOwnerLossWatch {
+export function runOwnerLossWatch(store: RunExecutorReadStore): RunOwnerLossWatch {
   return async (runId, signal, claim) => {
-    const ownerStore: RunAttentionReadStore = {
+    const ownerStore: RunExecutorReadStore = {
+      findChildRuns: id => store.findChildRuns(id),
       getWorkflowRun: async id => {
         const run = await store.getWorkflowRun(id);
         // This wait owns only the armed execution. The feed arms any successor;
@@ -410,27 +425,33 @@ export function runOwnerLossWatch(store: RunAttentionReadStore): RunOwnerLossWat
 
 /**
  * What this process observes about a row's owner, by the rule `workflow wait` uses for
- * `owner_lost`: a running row, or a paused parent whose sub-run tree runs in its process.
- * Null when the row's state needs no owner (an ordinary pause, a pending or terminal row),
- * so it makes no ownership claim.
- * Reads only the owner endpoints and the stored row: how long the run has been quiet is
- * not an input, and the run is never mutated.
+ * `owner_lost`: a running row, a pending sub-run, or a paused parent whose sub-run tree needs
+ * a process. Null when the row's state needs no owner (an ordinary pause, a pending top-level
+ * or a terminal row), so it makes no ownership claim.
+ * Reads only this process's own ownership, the owner endpoints and the stored row: how long
+ * the run has been quiet is not an input, and the run is never mutated.
  */
 export async function observeRunOwner(
-  store: RunAttentionReadStore,
+  store: RunExecutorReadStore,
   run: WorkflowRun
 ): Promise<RunOwnerObservation | null> {
   // A process that died mid-call leaves tool-call attention on a running row, as in
   // `runOwnerLossWatch`, so the observation asks for the owner instead.
-  const ownerStore: RunAttentionReadStore = {
+  const ownerStore: RunExecutorReadStore = {
+    findChildRuns: id => store.findChildRuns(id),
     getWorkflowRun: async id => withoutRunningAttention(await store.getWorkflowRun(id)),
   };
   let current: WorkflowRun | null = run;
   for (let read = 1; ; read++) {
-    if (current?.status !== 'running' && current?.status !== 'paused') return null;
+    if (current === null || isTerminalRunStatus(current.status)) return null;
     const resolution = await resolveRunAttention(ownerStore, withoutRunningAttention(current));
     if (resolution.kind !== 'owner_required') return null;
-    const attachment = await attachRunOwner(resolution, () => undefined);
+    const attachment = await attachRunOwner(ownerStore, resolution, async id =>
+      // This process holds the endpoint, and a probe would only answer itself on the same loop.
+      isRunOwnedByThisProcess(id)
+        ? { kind: 'attached', handle: { unsubscribe: () => undefined } }
+        : watchRunLiveOwner(id, () => undefined)
+    );
     if (attachment.kind === 'attached') {
       attachment.handle.unsubscribe();
       return 'reachable';

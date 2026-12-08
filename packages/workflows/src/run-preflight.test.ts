@@ -10,10 +10,12 @@ import type {
 } from '@archon/providers/types';
 import type { StoredProviderCredential, WorkflowConfig } from './deps';
 import type { WorkflowRun } from './schemas';
+import { buildBaseAiProfile, UserAiPrefsError } from './base-ai-profile';
 import { makeTestResolvedWorkflow, makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
 import {
   prepareRunAiConfiguration,
   assertRunCredentials,
+  resolveDryRunAiProfile,
   type InconclusiveCredentialCheck,
   WorkflowCredentialPreflightError,
 } from './run-preflight';
@@ -469,15 +471,6 @@ test('continuation retains launch AI values while native settings and environmen
         additionalDirectories: ['/launch/context'],
         codexBinaryPath: '/launch/codex',
       },
-      copilot: {
-        model: 'gpt-launch',
-        modelReasoningEffort: 'high',
-        copilotCliPath: '/launch/copilot',
-        configDir: '/launch/home',
-        enableConfigDiscovery: false,
-        useLoggedInUser: false,
-        logLevel: 'error',
-      },
       pi: { model: 'openai/native', env: { TOKEN: 'launch-secret' } },
     }),
     tiers: { small: { provider: 'claude', model: 'haiku' } },
@@ -498,15 +491,6 @@ test('continuation retains launch AI values while native settings and environmen
         webSearchMode: 'live',
         additionalDirectories: ['/live/context'],
         codexBinaryPath: '/live/codex',
-      },
-      copilot: {
-        model: 'gpt-live',
-        modelReasoningEffort: 'low',
-        copilotCliPath: '/live/copilot',
-        configDir: '/live/home',
-        enableConfigDiscovery: true,
-        useLoggedInUser: true,
-        logLevel: 'debug',
       },
       pi: { env: { TOKEN: 'live-secret' } },
     }),
@@ -534,21 +518,8 @@ test('continuation retains launch AI values while native settings and environmen
     additionalDirectories: ['/live/context'],
     codexBinaryPath: '/live/codex',
   });
-  expect(resumed.config.assistants.copilot).toEqual({
-    model: 'gpt-launch',
-    modelReasoningEffort: 'high',
-    copilotCliPath: '/live/copilot',
-    configDir: '/live/home',
-    enableConfigDiscovery: true,
-    useLoggedInUser: true,
-    logLevel: 'debug',
-  });
   expect(launch.aiConfigurationSnapshot.assistants.claude).toEqual({ model: 'sonnet' });
   expect(launch.aiConfigurationSnapshot.assistants.codex).toEqual({
-    model: 'gpt-launch',
-    modelReasoningEffort: 'high',
-  });
-  expect(launch.aiConfigurationSnapshot.assistants.copilot).toEqual({
     model: 'gpt-launch',
     modelReasoningEffort: 'high',
   });
@@ -596,6 +567,191 @@ test('restoration skips user preferences and native model rediscovery', async ()
   expect(resumed.config.assistants.pi?.model).toBe('openai/native-model');
   expect(getUserAiPrefs).toHaveBeenCalledTimes(1);
   expect(provider.resolveCredentialModel).toHaveBeenCalledTimes(1);
+});
+
+describe('user AI preferences that cannot be used', () => {
+  const failing = async () => {
+    throw new Error('db down');
+  };
+  const sealRunConfig = () => ({
+    version: 1 as const,
+    source: { kind: 'cli' as const, label: 'test' },
+    ciphertext: 'test',
+    keys: ['tiers'],
+  });
+  const start = (
+    workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+    options: Parameters<typeof prepareRunAiConfiguration>[3] = {}
+  ) =>
+    prepareRunAiConfiguration(
+      { ...fixture().deps, getUserAiPrefs: failing, sealRunConfig },
+      workflow,
+      '/p',
+      { userId: 'u', ...options }
+    );
+  const agent = (model?: string | string[]) =>
+    makeTestResolvedWorkflow({
+      name: 'ai',
+      nodes: [{ id: 'a', prompt: 'a', provider: 'claude', ...(model ? { model } : {}) }],
+    });
+  const runTiers = {
+    runConfig: {
+      layer: { tiers: { large: { provider: 'claude', model: 'opus' } } },
+      source: { kind: 'cli' as const, label: 'test' },
+    },
+  };
+  const override = (tiers: Record<string, string>) => ({
+    modelOverrideLayer: { kind: 'raw' as const, overrides: { tiers } },
+  });
+
+  test.each([
+    ['a tier', agent('large'), {}],
+    ['an alias', agent('@reviewer'), {}],
+    // The user could define the alias, so the literal is not known to be the choice.
+    ['a preference list ending in a literal model', agent(['@reviewer', 'sonnet']), {}],
+    // The user could define small, so falling back to the run's large would be a guess.
+    ['a tier beside the one the run config binds', agent('small'), runTiers],
+    ['an override that names a tier', agent('large'), override({ large: 'small' })],
+    [
+      'a child run',
+      makeTestResolvedWorkflow({ name: 'p', nodes: [{ id: 'c', workflow: 'child' }] }),
+      {},
+    ],
+  ])('%s refuses the start', async (_case, workflow, options) => {
+    await expect(start(workflow, options)).rejects.toBeInstanceOf(UserAiPrefsError);
+  });
+
+  test.each([
+    ['a literal model', agent('sonnet'), {}],
+    ['no model', agent(), {}],
+    ['a tier the run config binds', agent('large'), runTiers],
+    ['a tier an override binds outright', agent('large'), override({ large: 'claude/opus' })],
+  ])('%s starts', async (_case, workflow, options) => {
+    const prepared = await start(workflow, options);
+    expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+    // A run that adopts this one must not read install bindings as the user's.
+    expect(prepared.aiConfigurationSnapshot.baseAiProfile.aliases.small).toBeUndefined();
+    expect(prepared.aiConfigurationSnapshot.baseAiProfile).not.toHaveProperty('userPrefsError');
+  });
+
+  describe('a stored binding whose provider is not installed', () => {
+    const retired = { provider: 'retired', model: 'm' };
+    const prefs = {
+      tiers: { large: retired },
+      aliases: { '@fine': { provider: 'claude', model: 'opus' }, '@retired': retired },
+      unusable: {
+        large: new UserAiPrefsError({ uninstalled: 'large' }, new Error('not installed')),
+        '@retired': new UserAiPrefsError({ uninstalled: '@retired' }, new Error('not installed')),
+      },
+    };
+    const startWith = (
+      workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+      options: Parameters<typeof prepareRunAiConfiguration>[3] = {}
+    ) =>
+      prepareRunAiConfiguration(
+        { ...fixture().deps, getUserAiPrefs: async () => prefs, sealRunConfig },
+        workflow,
+        '/p',
+        { userId: 'u', ...options }
+      );
+
+    test.each([
+      ['its alias', agent('@retired'), prefs.unusable['@retired']],
+      ['a list that reaches it', agent(['@retired', 'sonnet']), prefs.unusable['@retired']],
+      ['its tier', agent('large'), prefs.unusable.large],
+    ])('refuses a start that needs %s', async (_case, workflow, error) => {
+      await expect(startWith(workflow)).rejects.toBe(error);
+    });
+
+    test.each([
+      ['another alias', agent('@fine'), {}],
+      ['another tier', agent('small'), {}],
+      ['the tier, bound by the run config', agent('large'), runTiers],
+      ['the tier, bound by an override', agent('large'), override({ large: 'claude/opus' })],
+      [
+        'a child run',
+        makeTestResolvedWorkflow({
+          name: 'p',
+          nodes: [
+            { id: 'a', prompt: 'a', provider: 'claude', model: 'sonnet' },
+            { id: 'c', workflow: 'child' },
+          ],
+        }),
+        {},
+      ],
+    ])('does not refuse a start that needs %s', async (_case, workflow, options) => {
+      const prepared = await startWith(workflow, options);
+      expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+      // Recorded as stored, so a child or adopting run never falls back past it.
+      const recorded = prepared.aiConfigurationSnapshot.baseAiProfile;
+      expect(recorded.aliases['@retired']).toEqual(retired);
+      expect(recorded).not.toHaveProperty('unusableUserBindings');
+    });
+  });
+
+  describe('a stored default that cannot be used', () => {
+    const unusableDefault = new UserAiPrefsError(
+      'default provider or model',
+      new Error('not installed')
+    );
+    const opus = { provider: 'claude', model: 'opus' };
+    const prefs = { tiers: { large: opus }, aliases: { '@fine': opus }, unusableDefault };
+    const startWith = (
+      workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+      options: Parameters<typeof prepareRunAiConfiguration>[3] = {},
+      tiers: Partial<Record<'small' | 'medium', typeof opus>> = {},
+      installTiers: typeof tiers = {}
+    ) => {
+      const { deps } = fixture();
+      return prepareRunAiConfiguration(
+        {
+          ...deps,
+          loadConfig: async () => ({ ...(await deps.loadConfig()), tiers: installTiers }),
+          getUserAiPrefs: async () => ({ ...prefs, tiers: { ...prefs.tiers, ...tiers } }),
+          sealRunConfig,
+        },
+        workflow,
+        '/p',
+        { userId: 'u', ...options }
+      );
+    };
+    const parent = makeTestResolvedWorkflow({
+      name: 'p',
+      nodes: [
+        { id: 'a', prompt: 'a', provider: 'claude', model: '@fine' },
+        { id: 'c', workflow: 'child' },
+      ],
+    });
+    const runAssistant = {
+      runConfig: {
+        layer: { assistant: 'claude' },
+        source: { kind: 'cli' as const, label: 'test' },
+      },
+    };
+
+    test.each([
+      ['a tier only the default binds', agent('small')],
+      // The child reads this run's record, which has no small or medium tier.
+      ['a child run', parent],
+    ])('refuses a start that needs %s', async (_case, workflow) => {
+      await expect(startWith(workflow)).rejects.toBe(unusableDefault);
+    });
+
+    test.each([
+      ['an alias', agent('@fine'), {}, {}, {}],
+      ['a tier the user binds', agent('large'), {}, {}, {}],
+      ['a tier the install config binds', agent('small'), {}, {}, { small: opus }],
+      ['a tier an override binds', agent('small'), override({ small: 'claude/haiku' }), {}, {}],
+      ['a tier of the assistant the run config names', agent('small'), runAssistant, {}, {}],
+      ['a child run, with every tier bound', parent, {}, { small: opus, medium: opus }, {}],
+    ])(
+      'does not refuse a start that needs %s',
+      async (_case, workflow, options, tiers, installTiers) => {
+        const prepared = await startWith(workflow, options, tiers, installTiers);
+        expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+      }
+    );
+  });
 });
 
 test('AI-only inheritance uses the new actor and refuses conflicting adoption inputs', async () => {
@@ -700,12 +856,15 @@ test('files report a missing native login at preflight with a CLI user', async (
   expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
 });
 
-test('a run needing an unset default fails in preflight before provider execution', async () => {
+test.each([
+  ['no model', {}],
+  ['a literal model', { model: 'some-model' }],
+])('a run whose node has %s fails in preflight when no default is set', async (_case, model) => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });
   const workflow = makeTestResolvedWorkflow({
     name: 'default-needed',
-    nodes: [{ id: 'ai', prompt: 'never spend' }],
+    nodes: [{ id: 'ai', prompt: 'never spend', ...model }],
   });
   await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
     "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup"
@@ -718,15 +877,39 @@ test('a run needing an unset default fails in preflight before provider executio
       '/project'
     )
   ).rejects.toThrow('No providers installed. Run: archon provider add <claude|codex|pi>');
-  const deprecatedOnly = providerRegistry.list().filter(provider => provider.deprecationNotice);
-  expect(deprecatedOnly.map(provider => provider.id).sort()).toEqual(['copilot', 'opencode']);
-  await expect(
-    prepareRunAiConfiguration(
-      { ...deps, providers: { get: () => undefined, list: () => deprecatedOnly } },
+});
+
+// A dry run checks the model bindings with the run's own function, so both refuse alike. A
+// node a `when:` may skip is checked too: the run checks every AI node before it spends.
+test.each([
+  ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
+  [
+    'an unknown alias on a node a condition may skip',
+    { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },
+    "Unknown alias '@nope'",
+  ],
+])('run and dry run refuse %s', async (_case, node, message) => {
+  const { deps } = fixture();
+  const withAlias = { ...config, aliases: { '@gone': { provider: 'retired', model: 'm' } } };
+  deps.loadConfig.mockResolvedValue(withAlias);
+  const workflow = makeTestResolvedWorkflow({
+    name: 'bindings',
+    nodes: [
+      { id: 'gate', bash: 'echo no' },
+      { id: 'ai', prompt: 'never spend', ...node },
+    ],
+  });
+  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(message);
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
       workflow,
-      '/project'
+      withAlias,
+      buildBaseAiProfile({}, withAlias),
+      undefined
     )
-  ).rejects.toThrow('No providers installed. Run: archon provider add <claude|codex|pi>');
+  ).toThrow(message);
+  expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 
 test('an unset default permits deterministic nodes and explicitly selected AI nodes', async () => {

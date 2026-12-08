@@ -32,7 +32,7 @@ function setup(run: WorkflowRun, owner: { owned?: boolean; answering?: boolean }
     hostStore: { isolation: isolationStore },
     requestDetachedRunStop: mockRequestDetachedRunStop,
     isRunOwnedByThisProcess: () => owner.owned ?? false,
-    isRunOwnerAnswering: async () => owner.answering ?? false,
+    probeRunOwner: async () => (owner.answering ? 'answers' : 'absent'),
     reclaimRunWorktree: async () => ({ warnings: [] }),
     reclaimContainerEnv: async () => undefined,
   });

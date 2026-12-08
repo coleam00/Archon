@@ -63,9 +63,8 @@ mock.module('@archon/isolation', () => ({
   WorktreeRemovalInProgressError,
   worktreeRegistrationMetadata,
   configureIsolation: mock(() => undefined),
-  // Marked rather than reimplemented: these tests prove a failure path routes
-  // through the classifier, while what the real one produces is the isolation
-  // package's own test.
+  // Marked rather than reimplemented: what the real classifier produces is the
+  // isolation package's own test.
   classifyIsolationError: (error: Error) => `classified: ${error.message}`,
   getIsolationProvider: mock(() => ({
     create: mock(() =>
@@ -104,9 +103,11 @@ export const mockGetCurrentBranchStrict = mock(
   async (): Promise<string | null> => 'feature/adopted'
 );
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => undefined),
   findRepoRoot: mock(() => Promise.resolve(null)),
+  trustRegisteredPath: mock(async () => undefined),
   getCanonicalRepoPath: mock((path: string) => Promise.resolve(path)),
   getGitCheckoutIdentity: mock((path: string) =>
     Promise.resolve({

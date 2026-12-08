@@ -99,13 +99,12 @@ function forbiddenBundleInput(input: string): boolean {
   }
   // Shared runtime schemas use @hono/zod-openapi. Its empty Hono wrappers are
   // permitted; removing them requires the separate SDK schema work (#3647).
-  return /(?:^|[/\\])node_modules[/\\](?:better-auth|@better-auth[/\\][^/\\]+|@slack[/\\][^/\\]+|discord\.js|@discordjs[/\\][^/\\]+|grammy|telegramify-markdown)(?:[/\\]|$)/.test(
+  return /(?:^|[/\\])node_modules[/\\](?:better-auth|@better-auth[/\\][^/\\]+|@slack[/\\][^/\\]+)(?:[/\\]|$)/.test(
     input
   );
 }
 
-// Release binaries load Claude, Codex and Pi from installed provider plugins. OpenCode
-// and Copilot stay bundled in process until community plugins replace them (#3684).
+// Release binaries load Claude, Codex and Pi from installed provider plugins.
 // Codex has no bundled npm SDK (its provider drives the spawned codex binary), so its
 // in-process provider module is the evidence that Codex was bundled.
 const MAINTAINED_PROVIDER_IMPLEMENTATIONS = MAINTAINED_PROVIDER_IDS.map(id =>
@@ -314,8 +313,8 @@ try {
       'Negative proof did not include auth'
     );
     assert.ok(
-      restored.some(input => input.includes('discord.js')),
-      'Negative proof did not include chat'
+      restored.some(input => input.includes('packages/adapters/src/forge/github/adapter.ts')),
+      'Negative proof did not include the bundled forge adapter'
     );
     for (const evidence of [
       ...MAINTAINED_PROVIDER_IMPLEMENTATIONS,

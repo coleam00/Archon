@@ -104,7 +104,7 @@ export const {
   expectedGateForOccurrence,
   StaleGateAnswerError,
 } = await import('../workflow-operations');
-export const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import(
+export const { isRunOwnedByThisProcess, probeRunOwner } = await import(
   '../../services/run-live-owner'
 );
 export const isolationStore: IIsolationStore = {
@@ -121,11 +121,11 @@ export const isolationStore: IIsolationStore = {
   updateStatus: () => {
     throw new Error('Unexpected isolation update');
   },
-  withWorktreeRegistration: async () => {
-    throw new Error('Unexpected worktree removal');
+  readCheckoutHolder: () => {
+    throw new Error('Unexpected holder read');
   },
-  markWorktreeDestroyed: () => {
-    throw new Error('Unexpected isolation update');
+  withCheckoutRemoval: async () => {
+    throw new Error('Unexpected worktree removal');
   },
   updateMetadata: () => {
     throw new Error('unused');
@@ -162,6 +162,17 @@ export const store: WorkflowOperationsDeps['store'] = {
   },
   deleteWorkflowNodeSessions: mockDeleteWorkflowNodeSessions,
 };
+export const operationsDeps: WorkflowOperationsDeps = {
+  getUserRole: async () => undefined,
+  store,
+  hostStore: { isolation: isolationStore },
+  requestDetachedRunStop: mockRequestDetachedRunStop,
+  isRunOwnedByThisProcess,
+  probeRunOwner,
+  reclaimRunWorktree: async () => ({ warnings: [] }),
+  reclaimContainerEnv: mockReclaimContainerEnv,
+  releaseRunResources: mockReleaseRunResources,
+};
 export const {
   approveWorkflow,
   rejectWorkflow,
@@ -172,18 +183,7 @@ export const {
   cancelWorkflow,
   abandonResumableRunsForConversation,
   resetWorkflowNodeSessions,
-} = createWorkflowOperations({
-  getUserRole: async () => undefined,
-  store,
-  hostStore: { isolation: isolationStore },
-  requestDetachedRunStop: mockRequestDetachedRunStop,
-  isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
-  reclaimRunWorktree: async () => ({ warnings: [] }),
-  reclaimContainerEnv: mockReclaimContainerEnv,
-  releaseRunResources: mockReleaseRunResources,
-});
-
+} = createWorkflowOperations(operationsDeps);
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -257,6 +257,7 @@ export function makeDashboardRun(
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
+    queued_nodes: [],
     current_step_name: null,
     total_steps: null,
     current_step_status: null,

@@ -1,6 +1,7 @@
 import type { Codebase } from '../types';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { canonicalizeProjectPath, projectKeyForCodebase } from '@archon/paths';
+import { isPathInside, projectKeyForCodebase } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   findRepoRoot,
   CanonicalRepoPathUnavailableError,
@@ -8,6 +9,7 @@ import {
   getGitCheckoutIdentity,
   type GitCheckoutIdentity,
 } from '@archon/git';
+import { ProjectRegistrationError } from './registration-remote';
 
 export interface CodebaseCheckoutResolverDeps {
   findCodebaseByDefaultCwd: (cwd: string) => Promise<Codebase | null>;
@@ -34,12 +36,45 @@ export async function findCodebaseForCheckoutPath(
   cwd: string,
   deps: CheckoutLookupDeps
 ): Promise<Codebase | null> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact) return exact;
   const primary = await findPrimaryCheckoutCodebase(cwd, deps);
   if (primary !== undefined) return primary;
   return findCodebaseByCommonGitDir(cwd, deps);
+}
+
+/**
+ * The project a repository root registers as: the codebase the checkout resolves to,
+ * else the one row an older version registered at a subdirectory of this same checkout.
+ * Registration returns that row instead of adding a second project for one repository.
+ */
+export async function findRegisteredCheckout(
+  root: string,
+  deps: CheckoutLookupDeps
+): Promise<Codebase | null> {
+  const found = await findCodebaseForCheckoutPath(root, deps);
+  if (found) return found;
+  root = await canonicalPath(root);
+  const inside: Codebase[] = [];
+  for (const codebase of await deps.listCodebaseClaims()) {
+    if (
+      codebase.kind !== 'repo' ||
+      !isAbsolute(codebase.default_cwd) ||
+      !isPathInside(root, codebase.default_cwd)
+    )
+      continue;
+    // A row whose path is gone cannot be shown to be in this checkout.
+    const owner = await findRepoRoot(codebase.default_cwd).catch(() => null);
+    if (owner && (await canonicalPath(owner)) === root) inside.push(codebase);
+  }
+  if (inside.length > 1) {
+    const paths = inside.map(codebase => codebase.default_cwd).join(', ');
+    throw new ProjectRegistrationError(
+      `Repository ${root} is registered as several projects at its subdirectories: ${paths}. Remove all but one.`
+    );
+  }
+  return inside[0] ?? null;
 }
 
 /**
@@ -55,9 +90,7 @@ async function findPrimaryCheckoutCodebase(
     if (canonicalCwd === cwd) return null;
     // The primary path comes from `git worktree list` (forward slashes on
     // Windows); `default_cwd` is stored in canonical form.
-    const primary = await deps.findCodebaseByDefaultCwd(
-      await canonicalizeProjectPath(canonicalCwd)
-    );
+    const primary = await deps.findCodebaseByDefaultCwd(await canonicalPath(canonicalCwd));
     return primary?.kind === 'repo' ? primary : null;
   } catch (error) {
     if (!(error instanceof CanonicalRepoPathUnavailableError)) throw error;
@@ -125,7 +158,7 @@ export async function resolveCodebaseForPath(
     findCodebaseByPathPrefix: (cwd: string) => Promise<Codebase | null>;
   }
 ): Promise<{ codebase: Codebase | null; repoRoot: string | null }> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact?.kind === 'folder') return { codebase: exact, repoRoot: null };
   // Repository roots always come from Git: runs record this string as their working
@@ -149,7 +182,9 @@ export async function resolveCodebaseForPath(
     }
   }
   return {
-    codebase: repoRoot ? await findCodebaseForCheckoutPath(repoRoot, deps) : parent,
+    // The same owner registration answers with, an older version's subdirectory row
+    // included, so a run's plan and its launch agree on the project.
+    codebase: repoRoot ? await findRegisteredCheckout(repoRoot, deps) : parent,
     repoRoot,
   };
 }

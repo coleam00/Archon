@@ -71,7 +71,7 @@ const types: readonly (readonly [string, string, z.ZodType, 'input' | 'output'])
   ],
   [
     'ItemWindow',
-    "A page of the project's items with a run started in a window, each read whole.",
+    "A page of the project's items with a run started in a window, each as `ItemRead` but for usage coverage and the item's spend.",
     itemWindowSchema,
     'output',
   ],

@@ -1,7 +1,14 @@
 /** Inspector sub-form for loop nodes. */
 import type { ReactElement } from 'react';
 import type { LoopNodeData } from '../../types';
-import { CheckboxField, NumberField, SelectField, TextAreaField, TextField } from './fields';
+import {
+  CheckboxField,
+  NumberField,
+  SelectField,
+  TextAreaField,
+  TextField,
+  unlessBlank,
+} from './fields';
 
 export function LoopFields({
   data,
@@ -67,7 +74,7 @@ export function LoopFields({
         mono
         placeholder="COMPLETE"
         onChange={(raw): void => {
-          onChange({ ...data, until: raw.trim().length > 0 ? raw : undefined });
+          onChange({ ...data, until: unlessBlank(raw) });
         }}
       />
       <TextField
@@ -76,7 +83,7 @@ export function LoopFields({
         mono
         placeholder="bun run validate"
         onChange={(raw): void => {
-          onChange({ ...data, until_bash: raw.trim().length > 0 ? raw : undefined });
+          onChange({ ...data, until_bash: unlessBlank(raw) });
         }}
       />
       <p className="text-console-12 text-text-secondary">
@@ -90,7 +97,7 @@ export function LoopFields({
         mono
         placeholder="done"
         onChange={(raw): void => {
-          onChange({ ...data, until_field: raw.trim().length > 0 ? raw : undefined });
+          onChange({ ...data, until_field: unlessBlank(raw) });
         }}
       />
       <p className="text-console-12 text-text-secondary">

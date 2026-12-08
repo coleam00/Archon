@@ -3,7 +3,7 @@
 > **Purpose**: Reference for maintaining existing bundled platform adapters.
 > **When to use**: Debugging bundled adapter behavior and understanding cross-platform message flow.
 
-New chat platforms ship as plugins in contributor-owned repositories using `ChatPlugin` from `@archon/chat-contract`. Follow the [chat plugin publishing guide](../../packages/docs-web/src/content/docs/guides/publishing-plugins.md#chat-plugins) and the [chat contract](../../packages/chat-contract/README.md). New forges use the [forge plugin publishing guide](../../packages/docs-web/src/content/docs/guides/publishing-plugins.md#tags-and-executable-release-assets). Do not add a bundled adapter or register a new platform in the server.
+New chat platforms ship as plugins in contributor-owned repositories using `ChatPlugin` from `@archon/chat-contract`. Follow the [chat plugin publishing guide](../../packages/docs-web/src/content/docs/guides/publishing-plugins.md#chat-plugins) and the [chat contract](../../packages/chat-contract/README.md). New forges use the [forge plugin publishing guide](../../packages/docs-web/src/content/docs/guides/publishing-plugins.md#tags-and-executable-release-assets). Do not add a bundled adapter or register a new platform in the server. The bundled adapters are GitHub and Web; the Telegram, Discord, Gitea and GitLab adapters were removed and can return only as community plugins.
 
 ---
 
@@ -51,9 +51,7 @@ Every adapter reads its env var in the constructor and stores the parsed whiteli
 | Adapter | Env Var | ID Type | Auth File |
 |---------|---------|---------|-----------|
 | Slack | `SLACK_ALLOWED_USER_IDS` | descriptor `allowlist`, enforced by the chat host | `packages/chat-slack/src/descriptor.ts` |
-| Telegram | `TELEGRAM_ALLOWED_USER_IDS` | `number[]` (positive integers) | `chat/telegram/auth.ts` |
 | GitHub | `GITHUB_ALLOWED_USERS` | `string[]` (lowercase normalized) | `forge/github/auth.ts` |
-| Discord | `DISCORD_ALLOWED_USER_IDS` | `string[]` (numeric snowflakes) | `community/chat/discord/auth.ts` |
 
 Each auth module exports `parseAllowedXxx(envValue)` and `isXxxAuthorized(userId, allowedIds)`. Empty whitelist = open access. On failure: log with `userId.slice(0, 4) + '***'` masking, then `return` silently (no error sent to user).
 
@@ -75,15 +73,13 @@ Bundled adapters use `splitIntoParagraphChunks(message, maxLength)` from `packag
 
 | Platform | Limit | Buffer | Effective Split At |
 |----------|-------|--------|-------------------|
-| Telegram | 4,096 | 200 | 3,896 |
 | GitHub | 65,000 | 500 | 64,500 |
-| Discord | 2,000 | 100 | 1,900 |
 
 Two-pass algorithm: split on `\n\n+` first, then `\n` for oversized paragraphs.
 
-### 5. `ensureThread()` is Usually a No-op
+### 5. `ensureThread()` is a No-op
 
-Only Discord creates real threads. Telegram and GitHub have no thread concept (or use inherent threading).
+GitHub and Web have no separate thread concept; an issue or PR already is the thread.
 
 ---
 
@@ -92,25 +88,6 @@ Only Discord creates real threads. Telegram and GitHub have no thread concept (o
 ### Slack (chat plugin)
 
 Slack is not a bundled adapter. It ships as the `@archon/chat-slack` chat plugin (`packages/chat-slack/`), which the server hosts through `@archon/chat-contract`. Its allowlist row above points at its descriptor; see `guides/publishing-plugins.md#chat-plugins` for the contract.
-
----
-
-### Telegram (`TelegramAdapter`)
-
-**File:** `packages/adapters/src/chat/telegram/adapter.ts`
-
-**Receiving:** Long polling via Telegraf `bot.launch()`. Constructor sets `handlerTimeout: Infinity` (line 31) to avoid 90s timeout on long AI operations. Launches with `dropPendingUpdates: true` to discard offline messages.
-
-**Conversation ID:** Numeric chat ID as string (`ctx.chat.id.toString()`).
-
-**Sending:** Two-stage markdown: converts to MarkdownV2 via `convertToTelegramMarkdown()`, sends with `parse_mode: 'MarkdownV2'`, falls back to `stripMarkdown()` on rejection. Helper functions in `chat/telegram/markdown.ts`.
-
-**Streaming mode:** `'stream'` by default, overridden via `TELEGRAM_STREAMING_MODE`.
-
-**Unique:**
-- Auth IDs are `number[]` (Telegram user IDs are numeric)
-- `handlerTimeout: Infinity` for long-running AI operations
-- `dropPendingUpdates: true` on launch
 
 ---
 
@@ -141,30 +118,6 @@ Slack is not a bundled adapter. It ships as the `@archon/chat-slack` chat plugin
 - Only adapter that calls `handleMessage()` directly (not via server.ts)
 - Has `ensureRepoReady()` for on-demand repo clone/sync
 - Builds `IsolationHints` with PR branch, SHA, fork detection
-
----
-
-### Discord (`DiscordAdapter`)
-
-**File:** `packages/adapters/src/community/chat/discord/adapter.ts`
-
-**Receiving:** discord.js WebSocket via `client.login()`. Gateway intents: `Guilds`, `GuildMessages`, `MessageContent`, `DirectMessages`. `Partials.Channel` required for DM support. Registers `Events.MessageCreate` listener in `start()`.
-
-**Conversation ID:** Channel ID string (Discord snowflake). Thread messages use the thread's own channel ID, so each thread is a separate conversation automatically.
-
-**`ensureThread()` — The only adapter with real implementation (line 195):**
-1. If already in a thread → return thread's `channelId`
-2. If in a DM → no threading, return unchanged
-3. Deduplication: checks `this.pendingThreads` map to prevent double creation
-4. Creates thread via `message.startThread()` with `autoArchiveDuration: OneDay`
-5. Thread name: first 97 chars of message content, fallback `'Bot Response'`
-
-**Streaming mode:** `'stream'` by default, overridden via `DISCORD_STREAMING_MODE`.
-
-**Unique:**
-- Real thread creation with deduplication map
-- `isBotMentioned(message)` checks `message.mentions.has(botUser)`
-- 2,000-char message limit (smallest of all platforms)
 
 ---
 
@@ -202,21 +155,6 @@ Slack is not a bundled adapter. It ships as the `@archon/chat-slack` chat plugin
 
 ## How Adapters Are Registered (`server/src/index.ts`)
 
-```
-1. Check env var: Boolean(process.env.XYZ_BOT_TOKEN)
-2. Instantiate: new XyzAdapter(token, streamingMode)
-3. Register handler: adapter.onMessage(async event => {
-     conversationId = getConversationId(event)
-     conversationId = await ensureThread(conversationId, event)
-     history = await fetchThreadHistory(event)  // optional
-     await lockManager.acquireLock(conversationId, async () => {
-       await handleMessage(adapter, conversationId, content, context)
-     })
-   })
-4. Start: await adapter.start()
-```
-
-GitHub is different — self-contained, handles its own lock acquisition internally.
-Web is always enabled (not conditional on env vars).
+GitHub starts when its env vars are set (see the configuration reference) and handles its own lock acquisition internally. Web is always enabled. Slack and any other chat platform are hosted through `@archon/chat-contract` from an installed plugin, not registered here.
 
 ---

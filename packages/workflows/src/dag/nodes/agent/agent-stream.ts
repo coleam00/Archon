@@ -3,6 +3,7 @@ import { DEFAULT_TOOL_CALL_ATTENTION_MS } from '../../../schemas/run-config';
 import type {
   IAgentProvider,
   MessageChunk,
+  ProviderAdmissionEvent,
   ProviderCapabilities,
   ResolvedModel,
   ResultChunk,
@@ -10,13 +11,13 @@ import type {
   TokenUsage,
 } from '@archon/provider-contract';
 import { sessionPreview } from '@archon/provider-contract';
-import type { AgentNode } from '../../../schemas';
+import type { AgentNode, LoopNode } from '../../../schemas';
 import {
   createProviderEventHandler,
   type AttemptEventSequence,
   type ProviderEventHandler,
 } from '../../../provider-events';
-import { createWatchdogResetRecorder, type WatchdogResetRecorder } from '../../../logger';
+import { createWatchdogResetRecorder } from '../../../logger';
 import { withIdleTimeout } from '../../../utils/idle-timeout';
 import { withStaleResumeRetry } from '../../../stale-resume';
 import { isEndTurnRequested } from '../../../end-turn-request';
@@ -27,47 +28,65 @@ import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
 import {
   shouldContinueStreamingForStatus,
-  lastNodeCancelCheck,
-  lastNodeActivityUpdate,
   CANCEL_CHECK_INTERVAL_MS,
   ACTIVITY_HEARTBEAT_INTERVAL_MS,
 } from '../../run-control';
-import type { NodeMcpResolution } from '../../provider-resolution';
 import {
   type TurnCutOff,
   type WatchdogReset,
   type StructuredOutputPass,
   providerReportedFailure,
+  admissionWait,
   assertResultBeforeSettlement,
   isProviderEvent,
 } from '../../ai-turn';
 
-/** What every stream pass of one agent attempt reads and never changes. */
+/**
+ * What every stream pass of one attempt reads. An agent node and a `loop:` iteration run
+ * their provider turns through the same passes; `loopIteration` marks the latter.
+ */
 export interface AgentPassContext {
   ctx: RunLayersContext;
-  node: AgentNode;
+  node: AgentNode | LoopNode;
+  /** Set when the turn is one iteration of a `loop:` node; failures and logs name it. */
+  loopIteration?: number;
   stepName: string;
   provider: string;
   capabilities: ProviderCapabilities;
-  nodeMcp: NodeMcpResolution;
+  /** The MCP servers the node itself configured. A loop node takes no `mcp:`, so none. */
+  configuredMcpServers: ReadonlySet<string>;
   aiClient: IAgentProvider;
-  /** The dispatcher's options: output_format and the budget cap are read from here. */
-  nodeOptions: SendQueryOptions | undefined;
-  /** What `sendQuery` receives: the node options plus the attempt's env, MCP file, abort signal and fork mode. */
+  /** What `sendQuery` receives: the node options (output_format and the budget cap are read here) plus the attempt's env, MCP file, abort signal and fork mode. */
   queryOptions: SendQueryOptions;
   /** Every pass of the attempt (a structured-output reask is a second pass) numbers its provider events from one sequence. */
   attemptEvents: AttemptEventSequence;
   nodeContext: SendMessageContext;
-  streamingMode: 'stream' | 'batch';
+  /**
+   * How the turn's text reaches the conversation: as it streams, or buffered for the caller
+   * to send once. `silent` sends nothing: a loop iteration on a batch platform, whose
+   * iterations are not node replies.
+   */
+  streamingMode: 'stream' | 'batch' | 'silent';
+  /** Rewrites a streamed chunk before it is sent; the loop strips its completion tags. */
+  presentText?: (text: string) => string;
   abortController: AbortController;
   idleTimeoutMs: number;
-  /** The throttle key of `lastNodeCancelCheck` and `lastNodeActivityUpdate`. */
-  nodeKey: string;
+  /** When this turn last read the run status, for throttling. */
+  statusCheckAt: number;
+  /**
+   * When run activity was last written, for throttling. A loop shares one across all its
+   * turns, so short iterations do not each write the run row.
+   */
+  activity: { at: number };
   nodeStartTime: number;
   /** False for a named resume, which never falls back to a fresh session. */
   staleResumeRetry: boolean;
+  /** Tells the conversation that a stale session was replaced by a fresh one. */
+  onStaleResume?: () => Promise<void>;
   /** The attempt's messages to a stalled session; each pass opens its own channel. */
   stallMessenger: ReturnType<typeof createStallMessenger>;
+  /** Records the attempt's waits for a provider slot (`slotWaitRecorder`). */
+  recordSlotWait: (event: ProviderAdmissionEvent) => void;
 }
 
 /**
@@ -94,7 +113,6 @@ export interface AgentAttemptState {
   /** What cut the last pass off before it settled, if anything did. */
   cutOff: TurnCutOff | undefined;
   lastWatchdogReset: WatchdogReset | undefined;
-  watchdogResets: WatchdogResetRecorder;
   /**
    * Task ids still live when the stream ended abnormally (idle timeout / operator cutoff / subprocess death),
    * recorded on the node_completed event so an incomplete node never masquerades as a clean
@@ -103,9 +121,32 @@ export interface AgentAttemptState {
   backgroundTasksIncomplete: string[];
   /** Whether the last pass ended on the provider's `settled`. Output without it means the turn was cut off, not finished. */
   settled: boolean;
+  /** The run status that stopped the stream, when the run stopped streaming mid-turn. */
+  stopStatus: string | undefined;
 }
 
-export function createAttemptState(ctx: RunLayersContext, nodeId: string): AgentAttemptState {
+/** How failures name the turn: the node, or the loop iteration. */
+export function turnSubject(pc: AgentPassContext): string {
+  return pc.loopIteration === undefined
+    ? `Node '${pc.node.id}'`
+    : `Loop '${pc.node.id}' iteration ${String(pc.loopIteration)}`;
+}
+
+/** The turn's log context: the node id, and the iteration for a loop turn. */
+function turnLog(pc: AgentPassContext): { nodeId: string; iteration?: number } {
+  return pc.loopIteration === undefined
+    ? { nodeId: pc.node.id }
+    : { nodeId: pc.node.id, iteration: pc.loopIteration };
+}
+
+/** The id a turn's watchdog resets are recorded under. */
+function watchdogId(pc: AgentPassContext): string {
+  return pc.loopIteration === undefined
+    ? pc.node.id
+    : `${pc.node.id}-iteration-${String(pc.loopIteration)}`;
+}
+
+export function createAttemptState(): AgentAttemptState {
   return {
     tokens: undefined,
     tokensUnknown: false,
@@ -123,9 +164,9 @@ export function createAttemptState(ctx: RunLayersContext, nodeId: string): Agent
     batchMessages: [],
     cutOff: undefined,
     lastWatchdogReset: undefined,
-    watchdogResets: createWatchdogResetRecorder(ctx.logDir, ctx.workflowRun.id, nodeId),
     backgroundTasksIncomplete: [],
     settled: false,
+    stopStatus: undefined,
   };
 }
 
@@ -133,11 +174,14 @@ function passChunks(
   pc: AgentPassContext,
   prompt: string,
   pass: StructuredOutputPass,
-  stallMessages: StallMessagePass
+  stallMessages: StallMessagePass,
+  onAdmission: (event: ProviderAdmissionEvent) => void
 ): AsyncGenerator<MessageChunk> {
-  const queryOptions: SendQueryOptions = stallMessages.turnMessages
-    ? { ...pc.queryOptions, turnMessages: stallMessages.turnMessages }
-    : pc.queryOptions;
+  const queryOptions: SendQueryOptions = {
+    ...pc.queryOptions,
+    onAdmission,
+    ...(stallMessages.turnMessages ? { turnMessages: stallMessages.turnMessages } : {}),
+  };
   // A same-session correction continues the thread this attempt wrote seconds ago, never a
   // fork of it. A stale-resume fallback would start a fresh session holding only the
   // correction text, so a failed resume here surfaces as the error it is.
@@ -151,7 +195,8 @@ function passChunks(
     pc.aiClient.sendQuery(prompt, pc.ctx.cwd, id, queryOptions);
   if (!pc.staleResumeRetry) return send(pass.resumeSessionId);
   return withStaleResumeRetry(send, pass.resumeSessionId, {
-    logContext: { workflowRunId: pc.ctx.workflowRun.id, nodeId: pc.node.id },
+    logContext: { workflowRunId: pc.ctx.workflowRun.id, ...turnLog(pc) },
+    ...(pc.onStaleResume ? { onRetry: pc.onStaleResume } : {}),
   });
 }
 
@@ -166,26 +211,34 @@ export async function runStreamPass(
   prompt: string,
   pass: StructuredOutputPass
 ): Promise<void> {
-  resetPass(pc, state, pass);
+  resetPass(state, pass);
   const stallMessages = pc.stallMessenger.openPass();
   const providerEvents = createPassEventHandler(pc, state, stallMessages);
   const shouldStopStream = stopCheck(pc, state, providerEvents, stallMessages);
+  const admission = admissionWait(pc.recordSlotWait);
+  const watchdogResets = createWatchdogResetRecorder(
+    pc.ctx.logDir,
+    pc.ctx.workflowRun.id,
+    watchdogId(pc)
+  );
   try {
     for await (const msg of withIdleTimeout(
-      passChunks(pc, prompt, pass, stallMessages),
+      passChunks(pc, prompt, pass, stallMessages, admission.onAdmission),
       pc.idleTimeoutMs,
       () => onIdleTimeout(pc, state),
       (msg, resetAt) => {
         const type = msg.type;
         state.lastWatchdogReset = { type, at: resetAt };
-        state.watchdogResets.observe(type, resetAt);
+        watchdogResets.observe(type, resetAt);
       },
       () =>
         !state.awaitingSettlement &&
         (providerEvents.hasOpenTools() ||
           (pc.capabilities.backgroundWork === 'reported' &&
-            providerEvents.liveSubtaskIds().length > 0)),
-      shouldStopStream
+            providerEvents.liveSubtaskIds().length > 0))
+          ? Infinity
+          : admission.heldUntil(),
+      () => shouldStopStream()
     )) {
       state.awaitingSettlement = awaitingTurnSettlement(state.awaitingSettlement, msg);
       assertResultBeforeSettlement(msg, state.awaitingSettlement, pc.provider);
@@ -193,7 +246,7 @@ export async function runStreamPass(
 
       if (msg.type === 'result') recordResult(pc, state, pass, msg);
       else if (isProviderEvent(msg)) await providerEvents.handle(msg);
-      const stopped = await shouldStopStream();
+      const stopped = await shouldStopStream(acceptsReply(msg));
       if (msg.type === 'result' && (!stopped || state.cutOff)) throwOnResultError(pc, msg);
       if (stopped) break;
 
@@ -209,6 +262,7 @@ export async function runStreamPass(
   } finally {
     stallMessages.close();
     await providerEvents.clearAttention();
+    await watchdogResets.flush();
   }
 
   // Stream ended with subtasks still live: the SDK subprocess died, the idle
@@ -220,7 +274,7 @@ export async function runStreamPass(
     state.backgroundTasksIncomplete = providerEvents.liveSubtaskIds();
     getLog().warn(
       {
-        nodeId: pc.node.id,
+        ...turnLog(pc),
         taskIds: state.backgroundTasksIncomplete,
         cutOff: state.cutOff,
         cancelled: pc.abortController.signal.aborted && !state.cutOff,
@@ -230,11 +284,15 @@ export async function runStreamPass(
   }
 }
 
-function resetPass(
-  pc: AgentPassContext,
-  state: AgentAttemptState,
-  pass: StructuredOutputPass
-): void {
+/**
+ * A result and the settlement that accepts it are checked against the run status at once:
+ * a run stopped since the last throttled check must not have this turn's reply accepted.
+ */
+function acceptsReply(msg: MessageChunk): boolean {
+  return msg.type === 'result' || msg.type === 'settled';
+}
+
+function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   state.outputText = '';
   state.structuredOutput = undefined;
   // A same-session correction stays in the thread: its id and the node's resumed origin carry over.
@@ -250,12 +308,8 @@ function resetPass(
   state.cutOff = undefined;
   state.lastWatchdogReset = undefined;
   state.settled = false;
-  state.watchdogResets = createWatchdogResetRecorder(
-    pc.ctx.logDir,
-    pc.ctx.workflowRun.id,
-    pc.node.id
-  );
   state.backgroundTasksIncomplete = [];
+  state.stopStatus = undefined;
 }
 
 function createPassEventHandler(
@@ -290,12 +344,13 @@ function createPassEventHandler(
     stepName: pc.stepName,
     attempt: pc.attemptEvents,
     stallMessages,
-    configuredMcpServers: pc.nodeMcp.kind === 'load' ? pc.nodeMcp.servers : new Set(),
+    configuredMcpServers: pc.configuredMcpServers,
     onMessageText: async text => {
       state.outputText += text; // ALWAYS capture for $node_id.output
       if (pc.streamingMode === 'stream') {
-        await safeSendMessage(platform, conversationId, text, nodeContext, nodeText);
-      } else {
+        const shown = pc.presentText ? pc.presentText(text) : text;
+        if (shown) await safeSendMessage(platform, conversationId, shown, nodeContext, nodeText);
+      } else if (pc.streamingMode === 'batch') {
         state.batchMessages.push(text);
       }
     },
@@ -303,7 +358,7 @@ function createPassEventHandler(
     // before the node blocks), so the batched reply before it goes out first. A
     // structured-output node is left alone: its batch is replaced by the parsed output.
     beforeWarning: async () => {
-      if (state.batchMessages.length === 0 || pc.nodeOptions?.outputFormat) return;
+      if (state.batchMessages.length === 0 || pc.queryOptions.outputFormat) return;
       await safeSendMessage(
         platform,
         conversationId,
@@ -325,24 +380,21 @@ function stopCheck(
   state: AgentAttemptState,
   providerEvents: ProviderEventHandler,
   stallMessages: StallMessagePass
-): () => Promise<boolean> {
-  const { ctx, node, nodeKey } = pc;
-  return async () => {
+): (force?: boolean) => Promise<boolean> {
+  const { ctx } = pc;
+  return async (force = false) => {
     await ctx.toolAttention.refresh();
     await providerEvents.refreshAttention();
     await stallMessages.check(providerEvents.stall());
     const tickNow = Date.now();
-    if (tickNow - (lastNodeCancelCheck.get(nodeKey) ?? 0) > CANCEL_CHECK_INTERVAL_MS) {
-      lastNodeCancelCheck.set(nodeKey, tickNow);
+    if (force || tickNow - pc.statusCheckAt > CANCEL_CHECK_INTERVAL_MS) {
+      pc.statusCheckAt = tickNow;
       try {
         const streamStatus = await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
         if (!shouldContinueStreamingForStatus(streamStatus)) {
+          state.stopStatus = streamStatus ?? 'deleted';
           getLog().info(
-            {
-              workflowRunId: ctx.workflowRun.id,
-              nodeId: node.id,
-              status: streamStatus ?? 'deleted',
-            },
+            { workflowRunId: ctx.workflowRun.id, ...turnLog(pc), status: state.stopStatus },
             'dag.stop_detected_during_streaming'
           );
           pc.abortController.abort();
@@ -355,7 +407,7 @@ function stopCheck(
         }
       } catch (cancelCheckErr) {
         getLog().warn(
-          { err: cancelCheckErr as Error, workflowRunId: ctx.workflowRun.id, nodeId: node.id },
+          { err: cancelCheckErr as Error, workflowRunId: ctx.workflowRun.id, ...turnLog(pc) },
           'dag.status_check_failed'
         );
       }
@@ -374,7 +426,7 @@ function onIdleTimeout(pc: AgentPassContext, state: AgentAttemptState): void {
   const lastReset = state.lastWatchdogReset;
   getLog().warn(
     {
-      nodeId: pc.node.id,
+      ...turnLog(pc),
       timeoutMs: pc.idleTimeoutMs,
       ...(lastReset
         ? { lastResetType: lastReset.type, lastResetAt: new Date(lastReset.at).toISOString() }
@@ -394,16 +446,17 @@ async function operatorEndedTurn(
   if (stall === undefined) return false;
   const runId = pc.ctx.workflowRun.id;
   if (!(await isEndTurnRequested(pc.ctx.deps.store, runId, stall))) return false;
-  getLog().warn({ workflowRunId: runId, nodeId: pc.node.id }, 'dag.turn_ended_by_operator');
+  getLog().warn({ workflowRunId: runId, ...turnLog(pc) }, 'dag.turn_ended_by_operator');
   return true;
 }
 
-/** Activity heartbeat, throttled to every 60s; only stale/zombie detection reads it. */
+/**
+ * Run activity heartbeat (`last_activity_at`), throttled to every 60s. Run status, the
+ * console's progress and tool-call attention, and a fan-out parent's orphan check read it.
+ */
 async function heartbeat(pc: AgentPassContext, tickNow: number): Promise<void> {
-  if (tickNow - (lastNodeActivityUpdate.get(pc.nodeKey) ?? 0) <= ACTIVITY_HEARTBEAT_INTERVAL_MS) {
-    return;
-  }
-  lastNodeActivityUpdate.set(pc.nodeKey, tickNow);
+  if (tickNow - pc.activity.at <= ACTIVITY_HEARTBEAT_INTERVAL_MS) return;
+  pc.activity.at = tickNow;
   const workflowRunId = pc.ctx.workflowRun.id;
   try {
     await pc.ctx.deps.store.updateWorkflowActivity(workflowRunId);
@@ -423,46 +476,54 @@ function recordResult(
     // A correction's resume is Archon's, not the node's: it must not record a fresh node as resumed.
     if (msg.resumed !== undefined && !pass.continuesThread) state.resumed = msg.resumed;
   }
-  recordResultUsage(pc.node.id, state, msg);
+  recordResultUsage(pc, state, msg);
   if (msg.stopReason !== undefined) state.stopReason = msg.stopReason;
   if (msg.numTurns !== undefined) state.numTurns = msg.numTurns;
   // Assigned UNCONDITIONALLY. A guarded assignment cannot CLEAR a stale value:
-  // Pi/Copilot reask loops yield several result chunks, and Pi omits resolvedModel
+  // Pi's reask loop yields several result chunks, and Pi omits resolvedModel
   // when its later assistant message has no responseModel — so an earlier attempt's
   // model would be persisted as the final attempt's answer. Fabricated attribution
   // is the exact defect #2314 exists to prevent; absence must stay absence.
   state.resolvedModel = msg.resolvedModel;
   if (msg.text !== undefined) {
     state.outputText = msg.text;
-    state.batchMessages.splice(0, state.batchMessages.length, msg.text);
+    // Only a batch turn sends its buffer; the other modes never fill it.
+    if (pc.streamingMode === 'batch') {
+      state.batchMessages.splice(0, state.batchMessages.length, msg.text);
+    }
   }
   state.structuredOutput = msg.structuredOutput;
 }
 
-function recordResultUsage(nodeId: string, state: AgentAttemptState, msg: ResultChunk): void {
+/**
+ * Folds a result's usage into the pass. A cost that is missing, non-finite or negative is
+ * never added and marks the cost partial, so the recorded cost is only a floor.
+ */
+function recordResultUsage(pc: AgentPassContext, state: AgentAttemptState, msg: ResultChunk): void {
   state.tokensUnknown ||= msg.tokensUnknown === true;
   if (state.tokensUnknown) {
     state.tokens = undefined;
   } else if (msg.tokens !== undefined) {
-    state.tokens = sumTokenUsage([...(state.tokens ? [state.tokens] : []), msg.tokens], {
-      nodeId,
-    });
+    state.tokens = sumTokenUsage(
+      [...(state.tokens ? [state.tokens] : []), msg.tokens],
+      turnLog(pc)
+    );
   }
   state.passSawResult = true;
-  if (msg.cost === undefined || !Number.isFinite(msg.cost)) state.costReportMissing = true;
+  const costValid = msg.cost !== undefined && Number.isFinite(msg.cost) && msg.cost >= 0;
+  if (!costValid) state.costReportMissing = true;
   if (msg.cost === undefined) return;
-  if (Number.isFinite(msg.cost)) {
+  if (costValid) {
     state.costUsd = (state.costUsd ?? 0) + msg.cost;
   } else {
-    getLog().warn({ nodeId, costUsd: msg.cost }, 'dag_node.usage_cost_non_finite_ignored');
+    getLog().warn({ ...turnLog(pc), costUsd: msg.cost }, 'dag_node.usage_cost_invalid_ignored');
   }
 }
 
 function throwOnResultError(pc: AgentPassContext, msg: ResultChunk): void {
-  const nodeId = pc.node.id;
   if (msg.failure !== undefined) {
-    throw providerReportedFailure(`Node '${nodeId}'`, msg.failure, pc.nodeOptions?.maxBudgetUsd, {
-      nodeId,
+    throw providerReportedFailure(turnSubject(pc), msg.failure, pc.queryOptions.maxBudgetUsd, {
+      ...turnLog(pc),
       durationMs: Date.now() - pc.nodeStartTime,
     });
   }
@@ -479,7 +540,7 @@ function throwOnResultError(pc: AgentPassContext, msg: ResultChunk): void {
   const errorsDetail = msg.errors?.length ? ` — ${msg.errors.join('; ')}` : '';
   getLog().error(
     {
-      nodeId,
+      ...turnLog(pc),
       errorSubtype: subtype,
       errors: msg.errors,
       ...(msg.sessionId ? { sessionIdPreview: sessionPreview(msg.sessionId) } : {}),
@@ -488,5 +549,5 @@ function throwOnResultError(pc: AgentPassContext, msg: ResultChunk): void {
     },
     'dag.node_sdk_error_result'
   );
-  throw new Error(`Node '${nodeId}' failed: SDK returned ${subtype}${errorsDetail}`);
+  throw new Error(`${turnSubject(pc)} failed: SDK returned ${subtype}${errorsDetail}`);
 }

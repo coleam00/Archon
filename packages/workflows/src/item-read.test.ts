@@ -1,14 +1,11 @@
+import { stoppedQueueItem } from './queue-items-without-run';
 import { describe, expect, test } from 'bun:test';
-import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
+import { readItem, readItemOfRun, readWindowItemOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
-import {
-  aggregateUsageReports,
-  itemRunUsageReport,
-  unknownRunUsageReport,
-} from './run-usage-report';
+import { aggregateUsageReports, unknownRunUsageReport } from './run-usage-report';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
 import type { ItemEnd } from './schemas/item-end';
@@ -97,9 +94,18 @@ const first = run('first', {
 });
 // The second run was started by the end of the first; its receipt holds that cause.
 const SECOND_RECEIPT = '5a4f7f9e-2b0e-4a4c-9d36-1c1f1f6f3a10';
+// It started on a pull request's head, which it records as it read it.
+const PR_HEAD = {
+  pr: { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 },
+  commit: 'c'.repeat(40),
+  ref: 'refs/pull/7/head',
+};
 const second = run('second', {
   started_at: new Date('2026-11-01T11:00:00.000Z'),
-  metadata: { resource_start: { receiptId: SECOND_RECEIPT, bindingId: 'review' } },
+  metadata: {
+    resource_start: { receiptId: SECOND_RECEIPT, bindingId: 'review' },
+    pr_head: PR_HEAD,
+  },
 });
 const child = asking('child', '2026-11-01T11:10:00.000Z', {
   parent_run_id: 'second',
@@ -222,6 +228,7 @@ const source: ItemReadSource = {
     getRunLimit: async () => null,
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
+    listPreparingStarts: async () => [],
     listItemStarts: async () => [],
     getStartReceipt: async id =>
       id === SECOND_RECEIPT
@@ -416,6 +423,7 @@ describe('reading an item', () => {
         outcome: 'built',
         startedAt: '2026-11-01T09:00:00.000Z',
         completedAt: '2026-11-01T09:30:00.000Z',
+        cancelledByNode: null,
         cause: null,
         awaitingExecution: null,
         startLimit: null,
@@ -423,14 +431,14 @@ describe('reading an item', () => {
           usd: 0.42,
           inputTokens: 1200,
           outputTokens: 300,
-          coverage: itemRunUsageReport(first, unknownRunUsageReport(first, 'history_absent'))
-            .coverage,
+          coverage: unknownRunUsageReport(first, 'history_absent').coverage,
         },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
       {
         id: 'second',
@@ -441,6 +449,7 @@ describe('reading an item', () => {
         outcome: null,
         startedAt: '2026-11-01T11:00:00.000Z',
         completedAt: null,
+        cancelledByNode: null,
         cause: { kind: 'run_ended', runId: 'first', sourceInstanceId: 'review-after-deliver' },
         awaitingExecution: null,
         startLimit: null,
@@ -448,14 +457,14 @@ describe('reading an item', () => {
           usd: null,
           inputTokens: null,
           outputTokens: null,
-          coverage: itemRunUsageReport(second, unknownRunUsageReport(second, 'history_absent'))
-            .coverage,
+          coverage: unknownRunUsageReport(second, 'history_absent').coverage,
         },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: PR_HEAD,
       },
     ]);
     // The children's questions are the item's, under their own run ids, oldest first; the
@@ -557,6 +566,11 @@ describe('reading an item', () => {
     });
     const unmerged = (holding: ItemEnd | null): ItemReadSource => ({
       ...source,
+      // The stop rule lists the failed run, which fails the item.
+      itemsWithoutRun: async () => {
+        const stop = await stoppedQueueItem(source.store, failed);
+        return stop === null ? [] : [stop];
+      },
       store: {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [failed], descendantIds: [] }),
@@ -714,6 +728,7 @@ describe('reading an item', () => {
       runLimit: null,
       startLimits: [],
       held: [],
+      preparing: [],
       waits: [],
       questions: [],
       answers: rulings,
@@ -793,6 +808,26 @@ describe('reading an item', () => {
     expect(read?.runs.map(row => [row.id, row.observes])).toEqual([
       ['first', false],
       ['observer', true],
+    ]);
+  });
+
+  test('a run ended by its own cancel node names the node and its reason; a cancel by the operator names none', async () => {
+    const ended = run('ended', {
+      status: 'cancelled',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+    });
+    const cancelled = run('cancelled', { status: 'cancelled' });
+    const halted: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        getItemRuns: async () => ({ item, runs: [ended, cancelled], descendantIds: [] }),
+      },
+    };
+    const read = await readItem(halted, item.projectKey, item.key);
+    expect(read?.runs.map(({ id, cancelledByNode }) => ({ id, cancelledByNode }))).toEqual([
+      { id: 'ended', cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' } },
+      { id: 'cancelled', cancelledByNode: null },
     ]);
   });
 
@@ -919,6 +954,27 @@ describe('reading an item', () => {
     ]);
   });
 
+  test("a run's item read for a page without spend is the listed item and reads no node events", async () => {
+    const asked = new Set<string>();
+    const watched: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        listEventsForRuns: async (ids, types) => {
+          for (const type of types) asked.add(type);
+          return source.store.listEventsForRuns(ids, types);
+        },
+      },
+    };
+    const listed = await readWindowItemOfRun(watched, 'child');
+    const whole = await readItem(source, item.projectKey, item.key);
+    if (listed === null || whole === null) throw new Error('Expected the item');
+    expect([...asked].filter(type => type.startsWith('node_'))).toEqual([]);
+    expect(listed).not.toHaveProperty('spend');
+    expect(listed.questions).toEqual(whole.questions);
+    expect(await readWindowItemOfRun(source, 'unrelated')).toBeNull();
+  });
+
   test('a run reads the item of its root, and a run with no item reads null', async () => {
     expect((await readItemOfRun(source, 'child'))?.item).toEqual(item);
     // Two levels down: the walk must reach the root, not stop at the first parent.
@@ -1020,6 +1076,12 @@ describe('reading an item', () => {
     };
     const read = await readItem(broken, item.projectKey, item.key);
     expect(read?.runs.map(row => row.id)).toEqual(['first', 'second']);
+    // The sum names only the own run that could not be read: the readable runs hold their own
+    // gaps, and the unreadable child is no run of the item.
+    expect(read?.runs[0].spend.coverage.usd.gaps).not.toEqual([]);
+    expect(read?.spend.coverage.usd.gaps).toEqual([
+      { runId: 'lost-root', reason: 'history_unavailable' },
+    ]);
     expect(read?.questions.map(question => heldRunOf(question)?.id)).toEqual(['child']);
     expect(read?.answers.map(answer => answer.kind !== 'ruling' && answer.runId)).toEqual([
       'first',
@@ -1103,8 +1165,10 @@ describe('reading an item', () => {
     expect(read?.skipped.map(start => [start.requestId, start.heldBehind])).toEqual([
       ['skipped-deliver', behindSecond],
     ]);
-    // The lost owner is reported on the starts held behind it, not as an open question.
-    expect(read?.questions).toEqual([]);
+    // The lost owner is also the item's open question, as attention lists it, and the item
+    // stands stopped at that run rather than running.
+    expect(read?.questions).toMatchObject([{ kind: 'owner_lost', run: { id: 'second' } }]);
+    expect(read?.standing).toMatchObject({ runId: 'second', state: 'stopped' });
   });
 });
 

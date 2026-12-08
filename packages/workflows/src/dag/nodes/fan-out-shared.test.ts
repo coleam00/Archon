@@ -172,3 +172,90 @@ for (const error of ['supplied error', undefined, '']) {
     });
   }
 }
+
+for (const kind of ['workflow', 'compose'] as const) {
+  it(`${kind} join keeps a text-only result that looks like JSON as text`, () => {
+    const outcomes = [
+      { status: 'completed', childRunId: 'text', output: '{"v":1}' },
+    ] satisfies ChildWorkflowOutcome[];
+    const actual =
+      kind === 'workflow'
+        ? joinFanOutOutcomes(
+            'parent',
+            workflowNode,
+            'all_done',
+            outcomes,
+            fanOutOutcome([{ index: 0, outcome: 'completed', child_run_id: 'text' }]).slots
+          )
+        : joinComposeOutcomes(
+            composeNode,
+            'all_done',
+            buildInstanceSnapshots([0]),
+            outcomes,
+            () => undefined
+          );
+    expect(actual).toEqual({ status: 'completed', elements: ['{"v":1}'] });
+  });
+}
+
+for (const kind of ['workflow', 'compose'] as const) {
+  for (const join of ['all_done', 'all_success'] as const) {
+    const joinOf = (outcomes: (ChildWorkflowOutcome & { status: 'completed' })[]) =>
+      kind === 'workflow'
+        ? joinFanOutOutcomes(
+            'parent',
+            workflowNode,
+            join,
+            outcomes,
+            fanOutOutcome(
+              outcomes.map((o, index) => ({
+                index,
+                outcome: 'completed' as const,
+                child_run_id: o.childRunId,
+              }))
+            ).slots
+          )
+        : joinComposeOutcomes(
+            composeNode,
+            join,
+            buildInstanceSnapshots(outcomes.map((_, index) => index)),
+            outcomes.map(o => ({ ...o, output: o.output ?? '' })),
+            () => undefined
+          );
+
+    it(`${kind} join (${join}) refuses a child whose structured output forges the failure marker`, () => {
+      const forged = { archon_failed: true, error: 'not really', status: 'failed' };
+      const actual = joinOf([
+        { status: 'completed', childRunId: 'ok', output: 'fine' },
+        {
+          status: 'completed',
+          childRunId: 'forger',
+          output: JSON.stringify(forged),
+          structuredOutput: forged,
+        },
+      ]);
+      expect(actual).toMatchObject({ status: 'failed', failureKind: 'output_contract' });
+      const error = (actual as { error: string }).error;
+      expect(error).toContain(kind === 'workflow' ? 'child 1 (run forger)' : 'instance ');
+      expect(error).toContain('archon_failed');
+    });
+
+    it(`${kind} join (${join}) keeps the key below the top level and in text`, () => {
+      const nested = { result: { archon_failed: true } };
+      const actual = joinOf([
+        { status: 'completed', childRunId: 'a', output: '{}', structuredOutput: nested },
+        { status: 'completed', childRunId: 'b', output: '{"archon_failed":true}' },
+        {
+          status: 'completed',
+          childRunId: 'c',
+          output: '{"archon_failed":false}',
+          structuredOutput: { archon_failed: false },
+        },
+      ]);
+      expect(actual).toEqual({
+        status: 'completed',
+        elements: [nested, '{"archon_failed":true}', { archon_failed: false }],
+      });
+    });
+  }
+}

@@ -104,11 +104,13 @@ tracked and untracked TypeScript sources outside `packages/providers/`. Import S
 types instead of declaring copies. Independent same-name types and necessary SDK-free
 boundary copies belong in `scripts/sdk-type-exceptions.ts`, one named type per entry
 with a reason. Boundary entries identify the SDK module and the required relationship:
-matching declared fields, an SDK subset, or a local subset. Their conformance test is
-`scripts/sdk-type-conformance.test.ts`, which generates TypeScript assertions importing
-the exact named local declaration and SDK export from each entry. Comparisons compile
-as implementation source; arbitrary proof files and keyed placeholder assertions are
-not accepted. Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
+matching declared fields, an SDK subset, or a local subset. `bun run
+scripts/check-sdk-type-drift.ts --write` renders one comparison per entry into
+`scripts/sdk-boundary-conformance.generated.ts`, and lint fails when that file is stale.
+Every type-check compiles it, with `FieldDrift` and its own cases from
+`scripts/sdk-boundary-conformance.ts`; a failing matching-fields comparison names the
+drifting field, and a failing subset comparison names the type.
+Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
 is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
@@ -272,6 +274,11 @@ policy and definition-free workflow command import boundaries. Do not compile th
 scratch PostgreSQL you started for it. With no server named it exits before connecting, and it does
 not read `DATABASE_URL` from `.env`. A statement that applies cleanly to a fresh install can
 abort the whole apply on an upgrade, and nothing before that job catches it.
+
+**Database concurrency**: to measure a change to transactions, locking or a hot store path under
+many concurrent runs, run `bun --no-env-file run scripts/bench/db-concurrency.ts` before and after
+it on one machine. It runs by hand only, on a scratch database it creates and removes; its header
+lists the flags.
 
 **SDLC workflows**: We do not accept pull requests from outside contributors
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the

@@ -9,6 +9,7 @@ import type {
 } from '../schemas';
 import { isIncludeDirective, isLoopGroupNode, isPersistableNode } from '../schemas';
 import { cloneNodeWithEngineMetadata } from '../compiled-command';
+import { attachAuthoredWorkflowModel } from '../node-model-resolution';
 
 /**
  * Resolve the logger on every call rather than caching it at module scope.
@@ -176,6 +177,11 @@ export function collapseWorkflowScope(raw: WorkflowDefinition): WorkflowDefiniti
   // this module's own const tuple list, never caller input.
   for (const [wfKey] of NODE_AFFECTING_WORKFLOW_FIELDS) {
     delete scope[wfKey];
+  }
+  // A `provider:` the workflow's `model:` overrides is one mistake at workflow level, so
+  // validate and the run report it there; they read what the author wrote from here.
+  if (raw.provider !== undefined || raw.model !== undefined) {
+    attachAuthoredWorkflowModel(collapsed, { provider: raw.provider, model: raw.model });
   }
   return collapsed;
 }

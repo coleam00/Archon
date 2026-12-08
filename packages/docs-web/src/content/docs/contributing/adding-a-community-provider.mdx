@@ -6,7 +6,8 @@ description: Publish an agent provider as an independently installed process plu
 Community providers ship from their authors' repositories as optional plugins. They
 attach through the provider contract without an import in Archon's registry. Claude,
 Codex, and Pi remain maintained in this repository. The bundled OpenCode and Copilot
-providers are deprecated: no Archon maintainer owns them.
+providers were removed; a community plugin may register the `opencode` or `copilot`
+id again.
 
 ## Implement the provider contract
 
@@ -43,9 +44,17 @@ case as an error. With the `settingSources` capability, the `project` and `user`
 sources gate those roots. A provider without `skillDiscovery` is validated against
 Archon's shared skill roots, and a missing skill is only a warning.
 
-A request's `systemPrompt` uses the provider's native system-instruction behavior (Copilot appends to its foundation prompt). Its
-`appendSystemPrompt` adds instructions to that prompt; a provider that cannot extend
-its prompt uses them as its system prompt, and a `systemPrompt` takes precedence.
+A request's `systemPrompt` uses the provider's native system-instruction behavior. It is
+a string or an array of strings; read its text with `systemPromptText` from
+`@archon/provider-contract`, which joins an array's parts with a blank line, so every
+provider sends the same instructions. The request carries the system prompt once:
+`nodeConfig` has no copy of it. Its `appendSystemPrompt` adds instructions to that
+prompt; a provider that cannot extend its prompt uses them as its system prompt, and a
+`systemPrompt` takes precedence.
+
+The spend limit, fallback model and output schema likewise travel once, on the request:
+`maxBudgetUsd`, `fallbackModel` and `outputFormat`. `nodeConfig` carries only settings
+that have no request field.
 
 ## Streaming event mapping
 
@@ -95,6 +104,13 @@ const descriptor: ProviderPluginDescriptor = {
 await serveProvider({ descriptor, create: () => new ExampleProvider() });
 ```
 
+`credentials.specs` lists each vendor credential the provider consumes, as
+`{ vendor, displayName, kinds, envVars? }`. `envVars` names the environment variables
+the provider reads for that vendor. The Settings page and `GET /api/auth/providers`
+count a provider as authenticated from the server environment only when one of those
+names is set, so a
+spec without `envVars` is never ready from install env alone.
+
 `capabilities` must provide the full `ProviderCapabilities` shape. The descriptor's
 `configSchema` is the fallback for all configuration scopes within protocol 2. Protocol-1
 plugins and hosts must update to protocol 2 before they can initialize together.
@@ -126,6 +142,31 @@ the first slash in a structured reference. These helpers generate the
 `x-archon-normalize` annotation and the matching in-process transform from one
 owner. Scoped process registration applies normalization after validation. Credential lookup has only a model: alternative run branches must agree on its normalization, or lookup returns no vendor.
 
+`z.toJSONSchema` also drops Zod error messages, so declare a field's message with
+`withConfigError` from `@archon/provider-contract`:
+
+```ts
+withConfigError('expected a or b', error => z.enum(['a', 'b'], { error })).optional()
+```
+
+It gives the string to the in-process schema and writes it to the `x-archon-error`
+annotation in the descriptor. A descriptor written by hand can set `x-archon-error`
+directly. The host reports the message for any failure at that field, so state everything
+the field accepts. A field without the annotation gets a generic message.
+
+The host uses the message only when one schema validates the field. It reports a generic
+message where another rule could have refused the value:
+
+- The annotation is inside an `allOf`, `anyOf` or `oneOf` member. Annotate the node that
+  holds the keyword instead.
+- Several property rules apply to the key: a declared property that also matches
+  `patternProperties`, or several matching patterns. When an object sets `propertyNames`,
+  its `additionalProperties` rule applies to declared properties too.
+
+The host also does not read annotations inside a draft-07 tuple, where `items` is an array.
+Use `prefixItems`, which `z.toJSONSchema` writes by default. An annotation on the tuple
+field itself is reported when the field is refused as a whole, such as a value that is not
+an array, but not when one item is refused.
 
 Keep `configSchema` as the fallback schema for install, run, and snapshot when
 `config` is omitted. This fallback is part of protocol 2; it does not provide

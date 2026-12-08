@@ -161,7 +161,7 @@ For the PostgreSQL container, use the service name as the host:
 DATABASE_URL=postgresql://postgres:postgres@postgres:5432/remote_coding_agent
 ```
 
-Platform tokens (`TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `GH_TOKEN`, `WEBHOOK_SECRET` and so on) are covered in each adapter's page under [Adapters](/adapters/). For a GitHub webhook, the payload URL is `https://archon.example.com/webhooks/github`; see [GitHub](/adapters/github/).
+Platform tokens (`SLACK_BOT_TOKEN`, `GH_TOKEN`, `WEBHOOK_SECRET` and so on) are covered in each adapter's page under [Adapters](/adapters/). For a GitHub webhook, the payload URL is `https://archon.example.com/webhooks/github`; see [GitHub](/adapters/github/).
 
 ## Profiles
 
@@ -280,7 +280,7 @@ On every start the entrypoint fixes ownership of both paths, touching only files
 
 - `ARCHON_HOME` has no effect inside the container, which always uses `/.archon`. Use `ARCHON_DATA` to choose where that lives on the host.
 - A bind-mounted home starts with an empty `~/.gitconfig`, because Docker copies image content into new named volumes but never into bind mounts. The entrypoint still adds the `safe.directory` entries Archon needs. Set your Git identity with `git config --global` inside the container.
-- `safe.directory` entries added at runtime stay in the home volume, even after the checkout is gone. Archon never removes them, because concurrent setup may rely on the same entry. See [Git directory trust](/reference/security/#git-directory-trust).
+- Archon adds a `safe.directory` entry at runtime only for a path Git would refuse on ownership, and removes a worktree's entry when it destroys the worktree. Entries for clones, and entries from earlier versions, stay in the home volume after the checkout is gone. See [Git directory trust](/reference/security/#git-directory-trust).
 - To keep Pi's data on the data volume, set `PI_CODING_AGENT_DIR=/.archon/pi` before the container starts.
 - To wipe the home volume: `docker compose down && docker volume rm archon_archon_user_home`.
 
@@ -388,7 +388,7 @@ Use the same profiles you deployed with. The app applies schema changes on start
 
 ### App exits with `no_ai_credentials`
 
-The server found no Claude credential and no Codex credential. Set `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_API_KEY`, or `ARCHON_CODEX_ID_TOKEN` with `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
+The server found no Claude credential and no Codex credential. The log's `checked` field lists the env names it accepts for each provider. Set one of them; the Codex setup alternative needs two values, `ARCHON_CODEX_ID_TOKEN` and `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
 
 ### Caddy fails with "not a directory"
 

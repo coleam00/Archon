@@ -14,6 +14,11 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { pool } from './connection';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { attentionQueueSource } from '../operations/attention-queue';
+import { ask } from './item-asks.conformance';
+import { checks, HEAD } from './item-waits.conformance';
+import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -24,7 +29,10 @@ import {
 const LIMIT = { name: 'check', starts: 3, resetOn: 'plan' };
 
 type Harness = WorkflowStoreHarness;
-type LimitFields = Pick<ResourceStartBindingIntent, 'limit' | 'grants'>;
+type LimitFields = Pick<
+  ResourceStartBindingIntent,
+  'limit' | 'grants' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
+> & { inputs?: Record<string, string> };
 
 /**
  * Starts on items through the real receipt, preparation and admission path. Nothing here
@@ -61,8 +69,17 @@ export function starts(harness: Harness) {
           runAsUserId: 'operator',
           resource: 'resource',
           overlap: 'queue',
-          launch: { cwd: '/c', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
-          ...fields,
+          launch: {
+            cwd: '/c',
+            workflowName: 'w',
+            inputs: fields.inputs ?? {},
+            isolation: { kind: 'in-place' },
+          },
+          ...(fields.limit ? { limit: fields.limit } : {}),
+          ...(fields.grants ? { grants: fields.grants } : {}),
+          ...(fields.eventInputs ? { eventInputs: fields.eventInputs } : {}),
+          ...(fields.checkoutFrom ? { checkoutFrom: fields.checkoutFrom } : {}),
+          ...(fields.checkoutPr ? { checkoutPr: fields.checkoutPr } : {}),
         },
       ],
     });
@@ -121,6 +138,10 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const unstarted = await admit();
       await store.cancelWorkflowRun(unstarted);
       const itemId = (await store.getWorkflowRun(unstarted))?.item_id ?? '';
+      expect(await standing(itemId)).toMatchObject({ used: 0, left: 1 });
+      // Failed at launch, before any claim: nothing ran either.
+      const launchFailed = await admit();
+      await store.failWorkflowRun(launchFailed, 'the launch failed');
       expect(await standing(itemId)).toMatchObject({ used: 0, left: 1 });
       // Claimed, then cancelled: it ran, so it counts.
       const ran = await admit();
@@ -213,6 +234,91 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         summary: null,
         limit: { ...limit, granted: 0, used: 1, bindingId: 'binding', workflow: 'w' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  for (const left of ['ask', 'wait'] as const)
+    test(`a start refused at its limit while its causing run has an open ${left} shows once the ${left} closes`, async () => {
+      const harness = await makeHarness();
+      try {
+        const { store } = harness;
+        const { start } = starts(harness);
+        const limit = { name: 'check', starts: 1 };
+        const first = await start('s', { limit });
+        if (first.result?.status !== 'admitted') throw new Error('Expected admitted');
+        const ended = first.result.runId;
+        await store.claimPendingWorkflowRun(ended);
+        await store.completeWorkflowRun(
+          ended,
+          { duration_ms: 1 },
+          undefined,
+          left === 'ask' ? { asks: [ask('Keep the flag?')] } : { waits: [checks(HEAD)] }
+        );
+        const refused = await start('s', { limit }, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
+        expect(refused.result?.status).toBe('refused');
+        const stopped = { ...limit, granted: 0, used: 1, bindingId: 'binding', workflow: 'w' };
+        // Recorded at once, whatever the run left open.
+        const run = await store.getWorkflowRun(ended);
+        expect(readItemStopped(run?.metadata ?? {})?.limit).toEqual(stopped);
+        const source = attentionQueueSource(store, {
+          findLatestByCodebaseAndWorkingPath: async () => null,
+        });
+        const stops = async () =>
+          (await listAttentionQueue(source)).filter(
+            item => 'kind' in item && item.kind === 'stopped'
+          );
+        // The open ask or wait is what the item waits on; a limit alone names no refused
+        // start, so the stop waits for it.
+        expect(await stops()).toEqual([]);
+
+        if (left === 'ask') {
+          const [open] = await store.listOpenItemAsks();
+          if (open === undefined || !('id' in open)) throw new Error('Expected an open ask');
+          await store.withdrawItemAsk({ askId: open.id, via: 'cli', by: null, fromRun: null });
+        } else {
+          expect(await store.withdrawItemWaits(ended)).toMatchObject({ kind: 'withdrawn' });
+        }
+        // Nothing started on the item since, so attention lists the stop with its limit.
+        expect(await stops()).toEqual([
+          expect.objectContaining({
+            stoppedIn: expect.objectContaining({ runId: ended }),
+            limit: stopped,
+          }),
+        ]);
+      } finally {
+        await harness.close();
+      }
+    });
+
+  test('a linked start refused at its limit shows on the item it was for', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start, admitted } = starts(harness);
+      const limit = { name: 'check', starts: 1 };
+      // A run that ended on `source` causes starts on `target`, as a linked binding does.
+      const ended = await admitted('source', {});
+      const cause = { source: RUN_ENDED_SOURCE_ACTOR, id: ended };
+      await admitted('target', { limit });
+      const refused = await start('target', { limit }, cause);
+      expect(refused.result?.status).toBe('refused');
+
+      // The source run's own item reached no limit: nothing of this is on its stop.
+      expect(readItemStopped((await store.getWorkflowRun(ended))?.metadata ?? {})).toBeUndefined();
+      const listed = (await listStoredRefusedStarts()).filter(entry => entry.itemKey === 'target');
+      expect(listed.map(entry => [entry.receiptId, entry.refusal])).toEqual([
+        [
+          refused.receiptId,
+          expect.objectContaining({
+            reason: 'start_limit',
+            limit: expect.objectContaining({ name: 'check' }),
+          }),
+        ],
+      ]);
+      // A limit counts on the item it was for, so no run on another item caused it there.
+      expect(listed.map(entry => entry.causedBy)).toEqual([null]);
     } finally {
       await harness.close();
     }

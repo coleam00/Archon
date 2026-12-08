@@ -1,11 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
-import type {
-  AgentCredentialStatus,
-  AgentCredentials,
-  OpencodeCredentialProvider,
-  ProviderKeyConnection,
-} from '../skills';
+import type { AgentCredentialStatus, AgentCredentials, ProviderKeyConnection } from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import {
@@ -47,11 +42,10 @@ function ambientSource(vendor: string): string {
 /**
  * One agent card for the Settings → Agents panel (#1956). Renders the agent's
  * credential surface from the grouped GET /api/auth/providers matrix:
- * - static single-credential agents (Claude/Codex/Copilot): all rows inline;
+ * - static single-credential agents (Claude/Codex): all rows inline;
  * - Pi: connected/install-env rows + a searchable "Add backend…" picker over
  *   the rest, ambient chains as status-only rows at the bottom;
- * - dynamic agents (OpenCode): collapsed until an explicit "Load backends"
- *   action hits the heavyweight introspection endpoint.
+ * - dynamic agents: no rows; the agent resolves its credentials at runtime.
  *
  * `connectEnabled` is false when per-user keys are unavailable
  * (no TOKEN_ENCRYPTION_KEY) — cards stay visible as status display, but every
@@ -74,9 +68,9 @@ export function AgentCredentialCard({
   const [loginVendor, setLoginVendor] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
-  // Guards only the card's own async action (disconnect). KeyConnectForm and
-  // OpencodeBackends carry their own refs — their lifetimes are shorter than
-  // the card's (they unmount when the inline flow closes).
+  // Guards only the card's own async action (disconnect). KeyConnectForm
+  // carries its own ref — its lifetime is shorter than the card's (it
+  // unmounts when the inline flow closes).
   const cancelledRef = useCancelledRef();
 
   const disconnect = async (vendor: string): Promise<void> => {
@@ -198,7 +192,13 @@ export function AgentCredentialCard({
         </span>
       </div>
 
-      {agent.catalog === 'dynamic' ? <OpencodeBackends /> : renderStaticCredentials()}
+      {agent.catalog === 'dynamic' ? (
+        <p className="text-console-12 text-text-tertiary">
+          This agent resolves its credentials at runtime; Archon stores none for it.
+        </p>
+      ) : (
+        renderStaticCredentials()
+      )}
 
       {message !== null ? <p className="font-mono text-console-11 text-error">{message}</p> : null}
     </div>
@@ -473,113 +473,6 @@ function BackendPicker({
       ) : null}
       {searching && matches.length === 0 ? (
         <p className="px-1 font-mono text-console-11 text-text-tertiary">No backend matches.</p>
-      ) : null}
-    </div>
-  );
-}
-
-type OpencodePhase = 'idle' | 'loading' | 'loaded' | 'error';
-
-/**
- * OpenCode's dynamic backend list. The introspection endpoint is heavyweight
- * (it boots the embedded runtime), so nothing loads until the user explicitly
- * asks; any load failure (503 runtime-unavailable, network error, timeout)
- * gets a retry affordance instead of a dead card.
- */
-function OpencodeBackends(): ReactElement {
-  const [phase, setPhase] = useState<OpencodePhase>('idle');
-  const [providers, setProviders] = useState<OpencodeCredentialProvider[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const cancelledRef = useCancelledRef();
-
-  const load = async (): Promise<void> => {
-    setPhase('loading');
-    setError(null);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const result = await Promise.race([
-        skill.listOpencodeCredentials(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error('Timed out waiting for the OpenCode runtime — retry.'));
-          }, skill.OPENCODE_LOAD_TIMEOUT_MS);
-        }),
-      ]);
-      if (cancelledRef.current) return;
-      setProviders(result);
-      setPhase('loaded');
-    } catch (e: unknown) {
-      if (cancelledRef.current) return;
-      setError(e instanceof Error ? e.message : 'Failed to load OpenCode backends.');
-      setPhase('error');
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-2 text-console-12">
-      <p className="text-text-tertiary">
-        Backends and connection state come from the embedded OpenCode runtime. Connections are
-        install-wide, not per-user.
-      </p>
-
-      {phase === 'idle' ? (
-        <button type="button" onClick={() => void load()} className={`${GHOST_BUTTON} self-start`}>
-          Load backends
-        </button>
-      ) : null}
-
-      {phase === 'loading' ? (
-        <p className="font-mono text-console-11 text-text-tertiary">
-          Loading backends… (starting the OpenCode runtime can take a moment)
-        </p>
-      ) : null}
-
-      {phase === 'error' ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="font-mono text-console-11 text-error">{error}</p>
-          <button type="button" onClick={() => void load()} className={GHOST_BUTTON}>
-            Retry
-          </button>
-        </div>
-      ) : null}
-
-      {phase === 'loaded' ? (
-        <>
-          <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto">
-            {providers.map(p => (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded border border-border bg-surface-inset px-3 py-2"
-              >
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="font-medium text-text-primary">{p.name}</span>
-                  <span className="font-mono text-console-10 text-text-tertiary">{p.id}</span>
-                  {p.connected ? (
-                    <span className="font-mono text-console-11 text-success">connected</span>
-                  ) : null}
-                </span>
-                <span className="flex shrink-0 items-baseline gap-2 font-mono text-console-10 text-text-tertiary">
-                  <span>
-                    {p.modelCount} model{p.modelCount === 1 ? '' : 's'}
-                  </span>
-                  {p.authMethods.length > 0 ? (
-                    <span>{p.authMethods.map(m => m.label).join(' · ')}</span>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className={`${GHOST_BUTTON} self-start`}
-          >
-            Refresh
-          </button>
-        </>
       ) : null}
     </div>
   );

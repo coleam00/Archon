@@ -4,6 +4,7 @@ import {
   isComposeFanOutNode,
   isIncludeDirective,
   isLoopGroupNode,
+  isWaitNode,
   isWorkflowNode,
   loopGroupOutputNodes,
 } from '../schemas';
@@ -12,6 +13,7 @@ import { declaredFieldsFromSchema, outputFieldConstraints } from '../output-ref'
 import { compileOutputSchema } from '../structured-output';
 import { declaredOutcome, outcomeValues, stringEnumValues } from '../completed-outcome';
 import { itemAsksJsonSchema } from '../schemas/item-ask';
+import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { itemWaitsJsonSchema } from '../schemas/item-wait';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -40,6 +42,19 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
     return 'Workflow declares returns.ends but no returns.outcome; returns.ends names outcomes, so it needs returns.outcome';
   if (ends !== undefined && observesItem(workflow))
     return 'Workflow declares both observes: true and returns.ends; a run that observes an item is not one of its steps, so it never ends the item';
+  for (const node of asksNodes(workflow.nodes)) {
+    const error = asksNodeError(node, workflow.returns, declared);
+    if (error !== null) return error;
+  }
+  return returnsNodeError(workflow, declared);
+}
+
+/** Why the returns node cannot carry the properties the contract declares, or null. */
+function returnsNodeError(
+  workflow: ContractWorkflow,
+  declared: readonly DeclaredResultField[]
+): string | null {
+  const ends = workflow.result?.ends;
   const [first] = declared;
   if (first === undefined) return null;
   if (workflow.returns === undefined)
@@ -165,6 +180,57 @@ function selectedNodeShapeError(
   return null;
 }
 
+/** The nodes that declare `asks: true`, loop bodies included. */
+function asksNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+  return nodes.flatMap(node => {
+    if (isIncludeDirective(node)) return [];
+    const body = isLoopGroupNode(node) ? asksNodes(node.loop_group.nodes) : [];
+    return node.asks === true ? [...body, node] : body;
+  });
+}
+
+/**
+ * Why an `asks: true` node cannot carry the engine's `asks` property, or null. Whether that
+ * property is the engine's schema is not checked here: this runs on expanded workflows too,
+ * whose inlined nodes carry the child's schema until the workflow is resolved. An authored
+ * property is refused when the file is parsed.
+ */
+function asksNodeError(
+  node: DagNode,
+  returns: string | undefined,
+  declared: readonly DeclaredResultField[]
+): string | null {
+  const subject = `Node '${node.id}': asks: true`;
+  // A wait's output is the engine's own contract; it writes no asks.
+  if (isWaitNode(node))
+    return `${subject} is not supported on a wait node: its output is fixed by the engine`;
+  // A loop_group's output_format is never enforced and a workflow: node may declare none,
+  // so both are refused here.
+  const error = objectOutputError(subject, node.id, NODE_ASKS_PROPERTY, node);
+  if (error !== null || node.id !== returns) return error;
+  const carried = declared.find(({ key, field }) => key === 'asks' || field === NODE_ASKS_PROPERTY);
+  return carried === undefined
+    ? null
+    : `${subject} on the returns node, whose returns.${carried.key} already names '${carried.field}'; drop asks: true (returns.asks gives the returns node the ask schema)`;
+}
+
+/** Why a node cannot carry a property the engine adds: its output is no object the engine enforces. */
+function objectOutputError(
+  subject: string,
+  nodeId: string,
+  field: string,
+  node: DagNode
+): string | null {
+  const schema = node.output_format;
+  if (schema === undefined || !isOutputFormatEnforced(node)) {
+    return `${subject} needs node '${nodeId}' to declare an output_format the engine enforces; give it an object output_format`;
+  }
+  if (!outputFieldConstraints(schema, field).object) {
+    return `${subject} requires node '${nodeId}' output_format to declare type: object`;
+  }
+  return null;
+}
+
 /**
  * An asks or waits property is the engine's: the node declares an object output, and the
  * property is either absent (the loader adds it) or exactly the engine's schema, which it is
@@ -177,14 +243,9 @@ function validateEngineFieldSchema(
   node: DagNode,
   engineSchema: Record<string, unknown>
 ): string | null {
-  const schema = node.output_format;
-  if (schema === undefined || !isOutputFormatEnforced(node)) {
-    return `${subject} selects node '${nodeId}', but that node declares no output_format the engine enforces; give it an object output_format`;
-  }
-  if (!outputFieldConstraints(schema, field).object) {
-    return `${subject} requires node '${nodeId}' output_format to declare type: object`;
-  }
-  const properties = schema.properties;
+  const shapeError = objectOutputError(subject, nodeId, field, node);
+  if (shapeError !== null) return shapeError;
+  const properties = node.output_format?.properties;
   const declared =
     properties !== null && typeof properties === 'object' && !Array.isArray(properties)
       ? (properties as Record<string, unknown>)[field]
