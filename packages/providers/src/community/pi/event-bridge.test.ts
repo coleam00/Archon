@@ -853,28 +853,19 @@ describe('bridgeSession usage covers every model call of the prompt', () => {
   test('a result Pi hands over malformed fails the turn with the original error instead of hanging', async () => {
     // A usage without `cost` makes building the result throw inside the prompt's settle
     // handler. The turn must end with that error, not wait forever.
-    const turn = (async (): Promise<unknown> => {
-      try {
-        for await (const _chunk of bridgeSession(
-          makeSession([
-            agentEnd([
-              {
-                role: 'assistant',
-                content: [],
-                stopReason: 'stop',
-                usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
-              },
-            ]),
-          ]),
-          'prompt'
-        )) {
-          // drain
-        }
-        return 'completed';
-      } catch (error) {
-        return error;
-      }
-    })();
+    const turn = collect([
+      agentEnd([
+        {
+          role: 'assistant',
+          content: [],
+          stopReason: 'stop',
+          usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
+        },
+      ]),
+    ]).then(
+      () => 'completed',
+      (error: unknown) => error
+    );
     const outcome = await Promise.race([
       turn,
       new Promise(resolve => setTimeout(() => resolve('hung'), 1000)),
