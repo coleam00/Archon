@@ -78,3 +78,49 @@ test('one reader picks up a forge config fixed after a failed read, and then kee
   writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
   expect((await reader.prChecks(ask)).revision).toBe('waited-commit');
 });
+
+test('a remote no plugin claimed is read with a plugin added for it, without a restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
+  roots.push(root);
+  const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
+  writeFileSync(join(root, 'config.yaml'), 'forge:\n  scanPath: false\n  plugins: []\n');
+  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const ask = { remote: 'https://forge.example/a/b.git', number: 7, revision: 'waited-commit' };
+  await expect(reader.prChecks(ask)).rejects.toMatchObject({ kind: 'no_plugin_for_host' });
+  writeFileSync(
+    join(root, 'config.yaml'),
+    `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "checks"]\n`
+  );
+  expect((await reader.prChecks(ask)).revision).toBe('waited-commit');
+});
+
+test('a fresh config whose resolve works but whose credentialed read is refused is not kept', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
+  roots.push(root);
+  const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
+  // The fixture resolves every remote, so only the credentialed read depends on the token.
+  const write = (tokenEnv: string): void => {
+    writeFileSync(
+      join(root, 'config.yaml'),
+      `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "checks"]\n      token_env: ${tokenEnv}\n`
+    );
+  };
+  const reader = hostSourceForgeReader({
+    HOME: root,
+    ARCHON_HOME: root,
+    PATH: '',
+    TEST_FORGE_TOKEN: 'token',
+  });
+  const working = { remote: 'https://forge.example/a/b.git', number: 7, revision: 'r' };
+  const other = { remote: 'https://forge.example/c/d.git', number: 8, revision: 'r' };
+  write('MISSING_TOKEN');
+  await expect(reader.prChecks(working)).rejects.toMatchObject({ kind: 'no_credential' });
+  await expect(reader.prChecks(other)).rejects.toMatchObject({ kind: 'no_credential' });
+  write('TEST_FORGE_TOKEN');
+  expect((await reader.prChecks(working)).revision).toBe('r');
+  // The file breaks again before the other remote retries: its resolve works with it, its
+  // checks read does not, so the config the working remote reads with stays.
+  write('MISSING_TOKEN');
+  await expect(reader.prChecks(other)).rejects.toMatchObject({ kind: 'no_credential' });
+  expect((await reader.prChecks(working)).revision).toBe('r');
+});

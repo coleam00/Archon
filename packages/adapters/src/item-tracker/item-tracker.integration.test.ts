@@ -444,6 +444,42 @@ test('a forge config refused while the server runs is checked again once a minut
   expect(events(lines, 'item_tracker.misconfigured')).toBe(1);
 });
 
+test('a project whose activation write fails after its forge check passes is checked again once a minute', async () => {
+  let clock = 0;
+  let passing = false;
+  let checks = 0;
+  const fake = fakeForge();
+  const forge: ItemTrackerForge = {
+    ...fake.forge,
+    check: async () => {
+      checks++;
+      return passing
+        ? { ok: true, host: 'github.com', plugin: { name: 'fake', version: '1' } }
+        : { ok: false, error: { kind: 'no_credential', message: 'no token' } };
+    },
+  };
+  const tracker = await activeTracker(forge, trackerConfig(), () => clock);
+  expect(checks).toBe(1);
+  passing = true;
+  const table = 'remote_agent_item_tracker_destinations';
+  await getDatabase().query(`ALTER TABLE ${table} RENAME TO ${table}_away`);
+  clock = 60_000;
+  expect(await tracker.scan()).toMatchObject([{ project: PROJECT, outcome: 'failed' }]);
+  expect(checks).toBe(2);
+  clock = 60_001;
+  expect(await tracker.scan()).toMatchObject([
+    { project: PROJECT, outcome: 'misconfigured', errorKind: 'activation_failed' },
+  ]);
+  clock = 119_999;
+  await tracker.scan();
+  expect(checks).toBe(2);
+  await getDatabase().query(`ALTER TABLE ${table}_away RENAME TO ${table}`);
+  clock = 120_000;
+  expect(await tracker.scan()).toMatchObject([{ project: PROJECT, outcome: 'scanned' }]);
+  expect(checks).toBe(3);
+  expect(tracker.health()).toEqual([{ id: `tracker:${PROJECT}`, state: 'active' }]);
+});
+
 test('a forge config fixed while the server runs turns the project active on a later pass, and a broken file does not reach a working project', async () => {
   let clock = 0;
   writeForgeConfig('MISSING_TOKEN');
