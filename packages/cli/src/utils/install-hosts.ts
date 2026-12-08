@@ -12,7 +12,6 @@ import { drainResourceStartHost } from '@archon/core/workflows/resource-start-ho
 import { getTriggersPath, readTriggerFileHosts } from '@archon/core/workflows/run-ended';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { engineChangedSinceLoad } from './engine-fingerprint';
-import { sanitizeCredentials } from '@archon/core/utils/credential-sanitizer';
 import {
   collectCredentialValues,
   redactCredentialValues,
@@ -94,6 +93,6 @@ export function drainFailureReasons(errors: readonly unknown[]): string {
   const credentials = collectCredentialValues(process.env);
   return errors
     .flatMap(messages)
-    .map(message => sanitizeCredentials(redactCredentialValues(message, credentials)))
+    .map(message => redactCredentialValues(message, credentials))
     .join('; ');
 }

@@ -18,8 +18,19 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
-import { sanitizeCredentials } from '@archon/core/utils/credential-sanitizer';
+import {
+  collectCredentialValues,
+  redactCredentialValues,
+} from '@archon/paths/credential-redaction';
 import { getLog } from './api-route-kit';
+
+/**
+ * A project remote as the cache keys hold it, cleaned of credentials. The route and this file's
+ * loader both key through it, so a stored key still matches the one a request builds.
+ */
+export function remoteKey(remote: string): string {
+  return redactCredentialValues(remote, collectCredentialValues(process.env));
+}
 
 /** One kept answer and when it settled, as the route's caches hold it. */
 export interface Kept<T> {
@@ -154,7 +165,7 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
     // credentials it carried: the key is cleaned as the route cleans it, so the answer is
     // kept and the credentials are never written back (#286).
     for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
-      const key = sanitizeCredentials(stored);
+      const key = remoteKey(stored);
       if (!issues.has(key)) issues.set(key, entry);
     }
     for (const [key, entry] of entries(parsed.changes, changeEntry))

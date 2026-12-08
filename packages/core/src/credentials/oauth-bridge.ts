@@ -22,7 +22,10 @@ import {
   type OAuthCredentials as DeliveryOAuthCredentials,
 } from './delivery';
 import { persistProviderOAuth } from './connect-service';
-import { sanitizeCredentials, sanitizeError } from '../utils/credential-sanitizer';
+import {
+  collectCredentialValues,
+  redactCredentialValues,
+} from '@archon/paths/credential-redaction';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -333,18 +336,20 @@ function settleLogin(
         return;
       }
       const rawMessage = err instanceof Error ? err.message : 'OAuth login failed.';
+      const credentials = collectCredentialValues(process.env);
       if (session.status !== 'connected') {
         session.status = 'error';
         // Persistence errors also cross this boundary; redact before exposing them.
-        session.detail = sanitizeCredentials(rawMessage).slice(0, 200);
+        session.detail = redactCredentialValues(rawMessage, credentials).slice(0, 200);
       }
       // Unblock start()'s race on an early failure (rejection before any callback),
       // so it doesn't wait the full timeout then return a bogus url-less result (I1).
       session.firstSignal.resolve(true);
-      getLog().warn(
-        { err: sanitizeError(err as Error), userId, provider },
-        'oauth_bridge.login_failed'
-      );
+      const loggedErr = new Error(redactCredentialValues(rawMessage, credentials));
+      if (err instanceof Error && err.stack) {
+        loggedErr.stack = redactCredentialValues(err.stack, credentials);
+      }
+      getLog().warn({ err: loggedErr, userId, provider }, 'oauth_bridge.login_failed');
     });
 }
 

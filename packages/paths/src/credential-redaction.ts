@@ -1,10 +1,11 @@
 /**
- * Credential redaction for text a subprocess produced: its stdout, its stderr, an error
- * it raised. The values come from the subprocess's own environment, so a credential is
- * removed even when the process echoes it without its env key.
+ * The one credential redactor for text Archon shows, logs or keys on: subprocess output,
+ * provider evidence, error messages, OAuth session detail and forge cache keys. Callers pass
+ * the credential values of the environment the text came from (usually `process.env`, or a
+ * subprocess's own env), so a credential is removed even when it is echoed without its key.
  *
- * One owner for the workflow engine's bash and script output and for provider evidence
- * built from a CLI's stderr: two redactors would drift on which keys count as secret.
+ * Two redactors with different rules drifted (#7152): one knew four env names, the other
+ * missed URL userinfo. Every rule lives here so no surface sees less than another.
  */
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
@@ -41,11 +42,26 @@ export function collectCredentialValues(
  */
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{20,}/g;
 
-/** `input` with every credential value, and any GitHub App installation token, replaced by `[REDACTED]`. */
+/**
+ * The userinfo (`user[:pass]`) of any `scheme://userinfo@host` URL. Clone URLs can embed a
+ * token on any host (`oauth2:<token>@gitlab.example.com`, `<token>@gitea.example.com`, #1658),
+ * and the username itself can be the token, so the whole userinfo goes while scheme and host
+ * stay for debugging. `[^@/\s]+` cannot cross a `/`, so a URL without credentials comes out
+ * byte-identical: forge cache keys depend on that.
+ */
+const URL_USERINFO = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^@/\s]+@/g;
+
+/**
+ * `input` with every credential value, any GitHub App installation token, and any URL
+ * userinfo replaced by `[REDACTED]`. Text with nothing to redact comes back unchanged.
+ */
 export function redactCredentialValues(input: string, credentialValues: readonly string[]): string {
   let result = input;
   for (const value of credentialValues) {
     result = result.replaceAll(value, '[REDACTED]');
   }
-  return result.replace(GITHUB_INSTALLATION_TOKEN, '[REDACTED]');
+  // A value already replaced inside userinfo is `[REDACTED]@`, which this pass rewrites to itself.
+  return result
+    .replace(GITHUB_INSTALLATION_TOKEN, '[REDACTED]')
+    .replace(URL_USERINFO, '$1[REDACTED]@');
 }
