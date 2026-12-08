@@ -478,7 +478,14 @@ test('malformed VAPID files do not expose their contents through parser errors',
   writeFileSync(join(root, 'web-push-vapid.json'), 'recognizablePrivateKeyFixture', {
     mode: 0o600,
   });
-  expect(() => loadVapidKeys()).toThrow('VAPID key file is not valid JSON');
+  let thrown: unknown;
+  try {
+    loadVapidKeys();
+  } catch (error) {
+    thrown = error;
+  }
+  expect(thrown).toBeInstanceOf(Error);
+  expect(String(thrown)).not.toContain('recognizablePrivateKey');
 });
 
 test('subscription primary keys are required on both database adapters', async () => {
