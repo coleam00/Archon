@@ -456,13 +456,13 @@ describe('GET /api/codebases', () => {
       id: `variant-${String(index)}`,
       name: 'zebra-project',
       repository_url,
-      updated_at: '2024-01-01T00:00:00Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
     }));
     const newest = {
       ...MOCK_CODEBASE,
       id: 'newest',
       name: 'zebra-project',
-      updated_at: '2024-06-01T00:00:00Z',
+      updated_at: '2024-06-01T00:00:00.000Z',
     };
     const unrelated = {
       ...MOCK_CODEBASE,
@@ -505,13 +505,13 @@ describe('GET /api/codebases', () => {
         ...MOCK_CODEBASE,
         id: 'older',
         repository_url: `${root}/segment/../missing.git`,
-        updated_at: '2024-01-01T00:00:00Z',
+        updated_at: '2024-01-01T00:00:00.000Z',
       };
       const newer = {
         ...older,
         id: 'newer',
         repository_url: join(root, 'missing.git'),
-        updated_at: '2024-06-01T00:00:00Z',
+        updated_at: '2024-06-01T00:00:00.000Z',
       };
       mockListCodebaseClaims.mockResolvedValueOnce([older, newer]);
 
@@ -585,13 +585,13 @@ describe('GET /api/codebases', () => {
       ...MOCK_CODEBASE,
       id: 'healthy',
       name: 'healthy',
-      updated_at: '2024-06-01T00:00:00Z',
+      updated_at: '2024-06-01T00:00:00.000Z',
     };
     const older = {
       ...healthy,
       id: 'older',
       repository_url: 'git@github.com:user/repo.git',
-      updated_at: '2024-01-01T00:00:00Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
     };
     const rows = [healthy, ...unresolved, older, ...urlLess];
     mockListCodebaseClaims.mockImplementationOnce(async () => rows);

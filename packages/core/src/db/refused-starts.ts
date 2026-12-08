@@ -19,7 +19,7 @@ import { launchRunsStep, stepRun } from './item-step';
 import { causingRunOf } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
 
 /** A refused start no run caused, as stored; `store-adapter` places it in its project. */
@@ -92,7 +92,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       cwd: intent?.cwd ?? null,
       itemKey: row.item_key,
       refusal: refusal.data,
-      refusedAt: toHydratedTimestamp(row.updated_at).toISOString(),
+      refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
     });

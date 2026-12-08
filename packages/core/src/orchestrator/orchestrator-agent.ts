@@ -654,7 +654,8 @@ async function refuseMissingProjectDirectory(
         `This conversation's project directory no longer exists:\n\`${scoped.default_cwd}\`\n\n` +
           `The project "${scoped.name}" is still registered, but its folder is gone — ` +
           'deleted, moved, or on a volume that is no longer mounted.\n\n' +
-          `- \`/update-project ${quoteCommandArg(scoped.name)} <new-path>\` ` +
+          // By id: the row is already known, and a name another project shares is refused.
+          `- \`/update-project ${quoteCommandArg(scoped.id)} <new-path>\` ` +
           'to point it at the new location\n' +
           '- `/setproject <name>` to switch this conversation to a different project'
       );

@@ -2313,7 +2313,7 @@ archon workflow resume <run-id> --json     # validate and acknowledge only
 
 A run that failed before its checkout was prepared, such as a trigger start whose worktree could not be created, has nothing to resume, and resume refuses it. The refusal prints the command that starts it again: `archon workflow run --supersedes <run-id>`. With no workflow name, [`--supersedes`](#workflow-run-name-message) takes the workflow, message, inputs, definitions source, item and checkout hand-off from the run's record, so the line holds nothing a shell would need quoted.
 
-A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is refused too: abandon removes its worktree, so there is no checkout left to continue. That refusal prints the same command, which starts the run fresh from its record, without its completed nodes. With `--json`, either refusal's `{ "ok": false }` line carries the command as `restartCommand`. A `workflow:` sub-run gets no command: restarting it alone would run it outside its parent, so resume or abandon the parent instead.
+A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is refused too: abandon removes its worktree, so there is no checkout left to continue. That refusal prints the same command, which starts the run fresh from its record, without its completed nodes. With `--json`, either refusal's `{ "ok": false }` line carries the command as `restartCommand`. A `workflow:` sub-run gets no command: restarting it alone would run it outside its parent, so resume or abandon the parent instead. A run started on a pull request's head (`checkout: pr-head`) gets none either: `--supersedes` refuses it, since a restart cannot read the head again, and only a new event its binding matches starts it again.
 
 A run whose worktree directory is gone is refused before anything is admitted, and keeps its status: resume reports that the run's working path no longer exists. The server and chat refuse it the same way. The continuation host leaves such a run as it is and tries again on a later pass: no record says which host's disk holds a checkout, so the directory may exist on the host that owns the run. A failed run whose worktree records were removed, or are being removed (for example by worktree cleanup) when the resume is admitted, is refused too and stays failed. Both refusals name the same `--supersedes` command, and with `--json` carry it as `restartCommand`. For a `workflow:` sub-run they name its parent's commands instead: abandon the parent, then `archon workflow run --supersedes <parent-run-id>` (with the top run if the parent is a sub-run too), since resuming the parent does not continue the sub-run; `restartCommand` is then the parent's. While a removal still holds the checkout, the refusal also says a retry can work if the removal fails and leaves the checkout in place.
 
@@ -2516,12 +2516,13 @@ worktree removal you are retrying, is abandoned by id.
 Abandon prints the command that starts the run again from its record, without its
 completed nodes: `archon workflow run --supersedes <run-id>` (see
 [`workflow resume`](#workflow-resume), which refuses a cancelled run). A `workflow:`
-sub-run gets none; its parent is the run to resume or abandon.
+sub-run gets none; its parent is the run to resume or abandon. A run started on a pull
+request's head gets none either; only a new event its binding matches starts it again.
 
 `--json` adds an `owner` object: `{ "outcome": "stopped", "pid": … }`, or
 `{ "outcome": "no_owner_answered", "thisHost", "recordedHost", "recordedPid",
 "recordedUid", "lastActivityAt" }`, and `restartCommand`, the command above, except for
-a sub-run.
+a sub-run or a run on a pull request's head.
 
 Abandon also attempts to remove the worktree Archon created for this run, and for each
 cancelled `workflow:` sub-run. Owner warnings retain affected checkouts for inspection;
@@ -2874,7 +2875,8 @@ environments remain. The error lists their environment IDs and the cleanup comma
 Clean them up explicitly, then retry deletion.
 
 Cleanup continues after individual errors and exits with status `1` if any removal fails;
-protected skips exit with status `0`. After container teardown, cleanup attempts image
+protected skips (a worktree with uncommitted changes, unpushed commits, or a run that can
+still claim it) exit with status `0`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when
 the container was successfully removed.
 
@@ -3581,7 +3583,7 @@ archon tracker release <project> [--json]
 
 `tracker sync` runs one pass over every project in the `itemTracker` config: it posts the status, question, ask, ruling and result comments each item is owed. It is the same pass the server runs every 5 seconds and a CLI process that changed a run runs before it exits. With no `itemTracker` block it says nothing is tracked and exits 0. Text output prints one line per project. `--json` prints `{ ok, projects }`, one entry per project with its `project` and `outcome`:
 
-- `scanned`: `posted` lists each comment written as `{ item, marker }`, and `notPosted` each one the forge did not take as `{ item, marker, errorKind, retried }`. `retried` is true when the next pass tries the write again. What was not posted stays owed.
+- `scanned`: `posted` lists each comment written as `{ item, marker, bodyStored }`, where `bodyStored` says whether the forge stored the comment's body as written (`as_requested`) or rewrote it (`differently`; see [What a write reports](/reference/forge/#what-a-write-reports)), and `notPosted` each one the forge did not take as `{ item, marker, errorKind, retried }`. `retried` is true when the next pass tries the write again. What was not posted stays owed.
 - `held`: another process is running the project's pass. `heldBy` (`host`, `pid`, `instance`) and `since` name it. It was asked to run one more pass, which shows what this one would have.
 - `misconfigured`: the project's forge plugin check failed. `errorKind` names why, and `unsupported` the operations the plugin lacks.
 - `failed`: the pass threw; `error` carries the message, and `posted` and `notPosted` what it wrote before it threw. What it did not write stays owed.

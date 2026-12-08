@@ -99,7 +99,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'update-project',
-    args: '<name> <new-path>',
+    args: '<id|name> <new-path>',
     summary: "Update a project's path",
     group: 'projects',
     phase: 'conversation',
@@ -107,7 +107,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'remove-project',
-    args: '<name>',
+    args: '<id|name>',
     summary: 'Remove a registered project',
     group: 'projects',
     phase: 'conversation',
@@ -115,7 +115,7 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'setproject',
-    args: '<name>',
+    args: '<id|name>',
     summary: 'Bind this conversation to a registered project',
     group: 'projects',
     phase: 'conversation',

@@ -31,6 +31,7 @@ import {
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect, pool } from './connection';
+import { toIsoTimestamp } from './timestamps';
 import { hasAnyAttentionNotice, insertWorkflowEvent } from './workflow-events';
 
 export type TrackerStatus = 'started' | 'terminal';
@@ -367,9 +368,8 @@ async function lockTrackerPass(
     { host: row.pass_owner_host, pid: row.pass_owner_pid, instance: row.pass_owner_instance },
     passHolderSource(destination)
   );
-  const since = row.pass_started_at;
   return {
-    holder: { owner, since: since instanceof Date ? since.toISOString() : String(since) },
+    holder: { owner, since: toIsoTimestamp(row.pass_started_at ?? '') },
     requested,
   };
 }
