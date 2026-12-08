@@ -195,46 +195,20 @@ describe('provider cwd resolution', () => {
       expect(sent).not.toContain('/register-project');
     });
 
-    test('quotes a project name containing whitespace so the suggestion parses', async () => {
+    test('names the bound project by id, so a shared name cannot refuse the repair', async () => {
       const codebase = { ...makeCodebaseForSync(), name: 'Client Ops' };
+      const twin = { ...codebase, id: 'codebase-twin', default_cwd: '/repos/twin' };
       const conversation = makeConversation({ codebase_id: 'codebase-1' });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase, twin]));
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
 
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      // handleUpdateProject takes only the FIRST token as the project name, so an
-      // unquoted `Client Ops` parses as `Client` and hands the user a second, more
-      // confusing error instead of a repair. Verified against the real parser:
-      // `/update-project Client Ops <path>` -> name "Client", path "Ops <path>";
-      // the quoted form -> name "Client Ops", path "<path>".
-      expect(sent).toContain('/update-project "Client Ops" <new-path>');
-      expect(sent).not.toContain('/update-project Client Ops');
-    });
-
-    test('escapes quotes and backslashes in the project name', async () => {
-      // Quoting alone is not enough: a `"` inside the name closes the quoted token
-      // early and reproduces the original defect, and a trailing `\` escapes the
-      // closing quote. parseSlashCommand honours backslash escapes inside quotes, so a
-      // single pass over both characters round-trips. One pass, not two chained
-      // replaces — escaping `"` first and `\` second would double-escape the
-      // backslashes the first pass just added.
-      const codebase = { ...makeCodebaseForSync(), name: 'Bob"s \\Ops' };
-      const conversation = makeConversation({ codebase_id: 'codebase-1' });
-      mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
-      mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
-
-      const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-      const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      expect(sent).toContain('/update-project "Bob\\"s \\\\Ops" <new-path>');
+      expect(sent).toContain('/update-project "codebase-1" <new-path>');
     });
 
     test('writes no user row when it refuses, so none is left unpaired', async () => {

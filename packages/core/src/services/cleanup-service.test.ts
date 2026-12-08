@@ -323,6 +323,23 @@ describe('runScheduledCleanup', () => {
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
+  test('skips an environment a run claims between the sweep check and the removal claim', async () => {
+    scheduledSweepFinds(sweptWorktreeEnv('issue-14'));
+    mockLiveRunOwner
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'run-claimed-late', status: 'running' });
+
+    const report = await runScheduledCleanup();
+
+    expect(report.skipped).toContainEqual({
+      id: 'env-issue-14',
+      reason: 'run run-clai is running; checkout kept',
+    });
+    expect(report.errors).toEqual([]);
+    expect(report.removed).toHaveLength(0);
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
+  });
+
   test('scheduled cleanup retains a declared adapter and removes an age-based control', async () => {
     const retained = makeEnvironmentWithCodebase({
       id: 'retained',
@@ -1052,9 +1069,10 @@ describe('cleanup after a chat plugin is removed', () => {
 
   test('explicit environment removal reports an unknown platform', async () => {
     mockGetById.mockResolvedValue(makeEnvironment({ created_by_platform: UNKNOWN_PLATFORM }));
-    expect((await removeEnvironment(await selectedEnvironment())).skippedReason).toBe(
-      UNKNOWN_PLATFORM_REASON
-    );
+    expect((await removeEnvironment(await selectedEnvironment())).outcome).toEqual({
+      kind: 'refused',
+      reason: UNKNOWN_PLATFORM_REASON,
+    });
     expect(mockDestroy).not.toHaveBeenCalled();
     expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });

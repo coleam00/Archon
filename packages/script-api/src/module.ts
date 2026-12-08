@@ -226,6 +226,12 @@ export function forge<Op extends keyof ForgeOperations>(
       answer.stderr || `forge ${op} answered, but the host could not record it on the run.`
     );
   if (!response.ok) throw new ForgeError(op, response as ForgeFailure);
+  // The write was applied, but the forge rewrote the body: the result's `bodyDigest` is the
+  // stored body's, not the requested one's.
+  if (response.bodyStored === 'differently')
+    console.error(
+      `forge ${op} applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.`
+    );
   const result = response.result;
   if (!isRecord(result) || result.op !== op) throw failed(command, answer);
   // Exit 2 with a result: the operation completed. Reporting a performed write as a failure

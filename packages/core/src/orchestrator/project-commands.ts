@@ -6,7 +6,7 @@
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import type { IPlatformAdapter, Conversation, Codebase } from '../types';
+import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
@@ -22,6 +22,7 @@ import { safeDeactivateSession } from '../state/session-transitions';
 import type { ProjectRegistration } from './chat-tools';
 import { getLog } from './agent-log';
 import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
+import { resolveProjectReference } from '../services/project-reference';
 
 function parseProjectRegistration(message: string): ProjectRegistration | null {
   const { command, args } = parseSlashCommand(message);
@@ -34,45 +35,6 @@ function parseProjectRegistration(message: string): ProjectRegistration | null {
     projectPath: pathParts.join(' '),
     ...(folder ? { folder: true } : {}),
   };
-}
-
-/**
- * Resolve a codebase by name using 4-tier fuzzy matching.
- * Tiers: exact → case-insensitive → prefix → substring.
- * Returns undefined if not found; throws on ambiguity within a tier.
- */
-function resolveCodebaseName(name: string, codebases: readonly Codebase[]): Codebase | undefined {
-  const exact = codebases.find(c => c.name === name);
-  if (exact) return exact;
-
-  const lowerName = name.toLowerCase();
-
-  function checkTier(matches: readonly Codebase[], logEvent: string): Codebase | undefined {
-    if (matches.length === 1) {
-      getLog().debug({ requested: name, matched: matches[0].name }, logEvent);
-      return matches[0];
-    }
-    if (matches.length > 1) {
-      const candidates = matches.map(c => `  - ${c.name}`).join('\n');
-      throw new Error(`Ambiguous project name '${name}'. Did you mean:\n${candidates}`);
-    }
-    return undefined;
-  }
-
-  return (
-    checkTier(
-      codebases.filter(c => c.name.toLowerCase() === lowerName),
-      'project.set_resolve_case_insensitive_match'
-    ) ??
-    checkTier(
-      codebases.filter(c => c.name.toLowerCase().startsWith(lowerName)),
-      'project.set_resolve_prefix_match'
-    ) ??
-    checkTier(
-      codebases.filter(c => c.name.toLowerCase().includes(lowerName)),
-      'project.set_resolve_substring_match'
-    )
-  );
 }
 
 export async function handleRegisterProject(message: string): Promise<string> {
@@ -156,6 +118,16 @@ function notARepository(projectName: string, path: string): string {
   );
 }
 
+/** The refusal /update-project and /remove-project give for a name more than one project shares. */
+function ambiguousRegistration(
+  projectName: string,
+  candidates: readonly { id: string; stored_default_cwd: string }[],
+  usage: string
+): string {
+  const lines = candidates.map(c => `  - ${c.id} (${c.stored_default_cwd})`).join('\n');
+  return `Project name "${projectName}" is shared by more than one project:\n${lines}\nName one by id: ${usage}`;
+}
+
 /**
  * Handle /update-project command.
  * Updates the path for an existing registered project.
@@ -163,7 +135,7 @@ function notARepository(projectName: string, path: string): string {
 export async function handleUpdateProject(message: string): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 2) {
-    return 'Usage: /update-project <name> <new-path>';
+    return 'Usage: /update-project <id|name> <new-path>';
   }
 
   const [projectName, ...pathParts] = args;
@@ -180,13 +152,19 @@ export async function handleUpdateProject(message: string): Promise<string> {
     return `Path does not exist: ${newPath}`;
   }
 
-  // Find existing codebase by name
-  const existing = await codebaseDb.listCodebaseRegistrations();
-  const codebase = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
-
-  if (!codebase) {
+  const reference = resolveProjectReference(
+    await codebaseDb.listCodebaseRegistrations(),
+    projectName
+  );
+  if (reference.kind === 'not_found')
     return `Project "${projectName}" not found. Use /register-project to create it.`;
-  }
+  if (reference.kind === 'ambiguous')
+    return ambiguousRegistration(
+      projectName,
+      reference.candidates,
+      '/update-project <id> <new-path>'
+    );
+  const codebase = reference.project;
 
   try {
     await codebaseDb.updateCodebase(codebase, { default_cwd: newPath });
@@ -196,15 +174,15 @@ export async function handleUpdateProject(message: string): Promise<string> {
     // case where "removed" is the honest answer; anything else is an
     // operational DB failure and should say so instead of blaming data state.
     if (err instanceof codebaseDb.CodebaseNotFoundError) {
-      return `Project "${projectName}" could not be updated — it appears to have been removed. Use /register-project to re-create it.`;
+      return `Project "${codebase.name}" could not be updated — it appears to have been removed. Use /register-project to re-create it.`;
     }
-    return `Project "${projectName}" could not be updated — database error. Please try again.`;
+    return `Project "${codebase.name}" could not be updated — database error. Please try again.`;
   }
   getLog().info(
-    { name: projectName, oldPath: codebase.stored_default_cwd, newPath, id: codebase.id },
+    { name: codebase.name, oldPath: codebase.stored_default_cwd, newPath, id: codebase.id },
     'project.update_completed'
   );
-  return `Project "${projectName}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
+  return `Project "${codebase.name}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
 }
 
 /**
@@ -214,18 +192,19 @@ export async function handleUpdateProject(message: string): Promise<string> {
 export async function handleRemoveProject(message: string): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return 'Usage: /remove-project <name>';
+    return 'Usage: /remove-project <id|name>';
   }
 
   const projectName = args[0];
 
-  // Find existing codebase by name
-  const existing = await codebaseDb.listCodebaseRegistrations();
-  const codebase = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
-
-  if (!codebase) {
-    return `Project "${projectName}" not found.`;
-  }
+  const reference = resolveProjectReference(
+    await codebaseDb.listCodebaseRegistrations(),
+    projectName
+  );
+  if (reference.kind === 'not_found') return `Project "${projectName}" not found.`;
+  if (reference.kind === 'ambiguous')
+    return ambiguousRegistration(projectName, reference.candidates, '/remove-project <id>');
+  const codebase = reference.project;
 
   try {
     await deleteProject({ id: codebase.id, default_cwd: codebase.stored_default_cwd });
@@ -234,8 +213,8 @@ export async function handleRemoveProject(message: string): Promise<string> {
     if (refusal) return refusal.message;
     throw error;
   }
-  getLog().info({ name: projectName, id: codebase.id }, 'project.remove_completed');
-  return `Project "${projectName}" removed.\nPath was: ${codebase.stored_default_cwd}`;
+  getLog().info({ name: codebase.name, id: codebase.id }, 'project.remove_completed');
+  return `Project "${codebase.name}" removed.\nPath was: ${codebase.stored_default_cwd}`;
 }
 
 /**
@@ -246,8 +225,8 @@ export async function handleRemoveProject(message: string): Promise<string> {
  * 3. Clears `isolation_env_id` — the old project's worktree no longer applies.
  * 4. Deactivates the active AI session ('project-changed'), so the next
  *    message starts fresh in the new project's context.
- * Uses 4-tier fuzzy name resolution (exact → case-insensitive → prefix →
- * substring) via resolveCodebaseName. Updates by the DB primary key
+ * The argument is a project id or exact name (resolveProjectReference); a name
+ * two projects share is refused. Updates by the DB primary key
  * (conversation.id), never the platform conversation id.
  */
 export async function handleSetProject(
@@ -256,25 +235,24 @@ export async function handleSetProject(
 ): Promise<string> {
   const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return 'Usage: /setproject <project-name>';
+    return 'Usage: /setproject <id|name>';
   }
 
   const projectName = args.join(' ');
   const codebases = await codebaseDb.listCodebases();
 
-  let codebase: Codebase | undefined;
-  try {
-    codebase = resolveCodebaseName(projectName, codebases);
-  } catch (err) {
-    return (err as Error).message;
-  }
-
-  if (!codebase) {
+  const reference = resolveProjectReference(codebases, projectName);
+  if (reference.kind === 'not_found') {
     const available = codebases.map(c => c.name).join(', ');
     return available
       ? `Project "${projectName}" not found.\nRegistered projects: ${available}`
       : `Project "${projectName}" not found. No projects registered — use /register-project.`;
   }
+  if (reference.kind === 'ambiguous') {
+    const candidates = reference.candidates.map(c => `  - ${c.id} (${c.default_cwd})`).join('\n');
+    return `Project name "${projectName}" is shared by more than one project:\n${candidates}\nUse /setproject <id> to pick one.`;
+  }
+  const codebase = reference.project;
 
   // Deactivate the old session BEFORE rebinding the conversation: if either
   // session step throws, the switch aborts with the conversation untouched
