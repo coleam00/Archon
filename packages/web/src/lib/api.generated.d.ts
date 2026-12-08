@@ -1121,6 +1121,15 @@ export interface paths {
             'application/json': components['schemas']['MessageListResponse'];
           };
         };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Authentication required */
         401: {
           headers: {
@@ -1834,7 +1843,7 @@ export interface paths {
     get: {
       parameters: {
         query: {
-          /** @description A path inside a registered project. The route acts on that project's root. */
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
           cwd: string;
         };
         header?: never;
@@ -1858,7 +1867,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -2793,6 +2802,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['DashboardRunsResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -3880,6 +3898,15 @@ export interface paths {
             'application/json': components['schemas']['WorkflowRunListResponse'];
           };
         };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -4437,7 +4464,7 @@ export interface paths {
     post: {
       parameters: {
         query: {
-          /** @description A path inside a registered project. The route acts on that project's root. */
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
           cwd: string;
         };
         header?: never;
@@ -4465,7 +4492,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -4496,7 +4523,7 @@ export interface paths {
     get: {
       parameters: {
         query: {
-          /** @description A path inside a registered project. The route acts on that project's root. */
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
           cwd: string;
         };
         header?: never;
@@ -4522,7 +4549,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Not found */
@@ -4548,9 +4575,9 @@ export interface paths {
     /** Save (create or update) a workflow */
     put: {
       parameters: {
-        query?: {
-          /** @description A path inside a registered project; the route acts on that project's root. Required unless source=global. */
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
           source?: 'project' | 'global';
         };
         header?: never;
@@ -4580,7 +4607,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -4598,9 +4625,9 @@ export interface paths {
     /** Delete a user-defined workflow */
     delete: {
       parameters: {
-        query?: {
-          /** @description A path inside a registered project; the route acts on that project's root. Required unless source=global. */
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
           source?: 'project' | 'global';
         };
         header?: never;
@@ -4626,7 +4653,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Not found */
@@ -4664,9 +4691,9 @@ export interface paths {
     /** List available command names for the workflow node palette */
     get: {
       parameters: {
-        query: {
-          /** @description A path inside a registered project. The route acts on that project's root. */
-          cwd: string;
+        query?: {
+          /** @description A path inside a registered project, whose root's commands are listed. Without it, the first registered project's. */
+          cwd?: string;
         };
         header?: never;
         path?: never;
@@ -7181,6 +7208,13 @@ export interface components {
       error: string;
       /** @enum {string} */
       errorType: 'read_error' | 'parse_error' | 'validation_error';
+    };
+    WorkflowBadRequest: components['schemas']['Error'] & {
+      /**
+       * @description Why the cwd was refused: missing, or in no registered project
+       * @enum {string}
+       */
+      code?: 'CWD_REQUIRED' | 'INVALID_CWD';
     };
     WorkflowRunLaunchResponse: components['schemas']['DispatchResponse'] & {
       runId?: string;

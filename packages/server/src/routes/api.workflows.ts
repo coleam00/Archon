@@ -15,7 +15,9 @@ import {
   getBundledWorkflowsPath,
   getHomeCommandsPath,
   getHomeWorkflowsPath,
+  isPathInside,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { parseWorkflow } from '@archon/workflows/loader';
@@ -56,20 +58,51 @@ import {
   commandListResponseSchema,
   workflowSourceSchema,
 } from './schemas/workflow.schemas';
+import { errorSchema } from './schemas/common.schemas';
 
 type WorkflowSource = z.infer<typeof workflowSourceSchema>;
 
+/** Why a workflow route refused its `cwd`: missing, or in no registered project. */
+const cwdRefusalSchema = z.enum(['CWD_REQUIRED', 'INVALID_CWD']);
+type CwdRefusal = z.infer<typeof cwdRefusalSchema>;
+const CWD_REFUSALS: Record<CwdRefusal, string> = {
+  CWD_REQUIRED: 'cwd is required',
+  INVALID_CWD: 'Invalid cwd: not inside a registered project',
+};
+
+/** A workflow route's 400: a refused `cwd` carries its `code`, other bad input has none. */
+const workflowBadRequestSchema = errorSchema
+  .extend({
+    code: cwdRefusalSchema
+      .optional()
+      .openapi({ description: 'Why the cwd was refused: missing, or in no registered project' }),
+  })
+  .openapi('WorkflowBadRequest');
+const workflowBadRequest = {
+  content: { 'application/json': { schema: workflowBadRequestSchema } },
+  description: 'Bad request',
+};
+
 const cwdQuerySchema = z.object({
-  cwd: z.string().min(1).openapi({
-    description: "A path inside a registered project. The route acts on that project's root.",
-  }),
+  // Optional to the validator so the handler answers a missing cwd with its own code
+  // (`resolveProjectRoot`); published as required, which is what the handler enforces.
+  cwd: z
+    .string()
+    .optional()
+    .openapi({
+      param: { required: true },
+      description:
+        "A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD.",
+    }),
 });
-const workflowTargetQuerySchema = z.object({
-  cwd: z.string().min(1).optional().openapi({
-    description:
-      "A path inside a registered project; the route acts on that project's root. Required unless source=global.",
-  }),
+const workflowTargetQuerySchema = cwdQuerySchema.extend({
   source: z.enum(['project', 'global']).optional(),
+});
+const commandsQuerySchema = z.object({
+  cwd: z.string().optional().openapi({
+    description:
+      "A path inside a registered project, whose root's commands are listed. Without it, the first registered project's.",
+  }),
 });
 
 const getWorkflowsRoute = createRoute({
@@ -83,7 +116,7 @@ const getWorkflowsRoute = createRoute({
       content: { 'application/json': { schema: workflowListResponseSchema } },
       description: 'OK',
     },
-    400: jsonError('Bad request'),
+    400: workflowBadRequest,
     500: jsonError('Server error'),
   },
 });
@@ -105,7 +138,7 @@ const validateWorkflowRoute = createRoute({
       content: { 'application/json': { schema: validateWorkflowResponseSchema } },
       description: 'Validation result',
     },
-    400: jsonError('Bad request'),
+    400: workflowBadRequest,
     500: jsonError('Server error'),
   },
 });
@@ -124,7 +157,7 @@ const getWorkflowRoute = createRoute({
       content: { 'application/json': { schema: getWorkflowResponseSchema } },
       description: 'Workflow definition',
     },
-    400: jsonError('Bad request'),
+    400: workflowBadRequest,
     404: jsonError('Not found'),
     500: jsonError('Server error'),
   },
@@ -145,7 +178,7 @@ const saveWorkflowRoute = createRoute({
       content: { 'application/json': { schema: getWorkflowResponseSchema } },
       description: 'Saved workflow',
     },
-    400: jsonError('Bad request'),
+    400: workflowBadRequest,
     500: jsonError('Server error'),
   },
 });
@@ -164,7 +197,7 @@ const deleteWorkflowRoute = createRoute({
       content: { 'application/json': { schema: deleteWorkflowResponseSchema } },
       description: 'Deleted',
     },
-    400: jsonError('Bad request'),
+    400: workflowBadRequest,
     404: jsonError('Not found'),
     500: jsonError('Server error'),
   },
@@ -175,7 +208,7 @@ const getCommandsRoute = createRoute({
   path: '/api/commands',
   tags: ['Commands'],
   summary: 'List available command names for the workflow node palette',
-  request: { query: cwdQuerySchema },
+  request: { query: commandsQuerySchema },
   responses: {
     200: {
       content: { 'application/json': { schema: commandListResponseSchema } },
@@ -185,17 +218,24 @@ const getCommandsRoute = createRoute({
     500: jsonError('Server error'),
   },
 });
-const INVALID_CWD = 'Invalid cwd: not inside a registered project';
-
 /**
- * The root (`default_cwd`) of the registered project `cwd` is in, or null when it is in
- * none. Membership is the resolver's, as everywhere else in Archon: it follows symlinks
- * and linked worktrees, so a route never reads or writes outside a project's root.
+ * The root (`default_cwd`) of the registered project `cwd` is in, or why it is refused.
+ * Membership is the resolver's, as everywhere else in Archon: `~`, symlinks and linked
+ * worktrees resolve as core resolves them.
  */
-async function projectRootFor(cwd: string): Promise<string | null> {
+async function resolveProjectRoot(
+  cwd: string | undefined
+): Promise<{ root: string } | { refused: CwdRefusal }> {
+  if (!cwd) return { refused: 'CWD_REQUIRED' };
+  const path = await canonicalPath(cwd);
   // The resolver throws for a missing path; for a request that is bad input, not a 500.
-  if (!existsSync(cwd)) return null;
-  return (await registeredProjectForPath(cwd, codebaseDb))?.default_cwd ?? null;
+  if (!existsSync(path)) return { refused: 'INVALID_CWD' };
+  const project = await registeredProjectForPath(path, codebaseDb);
+  return project ? { root: project.default_cwd } : { refused: 'INVALID_CWD' };
+}
+
+function refuseCwd(c: Context, code: CwdRefusal): Response {
+  return c.json({ error: CWD_REFUSALS[code], code }, 400);
 }
 
 /**
@@ -209,6 +249,18 @@ interface WorkflowTarget {
   projectRoot?: string;
 }
 
+/**
+ * Whether acting on `path` stays in the project once links resolve, so no symlinked folder
+ * or file leads a project save or delete out of it. The bound is the project root, not its
+ * `.archon/`: a project that is itself a pack folder keeps its workflows at the root. A home
+ * target is always inside its own folder.
+ */
+async function staysInProject(target: WorkflowTarget, path: string): Promise<boolean> {
+  if (target.projectRoot === undefined) return true;
+  return isPathInside(target.projectRoot, await canonicalPath(path), { includeRoot: true });
+}
+const OUTSIDE_PROJECT = 'Workflow path leads outside the project';
+
 /** The existing workflow file a PUT or DELETE of `name` acts on. */
 function findTargetWorkflow(target: WorkflowTarget, name: string): Promise<RawWorkflowFile | null> {
   return target.projectRoot !== undefined && !isBundledWorkflowsRoot(target.dir)
@@ -218,15 +270,14 @@ function findTargetWorkflow(target: WorkflowTarget, name: string): Promise<RawWo
 
 async function resolveWorkflowTarget(
   query: z.infer<typeof workflowTargetQuerySchema>
-): Promise<WorkflowTarget | { error: string }> {
+): Promise<WorkflowTarget | { refused: CwdRefusal }> {
+  const project = await resolveProjectRoot(query.cwd);
+  if ('refused' in project) return project;
   if (query.source === 'global') return { source: 'global', dir: getHomeWorkflowsPath() };
-  if (query.cwd === undefined) return { error: 'cwd is required unless source=global' };
-  const projectRoot = await projectRootFor(query.cwd);
-  if (projectRoot === null) return { error: INVALID_CWD };
   return {
     source: 'project',
-    dir: join(projectRoot, getWorkflowFolderSearchPaths()[0]),
-    projectRoot,
+    dir: join(project.root, getWorkflowFolderSearchPaths()[0]),
+    projectRoot: project.root,
   };
 }
 
@@ -403,6 +454,8 @@ async function saveWorkflowFile(
     return apiError(c, 400, `Cannot overwrite bundled default workflow: ${name}`);
   }
   const filePath = existing?.absolutePath ?? join(target.dir, `${name}.yaml`);
+  // The file itself: a write follows a symlinked workflow file.
+  if (!(await staysInProject(target, filePath))) return apiError(c, 400, OUTSIDE_PROJECT);
 
   // Serialize over the file on disk so the file keeps its comments and anchors
   let yamlContent: string;
@@ -462,11 +515,15 @@ async function deleteWorkflowFiles(
   target: WorkflowTarget
 ): Promise<Response> {
   const existing = await findTargetWorkflow(target, name);
+  // The folder holding what is removed: removing a link itself never reaches its target.
+  const removed =
+    existing?.packaged === true ? dirname(existing.absolutePath) : join(target.dir, name);
+  if (!(await staysInProject(target, dirname(removed)))) return apiError(c, 400, OUTSIDE_PROJECT);
   if (existing?.packaged === true) {
     if (isBundledWorkflowsRoot(target.dir)) {
       return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);
     }
-    await rm(dirname(existing.absolutePath), { recursive: true });
+    await rm(removed, { recursive: true });
     return c.json({ deleted: true, name });
   }
   if (await unlinkWorkflowFiles(target.dir, name)) return c.json({ deleted: true, name });
@@ -487,7 +544,9 @@ async function listCommandNames(dirPath: string): Promise<string[]> {
 }
 
 /** Every command name with the source that defines it: bundled < global < project. */
-async function collectCommandSources(workingDir: string): Promise<Map<string, WorkflowSource>> {
+async function collectCommandSources(
+  workingDir: string | undefined
+): Promise<Map<string, WorkflowSource>> {
   const commandMap = new Map<string, WorkflowSource>();
   for (const name of Object.keys(BUNDLED_COMMANDS)) commandMap.set(name, 'bundled');
 
@@ -499,6 +558,7 @@ async function collectCommandSources(workingDir: string): Promise<Map<string, Wo
     getLog().error({ err }, 'commands.list_home_failed');
   }
 
+  if (!workingDir) return commandMap;
   for (const folder of getCommandFolderSearchPaths()) {
     const dirPath = join(workingDir, folder);
     try {
@@ -516,9 +576,9 @@ export function registerWorkflowListRoute(app: OpenAPIHono): void {
   // GET /api/workflows - Discover available workflows
   registerOpenApiRoute(getWorkflowsRoute, async c => {
     try {
-      const root = await projectRootFor(getValidatedQuery(c, cwdQuerySchema).cwd);
-      if (root === null) return apiError(c, 400, INVALID_CWD);
-      return await listWorkflows(c, root);
+      const project = await resolveProjectRoot(getValidatedQuery(c, cwdQuerySchema).cwd);
+      if ('refused' in project) return refuseCwd(c, project.refused);
+      return await listWorkflows(c, project.root);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err }, 'workflow_discovery_failed');
@@ -546,8 +606,9 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
     }
 
     try {
-      const root = await projectRootFor(cwd);
-      if (root === null) return apiError(c, 400, INVALID_CWD);
+      const project = await resolveProjectRoot(cwd);
+      if ('refused' in project) return refuseCwd(c, project.refused);
+      const { root } = project;
       const result = parseWorkflow(yamlContent, 'validate-input.yaml', providerRegistry);
 
       if (result.error) {
@@ -605,9 +666,9 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
     }
 
     try {
-      const root = await projectRootFor(getValidatedQuery(c, cwdQuerySchema).cwd);
-      if (root === null) return apiError(c, 400, INVALID_CWD);
-      return await getWorkflowDefinition(c, name, root);
+      const project = await resolveProjectRoot(getValidatedQuery(c, cwdQuerySchema).cwd);
+      if ('refused' in project) return refuseCwd(c, project.refused);
+      return await getWorkflowDefinition(c, name, project.root);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err, name }, 'workflow.get_failed');
@@ -625,7 +686,7 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
     const { definition } = getValidatedBody(c, saveWorkflowBodySchema);
     try {
       const target = await resolveWorkflowTarget(getValidatedQuery(c, workflowTargetQuerySchema));
-      if ('error' in target) return apiError(c, 400, target.error);
+      if ('refused' in target) return refuseCwd(c, target.refused);
       return await saveWorkflowFile(c, name, target, definition);
     } catch (error) {
       if (error instanceof PackagedWorkflowFolderError) {
@@ -646,7 +707,7 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
 
     try {
       const target = await resolveWorkflowTarget(getValidatedQuery(c, workflowTargetQuerySchema));
-      if ('error' in target) return apiError(c, 400, target.error);
+      if ('refused' in target) return refuseCwd(c, target.refused);
       return await deleteWorkflowFiles(c, name, target);
     } catch (err) {
       if (err instanceof PackagedWorkflowFolderError) {
@@ -660,8 +721,16 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
   // GET /api/commands - List available command names for the workflow node palette
   registerOpenApiRoute(getCommandsRoute, async c => {
     try {
-      const root = await projectRootFor(getValidatedQuery(c, cwdQuerySchema).cwd);
-      if (root === null) return apiError(c, 400, INVALID_CWD);
+      // Commands keep their optional cwd: without one, the first registered project's.
+      const { cwd } = getValidatedQuery(c, commandsQuerySchema);
+      let root: string | undefined;
+      if (cwd) {
+        const project = await resolveProjectRoot(cwd);
+        if ('refused' in project) return refuseCwd(c, project.refused);
+        root = project.root;
+      } else {
+        root = (await codebaseDb.listCodebases())[0]?.default_cwd;
+      }
       const commandMap = await collectCommandSources(root);
       const commands = Array.from(commandMap.entries()).map(([name, source]) => ({ name, source }));
       return c.json({ commands });

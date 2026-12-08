@@ -54,6 +54,7 @@ const getDashboardRunsRoute = createRoute({
       content: { 'application/json': { schema: dashboardRunsResponseSchema } },
       description: 'OK',
     },
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });
@@ -85,6 +86,7 @@ const listWorkflowRunsRoute = createRoute({
       content: { 'application/json': { schema: workflowRunListResponseSchema } },
       description: 'OK',
     },
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });

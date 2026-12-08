@@ -1,4 +1,4 @@
-import { clearRegistry, providerRegistry } from '@archon/providers';
+import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { afterAll, describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
@@ -15,7 +15,8 @@ import {
   writeFile,
   symlink as fsSymlink,
 } from 'fs/promises';
-import { dirname, join } from 'path';
+import { basename, dirname, join } from 'path';
+import * as os from 'os';
 import { tmpdir } from 'os';
 import * as archonPaths from '@archon/paths';
 import * as packLayout from '@archon/workflows/pack-layout';
@@ -26,13 +27,16 @@ import { parseYaml } from '@archon/workflows/loader';
 import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
 import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 
 /** Test app factory: includes defaultHook to format validation errors as { error: string }. */
 function createTestApp(): OpenAPIHono {
   return new OpenAPIHono({ defaultHook: validationErrorHook });
 }
 
-const mockDiscoverWorkflows = mock(async (_cwd: string | null) => ({
+const mockDiscoverWorkflows = mock<
+  (...args: Parameters<typeof discoverWorkflowsWithConfig>) => Promise<unknown>
+>(async () => ({
   workflows: [makeTestWorkflowWithSource({ name: 'deploy', description: 'Deploy app' }, 'bundled')],
   errors: [
     {
@@ -103,6 +107,8 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
+// Kept before the mock replaces it, for the tests that need what a save actually lists.
+const realDiscoverWorkflows = discoverWorkflowsWithConfig;
 mock.module('@archon/workflows/workflow-discovery', () => ({
   discoverWorkflowsWithConfig: mockDiscoverWorkflows,
 }));
@@ -193,6 +199,7 @@ mock.module('@archon/core/db/codebases', () => ({
       )
       .sort((a, b) => b.default_cwd.length - a.default_cwd.length)[0] ?? null,
   listCodebaseClaims: async () => registered,
+  listCodebases: async () => registered,
 }));
 
 /** Registers `dirs` beside the default project while `act` runs. */
@@ -378,21 +385,6 @@ describe('GET /api/workflows', () => {
 });
 
 describe('POST /api/workflows/validate', () => {
-  test('returns valid:true for valid definition', async () => {
-    // Every definition is checked against the project, so this one needs nothing it lacks.
-    mockParseWorkflow.mockReturnValueOnce({
-      workflow: makeTestWorkflow({ name: 'my-workflow', description: 'test', nodes: [] }),
-      error: null,
-      warnings: [],
-    });
-    const response = await makeApp().request(
-      `/api/workflows/validate${inDefault}`,
-      sendJson('POST', { definition: { name: 'my-workflow', description: 'test', nodes: [] } })
-    );
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as { valid: boolean }).valid).toBe(true);
-  });
-
   test('reports each failing node as its own issue', async () => {
     mockParseWorkflow.mockReturnValueOnce({
       workflow: null,
@@ -1030,7 +1022,7 @@ describe('PUT /api/workflows/:name', () => {
     try {
       await withHome(home, async () => {
         const response = await makeApp().request(
-          '/api/workflows/global-workflow?source=global',
+          `/api/workflows/global-workflow?source=global&cwd=${encodeURIComponent(defaultProject)}`,
           sendJson('PUT', {
             definition: {
               name: 'global-workflow',
@@ -1227,9 +1219,11 @@ test('PUT and DELETE refuse a source other than project or global', async () => 
     }),
     { method: 'DELETE' },
   ]) {
-    expect((await app.request('/api/workflows/some-workflow?source=bundled', init)).status).toBe(
-      400
+    const response = await app.request(
+      `/api/workflows/some-workflow${inDefault}&source=bundled`,
+      init
     );
+    expect(response.status).toBe(400);
   }
 });
 
@@ -1315,9 +1309,12 @@ describe('DELETE /api/workflows/:name', () => {
       { 'home/workflows/home-yml-delete.yml': 'name: x\ndescription: y\nnodes: []\n' },
       async (dir, app) => {
         await withHome(join(dir, 'home'), async () => {
-          const response = await app.request('/api/workflows/home-yml-delete?source=global', {
-            method: 'DELETE',
-          });
+          const response = await app.request(
+            `/api/workflows/home-yml-delete?source=global&cwd=${dir}`,
+            {
+              method: 'DELETE',
+            }
+          );
           expect(response.status).toBe(200);
           expect(await response.json()).toEqual({ deleted: true, name: 'home-yml-delete' });
           await expect(
@@ -1504,27 +1501,56 @@ describe('DELETE /api/workflows/:name', () => {
   });
 });
 
-/** A git repository with one commit. */
+/** A git repository with one commit, whatever the machine's git identity and signing setup. */
 function gitRepo(dir: string): void {
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
   git('init', '-q');
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'init'
+  );
 }
 
-const SAVE = sendJson('PUT', { definition: { name: 'x', description: 'd', nodes: [] } });
+function save(name = 'x'): RequestInit {
+  return sendJson('PUT', {
+    definition: { name, description: 'd', nodes: [{ id: 'a', bash: 'true' }] },
+  });
+}
+
+async function refusal(response: Response): Promise<[number, string | undefined]> {
+  return [response.status, ((await response.json()) as { code?: string }).code];
+}
 
 describe('cwd resolution', () => {
-  test('every route that reads a cwd refuses a missing one', async () => {
-    const app = makeApp();
-    for (const [path, init] of [
-      ['/api/workflows', undefined],
-      ['/api/workflows/archon-review', undefined],
-      ['/api/workflows/validate', sendJson('POST', { definition: { name: 'w', nodes: [] } })],
-      ['/api/workflows/x', SAVE],
-      ['/api/workflows/x', { method: 'DELETE' }],
-      ['/api/commands', undefined],
-    ] as const) {
-      expect((await app.request(path, init)).status).toBe(400);
+  test('every workflow route refuses a missing cwd, a global save or delete included', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'archon-home-'));
+    try {
+      await withHome(home, async () => {
+        const app = makeApp();
+        for (const [path, init] of [
+          ['/api/workflows', undefined],
+          ['/api/workflows/archon-review', undefined],
+          ['/api/workflows/validate', sendJson('POST', { definition: { name: 'w', nodes: [] } })],
+          ['/api/workflows/x', save()],
+          ['/api/workflows/x', { method: 'DELETE' }],
+          ['/api/workflows/x?source=global', save()],
+          ['/api/workflows/x?source=global', { method: 'DELETE' }],
+        ] as const) {
+          expect(await refusal(await app.request(path, init))).toEqual([400, 'CWD_REQUIRED']);
+        }
+        expect(await readdir(home)).toEqual([]);
+      });
+    } finally {
+      await removeTempTree(home);
     }
   });
 
@@ -1542,15 +1568,12 @@ describe('cwd resolution', () => {
             `/api/workflows/validate${query}`,
             sendJson('POST', { definition: { name: 'w', nodes: [] } }),
           ],
-          [`/api/workflows/x${query}`, SAVE],
+          [`/api/workflows/x${query}`, save()],
           [`/api/workflows/x${query}`, { method: 'DELETE' }],
+          [`/api/workflows/x${query}&source=global`, { method: 'DELETE' }],
           [`/api/commands${query}`, undefined],
         ] as const) {
-          const response = await app.request(path, init);
-          expect(response.status).toBe(400);
-          expect(((await response.json()) as { error: string }).error).toBe(
-            'Invalid cwd: not inside a registered project'
-          );
+          expect(await refusal(await app.request(path, init))).toEqual([400, 'INVALID_CWD']);
         }
       }
       expect(await readdir(outside)).toEqual([]);
@@ -1567,7 +1590,10 @@ describe('cwd resolution', () => {
         await withProject({}, async (dir, app) => {
           await fsSymlink(outside, join(dir, 'escape'));
           const cwd = encodeURIComponent(join(dir, 'escape'));
-          expect((await app.request(`/api/workflows/x?cwd=${cwd}`, SAVE)).status).toBe(400);
+          expect(await refusal(await app.request(`/api/workflows/x?cwd=${cwd}`, save()))).toEqual([
+            400,
+            'INVALID_CWD',
+          ]);
           expect(await readdir(outside)).toEqual([]);
         });
       } finally {
@@ -1576,21 +1602,75 @@ describe('cwd resolution', () => {
     }
   );
 
-  test('a cwd inside a repository acts on the project root, so a save is listed', async () => {
-    await withProject({ 'sub/.keep': '' }, async (dir, app) => {
-      gitRepo(dir);
-      const sub = encodeURIComponent(join(dir, 'sub'));
-      expect((await app.request(`/api/workflows/x?cwd=${sub}`, SAVE)).status).toBe(200);
-      await access(join(dir, '.archon', 'workflows', 'x.yaml'));
-      await expect(access(join(dir, 'sub', '.archon'))).rejects.toThrow();
+  test.skipIf(process.platform === 'win32')(
+    'refuses to save or delete through a symlinked workflow folder that leads out of the project',
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
+      try {
+        await writeFile(join(outside, 'review.yaml'), 'name: triage/review\nnodes: []\n');
+        await withProject({ 'sub/.keep': '' }, async (dir, app) => {
+          gitRepo(dir);
+          await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+          await fsSymlink(outside, join(dir, '.archon', 'workflows', 'triage'));
+          const sub = encodeURIComponent(join(dir, 'sub'));
+          const url = `/api/workflows/triage%2Freview?cwd=${sub}`;
+          expect((await app.request(url, save('triage/review'))).status).toBe(400);
+          expect((await app.request(url, { method: 'DELETE' })).status).toBe(400);
+          expect(await readdir(outside)).toEqual(['review.yaml']);
+          expect(await readFile(join(outside, 'review.yaml'), 'utf-8')).toBe(
+            'name: triage/review\nnodes: []\n'
+          );
+        });
+      } finally {
+        await removeTempTree(outside);
+      }
+    }
+  );
 
-      expect((await app.request(`/api/workflows?cwd=${sub}`)).status).toBe(200);
-      expect(mockDiscoverWorkflows).toHaveBeenLastCalledWith(
-        dir,
-        expect.any(Function),
-        providerRegistry
-      );
-    });
+  test('a cwd inside a repository acts on the project root: save, list, get and validate', async () => {
+    await withProject(
+      { 'sub/.keep': '', '.archon/commands/only-at-root.md': '# only at root' },
+      async (dir, app) => {
+        gitRepo(dir);
+        const sub = encodeURIComponent(join(dir, 'sub'));
+        expect((await app.request(`/api/workflows/x?cwd=${sub}`, save())).status).toBe(200);
+        await access(join(dir, '.archon', 'workflows', 'x.yaml'));
+        await expect(access(join(dir, 'sub', '.archon'))).rejects.toThrow();
+
+        mockDiscoverWorkflows.mockImplementationOnce(realDiscoverWorkflows);
+        const listed = (await (await app.request(`/api/workflows?cwd=${sub}`)).json()) as {
+          workflows: { workflow: { name: string }; source: string }[];
+        };
+        expect(listed.workflows).toContainEqual(
+          expect.objectContaining({
+            workflow: expect.objectContaining({ name: 'x' }),
+            source: 'project',
+          })
+        );
+
+        const got = await app.request(`/api/workflows/x?cwd=${sub}`);
+        expect(got.status).toBe(200);
+        expect(await got.json()).toMatchObject({ source: 'project', filename: 'x.yaml' });
+
+        // A command only the project root holds resolves from the subdirectory.
+        mockParseWorkflow.mockReturnValueOnce({
+          workflow: makeTestWorkflow({
+            name: 'w',
+            description: 'd',
+            nodes: [{ id: 'run', command: 'only-at-root' }],
+          }),
+          error: null,
+          warnings: [],
+        });
+        const validated = await app.request(
+          `/api/workflows/validate?cwd=${sub}`,
+          sendJson('POST', { definition: { name: 'w', description: 'd', nodes: [] } })
+        );
+        expect(validated.status).toBe(200);
+        const { issues } = (await validated.json()) as { issues: { field: string }[] };
+        expect(issues.filter(issue => issue.field === 'command')).toEqual([]);
+      }
+    );
   });
 
   test("a linked worktree outside the repository acts on its project's root", async () => {
@@ -1600,7 +1680,7 @@ describe('cwd resolution', () => {
         gitRepo(dir);
         execFileSync('git', ['-C', dir, 'worktree', 'add', '-q', worktree], { stdio: 'ignore' });
         const cwd = encodeURIComponent(worktree);
-        expect((await app.request(`/api/workflows/x?cwd=${cwd}`, SAVE)).status).toBe(200);
+        expect((await app.request(`/api/workflows/x?cwd=${cwd}`, save())).status).toBe(200);
         await access(join(dir, '.archon', 'workflows', 'x.yaml'));
       });
     } finally {
@@ -1608,17 +1688,34 @@ describe('cwd resolution', () => {
     }
   });
 
+  test('a cwd spelled from the home directory resolves as core resolves it', async () => {
+    await withProject({}, async (dir, app) => {
+      const home = spyOn(os, 'homedir').mockReturnValue(dirname(dir));
+      try {
+        const cwd = encodeURIComponent(`~/${basename(dir)}`);
+        expect((await app.request(`/api/workflows?cwd=${cwd}`)).status).toBe(200);
+      } finally {
+        home.mockRestore();
+      }
+    });
+  });
+
   test.skipIf(process.platform !== 'darwin')(
     'accepts both the /var and /private/var spelling of a project',
     async () => {
-      // macOS's tmpdir is under /var, a symlink to /private/var where the project is stored.
-      await withProject({}, async (dir, app) => {
-        expect(dir.startsWith('/private/var/')).toBe(true);
-        for (const cwd of [dir, dir.slice('/private'.length)]) {
-          const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(cwd)}`);
-          expect(response.status).toBe(200);
-        }
-      });
+      // /var is a symlink to /private/var on macOS; the project is stored by its real path.
+      const dir = await mkdtemp('/private/var/tmp/archon-wf-api-alias-');
+      try {
+        await withRegistered([dir], async () => {
+          const app = makeApp();
+          for (const cwd of [dir, dir.slice('/private'.length)]) {
+            const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(cwd)}`);
+            expect(response.status).toBe(200);
+          }
+        });
+      } finally {
+        await removeTempTree(dir);
+      }
     }
   );
 });

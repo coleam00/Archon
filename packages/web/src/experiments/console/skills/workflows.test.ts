@@ -45,9 +45,11 @@ describe('getWorkflowGraph', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('projects wait nodes as wait rather than prompt', async () => {
-    globalThis.fetch = ((_input: RequestInfo | URL, _init?: RequestInit) =>
-      Promise.resolve(
+  test('projects wait nodes as wait rather than prompt, reading the given project', async () => {
+    const requested: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, _init?: RequestInit) => {
+      requested.push(String(input));
+      return Promise.resolve(
         new Response(
           JSON.stringify({
             workflows: [
@@ -63,11 +65,13 @@ describe('getWorkflowGraph', () => {
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
-      )) as typeof fetch;
+      );
+    }) as typeof fetch;
 
     await expect(getWorkflowGraph('await-checks', '/repo')).resolves.toEqual([
       { id: 'checks', dependsOn: [], kind: 'wait' },
     ]);
+    expect(requested).toEqual(['/api/workflows?cwd=%2Frepo']);
   });
 });
 

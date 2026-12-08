@@ -54,6 +54,7 @@ const listMessagesRoute = createRoute({
       content: { 'application/json': { schema: messageListResponseSchema } },
       description: 'Message list',
     },
+    400: jsonError('Bad request'),
     404: jsonError('Not found'),
     401: jsonError('Authentication required'),
     500: jsonError('Server error'),

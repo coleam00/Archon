@@ -287,7 +287,7 @@ curl 'http://localhost:3090/api/workflows?cwd=/path/to/project'
 Query parameters:
 - `cwd` (required) -- A path inside a registered project. The route acts on that project's root, so a subdirectory or a linked worktree of the project lists the same workflows as its root.
 
-The list, get, validate and commands routes answer **400** `Invalid cwd: not inside a registered project` for a `cwd` that does not exist or is in no registered project, the way Archon resolves a path everywhere else (symlinks resolved), and **400** when `cwd` is missing.
+Every workflow definition route (list, get, validate, save and delete) requires `cwd` and resolves it the way Archon resolves a path everywhere else: `~`, symlinks and linked worktrees resolve to the registered project they are in. A missing `cwd` is **400** with `code: "CWD_REQUIRED"`; a `cwd` that does not exist or is in no registered project is **400** with `code: "INVALID_CWD"`. Other 400s on these routes carry no `code`.
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
@@ -330,10 +330,10 @@ curl -X PUT 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/projec
 ```
 
 Query parameters:
-- `cwd` (required unless `source=global`) -- A path inside a registered project. The workflow is saved to that project's root, in `<project root>/.archon/workflows/`.
+- `cwd` (required) -- A path inside a registered project. A project save goes to that project's root, in `<project root>/.archon/workflows/`.
 - `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project`. Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. Returns the saved workflow. A missing `cwd` without `source=global`, or a `cwd` in no registered project, is **400** and writes nothing.
+Validates the definition before saving. Returns the saved workflow. A refused `cwd` writes nothing, with `source=global` too. A project save whose file or folder is a symbolic link leading out of the project is **400** and writes nothing.
 
 #### Delete a Workflow
 
@@ -342,10 +342,10 @@ curl -X DELETE 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/pro
 ```
 
 Query parameters:
-- `cwd` (required unless `source=global`) -- A path inside a registered project; deletes from that project's root
+- `cwd` (required) -- A path inside a registered project; a project delete acts on that project's root
 - `source` (optional, enum: `project` \| `global`) -- Scope to delete from. Defaults to `project`. Pass `source=global` to delete from `~/.archon/workflows/`. Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Only user-defined workflows can be deleted. Bundled defaults cannot be removed.
+Only user-defined workflows can be deleted. Bundled defaults cannot be removed. A project delete through a symbolic link leading out of the project is **400** and removes nothing.
 
 ### Runs
 
@@ -632,11 +632,11 @@ answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes th
 | GET | `/api/commands` | List available command names |
 
 ```bash
-curl 'http://localhost:3090/api/commands?cwd=/path/to/project'
+curl http://localhost:3090/api/commands
 ```
 
 Query parameters:
-- `cwd` (required) -- A path inside a registered project; its root's commands are listed
+- `cwd` (optional) -- A path inside a registered project, whose root's commands are listed; without it, the first registered project's. A `cwd` in no registered project is **400** with `code: "INVALID_CWD"`.
 
 Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 
