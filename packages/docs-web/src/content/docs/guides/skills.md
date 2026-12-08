@@ -293,7 +293,9 @@ skill. Direct Codex chat and other non-workflow calls keep their normal Codex be
   the include target rather than the field, after earlier nodes have run. The refusal
   that names `allowed_tools`/`denied_tools`/`agents:` at dispatch happens only once the
   body exists and reaches the affected node. A node kind that never applies the field (a
-  `loop_group:`, an approval gate) warns at load instead.
+  `loop_group:`, an approval gate) warns at load instead. A `loop:` loaded from YAML keeps
+  only the AI fields it applies, so `agents:` on one is dropped with a load-time warning
+  and the loop runs; `allowed_tools`/`denied_tools` survive and are still refused.
 - **Codex's own multi-agent tools** keep working, except on a node that uses
   `output_format` with a model listed in `toolFreeStructuredOutputModels`, where Archon
   turns multi-agent off at thread start; a catalog entry with `multi_agent_version: v2`
