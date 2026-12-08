@@ -13,6 +13,7 @@ import {
   prRefFromAudits,
   type WorkItemAnswer,
 } from '@archon/adapters/forge-host';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -31,6 +32,7 @@ import {
   type Kept,
   keepBounded,
   remoteKey,
+  RUN_KEY_PREFIX,
 } from './forge-answer-file';
 
 /** The most issues, and the most changes, one request asks about. */
@@ -287,10 +289,12 @@ export function changeStateCache(
   const waitMs = deps.waitMs ?? WAIT_MS;
   const lookups = limiter(CHANGE_LOOKUPS);
   const keyOf = (change: Change, remote: string | null): string =>
-    change.kind === 'url' ? `${remoteKey(remote ?? '')}|${change.url}` : `run:${change.run}`;
+    change.kind === 'url'
+      ? `${remoteKey(remote ?? '')}|${change.url}`
+      : `${RUN_KEY_PREFIX}${change.run}`;
   const answers = keyedOnce(
     (
-      key: string,
+      _key: string,
       change: Change,
       branches: () => Promise<readonly string[]>,
       remote: string | null
@@ -309,7 +313,14 @@ export function changeStateCache(
         )
         .then(answer => {
           if (answer.merged === 'unknown')
-            getLog().warn({ change: key, reason: answer.reason }, 'forge_change_state_unknown');
+            getLog().warn(
+              {
+                remote: maskRemoteCredentials(remote ?? ''),
+                change: change.kind === 'url' ? change.url : `${RUN_KEY_PREFIX}${change.run}`,
+                reason: answer.reason,
+              },
+              'forge_change_state_unknown'
+            );
           return answer;
         });
     },
@@ -393,10 +404,18 @@ function issueCache(
   const lookups = limiter(ISSUE_LOOKUPS);
   const refreshes = limiter(ISSUE_REFRESHES);
   const answers = keyedOnce(
-    (key: string, number: number, remote: string | null, stale: boolean): Promise<WorkItemAnswer> =>
+    (
+      _key: string,
+      number: number,
+      remote: string | null,
+      stale: boolean
+    ): Promise<WorkItemAnswer> =>
       (stale ? refreshes : lookups)(() => deps.viewWorkItem(number, remote)).then(answer => {
         if ('unknown' in answer)
-          getLog().warn({ issue: key, reason: answer.unknown }, 'forge_issue_unknown');
+          getLog().warn(
+            { remote: maskRemoteCredentials(remote ?? ''), issue: number, reason: answer.unknown },
+            'forge_issue_unknown'
+          );
         return answer;
       }),
     now,
@@ -408,8 +427,8 @@ function issueCache(
       ? { number: answer.number, title: null, state: null, url: null, pending: false }
       : { ...answer, pending: false };
   return async (number, remote) => {
-    // The remote is as registration stored it, which can carry HTTPS credentials in its
-    // userinfo; the key is logged and written to the answer file, so it never holds them.
+    // The remote is as registration stored it, which can carry credentials: the key is its
+    // digest, and a warning shows it through the display mask.
     const key = issueKey(remote, number);
     const known = answers.known(key);
     if (known !== undefined) {

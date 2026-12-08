@@ -14,6 +14,7 @@
  * is unknown) is kept too, with its time: a restarted server shows it at once and asks again in
  * the background once its shorter life is over, instead of holding a read for a first lookup.
  */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
@@ -27,29 +28,21 @@ export interface Kept<T> {
 }
 
 /**
- * A project remote as the cache keys hold it: the remote as written, without the username and
- * password the WHATWG URL parser reads in it. This is cache identity, not the display mask: a
- * credential-free remote keeps its bytes (an `@` in its path included), so keys stored for it
- * still match; a rotated token keeps its remote's key; and two remotes that differ anywhere else
- * keep apart. A remote the parser does not read as a URL, such as an scp-style one, is kept as
- * written.
+ * How the keys this server builds begin: a remote's digest, or the run of a change that named
+ * no URL. A stored key that begins otherwise was written by an earlier server.
  */
-export function remoteKey(remote: string): string {
-  const url = URL.canParse(remote) ? new URL(remote) : null;
-  if (!url || !hasLogin(url)) return remote;
-  // The login the parser read is cut from the written bytes: it runs from the scheme's slashes
-  // to the last `@` before the authority ends at `/`, `\`, `?` or `#`, as the parser reads it.
-  const login = /^(\s*[^:]*:[/\\]*)[^/\\?#]*@/.exec(remote);
-  const cut = login ? login[1] + remote.slice(login[0].length) : '';
-  if (URL.canParse(cut) && !hasLogin(new URL(cut))) return cut;
-  // Intentional: should the cut ever disagree with the parser, the parser's own form of the
-  // remote without its login is the key, so a credential is never kept.
-  url.username = '';
-  url.password = '';
-  return url.href;
-}
+export const REMOTE_KEY_PREFIX = 'sha256:';
+export const RUN_KEY_PREFIX = 'run:';
 
-const hasLogin = (url: URL): boolean => url.username !== '' || url.password !== '';
+/**
+ * A project remote as the cache keys hold it: the digest of the remote exactly as registered.
+ * Two remotes that differ in any byte (an `@` in a path, case, port, a token) never share an
+ * answer, and nothing in the remote is readable in a key, the answer file or a log. A rotated
+ * token gives a new key, which costs one lookup. No URL is parsed or masked here; a remote is
+ * shown through `maskRemoteCredentials`.
+ */
+export const remoteKey = (remote: string): string =>
+  `${REMOTE_KEY_PREFIX}${createHash('sha256').update(remote).digest('hex')}`;
 
 /** An issue's cache key: its project's remote as `remoteKey` holds it, and its number. */
 export const issueKey = (remote: string | null, number: number | string): string =>
@@ -178,18 +171,18 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       return;
     }
     // An answer a request already settled is newer than the file's.
-    // An issue's stored key is rebuilt through `issueKey`, as the route builds it. A key an
-    // older server kept with raw credentials (before #286), or masked as `https://***@...`,
-    // loses its login, so the answer is kept and the credentials are never written back; a
-    // credential-free remote comes back unchanged. Change keys load as stored.
-    for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
-      const number = stored.lastIndexOf('#');
-      if (number < 0) continue;
-      const key = issueKey(stored.slice(0, number), stored.slice(number + 1));
-      if (!issues.has(key)) issues.set(key, entry);
-    }
+    // Only keys of the current shape are kept. A key an earlier server wrote (a remote as
+    // written, masked as `https://***@...`, or with raw credentials from before #286) can never
+    // match a key this server builds, and some hold a credential: dropped here, it is not
+    // written back.
+    for (const [key, entry] of entries(parsed.issues, issueEntry))
+      if (key.startsWith(REMOTE_KEY_PREFIX) && !issues.has(key)) issues.set(key, entry);
     for (const [key, entry] of entries(parsed.changes, changeEntry))
-      if (!changes.has(key)) changes.set(key, entry);
+      if (
+        (key.startsWith(REMOTE_KEY_PREFIX) || key.startsWith(RUN_KEY_PREFIX)) &&
+        !changes.has(key)
+      )
+        changes.set(key, entry);
     // A file another server wrote may hold more than this one keeps: the newest are kept.
     boundByAge(issues, ISSUES_KEPT);
     boundByAge(changes, CHANGES_KEPT);
