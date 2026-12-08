@@ -129,7 +129,8 @@ no-new-privileges` (defense-in-depth around the script logic), and the apply:
 - decodes whiteout names and **rejects** empty / `.` / `..` / slash-containing names
   (a `.wh.` marker whose decoded name is empty would otherwise `rm -rf` the parent);
 - **confines** every write/delete under the destination with a parent-directory
-  symlink guard (blocks traversal through a pre-existing dest symlink), and runs
+  symlink guard (blocks traversal through a pre-existing dest symlink), never
+  replaces a live file with a directory or writes under one, and runs
   with `set -f` (noglob) so malicious filenames can't glob-expand;
 - reproduces **only** regular files, real directories, and **in-project** symlinks —
   block/char/fifo/socket **special files** are skipped entirely (a planted device

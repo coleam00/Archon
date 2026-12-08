@@ -74,7 +74,7 @@ bun run cli workflow approve <run-id>   # apply the diff to the live root, then 
 bun run cli workflow reject  <run-id>   # discard the overlay, live root untouched, complete
 ```
 
-Directories the run creates are listed with a trailing `/`, including a live file the run replaced with a directory. The gate is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the gate. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
+Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The gate is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the gate. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 
 ## Pause economics
 

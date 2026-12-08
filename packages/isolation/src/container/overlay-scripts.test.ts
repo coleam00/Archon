@@ -429,9 +429,9 @@ describe('the summary lists exactly what apply does', () => {
     writeFileSync(join(upper, 'a\tb'), 'tab');
     writeFileSync(join(upper, '.wh..wh..opq'), '');
     mkdirSync(join(upper, 'empty'));
-    mkdirSync(join(upper, 'replaced'));
-    writeFileSync(join(upper, 'replaced', 'inner.md'), 'inner');
-    writeFileSync(join(dest, 'replaced'), 'a live file where the run has a directory');
+    mkdirSync(join(upper, 'kept'));
+    writeFileSync(join(upper, 'kept', 'inner.md'), 'inner');
+    writeFileSync(join(dest, 'kept'), 'a live file where the run has a directory');
     // makeDirs' upper is `<volume>/data`, the subpath the wrappers read.
     const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
 
@@ -442,8 +442,8 @@ describe('the summary lists exactly what apply does', () => {
     const [summaryStdout, applyStdout] = docker.stdouts;
     expect(applyStdout).toBe(summaryStdout);
     expect(summary).toEqual({
-      added: expect.arrayContaining(['added', 'empty/', 'replaced/inner.md']),
-      modified: expect.arrayContaining(['modified', 'replaced/']),
+      added: expect.arrayContaining(['added', 'empty/']),
+      modified: ['modified'],
       deleted: ['deleted'],
       symlinks: [{ path: 'link', target: 'added' }],
       skipped: expect.arrayContaining([
@@ -454,19 +454,20 @@ describe('the summary lists exactly what apply does', () => {
         { path: 'escape', reason: 'escaping-symlink' },
         { path: 'a?b', reason: 'unsafe-record-name' },
         { path: '.wh..wh..opq', reason: 'opaque-dir-marker' },
+        { path: 'kept', reason: 'live-path-not-directory' },
+        { path: 'kept/inner.md', reason: 'escaping-file' },
       ]),
-      totalCount: 7,
+      totalCount: 5,
       truncated: false,
     });
-    expect(summary.added).toHaveLength(3);
-    expect(summary.modified).toHaveLength(2);
-    expect(summary.skipped).toHaveLength(7);
+    expect(summary.added).toHaveLength(2);
+    expect(summary.skipped).toHaveLength(9);
     expect(applied).toEqual({
-      filesApplied: 6,
+      filesApplied: 4,
       filesDeleted: 1,
       warnings: expect.arrayContaining(['skipped docs/new.md: escaping-file']),
     });
-    expect(applied.warnings).toHaveLength(7);
+    expect(applied.warnings).toHaveLength(9);
 
     // Nothing went through the symlinked parent; everything listed landed.
     expect(readdirSync(outside)).toEqual([]);
@@ -475,7 +476,10 @@ describe('the summary lists exactly what apply does', () => {
     expect(existsSync(join(dest, 'deleted'))).toBe(false);
     expect(readlinkSync(join(dest, 'link'))).toBe('added');
     expect(lstatSync(join(dest, 'empty')).isDirectory()).toBe(true);
-    expect(readFileSync(join(dest, 'replaced', 'inner.md'), 'utf8')).toBe('inner');
+    // A live file is never replaced by a directory the summary did not list.
+    expect(readFileSync(join(dest, 'kept'), 'utf8')).toBe(
+      'a live file where the run has a directory'
+    );
   });
 
   test('a partial apply counts completed deletes and links, never skips', async () => {
