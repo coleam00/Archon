@@ -78,6 +78,33 @@ function appendGitConfigParameters(env: NodeJS.ProcessEnv, entries: readonly str
 const GH_TOKEN_HELPER =
   '!f() { test "$1" = get && test -n "$GH_TOKEN" || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
 
+/** The git config value that runs the helper script at `helperPath`, quoted for git's shell. */
+export function credentialHelperCommand(helperPath: string): string {
+  return `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+}
+
+/**
+ * The env that makes git ask Archon's credential helper for the GitHub host, for a run
+ * whose checkout does not register it in its own config (a folder project). Every helper
+ * for that host is reset first, so a host login (keychain, `gh auth git-credential`) cannot
+ * answer for the run; helpers for other hosts are untouched. The helper asks by repository
+ * path, so git gets the token for the repository it is talking to.
+ */
+export function archonCredentialHelperEnv(
+  helperPath: string,
+  env: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const github = resolveGitHubHost(env).webUrl;
+  const helperKey = `credential.${github}.helper`;
+  return {
+    GIT_CONFIG_PARAMETERS: appendGitConfigParameters(env, [
+      gitConfigParameter(helperKey, ''),
+      gitConfigParameter(helperKey, credentialHelperCommand(helperPath)),
+      gitConfigParameter(`credential.${github}.useHttpPath`, 'true'),
+    ]),
+  };
+}
+
 export function isOrgTokenFallbackAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   const v = env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
   return v === 'true' || v === '1';

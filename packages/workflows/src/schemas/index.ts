@@ -140,6 +140,7 @@ export {
   runMayPersistSessions,
   persistedSessionHandling,
   sessionCapabilityProblem,
+  namedResumeProblem,
 } from './node-session-persistence';
 export type { TriggerRule, DagNodeBase, NodeContext } from './dag-node-base';
 export type {
@@ -210,6 +211,7 @@ export {
   isApprovalContext,
   isGateResolved,
   isTerminalRunStatus,
+  isLiveRunStatus,
   runAttention,
   isWorkflowWaitContext,
   readWorkflowWaitContext,
@@ -260,6 +262,7 @@ export type {
   ScheduledWorkflowResume,
   SuspendReason,
   RunTerminalStatus,
+  LiveRunStatus,
   RunAttention,
   RunAttentionInput,
   RunAttentionUnreadableReason,

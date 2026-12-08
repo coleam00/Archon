@@ -6,6 +6,7 @@ import { generateKeyPairSync } from 'node:crypto';
 
 import {
   GITHUB_APP_CREDENTIAL_KEYS,
+  GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
 } from '@archon/core/utils/github-auth-mode';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
@@ -45,7 +46,7 @@ describe('GitHub setup wizard', () => {
     mode: GitHubSetupFixture['authMode'],
     force: boolean
   ) {
-    expect(selectGitHubAuthMode(env)).toEqual({ kind: mode });
+    expect(selectGitHubAuthMode(env).kind).toBe(mode);
     if (mode === 'app') {
       expect(loadGitHubAppConfig(env)).toMatchObject({
         appId: force ? '123' : '999',
@@ -225,7 +226,7 @@ describe('GitHub setup wizard', () => {
       'Setup cancelled. Existing configuration was not changed.'
     );
     const env = fixture.read();
-    expect(selectGitHubAuthMode(env)).toEqual({ kind: mode });
+    expect(selectGitHubAuthMode(env).kind).toBe(mode);
     expect(env.WEBHOOK_SECRET).toBe('old-webhook');
     expect(env.CUSTOM_KEY).toBe('keep');
     if (mode === 'app') {
@@ -246,21 +247,22 @@ describe('GitHub setup wizard', () => {
     expect(readFileSync(join(dirname(fixture.target), backups[0]), 'utf8')).toBe(original);
   });
 
-  it.each([...GITHUB_APP_CREDENTIAL_KEYS])(
-    'rejects PAT beside partial %s in Add and workflow loading',
-    async key => {
+  it.each(GITHUB_PAT_KEYS.flatMap(patKey => GITHUB_APP_CREDENTIAL_KEYS.map(key => [patKey, key])))(
+    'rejects %s beside partial %s in Add and workflow loading',
+    async (patKey, key) => {
       fixture.setupMode = 'add';
       const env = {
-        GITHUB_TOKEN: fixture.pat,
+        [patKey]: fixture.pat,
         WEBHOOK_SECRET: fixture.webhookSecret,
         [key]: 'partial',
       };
-      expect(() => loadGitHubAppConfig(env)).toThrow('both App mode');
+      expect(() => loadGitHubAppConfig(env)).toThrow(`PAT mode (${patKey})`);
       const original = serializeEnv(env);
       writeFileSync(fixture.target, original);
       const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
       try {
         expect(await fixture.run()).toBe(1);
+        expect(fixture.output.join('\n')).not.toContain(fixture.pat);
         expect(readFileSync(fixture.target, 'utf8')).toBe(original);
         expect(
           Array.from(new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target)))
@@ -347,14 +349,15 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it.each(['GITHUB_TOKEN', 'WEBHOOK_SECRET'])(
-    'rejects a home PAT proposal disabled by a blank project %s',
-    async key => {
+  // Either token name alone keeps PAT mode on, so only blanking both disables it.
+  it.each([{ keys: [...GITHUB_PAT_KEYS] }, { keys: ['WEBHOOK_SECRET'] }])(
+    'rejects a home PAT proposal disabled by a blank project $keys',
+    async ({ keys }) => {
       fixture.authMode = 'pat';
       fixture.scope = 'home';
       fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
       const projectPath = resolveScopedEnvPath('project', fixture.root);
-      const original = serializeEnv({ [key]: '' });
+      const original = serializeEnv(Object.fromEntries(keys.map(key => [key, ''])));
       writeFileSync(projectPath, original);
       expect(await fixture.run()).toBe(1);
       expect(existsSync(fixture.target)).toBe(false);
@@ -417,7 +420,7 @@ describe('GitHub setup wizard', () => {
       const env = fixture.read();
       expect(env.WEBHOOK_SECRET).toBe(fixture.webhookSecret);
       expect(env.BOT_DISPLAY_NAME).toBe(fixture.botDisplayName);
-      expect(selectGitHubAuthMode(env)).toEqual({ kind: 'app' });
+      expect(selectGitHubAuthMode(env).kind).toBe('app');
       expect(env.GITHUB_TOKEN).toBeUndefined();
       expect(env.GH_TOKEN).toBeUndefined();
       if (path === 'merge') expect(env.CUSTOM_KEY).toBe('keep');
@@ -441,7 +444,7 @@ describe('GitHub setup wizard', () => {
     fixture.webhookSecret = '\"single\'back`tick';
     expect(await fixture.run()).toBe(0);
     expect(fixture.read().WEBHOOK_SECRET).toBe(fixture.webhookSecret);
-    expect(selectGitHubAuthMode(fixture.read())).toEqual({ kind: 'app' });
+    expect(selectGitHubAuthMode(fixture.read()).kind).toBe('app');
     expect(fixture.output.join('\n')).not.toContain(fixture.webhookSecret);
   });
 

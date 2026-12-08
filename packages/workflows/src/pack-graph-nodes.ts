@@ -6,7 +6,7 @@ import { readComposedMeta } from './compiled-command';
 import { loopBodyStepNamePrefix, resolvedBodyNodes } from './graph-plan';
 import type { PackGraph, Stage } from './pack-graph';
 import { isComposeFanOutNode, isLoopGroupNode } from './schemas/node-guards';
-import { telemetryNodeType } from './telemetry-node-type';
+import { nodeTypeName } from './node-type-name';
 
 type GraphNode = PackGraph['stages'][number]['nodes'][number];
 
@@ -20,7 +20,7 @@ export function stageNodes(stage: Pick<Stage, 'nodes'>, group: string | null = n
     const id = prefix + node.id;
     const graphNode: GraphNode = {
       id,
-      kind: telemetryNodeType(node),
+      kind: nodeTypeName(node),
       // The loader checks a body node's `depends_on` against its own body, so every one is a sibling.
       dependsOn: (node.depends_on ?? []).map(dep => prefix + dep),
       loopGroup: group,

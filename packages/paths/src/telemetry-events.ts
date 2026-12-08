@@ -190,7 +190,10 @@ export interface WorkflowAncestryProperties {
 export interface DeploymentShapeProperties {
   dbKind?: Exclude<ArchonStoreKind, 'files'>;
   webAuthEnabled?: boolean;
-  /** Per-user credentials mode (TOKEN_ENCRYPTION_KEY configured). */
+  /**
+   * Distinct users reach the install: web auth (Better Auth) is configured or
+   * `ARCHON_WEB_AUTH_HEADER` is set. The server's `installHasDistinctUsers` owns the rule.
+   */
   multiUser?: boolean;
   githubAuthMode?: 'app' | 'pat' | 'none' | 'conflict';
   /** Hosted chat plugin ids, sent only as a count and `adapter_slack`; ids never leave. */
@@ -296,9 +299,9 @@ export type WorkflowErrorClass =
   | 'outcome_unknown';
 
 /**
- * The closed list of workflow node kinds. Telemetry reports it, and the API serves it as
- * each node's `kind`. `telemetryNodeType` in `@archon/workflows` maps every engine node
- * onto it; `telemetry-conformance.test.ts` there fails when the two disagree.
+ * The closed set of node type names. Owned here, below `@archon/workflows`, so
+ * telemetry and the dry-run trace schema read one list; `nodeTypeName` in
+ * `@archon/workflows` maps every node kind onto it.
  */
 export const WORKFLOW_NODE_TYPES = [
   'command',
@@ -313,7 +316,6 @@ export const WORKFLOW_NODE_TYPES = [
   'cancel',
   'compose_fan_out',
 ] as const;
-
 export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 /**

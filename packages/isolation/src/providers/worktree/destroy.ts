@@ -32,7 +32,6 @@ import {
   GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
   SAFE_DIRECTORY_MARKER,
-  directoryExists,
   getGitCommandAnchors,
   getLog,
   pathExists,
@@ -159,8 +158,8 @@ async function releaseGuarded(
   } catch (error) {
     await finishFailedRelease(repoPath, path, error);
   }
-  const directoryClean = !(await directoryExists(worktreePath));
   const warnings: string[] = [];
+  const directoryClean = await leftPathGone(worktreePath, warnings);
   if (directoryClean && addedSafeDirectory) await dropSafeDirectory(worktreePath, warnings);
   return {
     worktreeRemoved: true,
@@ -267,12 +266,19 @@ async function removeCheckout(
 
   await execFileAsync('git', gitArgs, { timeout: GIT_OPERATION_TIMEOUT_MS });
   result.worktreeRemoved = true;
-  result.directoryClean = !(await pathExists(worktreePath));
-  if (!result.directoryClean) {
-    result.warnings.push(
-      `Retained directory at ${worktreePath}: Git removal left a path on disk; inspect it before removing it manually`
-    );
-  }
+  result.directoryClean = await leftPathGone(worktreePath, result.warnings);
+}
+
+/**
+ * After Git removed a checkout, report whether its path is gone. Anything left
+ * there, a dangling link included, is retained for the operator and warned about.
+ */
+async function leftPathGone(worktreePath: string, warnings: string[]): Promise<boolean> {
+  if (!(await pathExists(worktreePath))) return true;
+  warnings.push(
+    `Retained directory at ${worktreePath}: Git removal left a path on disk; inspect it before removing it manually`
+  );
+  return false;
 }
 
 /**

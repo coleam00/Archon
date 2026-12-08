@@ -4,7 +4,7 @@ import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import { loadArchonEnv } from '@archon/paths/env-loader';
 
 // import.meta.dir is frozen at build time; compiled binaries use Archon env files.
-export const envPath = BUNDLED_IS_BINARY
+const envPath = BUNDLED_IS_BINARY
   ? undefined
   : resolve(import.meta.dir, '..', '..', '..', '..', '.env');
 

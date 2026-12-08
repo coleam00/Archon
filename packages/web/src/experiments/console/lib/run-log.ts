@@ -594,7 +594,7 @@ function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
  */
 function messageEntry(m: Message, showInline: boolean): LogEntry[] {
   const at = timeOf(m.timestamp);
-  if (isSystemCategory(m.category) || m.role === 'system') return [systemRow(m, at)];
+  if (isSystemCategory(m.category)) return [systemRow(m, at)];
   const items = inlineItems(m, showInline);
   if (hasProse(m) || m.error !== null) {
     return [{ kind: 'message', key: `m:${m.id}`, at, message: m, items }];

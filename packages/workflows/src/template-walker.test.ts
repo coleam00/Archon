@@ -15,6 +15,7 @@ import {
   SLOT_SPEC,
   visitNodeTemplateSlots,
 } from './template-walker';
+import { isRecord } from '@archon/paths/record';
 
 type StringFieldClassification =
   | { kind: 'template'; slots: readonly TemplateSlotName[] }
@@ -264,10 +265,6 @@ const EMPTY_COMPLETENESS_PROBLEMS: CompletenessProblems = {
   literalFieldsWithoutReasons: [],
   enginePrivateSlotsWithoutReasons: [],
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function childPath(parent: string, child: string): string {
   return parent === '' ? child : `${parent}.${child}`;

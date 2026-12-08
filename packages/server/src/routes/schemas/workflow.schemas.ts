@@ -32,7 +32,7 @@ import {
   classifiedAttentionStreamLineSchema,
 } from '@archon/workflows/attention-needs';
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
-import { workflowNodeKindSchema } from '@archon/workflows/telemetry-node-type';
+import { workflowNodeKindSchema } from '@archon/workflows/node-type-name';
 import {
   workflowDefinitionObjectSchema as engineWorkflowDefinitionObjectSchema,
   workflowDefinitionSchema as engineWorkflowDefinitionSchema,
@@ -82,7 +82,7 @@ export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'Workf
 
 /**
  * A node in the list response, as the route serializes it: the engine's normalized node with
- * its closed kind (`telemetryNodeType`) under `kind`, the same value the pack graph serves, in
+ * its closed kind (`nodeTypeName`) under `kind`, the same value the pack graph serves, in
  * place of the engine's discriminator. A loop group's body nodes are list nodes too. Only the
  * fields every node carries are declared; the rest of the engine node passes through as it is.
  * Not the authored `DagNode`: the route sends normalized nodes (a shell step is
@@ -381,7 +381,7 @@ export const workflowRunDetailSchema = z
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
-          "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",
+          "The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round.",
       }),
       loop_rounds: z.array(loopRoundSchema).optional().openapi({
         description:

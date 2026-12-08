@@ -8,11 +8,12 @@
 import type {
   AgentCredentialStatus,
   AgentCredentials,
+  CredentialStatus,
   PiModelInfo,
   ProviderKeyConnection,
 } from '../skills';
 
-export type AgentReadinessState = 'ready' | 'needs-credential' | 'dynamic';
+export type AgentReadinessState = 'ready' | 'not-checked' | 'dynamic';
 
 export interface AgentReadiness {
   state: AgentReadinessState;
@@ -42,10 +43,13 @@ export function unconsumedConnectionNote(c: AgentCredentialStatus): string | nul
 }
 
 /**
- * Readiness summary for one agent card header. The ready/not-ready verdict is
- * the server's `ready` field (the source of truth — if its computation gains
- * a dimension, the UI follows automatically, I3); the helpers here only
- * derive the human *reason* label from the per-credential state.
+ * Readiness summary for one agent card header. The verdict is the server's
+ * `readiness` field (the source of truth — if its computation gains a dimension,
+ * the UI follows automatically, I3); the helpers here only derive the human
+ * *reason* label from the per-credential state. `not_checked` means Archon sees
+ * no credential and did not run the agent's own login check: the agent may be
+ * signed in natively, so the card offers that check rather than claiming a
+ * credential is missing.
  * Multi-credential agents (Pi) summarize as a backend count; single-credential
  * agents name the credential. Dynamic agents resolve their credentials at
  * runtime, so Archon has nothing to summarize.
@@ -54,8 +58,8 @@ export function agentReadiness(agent: AgentCredentials): AgentReadiness {
   if (agent.catalog === 'dynamic') {
     return { state: 'dynamic', detail: 'credentials resolved at runtime' };
   }
-  if (!agent.ready) {
-    return { state: 'needs-credential', detail: 'needs credential' };
+  if (agent.readiness === 'not_checked') {
+    return { state: 'not-checked', detail: 'not checked' };
   }
   const usable = agent.credentials.filter(c => c.usable);
   if (agent.credentials.length > 1) {
@@ -65,15 +69,15 @@ export function agentReadiness(agent: AgentCredentials): AgentReadiness {
     };
   }
   const first = usable[0];
-  // The server sets `ready` exactly when a credential is `usable`; the fallback only
+  // The server reads `ready` exactly when a credential is `usable`; the fallback only
   // covers the index type.
   return { state: 'ready', detail: first ? usableCredentialDetail(first) : 'ready' };
 }
 
 /**
  * Suffix for an agent option in the tier/alias provider dropdowns, e.g.
- * " — 2 backends connected" or " — no credential". Empty string when the
- * agents data is unavailable (solo/401), the agent is unknown, the catalog is
+ * " — 2 backends connected" or " — not checked". Empty string when the
+ * agents data is unavailable (401 or error), the agent is unknown, the catalog is
  * dynamic (readiness unknowable without runtime introspection), or a
  * single-credential agent is simply ready (no extra signal needed).
  */
@@ -84,8 +88,29 @@ export function providerOptionHint(
   const agent = agents?.find(a => a.id === providerId);
   if (!agent || agent.catalog === 'dynamic') return '';
   const readiness = agentReadiness(agent);
-  if (readiness.state === 'needs-credential') return ' — no credential';
+  if (readiness.state === 'not-checked') return ' — not checked';
   return agent.credentials.length > 1 ? ` — ${readiness.detail}` : '';
+}
+
+/**
+ * What the console says about the result of an agent's own credential check. It claims
+ * only what the provider answered: `usable` can come from a login or from a credential the
+ * agent reads from its own configuration, and `not_checked` means the provider could not
+ * assess the credential this way (for example a cloud backend), not that a step is missing.
+ */
+export function nativeCheckVerdict(status: CredentialStatus): string {
+  switch (status.state) {
+    case 'usable':
+      return 'usable: the agent has a working credential of its own';
+    case 'not_connected':
+      return 'no credential of its own: log in or connect one';
+    case 'unusable':
+      return `cannot be used: ${status.evidence}`;
+    case 'check_failed':
+      return `could not be checked: ${status.evidence}`;
+    case 'not_checked':
+      return 'the agent could not check this credential on its own';
+  }
 }
 
 export interface PiCredentialGroups {

@@ -18,7 +18,7 @@ import {
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { telemetryNodeType } from '@archon/workflows/telemetry-node-type';
+import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
@@ -265,7 +265,7 @@ type DiscoveredWorkflow = Awaited<
  * nodes are served the same way.
  */
 function listNode(node: DagNode): Record<string, unknown> {
-  const kind = telemetryNodeType(node);
+  const kind = nodeTypeName(node);
   if (!isLoopGroupNode(node)) return { ...node, kind };
   const nodes = resolvedBodyNodes(node.loop_group).map(listNode);
   return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
