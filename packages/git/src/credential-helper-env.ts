@@ -80,16 +80,11 @@ export function archonCredentialHelperPath(): string {
 }
 
 /**
- * Whether a checkout's git config registers Archon's helper for the GitHub host, by
- * directory, for this process. Archon registers its helper (`installCredentialHelper`) and
- * never removes it, so a registration clears the cache ({@link forgetArchonHelperCheckouts}).
+ * Checkouts whose git config registers Archon's helper for the GitHub host, by directory.
+ * Only "yes" is kept: Archon never removes its helper, so it stays true, while any process
+ * (the CLI, the server, a detached child) may register it where this one last read "no".
  */
-const archonHelperByCheckout = new Map<string, Promise<boolean>>();
-
-/** Forget every checkout's cached answer; call after registering Archon's helper anywhere. */
-export function forgetArchonHelperCheckouts(): void {
-  archonHelperByCheckout.clear();
-}
+const checkoutsWithArchonHelper = new Set<string>();
 
 /** The `-C` directory of a git argument list, if any comes before the subcommand. */
 function gitDirectory(args: readonly string[]): string | undefined {
@@ -103,15 +98,14 @@ function gitDirectory(args: readonly string[]): string | undefined {
   return dir;
 }
 
-function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
   const command = credentialHelperCommand(archonCredentialHelperPath());
   const key = `${dir}\0${helperKey}\0${command}`;
-  const cached = archonHelperByCheckout.get(key);
-  if (cached) return cached;
+  if (checkoutsWithArchonHelper.has(key)) return true;
   // The checkout's config files only: a call's own GIT_CONFIG_PARAMETERS that names the
   // helper (a run's env) already resets the list itself.
-  const answer = execFileAsync('git', ['config', '--get-all', helperKey], {
+  const configured = await execFileAsync('git', ['config', '--get-all', helperKey], {
     cwd: dir,
     env: { ...env, GIT_CONFIG_PARAMETERS: '' },
     windowsHide: true,
@@ -120,8 +114,8 @@ function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<b
     // Exit 1 when the key is unset, or no repository there: Archon's helper is not configured.
     () => false
   );
-  archonHelperByCheckout.set(key, answer);
-  return answer;
+  if (configured) checkoutsWithArchonHelper.add(key);
+  return configured;
 }
 
 /**

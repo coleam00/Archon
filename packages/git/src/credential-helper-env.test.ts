@@ -8,7 +8,6 @@ import {
   archonCredentialHelperPath,
   credentialHelperCommand,
   engineGitEnv,
-  forgetArchonHelperCheckouts,
 } from './credential-helper-env';
 
 const trackTempRoot = trackTempRoots();
@@ -79,13 +78,11 @@ describe("Archon's own git in an App-mode server", () => {
     const repo = checkout(env, false);
     expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
 
+    // Another process registers the helper; nothing in this one is told.
     const helper = credentialHelperCommand(archonCredentialHelperPath());
     spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
       env,
     });
-    // The answer is cached per checkout until a registration says otherwise.
-    expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
-    forgetArchonHelperCheckouts();
     const after = await engineGitEnv(['fetch', 'origin'], { cwd: repo, env });
     expect(after.GIT_CONFIG_PARAMETERS).toStartWith("'credential.https://github.com.helper='");
   });

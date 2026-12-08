@@ -22,7 +22,6 @@ import { execFileAsync, resolveGitHubHost } from '@archon/git';
 import {
   archonCredentialHelperPath,
   credentialHelperCommand,
-  forgetArchonHelperCheckouts,
 } from '@archon/git/credential-helper-env';
 import { credentialHelperScript } from './credential-helper-script';
 import { installManagedScript } from '@archon/paths/managed-script';
@@ -93,8 +92,6 @@ async function install(repoPath: string): Promise<CredentialHelperInstallResult>
       ['-C', repoPath, 'config', `credential.${github}.useHttpPath`, 'true'],
       { timeout: 5000 }
     );
-    // Archon's own git in this checkout now clears the inherited helpers (`engineGitEnv`).
-    forgetArchonHelperCheckouts();
     const cleanedKeys = await removeGitHubUrlCredentials(repoPath, github);
     if (cleanedKeys.length > 0) {
       getLog().info(
