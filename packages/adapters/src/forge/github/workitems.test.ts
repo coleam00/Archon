@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { runForgeMutationConformance } from '@archon/forge/conformance';
 import {
   forgeRequestSchema,
@@ -774,6 +774,58 @@ test('an item view returns its author, and a response without one reports none',
   const legacy = { fetch: async () => Response.json(withoutUser) };
   const response = await runOn({ operationId: 'view', op: 'workitem.view', ref }, legacy);
   expect(response.ok && response.result.value).not.toHaveProperty('author');
+});
+
+describe('an enterprise instance reached through a proxy', () => {
+  // GitHub Enterprise Server builds `repository_url` from its own configured public URL, not
+  // the address Archon reached it on.
+  const proxied = { repo: { host: 'ghe-internal.corp', path: 'owner/repo' }, number: 1 };
+  const canonical = 'https://github.corp.example/api/v3/repos/owner/repo';
+  const view = (answer: Record<string, unknown>) => {
+    const item = {
+      number: 1,
+      repository_url: canonical,
+      html_url: 'https://github.corp.example/owner/repo/issues/1',
+      title: 'Title',
+      body: null,
+      state: 'open',
+      labels: [],
+      ...answer,
+    };
+    return runOn(
+      { operationId: 'view', op: 'workitem.view', ref: proxied },
+      { fetch: async () => Response.json(item) }
+    );
+  };
+  let previous: string | undefined;
+  beforeEach(() => {
+    previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://ghe-internal.corp';
+  });
+  afterEach(() => {
+    if (previous === undefined) delete process.env.GITHUB_URL;
+    else process.env.GITHUB_URL = previous;
+  });
+
+  test('an item read back under the canonical host is the requested item', async () => {
+    expect(await view({})).toMatchObject({
+      ok: true,
+      result: { value: { ref: proxied, kind: 'issue' } },
+    });
+  });
+
+  test.each([
+    [
+      'another repository',
+      { repository_url: 'https://github.corp.example/api/v3/repos/owner/other' },
+    ],
+    ['another number', { number: 2 }],
+  ])('an item read back for %s is refused', async (_case, answer) => {
+    expect(await view(answer)).toMatchObject({
+      ok: false,
+      error: { kind: 'invalid_response', message: expect.stringContaining('did not match') },
+    });
+  });
 });
 
 /** One GitHub item with its conversation comments and close state. */
