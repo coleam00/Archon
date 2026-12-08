@@ -76,11 +76,7 @@ function githubAppRepository(
   return { owner, repo };
 }
 
-/** The App token and `gh` shim; a folder run's helper is the run's own (`layerRunCredentials`). */
-type GithubApp = Pick<
-  NonNullable<WorkflowDeps['githubApp']>,
-  'resolveInstallationToken' | 'installCliShim'
->;
+type GithubApp = NonNullable<WorkflowDeps['githubApp']>;
 
 export type WorkflowGithubDeps = Pick<
   WorkflowDeps,
@@ -91,7 +87,10 @@ type WorkflowGithubCodebaseRecord = NonNullable<
   Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>
 >;
 
-type WorkflowGithubCodebase = string | Pick<WorkflowGithubCodebaseRecord, 'repository_url'>;
+/** A codebase id, or the record fields that name its GitHub project (`githubAppProject`). */
+type WorkflowGithubCodebase =
+  | string
+  | Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>;
 
 export async function resolveWorkflowGithubEnvironment(
   deps: WorkflowGithubDeps,
@@ -99,28 +98,68 @@ export async function resolveWorkflowGithubEnvironment(
   userId: string | undefined,
   environment: WorkflowEnvironment
 ): Promise<WorkflowEnvironment> {
-  const installation = await resolveAppInstallationForWorkflow(deps, codebase);
+  // Only App mode reads the codebase: the App token and Archon's helper need it.
+  const record = !deps.githubApp
+    ? undefined
+    : typeof codebase === 'string'
+      ? ((await deps.store.getCodebase(codebase)) ?? undefined)
+      : codebase;
+  const installation = await resolveAppInstallationForWorkflow(deps, record);
   const bot: Record<string, string> = installation ? appTokenEnv(installation) : {};
   const { env: user, protectedKeys: userProtectedKeys } = await resolveUserGithubEnvForWorkflow(
     deps,
     userId
   );
-  // Only the App token is refreshed; a per-user token or scrub replaces it.
+  // The bot's identity applies unless a per-user token or scrub replaced it.
+  const botIdentity = user.GH_TOKEN === undefined;
+  // Only the App token is refreshed.
   const ghShim =
-    installation && user.GH_TOKEN === undefined
+    installation && botIdentity
       ? resolveGithubCliShimEnv(installation, environment.envVars?.PATH)
       : {};
+  const helper = botIdentity
+    ? await archonHelperEnv(deps, record, installation, environment.envVars)
+    : {};
   return {
     ...environment,
-    envVars: { ...environment.envVars, ...bot, ...ghShim, ...user },
+    envVars: { ...environment.envVars, ...bot, ...ghShim, ...helper, ...user },
     protectedEnvKeys: [
       ...new Set([
         ...(environment.protectedEnvKeys ?? []),
         ...Object.keys(bot),
+        ...Object.keys(helper),
         ...userProtectedKeys,
       ]),
     ],
   };
+}
+
+/**
+ * Make git ask Archon's credential helper, and no other, for the GitHub host: for a
+ * repository project with an App installation, and for a folder project the install config
+ * gives a token reach (a folder without an entry gets nothing). Clearing the inherited
+ * helpers matters for a repository too, although its checkout registers Archon's helper:
+ * after a push git calls `store` on every helper in the list, so a system or user helper
+ * (the macOS keychain, `gh auth git-credential`) would keep the run's installation token
+ * where any process of the user can read it.
+ */
+async function archonHelperEnv(
+  deps: WorkflowGithubDeps,
+  record: Exclude<WorkflowGithubCodebase, string> | undefined,
+  installation: AppInstallation | undefined,
+  envVars: Record<string, string> | undefined
+): Promise<Record<string, string>> {
+  const app = deps.githubApp;
+  if (!app || !record) return {};
+  if (!installation) {
+    const project = githubAppProject(record);
+    if (project?.kind !== 'folder' || !(await app.folderHasTokenReach(project.slug))) return {};
+  }
+  return archonCredentialHelperEnv(
+    app.installCredentialHelper(),
+    installation ? 'installation-token' : 'none',
+    { ...process.env, ...envVars }
+  );
 }
 
 interface AppInstallation {
@@ -165,12 +204,10 @@ export function githubAppProject(
 
 async function resolveAppInstallationForWorkflow(
   deps: WorkflowGithubDeps,
-  codebase: WorkflowGithubCodebase | undefined
+  record: Exclude<WorkflowGithubCodebase, string> | undefined
 ): Promise<AppInstallation | undefined> {
   const app = deps.githubApp;
-  if (!codebase || !app) return undefined;
-  const record = typeof codebase === 'string' ? await deps.store.getCodebase(codebase) : codebase;
-  if (!record?.repository_url) return undefined;
+  if (!record?.repository_url || !app) return undefined;
   const github = resolveGitHubHost();
   const parsed = githubAppRepository(record.repository_url, github);
   if (!parsed) return undefined;
@@ -377,21 +414,15 @@ export async function layerRunCredentials(
 ): Promise<void> {
   const { prepared, executionUserId } = dispatch;
   const { config, dbEnvVars } = prepared;
-  // Only App mode reads the codebase here; one read serves the App token and the folder helper.
-  const codebase =
-    deps.githubApp && run.codebaseId
-      ? ((await deps.store.getCodebase(run.codebaseId)) ?? undefined)
-      : undefined;
   Object.assign(
     config,
-    await resolveWorkflowGithubEnvironment(deps, codebase, executionUserId, config)
+    await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config)
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
   const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
   if (gitCredential !== undefined) {
-    const helper = await folderCredentialHelperEnv(deps, codebase, config.envVars);
-    config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential, ...helper };
-    for (const key of [GIT_CREDENTIAL_ENV_KEY, ...Object.keys(helper)]) protectedEnvKeys.add(key);
+    config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
+    protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
   }
 
   const { env: userProviderEnv, protectedValues } = await withArtifactWrites(async () => {
@@ -428,26 +459,6 @@ export async function layerRunCredentials(
       ...(gitCredential === undefined ? [] : [gitCredential]),
     ]),
   ];
-}
-
-/**
- * A folder project's checkout registers no credential helper of its own, so a folder run
- * whose project the install config gives a token reach gets Archon's helper through its
- * environment, and no GH_TOKEN: it reaches the listed repositories through git only. A
- * folder project without an entry gets nothing, and so does a run whose GitHub identity is
- * its user's (per-user mode sets GH_TOKEN, a token or its scrub).
- */
-async function folderCredentialHelperEnv(
-  deps: WorkflowDeps,
-  codebase: WorkflowGithubCodebaseRecord | undefined,
-  envVars: Record<string, string> | undefined
-): Promise<Record<string, string>> {
-  const app = deps.githubApp;
-  if (!app || !codebase || envVars?.GH_TOKEN !== undefined) return {};
-  const project = githubAppProject(codebase);
-  if (project?.kind !== 'folder' || !(await app.folderHasTokenReach(project.slug))) return {};
-  getLog().debug({ codebaseId: codebase.id }, 'workflow.folder_git_credential_helper_registered');
-  return archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
 }
 
 /**

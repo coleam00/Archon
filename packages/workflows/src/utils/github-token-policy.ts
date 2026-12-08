@@ -84,14 +84,16 @@ export function credentialHelperCommand(helperPath: string): string {
 }
 
 /**
- * The env that makes git ask Archon's credential helper for the GitHub host, for a run
- * whose checkout does not register it in its own config (a folder project). Every helper
- * for that host is reset first, so a host login (keychain, `gh auth git-credential`) cannot
- * answer for the run; helpers for other hosts are untouched. The helper asks by repository
- * path, so git gets the token for the repository it is talking to.
+ * The env that makes git ask Archon's credential helper, and no other, for the GitHub host
+ * (see `archonHelperEnv` in run-credential-env.ts for which runs get it). Every helper for
+ * that host is reset first: a host login (keychain, `gh auth git-credential`) cannot answer
+ * for the run, and git's `store` after a push, which goes to every helper in the list, cannot
+ * keep the run's token there. Helpers for other hosts are untouched. The helper asks by
+ * repository path, so git gets the token for the repository it is talking to.
  */
 export function archonCredentialHelperEnv(
   helperPath: string,
+  fallback: 'installation-token' | 'none',
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
   const github = resolveGitHubHost(env).webUrl;
@@ -100,6 +102,13 @@ export function archonCredentialHelperEnv(
     GIT_CONFIG_PARAMETERS: appendGitConfigParameters(env, [
       gitConfigParameter(helperKey, ''),
       gitConfigParameter(helperKey, credentialHelperCommand(helperPath)),
+      // When Archon's helper cannot answer (a CLI run with no server port), a run that holds
+      // its installation token in GH_TOKEN falls back to it, never to a host login. A run
+      // without one (a folder project) must not reach an inherited GH_TOKEN. Neither helper
+      // stores anything.
+      ...(fallback === 'installation-token'
+        ? [gitConfigParameter(helperKey, GH_TOKEN_HELPER)]
+        : []),
       gitConfigParameter(`credential.${github}.useHttpPath`, 'true'),
     ]),
   };
