@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
-import { expect, test } from 'bun:test';
-import { summarizeChecks } from './operations';
-import { matchesForgeOperationResponse } from './response-match';
+import { describe, expect, test } from 'bun:test';
+import {
+  contentDigest,
+  summarizeChecks,
+  type ForgeRequest,
+  type ForgeResponse,
+} from './operations';
+import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
 
 const metadata = {
   protocol: 1 as const,
@@ -251,4 +256,79 @@ test('a merge refusal answers only for the requested pull request, with a merge 
   expect(
     matchesForgeOperationResponse(request, refusal(51, 'closed'), metadata, 'forge.example')
   ).toBe(false);
+});
+
+describe('body-write receipts', () => {
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const marker = '<!-- report -->';
+  const body = `${marker}\nRound 1`;
+  const upsert = { operationId: 'upsert', op: 'comment.upsert', ref, marker, body } as const;
+  const upserted = (facts: { bodyDigest: string; markerDigest?: string }): ForgeResponse => ({
+    operationId: 'upsert',
+    ok: true,
+    result: {
+      op: 'comment.upsert',
+      value: {
+        target: ref,
+        outcome: 'applied',
+        changed: true,
+        comment: { ref, id: '1', url: 'https://forge.example/c/1', bodyDigest: facts.bodyDigest },
+        ...(facts.markerDigest ? { markerDigest: facts.markerDigest } : {}),
+      },
+    },
+  });
+  const matches = (request: ForgeRequest, response: ForgeResponse): boolean =>
+    matchesForgeOperationResponse(request, response, metadata, 'forge.example');
+
+  test('an upsert proves its marked comment by marker digest, or by the exact body without one', () => {
+    const rewritten = contentDigest(`${marker}\nRound 1 rewritten`);
+    expect(
+      matches(upsert, upserted({ bodyDigest: rewritten, markerDigest: contentDigest(marker) }))
+    ).toBe(true);
+    expect(matches(upsert, upserted({ bodyDigest: contentDigest(body) }))).toBe(true);
+    // A wrong marker digest is refused even when the body is exactly the requested one.
+    const wrong = upserted({
+      bodyDigest: contentDigest(body),
+      markerDigest: contentDigest('other'),
+    });
+    expect(matches(upsert, wrong)).toBe(false);
+    expect(mismatchedResultField(upsert, wrong)).toBeUndefined();
+    // Neither proof: the receipt could name any comment on the item, and the field is named.
+    const unproved = upserted({ bodyDigest: rewritten });
+    expect(matches(upsert, unproved)).toBe(false);
+    expect(mismatchedResultField(upsert, unproved)).toBe('markerDigest');
+  });
+
+  test('a body edit receipt must name the requested target as well as the pull request', () => {
+    const edit = { operationId: 'edit', op: 'pr.edit-body', ref, body } as const;
+    const edited = (target: typeof ref): ForgeResponse => ({
+      operationId: 'edit',
+      ok: true,
+      result: {
+        op: 'pr.edit-body',
+        value: {
+          target,
+          outcome: 'applied',
+          changed: true,
+          pr: {
+            schemaVersion: 1,
+            ...ref,
+            url: 'https://forge.example/team/repo/pull/7',
+            head: 'feature',
+            base: 'dev',
+            is_draft: false,
+            state: 'open',
+            head_repo: ref.repo,
+            head_revision: null,
+            base_revision: null,
+            maintainer_can_modify: null,
+          },
+          bodyDigest: contentDigest('stored'),
+        },
+      },
+    });
+    expect(matches(edit, edited(ref))).toBe(true);
+    expect(matches(edit, edited({ ...ref, number: 8 }))).toBe(false);
+    expect(storedBody(edit, edited(ref))).toBe('differently');
+  });
 });

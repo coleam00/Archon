@@ -1149,27 +1149,23 @@ MAX_CONCURRENT_CONVERSATIONS=10  # Default: 10
 
 ---
 
-## Health Check Endpoints
+## Health Check Endpoint
 
-The application exposes health check endpoints for monitoring:
+`GET /api/health` is the health check for monitoring. It is public, so it needs no credentials:
 
-**Basic Health Check:**
 ```bash
-curl http://localhost:3090/health
+curl http://localhost:3090/api/health
 ```
-Returns: `{"status":"ok"}`
 
-**Database Connectivity:**
-```bash
-curl http://localhost:3090/health/db
-```
-Returns: `{"status":"ok","database":"connected"}`
+It returns `"status":"ok"` and a `concurrency` object:
 
-**Concurrency Status:**
-```bash
-curl http://localhost:3090/health/concurrency
+```json
+{"active":0,"queuedTotal":0,"maxConcurrent":10,"oldestActiveAgeMs":null,"oldestQueuedAgeMs":null}
 ```
-Returns: `{"status":"ok","active":0,"queuedTotal":0,"maxConcurrent":10}`
+
+`active` counts conversations holding a processing slot plus conversations running a background workflow. The [API reference](/reference/api/#health) lists the other fields.
+
+`/api/health` does not check the database. `archon doctor` checks that the database is reachable.
 
 Per-conversation acquisition and queue times are on the authenticated `GET /api/dashboard/conversations`.
 
