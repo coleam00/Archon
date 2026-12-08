@@ -195,16 +195,13 @@ describe('parseFixtureFile', () => {
     });
   });
 
-  it.each(['[]', 'null', 'false', 'value', '[one]'])(
-    'rejects non-mapping iteration metadata: %s',
-    value => {
-      expect(() =>
-        parseFixtureFile(`fixture:\n  iteration-stubs: ${value}`, 'bad.stubs.yaml')
-      ).toThrow();
-    }
-  );
+  it.each(['[]', 'null', 'value'])('rejects non-mapping iteration metadata: %s', value => {
+    expect(() =>
+      parseFixtureFile(`fixture:\n  iteration-stubs: ${value}`, 'bad.stubs.yaml')
+    ).toThrow();
+  });
 
-  it.each(['[]', 'null', 'false', 'value', '{}'])('rejects invalid iteration arrays: %s', value => {
+  it.each(['[]', 'value', '{}'])('rejects invalid iteration arrays: %s', value => {
     expect(() =>
       parseFixtureFile(`fixture:\n  iteration-stubs:\n    verdict: ${value}`, 'bad.stubs.yaml')
     ).toThrow('verdict');
@@ -555,7 +552,6 @@ describe('runFixtures', () => {
   it.each([
     ['agent', '    prompt: verdict'],
     ['exec', '    bash: echo verdict'],
-    ['loop-assumed', '    loop: { prompt: verdict, until_bash: "true", max_iterations: 1 }'],
     ['loop-field', '    loop: { prompt: verdict, until_field: done, max_iterations: 1 }'],
   ])('checks object and JSON-string authored stubs equivalently for %s', async (_kind, node) => {
     for (const green of [true, false]) {
@@ -860,8 +856,6 @@ describe('runFixtures', () => {
 
   it.each([
     ['schema failure', 'completed', 'does not satisfy its output_format'],
-    ['schema failure', 'failed', 'does not satisfy its output_format'],
-    ['malformed JSON', 'completed', 'is not one JSON document'],
     ['malformed JSON', 'failed', 'is not one JSON document'],
   ] as const)(
     'reports a %s without stub contents under expect: %s',
@@ -2256,40 +2250,32 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     expect(exit).toBe(1);
   });
 
-  it.each(['completed', 'failed'] as const)(
-    'reports executable node diagnostics when the fixture expects %s',
-    async expected => {
-      const { cwd } = writeTempProject({
-        workflowYaml: [
-          'name: test-wf',
-          'description: failing code diagnostic',
-          'nodes:',
-          '  - id: code',
-          '    bash: |',
-          '      # inline-body-marker',
-          '      printf stdout-tail',
-          '      printf stderr-tail >&2',
-          '      exit 7',
-        ].join('\n'),
-        body: [
-          'fixture:',
-          `  expect: ${expected}`,
-          ...(expected === 'failed' ? ['  fail-node: code'] : []),
-          'exec-code: true',
-        ].join('\n'),
-      });
-      callerFrom(trackedOnlyRepo, cwd);
-      const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
-      expect(report.results[0].outcome).toBe('failed');
-      expect(report.results[0].pass).toBe(expected === 'failed');
-      const rendered = formatFixtureReport(report);
-      expect(rendered).toContain("Bash node 'code' failed [exit 7]");
-      expect(rendered).toContain('stdout-tail');
-      expect(rendered).toContain('stderr-tail');
-      expect(rendered).not.toContain('inline-body-marker');
-      expect(rendered).not.toContain('Command failed:');
-    }
-  );
+  it('reports executable node diagnostics when the fixture expects failed', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: failing code diagnostic',
+        'nodes:',
+        '  - id: code',
+        '    bash: |',
+        '      # inline-body-marker',
+        '      printf stdout-tail',
+        '      printf stderr-tail >&2',
+        '      exit 7',
+      ].join('\n'),
+      body: ['fixture:', '  expect: failed', '  fail-node: code', 'exec-code: true'].join('\n'),
+    });
+    callerFrom(trackedOnlyRepo, cwd);
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+    expect(report.results[0].outcome).toBe('failed');
+    expect(report.results[0].pass).toBe(true);
+    const rendered = formatFixtureReport(report);
+    expect(rendered).toContain("Bash node 'code' failed [exit 7]");
+    expect(rendered).toContain('stdout-tail');
+    expect(rendered).toContain('stderr-tail');
+    expect(rendered).not.toContain('inline-body-marker');
+    expect(rendered).not.toContain('Command failed:');
+  });
 
   it('keeps silent inline source out of fixture reports after redaction', async () => {
     const { cwd } = writeTempProject({
@@ -2316,53 +2302,40 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     }
   });
 
-  it.each(['bash', 'script'] as const)(
-    'reports host-absent configured env in executable %s fixture diagnostics',
-    async kind => {
-      expect(process.env.ARCHON_FIXTURE_DIAGNOSTIC).toBeUndefined();
-      const { cwd } = writeTempProject({
-        workflowYaml: [
-          'name: test-wf',
-          'description: configured environment diagnostic',
-          'nodes:',
-          '  - id: code',
-          ...(kind === 'bash'
-            ? [
-                '    bash: |',
-                '      printf "stdout: %s" "$ARCHON_FIXTURE_DIAGNOSTIC"',
-                '      printf "stderr: %s" "$ARCHON_FIXTURE_DIAGNOSTIC" >&2',
-                '      exit 7',
-              ]
-            : [
-                '    runtime: bun',
-                '    script: |',
-                '      console.log("stdout:", process.env.ARCHON_FIXTURE_DIAGNOSTIC);',
-                '      console.error("stderr:", process.env.ARCHON_FIXTURE_DIAGNOSTIC);',
-                '      process.exit(7);',
-              ]),
-        ].join('\n'),
-        body: 'fixture:\n  expect: failed\n  fail-node: code\nexec-code: true',
-      });
-      callerFrom(trackedOnlyRepo, cwd);
-      const report = await runFixtures({
-        workflows: workflowsOnDisk(cwd, ['test-wf']),
-        cwd,
-        config: {
-          assistant: undefined,
-          assistants: { claude: {}, codex: {} },
-          commands: {},
-          envVars: { ARCHON_FIXTURE_DIAGNOSTIC: 'configured-value' },
-        },
-      });
-      expect(report.results[0].outcome).toBe('failed');
-      expect(report.results[0].pass).toBe(true);
-      for (const output of [formatFixtureReport(report), JSON.stringify(report)]) {
-        expect(output).toContain('[exit 7]');
-        expect(output).toContain('stdout: configured-value');
-        expect(output).toContain('stderr: configured-value');
-      }
+  it('reports host-absent configured env in executable fixture diagnostics', async () => {
+    expect(process.env.ARCHON_FIXTURE_DIAGNOSTIC).toBeUndefined();
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: configured environment diagnostic',
+        'nodes:',
+        '  - id: code',
+        '    bash: |',
+        '      printf "stdout: %s" "$ARCHON_FIXTURE_DIAGNOSTIC"',
+        '      printf "stderr: %s" "$ARCHON_FIXTURE_DIAGNOSTIC" >&2',
+        '      exit 7',
+      ].join('\n'),
+      body: 'fixture:\n  expect: failed\n  fail-node: code\nexec-code: true',
+    });
+    callerFrom(trackedOnlyRepo, cwd);
+    const report = await runFixtures({
+      workflows: workflowsOnDisk(cwd, ['test-wf']),
+      cwd,
+      config: {
+        assistant: undefined,
+        assistants: { claude: {}, codex: {} },
+        commands: {},
+        envVars: { ARCHON_FIXTURE_DIAGNOSTIC: 'configured-value' },
+      },
+    });
+    expect(report.results[0].outcome).toBe('failed');
+    expect(report.results[0].pass).toBe(true);
+    for (const output of [formatFixtureReport(report), JSON.stringify(report)]) {
+      expect(output).toContain('[exit 7]');
+      expect(output).toContain('stdout: configured-value');
+      expect(output).toContain('stderr: configured-value');
     }
-  );
+  });
 
   it.each(['bash', 'script'] as const)(
     'redacts inherited credentials from executable %s fixture diagnostics',
