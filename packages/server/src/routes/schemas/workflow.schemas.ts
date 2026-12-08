@@ -75,34 +75,6 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
 
-/** A workflow entry in the list response, including its source. */
-export const workflowListEntrySchema = z
-  .object({
-    workflow: workflowDefinitionSchema,
-    source: workflowSourceSchema,
-    /**
-     * Non-fatal warnings raised while parsing this workflow's YAML — today, keys
-     * the engine silently drops (#2213). The workflow still loads and runs;
-     * these tell the author what was ignored. Omitted when there are none.
-     */
-    parseWarnings: z.array(z.string()).optional(),
-  })
-  .openapi('WorkflowListEntry');
-
-/** GET /api/workflows response. */
-export const workflowListResponseSchema = z
-  .object({
-    workflows: z.array(workflowListEntrySchema),
-    /**
-     * Repo-owner-curated workflow names from `.archon/config.yaml`
-     * `recommendedWorkflows`, filtered to names present in `workflows` and
-     * preserved in declared order. Empty when no project context or no key.
-     */
-    recommended: z.array(z.string()),
-    errors: z.array(workflowLoadErrorSchema).optional(),
-  })
-  .openapi('WorkflowListResponse');
-
 /** GET /api/workflows/:name response. */
 export const getWorkflowResponseSchema = z
   .object({
@@ -734,23 +706,6 @@ export const labelAttentionResponseSchema = z
     labels: attentionLabelsSchema,
   })
   .openapi('LabelAttentionResponse');
-
-/** GET /api/dashboard/runs response. */
-export const dashboardRunsResponseSchema = z
-  .object({
-    runs: z.array(dashboardWorkflowRunSchema),
-    total: z.number(),
-    counts: z.object({
-      all: z.number(),
-      running: z.number(),
-      completed: z.number(),
-      failed: z.number(),
-      cancelled: z.number(),
-      pending: z.number(),
-      paused: z.number(),
-    }),
-  })
-  .openapi('DashboardRunsResponse');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z

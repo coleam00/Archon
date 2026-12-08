@@ -3,6 +3,7 @@
  * project it launches in, as `runEndedTriggerCheck` reads a run-ended binding.
  */
 import { existsSync } from 'node:fs';
+import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
@@ -74,10 +75,10 @@ async function bindingProblems(
       mapped: Object.keys(runFailed.inputs ?? {}),
     })
   );
-  if (binding.launch.workflowName === runFailed.workflowName)
-    problems.push(
-      `binding starts '${runFailed.workflowName}', the workflow whose failure fires it: each run that fails starts another on the same item`
-    );
+  const self = selfStartRefusal(runFailed.workflowName, binding.launch.workflowName, {
+    kind: 'run_failed',
+  });
+  if (self !== undefined) problems.push(self);
   return problems;
 }
 

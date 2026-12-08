@@ -29,6 +29,7 @@ import { toHydratedTimestamp } from './timestamps';
 import { assertAbsoluteDefaultCwd } from './codebase-path';
 import { ACTIVE_CONTAINER_ENVIRONMENT_PREDICATE } from './isolation-environment-predicates';
 import { readCheckoutHolders, SETTLEABLE_WORKFLOW_STATUSES } from './isolation-env-users';
+import { sqlInList } from './sql-in-list';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -507,8 +508,9 @@ export async function findStaleEnvironments(
   const ageBasedIds = getRegisteredPlatformPolicies()
     .filter(policy => policy.workspaceRetention === 'age-based')
     .map(policy => policy.id);
+  const params: unknown[] = [staleDays, staleDays];
   const retentionFilter = ageBasedIds.length
-    ? `AND e.created_by_platform IN (${ageBasedIds.map((_, index) => `$${index + 3}`).join(', ')})`
+    ? `AND e.created_by_platform IN (${sqlInList(params, ageBasedIds)})`
     : 'AND 1 = 0';
 
   const result = await pool.query<EnvironmentWithCodebasePath>(
@@ -524,7 +526,7 @@ export async function findStaleEnvironments(
            AND conv.last_activity_at > ${staleActivityThreshold}
        )
        AND e.created_at < ${staleCreationThreshold}`,
-    [staleDays, staleDays, ...ageBasedIds]
+    params
   );
   return result.rows.map(normalizeEnvironmentWithCodebase);
 }

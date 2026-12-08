@@ -34,6 +34,12 @@ export interface Run {
   /** What that item is called, as recorded. Null or absent when nobody titled it. */
   itemTitle?: components['schemas']['DashboardWorkflowRun']['item_title'];
   /**
+   * Why a binding started this run, from its start receipt. Null or absent for a run no
+   * binding started, and for one this client did not read from a dashboard list. Display
+   * only: never written into `userMessage`, which rerun and search keep reading.
+   */
+  startOrigin?: components['schemas']['ListedWorkflowRun']['start_origin'];
+  /**
    * What an active run is doing, as the dashboard list serves it. Null or absent for a run
    * that is not running or paused, one whose node records the server could not read, and
    * one this client did not read from a dashboard list.
@@ -220,6 +226,7 @@ type RawWorkflowRun = Pick<
       | 'progress'
     >
   > &
+  Partial<Pick<components['schemas']['ListedWorkflowRun'], 'start_origin'>> &
   Partial<
     Pick<
       DetailRun,
@@ -347,6 +354,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     workflow: raw.workflow_name,
     itemKey: raw.item_key ?? null,
     itemTitle: raw.item_title ?? null,
+    startOrigin: raw.start_origin,
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     waitingToStart: raw.status === 'pending',
@@ -522,7 +530,10 @@ export interface TextEntry extends EntryFacts {
 /** A stopped item: its card says why and links the run; the server's text holds the commands. */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed'>;
+  stop: Pick<
+    StoppedItem,
+    'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed' | 'cancelled'
+  >;
 }
 
 /**
@@ -568,11 +579,11 @@ export function toAttentionEntries(
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
     if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, failed } = item;
+      const { stoppedIn, summary, checkout, limit, refused, failed, cancelled } = item;
       return {
         ...entry,
         kind: item.kind,
-        stop: { stoppedIn, summary, checkout, limit, refused, failed },
+        stop: { stoppedIn, summary, checkout, limit, refused, failed, cancelled },
       };
     }
     if (item.kind === 'run_failed') {

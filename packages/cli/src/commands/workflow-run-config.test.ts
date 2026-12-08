@@ -226,7 +226,7 @@ describe('workflowRunCommand — sparse config file (#2482)', () => {
     read.mockClear();
     try {
       await expect(workflowRunCommand(host, tempRoot, 'bench', 'go', options)).rejects.toThrow(
-        'selected project'
+        `No workflow run '${options.configFromRun}' in this project.`
       );
       expect(find).toHaveBeenCalledWith(options.configFromRun, 'selected-project');
       expect(read).not.toHaveBeenCalled();

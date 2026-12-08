@@ -235,7 +235,6 @@
       "@archon/workflows/run-resume",
       "@archon/workflows/run-source",
       "@archon/workflows/utils/tool-formatter",
-      "@archon/workflows/workflow-discovery",
       "fs"
     ],
     "packages/core/src/orchestrator/manage-run-tool.test.ts": ["@archon/paths"],
@@ -246,7 +245,6 @@
       "../db/env-vars",
       "../db/sessions",
       "../db/workflows",
-      "../handlers/command-handler",
       "../handlers/sql-registration",
       "../utils/error-formatter",
       "../workflows/store-adapter",
@@ -1903,7 +1901,6 @@
       "copyWorktreeFiles",
       "getPrState",
       "isGeneratedTaskBranch",
-      "isPathWithinRoot",
       "readWorktreeBranchCreated",
       "readWorktreeCreationId",
       "recordWorktreeAdoption",

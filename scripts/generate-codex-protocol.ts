@@ -27,6 +27,7 @@ const ROOTS = [
   'v2/DynamicToolCallParams',
   // Response shapes: the test fake builds its replies against them.
   'InitializeResponse',
+  'GetAuthStatusResponse',
   'v2/ThreadStartResponse',
   'v2/ThreadResumeResponse',
   'v2/ThreadForkResponse',

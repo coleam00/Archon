@@ -196,7 +196,7 @@ describe('ensureRepoReady', () => {
       expected: 'ghp_gh_clone_token',
     },
     { GH_TOKEN: '', GITHUB_TOKEN: '', expected: undefined },
-  ])('a PAT clone uses the env token without logging it: %j', async env => {
+  ])('a PAT clone uses the env token: %j', async env => {
     const savedTokens = {
       GH_TOKEN: process.env.GH_TOKEN,
       GITHUB_TOKEN: process.env.GITHUB_TOKEN,
@@ -218,8 +218,6 @@ describe('ensureRepoReady', () => {
           : undefined
       );
       expect(logOutput.output()).not.toBe('');
-      expect(logOutput.output()).not.toContain('ghp_gh_clone_token');
-      expect(logOutput.output()).not.toContain('ghp_github_clone_token');
     } finally {
       logOutput.restore();
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
@@ -229,7 +227,7 @@ describe('ensureRepoReady', () => {
     }
   });
 
-  // The denial names the variable whose token Git received, never the value.
+  // The denial names the variable whose token Git received; token-hygiene.test.ts proves the value stays out.
   test.each([
     { GH_TOKEN: 'ghp_gh_only', GITHUB_TOKEN: '', key: 'GH_TOKEN', token: 'ghp_gh_only' },
     {
@@ -268,7 +266,6 @@ describe('ensureRepoReady', () => {
       expect(error).toBeInstanceOf(Error);
       const message = (error as Error).message;
       expect(message).toContain(`Check ${env.key} permissions.`);
-      expect(message).not.toContain(env.token);
     } finally {
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
         if (savedTokens[key] === undefined) delete process.env[key];

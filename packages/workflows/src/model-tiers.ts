@@ -1,6 +1,7 @@
 /**
  * Tier refs (`small` / `medium` / `large`): the fallback chain a tier resolves through,
- * and the error and setup guidance when it resolves to nothing.
+ * the error and setup guidance when it resolves to nothing, and the alias-name rule that
+ * keeps a custom alias from taking a tier's name.
  */
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import {
@@ -26,6 +27,36 @@ const TIER_FALLBACK: Record<TierName, readonly TierName[]> = {
 export function isTierName(value: string): value is TierName {
   return (TIER_NAMES as readonly string[]).includes(value);
 }
+
+// The two halves of the alias-name rule. Every message that states the rule is built from
+// these, so the named refusals and the nameless one cannot disagree.
+const ALIAS_PREFIX_RULE = "'@' followed by a name";
+const TIER_KEYWORDS_RULE = `${TIER_NAMES.join('/')} are tier keywords`;
+
+/**
+ * The one rule for a custom alias name: not a tier keyword, and `@` followed by
+ * a name. Returns the refusal message, or null for a valid name. Every surface
+ * that defines an alias (config layers, run overrides, CLI, server routes,
+ * stored prefs) checks names with this. The console carries a copy because the
+ * web bundle cannot import the engine; `scripts/alias-name-parity.test.ts` keeps
+ * that copy identical.
+ */
+export function aliasNameError(name: string): string | null {
+  if (isTierName(name)) {
+    return `Alias name '${name}' is reserved (${TIER_KEYWORDS_RULE}). Use a different name.`;
+  }
+  if (!name.startsWith('@') || name === '@') {
+    const bare = name.startsWith('@') ? name.slice(1) : name;
+    return `Alias name '${name}' must be ${ALIAS_PREFIX_RULE} (e.g. '@${bare || 'fast'}').`;
+  }
+  return null;
+}
+
+/**
+ * The rule without a name, for a refusal that must not echo the name it refuses: a stored
+ * key may be a value typed in the wrong place.
+ */
+export const ALIAS_NAME_RULE = `An alias name is ${ALIAS_PREFIX_RULE}, not a tier name (${TIER_KEYWORDS_RULE})`;
 
 /**
  * A tier resolved to nothing — no configured preset, no built-in default. This

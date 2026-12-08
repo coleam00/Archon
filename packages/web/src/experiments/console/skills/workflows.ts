@@ -18,36 +18,30 @@ import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { BuilderWorkflowDefinition } from '../builder/types';
 import type { WireWorkflowDefinition } from '../builder/types/wire';
 
-type RawNode = components['schemas']['DagNode'];
-
 export async function listWorkflows(cwd?: string): Promise<WorkflowListResult> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   return { workflows: res.workflows.map(toWorkflow), recommended: res.recommended ?? [] };
 }
 
-function nodeKind(n: RawNode): WorkflowGraphNode['kind'] {
-  if (n.loop !== undefined) return 'loop';
-  if (n.approval !== undefined) return 'approval';
-  if (n.wait !== undefined) return 'wait';
-  if (n.cancel !== undefined) return 'cancel';
-  if (n.bash !== undefined) return 'bash';
-  if (n.command !== undefined) return 'command';
-  if (n.script !== undefined) return 'script';
-  return 'prompt';
-}
-
-/** Get a workflow's DAG structure (nodes + dependencies) for the graph panel. */
+/**
+ * Get a workflow's DAG structure (nodes + dependencies) for the graph panel.
+ *
+ * Read from the list, not `GET /api/workflows/{name}`: the two routes serve different
+ * things. The by-name route serves the definition the builder edits; the list serves the
+ * display summary, whose nodes carry the closed node kind the graph draws.
+ */
 export async function getWorkflowGraph(name: string, cwd?: string): Promise<WorkflowGraphNode[]> {
-  const res = await requestJson('/api/workflows/{name}', 'get', {
-    params: { name },
-    query: { cwd },
-  });
-  const nodes = res.workflow.nodes ?? [];
+  const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
+  const match = res.workflows.find(w => w.workflow.name === name);
+  if (match === undefined) {
+    throw new Error(`Workflow not found: ${name}`);
+  }
+  const nodes = match.workflow.nodes ?? [];
   return nodes.map(
     (n): WorkflowGraphNode => ({
       id: n.id,
       dependsOn: n.depends_on ?? [],
-      kind: nodeKind(n),
+      kind: n.kind,
     })
   );
 }

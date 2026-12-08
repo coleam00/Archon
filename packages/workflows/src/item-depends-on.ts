@@ -1,9 +1,9 @@
 /**
  * What an item depends on. An active outgoing `depends_on` to an item that is open (no merge
  * recorded, no end that holds and, for a work order, a member still open: `readItemState`)
- * means the item waits inside Archon: the stop list leaves
- * a quiet stop of its last step out while that holds (`stoppedItems`), and the item read
- * reports it (`dependsOn`). Once the blocker is merged, ended or done, or the link is ended,
+ * means the item waits inside Archon: the stop list leaves a quiet stop of its last step out
+ * while that holds (`stoppedItems`), the item's standing is `waiting` (`itemStanding`), and
+ * the item read reports it (`dependsOn`). `waitsOn` is the one rule all three read. Once the blocker is merged, ended or done, or the link is ended,
  * the stop shows again. Nothing is stored and no timer runs.
  */
 import { z } from 'zod';
@@ -14,8 +14,8 @@ import { readItemState, type WorkOrderStore } from './work-order';
 
 /**
  * An item this one depends on through an active `depends_on`, with its state
- * (`readItemState`). While one is `open`, a completed stop of the item's last step that
- * names no refused start or limit is not listed in attention.
+ * (`readItemState`). While one is `open`, a stop of the item's last step that is no failure
+ * is not listed in attention, and the item stands `waiting`.
  */
 export const itemDependencySchema = z.object({
   item: workflowItemSchema,
