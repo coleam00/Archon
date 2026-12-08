@@ -1,8 +1,13 @@
 import type { ItemStart } from './schemas/item-role';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
-import { checkoutHolder, type ReusableCheckout } from './checkout-keys';
-export { checkoutKeys, heldCheckouts, type ReusableCheckout } from './checkout-keys';
+import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
+export {
+  checkoutKeys,
+  heldCheckouts,
+  type CheckoutHolders,
+  type ReusableCheckout,
+} from './checkout-keys';
 import { createLogger } from '@archon/paths';
 import {
   AdmissionCheckoutGuardError,
@@ -390,8 +395,8 @@ export interface ResourceSlotOccupancy {
   /** Damage at the next queue position prevents admitting successors. */
   queueError?: Error;
   /** Checkouts requiring local serialization, including holders not provably foreign. */
-  heldCheckouts: ReadonlyMap<string, string>;
-  foreignHeldCheckouts: ReadonlyMap<string, string>;
+  heldCheckouts: ReadonlyMap<string, CheckoutHolders>;
+  foreignHeldCheckouts: ReadonlyMap<string, CheckoutHolders>;
   /** Oldest foreign holder whose missing or corrupt launch and absent path hide its checkout. */
   unknownForeignCheckoutHolder?: string;
   reusableCheckouts: readonly ReusableCheckout[];

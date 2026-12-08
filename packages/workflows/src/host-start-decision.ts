@@ -3,13 +3,14 @@
  * from it, a new start of the host is ordered behind it, and the run-limit report reads its
  * reasons from it, so what is reported waiting is what the next drain holds.
  */
+import { checkoutKeys, holdCheckout, type CheckoutHolders } from './checkout-keys';
 import { itemHoldKey } from './item-hold';
 import {
-  checkoutKeys,
   validQueuedStarts,
   type QueuedStart,
   type ResourceSlotOccupancy,
 } from './resource-start-store';
+import { readAdmissionCheckoutGuard } from './schemas/prepared-launch';
 import { decideStart } from './start-admission';
 
 /**
@@ -26,8 +27,8 @@ export type HostStartVerdict = { start: QueuedStart; resource: string } & (
 interface SlotState {
   slot: ResourceSlotOccupancy;
   holders: { id: string }[];
-  held: Map<string, string>;
-  foreign: Map<string, string>;
+  held: Map<string, CheckoutHolders>;
+  foreign: Map<string, CheckoutHolders>;
 }
 
 /**
@@ -121,6 +122,8 @@ function admit(
   heldItems: Map<string, string>,
   { start, resource }: { start: QueuedStart; resource: string }
 ): void {
+  // A queued start reaches the walk only when its declaration reads (`validQueuedStarts`).
+  const mayMutate = readAdmissionCheckoutGuard(start.launch);
   for (const [name, state] of states) {
     const keys = checkoutKeys(
       start.launch,
@@ -128,7 +131,7 @@ function admit(
       state.slot.reusableCheckouts
     );
     const held = name === resource ? state.held : state.foreign;
-    for (const key of keys) if (!held.has(key)) held.set(key, start.id);
+    holdCheckout(held, keys, { id: start.id, mayMutate });
     if (name === resource) state.holders.push({ id: start.id });
   }
   if (start.itemId !== null)

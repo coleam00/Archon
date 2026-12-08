@@ -35,6 +35,7 @@ import {
   recordedResourceCapacity,
   type ResourceCapacityOverride,
   heldCheckouts,
+  type CheckoutHolders,
   type ReusableCheckout,
   type QueuedStart,
   type StartBlocker,
@@ -178,7 +179,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     local: boolean,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlyMap<string, CheckoutHolders>,
     reusable: readonly ReusableCheckout[]
   ) {
     try {
@@ -205,7 +206,7 @@ export function createAdmissionTransaction(
     resource: string,
     raw: unknown,
     envelope: z.infer<typeof requestEnvelopeSchema> | null,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlyMap<string, CheckoutHolders>,
     reusable: readonly ReusableCheckout[]
   ): boolean {
     if (!envelope && run.working_path) {
@@ -225,7 +226,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     raw: unknown,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlyMap<string, CheckoutHolders>,
     reusable: readonly ReusableCheckout[]
   ) {
     const envelope = raw === undefined ? null : requestEnvelopeSchema.parse(raw);
