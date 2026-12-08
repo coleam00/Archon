@@ -334,7 +334,7 @@ Query parameters:
 - `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
 - `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project` (writes to `<cwd>/.archon/workflows/`). Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. Returns the saved workflow.
+A definition that does not load is refused with `400` and nothing is written. Otherwise the file is saved and the response is `{ workflow, filename, source, issues }`. `issues[]` holds what [Validate a Workflow](#validate-a-workflow) reports on the saved definition, checked in the project it is saved to, or in the Archon home for `source=global`: an uninstalled provider, a missing command or any other finding is reported there and does not block the save. A run refuses what cannot run.
 
 #### Delete a Workflow
 

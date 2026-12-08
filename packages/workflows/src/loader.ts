@@ -43,7 +43,6 @@ import {
 } from './loader/workflow-fields';
 import { parseDagNodes } from './loader/node-parse';
 import { withoutDisplayProblems } from './loader/display-contract';
-import { unknownProviderError } from './loader/provider-checks';
 import { validateDagStructure } from './loader/dag-structure';
 import { locateYamlError, parseYaml } from './loader/yaml';
 import { resolveNamedSchemas, type PackParseContext } from './pack-schemas';
@@ -307,8 +306,6 @@ function parseWorkflowFields(
   if ('error' in model) return model.error;
 
   const persistSessions = raw.persist_sessions === true;
-  const providerError = unknownProviderError(provider, dagNodes, providers);
-  if (providerError !== null) return providerError;
 
   const modelReasoningEffort = parseOptionalField(
     raw.modelReasoningEffort,

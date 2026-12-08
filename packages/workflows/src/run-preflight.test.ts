@@ -944,6 +944,8 @@ test.each([
 // node a `when:` may skip is checked too: the run checks every AI node before it spends.
 test.each([
   ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
+  ['a node provider that is not installed', { provider: 'retired' }, "Unknown provider: 'retired'"],
+  ['a tier whose provider is not installed', { model: 'large' }, "Unknown provider: 'retired'"],
   [
     'an unknown alias on a node a condition may skip',
     { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },
@@ -951,7 +953,11 @@ test.each([
   ],
 ])('run and dry run refuse %s', async (_case, node, message) => {
   const { deps } = fixture();
-  const withAlias = { ...config, aliases: { '@gone': { provider: 'retired', model: 'm' } } };
+  const withAlias = {
+    ...config,
+    aliases: { '@gone': { provider: 'retired', model: 'm' } },
+    tiers: { large: { provider: 'retired', model: 'm' } },
+  };
   deps.loadConfig.mockResolvedValue(withAlias);
   const workflow = makeTestResolvedWorkflow({
     name: 'bindings',
@@ -970,6 +976,40 @@ test.each([
       undefined
     )
   ).toThrow(message);
+  expect(deps.getAgentProvider).not.toHaveBeenCalled();
+});
+
+// Discovery collapses a workflow-level `provider:` onto the nodes and removes it, so the
+// run checks what the author declared even when no node inherits it.
+test.each([
+  ['no AI node', [{ id: 'local', bash: 'echo hi' }]],
+  [
+    'every AI node overriding it with an installed provider',
+    [
+      { id: 'local', bash: 'echo hi' },
+      { id: 'ai', prompt: 'p', provider: 'claude' },
+    ],
+  ],
+])('run and dry run refuse an uninstalled workflow-level provider with %s', async (_, nodes) => {
+  const { deps } = fixture();
+  deps.loadConfig.mockResolvedValue(config);
+  const workflow = makeTestComposedWorkflow(
+    [makeTestWorkflow({ name: 'retired-default', provider: 'retired', nodes })],
+    'retired-default'
+  );
+  expect(workflow.provider).toBeUndefined();
+  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
+    "Unknown provider: 'retired'"
+  );
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      config,
+      buildBaseAiProfile({}, config),
+      undefined
+    )
+  ).toThrow("Unknown provider: 'retired'");
   expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 

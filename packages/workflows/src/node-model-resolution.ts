@@ -104,8 +104,8 @@ export function providerConflictKey(
 // A workflow's own `provider:` and `model:` as written. Composition collapses both onto
 // the workflow's nodes and removes them from the definition (#1764), so this is the only
 // place a discovered workflow still says what its author declared at workflow level.
-// It is provenance for reporting, never a resolution fallback: reading it as one would
-// hand a parent's scope to an included block's nodes again.
+// It is provenance for reporting and for run admission, never a resolution fallback:
+// reading it as one would hand a parent's scope to an included block's nodes again.
 const AUTHORED_WORKFLOW_MODEL = Symbol('archon.authored-workflow-model');
 
 interface AuthoredWorkflowModel {
@@ -124,6 +124,11 @@ export function attachAuthoredWorkflowModel(
   (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] = authored;
 }
 
+/** The workflow's own `provider:` and `model:` as its author wrote them. */
+export function authoredWorkflowModel(workflow: AuthoredWorkflowModel): AuthoredWorkflowModel {
+  return (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+}
+
 /**
  * The workflow-level `provider:` its `model:` ref overrides, judged on what the author
  * wrote. A ref this profile does not resolve has no conflict to report: the run fails
@@ -134,8 +139,7 @@ export function workflowProviderConflict(
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
   if (!aiProfile) return undefined;
-  const { provider, model } =
-    (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+  const { provider, model } = authoredWorkflowModel(workflow);
   try {
     const modelRef = selectModelRef(model, aiProfile);
     if (!modelRef) return undefined;

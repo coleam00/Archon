@@ -326,6 +326,28 @@ nodes:
     });
   });
 
+  // An uninstalled provider is the validator's warning and the run's refusal, however
+  // the consumer names it.
+  it.each([
+    ['directly', 'provider: retired'],
+    ['through a tier', 'model: large'],
+  ])('loads a consumer on an uninstalled provider named %s', (_, selector) => {
+    const result = parseAddressable(`
+name: uninstalled-consumer
+description: uninstalled consumer
+nodes:
+  - id: source
+    prompt: source
+    provider: claude
+  - id: consumer
+    prompt: continue
+    ${selector}
+    depends_on: [source]
+    context: { resume: source }
+`);
+    expect(result.error).toBeNull();
+  });
+
   it('defers implicit provider resolution to runtime', () => {
     const result = parseAddressable(`
 name: implicit
