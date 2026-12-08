@@ -2,6 +2,7 @@ import {
   type CheckoutHandoffRunMetadata,
   readCheckoutHandoff,
   readPrHead,
+  restartFrom,
 } from '@archon/workflows/schemas/resource-start';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
@@ -45,10 +46,10 @@ export interface RunRestart {
  * branch instead.
  */
 export function restartOfRun(run: WorkflowRun): RunRestart {
-  const prHead = readPrHead(run);
-  if (prHead) {
+  if (restartFrom(run) === 'binding') {
+    const prHead = readPrHead(run);
     throw new Error(
-      `Cannot restart run '${run.id}': it was started on pull request #${String(prHead.pr.number)}'s head. ` +
+      `Cannot restart run '${run.id}': it was started on pull request #${String(prHead?.pr.number)}'s head. ` +
         'Start it again from its binding, which reads the head again.'
     );
   }

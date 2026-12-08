@@ -20,7 +20,7 @@ import {
   type StoppedLimit,
   type StoppedRefusal,
 } from '@archon/workflows/schemas/run-metadata';
-import { RUN_FAILED_METADATA_KEY, runFailedRecorded } from '@archon/workflows/schemas/item-role';
+import { RUN_FAILED_METADATA_KEY, runFailureListed } from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -182,10 +182,10 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
 }
 
 /**
- * The failed runs attention still tells of that stopped no item (`IWorkflowStore.listRunFailures`):
- * a run that observes its item, or a top-level run on no item (`runFailedMetadata`). Kept apart
- * from the stops above: no step on an item closes one, only a later run of its own workflow
- * (`laterRunOfSameWork`), its resume or its abandon.
+ * The failed runs attention still tells of that no stop shows (`IWorkflowStore.listRunFailures`):
+ * a run that observes its item, a top-level run on no item, or one that failed at launch
+ * (`runFailureListed`). Kept apart from the stops above: no step on an item closes one, only
+ * a later run of its own workflow (`laterRunOfSameWork`), its resume or its abandon.
  */
 export async function listRunFailures(
   runIds?: readonly string[]
@@ -201,7 +201,9 @@ export async function listRunFailures(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin
        FROM remote_agent_workflow_runs r
       WHERE ${named}r.status = 'failed' AND r.parent_run_id IS NULL
-        AND ${text(RUN_FAILED_METADATA_KEY)} IS NOT NULL
+        -- A superset of what runFailureListed reads; it decides each row below.
+        AND (${text(RUN_FAILED_METADATA_KEY)} IS NOT NULL
+          OR ${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
         -- A failed run with a scheduled resume is due to move on by itself.
         AND ${text('scheduled_resume.resumeAt')} IS NULL
         AND COALESCE(${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)}, '') <> 'outcome_unknown'
@@ -211,7 +213,7 @@ export async function listRunFailures(
       ORDER BY r.started_at, r.${tie}`,
     runIds === undefined ? undefined : [...runIds]
   );
-  return readableRuns(result.rows).filter(run => 'type' in run || runFailedRecorded(run.metadata));
+  return readableRuns(result.rows).filter(run => 'type' in run || runFailureListed(run.metadata));
 }
 
 /**
@@ -237,24 +239,26 @@ function startedAfter(later: string, earlier: string, tie: string): string {
 }
 
 /**
- * Before deleting runs, remove the fact a failed run is listed by (`listRunFailures`) from those
- * a deleted run closed (`laterRunOfSameWork`): without that run the old failure would be listed
- * again. A failed run whose metadata does not parse records nothing, and must not keep another
- * run from being deleted.
+ * Before deleting runs, record on the failed runs a deleted run closed (`laterRunOfSameWork`)
+ * that they are closed, as `run_failed: false`: without that run the old failure would be
+ * listed again (`runFailureListed`). A launch failure is listed with no key at all, so the
+ * closure is a value rather than the key's removal. A failed run whose metadata does not parse
+ * records nothing, and must not keep another run from being deleted.
  */
 export async function closeRunFailuresBefore(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   const dialect = getDialect();
   const runs = 'remote_agent_workflow_runs';
   await query(
-    `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', RUN_FAILED_METADATA_KEY)}
+    `UPDATE ${runs} SET metadata = ${dialect.jsonMerge('metadata', ids.length + 1)}
       WHERE status = 'failed'
-        AND ${recordedText('metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
+        AND (${recordedText('metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
+          OR ${recordedText('metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'launch_failed')
         AND EXISTS (
           SELECT 1 FROM ${runs} n
            WHERE n.id IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})
              AND ${laterRunOfSameWork('n', runs, dialect.rowOrderTieBreaker)})`,
-    [...ids]
+    [...ids, JSON.stringify({ [RUN_FAILED_METADATA_KEY]: false })]
   );
 }
 

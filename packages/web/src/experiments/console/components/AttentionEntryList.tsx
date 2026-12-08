@@ -111,7 +111,7 @@ function StepLine({ does, command }: { does: string; command: string }): ReactEl
 
 /** Why a run failed that stopped no item, and what clears it. */
 function RunFailedBody({
-  failure: { failedIn, failed },
+  failure: { failedIn, failed, restart, resumable },
   onItem,
 }: {
   failure: RunFailedEntry['failure'];
@@ -122,16 +122,21 @@ function RunFailedBody({
       <p className="whitespace-pre-wrap break-words">{failedReason(failedIn.workflow, failed)}</p>
       <p>
         {onItem
-          ? 'It only observes the item, so the item did not stop.'
+          ? 'No stop on the item shows this failure, and no other step on it clears it.'
           : 'It ran on no item, so nothing else shows this failure.'}
       </p>
-      <StuckRunActions
-        stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable: true }}
-      />
-      <StepLine
-        does="Or start it again from its record"
-        command={`archon workflow run --supersedes ${failedIn.runId}`}
-      />
+      <StuckRunActions stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable }} />
+      {restart === 'record' ? (
+        <StepLine
+          does="Or start it again from its record"
+          command={`archon workflow run --supersedes ${failedIn.runId}`}
+        />
+      ) : (
+        <p className="text-console-12 text-text-secondary">
+          Or start it again with a new event its binding matches: it ran on a pull request's head,
+          which a restart from its record cannot read.
+        </p>
+      )}
     </div>
   );
 }

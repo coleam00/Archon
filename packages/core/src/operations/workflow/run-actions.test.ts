@@ -9,6 +9,7 @@ import {
 } from '../../services/run-live-owner';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { createWorkflowOperations } from '../workflow-operations';
+import { runFailedItems, type RunFailedItemStore } from '@archon/workflows/queue-items-without-run';
 import {
   operator,
   operationsDeps,
@@ -207,6 +208,36 @@ describe('resumeWorkflow', () => {
       message: expect.stringContaining('archon workflow run --supersedes run-1'),
       restartCommand: 'archon workflow run --supersedes run-1',
     });
+  });
+
+  test('attention and resume read one rule: a launch failure whose files retention retired is not resumable', async () => {
+    // A launch failure that recorded its checkout before it failed, whose files were then retired.
+    const run = makePausedRun({
+      status: 'failed',
+      codebase_id: null,
+      working_path: '/workspace/worktree',
+      files_retired_at: new Date('2026-11-01T00:00:00.000Z'),
+      metadata: { error: 'remote could not be read', stop_reason: { reason: 'launch_failed' } },
+    });
+    const [entry] = await runFailedItems({
+      listRunFailures: async () => [run],
+      listEventsForRuns: async () => new Map(),
+      getItem: async () => null,
+      getItemPriority: async () => null,
+      getCodebase: async () => null,
+      getItemMerge: async () => null,
+      getHoldingItemEnd: async () => null,
+      listItemStarts: async () => [],
+      listItemLinks: async () => [],
+    } satisfies RunFailedItemStore);
+    expect(entry).toMatchObject({ kind: 'run_failed', resumable: false });
+
+    mockGetWorkflowRun.mockResolvedValueOnce(run);
+    const error = (await resumeWorkflow('run-1', operator).catch(
+      (e: unknown) => e
+    )) as InstanceType<typeof ResumeRefusedError>;
+    expect(error).toBeInstanceOf(ResumeRefusedError);
+    expect(error.message).toContain('retention');
   });
 
   test('throws wrapped message when DB throws', async () => {

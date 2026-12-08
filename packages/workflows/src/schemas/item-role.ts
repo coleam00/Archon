@@ -6,6 +6,7 @@
  * run yet carries the role its prepared launch records, or none before preparation (`ItemStart`).
  */
 import type { StartCause } from './resource-start';
+import { readRunStopReason } from './run-metadata';
 import { z } from 'zod';
 
 /**
@@ -47,8 +48,9 @@ export function observesItemRecorded(metadata: unknown): boolean {
  * Set in the write that marks a top-level run failed when its failure stops no item: a run
  * that observes its item, or one on no item. Attention lists the run by it (`runFailedItems`),
  * since no stop shows it. A step's failure stops its item and is listed as that stop; a child
- * run's failure is its parent's. A resume removes the key, and so does the creation of a later
- * run that closes it. A run that failed before this key existed has none and is never listed.
+ * run's failure is its parent's. A resume removes the key, and the deletion of a later run that
+ * closed the failure sets it to `false`, so the failure stays closed. A run that failed before
+ * this key existed has none and is not listed, unless it failed at launch (`runFailureListed`).
  */
 export const RUN_FAILED_METADATA_KEY = 'run_failed';
 
@@ -62,9 +64,19 @@ export function runFailedMetadata(run: {
   return run.parent_run_id === null && stopsNoItem ? { [RUN_FAILED_METADATA_KEY]: true } : {};
 }
 
-/** Whether run metadata records a failure that stopped no item (`runFailedMetadata`). */
-export function runFailedRecorded(metadata: Record<string, unknown>): boolean {
-  return metadata[RUN_FAILED_METADATA_KEY] === true;
+/**
+ * Whether a failed top-level run's metadata lists it as a run failure (`listRunFailures`): the
+ * key above is `true`, or the run failed at launch (`launch_failed`) and no deleted later run
+ * closed it. A launch failure ran no node, so whatever its role on the item no stop shows it,
+ * and only its own restart, resume or abandon closes it, not another stage on the item. It is
+ * read from its stop reason, so one written before this rule is listed too.
+ */
+export function runFailureListed(metadata: Record<string, unknown>): boolean {
+  const recorded = metadata[RUN_FAILED_METADATA_KEY];
+  return (
+    recorded === true ||
+    (recorded === undefined && readRunStopReason(metadata)?.reason === 'launch_failed')
+  );
 }
 
 /** The role a prepared launch records; an unprepared start is outside this schema. */

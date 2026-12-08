@@ -269,21 +269,27 @@ function failedLines(
 }
 
 /**
- * A failed run that stopped no item, one that observes its item or one on no item: its error,
- * why nothing else shows it, and the three ways to clear the entry. No step on an item clears it.
+ * A failed run no stop shows, one that observes its item, one on no item or one that failed at
+ * launch: its error, why nothing else shows it, and the ways to clear the entry the engine
+ * accepts (`restart`, `resumable`). No other step on an item clears it.
  */
 export function runFailedLines({
   failedIn: { runId, workflow },
   failed: { error },
   item,
+  restart,
+  resumable,
 }: Extract<AttentionQueueItem, { kind: 'run_failed' }>): string[] {
+  const abandon = `abandon it: ${command(`abandon ${runId}`)}`;
   return [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     item === undefined
       ? 'it ran on no item, so nothing else shows this failure'
-      : 'it only observes the item, so the item did not stop',
-    `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`,
-    `or resume it: ${command(`resume ${runId}`)}, or abandon it: ${command(`abandon ${runId}`)}`,
+      : 'no stop on the item shows this failure, and no other step on it clears it',
+    restart === 'record'
+      ? `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`
+      : "to clear this, start it again with a new event its binding matches: it ran on a pull request's head, which a restart from its record cannot read",
+    resumable ? `or resume it: ${command(`resume ${runId}`)}, or ${abandon}` : `or ${abandon}`,
     `show the run: ${command(`get ${runId}`)}`,
     ...(item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
   ];
