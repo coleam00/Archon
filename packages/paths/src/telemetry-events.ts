@@ -190,7 +190,10 @@ export interface WorkflowAncestryProperties {
 export interface DeploymentShapeProperties {
   dbKind?: Exclude<ArchonStoreKind, 'files'>;
   webAuthEnabled?: boolean;
-  /** Per-user credentials mode (TOKEN_ENCRYPTION_KEY configured). */
+  /**
+   * Distinct users reach the install: web auth (Better Auth) is configured or
+   * `ARCHON_WEB_AUTH_HEADER` is set. The server's `installHasDistinctUsers` owns the rule.
+   */
   multiUser?: boolean;
   githubAuthMode?: 'app' | 'pat' | 'none' | 'conflict';
   /** Hosted chat plugin ids, sent only as a count and `adapter_slack`; ids never leave. */

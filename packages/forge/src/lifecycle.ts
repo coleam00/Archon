@@ -12,6 +12,7 @@
 
 import { z } from 'zod';
 import {
+  contentDigestSchema as digest,
   forgeSubjectRefSchema,
   gitObjectIdSchema,
   prRefSchema,
@@ -264,7 +265,7 @@ export type ForgeWorkItemRecord = z.infer<typeof workItemRecordSchema>;
 /** An issue or a pull request, as a label operation or listing observed it. */
 export const subjectRecordSchema = workItemRecordSchema.extend({ kind: z.enum(['issue', 'pr']) });
 export type ForgeSubjectRecord = z.infer<typeof subjectRecordSchema>;
-export const labelRecordSchema = z.object({ name: text, color: text, descriptionDigest: text });
+export const labelRecordSchema = z.object({ name: text, color: text, descriptionDigest: digest });
 export type ForgeLabelRecord = z.infer<typeof labelRecordSchema>;
 export const mergeConditionsSchema = z.strictObject({
   head: gitObjectIdSchema.optional(),
@@ -676,9 +677,11 @@ export const commentRecordSchema = z.object({
   ref: prRefSchema,
   id: text,
   url: z.url(),
-  bodyDigest: text,
+  bodyDigest: digest,
 });
 export type ForgeCommentRecord = z.infer<typeof commentRecordSchema>;
+// Receipt `bodyDigest`s are of the stored body; `markerDigest` proves the upsert (upsertProvesMarker).
+const upsertReceipt = { comment: commentRecordSchema, markerDigest: digest.optional() };
 
 /** The repository or item addressed by a mutation. */
 export const mutationTargetSchema = z.union([prRefSchema, repoRefSchema]);
@@ -748,9 +751,9 @@ export const mutationResultSchemas = [
     op: workItemCreateRequestSchema.shape.op,
     value: appliedSchema.extend({
       workitem: workItemRecordSchema,
-      markerDigest: text,
-      titleDigest: text,
-      bodyDigest: text,
+      markerDigest: digest,
+      titleDigest: digest,
+      bodyDigest: digest,
       // The item's labels as read back, fresh or recovered. Must hold every name the request
       // named; a plugin that predates the field then fails the response check rather than
       // dropping them.
@@ -811,18 +814,15 @@ export const mutationResultSchemas = [
   z.object({ op: prCreateRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({
     op: prEditBodyRequestSchema.shape.op,
-    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: text }),
+    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: digest }),
   }),
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prCloseRequestSchema.shape.op, value: appliedPrSchema }),
-  z.object({
-    op: commentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ comment: commentRecordSchema }),
-  }),
+  z.object({ op: commentUpsertRequestSchema.shape.op, value: appliedSchema.extend(upsertReceipt) }),
   z.object({
     op: workItemCommentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ workitem: subjectRecordSchema, comment: commentRecordSchema }),
+    value: appliedSchema.extend({ workitem: subjectRecordSchema, ...upsertReceipt }),
   }),
   // `reason` is the close reason as read back after the write.
   z.object({
@@ -849,7 +849,7 @@ export const mutationResultSchemas = [
         url: z.url(),
         commit: gitObjectIdSchema,
         key: reviewKeySchema,
-        bodyDigest: text,
+        bodyDigest: digest,
       }),
       comments: z.array(
         z.object({
@@ -862,7 +862,7 @@ export const mutationResultSchemas = [
   }),
   z.object({
     op: workItemEditBodyRequestSchema.shape.op,
-    value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: text }),
+    value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: digest }),
   }),
   // `digest` is the sha256 hex of the stored bytes; `changed: false` means the forge
   // already held them. `url` renders as the image in a comment on `target`.
@@ -872,7 +872,7 @@ export const mutationResultSchemas = [
       target: repoRefSchema,
       attachment: z.object({
         url: z.url(),
-        digest: text,
+        digest,
         bytes: z.number().int().positive(),
         contentType: attachmentContentTypeSchema,
       }),

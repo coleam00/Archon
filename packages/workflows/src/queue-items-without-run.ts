@@ -6,11 +6,13 @@
  * nothing; the set stays open until an event meets it, a newer run of its workflow replaces
  * it, or it is withdrawn by its `wait:` ref. A completed step that stopped its item (see
  * `readItemStopped`), or a failed top-level step, is listed while it is the newest step on
- * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is recorded on it
- * (`getItemMerge`); a completed quiet stop is also left out while the item depends on an open
- * item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
- * are left out too: an item at rest asks nothing. A failed run that stopped no item, one that
- * observes its item or one on no item, is listed apart from the stops (`runFailedItems`).
+ * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`)
+ * and no merge is recorded on it (`getItemMerge`); a completed quiet stop is also left out
+ * while the item depends on an open item (`item-depends-on.ts`). It takes no answer. Asks and
+ * waits on an item whose end holds are left out too: an item at rest asks nothing. A failed run
+ * no stop shows, one that observes its item, one on no item or one that failed at launch, is
+ * listed apart from the stops (`runFailedItems`); one that failed at launch is listed whatever
+ * its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
@@ -49,6 +51,9 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
+import { runFailureListed } from './schemas/item-role';
+import { restartFrom } from './schemas/start-checkout';
+import { recordedResumeRefusal } from './schemas/workflow-run';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -312,13 +317,16 @@ async function runCodebase(
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
  * A run that failed with stop reason `outcome_unknown` also names its live unknown outcomes
- * (`liveUnknownOutcomes`): an instance's or loop body's own step path.
+ * (`liveUnknownOutcomes`): an instance's or loop body's own step path. A launch failure's error
+ * can carry setup output and local paths, and attention reaches watchers, so it reads only as
+ * its fixed reason; `workflow get` keeps the full error.
  */
 function failedStop(
   run: WorkflowRun,
   events: readonly WorkflowEventRow[],
   unknownNodes: readonly string[]
 ): NonNullable<StoppedQueueItem['failed']> {
+  if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
   let record: TerminalRecord | null = null;
   try {
     record = getTerminalRecord('failed', events);
@@ -343,8 +351,8 @@ function failedStop(
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done. With `scope`, only the stops it covers
- * (`AttentionScope`).
+ * a run that failed after the merge leaves the item done. A step that failed at launch is
+ * listed by `runFailedItems` instead. With `scope`, only the stops it covers (`AttentionScope`).
  */
 export async function stoppedItems(
   store: StoppedItemStore,
@@ -375,8 +383,7 @@ export async function stoppedItems(
       items.push(run);
       continue;
     }
-    // A run whose outcome is unknown stays until resumed or abandoned, even past an item end.
-    if (!isOutcomeUnknownRun(run) && (await isItemDone(store, run.item_id))) continue;
+    if (await isStopHidden(store, run)) continue;
     if (await waitsOnOpenItem(store, run)) continue;
     const unknownNodes = isOutcomeUnknownRun(run)
       ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? [])
@@ -391,6 +398,22 @@ export async function stoppedItems(
     if (item !== null) items.push(item);
   }
   return items;
+}
+
+/**
+ * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
+ * or abandoned, even past an item end. A step's launch failure is the run-failure list's
+ * (`runFailureListed`), listed there by its own closing rule and not again as a stop. Any other
+ * is hidden once its item needs nothing more.
+ */
+async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
+  if (isOutcomeUnknownRun(run)) return false;
+  return runFailureListed(run.metadata) || isItemDone(store, run.item_id);
+}
+
+/** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
+function isLaunchFailure(run: WorkflowRun): boolean {
+  return readRunStopReason(run.metadata)?.reason === 'launch_failed';
 }
 
 /**
@@ -421,11 +444,12 @@ export type RunFailedItemStore = ItemDoneStore &
   >;
 
 /**
- * The failed runs that stopped no item, for `AttentionQueueSource.itemsWithoutRun`: a run that
- * observes its item, but for one on an item that needs nothing more (`isItemDone`), and a
- * top-level run on no item. The one rule for the list, the read
- * by ref and the watch: `listRunFailures` decides what a later run, a resume or an
- * abandon closed. None of them stops its item or says where it stands (`itemStanding`).
+ * The failed runs no stop shows (`runFailureListed`), for `AttentionQueueSource.itemsWithoutRun`:
+ * a run that observes its item, but for one on an item that needs nothing more (`isItemDone`),
+ * a top-level run on no item, and a run that failed at launch, whatever its item's state. The
+ * one rule for the list, the read by ref and the watch: `listRunFailures` decides what a later
+ * run of the same work, a resume or an abandon closed. None of them says where its item
+ * stands (`itemStanding`).
  * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
  * other run's change can, but for a step that reopens an ended item, which the next whole read
  * shows.
@@ -449,7 +473,9 @@ export async function runFailedItems(
       items.push(run);
       continue;
     }
-    if (await isItemDone(store, run.item_id)) continue;
+    // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
+    // nothing else watches, so the item's state must not hide it; its abandon dismisses it.
+    if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await runCodebase(store, run, codebases);
     items.push({
@@ -462,13 +488,10 @@ export async function runFailedItems(
       labels: {},
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      // A launch failure's error can carry setup output and local paths, and this entry reaches
-      // attention watchers, which show such a run only by its fixed reason.
-      failed:
-        readRunStopReason(run.metadata)?.reason === 'launch_failed'
-          ? { error: LAUNCH_FAILED_REASON }
-          : failedStop(run, events.get(run.id) ?? [], []),
+      failed: failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
+      restart: restartFrom(run),
+      resumable: recordedResumeRefusal(run) === undefined,
     });
   }
   return items;

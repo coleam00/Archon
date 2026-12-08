@@ -13,6 +13,7 @@
  */
 import { createPrivateKey } from 'node:crypto';
 import { resolveGitHubHost } from '@archon/git';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { loadAppPrivateKey } from './private-key';
 import { AppPrivateKeyError } from './errors';
 import type { GitHubAppConfig } from './types';
@@ -28,11 +29,17 @@ export interface DeviceFlowConfig {
   clientId: string;
 }
 
+/**
+ * The GitHub PAT Archon uses from `env`. It is registered for masking when selected, so it
+ * stays masked for as long as a caller holds it, whatever `process.env` holds later.
+ */
 export function resolveGitHubTokenFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): string | undefined {
   const key = findGitHubPatKey(env);
-  return key ? env[key] : undefined;
+  const token = key ? env[key] : undefined;
+  if (token) registerSecret(token);
+  return token;
 }
 
 export function loadGitHubAppConfig(env: NodeJS.ProcessEnv = process.env): GitHubAppConfig | null {

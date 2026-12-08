@@ -63,9 +63,7 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
   ).kind;
 
   return {
-    hasClaude:
-      hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env) ||
-      Boolean(env.CLAUDE_USE_GLOBAL_AUTH?.trim()),
+    hasClaude: hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env),
     hasCodex:
       hasInstallCredentialEnv(codexDescriptor.credentials.specs[0], env) ||
       Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
@@ -203,12 +201,10 @@ export function generateEnvContent(config: SetupConfig): string {
 function appendClaudeEnv(lines: EnvLine[], ai: SetupConfig['ai']): void {
   if (ai.claude) {
     if (ai.claudeAuthType === 'global') {
-      lines.push(['CLAUDE_USE_GLOBAL_AUTH', 'true']);
+      lines.push('# Claude: uses your `claude /login` session');
     } else if (ai.claudeAuthType === 'apiKey' && ai.claudeApiKey) {
-      lines.push(['CLAUDE_USE_GLOBAL_AUTH', 'false']);
       lines.push(['CLAUDE_API_KEY', ai.claudeApiKey]);
     } else if (ai.claudeAuthType === 'oauthToken' && ai.claudeOauthToken) {
-      lines.push(['CLAUDE_USE_GLOBAL_AUTH', 'false']);
       lines.push(['CLAUDE_CODE_OAUTH_TOKEN', ai.claudeOauthToken]);
     }
     if (ai.claudeBinaryPath) {

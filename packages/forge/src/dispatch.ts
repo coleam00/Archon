@@ -35,6 +35,7 @@ import {
   httpsDefaultPortRemoteHost,
   matchesForgeOperationResponse,
   mismatchedResultField,
+  storedBody,
 } from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
@@ -793,6 +794,7 @@ function finish(
     result: forgeAuditResponse(response),
     retries,
     durationMs: Math.max(0, performance.now() - started),
+    bodyStored: storedBody(request, response),
   });
   return { response, plugin, audit };
 }

@@ -6,10 +6,15 @@ import type {
   SendQueryOptions,
   TokenUsage,
 } from '@archon/provider-contract';
-import { finishNodeExecution } from '../../../node-execution';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
+import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
+import {
+  serializeDeferredNodeUsage,
+  serializeNodeOutput,
+  type NodeExecutionResult,
+} from '../../../node-record-serialization';
 import type { NodeExecutionRecord, NodeFailureKind } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
+import { persistNodeEvent, recordNodeState } from '../../../node-event-write';
+import { incrementalLoopUsage } from '../../usage';
 import type { ApprovalContext, LoopNode } from '../../../schemas';
 import type { AttemptEventSequence } from '../../../provider-events';
 import type { getEffectiveNodeRetryConfig } from '../../retry';
@@ -107,6 +112,40 @@ export interface LoopFailureExtras {
   >;
 }
 
+/** The loop's failed execution record, with the spend it has consumed so far. */
+export function loopFailureRecord(
+  state: LoopState,
+  error: string,
+  extras: LoopFailureExtras
+): NodeExecutionRecord {
+  const { execution } = state;
+  return finishNodeExecution(
+    execution,
+    {
+      status: 'failed',
+      error,
+      failureKind: extras.failureKind,
+      ...(extras.providerFailure !== undefined ? { providerFailure: extras.providerFailure } : {}),
+    },
+    {
+      output: { text: extras.output ?? '' },
+      tokens: extras.tokens,
+      tokensUnknown:
+        (execution.spend.tokens.source === 'unavailable' &&
+          execution.spend.tokens.reason === 'incomplete') ||
+        extras.tokensUnknown,
+      costUsd: extras.costUsd,
+      costPartial: !state.costKnown,
+      stopReason: state.stopReason,
+      numTurns: state.numTurns,
+      resolvedModel: state.resolvedModel?.id,
+      sessionId: state.sessionId,
+      providerNotCalled: !state.providerCalled,
+      diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
+    }
+  );
+}
+
 export async function failLoopNode(
   ctx: RunLayersContext,
   nodeId: string,
@@ -115,37 +154,57 @@ export async function failLoopNode(
   extras: LoopFailureExtras
 ): Promise<NodeExecutionResult> {
   getLog().error({ nodeId, error, ...extras.data }, 'loop_node.failed');
-  const { execution } = state;
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
-    finishNodeExecution(
-      execution,
-      {
-        status: 'failed',
-        error,
-        failureKind: extras.failureKind,
-        ...(extras.providerFailure !== undefined
-          ? { providerFailure: extras.providerFailure }
-          : {}),
-      },
-      {
-        output: { text: extras.output ?? '' },
-        tokens: extras.tokens,
-        tokensUnknown:
-          (execution.spend.tokens.source === 'unavailable' &&
-            execution.spend.tokens.reason === 'incomplete') ||
-          extras.tokensUnknown,
-        costUsd: extras.costUsd,
-        costPartial: !state.costKnown,
-        stopReason: state.stopReason,
-        numTurns: state.numTurns,
-        resolvedModel: state.resolvedModel?.id,
-        sessionId: state.sessionId,
-        providerNotCalled: !state.providerCalled,
-        diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
-      }
-    )
+    loopFailureRecord(state, error, extras)
   );
+}
+
+/**
+ * Keep the spend of a loop that stops without a terminal row, as a usage-only row
+ * (`node_deferred_usage`), which never changes the node's state. A loop interrupted by a
+ * failed status read, and one stopped during an iteration's retry backoff, end this way:
+ * the node stays unresolved, as an agent node between attempts does.
+ */
+export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
+  const { ctx } = run;
+  try {
+    const cumulative = {
+      ...state.execution,
+      spend: observeExecutionSpend(state.execution.spend, {
+        ...loopSpend(state),
+        costPartial: !state.costKnown,
+      }),
+    };
+    const baseline =
+      run.resume.gate === undefined
+        ? undefined
+        : observeExecutionSpend(state.execution.spend, {
+            tokens: run.resume.tokens,
+            costUsd: run.resume.costUsd,
+            costPartial: !run.resume.priorCostKnown,
+          });
+    const incremental = incrementalLoopUsage(serializeNodeOutput(cumulative), baseline);
+    await persistNodeEvent(
+      ctx.deps.store,
+      serializeDeferredNodeUsage(
+        {
+          ...state.execution,
+          spend: observeExecutionSpend(cumulative.spend, {
+            ...incremental,
+            tokensUnknown: state.tokensUnknown,
+            costPartial: !state.costKnown,
+          }),
+        },
+        baseline
+      )
+    );
+  } catch (usageError) {
+    getLog().error(
+      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
+      'loop_node.interrupted_usage_write_failed'
+    );
+  }
 }
 
 /** The usage the loop has consumed so far, as a failure record reports it. */

@@ -1,6 +1,7 @@
 import { Octokit } from '@octokit/rest';
 import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
+import { rateLimited } from './api';
 import { getLog } from './log';
 import type { GitHubApiCall } from './types';
 
@@ -35,17 +36,27 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
   return { owner: match[1], repo: match[2], number: parseInt(match[3], 10) };
 }
 
-/** Rate limiting and gateway failures; every other status is the answer. */
-const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
-
-/** Retry on a retryable status or a missing response; never on message text. */
-function isRetryableError(error: unknown): boolean {
+/**
+ * Only an answer that proves nothing was written is repeated: a rate limit. A 5xx
+ * or a missing response can follow a stored comment, so repeating it could post the
+ * reply twice; the forge dispatch holds the same rule for every write.
+ */
+function isRateLimitedError(error: unknown): boolean {
   if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
     return false;
   }
-  // Octokit reports a request that got no response as status 500 without a `response`.
-  if (!('response' in error) || !error.response) return true;
-  return RETRYABLE_STATUSES.has(error.status);
+  if (!('response' in error) || typeof error.response !== 'object' || error.response === null) {
+    return false;
+  }
+  const { response } = error;
+  if (!('headers' in response) || typeof response.headers !== 'object' || !response.headers) {
+    return false;
+  }
+  // Octokit lower-cases header names; its type allows number values.
+  const headers = response.headers as Record<string, unknown>;
+  return rateLimited(error.status, name =>
+    headers[name] === undefined ? undefined : String(headers[name])
+  );
 }
 
 export interface CommentDeliveryOptions {
@@ -130,8 +141,8 @@ export class CommentDelivery {
 
   /**
    * Post a single comment to a GitHub issue or PR.
-   * Includes retry logic with exponential backoff (3 attempts max).
-   * Throws on failure after exhausting retries so caller can handle appropriately.
+   * Retries a rate-limited post with backoff (3 attempts max); any other failure
+   * is final. Throws the original error so caller can handle appropriately.
    */
   private async post(target: CommentTarget, message: string): Promise<void> {
     const conversationId = buildConversationId(target.owner, target.repo, target.number);
@@ -150,8 +161,8 @@ export class CommentDelivery {
         await this.postOnce(params, conversationId, actorUserId);
         return;
       } catch (error) {
-        const isRetryable = isRetryableError(error);
-        if (attempt < MAX_ATTEMPTS && isRetryable) {
+        const isRateLimited = isRateLimitedError(error);
+        if (attempt < MAX_ATTEMPTS && isRateLimited) {
           const delay = this.options.retryDelayMs(attempt);
           getLog().warn(
             { attempt, maxRetries: MAX_ATTEMPTS, conversationId, delayMs: delay },
@@ -166,7 +177,7 @@ export class CommentDelivery {
             conversationId,
             attempt,
             maxRetries: MAX_ATTEMPTS,
-            wasRetryable: isRetryable,
+            wasRateLimited: isRateLimited,
             messageLength: message.length,
           },
           'github.comment_post_failed'

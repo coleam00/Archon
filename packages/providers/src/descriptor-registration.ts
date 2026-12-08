@@ -12,6 +12,7 @@ import {
   type ProviderPluginDescriptor,
 } from '@archon/provider-contract/plugin';
 import { normalizeCredentialVendor } from './credential-catalog';
+import { UnknownProviderConfigKeyError } from './recorded-config';
 import { configErrorMessageAt, modelConfigSchema, scopedConfigSchema } from './scoped-config';
 
 /**
@@ -81,7 +82,10 @@ export function descriptorRegistration(
         // A refused record key has the path of its value, whose message would be the wrong one.
         const declared =
           issue.code === 'invalid_key' ? undefined : configErrorMessageAt(json, path);
-        throw new InvalidProviderRunConfigError(path.join('.'), declared ?? issue.message);
+        const message = declared ?? issue.message;
+        throw issue.code === 'unrecognized_keys'
+          ? new UnknownProviderConfigKeyError(path, message)
+          : new InvalidProviderRunConfigError(path.join('.'), message);
       }
       return z.record(z.string(), z.unknown()).parse(parsed.data);
     },

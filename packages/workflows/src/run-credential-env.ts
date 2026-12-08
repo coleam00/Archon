@@ -299,19 +299,18 @@ async function removeEach(paths: readonly string[]): Promise<void> {
  * directory. Returns the env bag to merge LAST into
  * `config.envVars` so a connected user's keys win over file/db/bot-github
  * env, plus exact credential values for failure-path redaction. Returns empty
- * bags when per-user provider keys are disabled, no userId is present, the
- * deps adapter is absent, or preflight connected no vendor. Delivery and file-write
- * failures stop execution rather than falling back to ambient credentials.
+ * bags when no userId is present, the deps adapter is absent, or preflight
+ * connected no vendor. Delivery and file-write failures stop execution rather
+ * than falling back to ambient credentials.
  */
 export async function resolveUserProviderEnvForWorkflow(
-  deps: Pick<WorkflowDeps, 'isPerUserProviderKeysEnabled' | 'getUserProviderEnv'>,
+  deps: Pick<WorkflowDeps, 'getUserProviderEnv'>,
   userId: string | undefined,
   artifactsDir: string,
   requirements: readonly RunCredentialRequirement[],
   connectedVendors: ReadonlySet<string>
 ): Promise<{ env: Record<string, string>; protectedValues: string[] }> {
-  const perUserEnabled = deps.isPerUserProviderKeysEnabled?.() ?? false;
-  if (!perUserEnabled || !userId || !deps.getUserProviderEnv) {
+  if (!userId || !deps.getUserProviderEnv) {
     return { env: {}, protectedValues: [] };
   }
   // Preflight selects only consumed credentials; delivery must not resolve other vendors.

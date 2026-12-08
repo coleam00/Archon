@@ -149,9 +149,7 @@ function WorkOrderRow({
       data-work-order={order.item.key}
       data-resolved={summary.resolved ? '' : undefined}
       className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded border bg-surface-elevated px-2.5 py-1.5 text-console-13 md:flex-nowrap ${
-        // Important (!): theme.css's unlayered `.console-root *` border colour outranks every
-        // border utility.
-        lit ? 'border-accent-bright!' : 'border-border'
+        lit ? 'border-accent-bright' : 'border-border'
       }`}
     >
       <span className="flex min-w-0 max-w-full items-baseline gap-2">
