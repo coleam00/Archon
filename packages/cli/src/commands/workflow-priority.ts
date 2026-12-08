@@ -8,7 +8,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { ItemPriority } from '@archon/workflows/schemas/item-priority';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
-import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
+import { type ItemTarget, resolveItemTarget, itemWriteFailed } from './item-target';
 
 export type WorkflowPriorityRequest = ItemTarget & { clear: boolean };
 
@@ -52,13 +52,6 @@ export async function workflowPriorityCommand(
     else console.log(`Item ${key} has priority (${prioritySourceText(priority)}).`);
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (json)
-      await writeJsonLine({
-        ok: false,
-        error: error instanceof NoRunItemError ? 'no_item' : message,
-      });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return itemWriteFailed(error, json);
   }
 }

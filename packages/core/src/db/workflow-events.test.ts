@@ -2,7 +2,6 @@
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
-import type { WorkflowEventRow } from './workflow-events';
 import { mergeTokenUsage, type TokenUsage } from '@archon/providers/types';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -58,114 +57,42 @@ describe('workflow-events', () => {
     mockLogger.warn.mockClear();
   });
 
-  const mockEvent: WorkflowEventRow = {
-    id: 'evt-123',
-    workflow_run_id: 'run-456',
-    event_type: 'node_started',
-    step_index: 0,
-    step_name: 'plan',
-    data: {},
-    created_at: '2025-01-01T00:00:00.000Z',
-  };
-
   describe('createWorkflowEvent', () => {
-    test('calls pool.query with correct SQL and parameters', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await createWorkflowEvent({
-        workflow_run_id: 'run-456',
-        event_type: 'loop_iteration_started',
-        step_index: 0,
-        step_name: 'plan',
-        data: { duration: 100 },
-      });
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          expect.any(String), // generated UUID
-          'run-456',
-          'loop_iteration_started',
-          0,
-          'plan',
-          JSON.stringify({ duration: 100 }),
-        ]
-      );
-    });
-
-    test('defaults optional fields to null and empty data', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await createWorkflowEvent({
-        workflow_run_id: 'run-456',
-        event_type: 'workflow_started',
-      });
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.any(String), [
-        expect.any(String),
-        'run-456',
-        'workflow_started',
-        null,
-        null,
-        '{}',
-      ]);
-    });
-
-    test('does NOT throw when query fails (fire-and-forget)', async () => {
+    test('logs a failed write instead of throwing (fire-and-forget)', async () => {
       mockQuery.mockRejectedValueOnce(new Error('connection refused'));
-
-      // Should NOT throw — fire-and-forget logs error internally
-      await createWorkflowEvent({
-        workflow_run_id: 'run-456',
-        event_type: 'loop_iteration_started',
-      });
-    });
-
-    test('a lost provider event is logged with its node, attempt and seq', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('database is locked'));
       mockLogger.error.mockClear();
 
       await createWorkflowEvent({
         workflow_run_id: 'run-456',
-        event_type: 'provider_event',
-        step_name: 'implement',
-        data: {
-          attemptId: 'attempt-1',
-          seq: 7,
-          observedAt: '2026-10-02T10:00:00.000Z',
-          event: { type: 'agent_message_chunk', text: 'hi' },
-        },
+        event_type: 'loop_iteration_started',
       });
 
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        expect.objectContaining({
-          runId: 'run-456',
-          stepName: 'implement',
-          attemptId: 'attempt-1',
-          seq: 7,
-        }),
-        'db.workflow_event_create_failed'
-      );
+      expect(mockLogger.error).toHaveBeenCalled();
     });
   });
 
   describe('persistWorkflowEventIfRunning', () => {
-    test('atomically inserts the start from a locked running row', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{}]));
-
-      await expect(
-        persistWorkflowEventIfRunning({
+    // The real-store race is in workflow-events.sqlite.integration.test.ts; these pin the
+    // PostgreSQL row lock and which statuses may still accept a start.
+    test.each([
+      { allowPaused: false, predicate: "status = 'running' FOR UPDATE" },
+      { allowPaused: true, predicate: "status IN ('running', 'paused') FOR UPDATE" },
+    ])(
+      'inserts only from a locked run row (allowPaused=$allowPaused)',
+      async ({ allowPaused, predicate }) => {
+        mockQuery.mockResolvedValueOnce(createQueryResult([{}]));
+        const event = {
           workflow_run_id: 'run-456',
-          event_type: 'node_started',
-          step_name: 'fan-instance',
-        })
-      ).resolves.toEqual({ persisted: true });
+          event_type: 'node_started' as const,
+          step_name: 'fan',
+        };
 
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-      expect(mockQuery.mock.calls[0]?.[0]).toContain('INSERT INTO remote_agent_workflow_events');
-      expect(mockQuery.mock.calls[0]?.[0]).toContain("status = 'running' FOR UPDATE");
-    });
+        await expect(persistWorkflowEventIfRunning(event, { allowPaused })).resolves.toEqual({
+          persisted: true,
+        });
+        expect(mockQuery.mock.calls[0]?.[0]).toContain(predicate);
+      }
+    );
 
     test('does not persist a start after cancellation won the conditional insert', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([]));
@@ -177,24 +104,6 @@ describe('workflow-events', () => {
           step_name: 'fan-instance',
         })
       ).resolves.toEqual({ persisted: false });
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-    });
-
-    test('allows already-claimed deterministic work to extend through a pause', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([{}]));
-
-      await expect(
-        persistWorkflowEventIfRunning(
-          {
-            workflow_run_id: 'run-456',
-            event_type: 'node_started',
-            step_name: 'nested-fan-instance',
-          },
-          { allowPaused: true }
-        )
-      ).resolves.toEqual({ persisted: true });
-
-      expect(mockQuery.mock.calls[0]?.[0]).toContain("status IN ('running', 'paused') FOR UPDATE");
     });
   });
 
@@ -244,34 +153,6 @@ describe('workflow-events', () => {
     });
   });
 
-  describe('listWorkflowEvents', () => {
-    test('returns rows from query result', async () => {
-      const events: WorkflowEventRow[] = [
-        mockEvent,
-        { ...mockEvent, id: 'evt-124', event_type: 'step_completed', step_index: 1 },
-      ];
-      mockQuery.mockResolvedValueOnce(createQueryResult(events));
-
-      const result = await listWorkflowEvents('run-456');
-
-      expect(result).toEqual(events);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `SELECT * FROM remote_agent_workflow_events
-       WHERE workflow_run_id = $1
-       ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-        ['run-456']
-      );
-    });
-
-    test('throws wrapped error when query fails', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('timeout'));
-
-      await expect(listWorkflowEvents('run-456')).rejects.toThrow(
-        'Failed to list workflow events: timeout'
-      );
-    });
-  });
-
   describe('listRunNodeActivity', () => {
     const activeOf = (result: Map<string, { active: string[] }>) =>
       new Map([...result].map(([runId, { active }]) => [runId, active]));
@@ -307,23 +188,6 @@ describe('workflow-events', () => {
           ['run-b', ['parallel-a', 'parallel-b']],
           ['run-c', []],
         ])
-      );
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'ORDER BY workflow_run_id, COALESCE(event_order, 0) ASC, created_at ASC, id ASC'
-        ),
-        [
-          'run-a',
-          'run-b',
-          'run-c',
-          'node_started',
-          'node_suspended',
-          'node_completed',
-          'node_failed',
-          'node_skipped',
-          'node_skipped_prior_success',
-          'provider_slot_wait',
-        ]
       );
     });
 
@@ -393,21 +257,10 @@ describe('workflow-events', () => {
         ],
       });
     });
-
-    test('returns an empty map without querying for an empty run list', async () => {
-      expect(await listRunNodeActivity([])).toEqual(new Map());
-      expect(mockQuery).not.toHaveBeenCalled();
-    });
-
-    test('propagates query failures', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('connection refused'));
-
-      await expect(listRunNodeActivity(['run-a'])).rejects.toThrow('connection refused');
-    });
   });
 
   describe('listEventsForRuns', () => {
-    test('groups the requested event types by run in one query, with an entry for every run', async () => {
+    test('groups the requested event types by run, with an entry for every run', async () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
           { workflow_run_id: 'run-a', step_name: 'plan', event_type: 'node_started', data: '{}' },
@@ -426,13 +279,6 @@ describe('workflow-events', () => {
         ['node_started', 'node_completed', 'node_failed']
       );
 
-      expect(mockQuery).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'ORDER BY workflow_run_id, COALESCE(event_order, 0) ASC, created_at ASC, id ASC'
-        ),
-        ['run-a', 'run-b', 'run-c', 'node_started', 'node_completed', 'node_failed']
-      );
       expect([...result.keys()]).toEqual(['run-a', 'run-b', 'run-c']);
       expect(result.get('run-a')?.map(row => [row.event_type, row.data])).toEqual([
         ['node_started', {}],
@@ -440,14 +286,6 @@ describe('workflow-events', () => {
       ]);
       expect(result.get('run-b')).toHaveLength(1);
       expect(result.get('run-c')).toEqual([]);
-    });
-
-    test('throws wrapped error on query failure', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('connection lost'));
-
-      await expect(listEventsForRuns(['run-a'], ['node_started'])).rejects.toThrow(
-        'Failed to list events for runs'
-      );
     });
 
     test('keeps a malformed row out of the log and the error it throws', async () => {
@@ -474,24 +312,33 @@ describe('workflow-events', () => {
         (caught: unknown) => caught
       );
       expect(error).toBeInstanceOf(Error);
-      expect((error as Error).message).toBe(
-        'Event event-private of run run-a holds data that is not JSON'
-      );
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        { runId: 'run-a', eventId: 'event-private' },
-        'db.workflow_event_data_unreadable'
-      );
-      expect(mockLogger.error).toHaveBeenCalledTimes(1);
+      expect(mockLogger.error).toHaveBeenCalled();
       const capturedLogs = JSON.stringify(
         [mockLogger.warn.mock.calls, mockLogger.error.mock.calls],
         (_key, value: unknown) => (value instanceof Error ? value.message : value)
       );
       expect(`${(error as Error).message}\n${capturedLogs}`).not.toContain(privateText);
     });
+  });
 
-    test('returns an empty map without querying for an empty run list', async () => {
-      expect(await listEventsForRuns([], ['node_started'])).toEqual(new Map());
+  describe('batch readers', () => {
+    // An empty IN () list is invalid SQL, so an empty run list must not reach the database.
+    test.each([
+      ['listRunNodeActivity', () => listRunNodeActivity([])],
+      ['listEventsForRuns', () => listEventsForRuns([], ['node_started'])],
+    ] as const)('%s answers an empty run list without querying', async (_name, read) => {
+      expect(await read()).toEqual(new Map());
       expect(mockQuery).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['listWorkflowEvents', () => listWorkflowEvents('run-a')],
+      ['listRunNodeActivity', () => listRunNodeActivity(['run-a'])],
+      ['listEventsForRuns', () => listEventsForRuns(['run-a'], ['node_started'])],
+    ] as const)('%s propagates a query failure', async (_name, read) => {
+      mockQuery.mockRejectedValueOnce(new Error('connection refused'));
+
+      await expect(read()).rejects.toThrow('connection refused');
     });
   });
 

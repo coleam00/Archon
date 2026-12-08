@@ -111,6 +111,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
     findChildRuns: async () => [],
     getRunAncestry: async () => [],
     createWorkflowRun: async () => makeRun(),
+    listCheckoutPaths: async () => [],
     claimPendingWorkflowRun: async () => makeRun(),
     recordWorkflowRunCheckoutBaseline: async (_id, baseline) => baseline,
     updateWorkflowRun: noop,

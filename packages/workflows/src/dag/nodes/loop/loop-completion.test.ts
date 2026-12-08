@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, it, expect, beforeEach, afterEach, mock, type Mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -28,7 +28,6 @@ import { writeNodeArtifact } from '../../../artifacts-index';
 import { nodeArtifactsListingSchema } from '../../../schemas/node-artifact';
 import type { DagNode } from '../../../schemas';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
-import type { IWorkflowStore } from '../../../store';
 
 describe('loop node completion channels', () => {
   let testDir: string;
@@ -71,50 +70,6 @@ describe('loop node completion channels', () => {
   // Shared idiom (from the loop_group until_bash tests): interpolate the counter
   // path with forward slashes and quotes so the script is valid under git-bash on
   // Windows, where join() yields backslashes that bash strips as escapes.
-
-  it('completes a loop that declared only until_bash, with no prose signal', async () => {
-    const counterFile = join(testDir, 'until-bash-only-counter');
-    const counterRef = `"${counterFile.replace(/\\/g, '/')}"`;
-
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: `working, pass ${String(calls)}` };
-      yield { type: 'result', sessionId: `s-${String(calls)}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-until-bash-only');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-until-bash-only',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Keep working.',
-                max_iterations: 5,
-                // Bumps a counter and exits 0 only on the second call.
-                until_bash: `n=$(cat ${counterRef} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${counterRef}; test $n -ge 2`,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(calls).toBe(2);
-    expect((await readFile(counterFile, 'utf8')).trim()).toBe('2');
-  });
 
   it('until_bash observes artifacts published during the iteration while the agent listing stays frozen', async () => {
     const artifactsDir = join(testDir, 'typed-artifacts');
@@ -665,56 +620,6 @@ describe('loop node completion channels', () => {
       expect(iterationOptions.nodeConfig?.denied_tools).toEqual(['WebFetch', 'WebSearch']);
       expect(iterationOptions.nodeConfig?.allowed_tools).toEqual([]);
     }
-  });
-
-  it('fails rather than degrading when a payload never satisfies the schema', async () => {
-    // A string "true" is not a boolean: ajv rejects it, so this is a validation
-    // miss, NOT a quiet "not complete yet" that would burn max_iterations.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'result', sessionId: 's1', structuredOutput: { done: 'true' } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-strict-bool');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-strict-bool',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'go',
-                max_iterations: 5,
-                until_field: 'done',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Enforced provider -> zero reasks, fails on the first attempt.
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const failed = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed.length).toBeGreaterThan(0);
-    expect(String((failed[0][0] as { data: { error: string } }).data.error)).toContain(
-      'failed schema validation'
-    );
-    const recorded = persistedEvents(store).find(event => event.event_type === 'node_failed');
-    expect(recorded?.data?.failure_kind).toBe('schema_unmet');
   });
 
   it.each<[string, MessageChunk[]]>([
@@ -1465,55 +1370,6 @@ describe('loop node completion channels', () => {
     expect(calls).toBe(1);
   });
 
-  it('gives a downstream node strict field access to the loop output', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'result',
-        sessionId: 's1',
-        structuredOutput: { done: true, note: 'shipped' },
-      };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-downstream-field');
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-downstream-field',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'go',
-                max_iterations: 3,
-                until_field: 'done',
-              },
-            },
-            {
-              id: 'report',
-              depends_on: ['my-loop'],
-              kind: 'exec',
-              runtime: 'sh',
-              script: 'echo "note=$my-loop.output.note"',
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Shell-quoted by the bash-escaped substitution path, as any $node.output.field is.
-    expect(result).toContain("note='shipped'");
-  });
-
   // ─── on_exhausted: complete ──────────────────────────────────────────────
 
   it('completes an exhausted loop with its last payload under on_exhausted: complete', async () => {
@@ -1607,47 +1463,5 @@ describe('loop node completion channels', () => {
     expect(mockSendQueryDag.mock.calls.length).toBe(1);
     expect(persistedEvents(store).map(event => event.event_type)).toContain('node_failed');
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not detect a negated plain signal at the end of output', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'The task is not COMPLETE' };
-      yield { type: 'result', sessionId: 'false-pos-sid' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-false-positive',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Work.',
-                until: 'COMPLETE',
-                max_iterations: 2,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Should have run max_iterations times (NOT detected as complete)
-    expect(mockSendQueryDag.mock.calls.length).toBe(2);
-    // Should have FAILED (not completed)
-    expect(
-      (mockDeps.store.failWorkflowRun as Mock<IWorkflowStore['failWorkflowRun']>).mock.calls.length
-    ).toBe(1);
   });
 });

@@ -5,9 +5,14 @@ import {
   holdsCheckout,
   type CheckoutCandidate,
 } from '../checkout-rule';
-import { sameCheckout, type ReusableCheckout } from '../checkout-keys';
+import { atCheckout, type ReusableCheckout } from '../checkout-keys';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
-import type { CheckoutClaimedRun, CheckoutUse } from '../store';
+import {
+  claimedCheckout,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
+  type StoredCheckoutPath,
+} from '../store';
 import type { AdmissionTransaction } from './admission-transaction';
 import { listRunSnapshots } from './commit';
 
@@ -30,6 +35,7 @@ export async function claimCheckout(
 ): Promise<CheckoutClaim> {
   const path = run.working_path ?? use.workingPath;
   if (use.mutatesCheckout === false || path === undefined) return {};
+  const at = claimedCheckout(path, use);
   const snapshots = await listRunSnapshots(root);
   snapshots.sort((a, b) => a.started_at.getTime() - b.started_at.getTime());
   const candidates: CheckoutCandidate[] = [];
@@ -37,13 +43,13 @@ export async function claimCheckout(
     if (
       !isTerminalRunStatus(other.status) &&
       other.id !== run.id &&
-      (other.working_path === null || sameCheckout(other.working_path, path))
+      (other.working_path === null || atCheckout(other.working_path, at))
     )
       candidates.push({ ...other, ...(await admittedLaunch(admission, other)) });
   const decision = decideCheckout({
     id: run.id,
-    path,
-    holders: checkoutHolderIds(path, candidates, await listReusableCheckouts()),
+    path: at,
+    holders: checkoutHolderIds(at, candidates, await listReusableCheckouts()),
     runs: new Map([...snapshots, { ...run, working_path: path }].map(row => [row.id, row])),
     alreadyHolds:
       run.working_path !== null &&
@@ -74,4 +80,24 @@ async function admittedLaunch(
     // Only admission writes both a run and its request, so the run keeps the path it records.
     return { admitted: true };
   }
+}
+
+/**
+ * The checkout paths the file store holds for live work (`ICheckoutPathStore`), read without its
+ * lock: each run that is not terminal, by its recorded path or else its admitted launch's, and
+ * each registered worktree.
+ */
+export async function listCheckoutPaths(
+  root: string,
+  admission: Pick<AdmissionTransaction, 'request'>,
+  listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>
+): Promise<StoredCheckoutPath[]> {
+  const paths = new Map<string, boolean>();
+  for (const checkout of await listReusableCheckouts()) paths.set(checkout.workingPath, true);
+  for (const run of await listRunSnapshots(root)) {
+    if (isTerminalRunStatus(run.status)) continue;
+    const path = run.working_path ?? (await admittedLaunch(admission, run)).launch?.execution.cwd;
+    if (path !== undefined && !paths.has(path)) paths.set(path, false);
+  }
+  return [...paths].map(([path, worktree]) => ({ path, worktree }));
 }

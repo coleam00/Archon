@@ -30,6 +30,7 @@ import {
 import {
   claimPendingWorkflowRun,
   completeWorkflowRun,
+  failWorkflowRun,
   getWorkflowRun,
   resumeWorkflowRun,
   WorkflowResourceBusyError,
@@ -1227,6 +1228,66 @@ describe('durable resource starts', () => {
       })
     ).rejects.toThrow('not in running state');
     expect(await getStartReceipt(second.receipt.id)).toBeNull();
+    expect((await listStartReceipts()).map(row => row.id)).toEqual([first.receipt.id]);
+  });
+
+  test('a failure writes the starts it causes in its own commit, only when it wins', async () => {
+    const failed = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
+    expect(
+      await admitResourceStart({
+        resource: 'stage-a',
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: launch(failed),
+      })
+    ).toMatchObject({ status: 'admitted' });
+    expect((await claimPendingWorkflowRun(failed))?.status).toBe('running');
+    const caused = (deliveryId: string): SourceReceiptAcceptance => ({
+      receipt: {
+        id: crypto.randomUUID(),
+        sourceInstanceId: 'stage-b-after-failure',
+        deliveryId,
+        contentDigest: 'digest',
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: { source: 'archon-run-failed', id: failed },
+        itemKey: 'item-1',
+      },
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'stage-b',
+          bindingRevision: 'r1',
+          hostId: 'host',
+          runAsUserId: '22222222-2222-4222-8222-222222222222',
+          resource: 'stage-b',
+          overlap: 'queue',
+          launch: {
+            cwd: '/tmp/test',
+            workflowName: 'b',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+      ],
+    });
+    const first = caused(`${failed}:failed:1`);
+    expect(await failWorkflowRun(failed, 'boom', { startReceipts: [first] })).toMatchObject({
+      failed: true,
+      startReceipts: [first],
+    });
+    expect(await getStartReceipt(first.receipt.id)).toMatchObject({
+      deliveryId: `${failed}:failed:1`,
+      sourceActor: { source: 'archon-run-failed', id: failed },
+      bindings: [{ bindingId: 'stage-b', status: 'pending' }],
+    });
+    // A second failure write loses to the first and writes nothing.
+    const loser = caused(`${failed}:failed:2`);
+    expect(await failWorkflowRun(failed, 'again', { startReceipts: [loser] })).toEqual({
+      failed: false,
+    });
+    expect(await getStartReceipt(loser.receipt.id)).toBeNull();
     expect((await listStartReceipts()).map(row => row.id)).toEqual([first.receipt.id]);
   });
 

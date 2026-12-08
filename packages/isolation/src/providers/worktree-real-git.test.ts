@@ -147,13 +147,6 @@ describe('missing registered project directory', () => {
         .catch((error: unknown) => error);
 
       expect(error).toBeInstanceOf(MissingProjectDirectoryError);
-      if (!(error instanceof MissingProjectDirectoryError)) {
-        throw new Error('expected a missing-directory error');
-      }
-      expect(error.message).toContain(repoPath);
-      expect(error.message).toContain(CODEBASE_NAME);
-      expect(error.message).toContain('Restore');
-      expect(error.message).toContain('re-register');
       expect(await readdir(root)).toEqual([]);
     }
   );

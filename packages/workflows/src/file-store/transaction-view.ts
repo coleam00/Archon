@@ -91,6 +91,7 @@ export type TransactionView = Omit<
   | 'deleteWorkflowNodeSessions'
   | 'releasePausedRunSlot'
   | 'readCheckoutRefusal'
+  | 'listCheckoutPaths'
   | 'getItemRuns'
   | 'getItem'
   | 'listItemRulings'
@@ -474,6 +475,8 @@ export function createTransactionView(
       return { startReceipts: [] };
     },
     failWorkflowRun: async (id, error, options): ReturnType<IWorkflowStore['failWorkflowRun']> => {
+      // A start receipt names an item, and items are refused before a run starts.
+      if ((options?.startReceipts?.length ?? 0) > 0) throw new FileStoreUnsupportedError('items');
       const run = prepareWorkflowRunFailure(id, runs.get(id), error, options);
       if (!run) return { failed: false };
       terminal(run, {

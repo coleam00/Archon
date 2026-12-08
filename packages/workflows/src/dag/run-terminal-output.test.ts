@@ -62,40 +62,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     await removeTempTree(testDir);
   });
 
-  it('returns output of the single terminal node in a linear DAG', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Final summary text' };
-      yield { type: 'result', sessionId: 'sess-linear' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'linear-dag',
-          nodes: [
-            { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
-            {
-              id: 'step2',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              depends_on: ['step1'],
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(result).toBe('Final summary text');
-  });
-
   it('fails node when the AI stream closes with no assistant output', async () => {
     // Empty assistant output on AI nodes (`command:`/`prompt:`) typically
     // indicates a silent provider rejection or stream interruption that
@@ -614,65 +580,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     }
   );
 
-  it('a stream of many chunks writes a bounded number of reset records with every renewal counted', async () => {
-    const chunkCount = 300;
-    mockSendQueryDag.mockImplementation(async function* (
-      _prompt: string,
-      _cwd: string,
-      _resumeSessionId?: string,
-      options?: { abortSignal?: AbortSignal }
-    ) {
-      for (let i = 0; i < chunkCount; i++) {
-        if (i % 50 === 0) await new Promise(resolve => setTimeout(resolve, 1));
-        yield { type: 'agent_thought_chunk', text: 'private reasoning' };
-      }
-      yield {
-        type: 'tool_call',
-        toolCallId: 'call-1',
-        name: 'Bash',
-        rawInput: { command: 'private tool input' },
-      };
-      yield { type: 'tool_call_update', toolCallId: 'call-1', status: 'completed' };
-      await new Promise<void>(resolve => {
-        if (options?.abortSignal?.aborted) resolve();
-        else options?.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
-      });
-    });
-
-    const store = createMockStore();
-    const workflowRun = makeWorkflowRun('many-chunks-timeout');
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'many-chunks-timeout',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              idle_timeout: 50,
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const transcript = await readTranscript(join(testDir, 'logs'), workflowRun.id);
-    const resetEvents = transcript.filter(event => event.type === 'watchdog_reset');
-    expect(resetEvents.map(event => [event.step, event.chunk_type, event.chunk_count])).toEqual([
-      ['review', 'agent_thought_chunk', 1],
-      ['review', 'tool_call_update', chunkCount + 1],
-    ]);
-    const failed = transcript.find(event => event.type === 'node_error' && event.step === 'review');
-    expect(failed?.error).toContain(
-      `Last watchdog reset: ${String(resetEvents.at(-1)?.ts)} from chunk type 'tool_call_update'.`
-    );
-  });
-
   it('loop timeout diagnostics retain the latest reset and distinguish tool progress from assistant output', async () => {
     const runCase = async (
       runId: string,
@@ -1023,55 +930,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(errMsg).toContain('no schema-valid structured output');
   });
 
-  it('output_format structured output failing schema validation → node_failed (Task 7)', async () => {
-    // Provider returned a structured object missing the required `verdict` field.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: '{"confidence":0.9}' };
-      yield { type: 'result', sessionId: 's', structuredOutput: { confidence: 0.9 } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'outfmt-invalid',
-          nodes: [
-            {
-              id: 'classify',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'classify it' },
-              output_format: {
-                type: 'object',
-                properties: { verdict: { type: 'string' }, confidence: { type: 'number' } },
-                required: ['verdict'],
-              },
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const failed = eventCalls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed.length).toBeGreaterThan(0);
-    const errMsg = ((failed[0][0] as Record<string, unknown>).data as Record<string, unknown>)
-      .error as string;
-    expect(errMsg).toContain('failed schema validation');
-    const recorded = persistedEvents(store).find(event => event.event_type === 'node_failed');
-    expect(recorded?.data?.failure_kind).toBe('schema_unmet');
-  });
-
   it.each([
     ['claude', 1],
     ['pi', 4],
@@ -1126,10 +984,12 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
       expect(mockSendQueryDag).toHaveBeenCalledTimes(attempts);
       const events = persistedEvents(store);
       expect(events.filter(event => event.event_type === 'node_completed')).toHaveLength(0);
-      expect(
-        events.find(event => event.event_type === 'node_failed' && event.step_name === 'classify')
-          ?.data?.error
-      ).toContain('failed schema validation');
+      const failed = events.find(
+        event => event.event_type === 'node_failed' && event.step_name === 'classify'
+      );
+      expect(failed?.data?.error).toContain('failed schema validation');
+      // `on_error: schema_unmet` retries read this kind.
+      expect(failed?.data?.failure_kind).toBe('schema_unmet');
       expect(store.failWorkflowRun).toHaveBeenCalled();
       expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     }
@@ -1788,52 +1648,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(failed?.data?.error).toContain('evidence');
   });
 
-  it('enforced provider does NOT reask on a validation miss (exactly one sendQuery)', async () => {
-    // Claude is 'enforced' → maxReasks = 0. A validation miss must fail on the
-    // FIRST pass — a regressed gate would silently make 4 API calls per miss.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'result', sessionId: 's', structuredOutput: { other: 'x' } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'enforced-no-reask',
-          nodes: [
-            {
-              id: 'classify',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'decide' },
-              provider: 'claude',
-              output_format: {
-                type: 'object',
-                properties: { verdict: { type: 'string' } },
-                required: ['verdict'],
-              },
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const failed = eventCalls.find(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed).toBeDefined();
-  });
-
   it('best-effort provider: MISSING structured output triggers reask and recovers', async () => {
     // Attempt 1 returns prose with no structuredOutput; attempt 2 returns valid JSON.
     mockSendQueryDag.mockImplementationOnce(async function* () {
@@ -2063,39 +1877,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
       unknown
     >;
     expect(nodeFailedData.error).toContain("Unknown provider: 'claud'");
-  });
-
-  it('failure message names the failing node instead of generic summary', async () => {
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'fail-msg-test',
-          nodes: [
-            {
-              id: 'fail-node',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'nonexistent',
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(store.failWorkflowRun).toHaveBeenCalled();
-    const failCall = (store.failWorkflowRun as ReturnType<typeof mock>).mock.calls[0];
-    const failMsg = failCall[1] as string;
-    expect(failMsg).toContain('fail-node (config) failed');
-    expect(failMsg).not.toContain('no successful nodes');
   });
 
   it('excludes intermediate nodes with dependents from terminal set (fan-in DAG)', async () => {

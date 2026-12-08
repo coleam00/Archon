@@ -43,7 +43,7 @@ export interface RunActions {
 /**
  * Cancel, resume and abandon for one run, with the state a surface shows around them.
  * Every surface that offers one of these goes through here, so each asks before ending a
- * run and reports a refusal the same way. Demo runs short-circuit the backend calls.
+ * run and reports a refusal the same way.
  */
 export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);
@@ -51,20 +51,17 @@ export function useRunActions(run: ActionRun): RunActions {
   const [notice, setNotice] = useState<string | null>(null);
   const [cancelRefused, setCancelRefused] = useState(false);
   const [resumeRefused, setResumeRefused] = useState<RefusedResume | null>(null);
-  const isDemo = run.id.startsWith('demo-');
 
   const call = async (action: RunAction): Promise<void> => {
-    if (!isDemo && !confirmed(action, run)) return;
+    if (!confirmed(action, run)) return;
     setBusy(action);
     setError(null);
     setNotice(null);
     setResumeRefused(null);
     try {
-      if (!isDemo) {
-        if (action === 'cancel') await skill.cancelRun(run.id);
-        if (action === 'resume') setNotice(await skill.resumeRun(run.id));
-        if (action === 'abandon') await skill.abandonRun(run.id);
-      }
+      if (action === 'cancel') await skill.cancelRun(run.id);
+      if (action === 'resume') setNotice(await skill.resumeRun(run.id));
+      if (action === 'abandon') await skill.abandonRun(run.id);
       invalidate('runs');
       invalidate(K.railAttention);
       invalidate(K.run(run.id));

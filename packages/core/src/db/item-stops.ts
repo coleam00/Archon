@@ -8,6 +8,7 @@ import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
+  RUN_FAILED_SOURCE_ACTOR,
   sourceReceiptInputSchema,
 } from '@archon/workflows/schemas/resource-start';
 import {
@@ -237,13 +238,16 @@ export async function closeRunFailuresBefore(query: Query, ids: readonly string[
 
 /**
  * The run that caused a start, from the receipt's stored source actor: a run whose end (a
- * run-ended binding) or settled asks (an asks-settled binding) started it. Undefined for a
+ * run-ended binding), failure (a run-failed binding) or settled asks (an asks-settled
+ * binding) started it. Undefined for a
  * start anything else caused (a fire, a schedule, a webhook), whatever its delivery id.
  * Throws on an actor that does not parse; a writer lets that fail its transaction.
  */
 function causingRun(stored: unknown): string | undefined {
   const source = storedActor(stored);
-  return source?.source === RUN_ENDED_SOURCE_ACTOR || source?.source === ASKS_SETTLED_SOURCE_ACTOR
+  return source?.source === RUN_ENDED_SOURCE_ACTOR ||
+    source?.source === RUN_FAILED_SOURCE_ACTOR ||
+    source?.source === ASKS_SETTLED_SOURCE_ACTOR
     ? source.id
     : undefined;
 }
