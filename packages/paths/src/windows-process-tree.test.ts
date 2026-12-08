@@ -242,8 +242,16 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
     async () => {
       const { rootPid, childPid } = await orphanedChild();
       try {
-        await expect(terminateWindowsTree(rootPid)).rejects.toThrow(
-          `processes ${String(childPid)} (bun.exe) name it as their parent`
+        // The root's own conhost.exe may still be listed beside the child, so the child is
+        // looked for among the processes the refusal names.
+        const refusal = await terminateWindowsTree(rootPid).then(
+          () => undefined,
+          (error: unknown) => (error as Error).message
+        );
+        expect(refusal).toMatch(
+          new RegExp(
+            `its root was already gone, and processes .*\\b${String(childPid)} \\(bun\\.exe\\).* name it as their parent`
+          )
         );
       } finally {
         endQuietly(childPid);
