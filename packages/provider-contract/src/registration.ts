@@ -93,9 +93,10 @@ export type ProviderDefaults = Record<string, unknown>;
  * `snapshot` projects JSON-compatible run defaults without credentials or
  * provider-native and process-owned settings. Providers own which settings have
  * run-lifetime meaning. `recorded` reads run defaults a run recorded, possibly
- * written by a newer binary: it follows the `run` rules, except that keys the
- * provider does not declare are dropped at every level instead of refused. The
- * host derives it from the `run` schema; a plugin never receives it.
+ * written by a newer binary: it drops the keys the `run` schema does not declare,
+ * at every level, checks the rest by the `run` rules, and returns it as recorded,
+ * still `run` input rather than normalized output. The host derives it from the
+ * `run` schema; a plugin never receives it.
  */
 export type ProviderConfigScope = 'install' | 'run' | 'snapshot' | 'recorded';
 

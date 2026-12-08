@@ -55,7 +55,8 @@ export function readRunAiConfigurationSnapshot(
         effective: { defaultProvider: parsed.data.baseAiProfile.defaultProvider, aliases: {} },
       },
     });
-    // Returned as parsed, so a provider setting this binary does not know never reaches the run.
+    // Returned without the provider settings this binary does not know, so none reaches the
+    // run or a snapshot recorded from it; the rest stays as recorded, the input `run` reads.
     const assistants = Object.fromEntries(
       Object.entries(parsed.data.assistants).map(([provider, defaults]) => [
         provider,

@@ -106,6 +106,48 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
       message: declaredMessage(claudeSchemas, { model: '  ' }, 'run'),
     });
   });
+
+  // A hand-written run schema: a normalized model, a nested object that names its fields
+  // without additionalProperties, and a nested choice between strict objects.
+  const strictObject = (key: string) => ({
+    type: 'object',
+    properties: { [key]: { type: 'string' } },
+    required: [key],
+    additionalProperties: false,
+  });
+  const run = {
+    type: 'object',
+    properties: {
+      model: { type: 'string', minLength: 3, 'x-archon-normalize': 'trim' },
+      limits: { type: 'object', properties: { tokens: { type: 'number' } } },
+      mode: { anyOf: [strictObject('fast'), strictObject('slow')] },
+    },
+    additionalProperties: false,
+  };
+  const handWritten = registration({
+    ...claude,
+    config: { install: run, run, snapshot: run },
+  });
+
+  test('a key a schema does not declare is dropped inside nested objects and alternatives', () => {
+    expect(
+      handWritten.parseConfig(
+        {
+          model: 'abc',
+          limits: { tokens: 1, newer: 1 },
+          mode: { slow: 'yes', newer: 1 },
+          newer: 1,
+        },
+        'recorded'
+      )
+    ).toEqual({ model: 'abc', limits: { tokens: 1 }, mode: { slow: 'yes' } });
+  });
+
+  test('a recorded value is returned as recorded, so a run parse reads it as before', () => {
+    const recorded = handWritten.parseConfig({ model: ' x ' }, 'recorded');
+    expect(recorded).toEqual({ model: ' x ' });
+    expect(handWritten.parseConfig(recorded, 'run')).toEqual({ model: 'x' });
+  });
 });
 
 describe('a hand-written descriptor', () => {

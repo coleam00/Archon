@@ -39,7 +39,14 @@ test('snapshot is an owned credential-free JSON record accepted by every provide
   const profile = buildAiProfile('claude', {
     repoAliases: { '@custom': { provider: 'claude', model: 'opus' } },
   });
-  const snapshot = createRunAiConfigurationSnapshot(providerRegistry, current, profile, {});
+  // The writer records only declared fields, whatever its caller holds.
+  const large = { provider: 'claude', model: 'opus', undeclared: 'value' };
+  const snapshot = createRunAiConfigurationSnapshot(providerRegistry, current, profile, {
+    tiers: { large },
+  });
+  expect(snapshot.modelOverrides).toEqual({
+    tiers: { large: { provider: 'claude', model: 'opus' } },
+  });
   const restored = readRunAiConfigurationSnapshot(
     providerRegistry,
     JSON.parse(JSON.stringify({ ai_configuration: snapshot }))

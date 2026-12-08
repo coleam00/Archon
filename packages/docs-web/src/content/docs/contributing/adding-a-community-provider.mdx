@@ -135,9 +135,10 @@ For snapshots that validate install settings before excluding them, use
 It generates a strict input schema and marks the local fields `writeOnly: true`;
 newer hosts validate those fields before omitting them from the snapshot output.
 When a run is resumed or adopted, the host reads the defaults it recorded with the
-`run` schema but drops keys that schema does not declare, at every level, instead of
-refusing them. Adding a run field therefore does not break an older host reading a run
-a newer one recorded.
+`run` schema, but first drops the keys that schema does not declare, in every object
+that names its fields, including nested objects, `allOf` members and the selected
+`anyOf` or `oneOf` branch. Adding a run field therefore does not break an older host
+reading a run a newer one recorded.
 
 JSON Schema does not encode Zod string transforms. Use
 `normalizedConfigString(stringSchema, 'trim')` to trim a config string or

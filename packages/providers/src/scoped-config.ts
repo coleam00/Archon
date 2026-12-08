@@ -124,12 +124,20 @@ export function modelConfigSchema(
   });
 }
 
-export function scopedConfigSchema(
+/** Whether an object drops, before validation, the keys its schema does not declare. */
+type StripRule = (node: z.core.JSONSchema.BaseSchema, root: boolean) => boolean;
+
+/**
+ * Projects a config value onto `schema`: before validation (`output` false) it drops the keys
+ * `strips` says to; after it (`output` true) it applies string normalization, and for a
+ * snapshot omits write-only root fields. Branch selection and field ownership follow every
+ * composition keyword the schema uses.
+ */
+function configProjection(
   schema: z.core.JSONSchema.BaseSchema,
-  stripUnknownKeys: boolean,
-  snapshot: boolean
-): z.ZodType {
-  const validator = z.fromJSONSchema(schema);
+  snapshot: boolean,
+  strips: StripRule
+) {
   const branchValidator = (branch: JsonSchema) =>
     z.fromJSONSchema(
       typeof branch === 'object'
@@ -232,11 +240,7 @@ export function scopedConfigSchema(
         rule.patternProperties !== undefined ||
         rule.additionalProperties !== undefined
     );
-    const strip =
-      !output &&
-      constrainedObject &&
-      ((root && snapshot && node.additionalProperties !== false) ||
-        (stripUnknownKeys && node.additionalProperties === undefined));
+    const strip = !output && constrainedObject && strips(node, root);
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, field]) => {
         const property = Object.hasOwn(properties, key) ? properties[key] : undefined;
@@ -279,9 +283,37 @@ export function scopedConfigSchema(
       })
     );
   };
+  return project;
+}
+
+export function scopedConfigSchema(
+  schema: z.core.JSONSchema.BaseSchema,
+  stripUnknownKeys: boolean,
+  snapshot: boolean
+): z.ZodType {
+  const project = configProjection(
+    schema,
+    snapshot,
+    (node, root) =>
+      (root && snapshot && node.additionalProperties !== false) ||
+      (stripUnknownKeys && node.additionalProperties === undefined)
+  );
   return z
-    .preprocess(value => project(value, schema, true), validator)
+    .preprocess(value => project(value, schema, true), z.fromJSONSchema(schema))
     .transform(value => project(value, schema, true, true));
+}
+
+/**
+ * A recorded value without the keys `schema` does not declare, at every level: in each object
+ * that names its fields, including inside the `allOf` members and the selected `anyOf` or
+ * `oneOf` branch. Every other value is returned as recorded, not normalized, so the result is
+ * still input to `schema` and a later parse reads it as it read the original.
+ */
+export function recordedConfigProjection(
+  schema: z.core.JSONSchema.BaseSchema
+): (value: unknown) => unknown {
+  const project = configProjection(schema, false, () => true);
+  return value => project(value, schema, true);
 }
 
 /** The schemas that validate the value under `key` of a value `node` validates. */

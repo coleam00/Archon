@@ -553,15 +553,20 @@ test('a recorded configuration with keys this binary does not know resumes and a
   const extended = structuredClone(plain);
   const record = extended.ai_configuration;
   record.newerField = { unknown: 1 };
+  record.modelOverrides.newerField = 'unknown';
   record.modelOverrides.tiers.large.newerField = 'unknown';
+  record.modelOverrides.tiers.newerTier = { provider: 'codex', model: 'newerField' };
   record.modelOverrides.aliases['@x'].newerField = 'unknown';
+  const [baseBinding] = Object.values(record.baseAiProfile.aliases);
+  expect(baseBinding).toBeDefined();
+  Object.assign(baseBinding as object, { newerField: 'unknown' });
   record.assistants.claude.newerField = 'unknown';
   record.assistants.pi.nodes.plan.newerField = 'unknown';
 
   for (const metadata of [plain, extended]) {
     for (const options of [
       { continuationRun: savedRun(metadata) },
-      { aiConfigurationRun: savedRun(metadata), inheritAiConfiguration: true },
+      { aiConfigurationRun: savedRun(metadata) },
     ]) {
       const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', options);
       expect(prepared.aiProfile).toEqual(launch.aiProfile);

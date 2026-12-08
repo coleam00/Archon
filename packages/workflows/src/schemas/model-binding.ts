@@ -91,9 +91,23 @@ export const runModelOverridesSchema = z.object({
 });
 export type RunModelOverrides = z.infer<typeof runModelOverridesSchema>;
 
-/** The run-scoped bindings a run records with it, read back with their recorded presets. */
+/** Recorded tier bindings: a tier this binary does not know is dropped, a known one checked. */
+const recordedRunTiersSchema = z.preprocess(
+  tiers =>
+    tiers !== null && typeof tiers === 'object' && !Array.isArray(tiers)
+      ? Object.fromEntries(
+          Object.entries(tiers).filter(([name]) => tierNameSchema.safeParse(name).success)
+        )
+      : tiers,
+  z.partialRecord(tierNameSchema, recordedRunModelAliasPresetSchema)
+);
+
+/**
+ * The run-scoped bindings a run records with it. Like the record, they tolerate what a newer
+ * binary may add: an unknown key in a binding or here, or a tier name, is dropped.
+ */
 export const resolvedRunModelOverridesSchema = z.object({
-  tiers: z.partialRecord(tierNameSchema, recordedRunModelAliasPresetSchema).optional(),
+  tiers: recordedRunTiersSchema.optional(),
   aliases: z.record(runAliasNameSchema, recordedRunModelAliasPresetSchema).optional(),
 });
 

@@ -12,8 +12,12 @@ import {
   type ProviderPluginDescriptor,
 } from '@archon/provider-contract/plugin';
 import { normalizeCredentialVendor } from './credential-catalog';
-import { configErrorMessageAt, modelConfigSchema, scopedConfigSchema } from './scoped-config';
-import { withoutUndeclaredKeys } from './shared/run-config';
+import {
+  configErrorMessageAt,
+  modelConfigSchema,
+  recordedConfigProjection,
+  scopedConfigSchema,
+} from './scoped-config';
 
 /**
  * A provider's registration from its plugin descriptor: the one place a provider's config
@@ -48,6 +52,17 @@ export function descriptorRegistration(
         snapshot: scoped(config.snapshot, true),
       }
     : { install: legacy, run: legacy, snapshot: legacy };
+  const recordedRun = recordedConfigProjection(schemas.run.json);
+  const validate = (scope: keyof typeof schemas, raw: unknown): unknown => {
+    const { json, validator } = schemas[scope];
+    const parsed = validator.safeParse(raw);
+    if (parsed.success) return parsed.data;
+    const issue = parsed.error.issues[0];
+    const path = [...issue.path, ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : [])];
+    // A refused record key has the path of its value, whose message would be the wrong one.
+    const declared = issue.code === 'invalid_key' ? undefined : configErrorMessageAt(json, path);
+    throw new InvalidProviderRunConfigError(path.join('.'), declared ?? issue.message);
+  };
   const specs = descriptor.credentials.specs;
   const runModel = modelConfigSchema(schemas.run.json);
   return {
@@ -71,24 +86,15 @@ export function descriptorRegistration(
       },
     },
     parseConfig(raw, scope): ProviderDefaults {
-      // A recorded run's defaults may come from a newer binary: read them by the run rules,
-      // with keys this provider does not declare dropped rather than refused.
-      const { json, validator } = schemas[scope === 'recorded' ? 'run' : scope];
-      const parsed = validator.safeParse(
-        scope === 'recorded' ? withoutUndeclaredKeys(validator, raw, descriptor.id) : raw
-      );
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        const path = [
-          ...issue.path,
-          ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : []),
-        ];
-        // A refused record key has the path of its value, whose message would be the wrong one.
-        const declared =
-          issue.code === 'invalid_key' ? undefined : configErrorMessageAt(json, path);
-        throw new InvalidProviderRunConfigError(path.join('.'), declared ?? issue.message);
+      // A run's recorded defaults may come from a newer binary. They are checked by the run
+      // rules without the keys this provider does not declare, and returned as recorded:
+      // they are run input, so the caller parses them with `run` exactly as before.
+      if (scope === 'recorded') {
+        const stored = recordedRun(raw);
+        validate('run', stored);
+        return z.record(z.string(), z.unknown()).parse(stored);
       }
-      return z.record(z.string(), z.unknown()).parse(parsed.data);
+      return z.record(z.string(), z.unknown()).parse(validate(scope, raw));
     },
     factory: () => factory(descriptor),
   };
