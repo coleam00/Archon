@@ -1,4 +1,5 @@
-import { archonCredentialHelperEnv, resolveGitHubHost, type GitHubHost } from '@archon/git';
+import { resolveGitHubHost, type GitHubHost } from '@archon/git';
+import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import { GH_ENTERPRISE_TOKEN_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
 import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';

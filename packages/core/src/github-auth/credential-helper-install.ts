@@ -18,12 +18,11 @@
  */
 import { resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
+import { execFileAsync, resolveGitHubHost } from '@archon/git';
 import {
   archonCredentialHelperPath,
   credentialHelperCommand,
-  execFileAsync,
-  resolveGitHubHost,
-} from '@archon/git';
+} from '@archon/git/credential-helper-env';
 import { credentialHelperScript } from './credential-helper-script';
 import { installManagedScript } from '@archon/paths/managed-script';
 

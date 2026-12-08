@@ -31,12 +31,12 @@
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { resolveGitHubHost } from '@archon/git';
 import {
   appendGitConfigParameters,
   GH_TOKEN_HELPER,
   gitConfigParameter,
-  resolveGitHubHost,
-} from '@archon/git';
+} from '@archon/git/credential-helper-env';
 import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
