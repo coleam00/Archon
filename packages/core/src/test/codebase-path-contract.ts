@@ -53,7 +53,6 @@ export async function verifyCodebasePathContract(db: IDatabase): Promise<void> {
   ]);
   for (const read of [
     () => codebases.getCodebase(project.id),
-    () => codebases.findCodebaseByName(project.name),
     () => codebases.findCodebaseByRepoUrl('https://example.test/repo'),
     () => codebases.findCodebaseByDefaultCwd('projects/repo'),
     () => codebases.listCodebases(),

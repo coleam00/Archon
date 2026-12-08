@@ -48,7 +48,6 @@ import {
   findCodebaseByRepoUrl,
   findCodebaseByDefaultCwd,
   findCodebaseByPathPrefix,
-  findCodebaseByName,
   updateCodebase,
   renameCodebase,
   deleteCodebase,
@@ -97,7 +96,6 @@ describe('codebases', () => {
 
     const readers = [
       () => getCodebase('id'),
-      () => findCodebaseByName('project'),
       () => findCodebaseByRepoUrl('url'),
       () => findCodebaseByDefaultCwd('projects/repo'),
       () => listCodebases(),

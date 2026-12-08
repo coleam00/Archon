@@ -1505,7 +1505,6 @@
       "createManagedCodebase",
       "deleteCodebase",
       "findCodebaseByDefaultCwd",
-      "findCodebaseByName",
       "findCodebaseByPathPrefix",
       "findCodebaseByRepoUrl",
       "getCodebase",
