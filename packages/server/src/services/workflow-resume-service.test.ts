@@ -914,7 +914,8 @@ describe('workflow continuation scanner', () => {
 
   test.each([
     ['worker', 'succeeds without a summary', ['Workflow **deliver** finished.']],
-    ['origin', 'succeeds without a summary', []],
+    // A thread's run: its result card is the end of the run in the thread too.
+    ['origin', 'succeeds without a summary', ['Workflow **deliver** finished.']],
     ['worker', 'throws', ['Workflow **deliver** failed: disk is full']],
   ] as const)(
     'a resumed run that executes in the %s conversation and %s tells its origin %j',

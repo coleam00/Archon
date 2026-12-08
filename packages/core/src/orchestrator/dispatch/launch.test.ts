@@ -176,6 +176,7 @@ async function launch(
     inputs?: Record<string, string>;
     adoptedEnvironment?: IsolationEnvironmentRow;
     isolationHints?: { workflowType: 'issue'; workflowId: string };
+    actor?: { kind: 'user'; userId: string };
   } = {}
 ): Promise<{ settled: () => Promise<void>; reported: unknown[] }> {
   const detached: Promise<void>[] = [];
@@ -193,7 +194,7 @@ async function launch(
       conversation: makeConversation({ id: 'thread-db', codebase_id: 'codebase-1' }),
       codebase: makeCodebase(),
       request: { kind: 'start', definition: workflow, args: 'run it' },
-      actor: { kind: 'operator' },
+      actor: overrides.actor ?? { kind: 'operator' },
       isolationHints: overrides.isolationHints,
       options: {
         reportLaunch: outcome => {
@@ -274,12 +275,14 @@ describe('launchRun', () => {
     const messages = sent(platform);
     expect(messages.map(m => m.to)).toEqual(['thread-1', 'thread-1']);
     expect(messages[0]?.text).toBe(
-      '🚀 Started **wf**, run `prepared-run-id`.\nCancel it: `/workflow cancel prepared-run-id`'
+      '🚀 Started **wf**, run `prepared-run-id`.\n' +
+        'No console link: set ARCHON_PUBLIC_URL to link runs here.\n' +
+        'Cancel it: `/workflow cancel prepared-run-id`'
     );
-    // The run's output already reached the thread, so the end is marked, not repeated.
+    // The thread gets the run's own result, as every chat does.
     expect(messages[1]).toEqual({
       to: 'thread-1',
-      text: '✅ **wf** completed, run `prepared-run-id`.',
+      text: 'the last node said this',
       meta: {
         category: 'workflow_result',
         segment: 'new',
@@ -357,9 +360,14 @@ describe('launchRun', () => {
 
   test.each<[string, WorkflowExecutionResult, string | undefined]>([
     [
-      'a failure, which the executor already posted',
+      'a failure',
       { success: false, workflowRunId: 'prepared-run-id', error: 'node broke' },
-      undefined,
+      'Workflow **wf** failed: node broke',
+    ],
+    [
+      'success without a summary',
+      { success: true, workflowRunId: 'prepared-run-id' },
+      'Workflow **wf** finished.',
     ],
     ['a pause', { success: true, paused: true, workflowRunId: 'prepared-run-id' }, undefined],
     [
@@ -421,27 +429,41 @@ describe('launchRun', () => {
     expect(opts?.worktreeEnvId).toBe('adopted-env');
   });
 
-  test('a blocked checkout fails the run once and never executes it', async () => {
-    mockResolveIsolation.mockRejectedValueOnce(
-      new IsolationBlockedError('blocked', 'creation_failed')
+  test.each([
+    ['a blocked checkout', new IsolationBlockedError('blocked', 'creation_failed')],
+    ['a checkout that cannot be prepared', new Error('disk full')],
+  ])('%s is prepared after the start returns, and fails the run once', async (_label, error) => {
+    let release = (): void => undefined;
+    mockResolveIsolation.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          release = () => reject(error);
+        })
     );
     const platform = new MockPlatformAdapter();
-    await launch(platform);
+    const { settled } = await launch(platform);
+    // The start was announced while the checkout is still being prepared.
+    expect(sent(platform)).toHaveLength(1);
+    release();
+    await settled();
 
     expect(mockFailWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(mockFailWorkflowRun.mock.calls[0]?.[1]).toBe(error.message);
     expect(mockFailWorkflowRun.mock.calls[0]?.[2]).toEqual({ exitReason: 'launch_failed' });
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(runLiveOwnerCalls).toEqual(['start:prepared-run-id', 'create', 'close']);
+    expect(sent(platform).at(-1)).toMatchObject({
+      to: 'thread-1',
+      text: `Workflow **wf** failed: ${error.message}`,
+    });
   });
 
-  test('a failure before the run detaches fails it and is rethrown', async () => {
-    mockResolveIsolation.mockRejectedValueOnce(new Error('disk full'));
+  test('the run records the user who started it as its initiator', async () => {
     const platform = new MockPlatformAdapter();
-    await expect(launch(platform)).rejects.toThrow('disk full');
+    const { settled } = await launch(platform, { actor: { kind: 'user', userId: 'user-7' } });
+    await settled();
 
-    expect(mockFailWorkflowRun.mock.calls[0]?.[1]).toBe('disk full');
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(runLiveOwnerCalls.at(-1)).toBe('close');
+    expect(mockCreateWorkflowRun.mock.calls[0]?.[0].origin).toMatchObject({ userId: 'user-7' });
   });
 
   test('a lost terminal write is reported with how to check the run, and not written again', async () => {

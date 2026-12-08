@@ -1,11 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import {
-  IsolationBlockedError,
-  readWorktreeBaseBranch,
-  type IsolationHints,
-} from '@archon/isolation';
+import { readWorktreeBaseBranch, type IsolationHints } from '@archon/isolation';
 import { toBranchName } from '@archon/git';
-import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as db from '../../db/conversations';
@@ -46,8 +41,8 @@ export interface RunCheckoutInput {
 }
 
 /**
- * The checkout a fresh run executes in; `undefined` when isolation is blocked, after the run
- * was failed and the start's conversation told why.
+ * The checkout a fresh run executes in. A blocked isolation throws `IsolationBlockedError`
+ * after the resolver told the start's conversation why.
  *
  * An adopted worktree is inherited as-is. A workflow with `worktree.enabled: false` runs in
  * the project checkout, with no worktree and no environment row (the declarative `--no-worktree`).
@@ -58,7 +53,7 @@ export async function resolveRunCheckout(
   scope: DispatchScope,
   estate: RunEstate,
   input: RunCheckoutInput
-): Promise<RunCheckout | undefined> {
+): Promise<RunCheckout> {
   const { conversationId, codebase } = scope;
   const { workflow, adoptedEnvironment } = input;
   if (adoptedEnvironment)
@@ -74,28 +69,7 @@ export async function resolveRunCheckout(
     );
     return { cwd: codebase.default_cwd };
   }
-  try {
-    return await resolveNewIsolation(scope, estate, input);
-  } catch (error) {
-    if (!(error instanceof IsolationBlockedError)) throw error;
-    // The resolver already told the conversation why.
-    await requireTerminalStatusWrite(
-      input.deps.store.failWorkflowRun(input.run.id, error.message, {
-        exitReason: 'launch_failed',
-      }),
-      { workflowRunId: input.run.id, site: 'launch.worktree_setup_blocked' }
-    );
-    getLog().warn(
-      {
-        reason: error.reason,
-        conversationId,
-        codebaseId: codebase.id,
-        workflowName: workflow.name,
-      },
-      'isolation_blocked'
-    );
-    return undefined;
-  }
+  return resolveNewIsolation(scope, estate, input);
 }
 
 /**

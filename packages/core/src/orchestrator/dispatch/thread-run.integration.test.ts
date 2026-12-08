@@ -1,26 +1,26 @@
 // @archon-test-isolated
 /**
  * A run started from a chat thread settles detached, in the thread's conversation and
- * checkout. Real SQLite and the real engine: the thread is free while the run works or waits,
- * an answer typed in the thread continues it, and a start on its held checkout waits for it.
+ * checkout. Real SQLite and the real engine, and every message typed in the thread goes
+ * through `handleMessage` under the thread's lock, as a chat host delivers it: the thread is
+ * free while the run works or waits, the run's questions reach the thread, an answer or a
+ * cancel typed there acts on the run, and a start on its held checkout waits for it.
  */
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { loadConfig } from '../../config/config-loader';
 import { createCodebase } from '../../db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '../../db/connection';
 import { getOrCreateConversation } from '../../db/conversations';
+import { findOrCreateUserByPlatformIdentity } from '../../db/users';
 import { setPlatformPolicies } from '../../platforms/registry';
-import type { Codebase, Conversation, IPlatformAdapter } from '../../types';
-import { createSqlWorkflowOperations } from '../../workflows/sql-host';
+import type { IPlatformAdapter, MessageMetadata } from '../../types';
+import { ConversationLockManager } from '../../utils/conversation-lock';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
-import { continueResolvedGateRun, dispatchOrchestratorWorkflow } from '../workflow-dispatch';
+import { handleMessage } from '../orchestrator-agent';
 
 // Both run in the project checkout, so the second waits while the first holds it.
 const GATED = `name: gated
@@ -48,12 +48,23 @@ worktree:
   enabled: false
 nodes:
   - id: mark
-    bash: echo next >> next-count
+    bash: echo next-result-7f3a >> next-count && echo next-result-7f3a
+`;
+const SLOW = `name: slow
+description: works long enough to be cancelled
+worktree:
+  enabled: false
+nodes:
+  - id: work
+    bash: sleep 3
 `;
 
-const operator = { kind: 'operator' } as const;
-const originalHome = process.env.ARCHON_HOME;
-const originalDatabaseUrl = process.env.DATABASE_URL;
+const THREAD = 'C1:1700000000.000100';
+const saved = {
+  home: process.env.ARCHON_HOME,
+  databaseUrl: process.env.DATABASE_URL,
+  publicUrl: process.env.ARCHON_PUBLIC_URL,
+};
 let root: string;
 let project: string;
 
@@ -62,30 +73,48 @@ beforeEach(async () => {
   setPlatformPolicies([]);
   root = await realpath(await mkdtemp(join(tmpdir(), 'archon-thread-run-')));
   process.env.ARCHON_HOME = join(root, 'home');
+  // The notices and the result card read the console URL; the tests pin it.
+  process.env.ARCHON_PUBLIC_URL = 'https://archon.example.test';
   await mkdir(process.env.ARCHON_HOME, { recursive: true });
   await writeFile(join(process.env.ARCHON_HOME, 'config.yaml'), 'defaultAssistant: claude\n');
   delete process.env.DATABASE_URL;
   resetDatabase();
   project = join(root, 'project');
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
-  await writeFile(join(project, '.archon', 'workflows', 'gated.yaml'), GATED);
-  await writeFile(join(project, '.archon', 'workflows', 'next.yaml'), NEXT);
+  for (const [name, body] of [
+    ['gated', GATED],
+    ['next', NEXT],
+    ['slow', SLOW],
+  ])
+    await writeFile(join(project, '.archon', 'workflows', `${name}.yaml`), body);
 });
 
 afterEach(async () => {
   await closeDatabase();
-  if (originalHome === undefined) delete process.env.ARCHON_HOME;
-  else process.env.ARCHON_HOME = originalHome;
-  if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-  else process.env.DATABASE_URL = originalDatabaseUrl;
+  for (const [key, value] of [
+    ['ARCHON_HOME', saved.home],
+    ['DATABASE_URL', saved.databaseUrl],
+    ['ARCHON_PUBLIC_URL', saved.publicUrl],
+  ] as const) {
+    if (value === undefined) Reflect.deleteProperty(process.env, key);
+    else process.env[key] = value;
+  }
   await removeTempTree(root);
 });
 
+interface Sent {
+  to: string;
+  text: string;
+  metadata?: MessageMetadata;
+}
+
 /** A chat plugin's thread: it shows no worker conversations. */
-function threadPlatform(): IPlatformAdapter & { sendMessage: ReturnType<typeof mock> } {
+function threadPlatform(sent: Sent[]): IPlatformAdapter {
   return {
     capabilities: { messagePersistence: 'core' },
-    sendMessage: mock(async () => {}),
+    sendMessage: mock(async (to: string, text: string, metadata?: MessageMetadata) => {
+      sent.push({ to, text, ...(metadata ? { metadata } : {}) });
+    }),
     ensureThread: async id => id,
     getStreamingMode: () => 'batch',
     getPlatformType: () => 'slack',
@@ -95,64 +124,49 @@ function threadPlatform(): IPlatformAdapter & { sendMessage: ReturnType<typeof m
 }
 
 interface Thread {
-  platform: ReturnType<typeof threadPlatform>;
-  conversation: Conversation;
-  codebase: Codebase;
-  detached: Promise<void>[];
+  sent: Sent[];
+  /** Type `text` in the thread; resolves once the message was handled. */
+  type: (text: string) => Promise<void>;
+  /** Every run the thread's messages started or continued, settled. */
+  settled: () => Promise<void>;
+  userId: string;
 }
 
 async function openThread(): Promise<Thread> {
   const codebase = await createCodebase({ name: 'project', default_cwd: project });
-  const conversation = await getOrCreateConversation('slack', 'C1:1700000000.000100', codebase.id);
-  return { platform: threadPlatform(), conversation, codebase, detached: [] };
+  await getOrCreateConversation('slack', THREAD, codebase.id);
+  const { id: userId } = await findOrCreateUserByPlatformIdentity('slack', 'U1');
+  const sent: Sent[] = [];
+  const platform = threadPlatform(sent);
+  const locks = new ConversationLockManager();
+  const detached: Promise<void>[] = [];
+  const type = (text: string): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      locks
+        .acquireLock(THREAD, async () => {
+          await handleMessage(platform, THREAD, text, {
+            actor: { kind: 'user', userId },
+            onRunDetached: settled => detached.push(settled),
+          });
+          resolve();
+        })
+        .catch(reject);
+    });
+  // Each test ends only after its runs settled, so none outlives its database.
+  return { sent, type, settled: async () => void (await Promise.all(detached)), userId };
 }
 
-async function start(thread: Thread, name: string): Promise<void> {
-  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
-  const definition = workflows.find(entry => entry.workflow.name === name)?.workflow;
-  if (!definition) throw new Error(`fixture workflow ${name} did not load`);
-  await dispatchOrchestratorWorkflow(
-    thread.platform,
-    thread.conversation.platform_conversation_id,
-    thread.conversation,
-    thread.codebase,
-    { kind: 'start', definition, args: 'go' },
-    operator,
-    undefined,
-    undefined,
-    { onRunDetached: settled => thread.detached.push(settled) }
-  );
-}
-
-/** Answer the run's pause as the chat agent does, then continue it from the thread. */
-async function answer(thread: Thread, runId: string, text: string): Promise<void> {
-  await createSqlWorkflowOperations().approveWorkflow(runId, text, operator, { via: 'chat' });
-  const run = await createWorkflowDeps().store.getWorkflowRun(runId);
-  if (!run) throw new Error('run disappeared');
-  await continueResolvedGateRun(
-    thread.platform,
-    thread.conversation.platform_conversation_id,
-    thread.conversation,
-    thread.codebase,
-    run,
-    'approve',
-    operator,
-    undefined,
-    settled => thread.detached.push(settled)
-  );
-}
-
-async function runOf(name: string): Promise<string> {
-  const { rows } = await getDatabase().query<{ id: string }>(
-    'SELECT id FROM remote_agent_workflow_runs WHERE workflow_name = $1',
+async function runOf(name: string): Promise<{ id: string; user_id: string | null }> {
+  const { rows } = await getDatabase().query<{ id: string; user_id: string | null }>(
+    'SELECT id, user_id FROM remote_agent_workflow_runs WHERE workflow_name = $1',
     [name]
   );
-  const id = rows[0]?.id;
-  if (!id) throw new Error(`no run of ${name}`);
-  return id;
+  const run = rows[0];
+  if (!run) throw new Error(`no run of ${name}`);
+  return run;
 }
 
-async function waitFor(check: () => Promise<boolean>, what: string): Promise<void> {
+async function waitFor(check: () => Promise<boolean> | boolean, what: string): Promise<void> {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     if (await check()) return;
@@ -164,58 +178,106 @@ async function waitFor(check: () => Promise<boolean>, what: string): Promise<voi
 const status = (runId: string): Promise<string | null> =>
   createWorkflowDeps().store.getWorkflowRunStatus(runId);
 
-function sent(thread: Thread): string[] {
-  return thread.platform.sendMessage.mock.calls.map(call => String(call[1]));
+/** The first message sent to the thread that contains `text`. */
+function inThread(thread: Thread, text: string): Sent | undefined {
+  return thread.sent.find(message => message.to === THREAD && message.text.includes(text));
 }
 
-test('a thread run pauses and continues after each answer typed in the thread', async () => {
+/** The message sent to the thread that contains `text`, once it is sent. */
+async function postedInThread(thread: Thread, text: string): Promise<Sent> {
+  await waitFor(() => inThread(thread, text) !== undefined, `"${text}" in the thread`);
+  const message = inThread(thread, text);
+  if (!message) throw new Error(`no message with "${text}"`);
+  return message;
+}
+
+async function paused(runId: string, node: 'review' | 'ask'): Promise<void> {
+  await waitFor(async () => {
+    const run = await createWorkflowDeps().store.getWorkflowRun(runId);
+    const at = node === 'review' ? run?.metadata.approval : run?.metadata.wait;
+    return run?.status === 'paused' && (at as { nodeId?: string } | undefined)?.nodeId === node;
+  }, `run ${runId} to pause at ${node}`);
+}
+
+test("a thread run's questions reach the thread and answers typed there continue it", async () => {
   const thread = await openThread();
-  await start(thread, 'gated');
-  const runId = await runOf('gated');
-  // The start returned while the run works: the notice names it.
-  expect(sent(thread)[0]).toContain(`run \`${runId}\``);
-
-  await waitFor(async () => (await status(runId)) === 'paused', 'the gate');
-  await answer(thread, runId, 'looks good');
-  await waitFor(
-    async () =>
-      (await createWorkflowDeps().store.getWorkflowRun(runId))?.metadata.wait !== undefined &&
-      (await status(runId)) === 'paused',
-    'the attention wait'
+  await thread.type('/workflow run gated');
+  const run = await runOf('gated');
+  // The start returned while the run works: the notice names it and links it, and the run
+  // records who started it.
+  expect(inThread(thread, `run \`${run.id}\``)?.text).toContain(
+    `https://archon.example.test/console/r/${run.id}`
   );
-  await answer(thread, runId, 'nothing else');
-  await Promise.all(thread.detached);
+  expect(run.user_id).toBe(thread.userId);
 
-  expect(await status(runId)).toBe('completed');
+  await paused(run.id, 'review');
+  expect((await postedInThread(thread, 'Approve the plan?')).text).toContain(run.id.slice(0, 8));
+  await thread.type(`/workflow approve ${run.id} looks good`);
+  await paused(run.id, 'ask');
+  expect((await postedInThread(thread, 'Anything else?')).text).toContain(run.id.slice(0, 8));
+  await thread.type(`/workflow approve ${run.id} nothing else`);
+  await thread.settled();
+
+  expect(await status(run.id)).toBe('completed');
   expect(await readFile(join(project, 'after-count'), 'utf8')).toBe('after\n');
-  expect(sent(thread).at(-1)).toBe(`✅ **gated** completed, run \`${runId}\`.`);
+  const result = thread.sent.find(message => message.metadata?.category === 'workflow_result');
+  expect(result).toMatchObject({
+    to: THREAD,
+    metadata: { workflowResult: { workflowName: 'gated', runId: run.id } },
+  });
 }, 60_000);
 
 test('a start on the checkout a paused run holds waits, says how to answer it, and runs once it is answered', async () => {
   const thread = await openThread();
-  await start(thread, 'gated');
-  const holder = await runOf('gated');
-  await waitFor(async () => (await status(holder)) === 'paused', 'the gate');
+  await thread.type('/workflow run gated');
+  const holder = (await runOf('gated')).id;
+  await paused(holder, 'review');
 
-  await start(thread, 'next');
-  const waiting = await runOf('next');
-  await waitFor(
-    async () => sent(thread).some(text => text.startsWith('⏳ Waiting for this checkout')),
-    'the wait notice'
-  );
-  const notice = sent(thread).find(text => text.startsWith('⏳ Waiting for this checkout'));
+  await thread.type('/workflow run next');
+  const waiting = (await runOf('next')).id;
+  const notice = (await postedInThread(thread, 'Waiting for this checkout')).text;
   expect(notice).toContain(`held by run ${holder} of workflow 'gated'`);
   expect(notice).toContain(`/workflow approve ${holder.slice(0, 8)}`);
   expect(await status(waiting)).toBe('pending');
 
-  await answer(thread, holder, 'go ahead');
-  await waitFor(async () => (await status(holder)) === 'paused', 'the attention wait');
+  await thread.type(`/workflow approve ${holder} go ahead`);
+  await paused(holder, 'ask');
   // Still held: the holder is paused again, at its attention wait.
   expect(await status(waiting)).toBe('pending');
-  await answer(thread, holder, 'done');
-  await Promise.all(thread.detached);
+  await thread.type(`/workflow approve ${holder} done`);
+  await waitFor(async () => (await status(waiting)) === 'completed', 'the waiting start');
+  await thread.settled();
 
   expect(await status(holder)).toBe('completed');
-  expect(await status(waiting)).toBe('completed');
-  expect(await readFile(join(project, 'next-count'), 'utf8')).toBe('next\n');
+  expect(await readFile(join(project, 'next-count'), 'utf8')).toBe('next-result-7f3a\n');
+  // The run's own result, a bash node's output, reaches the thread on its card.
+  const result = thread.sent.find(
+    message =>
+      message.metadata?.category === 'workflow_result' &&
+      message.metadata.workflowResult?.runId === waiting
+  );
+  expect(result?.text).toContain('next-result-7f3a');
+}, 60_000);
+
+test('a waiting start and a working run are each cancelled by a cancel typed in the thread', async () => {
+  const thread = await openThread();
+  await thread.type('/workflow run gated');
+  const holder = (await runOf('gated')).id;
+  await paused(holder, 'review');
+  await thread.type('/workflow run next');
+  const waiting = (await runOf('next')).id;
+  await postedInThread(thread, 'Waiting for this checkout');
+
+  await thread.type(`/workflow cancel ${waiting}`);
+  expect(await status(waiting)).toBe('cancelled');
+  await thread.type(`/workflow abandon ${holder}`);
+
+  await thread.type('/workflow run slow');
+  const slow = (await runOf('slow')).id;
+  await waitFor(async () => (await status(slow)) === 'running', 'the slow run to start');
+  await thread.type(`/workflow cancel ${slow}`);
+  await thread.settled();
+
+  expect(await status(slow)).toBe('cancelled');
+  await expect(readFile(join(project, 'next-count'), 'utf8')).rejects.toThrow();
 }, 60_000);

@@ -2348,9 +2348,11 @@ surface (this command, `/workflow cancel` in chat, the Web UI's Cancel action,
   lock and checks the run is still pending before it prepares a checkout, so the start
   never runs and its resource slot frees. Cancel stops no process and prints no
   host-command or checkout warning. A checkout an earlier, failed start already prepared
-  is left in place. A pending run that a live process is starting, or one that starts
+  is left in place. A pending run that a live process is still preparing, or one that starts
   while cancel records it, is refused and left unchanged; cancel it again once it is
-  running. A start still `queued` for its resource has no run yet;
+  running. A pending run that is waiting for its turn (its checkout, resource, item,
+  install hold or run limit, recorded in `metadata.start_wait`) is cancelled though a
+  process waits with it: the waiter sees the cancel and never starts it. A start still `queued` for its resource has no run yet;
   withdraw it with `archon trigger withdraw <request-id>`.
 
   The owner lock and endpoint cancel checks live on this machine. A starter on another

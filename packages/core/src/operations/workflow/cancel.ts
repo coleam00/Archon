@@ -2,6 +2,7 @@ import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-met
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
 import { COMPLETED_HOST_COMMAND_WARNING } from '@archon/workflows/host-command-cleanup';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
+import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import {
@@ -169,7 +170,8 @@ export async function cancelWorkflow(
  * exclusive live-owner lock and, under it, confirms the run is still pending before it
  * prepares a checkout; the engine's claim then fences execution. Cancel takes the same
  * lock around its pending-only write, so either a starter holds it and cancel refuses,
- * or cancel wins and every later starter sees the run cancelled.
+ * or cancel wins and every later starter sees the run cancelled. A start that is waiting
+ * for its turn (`start_wait`) has finished preparing, so cancel withdraws it without the lock.
  *
  * The lock and endpoint are host-local. A starter on another machine sharing the store
  * holds its own lock there, which this cannot see; that limit is documented, and closing
@@ -196,12 +198,17 @@ async function cancelPendingRun(
     }
   }
 
-  let owner: RunLiveOwner;
-  try {
-    owner = await startRunLiveOwner(run.id);
-  } catch (error) {
-    if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refuseStarting(run.id);
-    throw error;
+  // A start that waits for its turn records that on its row, after its checkout was prepared,
+  // and reads its own status at every turn: the pending-only write withdraws it, and the
+  // claim it would make next finds it cancelled. Only a start still preparing needs the lock.
+  let owner: RunLiveOwner | undefined;
+  if (readStartWait(run) === undefined) {
+    try {
+      owner = await startRunLiveOwner(run.id);
+    } catch (error) {
+      if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refuseStarting(run.id);
+      throw error;
+    }
   }
   let cancelled: boolean;
   try {
@@ -211,7 +218,7 @@ async function cancelPendingRun(
       { pendingOnly: true }
     ));
   } finally {
-    await owner.close();
+    await owner?.close();
   }
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);

@@ -1,14 +1,14 @@
-// A fresh run from a conversation: publish it, prepare its checkout, announce it, then
-// leave it to settle detached (`detached-run.ts`), so the conversation is free while it
+// A fresh run from a conversation: publish it, announce it, then leave it to prepare its
+// checkout and settle detached (`detached-run.ts`), so the conversation is free while it
 // works. Its phases, in order: estate, live owner, pre-created run, retained source,
-// checkout, announcement, detach. The dispatch prepared everything else once
-// (`owned-dispatch.ts`, `source.ts`).
+// announcement, detach; then, detached, checkout and execution. The dispatch prepared
+// everything else once (`owned-dispatch.ts`, `source.ts`).
 import { spellWorkflowCommand } from '@archon/workflows/deps';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
   SUBRUN_METADATA_KEYS,
@@ -97,7 +97,7 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
 
   let detached = false;
   try {
-    let preparedSource = await retainSetupRunSource(
+    const preparedSource = await retainSetupRunSource(
       deps,
       run,
       launch.captured.preparedSource,
@@ -105,40 +105,73 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
       scope.codebase.default_cwd,
       scope.codebase.id
     );
-    const checkout = await resolveRunCheckout(scope, estate, { ...launch, deps, run });
-    if (checkout === undefined) return;
-    if (launch.adoptionLane?.kind === 'checkout-branch') {
-      preparedSource = { ...preparedSource, origin: checkout.cwd };
-      await recordSetupRunSource(deps, run, preparedSource);
-    }
-
     await announceRun(scope, estate, launch.workflow, run.id);
 
-    const engine = new InProcessWorkflowEngine(deps);
+    // The checkout is prepared detached: a worktree's setup commands can take minutes, and
+    // the conversation must not wait for them.
     const settled = runDetached({
       platform: scope.platform,
       conversationId: scope.conversationId,
       estate,
       workflowName: launch.workflow.name,
       runId: run.id,
-      settle: () => submitRun(engine, scope, estate, launch, run, preparedSource, checkout),
+      settle: () => provisionAndSubmit(deps, scope, estate, launch, run, preparedSource),
       closeOwner,
     });
     detached = true;
     scope.options?.onRunDetached?.(settled);
   } catch (error) {
-    // A terminal write that already failed is not retried with a second one.
-    if (!detached && !(error instanceof TerminalStatusWriteError))
-      await requireTerminalStatusWrite(
-        deps.store.failWorkflowRun(run.id, toError(error).message, {
-          exitReason: 'launch_failed',
-        }),
-        { workflowRunId: run.id, site: 'launch.preparation_failed' }
-      );
+    await failLaunch(deps, run, error);
     throw error;
   } finally {
     if (!detached) await closeOwner();
   }
+}
+
+/** Fail a published run whose launch failed before the engine took it. */
+async function failLaunch(deps: WorkflowDeps, run: WorkflowRun, error: unknown): Promise<void> {
+  // A terminal write that already failed is not retried with a second one.
+  if (error instanceof TerminalStatusWriteError) return;
+  await requireTerminalStatusWrite(
+    deps.store.failWorkflowRun(run.id, toError(error).message, { exitReason: 'launch_failed' }),
+    { workflowRunId: run.id, site: 'launch.preparation_failed' }
+  );
+}
+
+/**
+ * Prepare the run's checkout, then hand the run to the engine. A checkout that cannot be
+ * prepared, a blocked one included, fails the run before it executes; the detached half
+ * reports the failure.
+ */
+async function provisionAndSubmit(
+  deps: WorkflowDeps,
+  scope: DispatchScope,
+  estate: RunEstate,
+  launch: RunLaunch,
+  run: WorkflowRun,
+  retainedSource: CapturedSource['preparedSource']
+): Promise<WorkflowExecutionResult> {
+  let checkout: RunCheckout;
+  let preparedSource = retainedSource;
+  try {
+    checkout = await resolveRunCheckout(scope, estate, { ...launch, deps, run });
+    if (launch.adoptionLane?.kind === 'checkout-branch') {
+      preparedSource = { ...preparedSource, origin: checkout.cwd };
+      await recordSetupRunSource(deps, run, preparedSource);
+    }
+  } catch (error) {
+    await failLaunch(deps, run, error);
+    throw error;
+  }
+  return submitRun(
+    new InProcessWorkflowEngine(deps),
+    scope,
+    estate,
+    launch,
+    run,
+    preparedSource,
+    checkout
+  );
 }
 
 async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
@@ -202,8 +235,8 @@ function preCreateRun(
 }
 
 /**
- * Tell the conversation the run started: its id, its console link when the install has a
- * public URL, and how to cancel it. A worker's notice also names the worker conversation,
+ * Tell the conversation the run started: its id, its console link (or that the install has
+ * no public URL to link), and how to cancel it. A worker's notice also names the worker conversation,
  * which the web renders as a link to it.
  */
 async function announceRun(
@@ -215,7 +248,9 @@ async function announceRun(
   const url = consoleRunUrl(runId);
   const text = [
     `🚀 Started **${workflow.name}**, run \`${runId}\`.`,
-    ...(url ? [`View it: ${url}`] : []),
+    // The link is part of the notice; an install that has not said where its console is
+    // public says so instead of guessing an address.
+    url ? `View it: ${url}` : 'No console link: set ARCHON_PUBLIC_URL to link runs here.',
     `Cancel it: \`${spellWorkflowCommand(platform, `cancel ${runId}`)}\``,
   ].join('\n');
   if (estate.kind === 'thread') {

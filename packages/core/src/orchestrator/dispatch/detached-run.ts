@@ -3,11 +3,10 @@
 // throws to the dispatcher.
 import { spellWorkflowCommand } from '@archon/workflows/deps';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
-import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { IPlatformAdapter } from '../../types';
-import { consoleRunUrl } from '../../utils/console-url';
 import { toError } from '../../utils/error';
+import { runResultMessage } from '../../workflows/run-result-message';
 import { getLog } from '../agent-log';
 import type { RunEstate } from './launch';
 
@@ -51,42 +50,22 @@ export async function runDetached(detached: DetachedRun): Promise<void> {
   }
 }
 
-/**
- * Post the result card the start's conversation still lacks. A worker's output went to the
- * worker conversation, so its summary and its failure are carried over. In a thread, the
- * run's output and its failure already reached the thread, so the card only marks the end.
- */
+/** Post the run's result card to the conversation that started or continued it. */
 async function surfaceResult(run: DetachedRun, result: WorkflowExecutionResult): Promise<void> {
-  const message = resultMessage(run, result);
-  if (message === undefined) return;
   try {
-    const url = consoleRunUrl(run.runId);
-    await run.platform.sendMessage(
-      run.conversationId,
-      url && run.estate.kind === 'thread' ? `${message}\nView it: ${url}` : message,
-      {
-        category: 'workflow_result',
-        segment: 'new',
-        workflowResult: { workflowName: run.workflowName, runId: run.runId },
-      }
-    );
+    const message = runResultMessage(run.workflowName, run.runId, result);
+    if (message === undefined) return;
+    await run.platform.sendMessage(run.conversationId, message, {
+      category: 'workflow_result',
+      segment: 'new',
+      workflowResult: { workflowName: run.workflowName, runId: run.runId },
+    });
   } catch (surfaceError) {
     getLog().warn(
       { err: toError(surfaceError), conversationId: run.conversationId },
       'workflow_output_surface_failed'
     );
   }
-}
-
-function resultMessage(run: DetachedRun, result: WorkflowExecutionResult): string | undefined {
-  if ('cancelledByNode' in result) return cancelledByNodeLabel(result.cancelledByNode);
-  if (run.estate.kind === 'thread')
-    return result.success && !('paused' in result) && !('handedOff' in result)
-      ? `✅ **${run.workflowName}** completed, run \`${run.runId}\`.`
-      : undefined;
-  if ('summary' in result && result.summary) return result.summary;
-  if (!result.success) return `Workflow **${run.workflowName}** failed: ${result.error}`;
-  return undefined;
 }
 
 async function reportFailure(run: DetachedRun, error: unknown): Promise<void> {

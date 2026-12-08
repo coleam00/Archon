@@ -1330,7 +1330,7 @@ describe('GitHubAdapter', () => {
       installCredentialHelperSpy.mockClear();
     });
 
-    test('a reply goes out as the bot when the latest sender is not a known user', async () => {
+    test('a reply is authored as the comment it answers, and as the bot without a known author', async () => {
       const { adapter, provider } = createAppModeAdapter({
         getUserToken: async () => 'user-token',
       });
@@ -1361,12 +1361,12 @@ describe('GitHubAdapter', () => {
         };
         return adapter.handleWebhook(payload);
       };
-      const knownUserReply = async () => {
-        await comment('known');
-        await adapter.sendMessage('alpha/repo#1', 'reply');
-      };
+      // The turn replies while it handles the comment, as the orchestrator does.
+      handleMessageSpy.mockImplementation(async (platform, conversationId) => {
+        await platform.sendMessage(conversationId, 'reply');
+      });
       try {
-        await knownUserReply();
+        await comment('known');
         expect(postedAsUser).toHaveBeenCalledTimes(1);
         expect(createComment).not.toHaveBeenCalled();
 
@@ -1374,12 +1374,14 @@ describe('GitHubAdapter', () => {
         await comment('unknown');
         expect(createComment).toHaveBeenCalledTimes(1);
 
-        await knownUserReply();
         await comment();
-        await adapter.sendMessage('alpha/repo#1', 'reply');
         expect(createComment).toHaveBeenCalledTimes(2);
-        expect(postedAsUser).toHaveBeenCalledTimes(2);
+        // A post outside any comment's handling comes from the installation.
+        await adapter.sendMessage('alpha/repo#1', 'notice');
+        expect(createComment).toHaveBeenCalledTimes(3);
+        expect(postedAsUser).toHaveBeenCalledTimes(1);
       } finally {
+        handleMessageSpy.mockImplementation(async () => {});
         postedAsUser.mockRestore();
       }
     });

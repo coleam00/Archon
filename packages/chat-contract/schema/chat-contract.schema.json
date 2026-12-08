@@ -319,6 +319,10 @@
           "type": "string",
           "minLength": 1
         },
+        "messageId": {
+          "type": "string",
+          "minLength": 1
+        },
         "parentConversationId": {
           "type": "string",
           "minLength": 1
@@ -536,6 +540,10 @@
               "minLength": 1
             },
             "workflowName": {
+              "type": "string",
+              "minLength": 1
+            },
+            "triggerMessageId": {
               "type": "string",
               "minLength": 1
             }

@@ -39,7 +39,6 @@ export function stripBotMention(text: string): string {
 export class SlackAdapter {
   private app?: App;
   private ctx?: ChatContext;
-  private readonly triggers = new Map<string, SlackMessageRef>();
   private readonly names = new Map<string, string>();
 
   constructor(
@@ -81,22 +80,6 @@ export class SlackAdapter {
     return this.app;
   }
 
-  getTriggeringMessage(conversationId: string): SlackMessageRef | undefined {
-    return this.triggers.get(conversationId);
-  }
-
-  clearTriggeringMessage(conversationId: string): void {
-    this.triggers.delete(conversationId);
-  }
-
-  private trackTrigger(id: string, ref: SlackMessageRef): void {
-    if (!this.triggers.has(id) && this.triggers.size >= 1000) {
-      const oldest = this.triggers.keys().next().value;
-      if (oldest !== undefined) this.triggers.delete(oldest);
-    }
-    this.triggers.set(id, ref);
-  }
-
   async fetchDisplayName(user: string): Promise<string | undefined> {
     const cached = this.names.get(user);
     if (cached) return cached;
@@ -135,10 +118,11 @@ export class SlackAdapter {
         logFailure('conversations.replies', err);
       }
     }
-    this.trackTrigger(conversationId, { channel: event.channel, ts: event.ts });
     try {
-      const result = await this.ctx.inbound({
+      await this.ctx.inbound({
         conversationId,
+        // A run this message starts names it, and the bridge marks this message with its progress.
+        messageId: event.ts,
         parentConversationId: inThread ? conversationId : undefined,
         text,
         threadContext,
@@ -147,7 +131,6 @@ export class SlackAdapter {
           displayName: await this.fetchDisplayName(event.user),
         },
       });
-      if (result.status === 'rejected') this.clearTriggeringMessage(conversationId);
     } catch (err) {
       logFailure('inbound', err);
       await this.send({
@@ -306,7 +289,6 @@ export class SlackAdapter {
     try {
       await this.app?.stop();
     } finally {
-      this.triggers.clear();
       this.names.clear();
     }
   }
