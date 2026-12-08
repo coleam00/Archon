@@ -962,10 +962,7 @@ If `cwd` is an unregistered Git checkout, the command falls back to a global lis
 
 After a separate-clone launch, use `archon workflow get <full-run-id>` to inspect the run directly, or run `archon workflow runs` from the registered checkout for a project-scoped list. The global list defaults to 20 rows and may omit the run.
 
-The run-list JSON uses the same `active_nodes` contract as `workflow status`. The retained singular
-fields are compatibility fields: `current_step_name` and `current_step_status` are populated only
-when exactly one node is active, and are `null` for zero or concurrent active nodes. `total_steps`
-is always `null` because lifecycle events do not own a truthful declared DAG total.
+The run-list JSON uses the same `active_nodes` contract as `workflow status`.
 
 `--json --verbose` adds two fields to every run, including `--open` rows:
 
