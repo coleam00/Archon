@@ -29,6 +29,14 @@ describe('listResumableRunsByParentConversation', () => {
     // The resumable set is bound from the schema, so a status added to it needs no SQL edit.
     expect(query).toMatch(/status IN \(\$4(, \$\d+)*\)/);
     expect(query).not.toContain('LIMIT');
-    expect(params).toEqual(['piv', 'conv-1', 'codebase-789', ...RESUMABLE_WORKFLOW_STATUSES]);
+    // The paused-first sort value is bound after the set, apart from its order.
+    expect(params).toEqual([
+      'piv',
+      'conv-1',
+      'codebase-789',
+      ...RESUMABLE_WORKFLOW_STATUSES,
+      'paused',
+    ]);
+    expect(query).not.toContain("'paused'");
   });
 });

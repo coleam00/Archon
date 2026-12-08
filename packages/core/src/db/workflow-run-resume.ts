@@ -97,7 +97,7 @@ export async function listResumableRunsByParentConversation(
          AND parent_conversation_id = $2
          AND codebase_id = $3
          AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
-       ORDER BY CASE WHEN status = 'paused' THEN 0 ELSE 1 END, started_at DESC`,
+       ORDER BY CASE WHEN status = $${String(params.push(workflowRunStatusSchema.enum.paused))} THEN 0 ELSE 1 END, started_at DESC`,
       params
     );
     return result.rows.map(normalizeWorkflowRun);
