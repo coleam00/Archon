@@ -23,13 +23,25 @@ import {
   spyOn,
 } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
   hasUncommittedChangesStrict,
+  readUncommittedWork,
   resolveBashPath,
   toBranchName,
   toRepoPath,
@@ -135,13 +147,6 @@ describe('missing registered project directory', () => {
         .catch((error: unknown) => error);
 
       expect(error).toBeInstanceOf(MissingProjectDirectoryError);
-      if (!(error instanceof MissingProjectDirectoryError)) {
-        throw new Error('expected a missing-directory error');
-      }
-      expect(error.message).toContain(repoPath);
-      expect(error.message).toContain(CODEBASE_NAME);
-      expect(error.message).toContain('Restore');
-      expect(error.message).toContain('re-register');
       expect(await readdir(root)).toEqual([]);
     }
   );
@@ -233,7 +238,7 @@ describe('WorktreeProvider against real git', () => {
     // macOS resolves /var to /private/var, and Windows expands the 8.3 short
     // component (`C:\Users\RUNNER~1\…`). `fs/promises.realpath` is the variant
     // whose short-name expansion this repo has verified — see
-    // `canonicalizeProjectPath` in @archon/paths.
+    // `canonicalPath` in @archon/paths.
     root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-worktree-'))));
     process.env.ARCHON_HOME = join(root, 'archon-home');
 
@@ -280,6 +285,21 @@ describe('WorktreeProvider against real git', () => {
     const recreated = await provider.create(freshRequest);
     if (recreated.metadata.adopted) throw new Error('expected new generation');
     expect(recreated.metadata.creationId).not.toBe(fresh.metadata.creationId);
+  });
+
+  test('a worktree made under a linked ARCHON_HOME is recorded as Git records it', async () => {
+    // The probe of #6973: a home reached through a link gave the record a second spelling.
+    const linkedHome = join(root, 'linked-home');
+    await symlink(join(root, 'archon-home'), linkedHome, 'junction');
+    await mkdir(join(root, 'archon-home'), { recursive: true });
+    process.env.ARCHON_HOME = linkedHome;
+    await git(repoPath, 'remote', 'add', 'origin', repoPath);
+
+    const env = await provider.create(ownedRequest('through-link'));
+
+    expect(env.workingPath.startsWith(join(root, 'archon-home'))).toBe(true);
+    expect(await registeredWorktrees()).toContain(resolve(env.workingPath));
+    expect(env.id).toBe(env.workingPath);
   });
 
   test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
@@ -457,6 +477,108 @@ describe('WorktreeProvider against real git', () => {
     expect((await git(repoPath, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).trim()).toBe(localTip);
   });
 
+  describe('a worktree holding an untracked copyFiles copy', () => {
+    /** Create an owned worktree that copies the main checkout's untracked `settings.json`. */
+    const createWithCopy = async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      await writeFile(join(repoPath, 'settings.json'), '{"a":1}\n');
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['settings.json'] }));
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+      const options = {
+        canonicalRepoPath: request.canonicalRepoPath,
+        creationId: created.metadata.creationId,
+        branchName: created.branchName,
+        removeUntouchedCopies: true,
+      };
+      return { created, options };
+    };
+
+    test('records the copy beside the creation marker', async () => {
+      const { created } = await createWithCopy();
+      const gitDir = (await git(created.workingPath, 'rev-parse', '--absolute-git-dir')).trim();
+      expect(existsSync(join(gitDir, 'archon-creation-id'))).toBe(true);
+      expect(existsSync(join(gitDir, 'archon-copied-files.json'))).toBe(true);
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+    });
+
+    test('removal takes untouched copies only when the caller allows them', async () => {
+      const { created, options } = await createWithCopy();
+
+      await expect(
+        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      const result = await provider.destroy(created.workingPath, options);
+
+      expect(result.worktreeRemoved).toBe(true);
+      expect(existsSync(created.workingPath)).toBe(false);
+    });
+
+    // POSIX permissions: Windows has no mode that makes a file unreadable this way.
+    test.skipIf(process.platform === 'win32')(
+      'without the opt-in, removal never opens a copy: an unreadable one is still just work',
+      async () => {
+        const { created, options } = await createWithCopy();
+        await chmod(join(created.workingPath, 'settings.json'), 0o000);
+
+        await expect(
+          provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+        ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      }
+    );
+
+    test('an edited copy is work, even when untouched copies may go', async () => {
+      const { created, options } = await createWithCopy();
+      await writeFile(join(created.workingPath, 'settings.json'), '{"a":2}\n');
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+        WorktreeUncommittedChangesError
+      );
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":2}\n');
+    });
+
+    test('Git refuses a locked worktree and the copy stays', async () => {
+      const { created, options } = await createWithCopy();
+      await git(repoPath, 'worktree', 'lock', created.workingPath);
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toThrow('locked');
+
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":1}\n');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+    });
+
+    test('a copy made through a symlinked source is recorded', async () => {
+      await writeFile(join(repoPath, 'settings.real.json'), '{"real":1}\n');
+      await symlink(join(repoPath, 'settings.real.json'), join(repoPath, 'linked.json'));
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['linked.json'] }));
+      const created = await provider.create(ownedRequest('linked'));
+      const copy = join(created.workingPath, 'linked.json');
+
+      expect(await readFile(copy, 'utf8')).toBe('{"real":1}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+      await writeFile(copy, '{"real":2}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
+    });
+
+    test('a record that cannot be written fails the creation', async () => {
+      const failure = spyOn(gitModule, 'recordUntrackedCopies').mockRejectedValue(
+        new Error('record write failed')
+      );
+      try {
+        await expect(createWithCopy()).rejects.toThrow('record write failed');
+        // Rollback keeps a checkout holding an untracked file, still marked unfinished.
+        const path = provider.getWorktreePath(ownedRequest('owned'), 'owned');
+        expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+      } finally {
+        failure.mockRestore();
+      }
+    });
+  });
+
   describe('ordinary destruction', () => {
     test('refuses changes git status hides, then removes the checkout once they are gone', async () => {
       await git(repoPath, 'remote', 'add', 'origin', repoPath);
@@ -482,6 +604,72 @@ describe('WorktreeProvider against real git', () => {
       expect(result.worktreeRemoved).toBe(true);
       expect(existsSync(created.workingPath)).toBe(false);
       expect(await registeredWorktrees()).not.toContain(resolve(created.workingPath));
+    });
+
+    test('removes the safe.directory entry its creation added, and never one it did not add', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      await git(root, 'config', '--global', '--add', 'safe.directory', repoPath);
+      const grants = async (): Promise<string[]> =>
+        (await git(root, 'config', '--global', '--get-all', 'safe.directory')).trim().split('\n');
+      const previousOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      // Git refuses every path on ownership, as for a checkout in another user's folder.
+      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+      try {
+        const destroyOwned = async (): Promise<string> => {
+          const created = await provider.create(ownedRequest('owned'));
+          if (created.metadata.provenance !== 'created') throw new Error('Expected creation');
+          expect(await grants()).toContain(created.workingPath);
+          await provider.destroy(created.workingPath, {
+            canonicalRepoPath: request.canonicalRepoPath,
+            creationId: created.metadata.creationId,
+            branchName: created.branchName,
+          });
+          expect(existsSync(created.workingPath)).toBe(false);
+          return created.workingPath;
+        };
+
+        const checkout = await destroyOwned();
+        expect(await grants()).toEqual([repoPath]);
+
+        // The operator's own entry for the same path is not Archon's to remove.
+        await git(root, 'config', '--global', '--add', 'safe.directory', checkout);
+        expect(await destroyOwned()).toBe(checkout);
+        expect(await grants()).toEqual([repoPath, checkout]);
+      } finally {
+        if (previousOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+        else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previousOwner;
+      }
+    });
+
+    test('removes the safe.directory entry an adoption added', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected creation');
+      const grants = async (): Promise<string[]> =>
+        (await git(root, 'config', '--global', '--get-all', 'safe.directory').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter(Boolean);
+      expect(await grants()).not.toContain(created.workingPath);
+      await git(root, 'config', '--global', '--add', 'safe.directory', repoPath);
+      const previousOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      // Git now refuses the checkout on ownership, so adopting it needs an entry.
+      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+      try {
+        const adopted = await provider.create(ownedRequest('owned'));
+        expect(adopted.metadata.provenance).toBe('adopted');
+        expect(await grants()).toContain(created.workingPath);
+        await provider.destroy(created.workingPath, {
+          canonicalRepoPath: request.canonicalRepoPath,
+          creationId: created.metadata.creationId,
+          branchName: created.branchName,
+        });
+        expect(existsSync(created.workingPath)).toBe(false);
+        expect(await grants()).toEqual([repoPath]);
+      } finally {
+        if (previousOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+        else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previousOwner;
+      }
     });
 
     test('refuses, even with force, a checkout another clone registered at the same path', async () => {

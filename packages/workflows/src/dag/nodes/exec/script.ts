@@ -407,7 +407,8 @@ async function recordScriptFailure(
     hostSpawnFailure(ctx.execContext, err),
     node.runtime,
     command,
-    label
+    label,
+    ctx.cwd
   );
   const errorMsg =
     scriptFailureMessage(node, err, label, { contractFailure, isTimeout, spawnMessage }) ??

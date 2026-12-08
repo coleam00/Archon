@@ -105,7 +105,7 @@ async function hostForTest(): Promise<WorkflowHost> {
       getUserRole: async id => (await records.users.getUserById(id))?.role,
       requestDetachedRunStop: unsupported,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unsupported,
       reclaimContainerEnv: unsupported,
     }),
@@ -452,6 +452,18 @@ test('names the observing sources nothing watches with the fix, and the watcher 
       "The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, failed: Webhook source 'github' resolved an unknown run-as user.",
   });
   expect(failing.error).toBeUndefined();
+
+  // The watcher passes now, but one before it exited with a failure: check names that exit.
+  const lastExit = {
+    at: '2026-11-23T21:29:00.000Z',
+    pid: 42,
+    code: 1,
+    reason: 'uncaught exception: store closed',
+  };
+  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastExit });
+  expect((await check()).observing?.problem).toBe(
+    'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
+  );
 
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));

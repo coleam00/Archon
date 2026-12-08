@@ -1,9 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 import { FIXTURES } from '../fixtures';
-import { fromWorkflowDefinition, toWorkflowDefinition } from '../model';
+import { fromWorkflowDefinition } from '../model';
 import type { BuilderNode, BuilderWorkflow } from '../types';
 import { builderToFlow, builderToFlowEdges, edgeId } from './to-flow';
-import { flowToBuilder } from './from-flow';
 import { layoutWithDagre, NODE_HEIGHT } from './layout';
 import type { XYPosition } from './types';
 
@@ -59,46 +58,6 @@ describe('builderToFlow', () => {
     };
     const edges = builderToFlowEdges(withDangling);
     expect(edges.some(e => e.source === 'ghost')).toBe(false);
-  });
-});
-
-describe('flowToBuilder round-trip', () => {
-  for (const name of Object.keys(FIXTURES)) {
-    test(`${name}: flowToBuilder(builderToFlow(bw)) preserves nodes, order, depends_on`, () => {
-      const workflow = bw(name);
-      const { nodes, edges } = builderToFlow(workflow);
-      const rebuilt = flowToBuilder(nodes, edges, workflow);
-
-      expect(rebuilt.name).toBe(workflow.name);
-      expect(rebuilt.description).toBe(workflow.description);
-      expect(rebuilt.meta).toEqual(workflow.meta);
-      expect(rebuilt.nodes.map(n => n.id)).toEqual(workflow.nodes.map(n => n.id));
-      // The wire definition is identical — positions are additive UI state.
-      expect(toWorkflowDefinition(rebuilt)).toEqual(toWorkflowDefinition(workflow));
-    });
-  }
-
-  test('dangling deps survive the round-trip (carried from the prior workflow)', () => {
-    const workflow = bw('mixed');
-    const withDangling: BuilderWorkflow = {
-      ...workflow,
-      nodes: workflow.nodes.map(n =>
-        n.id === 'fix'
-          ? ({ ...n, base: { ...n.base, depends_on: ['classify', 'ghost'] } } as BuilderNode)
-          : n
-      ),
-    };
-    const { nodes, edges } = builderToFlow(withDangling);
-    const rebuilt = flowToBuilder(nodes, edges, withDangling);
-    expect(rebuilt.nodes.find(n => n.id === 'fix')?.base.depends_on).toEqual(['classify', 'ghost']);
-  });
-
-  test('removing an edge removes the dependency', () => {
-    const workflow = bw('mixed');
-    const { nodes, edges } = builderToFlow(workflow);
-    const without = edges.filter(e => e.id !== edgeId('fix', 'report'));
-    const rebuilt = flowToBuilder(nodes, without, workflow);
-    expect(rebuilt.nodes.find(n => n.id === 'report')?.base.depends_on).toEqual(['classify']);
   });
 });
 

@@ -4,7 +4,7 @@
  * 11/26), linking to the project's Needs you tab filtered to the item (#217). Answering happens
  * on that tab; the board shows no ask question, recommendation or popover. The link carries the
  * raw item key; the tab matches `?item=` by that key or its issue number (`matchesItemFilter`),
- * and N counts the asks the same way (`openAsksOf`), so the tab lists N asks.
+ * and N counts everything that tab lists for the item (`needsYouOf`), so the two show one number.
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -23,7 +23,7 @@ export function NeedsYouLink({
 }: {
   projectId: string;
   itemKey: string;
-  /** The item's open asks. */
+  /** Everything the tab lists for the item (`needsYouOf`). */
   count: number;
 }): ReactElement {
   const text = `${CHIP.needs_you.label} · ${String(count)}`;
@@ -31,7 +31,7 @@ export function NeedsYouLink({
     <Link
       data-needs-you-link={itemKey}
       to={needsYouPath(projectId, itemKey)}
-      aria-label={`${text}: open its asks on the Needs you tab`}
+      aria-label={`${text}: open what waits on it on the Needs you tab`}
       className={`${INNER} inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-md bg-accent-bright px-2 py-1 text-console-12 font-semibold text-white/95 shadow-sm transition-[filter,box-shadow] hover:brightness-125 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-bright focus-visible:ring-offset-1`}
     >
       {text}

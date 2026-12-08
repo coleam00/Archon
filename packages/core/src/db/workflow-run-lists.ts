@@ -1,14 +1,14 @@
 /**
  * List and dashboard queries over workflow runs: the dashboard, the attention
- * queue's paused rows, filtered lists, the open-work inbox and the health check.
+ * queue's rows, filtered lists, the open-work inbox and the health check.
  * Re-exported from the `./workflows` entry.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   isAttentionQueueRow,
-  queuedRunAttention,
   TERMINAL_WORKFLOW_STATUSES,
+  TOOL_CALL_ATTENTION_METADATA_KEY,
   workflowRunStatusSchema,
 } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -19,14 +19,14 @@ import type {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
-import { listActiveWorkflowNodeIds } from './workflow-events';
+import { listRunNodeActivity } from './workflow-events';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import {
   normalizeWorkflowRun,
   readWorkflowRunOrigin,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, jsonIntExtract } from './workflow-run-shared';
+import { getLog, jsonIntExtract, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 export async function getRunningWorkflows(): Promise<
@@ -284,9 +284,9 @@ export async function listDashboardRuns(
       ? dashboardStatuses(options.status).reduce((sum, status) => sum + counts[status], 0)
       : counts.all;
 
-    const activeByRun = await listActiveWorkflowNodeIds(listResult.rows.map(run => run.id));
+    const activityByRun = await listRunNodeActivity(listResult.rows.map(run => run.id));
     const runs = listResult.rows.map(run => {
-      const activeNodes = activeByRun.get(run.id) ?? [];
+      const activeNodes = activityByRun.get(run.id)?.active ?? [];
       const hasSingleActiveNode = activeNodes.length === 1;
       return normalizeWorkflowRun({
         ...run,
@@ -294,6 +294,7 @@ export async function listDashboardRuns(
         agents_failed: toCount(run.agents_failed),
         agents_total: toCount(run.agents_total),
         active_nodes: activeNodes,
+        queued_nodes: activityByRun.get(run.id)?.queued ?? [],
         current_step_name: hasSingleActiveNode ? (activeNodes[0] ?? null) : null,
         current_step_status: hasSingleActiveNode ? ('running' as const) : null,
         total_steps: null,
@@ -309,22 +310,24 @@ export async function listDashboardRuns(
   }
 }
 
-/** Paused runs that are attention queue items on their own (`queuedRunAttention`). */
-export function listRunsNeedingAttention(
-  query: IDatabase['query'] = pool.query
-): Promise<AttentionRead<DashboardWorkflowRun>[]> {
-  return listPausedRuns(query, run => queuedRunAttention(run) !== undefined);
-}
-
 /** The rows the attention queue reads (see `IWorkflowStore.listAttentionQueueRows`). */
 export function listAttentionQueueRows(
   query: IDatabase['query'] = pool.query
 ): Promise<AttentionRead<DashboardWorkflowRun>[]> {
-  return listPausedRuns(query, isAttentionQueueRow);
+  const stall = validJson(
+    'r.metadata',
+    getDialect().jsonText('r.metadata', TOOL_CALL_ATTENTION_METADATA_KEY)
+  );
+  return readAttentionRows(
+    query,
+    `(r.status = 'paused' OR (r.status = 'running' AND ${stall} IS NOT NULL))`,
+    isAttentionQueueRow
+  );
 }
 
-async function listPausedRuns(
+async function readAttentionRows(
   query: IDatabase['query'],
+  where: string,
   keep: (run: DashboardWorkflowRun) => boolean
 ): Promise<AttentionRead<DashboardWorkflowRun>[]> {
   const result = await query<JoinedWorkflowRunRow>(
@@ -340,7 +343,7 @@ async function listPausedRuns(
      LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
      LEFT JOIN remote_agent_codebases cb ON r.codebase_id = cb.id
      LEFT JOIN remote_agent_items i ON i.id = r.item_id
-     WHERE r.status = 'paused'
+     WHERE ${where}
      ORDER BY r.started_at DESC`
   );
   const runs: AttentionRead<DashboardWorkflowRun>[] = [];
@@ -353,6 +356,7 @@ async function listPausedRuns(
         agents_failed: null,
         agents_total: null,
         active_nodes: [],
+        queued_nodes: [],
         current_step_name: null,
         current_step_status: null,
         total_steps: null,
@@ -502,6 +506,7 @@ export async function findAdoptingRuns(runId: string): Promise<WorkflowRun[]> {
   }
 }
 
+/** Finished runs some destination was told had paused and is still owed the finish notice for. */
 export async function listNotifiedTerminalRuns(): Promise<WorkflowRun[]> {
   const field = (alias: string, key: string): string => getDialect().jsonText(`${alias}.data`, key);
   const baseline = field('e', 'baseline');

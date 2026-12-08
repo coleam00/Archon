@@ -68,7 +68,18 @@ export function isOwnerProvablyGone(
   owner: ProcessOwner,
   self: ProcessOwner = currentProcessOwner
 ): boolean {
-  if (!isProcessId(owner.pid) || owner.host !== self.host) return false;
+  return owner.host === self.host && isLocalOwnerProvablyGone(owner, self);
+}
+
+/**
+ * `isOwnerProvablyGone` for a record that can only come from this host, such as a file in its
+ * temporary directory. It leaves the hostname out, which can change while a process runs.
+ */
+export function isLocalOwnerProvablyGone(
+  owner: ProcessOwner,
+  self: ProcessOwner = currentProcessOwner
+): boolean {
+  if (!isProcessId(owner.pid)) return false;
   if (owner.pid === self.pid) return owner.instance !== self.instance;
   return isPidProvablyGone(owner.pid);
 }

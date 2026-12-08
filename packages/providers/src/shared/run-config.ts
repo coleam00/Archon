@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { normalizedConfigString } from '@archon/provider-contract';
+import { normalizedConfigString, withConfigError } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -10,7 +10,7 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 export const configStringSchema = normalizedConfigString(
-  z.string().regex(/\S/, 'expected a non-blank string'),
+  withConfigError('expected a non-blank string', error => z.string().regex(/\S/, error)),
   'trim'
 );
 

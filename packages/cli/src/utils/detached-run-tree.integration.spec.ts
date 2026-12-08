@@ -17,7 +17,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   runLiveOwnerPath,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
 } from '@archon/core/services/run-live-owner';
 import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import { commit, createFileWorkflowStore } from '@archon/workflows/file-store';
@@ -243,7 +243,7 @@ function cancellationOperations(
     getUserRole: async () => undefined,
     requestDetachedRunStop,
     isRunOwnedByThisProcess,
-    isRunOwnerAnswering,
+    probeRunOwner,
     reclaimRunWorktree: unused,
     reclaimContainerEnv: unused,
   });

@@ -1,7 +1,7 @@
 import { createLogger } from '@archon/paths';
 import { GitFailure } from './errors';
 import { execFileAsync } from './exec';
-import { addSafeDirectory } from './repo';
+import { addSafeDirectory } from './safe-directory';
 import { toRepoPath } from './types';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */

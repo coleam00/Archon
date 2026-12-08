@@ -1,10 +1,14 @@
-import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import {
+  CONTINUATION_GIVEN_UP_METADATA_KEY,
+  type ContinuationGiveUp,
+} from '@archon/workflows/schemas/continuation-give-up';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
   CONTINUATION_RETRY_MS,
   WorkflowResourceBusyError,
   deadlineWaitCursor,
+  executionClaim,
   leasedResumeCursor,
   type IWorkflowStore,
   type ResumeRefusedState,
@@ -29,7 +33,12 @@ import type {
   WorkflowResumeOptions,
   WorkflowResumeInput,
 } from '@archon/workflows/engine-port';
-import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
+import {
+  CLI_WORKFLOW_SURFACE,
+  type IWorkflowPlatform,
+  type WorkflowDeps,
+} from '@archon/workflows/deps';
+import { unknownOutcomeStopMessage } from '@archon/workflows/unknown-outcome';
 import type { ResumeRequestCursor, WorkflowResumeCursor } from '@archon/workflows/store';
 import {
   RESUMABLE_WORKFLOW_STATUSES,
@@ -60,7 +69,13 @@ export type ContinuationAdmission =
   | { kind: 'refused'; refusal: ResumeRefusal; error?: unknown }
   | { kind: 'unavailable'; reason: string; sourceError?: runSource.WorkflowSourceIntegrityError };
 export type ContinuationContext =
-  | { kind: 'ready'; platform: IWorkflowPlatform; conversationId: string }
+  | {
+      kind: 'ready';
+      platform: IWorkflowPlatform;
+      conversationId: string;
+      /** Runs once the resume is accepted, before the run executes; a refused one never calls it. */
+      onAccepted?: () => Promise<void>;
+    }
   | { kind: 'unavailable'; reason: string };
 
 /** The project a run belongs to: where its workflow source resolves and what the engine needs. */
@@ -110,6 +125,11 @@ export async function resumeRunContinuation(
   const run = await host.deps.store.getWorkflowRun(runId);
   if (!run) return { kind: 'unavailable', reason: 'run no longer exists' };
   if (!continuable(run, cursor)) return { kind: 'refused', refusal: notContinuable(run) };
+  // Read before anything this host checks: a missing directory or source would otherwise hide
+  // that the checkout is gone everywhere, or count toward a source give-up while a removal
+  // that can still fail holds it.
+  const released = await host.deps.store.readCheckoutRefusal(run.id);
+  if (released) return { kind: 'refused', refusal: resumeRefusalOf(released), error: released };
   const sourceMissing = await recordedSourceUnavailable(run);
   if (sourceMissing) return sourceMissing;
   if (!run.working_path) return { kind: 'unavailable', reason: 'run has no recorded working path' };
@@ -132,16 +152,25 @@ export async function resumeRunContinuation(
   const source = await resolveRunWorkflow(host.deps, run, project.sourceCwd, context.platform);
   if (!source.ok)
     return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
+  const cwd = run.working_path;
+  const resumeOptions = { ...project.options, ...executionOptions };
+  const { onAccepted } = context;
   return resumeWithLiveOwner(host.engine, {
     platform: context.platform,
     conversationId: context.conversationId,
-    cwd: run.working_path,
+    cwd,
     legacyWorkflow: source.workflow,
     userMessage: run.user_message ?? '',
     origin: run.origin ?? undefined,
     run,
     cursor,
-    options: { ...project.options, ...executionOptions },
+    options: resumeOptions,
+    ...(onAccepted && {
+      prepareExecution: async () => {
+        await onAccepted();
+        return { cwd, options: resumeOptions };
+      },
+    }),
   });
 }
 
@@ -261,11 +290,21 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'run_limit_full', message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
-    // Reported failed and retried, as when this refusal was thrown.
+    // Missing on this host only: no record says which host's disk holds the checkout, so the
+    // run may belong to another host's live owner. The pass leaves it as it is and retries.
+    case 'checkout_missing':
+      return { kind: 'unavailable', reason: refusal.message };
+    // Reported failed. A wake pass retries it while a removal holds the checkout, and records
+    // a give-up once the checkout is gone (`recordCheckoutGone`).
     case 'checkout_released':
+    // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
+    case 'outcome_unknown':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
-    // Clears when the holder ends, so a later pass retries it as it does a busy resource.
+    // Clears when the holder ends, or the hold is lifted, so a later pass retries it as it does
+    // a busy resource.
     case 'item_held':
+    case 'checkout_held':
+    case 'install_held':
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':
@@ -283,7 +322,10 @@ export type ContinuationWakeOutcome = { runId: string; deferError?: unknown } & 
 
 type ContinuationStore = Pick<
   IWorkflowStore,
-  'listDueWorkflowContinuations' | 'deferWorkflowContinuation' | 'updateWorkflowRun'
+  | 'listDueWorkflowContinuations'
+  | 'deferWorkflowContinuation'
+  | 'updateWorkflowRun'
+  | 'failWorkflowRun'
 >;
 const warnedRuns = new Set<string>();
 
@@ -305,8 +347,10 @@ export async function wakeDueWorkflowContinuations(
         };
       }
       let outcome: ContinuationWakeOutcome;
+      let admission: ContinuationAdmission | undefined;
       try {
-        outcome = { runId: run.id, ...wakeAdmission(await resume(run, cursor)) };
+        admission = await resume(run, cursor);
+        outcome = { runId: run.id, ...wakeAdmission(admission) };
         if (outcome.kind === 'failed')
           log.warn({ err: outcome.error, runId: run.id }, 'workflow_continuation_resume_failed');
       } catch (error) {
@@ -321,6 +365,8 @@ export async function wakeDueWorkflowContinuations(
         );
       if (outcome.kind === 'run_limit_full')
         log.info({ runId: run.id, kind: outcome.kind }, 'workflow_continuation_capacity_refused');
+      if (admission !== undefined && (await endsWithoutRetry(store, run, cursor, admission)))
+        return outcome;
       if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
       if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
       if (outcome.kind !== 'accepted') {
@@ -340,23 +386,106 @@ export async function wakeDueWorkflowContinuations(
   );
 }
 
+/**
+ * Settle a refusal that a later wake cannot clear, instead of deferring it: a gone checkout is
+ * given up on, and a run holding an unknown outcome is ended. False when the refusal is one to
+ * retry, or ending the run failed and the wake must defer it as before.
+ */
+async function endsWithoutRetry(
+  store: ContinuationStore,
+  run: WorkflowRun,
+  cursor: WorkflowResumeCursor,
+  admission: ContinuationAdmission
+): Promise<boolean> {
+  if (checkoutGone(admission)) {
+    await recordCheckoutGone(store, run, cursor);
+    return true;
+  }
+  if (admission.kind === 'refused' && admission.refusal.kind === 'outcome_unknown')
+    return stopOnUnknownOutcome(store, run, admission.refusal.nodes);
+  return false;
+}
+
+/**
+ * The store refused `admission` because no record of the run's checkout is active. A removal
+ * still in progress may fail and leave the checkout in place, so that refusal is retried.
+ */
+function checkoutGone(admission: ContinuationAdmission): boolean {
+  return (
+    admission.kind === 'refused' &&
+    admission.refusal.kind === 'checkout_released' &&
+    admission.refusal.gone
+  );
+}
+
+/**
+ * End the wait of a run whose pass stopped between storing an unknown-outcome failure and
+ * failing the run (a crash, a kill, a full disk). No automatic claim continues it, so a wake
+ * would otherwise defer it forever. A paused run is failed with stop reason `outcome_unknown`,
+ * as its pass would have, and only while it still carries that pass's claim, so a run someone
+ * claimed since is left alone. A failed run (an older binary's scheduled resume) has its
+ * schedule dropped. Attention lists the run either way. False when the write failed, so the
+ * pass defers the run and the next wake tries again.
+ */
+async function stopOnUnknownOutcome(
+  store: Pick<ContinuationStore, 'failWorkflowRun' | 'updateWorkflowRun'>,
+  run: WorkflowRun,
+  nodes: readonly string[]
+): Promise<boolean> {
+  log.warn({ runId: run.id, nodes }, 'workflow_continuation_outcome_unknown');
+  try {
+    if (run.status === 'failed') {
+      await store.updateWorkflowRun(run.id, { metadata: { scheduled_resume: null } });
+      return true;
+    }
+    await store.failWorkflowRun(
+      run.id,
+      unknownOutcomeStopMessage(CLI_WORKFLOW_SURFACE, run.workflow_name, run.id, nodes),
+      {
+        exitReason: 'outcome_unknown',
+        expectedExecutionClaim: executionClaim(run.metadata),
+        pausedUnderClaim: true,
+      }
+    );
+    return true;
+  } catch (error) {
+    log.error({ err: error, runId: run.id }, 'workflow_continuation_outcome_unknown_stop_failed');
+    return false;
+  }
+}
+
+/**
+ * Record that no wake resumes `run` again: its checkout is gone. Every wake pass skips a run
+ * with this record, and attention shows it, until a resume clears it or the run ends. A
+ * failed run's scheduled resume is dropped in the same write, so it stands as a failed run
+ * nothing moves on, which the item's stop lists.
+ */
+async function recordCheckoutGone(
+  store: Pick<ContinuationStore, 'updateWorkflowRun'>,
+  run: WorkflowRun,
+  cursor: WorkflowResumeCursor
+): Promise<void> {
+  log.warn({ runId: run.id, path: run.working_path }, 'workflow_continuation_checkout_gone');
+  await recordGiveUp(
+    store,
+    run.id,
+    { reason: 'checkout_gone', attempts: 1, path: run.working_path, cursor },
+    run.status === 'failed' ? { scheduled_resume: null } : {}
+  );
+}
+
 /** Record on the run that this host gave up on it, so attention shows it after a restart. */
 async function recordGiveUp(
   store: Pick<ContinuationStore, 'updateWorkflowRun'>,
   runId: string,
-  attempts: number,
-  path: string | null,
-  cursor: WorkflowResumeCursor
+  giveUp: Omit<ContinuationGiveUp, 'at'>,
+  metadata: WorkflowRun['metadata'] = {}
 ): Promise<void> {
   try {
     await store.updateWorkflowRun(runId, {
       metadata: {
-        [CONTINUATION_GIVEN_UP_METADATA_KEY]: {
-          at: new Date().toISOString(),
-          attempts,
-          path,
-          cursor,
-        },
+        ...metadata,
+        [CONTINUATION_GIVEN_UP_METADATA_KEY]: { at: new Date().toISOString(), ...giveUp },
       },
     });
   } catch (error) {
@@ -386,7 +515,11 @@ async function sourceFailureLimitReached(
           { err: sourceError, runId, path: sourceError.path, attempts: count },
           `This host stopped automatically resuming run ${runId}: ${unverifiableSourceGuidance(runId, sourceError)}`
         );
-        await recordGiveUp(store, runId, count, sourceError.path ?? null, cursor);
+        await recordGiveUp(store, runId, {
+          attempts: count,
+          path: sourceError.path ?? null,
+          cursor,
+        });
       }
       return true;
     }

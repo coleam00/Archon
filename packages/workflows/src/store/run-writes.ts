@@ -327,3 +327,17 @@ export type WorkflowCancellationEventDetails = {
     }
   | { step_name: string; reason: string; cancel_reason: 'halt_node' }
 );
+
+/** How a cancellation writes, besides its event details. */
+export interface WorkflowCancellationOptions {
+  /**
+   * Cancel only a run still pending, so a caller that has not claimed the run never cancels one
+   * another process claimed meanwhile; a mismatch writes nothing.
+   */
+  pendingOnly?: true;
+  /**
+   * The `cancel:` node's completion. The store commits it only when it writes `cancelled_by_node`,
+   * before the terminal event so the terminal record shows the node finished, and hands it back.
+   */
+  nodeEvent?: NodeStateEventInput;
+}

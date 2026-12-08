@@ -162,6 +162,10 @@ if (mode === 'environment') {
     );
     process.exit(1);
   }
+  if (mode === 'remote-error') {
+    process.stderr.write(`cannot read ${input.remote}`);
+    process.exit(7);
+  }
   if (mode === 'token-error') {
     process.stderr.write(`failed with ${process.env.ARCHON_FORGE_TOKEN}`);
     process.exit(7);

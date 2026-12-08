@@ -38,7 +38,13 @@ import {
   type TierName,
 } from './schemas/model-binding';
 
-import { findTierPreset, isTierName, resolveTierWithFallback } from './model-tiers';
+import {
+  findPreset,
+  findTierPreset,
+  isTierName,
+  resolveTierWithFallback,
+  TierResolutionError,
+} from './model-tiers';
 
 export {
   isTierName,
@@ -339,7 +345,7 @@ function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): Mode
   if (isTierName(name)) return resolveTierWithFallback(profile, name).preset;
   assertNotReserved(name);
   assertCustomAliasPrefix(name);
-  const preset = profile.aliases[name];
+  const preset = findPreset(profile, name);
   if (!preset) {
     throw new Error(
       `Alias '${name}' is not configured, so a bare model id has no provider to keep. Use <provider>/<model>, a tier, or another @alias.`
@@ -452,18 +458,25 @@ export function resolveRunModelOverrides(
   };
 }
 
+/** The unusable user bindings that `bound`, a layer above the user's, does not replace. */
+export function unusableExcept(
+  unusable: ResolvedAiProfile['unusableUserBindings'],
+  bound: Readonly<Record<string, unknown>>
+): Pick<ResolvedAiProfile, 'unusableUserBindings'> {
+  const left = Object.entries(unusable ?? {}).filter(([name]) => !Object.hasOwn(bound, name));
+  return { unusableUserBindings: left.length > 0 ? Object.fromEntries(left) : undefined };
+}
+
 /** Apply already validated sparse run bindings without rebuilding lower config layers. */
 export function applyResolvedRunModelOverrides(
   profile: ResolvedAiProfile,
   overrides: ResolvedRunModelOverrides
 ): ResolvedAiProfile {
+  const bound = { ...overrides.tiers, ...overrides.aliases };
   return {
-    ...(profile.defaultProvider !== undefined ? { defaultProvider: profile.defaultProvider } : {}),
-    aliases: {
-      ...profile.aliases,
-      ...overrides.tiers,
-      ...overrides.aliases,
-    },
+    ...profile,
+    ...unusableExcept(profile.unusableUserBindings, bound),
+    aliases: { ...profile.aliases, ...bound },
   };
 }
 
@@ -598,14 +611,56 @@ export function readRunModelBindingsMetadata(
 
 /**
  * The preset a tier or `@alias` ref names in this profile. A literal model, or a ref the
- * profile does not define, names none; unlike `resolveModelSpec` this never throws.
+ * profile does not define, names none.
  */
 export function findModelRefPreset(
   profile: ResolvedAiProfile,
   ref: string
 ): ModelAliasPreset | undefined {
   if (isTierName(ref)) return findTierPreset(profile, ref)?.preset;
-  return ref.startsWith('@') ? profile.aliases[ref] : undefined;
+  return ref.startsWith('@') ? findPreset(profile, ref) : undefined;
+}
+
+/** A `@name` model ref the profile does not define. */
+export class UnknownAliasError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnknownAliasError';
+  }
+}
+
+/** An install `assistants.<provider>.model` that names an alias or tier the profile cannot resolve. */
+export class InstallModelError extends Error {
+  constructor(
+    readonly provider: string,
+    readonly model: string,
+    cause: TierResolutionError | UnknownAliasError
+  ) {
+    super(`assistants.${provider}.model '${model}' does not resolve: ${cause.message}`, { cause });
+    this.name = 'InstallModelError';
+  }
+}
+
+/**
+ * An install `assistants.<provider>.model`, read the way a `model:` ref is: a literal model
+ * stays on `provider`, a tier or `@alias` gives its preset's provider and model. Chat and
+ * workflow nodes both read the setting through this, so it means the same in both.
+ */
+export function resolveInstallModel(
+  profile: ResolvedAiProfile,
+  provider: string,
+  model: string
+): { provider: string; model: string; preset?: ModelAliasPreset } {
+  let spec: ResolvedModelSpec;
+  try {
+    spec = resolveModelSpec(profile, model);
+  } catch (error) {
+    if (error instanceof TierResolutionError || error instanceof UnknownAliasError)
+      throw new InstallModelError(provider, model, error);
+    throw error;
+  }
+  if (isLiteralSpec(spec)) return { provider, model: spec.literal };
+  return { provider: spec.provider, model: spec.model, preset: spec };
 }
 
 /**
@@ -620,11 +675,11 @@ export function resolveModelSpec(profile: ResolvedAiProfile, ref: string): Resol
   }
 
   if (ref.startsWith('@')) {
-    const preset = profile.aliases[ref];
+    const preset = findPreset(profile, ref);
     if (preset) return preset;
     const defined = Object.keys(profile.aliases);
     const list = defined.length > 0 ? defined.join(', ') : '(none)';
-    throw new Error(`Unknown alias '${ref}'. Defined aliases: ${list}`);
+    throw new UnknownAliasError(`Unknown alias '${ref}'. Defined aliases: ${list}`);
   }
 
   return { literal: ref };
@@ -649,7 +704,7 @@ export function selectModelRef(
   const fallback = ref[ref.length - 1] as string;
   if (!profile) return fallback;
   return (
-    ref.find(entry => entry.startsWith('@') && profile.aliases[entry] !== undefined) ?? fallback
+    ref.find(entry => entry.startsWith('@') && findPreset(profile, entry) !== undefined) ?? fallback
   );
 }
 

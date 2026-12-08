@@ -24,7 +24,10 @@ import {
   ProcessOwnerRecordError,
   type ProcessOwner,
 } from '@archon/paths/process-owner';
-import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import {
+  RUN_ENDED_SOURCE_ACTOR,
+  RUN_FAILED_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect, pool } from './connection';
@@ -210,7 +213,7 @@ export async function listTrackerItemsOwingComments(
 
 /**
  * True when the end of one of `runIds` started a next stage that has no run yet: a
- * run-ended binding matched it and is still being prepared, or its start waits in the
+ * run-ended or run-failed binding matched it and is still being prepared, or its start waits in the
  * resource queue. Admission creates the run in the same write that ends both states.
  */
 export async function runEndStageOwed(runIds: readonly string[]): Promise<boolean> {
@@ -227,7 +230,7 @@ export async function runEndStageOwed(runIds: readonly string[]): Promise<boolea
   return result.rows.some(row => {
     if (row.source_actor === null) return false;
     const actor = JSON.parse(row.source_actor) as { source?: unknown } | null;
-    return actor?.source === RUN_ENDED_SOURCE_ACTOR;
+    return actor?.source === RUN_ENDED_SOURCE_ACTOR || actor?.source === RUN_FAILED_SOURCE_ACTOR;
   });
 }
 

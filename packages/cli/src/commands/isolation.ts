@@ -10,6 +10,7 @@ import { getCodebase } from '@archon/core/db/codebases';
 import * as isolationDb from '@archon/core/db/isolation-environments';
 import { loadRepoConfig } from '@archon/core';
 import { createLogger } from '@archon/paths';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import {
   toRepoPath,
   toBranchName,
@@ -53,6 +54,10 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+function shownRemote({ repositoryUrl }: { repositoryUrl: string | null }): string | null {
+  return repositoryUrl === null ? null : maskRemoteCredentials(repositoryUrl);
+}
+
 /**
  * List all active isolation environments
  */
@@ -66,7 +71,7 @@ export async function isolationListCommand(): Promise<void> {
   }
 
   for (const codebase of codebases) {
-    console.log(`\n${codebase.repositoryUrl ?? codebase.defaultCwd}:`);
+    console.log(`\n${shownRemote(codebase) ?? codebase.defaultCwd}:`);
     printWorktreeEnvironments(codebase.environments);
   }
 
@@ -313,7 +318,7 @@ async function cleanupMergedCodebase(
 ): Promise<MergedCleanupReport> {
   const identity = {
     codebaseId: codebase.codebaseId,
-    repositoryUrl: codebase.repositoryUrl,
+    repositoryUrl: shownRemote(codebase),
     path: codebase.defaultCwd,
   };
   try {
@@ -380,7 +385,7 @@ async function sweepMergedCodebases(
 ): Promise<MergedCleanupReport[]> {
   const reports: MergedCleanupReport[] = [];
   for (const codebase of codebases) {
-    if (!quiet) console.log(`\nChecking ${codebase.repositoryUrl ?? codebase.defaultCwd}...`);
+    if (!quiet) console.log(`\nChecking ${shownRemote(codebase) ?? codebase.defaultCwd}...`);
     const report = await cleanupMergedCodebase(codebase, options);
     if (!quiet) printMergedCleanupReport(report);
     reports.push(report);
@@ -479,7 +484,7 @@ async function checkMissingRemoteBranch(
   blockers: string[]
 ): Promise<void> {
   try {
-    const configuredBase = repoConfig?.worktree?.baseBranch?.trim();
+    const configuredBase = repoConfig?.worktree?.baseBranch;
     const baseBranch = configuredBase
       ? toBranchName(configuredBase)
       : await getDefaultBranch(toRepoPath(env.codebase_default_cwd), remote);
@@ -595,7 +600,7 @@ async function checkCompletionCommits(
   let repoConfig: Awaited<ReturnType<typeof loadRepoConfig>> | undefined;
   try {
     repoConfig = await loadRepoConfig(env.codebase_default_cwd);
-    remote = repoConfig.worktree?.remote?.trim() || remote;
+    remote = repoConfig.worktree?.remote ?? remote;
     uniqueCommitCount = await getUniqueCommitCount(
       toRepoPath(env.codebase_default_cwd),
       toBranchName(branch),

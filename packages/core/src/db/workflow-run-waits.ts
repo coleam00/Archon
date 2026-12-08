@@ -16,6 +16,7 @@ import {
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
 import {
   answeredAttentionWait,
@@ -40,7 +41,13 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, jsonIntExtract, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import {
+  getLog,
+  jsonIntExtract,
+  lockedRunRow,
+  normalizeMetadata,
+  validJson,
+} from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 /** Replace the engine-owned wait object and remove any stale human approval. */
@@ -129,16 +136,6 @@ export async function clearWorkflowWaitContext(
 }
 
 /**
- * `expr`, a read of JSON in `column`, guarded for SQLite: it stores JSON as TEXT, so a
- * malformed row must read as NULL instead of failing the whole scan.
- */
-function validJson(column: string, expr: string): string {
-  return getDatabaseType() === 'postgresql'
-    ? expr
-    : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
-}
-
-/**
  * The wake pass's candidate query: `$1` is now, `$2` the page size, `$3` its offset.
  */
 export function dueWorkflowContinuationsSql(): string {
@@ -177,6 +174,8 @@ export function dueWorkflowContinuationsSql(): string {
        FROM remote_agent_workflow_runs${dialect.indexedBy('idx_workflow_runs_wake')}
        WHERE ${candidate}
          AND (${retryAt} IS NULL OR ${retryAt} <= $1)
+         -- A run whose checkout is gone is no candidate on any host (\`readContinuationGiveUp\`).
+         AND COALESCE(${metadataText(`${CONTINUATION_GIVEN_UP_METADATA_KEY}.reason`)}, '') <> 'checkout_gone'
          AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
                AND ${waitKind} IN ('time', 'event', 'quota')
                AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
@@ -190,7 +189,7 @@ export function dueWorkflowContinuationsSql(): string {
 }
 
 /**
- * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
+ * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
  * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
  * and runs released for an unreadable source. The answered clauses mirror
  * `continuablePause`, which the host re-checks when it builds the claim's cursor.

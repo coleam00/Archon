@@ -12,7 +12,7 @@ import { splitAttentionRead } from './schemas/attention-degraded';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import {
-  attentionQueueItemForRun,
+  attentionQueueItemsForRun,
   isHeldByRun,
   listAttentionQueue,
   runProject,
@@ -38,7 +38,9 @@ import type {
   WorkflowRunDelivery,
 } from './engine-port';
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
-import { stoppedReadSchedule, type AttentionScope } from './attention-scope';
+import { needsOwnProcess } from './run-attention-resolution';
+import { readRunItemId } from './item-of-run';
+import { scopedRunOf, stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
   indexAnswers,
@@ -51,6 +53,7 @@ import {
 } from './attention-watch-events';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
+  LIVE_WORKFLOW_STATUSES,
   attentionAnsweringRunSchema,
   terminalRunStatusForEventType,
   type AttentionAnsweringRun,
@@ -73,7 +76,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
-const RUNNING_PAGE_LIMIT = 100;
+const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
  * Watches one execution claim until its owner is lost (`observedStatus`), the claim
@@ -88,7 +91,7 @@ export type RunOwnerLossWatch = (
 /** What a host gives the watch beyond the store. */
 export interface AttentionWatchHost
   extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
-  /** Without it the stream reports no `owner_lost`. */
+  /** Without it the stream reports no `owner_lost` and closes no stall for one. */
   ownerLoss?: RunOwnerLossWatch;
   doorbell?: WorkflowEventDoorbell;
 }
@@ -109,10 +112,10 @@ export type AttentionWatchStore = Pick<
   | 'listEventsForRuns'
 >;
 
-/** What the queue reports for one run now: its row, its own item, its project. */
+/** What the queue reports for one run now: its row, its own items, its project. */
 interface RunView {
   run: WorkflowRun;
-  item: AttentionQueueItem | null;
+  items: RunAttentionQueueItem[];
   project: ProjectRef | null;
 }
 
@@ -147,11 +150,11 @@ function itemContext(item: AttentionQueueItem): RunContext {
   };
 }
 
-/** The key of `run`'s item; null for none, or when unreadable so the line still goes out. */
+/** The key of the item `run`'s tree works on; null for none, or when unreadable so the line still goes out. */
 async function itemKeyOf(store: AttentionWatchStore, run: WorkflowRun): Promise<string | null> {
-  if (run.item_id === null) return null;
   try {
-    return (await store.getItem(run.item_id))?.key ?? null;
+    const itemId = await readRunItemId(store, run);
+    return itemId === null ? null : ((await store.getItem(itemId))?.key ?? null);
   } catch (error) {
     getLog().warn(
       { err: error as Error, runId: run.id },
@@ -169,6 +172,8 @@ function closedItemFields(item: AttentionQueueItem): { ref: string; runId?: stri
     ...itemContext(item),
   };
 }
+
+type OwnerLoss = Awaited<ReturnType<RunOwnerLossWatch>>;
 
 /**
  * Start a watch: snapshot the open items in scope, emit `ready`, then follow the feed.
@@ -199,11 +204,9 @@ export async function watchAttentionQueue(
 
   /** The items this stream holds open, by ref. */
   const open = new Map<string, AttentionQueueItem>();
-  /** The open item `runId` holds; a run holds at most one. */
-  const heldBy = (runId: string): RunAttentionQueueItem | undefined => {
-    for (const item of open.values()) if (isHeldByRun(item) && item.run.id === runId) return item;
-    return undefined;
-  };
+  /** The open items `runId` holds: one for a pause, one per stalled stream. */
+  const heldBy = (runId: string): RunAttentionQueueItem[] =>
+    [...open.values()].filter(isHeldByRun).filter(item => item.run.id === runId);
   let follower: WorkflowEventFeedFollower | undefined;
   let closed = false;
   let chain: Promise<void> = Promise.resolve();
@@ -251,8 +254,20 @@ export async function watchAttentionQueue(
     waiters.get(runId)?.controller.abort();
     waiters.delete(runId);
   };
+  /** The owner watches are this stream's evidence, so no read of the feed waits on an owner. */
+  const isOwnerLost = (run: WorkflowRun): boolean =>
+    lost.has(run.id) && lost.get(run.id) === executionClaim(run.metadata);
   const isWatched = (run: WorkflowRun, claim = executionClaim(run.metadata)): boolean =>
     waiters.get(run.id)?.claim === claim || lost.get(run.id) === claim;
+  /**
+   * `loss`, or null when it is not the paused parent's to report: a sub-run resumed since the
+   * parent was armed is the run to name, and has its own watch.
+   */
+  const ownLoss = async (loss: OwnerLoss, runId: string): Promise<OwnerLoss> => {
+    if (loss?.observedStatus !== 'paused') return loss;
+    const current = await store.getWorkflowRun(runId);
+    return current !== null && (await needsOwnProcess(store, current)) ? loss : null;
+  };
   const arm = (run: WorkflowRun, project: ProjectRef | null): void => {
     const watchOwner = host.ownerLoss;
     if (watchOwner === undefined || closed) return;
@@ -260,14 +275,15 @@ export async function watchAttentionQueue(
     const claim = executionClaim(run.metadata);
     if (isWatched(run, claim)) return;
     disarm(runId);
+    lost.delete(runId);
     const controller = new AbortController();
     const { signal } = controller;
     waiters.set(runId, { claim, controller });
     void (async (): Promise<void> => {
-      let result: Awaited<ReturnType<RunOwnerLossWatch>>;
+      let result: OwnerLoss;
       for (;;) {
         try {
-          result = await watchOwner(runId, signal, claim);
+          result = await ownLoss(await watchOwner(runId, signal, claim), runId);
           break;
         } catch (error) {
           if (signal.aborted) return;
@@ -329,40 +345,37 @@ export async function watchAttentionQueue(
   const stoppedReads = stoppedReadSchedule();
   await emit({ type: 'ready', cursor: start });
 
-  // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
-  // a claim commits no event, and an owner can die before it writes its first one.
-  // A rescan skips a row whose project it cannot read and retries it next tick, so one
-  // unreadable row cannot keep later claims unwatched; at start the failure still stops it.
-  /** The run's project; undefined when a rescan could not read it. */
-  const scannedProject = async (
-    run: WorkflowRun,
-    rescan: boolean
-  ): Promise<ProjectRef | null | undefined> => {
+  // 2. Arm liveness for every run in scope that waits on a process itself (`needsOwnProcess`,
+  // the list's rule), at start and on every caught-up read: a claim commits no event, and an
+  // owner can die before it writes its first one. A pending top-level run is left out: it
+  // waits for its start, which no owner endpoint tells about.
+  // A rescan skips a row it cannot read and retries it next tick, so one unreadable row
+  // cannot keep later claims unwatched; at start the failure still stops it.
+  const armScanned = async (run: WorkflowRun, rescan: boolean): Promise<void> => {
+    if (run.status === 'pending' && run.parent_run_id === null) return;
     try {
-      return await runProject(source, run);
+      if (!(await needsOwnProcess(store, run))) return;
+      const project = await runProject(source, run);
+      if (isInAttentionScope(project, scope)) arm(run, project);
     } catch (error) {
       if (!rescan) throw error;
       getLog().warn(
         { err: error as Error, runId: run.id },
-        'workflow.attention_watch_run_project_read_failed'
+        'workflow.attention_watch_run_scan_failed'
       );
-      return undefined;
     }
   };
-  const armRunning = async (rescan = false): Promise<void> => {
+  const armUnfinished = async (rescan = false): Promise<void> => {
     if (host.ownerLoss === undefined) return;
-    for (let offset = 0; ; offset += RUNNING_PAGE_LIMIT) {
+    for (let offset = 0; ; offset += UNFINISHED_PAGE_LIMIT) {
       const page = await store.listWorkflowRuns({
-        status: 'running',
-        limit: RUNNING_PAGE_LIMIT,
+        status: [...LIVE_WORKFLOW_STATUSES],
+        limit: UNFINISHED_PAGE_LIMIT,
         offset,
       });
-      for (const run of page.runs) {
-        if (closed || isWatched(run)) continue;
-        const project = await scannedProject(run, rescan);
-        if (project !== undefined && isInAttentionScope(project, scope)) arm(run, project);
-      }
-      if (page.runs.length < RUNNING_PAGE_LIMIT || offset + RUNNING_PAGE_LIMIT >= page.total) break;
+      for (const run of page.runs) if (!closed && !isWatched(run)) await armScanned(run, rescan);
+      if (page.runs.length < UNFINISHED_PAGE_LIMIT || offset + UNFINISHED_PAGE_LIMIT >= page.total)
+        break;
     }
   };
 
@@ -377,8 +390,8 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const item = await attentionQueueItemForRun(source, run, cache);
-    return { run, item, project: item?.project ?? (await runProject(source, run, cache)) };
+    const items = await attentionQueueItemsForRun(source, run, cache, isOwnerLost);
+    return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {
     let view = views.get(runId);
@@ -519,20 +532,39 @@ export async function watchAttentionQueue(
     view: RunView | null,
     cursor: WorkflowEventCursor
   ): Promise<void> => {
-    const prev = heldBy(runId);
-    const item = view?.item ?? null;
-    if (item !== null && inQuery(item)) {
-      // A new pause of the run has a new ref: the item it replaces closes first.
-      if (prev !== undefined && prev.ref !== item.ref)
-        await resolve(prev, cursor, view?.run ?? null);
-      if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
-      return;
+    const items = view?.items ?? [];
+    const shown = items.filter(inQuery);
+    // What closed goes first: a new pause of the run has a new ref.
+    for (const prev of heldBy(runId)) {
+      if (shown.some(item => item.ref === prev.ref)) continue;
+      // Still open at the same ref but no longer matching the labels: the stream stops
+      // tracking it, and `unmatched` tells the consumer.
+      if (items.some(item => item.ref === prev.ref)) open.delete(prev.ref);
+      else await resolve(prev, cursor, view?.run ?? null);
     }
-    if (prev === undefined) return;
-    // Still open at the same ref but no longer matching the labels: the stream stops
-    // tracking it, and `unmatched` tells the consumer.
-    if (item === null || item.ref !== prev.ref) await resolve(prev, cursor, view?.run ?? null);
-    else open.delete(prev.ref);
+    for (const item of shown)
+      if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
+  };
+
+  /**
+   * Close the stalls of runs whose own owner this stream reported gone. A dead owner commits no
+   * event that would reconcile its run, so this runs each time the tail reaches the head. A run
+   * that cannot be read keeps its stalls until a later pass, and an event still to be delivered
+   * owns any other change to the run.
+   */
+  const closeLostStalls = async (): Promise<void> => {
+    for (const item of [...open.values()]) {
+      if (item.kind !== 'stalled' || !lost.has(item.run.id)) continue;
+      try {
+        const run = await store.getWorkflowRun(item.run.id);
+        if (run?.status === 'running' && isOwnerLost(run)) await resolve(item, position(), run);
+      } catch (error) {
+        getLog().warn(
+          { err: error as Error, runId: item.run.id },
+          'workflow.attention_watch_stalled_run_read_failed'
+        );
+      }
+    }
   };
 
   /**
@@ -540,7 +572,7 @@ export async function watchAttentionQueue(
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
    * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
-   * stop, so either read can close any open item it no longer lists. Resolves to the number
+   * stop and failed observing run (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
    * of stopped items the read listed.
    */
   const reconcileItemsWithoutRun = async (scope?: AttentionScope): Promise<number> => {
@@ -615,8 +647,8 @@ export async function watchAttentionQueue(
     { cursor, event }: WorkflowRunDelivery,
     view: RunView | null
   ): Promise<void> => {
-    if (filtersLabels && event.event_type === 'attention_labeled' && view?.item) {
-      const { item } = view;
+    if (!filtersLabels || event.event_type !== 'attention_labeled') return;
+    for (const item of view?.items ?? []) {
       const occurrence = itemOccurrence(item);
       if (
         occurrence !== null &&
@@ -686,7 +718,7 @@ export async function watchAttentionQueue(
   };
 
   try {
-    await armRunning();
+    await armUnfinished();
     follower = await followWorkflowEventFeed(store, start, handle, {
       pollIntervalMs,
       ...(host.doorbell ? { doorbell: host.doorbell } : {}),
@@ -704,14 +736,13 @@ export async function watchAttentionQueue(
         // still reaches the follower, after the scan ran.
         try {
           await stoppedReads.read(
-            [...open.values()].flatMap(item =>
-              item.kind === 'stopped' ? [item.stoppedIn.runId] : []
-            ),
+            [...open.values()].flatMap(scopedRunOf),
             reconcileItemsWithoutRun
           );
           await refreshPriorities();
+          await closeLostStalls();
         } finally {
-          await armRunning(true);
+          await armUnfinished(true);
         }
         if (Date.now() - lastLineAt >= bookmarkIntervalMs)
           emit({ type: 'bookmark', cursor: position() });

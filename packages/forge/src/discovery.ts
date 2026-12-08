@@ -5,8 +5,8 @@ import { envPath } from '@archon/paths/env-path';
 import type { PluginMetadata } from './operations';
 import { forgePluginNameSchema, pluginMetadataSchema } from './operations';
 import {
-  forgePluginConfigSchema,
   normalizeHost,
+  parseForgePluginConfig,
   type ForgeHostPlugin,
   type ForgePluginConfig,
 } from './plugin-config';
@@ -206,7 +206,7 @@ async function scannedCandidate(
 }
 
 function configuredCandidates(
-  config: ReturnType<typeof forgePluginConfigSchema.parse>
+  config: ReturnType<typeof parseForgePluginConfig>
 ): PluginCandidate[] {
   const candidates: PluginCandidate[] = config.plugins.map(plugin => ({
     source: `config:${plugin.plugin}`,
@@ -290,7 +290,7 @@ export async function discoverPlugins(
     sourcePlugins?: readonly SourcePlugin[];
   } = {}
 ): Promise<PluginDiscovery> {
-  const config = forgePluginConfigSchema.parse(options.config ?? {});
+  const config = parseForgePluginConfig(options.config ?? {});
   const env = options.env ?? process.env;
   const candidates = await discoverCandidates(config, env, options);
   const { plugins, unavailable } = await discoverCandidateMetadata(
@@ -309,7 +309,7 @@ export async function discoverPlugins(
 }
 
 type DiscoveryOptions = NonNullable<Parameters<typeof discoverPlugins>[0]>;
-type ParsedPluginConfig = ReturnType<typeof forgePluginConfigSchema.parse>;
+type ParsedPluginConfig = ReturnType<typeof parseForgePluginConfig>;
 
 async function discoverCandidates(
   config: ParsedPluginConfig,

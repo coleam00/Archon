@@ -24,7 +24,9 @@ import {
   type LinkedRunEndedStart,
   type ResourceStartBindingIntent,
   type RunEndedLinked,
+  type AsksSettledTrigger,
   type RunEndedTrigger,
+  type RunFailedTrigger,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
   type TriggerConfig,
@@ -341,10 +343,7 @@ export function rebuiltStart(
     return {
       refused: { reason: 'launch_preparation_failed', detail: 'the receipt names no cause' },
     };
-  if (
-    ('runEnded' in file ? file.runEnded.checkout : file.asksSettled.checkout) !== undefined &&
-    stored.checkoutFrom === undefined
-  )
+  if (onForm(file).checkout !== undefined && stored.checkoutFrom === undefined)
     return {
       refused: {
         reason: 'checkout_refused',
@@ -676,6 +675,14 @@ export function startRevision(candidate: OnBinding): string {
     on:
       'runEnded' in candidate
         ? { runEnded: candidate.runEnded }
-        : { asksSettled: candidate.asksSettled },
+        : 'runFailed' in candidate
+          ? { runFailed: candidate.runFailed }
+          : { asksSettled: candidate.asksSettled },
   });
+}
+
+/** The `on` form a binding file holds, whichever of the three it is. */
+export function onForm(file: OnBinding): RunEndedTrigger | RunFailedTrigger | AsksSettledTrigger {
+  if ('runEnded' in file) return file.runEnded;
+  return 'runFailed' in file ? file.runFailed : file.asksSettled;
 }

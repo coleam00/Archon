@@ -10,6 +10,7 @@ export const descriptor = {
     defaultWorkflowDispatch: 'background',
     resultFooter: true,
     runEvents: true,
+    stallNotices: true,
   },
   workflowCommand: { prefix: '/archon-workflow ' },
   policy: {

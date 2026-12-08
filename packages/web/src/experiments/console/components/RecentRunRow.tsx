@@ -37,19 +37,16 @@ export function RecentRunRow({
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
-  const canOpen = !run.id.startsWith('demo-');
-  const canOpenIde =
-    !isDocker && run.workingPath !== null && run.workingPath !== '' && !run.id.startsWith('demo-');
+  const canOpenIde = !isDocker && run.workingPath !== null && run.workingPath !== '';
   const canRerun =
     run.projectId !== null &&
     run.workflow !== '' &&
-    !run.id.startsWith('demo-') &&
     (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled');
   const glyph = STATUS_GLYPH[run.status] ?? '·';
   const ending = workflowEnding(run);
 
   const onClick = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
 
   const onRerun = (): void => {
@@ -157,24 +154,17 @@ export function RecentRunRow({
     <div
       data-run-id={run.id}
       onClick={onClick}
-      role={canOpen ? 'button' : undefined}
-      tabIndex={canOpen ? 0 : undefined}
-      onKeyDown={
-        canOpen
-          ? (event): void => {
-              if (
-                event.target === event.currentTarget &&
-                (event.key === 'Enter' || event.key === ' ')
-              ) {
-                event.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event): void => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onClick();
+        }
+      }}
       className={`group flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/40 px-4.5 py-3.25 transition-colors last:border-b-0 hover:bg-surface-hover ${
         selected ? 'bg-surface-hover ring-2 ring-inset ring-accent-bright/40' : ''
-      } ${canOpen ? 'cursor-pointer' : ''}`}
+      } cursor-pointer`}
     >
       {renderStatus()}
 

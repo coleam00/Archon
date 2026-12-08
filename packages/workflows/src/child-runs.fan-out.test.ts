@@ -7,11 +7,10 @@ import {
   fanChildEcho,
   fanChildCond,
 } from './child-runs/test-utils';
-import { holdsPathLock, InMemoryStore } from './child-runs/test-store';
+import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
 import {
   isTerminalRunStatus,
-  readSubrunMetadata,
   readRunDispatchMetadata,
   RUN_DISPATCH_METADATA_KEY,
 } from './schemas/workflow-run';
@@ -27,7 +26,7 @@ import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { discoverWorkflows } from './workflow-discovery';
 import type { WorkflowDeps } from './deps';
-import type { IWorkflowStore } from './store';
+import { ResumeCheckoutHeldError, type IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
 import type { ChildIsolationRequest, ChildIsolationResult } from './child-isolation';
@@ -91,7 +90,7 @@ describe('workflow: sub-run fan-out (#2121 slice 2)', () => {
 
   // --- slice 2, PR-C: dynamic fan-out -------------------------------------------
 
-  /** The same child, declared read-only (`mutates_checkout: false` skips the path lock). */
+  /** The same child, declared read-only (`mutates_checkout: false` skips the checkout rule). */
   const fanChildEchoReadOnly = `
 name: fan-child-ro
 description: echoes its per-item argument; reads only
@@ -354,48 +353,23 @@ nodes:
 `
       );
 
-      let releaseOverlap: (() => void) | undefined;
-      const overlap = new Promise<void>(resolve => {
-        releaseOverlap = resolve;
-      });
-      let releaseQueries: (() => void) | undefined;
-      const queriesReady = new Promise<void>(resolve => {
-        releaseQueries = resolve;
-      });
       let outsideResult: Awaited<ReturnType<typeof executeWorkflow>> | undefined;
       const outside = await discover('fan-child');
       class SharedCheckoutStore extends InMemoryStore {
         maxLiveChildren = 0;
-        private firstPair = 0;
-        private lockQueries = 0;
-        findChildRuns = async (parentRunId: string): Promise<WorkflowRun[]> => {
-          const children = [...this.runs.values()].filter(r => r.parent_run_id === parentRunId);
-          if (children.length === 1 && children[0] && holdsPathLock(children[0].status)) {
-            await Promise.race([
-              overlap,
-              new Promise<never>((_resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error('children did not overlap')), 5000);
-                void overlap.then(() => clearTimeout(timer));
-              }),
-            ]);
-          }
-          if (children.length >= 2) releaseOverlap?.();
-          return [...this.runs.values()].filter(r => r.parent_run_id === parentRunId);
-        };
-        getActiveWorkflowRunByPath: IWorkflowStore['getActiveWorkflowRunByPath'] = async (
-          path,
-          self
-        ) => {
-          const row = self ? this.runs.get(self.id) : undefined;
-          if (row?.parent_run_id) {
-            this.maxLiveChildren = Math.max(
-              this.maxLiveChildren,
-              [...this.runs.values()].filter(
-                r => r.parent_run_id === row.parent_run_id && holdsPathLock(r.status)
-              ).length
-            );
-          }
-          if (row?.parent_run_id && this.firstPair++ === 0) {
+        private childClaims = 0;
+        private readonly pairClaimed = Promise.withResolvers<void>();
+        /** Holds the first child after its claim until a second one claims beside it. */
+        async claimPendingWorkflowRun(
+          ...args: Parameters<InMemoryStore['claimPendingWorkflowRun']>
+        ): ReturnType<InMemoryStore['claimPendingWorkflowRun']> {
+          const claimed = await super.claimPendingWorkflowRun(...args);
+          const parentRunId = claimed?.parent_run_id;
+          if (!parentRunId) return claimed;
+          if (++this.childClaims === 2) {
+            this.maxLiveChildren = [...this.runs.values()].filter(
+              r => r.parent_run_id === parentRunId && r.status === 'running'
+            ).length;
             outsideResult = await executeWorkflow(
               makeDeps(this),
               makePlatform(),
@@ -403,15 +377,15 @@ nodes:
               cwd,
               outside,
               'outside',
-              { conversationId: 'outside' }
+              { conversationId: 'outside' },
+              // A start without it waits for the parent; refused, it shows who holds the checkout.
+              { noWait: true }
             );
+            this.pairClaimed.resolve();
           }
-          if (row?.parent_run_id && ++this.lockQueries <= 2) {
-            if (this.lockQueries === 2) releaseQueries?.();
-            await queriesReady;
-          }
-          return super.getActiveWorkflowRunByPath(path, self);
-        };
+          await this.pairClaimed.promise;
+          return claimed;
+        }
       }
       const store = new SharedCheckoutStore();
       const deps = makeDeps(store);
@@ -456,7 +430,7 @@ nodes:
   );
 
   it(
-    'nested fan-out branches share the checkout through both admission orderings',
+    'nested fan-out branches share the checkout while both work in it',
     async () => {
       await writeWorkflow('fan-leaf', fanChildEcho.replace('name: fan-child', 'name: fan-leaf'));
       await writeWorkflow(
@@ -485,91 +459,34 @@ nodes:
       max_parallel: 2
 `
       );
-      for (const leafFirst of [true, false]) {
-        let releasePair = () => {};
-        const pairReady = new Promise<void>(resolve => {
-          releasePair = resolve;
-        });
-        let releaseLeaf = () => {};
-        const leafReady = new Promise<void>(resolve => {
-          releaseLeaf = resolve;
-        });
-        let releasePeer = () => {};
-        const peerChecked = new Promise<void>(resolve => {
-          releasePeer = resolve;
-        });
-        class NestedStore extends InMemoryStore {
-          getRunAncestry = async (id: string): Promise<WorkflowRun[]> => {
-            const run = this.runs.get(id);
-            if (
-              run?.workflow_name === 'fan-nested' &&
-              readSubrunMetadata(run.metadata).childIndex === 1
-            ) {
-              releasePair();
-              await leafReady;
-            }
-            const ancestors: WorkflowRun[] = [];
-            let current = run;
-            while (current?.parent_run_id) {
-              current = this.runs.get(current.parent_run_id);
-              if (current) ancestors.push(current);
-            }
-            return ancestors;
-          };
-          findChildRuns = async (id: string): Promise<WorkflowRun[]> => {
-            const children = [...this.runs.values()].filter(run => run.parent_run_id === id);
-            if (this.runs.get(id)?.workflow_name === 'fan-nested-parent' && children.length > 0) {
-              if (children.length >= 2) releasePair();
-              await pairReady;
-            }
-            return [...this.runs.values()].filter(run => run.parent_run_id === id);
-          };
-          getActiveWorkflowRunByPath: IWorkflowStore['getActiveWorkflowRunByPath'] = async (
-            path,
-            self
-          ) => {
-            const run = self ? this.runs.get(self.id) : undefined;
-            if (run?.workflow_name === 'fan-leaf') {
-              const parent = run.parent_run_id ? this.runs.get(run.parent_run_id) : undefined;
-              if (parent && readSubrunMetadata(parent.metadata).childIndex === 0) {
-                releaseLeaf();
-                if (!leafFirst) await peerChecked;
-                const active = await super.getActiveWorkflowRunByPath(path, self);
-                if (leafFirst) await peerChecked;
-                return active;
-              }
-            }
-            if (
-              run?.workflow_name === 'fan-nested' &&
-              readSubrunMetadata(run.metadata).childIndex === 1
-            ) {
-              await leafReady;
-              const active = await super.getActiveWorkflowRunByPath(path, self);
-              releasePeer();
-              return active;
-            }
-            return super.getActiveWorkflowRunByPath(path, self);
-          };
+      class NestedStore extends InMemoryStore {
+        private leafClaims = 0;
+        private readonly leavesClaimed = Promise.withResolvers<void>();
+        /** Holds each branch's leaf after its claim until the other branch's leaf claims too. */
+        async claimPendingWorkflowRun(
+          ...args: Parameters<InMemoryStore['claimPendingWorkflowRun']>
+        ): ReturnType<InMemoryStore['claimPendingWorkflowRun']> {
+          const claimed = await super.claimPendingWorkflowRun(...args);
+          if (claimed?.workflow_name !== 'fan-leaf') return claimed;
+          if (++this.leafClaims === 2) this.leavesClaimed.resolve();
+          await this.leavesClaimed.promise;
+          return claimed;
         }
-        const store = new NestedStore();
-        const result = await executeWorkflow(
-          makeDeps(store),
-          makePlatform(),
-          'conv-plat',
-          cwd,
-          await discover('fan-nested-parent'),
-          'goal',
-          { conversationId: 'conv-db' }
-        );
-        expect(result.success).toBe(true);
-        expect([...store.runs.values()].map(run => run.status)).toEqual([
-          'completed',
-          'completed',
-          'completed',
-          'completed',
-          'completed',
-        ]);
       }
+      const store = new NestedStore();
+      const result = await executeWorkflow(
+        makeDeps(store),
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('fan-nested-parent'),
+        'goal',
+        { conversationId: 'conv-db' }
+      );
+      expect(result.success).toBe(true);
+      expect([...store.runs.values()].map(run => run.status)).toEqual(
+        Array.from({ length: 5 }, () => 'completed')
+      );
     },
     testTimeout(20000)
   );
@@ -683,19 +600,29 @@ nodes:
     });
 
     failSharing = false;
-    const parentRun = (await store.getWorkflowRun(first.workflowRunId!))!;
-    const hydrated = await hydrateResumableRun(deps, parentRun);
-    const resumed = await executeWorkflow(
-      deps,
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      parent,
-      'goal',
-      { conversationId: 'conv-db' },
-      hydrated ?? { preCreatedRun: await store.resumeWorkflowRun(parentRun.id) }
+    const resumeParent = async () =>
+      executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        parent,
+        'goal',
+        { conversationId: 'conv-db' },
+        await hydrateResumableRun(deps, (await store.getWorkflowRun(first.workflowRunId!))!)
+      );
+    // While another run holds the child's checkout its recovery is refused: the parent fails
+    // naming that run, and the child stays recoverable.
+    const recover = spyOn(store, 'recoverCancelledFanOutRun').mockRejectedValueOnce(
+      new ResumeCheckoutHeldError(blocked!.id, 'cancelled', 'other-run')
     );
-    expect(resumed.success).toBe(true);
+    expect((await resumeParent()).success).toBe(false);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(store.events)).toContain('is held by run other-run');
+    expect((await store.getWorkflowRun(blocked!.id))?.metadata.cancelled_reason).toBe(
+      'fan_out_checkout_check'
+    );
+    expect((await resumeParent()).success).toBe(true);
     expect((await store.getWorkflowRun(blocked!.id))?.status).toBe('completed');
   });
 

@@ -8,8 +8,9 @@
  */
 import type { ItemAsks } from '../../components/ItemAsksSection';
 import { openAsksOf } from '../../lib/item-key';
+import { waitingCount, waitingOn } from '../../lib/pending-input';
 import type { ItemAsk, RunsAttention } from '../../primitives/run';
-import type { Chip } from '../../routes/board/standing';
+import { stateChip, type Chip } from '../../routes/board/standing';
 import type { ItemRead } from '../../skills/items';
 
 /**
@@ -31,9 +32,19 @@ export function askReadOf(
   return error === undefined ? 'reading' : 'failed';
 }
 
-/** The item's open asks, counted as the Needs you tab counts the `?item=` its link carries (#225). */
-export function itemAsksOf(asks: ItemAsks, read: ItemRead): ItemAsk[] {
+/** The item's open asks, matched as the Needs you tab matches the `?item=` its link carries. */
+function itemAsksOf(asks: ItemAsks, read: ItemRead): ItemAsk[] {
   return openAsksOf(asks.asks, asks.answered, [read.item.key]);
+}
+
+/**
+ * The number on the item's Needs you button: everything the tab its link opens lists, its asks and
+ * what else waits on it (#225). Null when the item has no open ask, so no button.
+ */
+export function needsYouOf(asks: ItemAsks, read: ItemRead): number | null {
+  const open = itemAsksOf(asks, read);
+  if (open.length === 0) return null;
+  return waitingCount({ ...waitingOn({ ...asks.others, asks: [] }, [read.item.key]), asks: open });
 }
 
 /** Whether the item has open asks; null while that is not known (no asks given, read or failed). */
@@ -56,5 +67,5 @@ export function askedCount(asks: AskRead | null, items: readonly ItemRead[]): nu
  * state as its label and its asks as its button.
  */
 export function shownChip(read: ItemRead, asked: boolean): Chip {
-  return asked ? 'needs_you' : read.standing.state;
+  return asked ? 'needs_you' : stateChip(read);
 }

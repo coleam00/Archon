@@ -9,7 +9,7 @@
  * refusal is listed here.
  */
 import {
-  bindingRefusalSchema,
+  storedBindingRefusalSchema,
   type BindingRefusal,
   type RefusalCause,
 } from '@archon/workflows/schemas/binding-refusal';
@@ -68,7 +68,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
   const starts: StoredRefusedStart[] = [];
   for (const row of rows.rows) {
     if (steppedSince.has(JSON.stringify([String(row.receipt_id), row.binding_id]))) continue;
-    const refusal = bindingRefusalSchema.safeParse(parseStoredJson(row.refusal));
+    const refusal = storedBindingRefusalSchema.safeParse(parseStoredJson(row.refusal));
     if (!refusal.success) {
       getLog().warn(
         { receiptId: row.receipt_id, bindingId: row.binding_id },

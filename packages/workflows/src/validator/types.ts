@@ -1,4 +1,5 @@
 import type { WorkflowSource } from '../schemas';
+import type { UserAiPrefsError, UserAiPrefsLayer } from '../base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from '../model-validation';
 
 /** A single validation issue with actionable hint */
@@ -55,6 +56,8 @@ export interface ValidationConfig {
   assistant?: string;
   aliases?: RawAliasesConfig;
   tiers?: RawTiersConfig;
+  /** The validating user's stored preferences, or why they could not be used. */
+  userAiPrefs?: UserAiPrefsLayer | UserAiPrefsError;
   /** Install-level provider defaults, keyed by provider id. */
   assistants?: Record<string, Record<string, unknown>>;
   /** The run environment, for provider skill roots named by an environment variable. */

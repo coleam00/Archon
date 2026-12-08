@@ -195,6 +195,7 @@ function makeDashboardRun(): DashboardWorkflowRun {
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
+    queued_nodes: [],
     current_step_name: null,
     total_steps: null,
     current_step_status: null,
@@ -1152,7 +1153,7 @@ describe('manage_run — gate continuation', () => {
 
     expect(hydration).toBeDefined();
     expect(await hydration).not.toBeNull();
-    expect(resumeClaim).toHaveBeenCalledWith(reloaded.id);
+    expect(resumeClaim).toHaveBeenCalledWith(reloaded.id, undefined, undefined);
   });
 
   test('approve hands the run to the continuation and acknowledges the request', async () => {
@@ -1384,7 +1385,7 @@ describe('manage_run authorization refusal', () => {
         },
         requestDetachedRunStop: unexpected,
         isRunOwnedByThisProcess: () => false,
-        isRunOwnerAnswering: async () => false,
+        probeRunOwner: async () => 'absent',
         reclaimRunWorktree: unexpected,
         reclaimContainerEnv: unexpected,
       });

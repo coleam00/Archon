@@ -191,10 +191,9 @@ function checkPiCap(config: GlobalConfig, configPath: string): void {
   }
 }
 
-function checkWorktree(worktree: unknown, configPath: string): void {
-  if (worktree === undefined) return;
+function checkWorktree(worktree: RepoConfig['worktree'], configPath: string): void {
   try {
-    validateWorktreeConfig(worktree as Parameters<typeof validateWorktreeConfig>[0]);
+    validateWorktreeConfig(worktree);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new InvalidConfigError('Invalid worktree config', configPath, detail, { cause: error });
@@ -350,6 +349,14 @@ export async function readForgeBlock(configPath: string): Promise<unknown> {
   // Only an absent block defaults; an explicit `forge:` with nothing under it reaches the
   // forge schema, which refuses it, so a placeholder never turns on default discovery.
   return read.config.forge === undefined ? {} : read.config.forge;
+}
+
+/** The raw `chat.plugins` entries of the install config at `configPath`; none when it has no such key. */
+export async function readChatPluginEntries(configPath: string): Promise<readonly unknown[]> {
+  const read = await readConfigFileAt(configPath, 'global');
+  if (read === undefined) return [];
+  logConfigWarnings(configPath, 'global', read.warnings);
+  return read.config.chat?.plugins ?? [];
 }
 
 /**

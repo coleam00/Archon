@@ -24,6 +24,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { eligibleDueContinuations } from '@archon/core/workflows/continuation-eligibility';
 import { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
 import { WorkflowSourceIntegrityError } from '@archon/workflows/run-source';
+import { withRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import {
   createInMemoryWorkflowHostStore,
@@ -70,7 +71,7 @@ async function createHost(): Promise<WorkflowHost> {
       hostStore: records,
       requestDetachedRunStop: unused,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unused,
       reclaimContainerEnv: unused,
     }),
@@ -1393,7 +1394,7 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
   );
 }
 
-test('runs paused on one provider limit list as one entry until they resume', async () => {
+test('runs paused on one provider limit list as one entry until they resume, beside a stalled run', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const host = await createHost();
@@ -1450,6 +1451,25 @@ test('runs paused on one provider limit list as one entry until they resume', as
   expect(text).toContain(`review: tries again by itself at ${secondAt}`);
   for (const id of [first, second, other]) expect(text).toContain(`archon workflow resume ${id}`);
   expect(text).toContain('codex usage or rate limit, holding 1 run');
+
+  const stalled = await store.createWorkflowRun({ workflow_name: 'deliver', user_message: '' });
+  await store.claimPendingWorkflowRun(stalled.id);
+  await store.setToolCallAttention(stalled.id, 'stream', [
+    {
+      streamId: 'stream',
+      nodeId: 'inspect',
+      provider: 'codex',
+      toolCallId: 'call-1',
+      name: 'shell',
+      startedAt: '2026-12-07T02:30:00.000Z',
+      lastProgressAt: '2026-12-07T02:36:00.000Z',
+      raisedAt: '2026-12-07T03:06:00.000Z',
+      thresholdMs: 1_800_000,
+    },
+  ]);
+  const withStall = await withRunLiveOwner(stalled.id, {}, listed);
+  expect(withStall).toContain('3 item(s) need attention');
+  expect(withStall).toContain(`archon workflow end-turn ${stalled.id}`);
 
   // A resumed run leaves its limit's entry. No process owns it in this fixture, so it is
   // listed again as running with its owner gone, which is a separate item.

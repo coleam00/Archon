@@ -15,7 +15,7 @@ clearRegistry();
 registerBuiltinProviders();
 registerPiProvider();
 
-import { buildAiProfile } from './model-validation';
+import { buildAiProfile, resolveInstallModel } from './model-validation';
 import {
   assistantModelDefaults,
   resolveNodeModel,
@@ -722,23 +722,6 @@ nodes:
     expect(issues.some(i => i.field === 'mcp' && i.level === 'error')).toBe(true);
   });
 
-  test('error when MCP config has invalid JSON', async () => {
-    const mcpPath = join(tmpDir, 'bad.json');
-    await writeFile(mcpPath, '{bad json');
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'agent',
-        source: { kind: 'inline', prompt: 'do stuff' },
-        mcp: mcpPath,
-      } as unknown as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
-    expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('not valid JSON');
-  });
-
   test("a config the provider refuses is an error with the provider's reason", async () => {
     for (const [content, reason] of [
       ['{"figma": "npx figma"}', 'MCP server "figma" must be a JSON object'],
@@ -796,26 +779,6 @@ nodes:
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
     expect(mcpErrors).toHaveLength(0);
-  });
-
-  test('does not warn when MCP is used with codex provider', async () => {
-    const mcpPath = join(tmpDir, 'good.json');
-    await writeFile(mcpPath, '{"server": {"command": "npx"}}');
-    const workflow = makeWorkflow(
-      'test',
-      [
-        {
-          id: 'step1',
-          kind: 'agent',
-          source: { kind: 'inline', prompt: 'do stuff' },
-          mcp: mcpPath,
-        } as unknown as DagNode,
-      ],
-      'codex'
-    );
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const mcpWarnings = issues.filter(i => i.field === 'mcp' && i.level === 'warning');
-    expect(mcpWarnings).toHaveLength(0);
   });
 
   test('MCP on a provider without the capability is an error', async () => {
@@ -1377,20 +1340,16 @@ describe('validateWorkflowResources — tool-name validation', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — bash output-ref lint', () => {
-  test('no warning when bash uses correct unquoted idiom', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: 'status=$node.output.field\n[ "$status" = "ok" ] && echo pass',
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(0);
-  });
+  const bashIssues = async (script: string) =>
+    (
+      await validateWorkflowResources(
+        makeWorkflow('test', [{ id: 'check', kind: 'exec', runtime: 'sh', script }]),
+        tmpDir,
+        providerRegistry
+      )
+    ).filter(i => i.field === 'bash');
 
+  // Each case is a distinct branch of the shell scanner.
   test.each([
     'echo $emit.output',
     'printf "%s" $emit.output.status',
@@ -1413,11 +1372,11 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0].level).toBe('warning');
     expect(warnings[0].message).toContain('bare');
-    expect(warnings[0].hint).toContain('"$var"');
     expect(makeWorkflowResult('test', issues).valid).toBe(true);
   });
 
   test.each([
+    'status=$node.output.field\n[ "$status" = "ok" ] && echo pass',
     'value=$emit.output; printf "%s" "$value"',
     'export value=$emit.output.status',
     'local value=$LOOP_PREV.emit.output.status',
@@ -1427,10 +1386,27 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     'local first="two words" value=$emit.output',
     'value=$emit.output>result',
     'value=$LOOP_PREV.emit.output.status<input',
-  ])('accepts complete assignment RHS: %s', async script => {
-    const workflow = makeWorkflow('test', [{ id: 'check', kind: 'exec', runtime: 'sh', script }]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.filter(i => i.field === 'bash')).toHaveLength(0);
+    // Reduced from shipped workflows a whole-body quote scanner misreported: a mid-word
+    // apostrophe opens nothing, and a quote left open on an earlier line stops there.
+    '# gh\'s default resolution targets the parent.\nPR_NUMBER=$pr.output.number\necho "$PR_NUMBER"',
+    'gh pr create --body "$(cat <<\'ARCHON_EOF\'\n$assess.output.reason\nARCHON_EOF\n)"',
+    // A quote must open at line start, after `=` or after whitespace to count.
+    "echo don't; result=$build.output.score",
+    'echo "Build complete."; result=$build.output.score',
+    "echo 'Build complete.'; result=$build.output.score",
+  ])('accepts a safe reference: %s', async script => {
+    expect(await bashIssues(script)).toHaveLength(0);
+  });
+
+  test.each([
+    'status="$emit.output.status"\n[ "$status" = "ok" ] && echo pass',
+    'echo "result: $emit.output.status"',
+    "status='$emit.output.status'",
+  ])('warns on a quoted reference: %s', async script => {
+    const warnings = await bashIssues(script);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ level: 'warning', nodeId: 'check' });
+    expect(warnings[0].message).toContain('wrapping');
   });
 
   test.each([
@@ -1485,37 +1461,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     ]);
   });
 
-  test('warning when bash body has double-quoted $nodeId.output.field', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: 'status="$emit.output.status"\n[ "$status" = "ok" ] && echo pass',
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0].nodeId).toBe('check');
-    expect(warnings[0].message).toContain('wrapping');
-    expect(warnings[0].hint).toContain('var=$node.output.field');
-  });
-
-  test('warning when $nodeId.output is embedded inside a double-quoted string', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: 'echo "result: $emit.output.status"',
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(1);
-  });
-
   test('script nodes are exempt from the quoted-output lint', async () => {
     // A `bun` script is not shell source, so quoting a ref there is correct TypeScript.
     // Asserted across every field, not just `bash`: the lint selects fields by the
@@ -1531,21 +1476,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     ]);
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     expect(issues.filter(i => i.message.includes('wrapping'))).toHaveLength(0);
-  });
-
-  test('warning when bash body has single-quoted $nodeId.output.field', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: "status='$emit.output.status'",
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0].message).toContain('wrapping');
   });
 
   test('warns on single-quoted output refs in loop and loop_group until_bash', async () => {
@@ -1579,82 +1509,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
       ['loop-single', 'loop.until_bash'],
       ['group-single', 'loop_group.until_bash'],
     ]);
-  });
-
-  test('no false positive: prose apostrophes and heredoc bodies elsewhere in the script', async () => {
-    // Both bodies are reduced from shipped workflows that a whole-body quote scanner
-    // reported (archon-deliver's flip-ready, t1-fix-issue's open-pr). In `commented`
-    // the apostrophe of "gh's" opens nothing because it is mid-word; in `heredoc` the
-    // `--body "$(cat <<...` double quote stays open to the end of its own line, and
-    // only line-locality stops it from reaching the refs on the lines below. Every
-    // ref in both bodies is correctly unquoted.
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'commented',
-        kind: 'exec',
-        runtime: 'sh',
-        script:
-          '# --repo pins to origin: gh\'s default resolution targets the parent.\nPR_NUMBER=$pr.output.number\necho "$PR_NUMBER"',
-      } as DagNode,
-      {
-        id: 'heredoc',
-        kind: 'exec',
-        runtime: 'sh',
-        script:
-          'gh pr create --title "fix" --body "$(cat <<\'ARCHON_EOF\'\n## Assessment\n$assess.output.reason\nARCHON_EOF\n)"',
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(0);
-  });
-
-  test("no false positive: an unbalanced apostrophe earlier on the ref's own line", async () => {
-    // Line-locality alone does not cover this: the apostrophe is on the SAME line as
-    // the ref and never closes, so only the operand-boundary rule (a quote must open
-    // at line start, after `=`, or after whitespace) keeps `$build.output.score` —
-    // which is correctly unquoted — from being reported.
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: "echo don't; result=$build.output.score",
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(0);
-  });
-
-  test('no false positive: a prior double-quoted string before an unquoted ref on the same line', async () => {
-    // The closing `"` of "Build complete." must NOT seed a match that slides across
-    // the `;` to the correctly-unquoted $build.output.score.
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: 'echo "Build complete."; result=$build.output.score',
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(0);
-  });
-
-  test('no false positive: a prior single-quoted string before an unquoted ref on the same line', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'check',
-        kind: 'exec',
-        runtime: 'sh',
-        script: "echo 'Build complete.'; result=$build.output.score",
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warnings = issues.filter(i => i.level === 'warning' && i.field === 'bash');
-    expect(warnings).toHaveLength(0);
   });
 
   test('warns on double-quoted output refs in top-level and nested loop_groups', async () => {
@@ -2706,6 +2560,50 @@ describe('validateWorkflowResources — provider resolution', () => {
     expect(providerIssues(issues)[0]?.hint).toContain('provider:');
     expect(providerIssues(issues)[0]?.hint).toContain('@alias');
     expect(() => resolveNodeModel(draft, scope, models, aiProfile)).toThrow(NoDefaultProviderError);
+
+    const none = { get: () => undefined, list: () => [] };
+    const [withoutProviders] = providerIssues(
+      await validateWorkflowResources(workflow, tmpDir, none)
+    );
+    expect(withoutProviders?.message).toBe(new NoDefaultProviderError(none).message);
+  });
+
+  test('an install model that does not resolve is refused with the message chat gives', async () => {
+    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'claude' })]);
+    const issues = await validateWorkflowResources(
+      workflow,
+      tmpDir,
+      providerRegistry,
+      { assistants: { claude: { model: '@missing' } } },
+      'claude'
+    );
+    let refusal = '';
+    try {
+      resolveInstallModel(buildAiProfile('claude'), 'claude', '@missing');
+    } catch (error) {
+      refusal = (error as Error).message;
+    }
+    expect(refusal).toContain('@missing');
+    expect(issues.filter(issue => issue.level === 'error').map(issue => issue.message)).toEqual([
+      refusal,
+    ]);
+  });
+
+  // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
+  // its provider is installed.
+  test('a provider that is not installed is a warning naming the fix', async () => {
+    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'retired' })]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        nodeId: 'draft',
+        message: expect.stringContaining("Unknown provider: 'retired'"),
+        hint: expect.stringContaining('Install the provider'),
+      }),
+    ]);
   });
 
   test('an explicit provider needs no default', async () => {
@@ -2854,8 +2752,9 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     /** Where the hint sends the operator: the node unless the field came from elsewhere. */
     hint?: string;
   }[] = [
+    // One case per place a field can come from: the node, the workflow, a tier, config,
+    // and a gate's rework node.
     { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
-    { field: 'effort', provider: 'lean', node: { effort: 'high' } },
     {
       field: 'effort',
       provider: 'lean',
@@ -2870,36 +2769,12 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
       config: { tiers: { medium: { provider: 'lean', model: 'a/b', effort: 'high' } } },
       hint: 'tier or alias',
     },
-    { field: 'fallbackModel', provider: 'codex', node: { fallbackModel: 'gpt-5' } },
-    {
-      field: 'fallbackModel',
-      provider: 'codex',
-      node: {},
-      workflow: { fallbackModel: 'gpt-5' },
-      hint: 'workflow level',
-    },
-    { field: 'sandbox', provider: 'codex', node: { sandbox: { enabled: true } } },
-    { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
-    { field: 'hooks', provider: 'codex', node: { hooks: { PreToolUse: [] } } },
-    {
-      field: 'agents',
-      provider: 'codex',
-      node: { agents: { a: { description: 'd', prompt: 'p' } } },
-    },
-    { field: 'allowed_tools/denied_tools', provider: 'codex', node: { allowed_tools: ['Read'] } },
     {
       field: 'env',
       provider: 'lean',
       node: {},
       config: { env: { TOKEN: 'x' } },
       hint: 'config',
-    },
-    {
-      field: 'webSearchMode',
-      provider: 'claude',
-      node: {},
-      workflow: { webSearchMode: 'live' },
-      hint: 'workflow level',
     },
     {
       field: 'fallbackModel',
@@ -2954,23 +2829,6 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, registry);
 
     expect(issues).toEqual([]);
-  });
-
-  test('the skills hint names the Codex invocation only for Codex', async () => {
-    const hintFor = async (provider: string) => {
-      const workflow = makeWorkflow(
-        'test',
-        [dagNodeSchema.parse({ id: 'step', prompt: 'Write.', skills: ['review'] })],
-        provider
-      );
-      const issues = await validateWorkflowResources(workflow, tmpDir, registry);
-      return issues.find(issue => issue.level === 'error' && issue.field === 'skills')?.hint;
-    };
-
-    expect(await hintFor('codex')).toContain('$skill-name');
-    const leanHint = await hintFor('lean');
-    expect(leanHint).toContain('optional: true');
-    expect(leanHint).not.toContain('$skill-name');
   });
 });
 

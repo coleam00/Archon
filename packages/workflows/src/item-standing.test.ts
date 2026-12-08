@@ -69,6 +69,7 @@ function standing(
               kind: 'refused_start' as const,
               start: {
                 reason: 'start_limit',
+                reasonText: 'it reached its start limit',
                 receiptId: 'r1',
                 bindingId: 'build',
                 hostId: null,
@@ -161,6 +162,32 @@ describe('where an item stands', () => {
             id: 'r1',
             workflow: 'build',
             parentRunId: null,
+            fanOut: null,
+            context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+          },
+        },
+      ],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
+  test('a sub-run whose owner is gone stops the item where its own run stands', () => {
+    const read = itemStanding({
+      runs: [{ id: 'r1', status: 'paused', metadata: {} }],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [
+        {
+          kind: 'owner_lost',
+          run: {
+            id: 'sub-run',
+            workflow: 'check',
+            parentRunId: 'r1',
             fanOut: null,
             context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
           },
@@ -295,4 +322,21 @@ describe('where an item stands', () => {
     expect(standing([run('r1', 'completed')]).pack).toBeNull();
     expect(standing([]).pack).toBeNull();
   });
+});
+
+test('a stalled run that only observes a resting item does not make the item wait', () => {
+  const observer = run('observer', 'running', { metadata: { observes_item: true } });
+  expect(
+    itemStanding({
+      runs: [run('build', 'completed'), observer],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'stalled' }],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    }).state
+  ).toBe('resting');
 });

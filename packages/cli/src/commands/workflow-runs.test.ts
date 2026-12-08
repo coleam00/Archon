@@ -64,6 +64,7 @@ describe('workflowRunsCommand', () => {
         started_at: new Date(),
         completed_at: new Date(),
         active_nodes: [],
+        queued_nodes: [],
         item_id: null,
         parent_run_id: null,
       }));
@@ -494,6 +495,7 @@ describe('workflowRunsCommand', () => {
           status: 'completed',
           outcome: 'failed',
           active_nodes: ['parallel-a', 'parallel-b'],
+          queued_nodes: [],
           current_step_name: null,
           total_steps: null,
           started_at: new Date(),
@@ -535,6 +537,7 @@ describe('workflowRunsCommand', () => {
           status: 'completed',
           outcome: 'failed',
           active_nodes: ['parallel-a', 'parallel-b'],
+          queued_nodes: [],
           current_step_name: null,
           total_steps: null,
           started_at: new Date(),
@@ -550,6 +553,37 @@ describe('workflowRunsCommand', () => {
     expect(output).toContain('completed');
     expect(output).toContain('authored outcome: failed');
     expect(output).toContain('active node(s): parallel-a, parallel-b');
+  });
+
+  it('names an active node that waits for a provider slot', async () => {
+    const codebaseDb = await import('@archon/core/db/codebases');
+    const workflowDb = await import('@archon/core/db/workflows');
+    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'cb-proj',
+      name: 'owner/repo',
+      default_cwd: '/test/path',
+    });
+    (workflowDb.listDashboardRuns as ReturnType<typeof mock>).mockResolvedValueOnce({
+      runs: [
+        {
+          id: 'r1-queued',
+          workflow_name: 'review',
+          status: 'running',
+          active_nodes: ['plan', 'review'],
+          queued_nodes: [{ node_id: 'review', provider: 'codex' }],
+          current_step_name: null,
+          total_steps: null,
+          started_at: new Date(),
+        },
+      ],
+      total: 1,
+      counts: { ...EMPTY_COUNTS, all: 1, running: 1 },
+    });
+
+    await workflowRunsCommand(createTestWorkflowHost(), '/test/path');
+
+    const output = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(output).toContain('active node(s): plan, review (waiting for a codex slot)');
   });
 
   describe('the item a listed run is on', () => {
@@ -574,6 +608,7 @@ describe('workflowRunsCommand', () => {
         item_id: itemId,
         parent_run_id: null,
         active_nodes: [],
+        queued_nodes: [],
         started_at: new Date(),
         ...extra,
       };
@@ -741,6 +776,7 @@ describe('workflowRunsCommand', () => {
           metadata: { ...graph, approval: { nodeId: 'approve', message: 'Ship it?' } },
           completed_at: null,
           active_nodes: [],
+          queued_nodes: [],
           started_at: '2026-09-27T10:00:00.000Z',
         },
         {
@@ -758,6 +794,7 @@ describe('workflowRunsCommand', () => {
           },
           completed_at: null,
           active_nodes: [],
+          queued_nodes: [],
           started_at: '2026-09-27T09:00:00.000Z',
         },
       ],

@@ -8,7 +8,11 @@ mock.module('@archon/paths', () => ({
   ...paths,
   createLogger: () => ({ error: () => undefined }),
 }));
-mock.module('../utils/cli-user', () => ({ resolveCliUserId: () => 'local-operator' }));
+const cliUser = await import('../utils/cli-user');
+mock.module('../utils/cli-user', () => ({
+  ...cliUser,
+  resolveCliUserId: () => 'local-operator',
+}));
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: async () => ({ id: 'user-1' }),
 }));

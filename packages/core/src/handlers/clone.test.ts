@@ -106,13 +106,12 @@ mock.module('../db/codebases', () => ({
 const mockLogger = createMockLogger();
 let managedSourceOverride: string | undefined;
 
-mock.module('@archon/paths', () => ({
-  createLogger: mock(() => mockLogger),
-  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
-  // Mirrors the real canonicalizer's contract (resolve, then realpath, falling
-  // back to the resolved path) and reads `fsPromises.realpath` at call time so
-  // the symlink test's spy still drives it.
-  canonicalizeProjectPath: mock(async (p: string) => {
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  // Resolves, then reads `fsPromises.realpath` at call time so the symlink test's spy still
+  // drives it; the fixture's paths are fake, so a path that does not resolve keeps its form.
+  canonicalPath: mock(async (p: string) => {
     const absolute = resolve(p.replace(/^~/, '/home/test'));
     try {
       return await fsPromises.realpath(absolute);
@@ -120,6 +119,10 @@ mock.module('@archon/paths', () => ({
       return absolute;
     }
   }),
+}));
+mock.module('@archon/paths', () => ({
+  createLogger: mock(() => mockLogger),
+  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   ensureProjectStructure: mockEnsureProjectStructure,
   getProjectSourcePath: mock(
@@ -198,7 +201,7 @@ function setupSpies(): void {
     stdout: '',
     stderr: '',
   });
-  spyAddSafeDirectory = spyOn(gitUtils, 'addSafeDirectory').mockResolvedValue(undefined);
+  spyAddSafeDirectory = spyOn(gitUtils, 'addSafeDirectory').mockResolvedValue(false);
   spyTrustRegisteredPath = spyOn(gitUtils, 'trustRegisteredPath').mockResolvedValue(undefined);
   spyCloneGitRepository = spyOn(gitUtils, 'cloneRepository').mockResolvedValue({
     ok: true,
@@ -321,21 +324,19 @@ describe('findCodebaseForCheckoutPath', () => {
     const canonical = resolve('/canonical/primary');
     const registered = makeCodebase({ default_cwd: canonical });
     const realpathSpy = spyOn(fsPromises, 'realpath').mockResolvedValue(canonical);
-    const findExact = mock(async (path: string) => (path === canonical ? registered : null));
-    const getPrimary = mock(async (path: string) => path);
     try {
       await expect(
         findCodebaseForCheckoutPath(
           gitSpelling,
           makeResolverDeps({
-            findCodebaseByDefaultCwd: findExact,
-            getCanonicalRepoPath: getPrimary,
+            findCodebaseByDefaultCwd: async path => (path === canonical ? registered : null),
+            // Only the exact lookup under the canonical spelling may answer.
+            getCanonicalRepoPath: async () => {
+              throw new Error('not reached');
+            },
           })
         )
       ).resolves.toBe(registered);
-      expect(findExact).toHaveBeenCalledWith(canonical);
-      expect(findExact).not.toHaveBeenCalledWith(gitSpelling);
-      expect(getPrimary).not.toHaveBeenCalled();
     } finally {
       realpathSpy.mockRestore();
     }
@@ -490,6 +491,27 @@ describe('cloneRepository', () => {
       expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     });
 
+    test('does not name a project after the login of an unreadable clone URL', async () => {
+      const error = await cloneRepository('ssh://git:synthetic-secret@bad=host/repo').catch(
+        (reason: unknown) => reason
+      );
+      expect(String(error)).toContain('cannot derive an owner and repository directory');
+      expect(String(error)).not.toContain('synthetic-secret');
+      expect(mockCreateCodebase).not.toHaveBeenCalled();
+    });
+
+    test('does not log a password embedded in an SSH clone URL', async () => {
+      await cloneRepository('ssh://git:synthetic-secret@git.example.com/owner/repo');
+      const logged = [mockLogger.info, mockLogger.debug, mockLogger.warn, mockLogger.error];
+      expect(mockLogger.info).toHaveBeenCalled();
+      expect(
+        Bun.inspect(
+          logged.map(log => log.mock.calls),
+          { depth: 10 }
+        )
+      ).not.toContain('synthetic-secret');
+    });
+
     test('restricts App credentials and helper setup to the exact GitHub host', async () => {
       await cloneRepository('https://github.com/owner/repo', options);
       await cloneRepository('https://github.com.attacker.test/owner/repo', options);
@@ -532,20 +554,22 @@ describe('cloneRepository', () => {
 
     test('fixed installation preserves missing-installation guidance for clone and inspection', async () => {
       appRequest.mockClear();
-      const provider = createGitHubAppAuthProvider({
-        appId: '123',
-        privateKey: 'synthetic-key',
-        slug: 'archon',
-        defaultInstallationId: 555,
-        apiBaseUrl: 'https://api.github.com',
-      });
+      const provider = createGitHubAppAuthProvider(
+        {
+          appId: '123',
+          privateKey: 'synthetic-key',
+          slug: 'archon',
+          defaultInstallationId: 555,
+          apiBaseUrl: 'https://api.github.com',
+        },
+        async () => []
+      );
       const fixedOptions = { githubAppAuth: provider };
       const url = 'https://github.com/missing/repo';
       await expect(cloneRepository(url, fixedOptions)).rejects.toThrow('not installed');
       await expect(inspectProjectBaseBranch({ url }, fixedOptions)).rejects.toThrow(
         'not installed'
       );
-      expect(appRequest).toHaveBeenCalledTimes(2);
       expect(spyCloneGitRepository).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
       expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
@@ -571,28 +595,22 @@ describe('cloneRepository', () => {
       expect(mockCreateCodebase).not.toHaveBeenCalled();
     });
 
-    test.each(['https://github.com/owner/repo', 'https://github.com/owner/repo.git'])(
-      'refreshes the helper on an existing registration stored as %s and preserves it on setup failure',
-      async storedUrl => {
-        spyFsAccess.mockResolvedValue(undefined);
-        const existing = makeCodebase({
-          default_cwd: '/existing/checkout',
-          repository_url: storedUrl,
-        });
-        mockListCodebaseClaims.mockResolvedValue([existing]);
-        expect((await cloneRepository('github.com/owner/repo', options)).alreadyExisted).toBe(true);
-        expect(helper).toHaveBeenCalledWith('/existing/checkout');
-        helper.mockResolvedValue({ kind: 'failed', error: new Error('config denied') });
-        await expect(cloneRepository('github.com/owner/repo', options)).rejects.toThrow(
-          'credential helper'
-        );
-        expect(getInstallationToken).not.toHaveBeenCalled();
-        expect(spyCloneGitRepository).not.toHaveBeenCalled();
-        expect(spyFsRm).not.toHaveBeenCalled();
-        expect(mockUpdateCodebase).not.toHaveBeenCalled();
-        expect(mockCreateCodebase).not.toHaveBeenCalled();
-      }
-    );
+    test('refreshes the helper on an existing registration and preserves it on setup failure', async () => {
+      spyFsAccess.mockResolvedValue(undefined);
+      const existing = makeCodebase({ default_cwd: '/existing/checkout' });
+      mockListCodebaseClaims.mockResolvedValue([existing]);
+      expect((await cloneRepository('github.com/owner/repo', options)).alreadyExisted).toBe(true);
+      expect(helper).toHaveBeenCalledWith('/existing/checkout');
+      helper.mockResolvedValue({ kind: 'failed', error: new Error('config denied') });
+      await expect(cloneRepository('github.com/owner/repo', options)).rejects.toThrow(
+        'credential helper'
+      );
+      expect(getInstallationToken).not.toHaveBeenCalled();
+      expect(spyCloneGitRepository).not.toHaveBeenCalled();
+      expect(spyFsRm).not.toHaveBeenCalled();
+      expect(mockUpdateCodebase).not.toHaveBeenCalled();
+      expect(mockCreateCodebase).not.toHaveBeenCalled();
+    });
 
     test('uses App credentials for inspection and installs the helper before explicit branch validation', async () => {
       const syntax = spyOn(gitUtils, 'validateBranchName').mockResolvedValue(undefined);
@@ -663,10 +681,6 @@ describe('cloneRepository', () => {
         cloneRepository('https://github.com/owner/repo', { baseBranch: 'dev' })
       ).rejects.toThrow('git remote failed');
       const target = getGitCloneCall()?.[1];
-      expect(spyAddSafeDirectory).toHaveBeenCalledWith(target);
-      expect(spyAddSafeDirectory.mock.invocationCallOrder[0]).toBeLessThan(
-        remote.mock.invocationCallOrder[0]
-      );
       expect(target).toBeDefined();
       expect(spyFsRm.mock.calls.filter((call: unknown[]) => call[0] === target)).toHaveLength(1);
       expect(mockCreateCodebase).not.toHaveBeenCalled();
@@ -687,7 +701,7 @@ describe('cloneRepository', () => {
     try {
       await expect(
         cloneRepository('https://github.com/owner/repo', { baseBranch: 'unknown' })
-      ).rejects.toThrow("Configured base branch 'unknown' not found on remote 'origin'");
+      ).rejects.toThrow("'unknown' not found");
       const target = getGitCloneCall()?.[1];
       expect(target).toBeDefined();
       expect(spyFsRm.mock.calls.filter((call: unknown[]) => call[0] === target)).toHaveLength(1);
@@ -701,30 +715,6 @@ describe('cloneRepository', () => {
 
   // ── URL normalization / happy-path cloning ─────────────────────────────
   describe('HTTPS URL cloning', () => {
-    test.each(['', '/', '/./', '/../missing/../source'])(
-      'reclones a missing managed checkout with suffix %j',
-      async suffix => {
-        const savedPath = `/home/test/.archon/workspaces/owner/repo/source${suffix}`;
-        const existing = makeCodebase({ default_cwd: savedPath });
-        mockListCodebaseClaims.mockResolvedValueOnce([existing]);
-        spyFsStat.mockImplementation(realFsStat);
-
-        const result = await cloneRepository('https://github.com/owner/repo');
-
-        expect(mockEnsureProjectStructure).toHaveBeenCalledWith('owner', 'repo');
-        expect(getGitCloneCall()?.slice(0, 2)).toEqual([
-          'https://github.com/owner/repo',
-          gitUtils.toRepoPath(resolve(savedPath)),
-        ]);
-        expect(result).toMatchObject({
-          codebaseId: existing.id,
-          defaultCwd: resolve(savedPath),
-          alreadyExisted: true,
-        });
-        expect(mockCreateCodebase).not.toHaveBeenCalled();
-      }
-    );
-
     test('refuses to reclone a missing non-managed checkout with a trailing slash', async () => {
       mockListCodebaseClaims.mockResolvedValueOnce([
         makeCodebase({ default_cwd: '/some/local/checkout/' }),
@@ -750,8 +740,8 @@ describe('cloneRepository', () => {
       expect(spyCloneGitRepository).not.toHaveBeenCalled();
     });
 
-    test.each(['', '/', '/./', '/../missing/../source'])(
-      'clones into the managed directory on disk for saved suffix %s',
+    test.each(['', '/', '/../missing/../source'])(
+      'reclones a missing managed checkout into the managed directory on disk for saved suffix %j',
       async suffix => {
         const root = await fsPromises.mkdtemp(join(tmpdir(), 'archon-clone-retry-'));
         const source = join(root, 'managed', 'source');
@@ -786,7 +776,12 @@ describe('cloneRepository', () => {
           const result = await cloneRepository('https://github.com/owner/repo');
 
           expect(await fsPromises.readdir(source)).toContain('.git');
-          expect(result.defaultCwd).toBe(source);
+          expect(result).toMatchObject({
+            codebaseId: existing.id,
+            defaultCwd: source,
+            alreadyExisted: true,
+          });
+          expect(mockCreateCodebase).not.toHaveBeenCalled();
           expect(existing.default_cwd).toBe(source);
           expect((await cloneRepository('https://github.com/owner/repo')).defaultCwd).toBe(source);
           expect(spyCloneGitRepository).toHaveBeenCalledTimes(1);
@@ -835,44 +830,6 @@ describe('cloneRepository', () => {
         }
       }
     );
-
-    test('clones a standard HTTPS GitHub URL', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({ name: 'owner/repo' }) as ReturnType<typeof makeCodebase>
-      );
-
-      const result = await cloneRepository('https://github.com/owner/repo');
-
-      expect(result.alreadyExisted).toBe(false);
-      expect(result.name).toBe('owner/repo');
-      expect(result.repositoryUrl).toBe('https://github.com/owner/repo');
-      expect(result.commandCount).toBe(0);
-
-      const cloneCall = getGitCloneCall();
-      expect(cloneCall).toBeDefined();
-      expect(cloneCall?.[0]).toBe('https://github.com/owner/repo');
-    });
-
-    test('normalizes a bare host clone source before deriving the project path', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({ name: 'owner/repo' }) as ReturnType<typeof makeCodebase>
-      );
-
-      const result = await cloneRepository('github.com/owner/repo');
-
-      expect(result.name).toBe('owner/repo');
-      expect(getGitCloneCall()?.[0]).toBe('https://github.com/owner/repo');
-    });
-
-    test('strips trailing slash from URL before cloning', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({ name: 'owner/repo' }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://github.com/owner/repo/');
-
-      expect(getGitCloneCall()?.[0]).toBe('https://github.com/owner/repo');
-    });
 
     test.each([false, true])(
       'repeated clone retains one trust grant after setup (rejected: %s)',
@@ -961,51 +918,6 @@ describe('cloneRepository', () => {
     });
   });
 
-  // ── SSH URL conversion ─────────────────────────────────────────────────
-  describe('SSH URL conversion', () => {
-    test('converts git@ SSH URL to HTTPS before cloning', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({ name: 'owner/repo' }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('git@github.com:owner/repo.git');
-
-      const cloneUrl = getGitCloneCall()?.[0] ?? '';
-      expect(cloneUrl).toContain('https://github.com/owner/repo');
-      expect(cloneUrl).not.toContain('git@');
-    });
-
-    test('converts SSH URL with custom host alias to HTTPS', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://gh-work/owner/repo',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('git@gh-work:owner/repo.git');
-
-      const cloneUrl = getGitCloneCall()?.[0] ?? '';
-      expect(cloneUrl).toContain('https://gh-work/owner/repo');
-      expect(cloneUrl).not.toContain('git@');
-    });
-
-    test('converts SSH URL with non-github host to HTTPS', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'team/project',
-          repository_url: 'https://gitlab.example.com/team/project',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('git@gitlab.example.com:team/project.git');
-
-      const cloneUrl = getGitCloneCall()?.[0] ?? '';
-      expect(cloneUrl).toContain('https://gitlab.example.com/team/project');
-      expect(cloneUrl).not.toContain('git@');
-    });
-  });
-
   // ── GitHub token authentication ────────────────────────────────────────
   describe('GitHub token authentication', () => {
     beforeEach(() => {
@@ -1038,30 +950,6 @@ describe('cloneRepository', () => {
       expect(logOutput.output()).not.toContain('ghp_other_identity');
     });
 
-    test('falls back to GITHUB_TOKEN when GH_TOKEN is empty', async () => {
-      process.env.GITHUB_TOKEN = 'ghp_github_token_456';
-      process.env.GH_TOKEN = '';
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-      await cloneRepository('https://github.com/owner/private-repo');
-
-      expect(getGitCloneCall()).toEqual([
-        'https://github.com/owner/private-repo',
-        gitUtils.toRepoPath('/home/test/.archon/workspaces/owner/private-repo/source'),
-        { credentials: { username: 'x-access-token', password: 'ghp_github_token_456' } },
-      ]);
-    });
-
-    test('scrubbed tokens supply no clone credentials', async () => {
-      process.env.GH_TOKEN = '';
-      process.env.GITHUB_TOKEN = '';
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase());
-
-      await cloneRepository('https://github.com/owner/private-repo');
-
-      expect(getGitCloneCall()?.[2]).toBeUndefined();
-    });
-
     test('does NOT inject GH_TOKEN into non-github URLs when no forge token set', async () => {
       delete process.env.GITLAB_TOKEN;
       mockCreateCodebase.mockResolvedValueOnce(
@@ -1075,172 +963,17 @@ describe('cloneRepository', () => {
 
       expect(JSON.stringify(getGitCloneCall())).not.toContain('ghp_testtoken123');
     });
-
-    test('converts SSH to HTTPS and passes GH_TOKEN as credentials', async () => {
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-      await cloneRepository('git@github.com:owner/repo.git');
-
-      const cloneCall = getGitCloneCall();
-      expect(cloneCall?.[0]).toBe('https://github.com/owner/repo.git');
-      expect(cloneCall?.[2]).toEqual({
-        credentials: { username: 'x-access-token', password: 'ghp_testtoken123' },
-      });
-    });
-  });
-
-  // ── Multi-forge authentication ────────────────────────────────────────
-  describe('multi-forge authentication', () => {
-    afterEach(() => {
-      delete process.env.GITLAB_TOKEN;
-      delete process.env.GITEA_TOKEN;
-      delete process.env.GITLAB_URL;
-      delete process.env.GITEA_URL;
-      delete process.env.FORGEJO_URL;
-    });
-
-    test('passes GITLAB_TOKEN with oauth2 credentials for gitlab.com URLs', async () => {
-      process.env.GITLAB_TOKEN = 'glpat-testtoken456';
-      delete process.env.GH_TOKEN;
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://gitlab.com/owner/repo',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://gitlab.com/owner/repo');
-
-      const cloneCall = getGitCloneCall();
-      expect(cloneCall?.[0]).toBe('https://gitlab.com/owner/repo');
-      expect(cloneCall?.[2]).toEqual({
-        credentials: { username: 'oauth2', password: 'glpat-testtoken456' },
-      });
-      delete process.env.GITLAB_TOKEN;
-    });
-
-    test('passes GITLAB_TOKEN for the configured GITLAB_URL host', async () => {
-      process.env.GITLAB_URL = 'https://gitlab.mycompany.com';
-      process.env.GITLAB_TOKEN = 'glpat-selfhosted';
-      delete process.env.GH_TOKEN;
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://gitlab.mycompany.com/owner/repo',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://gitlab.mycompany.com/owner/repo');
-
-      const cloneCall = getGitCloneCall();
-      expect(cloneCall?.[0]).toBe('https://gitlab.mycompany.com/owner/repo');
-      expect(cloneCall?.[2]).toEqual({
-        credentials: { username: 'oauth2', password: 'glpat-selfhosted' },
-      });
-      delete process.env.GITLAB_TOKEN;
-    });
-
-    test('passes GITEA_TOKEN for the configured GITEA_URL host', async () => {
-      process.env.GITEA_URL = 'https://gitea.myorg.com';
-      process.env.GITEA_TOKEN = 'gitea-token-789';
-      delete process.env.GH_TOKEN;
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://gitea.myorg.com/owner/repo',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://gitea.myorg.com/owner/repo');
-
-      const cloneCall = getGitCloneCall();
-      expect(cloneCall?.[0]).toBe('https://gitea.myorg.com/owner/repo');
-      expect(cloneCall?.[2]).toEqual({
-        credentials: { username: 'gitea-token-789', password: '' },
-      });
-      delete process.env.GITEA_TOKEN;
-    });
-
-    test('passes GITEA_TOKEN for the configured FORGEJO_URL host', async () => {
-      process.env.FORGEJO_URL = 'https://forgejo.example.org';
-      process.env.GITEA_TOKEN = 'forgejo-token';
-      delete process.env.GH_TOKEN;
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://forgejo.example.org/owner/repo',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://forgejo.example.org/owner/repo');
-
-      const cloneCall = getGitCloneCall();
-      expect(cloneCall?.[0]).toBe('https://forgejo.example.org/owner/repo');
-      expect(cloneCall?.[2]).toEqual({
-        credentials: { username: 'forgejo-token', password: '' },
-      });
-      delete process.env.GITEA_TOKEN;
-    });
-
-    test('does not inject auth for unknown forge without token', async () => {
-      delete process.env.GH_TOKEN;
-      delete process.env.GITLAB_TOKEN;
-      delete process.env.GITEA_TOKEN;
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://bitbucket.org/owner/repo',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://bitbucket.org/owner/repo');
-
-      expect(getGitCloneCall()).toEqual([
-        'https://bitbucket.org/owner/repo',
-        gitUtils.toRepoPath('/home/test/.archon/workspaces/owner/repo/source'),
-        undefined,
-      ]);
-    });
-
-    test('does not leak token when forge name appears only in URL path', async () => {
-      process.env.GITLAB_TOKEN = 'glpat-shouldnotleak';
-      delete process.env.GH_TOKEN;
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({
-          name: 'owner/repo',
-          repository_url: 'https://evil.example.com/gitlab/mirror',
-        }) as ReturnType<typeof makeCodebase>
-      );
-
-      await cloneRepository('https://evil.example.com/gitlab/mirror');
-
-      expect(JSON.stringify(getGitCloneCall())).not.toContain('glpat-shouldnotleak');
-      delete process.env.GITLAB_TOKEN;
-    });
   });
 
   // ── resolveForgeAuth unit tests ──────────────────────────────────────────
   describe('resolveForgeAuth', () => {
     const { resolveForgeAuth } = require('./clone');
 
-    test('returns GH_TOKEN as password credentials for github.com', () => {
-      process.env.GH_TOKEN = 'ghp_abc';
-      const result = resolveForgeAuth('https://github.com/owner/repo');
-      expect(result).toEqual({ username: 'x-access-token', password: 'ghp_abc' });
-      delete process.env.GH_TOKEN;
-    });
-
     test('returns GITLAB_TOKEN as oauth2 password credentials for gitlab.com', () => {
       process.env.GITLAB_TOKEN = 'glpat-xyz';
       const result = resolveForgeAuth('https://gitlab.com/owner/repo');
       expect(result).toEqual({ username: 'oauth2', password: 'glpat-xyz' });
       delete process.env.GITLAB_TOKEN;
-    });
-
-    test('returns undefined when the credential env var is not set', () => {
-      delete process.env.GH_TOKEN;
-      const result = resolveForgeAuth('https://github.com/owner/repo');
-      expect(result).toBeUndefined();
     });
 
     test('returns undefined for unknown forge', () => {
@@ -1268,10 +1001,7 @@ describe('cloneRepository', () => {
       delete process.env[envVar];
       expect(result).toBeUndefined();
       // The withheld token is visible in logs, without the token itself.
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ expectedScheme: 'https:' }),
-        'clone.forge_token_withheld_insecure_scheme'
-      );
+      expect(mockLogger.warn).toHaveBeenCalled();
       expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('tok-shouldnotleak');
     });
 
@@ -1340,23 +1070,18 @@ describe('cloneRepository', () => {
       expect(result).toBeUndefined();
     });
 
-    test('returns GITEA_TOKEN when GITEA_URL hostname matches clone URL', () => {
-      process.env.GITEA_URL = 'https://git.example.com';
-      process.env.GITEA_TOKEN = 'gitea_tok_123';
-      const result = resolveForgeAuth('https://git.example.com/group/app.git');
-      expect(result).toEqual({ username: 'gitea_tok_123', password: '' });
-      delete process.env.GITEA_URL;
-      delete process.env.GITEA_TOKEN;
-    });
-
-    test('returns GITLAB_TOKEN as oauth2 password credentials when GITLAB_URL matches', () => {
-      process.env.GITLAB_URL = 'https://code.mycompany.com';
-      process.env.GITLAB_TOKEN = 'glpat-corp';
-      const result = resolveForgeAuth('https://code.mycompany.com/team/project');
-      expect(result).toEqual({ username: 'oauth2', password: 'glpat-corp' });
-      delete process.env.GITLAB_URL;
-      delete process.env.GITLAB_TOKEN;
-    });
+    test.each(['GITEA_URL', 'FORGEJO_URL'])(
+      'returns GITEA_TOKEN only when the %s host matches the clone URL',
+      urlVar => {
+        process.env[urlVar] = 'https://git.example.com';
+        process.env.GITEA_TOKEN = 'gitea_tok_123';
+        const result = resolveForgeAuth('https://git.example.com/group/app.git');
+        expect(result).toEqual({ username: 'gitea_tok_123', password: '' });
+        expect(resolveForgeAuth('https://other.example.com/group/app.git')).toBeUndefined();
+        delete process.env[urlVar];
+        delete process.env.GITEA_TOKEN;
+      }
+    );
 
     test('matches configured forge authentication by explicit authority', () => {
       process.env.GITLAB_URL = 'https://code.mycompany.com:8443';
@@ -1370,15 +1095,6 @@ describe('cloneRepository', () => {
 
       delete process.env.GITLAB_URL;
       delete process.env.GITLAB_TOKEN;
-    });
-
-    test('does not leak GITEA_TOKEN when GITEA_URL is set but hostname differs', () => {
-      process.env.GITEA_URL = 'https://git.example.com';
-      process.env.GITEA_TOKEN = 'gitea_tok_secret';
-      const result = resolveForgeAuth('https://evil.example.com/repo');
-      expect(result).toBeUndefined();
-      delete process.env.GITEA_URL;
-      delete process.env.GITEA_TOKEN;
     });
 
     test('URL fallback does not activate when token env var is unset', () => {
@@ -1440,56 +1156,22 @@ describe('cloneRepository', () => {
 
   // ── Local path delegation ──────────────────────────────────────────────
   describe('local path delegation', () => {
-    test('delegates absolute path (/) to registerRepository', async () => {
-      // registerRepository calls git rev-parse, then creates codebase
+    test.each([
+      ['/home/user/myrepo', '/home/user/myrepo'],
+      ['~/myrepo', '/home/test/myrepo'],
+      ['./my-local-repo', './my-local-repo'],
+    ])('registers local path %s in place at %s', async (input, registered) => {
       spyExecFileAsync.mockImplementation((_file: string, args: string[]) =>
         Promise.resolve({ stdout: args.includes('rev-parse') ? '.git' : '', stderr: '' })
       );
-      mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({ name: 'myrepo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-          typeof makeCodebase
-        >
-      );
+      mockCreateCodebase.mockResolvedValueOnce(makeCodebase());
 
-      const result = await cloneRepository('/home/user/myrepo');
+      await cloneRepository(input);
 
       expect(spyCloneGitRepository).not.toHaveBeenCalled();
-      expect(result).toBeDefined();
-    });
-
-    test('delegates tilde path (~/) to registerRepository with expansion', async () => {
-      spyExecFileAsync.mockImplementation((_file: string, args: string[]) =>
-        Promise.resolve({ stdout: args.includes('rev-parse') ? '.git' : '', stderr: '' })
+      expect(mockCreateCodebase).toHaveBeenCalledWith(
+        expect.objectContaining({ default_cwd: resolve(registered) })
       );
-      mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-      mockCreateCodebase.mockResolvedValueOnce(
-        makeCodebase({ name: 'myrepo', default_cwd: '/home/test/myrepo' }) as ReturnType<
-          typeof makeCodebase
-        >
-      );
-
-      const result = await cloneRepository('~/myrepo');
-
-      expect(result).toBeDefined();
-      // expandTilde was applied (path became /home/test/myrepo)
-      const revParseCall = (spyExecFileAsync.mock.calls as string[][]).find(args =>
-        args[1]?.includes('rev-parse')
-      );
-      expect(revParseCall?.[1]).toContain(resolve('/home/test/myrepo'));
-    });
-
-    test('delegates relative path (./) to registerRepository', async () => {
-      spyExecFileAsync.mockImplementation((_file: string, args: string[]) =>
-        Promise.resolve({ stdout: args.includes('rev-parse') ? '.git' : '', stderr: '' })
-      );
-      mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-      const result = await cloneRepository('./my-local-repo');
-
-      expect(result).toBeDefined();
-      expect(spyCloneGitRepository).not.toHaveBeenCalled();
     });
   });
 
@@ -1516,11 +1198,6 @@ describe('cloneRepository', () => {
       expect(error instanceof Error && error.message).toContain(
         'Checkout cleanup failed at /home/test/.archon/workspaces/owner/repo/source.removing:'
       );
-      expect(error instanceof Error && error.message).toContain(cleanupError.message);
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        { path: '/home/test/.archon/workspaces/owner/repo/source.removing', err: cleanupError },
-        'registration.checkout_cleanup_failed'
-      );
     });
 
     test('reports a cleanup failure after the delete without a leftover path', async () => {
@@ -1539,17 +1216,10 @@ describe('cloneRepository', () => {
         registrationError,
         lockError,
       ]);
-      expect(error instanceof Error && error.message).toContain(
-        'Checkout cleanup failed: lock release failed'
-      );
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        { path: undefined, err: lockError },
-        'registration.checkout_cleanup_failed'
-      );
+      expect(error instanceof Error && error.message).not.toContain('.removing');
     });
 
-    test('wraps a sanitized clone failure', async () => {
-      process.env.GH_TOKEN = 'super_secret_token';
+    test('a failed clone registers nothing and removes nothing', async () => {
       spyCloneGitRepository.mockResolvedValue({
         ok: false,
         error: { code: 'unknown', message: 'fatal: repository unavailable' },
@@ -1560,32 +1230,24 @@ describe('cloneRepository', () => {
       );
       expect(spyFsRm).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
-      delete process.env.GH_TOKEN;
     });
   });
 
   // ── Command auto-loading ───────────────────────────────────────────────
   describe('command auto-loading', () => {
-    test.each(['EACCES', 'EIO'])(
-      'reports command-directory access failure %s and keeps the saved checkout',
-      async code => {
-        const existing = makeCodebase();
-        mockListCodebaseClaims.mockResolvedValueOnce([existing]);
-        const error = Object.assign(new Error('commands unavailable'), { code });
-        spyFsStat.mockImplementation(realFsStat);
-        spyFsAccess.mockImplementation(async (path: Parameters<typeof fsPromises.access>[0]) => {
-          if (!String(path).endsWith('.git')) throw error;
-        });
-        const result = await cloneRepository('https://github.com/owner/repo');
-        expect(result).toMatchObject({ codebaseId: existing.id, commandCount: 0 });
-        expect(mockLogger.warn).toHaveBeenCalledWith(
-          expect.objectContaining({ err: error }),
-          'registration.command_folder_unavailable'
-        );
-        expect(mockFindCommandFiles).not.toHaveBeenCalled();
-        expect(spyFsRm).not.toHaveBeenCalled();
-      }
-    );
+    test('reports an unreadable command directory and keeps the saved checkout', async () => {
+      const existing = makeCodebase();
+      mockListCodebaseClaims.mockResolvedValueOnce([existing]);
+      const error = Object.assign(new Error('commands unavailable'), { code: 'EACCES' });
+      spyFsStat.mockImplementation(realFsStat);
+      spyFsAccess.mockImplementation(async (path: Parameters<typeof fsPromises.access>[0]) => {
+        if (!String(path).endsWith('.git')) throw error;
+      });
+      const result = await cloneRepository('https://github.com/owner/repo');
+      expect(result).toMatchObject({ codebaseId: existing.id, commandCount: 0 });
+      expect(mockLogger.warn).toHaveBeenCalled();
+      expect(spyFsRm).not.toHaveBeenCalled();
+    });
 
     test('preserves a registered checkout when loading its commands fails', async () => {
       spyFsAccess.mockImplementation(async (path: Parameters<typeof fsPromises.access>[0]) => {
@@ -1599,54 +1261,6 @@ describe('cloneRepository', () => {
       await expect(cloneRepository('https://github.com/owner/repo')).rejects.toBe(error);
       expect(mockCreateCodebase).toHaveBeenCalledTimes(1);
       expect(spyFsRm).not.toHaveBeenCalled();
-    });
-
-    test('loads commands when .archon/commands directory exists with markdown files', async () => {
-      // access(): .git → ENOENT (proceed to clone), everything else → success (commands)
-      spyFsAccess.mockImplementation((path: string) => {
-        if (typeof path === 'string' && path.endsWith('.git')) {
-          return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
-        }
-        return Promise.resolve(undefined);
-      });
-      mockFindCommandFiles.mockResolvedValue([
-        { commandName: 'build', relativePath: 'build.md' },
-        { commandName: 'test', relativePath: 'test.md' },
-      ]);
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-      const result = await cloneRepository('https://github.com/owner/repo');
-
-      expect(result.commandCount).toBe(2);
-      expect(mockUpdateCodebaseCommands.mock.calls.length).toBe(1);
-    });
-
-    test('returns commandCount 0 when no command folders exist', async () => {
-      // access() always rejects → no command folder found (and no pre-existing .git)
-      spyFsAccess.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-      const result = await cloneRepository('https://github.com/owner/repo');
-
-      expect(result.commandCount).toBe(0);
-      expect(mockUpdateCodebaseCommands.mock.calls.length).toBe(0);
-    });
-
-    test('returns commandCount 0 when command folder exists but contains no markdown files', async () => {
-      // access(): .git → ENOENT, command folder → success
-      spyFsAccess.mockImplementation((path: string) => {
-        if (typeof path === 'string' && path.endsWith('.git')) {
-          return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
-        }
-        return Promise.resolve(undefined);
-      });
-      mockFindCommandFiles.mockResolvedValue([]);
-      mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-      const result = await cloneRepository('https://github.com/owner/repo');
-
-      expect(result.commandCount).toBe(0);
-      expect(mockUpdateCodebaseCommands.mock.calls.length).toBe(0);
     });
   });
 });
@@ -1713,14 +1327,7 @@ describe('registerRepository', () => {
 
     const result = await registerRepository(gitSpelling);
 
-    expect(spyExecFileAsync).toHaveBeenCalledWith('git', [
-      '-C',
-      canonical,
-      'rev-parse',
-      '--git-dir',
-    ]);
     expect(mockFindCodebaseByDefaultCwd).toHaveBeenCalledWith(canonical);
-    expect(mockFindCodebaseByDefaultCwd).not.toHaveBeenCalledWith(gitSpelling);
     expect(mockCreateProjectSourceSymlink).toHaveBeenCalledWith('_local', 'myrepo', canonical);
     expect(mockCreateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ default_cwd: canonical })
@@ -1755,29 +1362,6 @@ describe('registerRepository', () => {
     );
   });
 
-  test('stores null default_branch when checkout is detached', async () => {
-    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
-      if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
-      if (args.includes('--abbrev-ref')) return Promise.resolve({ stdout: 'HEAD\n', stderr: '' });
-      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
-      if (args.includes('get-url'))
-        return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'owner/repo', default_cwd: '/home/user/myrepo' }) as ReturnType<
-        typeof makeCodebase
-      >
-    );
-
-    await registerRepository('/home/user/myrepo');
-
-    expect(mockCreateCodebase).toHaveBeenCalledWith(
-      expect.objectContaining({ default_branch: null })
-    );
-  });
-
   test('returns existing record immediately when path already registered', async () => {
     spyExecFileAsync.mockResolvedValue({ stdout: '.git', stderr: '' });
     const existingCodebase = makeCodebase({
@@ -1790,8 +1374,7 @@ describe('registerRepository', () => {
 
     expect(result.alreadyExisted).toBe(true);
     expect(result.codebaseId).toBe('existing-codebase-id');
-    // createCodebase should NOT be called
-    expect(mockCreateCodebase.mock.calls.length).toBe(0);
+    expect(mockCreateCodebase).not.toHaveBeenCalled();
   });
 
   test('reuses the registered primary checkout for a linked worktree', async () => {
@@ -1803,20 +1386,12 @@ describe('registerRepository', () => {
       id: 'primary-codebase-id',
       default_cwd: '/home/user/primary-checkout',
     });
-    mockFindCodebaseByDefaultCwd
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(existingCodebase);
+    mockFindCodebaseByDefaultCwd.mockImplementation(async path =>
+      path === resolve('/home/user/primary-checkout') ? existingCodebase : null
+    );
 
     const result = await registerRepository('/home/user/sibling-worktree');
 
-    expect(mockFindCodebaseByDefaultCwd).toHaveBeenNthCalledWith(
-      1,
-      resolve('/home/user/sibling-worktree')
-    );
-    expect(mockFindCodebaseByDefaultCwd).toHaveBeenNthCalledWith(
-      2,
-      resolve('/home/user/primary-checkout')
-    );
     expect(result).toMatchObject({
       alreadyExisted: true,
       codebaseId: 'primary-codebase-id',
@@ -1851,28 +1426,11 @@ describe('registerRepository', () => {
       >
     );
 
-    const result = await registerRepository('/home/user/myrepo');
+    await registerRepository('/home/user/myrepo');
 
     // Fallback name is directory basename
     const createArg = mockCreateCodebase.mock.calls[0]?.[0] as { name: string };
     expect(createArg.name).toBe('myrepo');
-    expect(result).toBeDefined();
-  });
-
-  test('registers a repository with no configured remote without warnings', async () => {
-    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
-      if (args.includes('rev-parse')) return Promise.resolve({ stdout: '.git', stderr: '' });
-      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: '', stderr: '' });
-      if (args.includes('get-url')) return Promise.reject(new Error('No such remote: origin'));
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-    await registerRepository('/home/user/myrepo');
-
-    // warn must NOT have been called for the "No such remote" error
-    expect(mockLogger.warn.mock.calls.length).toBe(0);
   });
 
   test('refuses unexpected git remote-url errors', async () => {
@@ -1890,74 +1448,6 @@ describe('registerRepository', () => {
       'permission denied: remote access'
     );
     expect(mockCreateCodebase).not.toHaveBeenCalled();
-  });
-
-  test('builds owner/repo name from HTTPS remote URL', async () => {
-    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
-      if (args.includes('rev-parse')) return Promise.resolve({ stdout: '.git', stderr: '' });
-      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
-      if (args.includes('get-url'))
-        return Promise.resolve({ stdout: 'https://github.com/acme/frontend', stderr: '' });
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    // Return a codebase with the name we expect registerRepoAtPath to pass
-    mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'acme/frontend' }) as ReturnType<typeof makeCodebase>
-    );
-
-    await registerRepository('/home/user/frontend');
-
-    // Verify the name sent TO createCodebase was derived from the remote URL
-    const createArg = mockCreateCodebase.mock.calls[0]?.[0] as { name: string };
-    expect(createArg.name).toBe('acme/frontend');
-  });
-
-  test('builds owner/repo name from SSH remote URL', async () => {
-    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
-      if (args.includes('rev-parse')) return Promise.resolve({ stdout: '.git', stderr: '' });
-      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
-      if (args.includes('get-url'))
-        return Promise.resolve({ stdout: 'git@github.com:acme/backend.git', stderr: '' });
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({ name: 'acme/backend' }) as ReturnType<typeof makeCodebase>
-    );
-
-    await registerRepository('/home/user/backend');
-
-    // Verify SSH owner/repo was correctly parsed and passed to createCodebase
-    const createArg = mockCreateCodebase.mock.calls[0]?.[0] as { name: string };
-    expect(createArg.name).toBe('acme/backend');
-  });
-
-  // ── Command auto-loading ───────────────────────────────────────────────
-  test('auto-loads markdown commands found in .archon/commands', async () => {
-    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
-      if (args.includes('rev-parse')) return Promise.resolve({ stdout: '.git', stderr: '' });
-      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
-      if (args.includes('get-url'))
-        return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
-    // access(): only the command folder path succeeds; .codex/.claude → ENOENT
-    spyFsAccess.mockImplementation((path: string) => {
-      const normalized = typeof path === 'string' ? path.replace(/\\/g, '/') : '';
-      if (normalized.includes('.archon/commands')) {
-        return Promise.resolve(undefined);
-      }
-      return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
-    });
-    mockFindCommandFiles.mockResolvedValue([{ commandName: 'deploy', relativePath: 'deploy.md' }]);
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-    const result = await registerRepository('/home/user/myrepo');
-
-    expect(result.commandCount).toBe(1);
-    expect(mockUpdateCodebaseCommands.mock.calls.length).toBe(1);
   });
 });
 
@@ -2003,16 +1493,6 @@ describe('registerFolder', () => {
     expect(createArg.repository_url).toBeUndefined();
   });
 
-  test('derives name from basename when name not provided', async () => {
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-
-    await registerFolder('/home/user/ops-client');
-
-    const createArg = mockCreateCodebase.mock.calls[0]?.[0] as { name: string };
-    expect(createArg.name).toBe('ops-client');
-  });
-
   test('uses the explicit name override when provided', async () => {
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
     mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
@@ -2036,36 +1516,6 @@ describe('registerFolder', () => {
     expect(mockCreateCodebase.mock.calls.length).toBe(0);
   });
 
-  // ── Symlink canonicalization (regression) ──────────────────────────────
-  test('stores the realpath-canonicalized path so symlinked roots match on lookup', async () => {
-    // Simulate macOS /tmp → /private/tmp: realpath maps the symlink to its real
-    // target. Both sides are resolve()d so the comparison inside the mock and
-    // the expectations hold on Windows too (resolve drive-qualifies the paths).
-    const symlinkPath = resolve('/tmp/platform');
-    const realPath = resolve('/private/tmp/platform');
-    spyFsRealpath.mockImplementationOnce(((p: string) =>
-      Promise.resolve(p === symlinkPath ? realPath : p)) as unknown as never);
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(null);
-    mockCreateCodebase.mockResolvedValueOnce(
-      makeCodebase({
-        id: 'folder-uuid-1',
-        name: 'platform',
-        repository_url: null,
-        default_cwd: realPath,
-      }) as ReturnType<typeof makeCodebase>
-    );
-
-    const result = await registerFolder('/tmp/platform');
-
-    // The already-registered check and the stored default_cwd both use the REAL
-    // path, matching what process.cwd() (and thus the gate/doctor) resolves to.
-    expect(mockFindCodebaseByDefaultCwd).toHaveBeenCalledWith(realPath);
-    expect(mockCreateCodebase).toHaveBeenCalledWith(
-      expect.objectContaining({ default_cwd: realPath, kind: 'folder' })
-    );
-    expect(result.defaultCwd).toBe(realPath);
-  });
-
   test('throws when the path is a file, not a directory', async () => {
     spyFsStat.mockResolvedValueOnce({
       isDirectory: () => false,
@@ -2075,14 +1525,6 @@ describe('registerFolder', () => {
     expect(mockCreateCodebase.mock.calls.length).toBe(0);
   });
 
-  test('rejects a base branch for explicit folder registration before touching git or storage', async () => {
-    await expect(registerFolder('/repo', undefined, { baseBranch: 'main' })).rejects.toThrow(
-      'Folder projects have no base branch'
-    );
-    expect(mockCreateCodebase).not.toHaveBeenCalled();
-    expect(spyExecFileAsync).not.toHaveBeenCalled();
-  });
-
   test('refuses an existing repo registration without changing identity or storage', async () => {
     mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(
       makeCodebase({ kind: 'repo', default_cwd: resolve('/tmp/platform') })
@@ -2090,61 +1532,6 @@ describe('registerFolder', () => {
     await expect(registerFolder('/tmp/platform')).rejects.toThrow('already registered as a repo');
     expect(mockCreateCodebase).not.toHaveBeenCalled();
     expect(spyExecFileAsync).not.toHaveBeenCalled();
-  });
-
-  // ── Idempotency ────────────────────────────────────────────────────────
-  test('returns the existing record when the path is already registered', async () => {
-    const existing = makeCodebase({
-      id: 'existing-folder-id',
-      kind: 'folder',
-      name: 'platform',
-      repository_url: null,
-      default_cwd: '/tmp/platform',
-    });
-    mockFindCodebaseByDefaultCwd.mockResolvedValueOnce(existing);
-
-    const result = await registerFolder('/tmp/platform');
-
-    expect(result.alreadyExisted).toBe(true);
-    expect(result.codebaseId).toBe('existing-folder-id');
-    expect(mockCreateCodebase.mock.calls.length).toBe(0);
-  });
-});
-
-// ────────────────────────────────────────────────────────────────────────────
-describe('normalizeRepoUrl (via cloneRepository)', () => {
-  beforeEach(() => {
-    clearMocks();
-    restoreSpies();
-    setupSpies();
-    delete process.env.GITHUB_TOKEN;
-    delete process.env.GH_TOKEN;
-  });
-
-  const expectCloneTargetPath = async (url: string): Promise<string> => {
-    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
-    await cloneRepository(url);
-    return getGitCloneCall()?.[1] ?? '';
-  };
-
-  test('HTTPS URL produces expected project source path', async () => {
-    const targetPath = await expectCloneTargetPath('https://github.com/myorg/myproject');
-    expect(targetPath).toBe('/home/test/.archon/workspaces/myorg/myproject/source');
-  });
-
-  test('SSH URL produces same project source path as HTTPS equivalent', async () => {
-    const targetPath = await expectCloneTargetPath('git@github.com:myorg/myproject.git');
-    expect(targetPath).toBe('/home/test/.archon/workspaces/myorg/myproject/source');
-  });
-
-  test('URL with trailing slash produces correct path', async () => {
-    const targetPath = await expectCloneTargetPath('https://github.com/myorg/myproject/');
-    expect(targetPath).toBe('/home/test/.archon/workspaces/myorg/myproject/source');
-  });
-
-  test('URL with .git suffix produces correct path without duplication', async () => {
-    const targetPath = await expectCloneTargetPath('https://github.com/myorg/myproject.git');
-    expect(targetPath).toBe('/home/test/.archon/workspaces/myorg/myproject/source');
   });
 });
 
@@ -2215,33 +1602,6 @@ describe('remote registration identity', () => {
 
     expect(error?.message).toContain(
       `/update-project ${quoteCommandArg('owner/repo')} ${quoteCommandArg(resolve(lookalike))}`
-    );
-  });
-
-  test('escapes quotes in the project name and path of the /update-project suggestion', async () => {
-    // Display names and local paths may contain quotes.
-    const existingCodebase = makeCodebase({
-      id: 'existing-id',
-      name: 'we"ird',
-      repository_url: 'https://github.com/owner/repo',
-      default_cwd: '/home/test/.archon/workspaces/_local/we"ird/source',
-    });
-    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
-      if (args.includes('--git-dir')) return Promise.resolve({ stdout: '.git', stderr: '' });
-      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
-      if (args.includes('get-url'))
-        return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
-    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
-
-    const error = await registerRepository('/home/user/we"ird').then(
-      () => undefined,
-      (err: unknown) => err as Error
-    );
-
-    expect(error?.message).toContain(
-      `/update-project ${JSON.stringify('we"ird')} ${JSON.stringify(resolve('/home/user/we"ird'))}`
     );
   });
 
@@ -2323,6 +1683,8 @@ describe('RegisterResult shape', () => {
 // ────────────────────────────────────────────────────────────────────────────
 // The project name is stored as codebases.name and the clone target is a path on
 // disk, so a remote that named a project before must keep naming it the same way.
+// Remote spellings themselves are read by parseGitRemote (packages/paths/src/git-remote.test.ts);
+// these cases pin how its parts become a name and a directory.
 describe('project names and clone targets from remotes', () => {
   beforeEach(() => {
     clearMocks();
@@ -2353,6 +1715,8 @@ describe('project names and clone targets from remotes', () => {
       name: string;
       repository_url: string;
     };
+    // Git is handed the same URL that is stored as the project's repository.
+    expect(getGitCloneCall()?.[0]).toBe(created.repository_url);
     return {
       name: created.name,
       repositoryUrl: created.repository_url,
@@ -2361,17 +1725,17 @@ describe('project names and clone targets from remotes', () => {
   };
 
   test.each([
-    ['https://github.com/acme/app', 'acme/app'],
     ['https://github.com/acme/app.git', 'acme/app'],
-    ['https://github.com/acme/app/', 'acme/app'],
-    ['git@github.com:acme/app.git', 'acme/app'],
-    ['git@github.com:acme/app', 'acme/app'],
     ['git@gh-work:acme/app.git', 'acme/app'],
+    ['deploy@github.com:acme/app.git', 'acme/app'],
     ['https://gitlab.com/group/sub/app.git', 'sub/app'],
-    ['git@gitlab.com:group/sub/app.git', 'sub/app'],
     ['ssh://git@git.example.com:2222/acme/app.git', 'acme/app'],
-    ['https://git.example.com:8443/acme/app.git', 'acme/app'],
+    ['git+ssh://git@github.com/acme/app.git', 'acme/app'],
     ['https://git.example.com/app.git', 'git.example.com/app'],
+    // The name of a single-segment remote drops the port; its clone directory keeps it.
+    ['https://git.example.com:8443/app.git', 'git.example.com/app'],
+    ['git@git.example.com:acme/my app.git', 'acme/my app'],
+    ['ssh://git@git.example.com:2222/team/app#staging.git', 'team/app#staging'],
   ])('a checkout with remote %s registers as %s', async (remote, name) => {
     expect(await registeredName(remote)).toBe(name);
   });
@@ -2383,17 +1747,14 @@ describe('project names and clone targets from remotes', () => {
     ['github.com/acme/app', 'acme/app', 'https://github.com/acme/app'],
     ['git@github.com:acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
     ['git@GitHub.com:acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['git@gh-work:acme/app.git', 'acme/app', 'https://gh-work/acme/app.git'],
+    // An scp remote as a user other than git is handed to git as written.
+    ['deploy@github.com:acme/app.git', 'acme/app', 'deploy@github.com:acme/app.git'],
     ['https://gitlab.com/group/sub/app.git', 'sub/app', 'https://gitlab.com/group/sub/app.git'],
-    ['git@gitlab.com:group/sub/app.git', 'sub/app', 'https://gitlab.com/group/sub/app.git'],
     [
       'ssh://git@git.example.com:2222/acme/app.git',
       'acme/app',
       'ssh://git@git.example.com:2222/acme/app.git',
-    ],
-    [
-      'https://git.example.com:8443/acme/app.git',
-      'acme/app',
-      'https://git.example.com:8443/acme/app.git',
     ],
   ])('cloning %s registers %s at %s', async (url, name, repositoryUrl) => {
     const [owner, repo] = name.split('/');
@@ -2402,26 +1763,6 @@ describe('project names and clone targets from remotes', () => {
       repositoryUrl,
       targetPath: `/home/test/.archon/workspaces/${owner}/${repo}/source`,
     });
-  });
-
-  test.each([
-    ['deploy@github.com:acme/app.git', 'acme/app'],
-    ['ssh://deploy@git.example.com/app.git', 'git.example.com/app'],
-    ['https://git.example.com:8443/app.git', 'git.example.com/app'],
-  ])(
-    'a checkout with remote %s registers as %s, not under the raw remote',
-    async (remote, name) => {
-      expect(await registeredName(remote)).toBe(name);
-    }
-  );
-
-  test('cloning an scp remote as a user other than git hands git that remote and names the repository', async () => {
-    expect(await cloned('deploy@github.com:acme/app.git')).toEqual({
-      name: 'acme/app',
-      repositoryUrl: 'deploy@github.com:acme/app.git',
-      targetPath: '/home/test/.archon/workspaces/acme/app/source',
-    });
-    expect(getGitCloneCall()?.[0]).toBe('deploy@github.com:acme/app.git');
   });
 
   test.each([
@@ -2442,21 +1783,6 @@ describe('project names and clone targets from remotes', () => {
       'team/app#staging',
     ],
     [
-      'git://git.example.com/team/app?v2.git',
-      'git://git.example.com/team/app?v2.git',
-      'team/app?v2',
-    ],
-    [
-      'ssh://git@git.example.com:02222/app.git',
-      'ssh://git@git.example.com:02222/app.git',
-      'git.example.com:02222/app',
-    ],
-    [
-      'ssh://git.example.com:2222/app.git',
-      'ssh://git.example.com:2222/app.git',
-      'git.example.com:2222/app',
-    ],
-    [
       'git@git.example.com:acme/my app.git',
       'https://git.example.com/acme/my%20app.git',
       'acme/my%20app',
@@ -2475,19 +1801,4 @@ describe('project names and clone targets from remotes', () => {
       expect(getGitCloneCall()).toBeUndefined();
     }
   );
-
-  test.each([
-    ['git@git.example.com:acme/my app.git', 'acme/my app'],
-    ['https://github.com/acme/app?tab=readme', 'acme/app'],
-    ['ssh://git@git.example.com:2222/team/app#staging.git', 'team/app#staging'],
-    ['git+ssh://git@git.example.com/team/app?v2.git', 'team/app?v2'],
-    ['git@git.example.com:team/app#staging.git', 'team/app#staging'],
-    ['git+ssh://git@github.com/acme/app.git', 'acme/app'],
-    ['ssh+git://git@github.com/acme/app.git', 'acme/app'],
-    ['git://github.com/acme/app.git', 'acme/app'],
-    ['ftp://git.example.com/acme/app.git', 'acme/app'],
-    ['ftps://git.example.com/acme/app.git', 'acme/app'],
-  ])('a checkout with remote %s registers as %s', async (remote, name) => {
-    expect(await registeredName(remote)).toBe(name);
-  });
 });

@@ -31,7 +31,9 @@ const run: WorkflowRun = {
   item_id: null,
 };
 const close = mock(async () => {});
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
 mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: async () => ({ close }),
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));
@@ -59,7 +61,9 @@ test('a continuation refused for capacity waits for capacity instead of failing'
   const admission = await resumeWorkflowContinuation(
     {
       engine,
-      deps: { store: { getWorkflowRun: async () => run } },
+      deps: {
+        store: { getWorkflowRun: async () => run, readCheckoutRefusal: async () => undefined },
+      },
       records: {},
     } as unknown as import('./host-store').WorkflowHost,
     run.id,

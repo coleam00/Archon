@@ -33,6 +33,7 @@ import { getDatabase, getDialect, pool } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
 import { stepRun } from './item-step';
+import { closeObserverFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
 
@@ -417,6 +418,7 @@ export async function deleteOldWorkflowRuns(
         const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
         const list = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
         await recordItemsMovedOn(query, ids);
+        await closeObserverFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
@@ -716,6 +718,7 @@ export async function deleteWorkflowRun(id: string): Promise<void> {
         );
       }
       await recordItemsMovedOn(query, [id]);
+      await closeObserverFailuresBefore(query, [id]);
       await query('DELETE FROM remote_agent_workflow_events WHERE workflow_run_id = $1', [id]);
       await query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [id]);
     });

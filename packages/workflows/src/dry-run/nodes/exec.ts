@@ -103,7 +103,9 @@ export async function executeCodeNode(
         retention: { standalone: true },
       });
     } catch (error) {
-      return { error: codeNodeFailure(node, command, error as RawSubprocessRejection) };
+      return {
+        error: codeNodeFailure(node, command, ctx.execWorkspace, error as RawSubprocessRejection),
+      };
     }
     // The real run's gate, so a fixture cannot pass a node whose stdout the engine would reject.
     return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), result.credentialValues);
@@ -112,12 +114,17 @@ export async function executeCodeNode(
   }
 }
 
-function codeNodeFailure(node: ExecNode, command: string, err: RawSubprocessRejection): string {
+function codeNodeFailure(
+  node: ExecNode,
+  command: string,
+  cwd: string,
+  err: RawSubprocessRejection
+): string {
   const label = `${node.runtime === 'sh' ? 'Bash' : 'Script'} node '${node.id}'`;
   if (isSubprocessTimeout(err))
     return `${label} timed out after ${String(node.timeout ?? 300_000)}ms`;
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
-  const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label);
+  const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;
   const { userMessage } = formatSubprocessFailure(err, label);
   return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;

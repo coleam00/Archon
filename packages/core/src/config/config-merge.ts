@@ -339,14 +339,10 @@ function mergeRepoProjectSettings(result: MergedConfig, repo: RepoConfig): void 
 /** Base branch, remote and docs path from the repo's worktree and docs settings. */
 function mergeRepoWorktreeSettings(result: MergedConfig, repo: RepoConfig): void {
   // Propagate base branch for $BASE_BRANCH substitution in workflow commands
-  if (repo.worktree?.baseBranch?.trim()) {
-    result.baseBranch = repo.worktree.baseBranch.trim();
-  }
+  if (repo.worktree?.baseBranch) result.baseBranch = repo.worktree.baseBranch;
 
   // Pass remote to callers for git fetch/push operations
-  if (repo.worktree?.remote?.trim()) {
-    result.remote = repo.worktree.remote.trim();
-  }
+  if (repo.worktree?.remote) result.remote = repo.worktree.remote;
 
   // Propagate docs path for $DOCS_DIR substitution in workflow commands
   if (repo.docs?.path !== undefined) {

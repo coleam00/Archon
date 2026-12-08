@@ -1566,6 +1566,9 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
       nodes: [sh('x'), sh('y', ['x'])],
     });
     expect(refusals(counted)[0].data).toMatchObject({ reason: 'work_units_exhausted', node: 'y' });
+    expect(exitReason(counted)).toBe('budget_refused');
+    // No AI attempt ran, so the refused run records no cost.
+    expect(runUsageWrites(counted).some(write => 'total_cost_usd' in write)).toBe(false);
   });
 
   it('admits an approval rework attempt like any other attempt', async () => {
@@ -1831,16 +1834,6 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
       }
     }
   );
-
-  it('records no run cost when a run without AI attempts is refused', async () => {
-    const store = await run({
-      name: 'bash-refused',
-      budget: { max_work_units: 1 },
-      nodes: [sh('x'), sh('y', ['x'])],
-    });
-    expect(exitReason(store)).toBe('budget_refused');
-    expect(runUsageWrites(store).some(write => 'total_cost_usd' in write)).toBe(false);
-  });
 
   it('leaves an unbudgeted run untouched', async () => {
     providerCosts(0.1);

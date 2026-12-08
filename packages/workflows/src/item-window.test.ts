@@ -153,6 +153,7 @@ function source(world: World = {}): ItemWindowSource {
         return { item, runs, descendantIds: [] };
       },
       listEventsForRuns: async () => new Map(),
+      getWorkflowRunsByIds: async () => [],
       listAttentionQueueRows: async () => [],
       getWorkflowRun: async () => null,
       getWorkflowRunForAttention: async () => null,
@@ -202,6 +203,22 @@ function source(world: World = {}): ItemWindowSource {
 const NOVEMBER = { since: '2026-11-01T00:00:00Z', until: '2026-12-01T00:00:00Z' };
 
 describe('reading items over a window', () => {
+  test('lists each run with its recorded totals and reads no node events for them', async () => {
+    const scoped = source();
+    const asked = new Set<string>();
+    scoped.store.listEventsForRuns = async (_ids, types) => {
+      for (const type of types) asked.add(type);
+      return new Map();
+    };
+    const page = await readItemWindow(scoped, PROJECT, NOVEMBER);
+    expect(page.items[0].runs[0].spend).toEqual({
+      usd: null,
+      inputTokens: null,
+      outputTokens: null,
+    });
+    expect([...asked].filter(type => type.startsWith('node_'))).toEqual([]);
+  });
+
   test('returns exactly the items with a run in the window, each with all its runs in start order', async () => {
     const page = await readItemWindow(source(), PROJECT, NOVEMBER);
     expect(page.window).toEqual({

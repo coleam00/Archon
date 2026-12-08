@@ -164,6 +164,10 @@ describe('config file schema', () => {
     ['repo', 'container:\n  image: 3\n', 'container.image', 'repo'],
     ['repo', 'container:\n  pidsLimit: 10.5\n', 'container.pidsLimit', 'repo'],
     ['repo', 'worktree:\n  initSubmodules: nope\n', 'worktree.initSubmodules', 'repo'],
+    ['repo', 'worktree:\n  baseBranch: "  "\n', 'worktree.baseBranch', 'repo'],
+    ['repo', 'worktree:\n  remote: ""\n', 'worktree.remote', 'repo'],
+    ['repo', 'worktree:\n  path: " "\n', 'worktree.path', 'repo'],
+    ['repo', 'worktree:\n  copyFiles: [.env, " "]\n', 'worktree.copyFiles.1', 'repo'],
     ['global', 'concurrency:\n  runs: 1.5\n', 'concurrency.runs', 'global'],
     ['global', 'concurrency:\n  runs: 0\n', 'concurrency.runs', 'global'],
     ['global', 'concurrency:\n  resources:\n    gpu: 0\n', 'concurrency.resources.gpu', 'global'],
@@ -174,12 +178,56 @@ describe('config file schema', () => {
       'global',
     ],
     ['global', 'concurrency:\n  maxConversations:\n', 'concurrency.maxConversations', 'global'],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: [acme]\n',
+      'githubApp.tokenRepositories.acme/factory.0',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    _folder/platform: [acme/widgets]\n',
+      'githubApp.tokenRepositories._folder/platform',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: installation\n',
+      'githubApp.tokenRepositories.acme/factory',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/*: [acme/widgets]\n',
+      'githubApp.tokenRepositories.acme/*',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: [acme/*]\n    Acme/Factory: []\n',
+      'githubApp.tokenRepositories.Acme/Factory',
+      'global',
+    ],
   ])('refuses a wrong value (%s file: %j), naming %s', async (_file, text, key, where) => {
     if (where === 'repo') files('', text);
     else files(text);
     await expect(
       where === 'repo' ? loadRepoConfig('/repo') : loadGlobalConfig(true)
     ).rejects.toThrow(key);
+  });
+
+  test('worktree names and paths load without their surrounding spaces', async () => {
+    files(
+      '',
+      'worktree:\n  baseBranch: " main "\n  remote: " upstream "\n  path: " .worktrees "\n  copyFiles: [" .env "]\n  linkFiles: [" .cache "]\n'
+    );
+    expect((await loadRepoConfig('/repo')).worktree).toEqual({
+      baseBranch: 'main',
+      remote: 'upstream',
+      path: '.worktrees',
+      copyFiles: ['.env'],
+      linkFiles: ['.cache'],
+    });
   });
 
   test('a block written with nothing under it sets nothing', async () => {
@@ -232,6 +280,21 @@ describe('config file schema', () => {
       files('', `env:\n  TOKEN: ${token}\n  broken: [\n`);
       const message = await refusal(() => loadRepoConfig('/repo'));
       expect(message).toContain(join('/repo', '.archon', 'config.yaml'));
+      expect(message).not.toContain(token);
+    });
+
+    test.each([
+      ['a blank copied path', `copyFiles: [${token}, " "]`, ['worktree.copyFiles.1']],
+      [
+        'linked paths that overlap a copied one',
+        `copyFiles: [${token}]\n  linkFiles: [${token}, " ${token} "]`,
+        ['linkFiles.0', 'linkFiles.1'],
+      ],
+    ])('%s in a repository worktree block', async (_case, setting, keys) => {
+      files('', `worktree:\n  ${setting}\n`);
+      const message = await refusal(() => loadRepoConfig('/repo'));
+      expect(message).toContain(join('/repo', '.archon', 'config.yaml'));
+      for (const key of keys) expect(message).toContain(key);
       expect(message).not.toContain(token);
     });
 

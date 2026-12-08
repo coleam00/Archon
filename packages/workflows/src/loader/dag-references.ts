@@ -57,11 +57,8 @@ import { z } from 'zod';
  *                      the node's output text with the validated JSON document. So
  *                      declaring one is both the fix (compare a field) and the opt-out
  *                      (the whole output is then a document the author controls, not
- *                      prose). `loop:` joined this group in #2563 — it runs its own
- *                      sendQuery, so the schema reaches the provider and each iteration's
- *                      payload is validated against it. Before that it was its own kind,
- *                      because the field was dropped at parse and declaring one was a
- *                      no-op; that is no longer true and the separate kind is gone.
+ *                      prose). A `loop:` runs its own sendQuery, so the schema reaches
+ *                      the provider and each iteration's payload is validated against it.
  *   'loop-group'     — `loop_group:`: `output_format` survives the transform here too,
  *                      but the group never calls the provider itself — its completion
  *                      returns `output: lastIterationOutput` with no `structuredOutput`
@@ -78,11 +75,6 @@ import { z } from 'zod';
  * leave the same hazard reachable by moving the prompt.
  */
 function freeFormAiProducerKind(node: DagNode): 'schema-capable' | 'loop-group' | null {
-  // A `loop:` node is schema-capable since #2563: it makes its own sendQuery, so a
-  // declared `output_format` reaches the provider and its output becomes the
-  // validated JSON — exactly like a prompt/command node. It therefore gets the same
-  // verdict and the same remedy, and there is no longer a separate 'loop' kind. (A
-  // `loop_group:` still has none of that: it never calls the provider itself.)
   if (isLoopGroupNode(node)) return 'loop-group';
   if (!isLoopNode(node) && !isAgentNode(node)) return null;
   return node.output_format === undefined ? 'schema-capable' : null;

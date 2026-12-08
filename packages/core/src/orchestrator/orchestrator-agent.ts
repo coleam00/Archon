@@ -6,6 +6,11 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
+import {
+  executionUserIdOf,
+  requireStartActor,
+  type StartActor,
+} from '../operations/run-authorization';
 import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import {
@@ -43,6 +48,7 @@ import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/sch
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
+import { startFailureKind } from '../operations/workflow/launch-outcome';
 import {
   type ChatTurn,
   type ChatTurnInput,
@@ -75,6 +81,9 @@ import {
   type ResolvedGate,
 } from './workflow-dispatch';
 
+/** A message whose sender is known, or who has none by design. */
+type MessageContext = HandleMessageContext & { readonly actor: StartActor };
+
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
 /**
@@ -87,17 +96,26 @@ export async function handleMessage(
   platform: IPlatformAdapter,
   conversationId: string,
   message: string,
-  context: HandleMessageContext
+  received: HandleMessageContext
 ): Promise<void> {
-  const { issueContext, threadContext, parentConversationId, attachedFiles, actor, workflowName } =
-    context;
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
   // AI turn. Mirrors the trim already done inside commandHandler.parseCommand.
   const trimmedMessage = message.trim();
   try {
+    // First, and for commands too: a message refused later would leave a conversation
+    // without an owner.
+    const context: MessageContext = { ...received, actor: requireStartActor(received.actor) };
+    const {
+      issueContext,
+      threadContext,
+      parentConversationId,
+      attachedFiles,
+      actor,
+      workflowName,
+    } = context;
+    const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
     const parsed =
@@ -242,7 +260,7 @@ export async function handleMessage(
       conversation,
       message,
       trimmedMessage,
-      userId,
+      senderUserId: userId,
       codebases,
       workflows,
       config,
@@ -298,6 +316,10 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
+    received.onLaunchOutcome?.({
+      started: false,
+      refusal: { kind: startFailureKind(err), message: userMessage },
+    });
   }
 }
 
@@ -307,7 +329,7 @@ async function dispatchPendingLaunch(
   conversation: Conversation,
   launch: ChatLaunch | null,
   turn: Pick<ChatTurn, 'failed' | 'stopped'>,
-  context: HandleMessageContext
+  context: MessageContext
 ): Promise<void> {
   // After the gate continuation: a launch has committed nothing yet, so unlike a resolved
   // gate it is dropped when the turn throws, ends in an error result, or is stopped by the
@@ -374,7 +396,7 @@ async function runChatTurn(
   input: Omit<ChatTurnInput, 'turn'>,
   gateResolution: { resolved: ResolvedGate | null },
   codebase: Codebase | null,
-  context: HandleMessageContext,
+  context: MessageContext,
   providerKey: string
 ): Promise<ChatTurn> {
   const { platform, conversationId, conversation, aiClient, requestOptions } = input;
@@ -474,12 +496,18 @@ async function handleDeterministicCommand(
   message: string,
   conversation: Conversation,
   parsed: ReturnType<typeof commandHandler.parseCommand> | undefined,
-  context: HandleMessageContext
+  context: MessageContext
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;
   const deliverCommandResult = async (result: CommandResult): Promise<void> => {
     await platform.sendMessage(conversationId, result.message);
-    if (!result.workflow) return;
+    if (!result.workflow) {
+      context.onLaunchOutcome?.({
+        started: false,
+        refusal: { kind: 'workflow_unavailable', message: result.message },
+      });
+      return;
+    }
     await handleWorkflowRunCommand(
       platform,
       conversationId,
@@ -496,6 +524,7 @@ async function handleDeterministicCommand(
         // Between-run continuation (#2747), same channel.
         adoptRunId: context.workflowAdoptRunId,
         supersedesRunId: context.workflowSupersedesRunId,
+        reportLaunch: context.onLaunchOutcome,
       }
     );
   };

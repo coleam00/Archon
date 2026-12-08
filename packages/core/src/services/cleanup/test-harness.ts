@@ -187,6 +187,7 @@ export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
 export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReachedBy>();
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   GitFailure,
   getGitCheckoutIdentity: async () => ({
     gitDir: '/workspace/repo',
@@ -196,6 +197,9 @@ mock.module('@archon/git', () => ({
   countCommitsNotReachedBy: mockCountCommitsNotReachedBy,
   execFileAsync: mockExecFileAsync,
   hasUncommittedChangesStrict: mockHasUncommittedChanges,
+  // The copy-aware read answers as the strict mock does; real git proves the copy rule.
+  readUncommittedWork: async (path: Git.WorktreePath) =>
+    (await mockHasUncommittedChanges(path)) ? 'work' : 'none',
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
@@ -285,9 +289,9 @@ export const mockListActiveContainerEnvironments =
   mock<typeof IsolationEnvironmentDb.listActiveContainerEnvironments>();
 // The real settlement list, read before the module is mocked, so the mocks below cannot
 // drift from the statuses production derives from the workflow-run schema.
-const { SETTLEABLE_WORKFLOW_STATUSES } = await import('../../db/isolation-env-users');
+const isolationEnvUsers = { ...(await import('../../db/isolation-env-users')) };
 const isSettleable = (status: string): boolean =>
-  (SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
+  (isolationEnvUsers.SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
 
 export const mockGetWaitingHandoffOfEnv = mock<() => Promise<WaitingHandoff | null>>();
 async function readCheckoutHolders(
@@ -306,9 +310,9 @@ async function readCheckoutHolders(
   };
 }
 mock.module('../../db/isolation-env-users', () => ({
+  ...isolationEnvUsers,
   readCheckoutHolders,
   readClaimableRunPaths: mock(async () => []),
-  SETTLEABLE_WORKFLOW_STATUSES,
 }));
 
 // The lease as the database runs it: the holder read inside the claim, unless forced.

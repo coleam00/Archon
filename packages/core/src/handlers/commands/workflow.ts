@@ -24,6 +24,7 @@ import {
   resumeWorkflowRun,
 } from './workflow-runs';
 import { approveWorkflowRun, rejectWorkflowRun, respondToWorkflowRun } from './workflow-gates';
+import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 
 export async function handleWorkflowCommand(
   operations: WorkflowOperations,
@@ -190,7 +191,8 @@ async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> 
   const codebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
-  return codebase ? (conversation.cwd ?? codebase.default_cwd) : getArchonWorkspacesPath();
+  const cwd = codebase ? (conversation.cwd ?? codebase.default_cwd) : getArchonWorkspacesPath();
+  return (await resolveWorkflowSourceRoot(cwd)) ?? cwd;
 }
 
 /**

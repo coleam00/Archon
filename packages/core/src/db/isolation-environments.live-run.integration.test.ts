@@ -14,6 +14,11 @@
  */
 import type { FailedRunRelease } from '@archon/isolation';
 import { describe, test, expect, mock } from 'bun:test';
+import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { resolveCheckoutPath } from '@archon/workflows/checkout-path';
 import { isolationStatusReadTests } from './isolation-status-read-harness';
 
 const paths = await import('@archon/paths');
@@ -40,7 +45,7 @@ mock.module('./connection', () => ({
 }));
 
 const { create } = await import('./isolation-environments');
-const { readCheckoutHolders } = await import('./isolation-env-users');
+const { listCheckoutPaths, readCheckoutHolders } = await import('./isolation-env-users');
 
 /** The run the lease reads as holding `envId`'s checkout. */
 async function holdingRun(
@@ -345,6 +350,74 @@ test.each(['pending', 'running', 'paused', 'failed'])(
     await expect(holdingRun(env.id)).resolves.toEqual({ id: run, status });
   }
 );
+
+// SQLite stores metadata as unvalidated TEXT, so such a row can exist there only.
+test('a run with malformed metadata holds by conversation or path, and breaks no other read', async () => {
+  const envAt = (name: string) =>
+    create({
+      codebase_id: 'cb-1',
+      workflow_type: 'task',
+      workflow_id: name,
+      working_path: `/tmp/${name}`,
+      branch_name: '' as never,
+    });
+  const byConversation = await envAt('malformed-conversation');
+  const byPath = await envAt('malformed-path');
+  const unrelated = await envAt('malformed-unrelated');
+  await seedConversation('malformed-linked', byConversation.id);
+  await seedConversation('malformed-unlinked', null);
+  await seedRun('malformed-a', 'malformed-linked', 'running');
+  await seedRun('malformed-b', 'malformed-unlinked', 'running');
+  await db.query(
+    "UPDATE remote_agent_workflow_runs SET codebase_id = 'cb-1', working_path = $1 WHERE id = 'malformed-b'",
+    [byPath.working_path]
+  );
+  await db.query(
+    "UPDATE remote_agent_workflow_runs SET metadata = '{bad' WHERE id IN ('malformed-a', 'malformed-b')"
+  );
+
+  try {
+    expect(await holdingRun(byConversation.id)).toMatchObject({ id: 'malformed-a' });
+    expect(await holdingRun(byPath.id)).toMatchObject({ id: 'malformed-b' });
+    expect(await holdingRun(unrelated.id)).toBeNull();
+  } finally {
+    await db.query(
+      "DELETE FROM remote_agent_workflow_runs WHERE id IN ('malformed-a', 'malformed-b')"
+    );
+  }
+});
+
+// The lease joins a run to its worktree record by the path text, so a run started by the real
+// path of a worktree recorded through a link must record the link spelling to be seen.
+test('a run started by the real path of a link-spelled worktree record is held by it', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-lease-link-')));
+  try {
+    const [real, link] = [join(root, 'real'), join(root, 'link')];
+    await mkdir(real);
+    // 'junction' is the Windows link type that needs no elevation; POSIX ignores it.
+    await symlink(real, link, 'junction');
+    const env = await create({
+      codebase_id: 'cb-1',
+      workflow_type: 'task',
+      workflow_id: 'task-link-spelled',
+      working_path: link,
+      branch_name: '' as never,
+    });
+    const store = { listCheckoutPaths };
+    const at = await resolveCheckoutPath(store, real);
+    expect(at).toEqual({ path: link, spellings: [link, real] });
+    await seedConversation('conv-link-spelled', null);
+    await seedRun('run-link-spelled', 'conv-link-spelled', 'running');
+    await db.query(
+      "UPDATE remote_agent_workflow_runs SET codebase_id = 'cb-1', working_path = $1 WHERE id = 'run-link-spelled'",
+      [at.path]
+    );
+    expect(await holdingRun(env.id)).toEqual({ id: 'run-link-spelled', status: 'running' });
+  } finally {
+    await db.query("DELETE FROM remote_agent_workflow_runs WHERE id = 'run-link-spelled'");
+    await removeTempTree(root);
+  }
+});
 
 isolationStatusReadTests(
   () => db,

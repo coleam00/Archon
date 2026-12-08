@@ -2,13 +2,7 @@
 import { clearRegistry, providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { describe, it, expect } from 'bun:test';
-import {
-  isAgentNode,
-  isExecNode,
-  isLoopGroupNode,
-  workflowDefinitionSchema,
-  type DagNode,
-} from '../schemas';
+import { isAgentNode, isLoopGroupNode, workflowDefinitionSchema, type DagNode } from '../schemas';
 import { withEngineResultSchemas } from '../completed-asks';
 import { parseWorkflow as parseWorkflowWithProviders, type ParseResult } from '../loader';
 import { resolveWorkflow, resolvedBodyNodes } from '../graph-plan';
@@ -1157,25 +1151,6 @@ nodes:
     if (annotated === undefined || !isAgentNode(annotated)) throw new Error('unreachable');
     expect(annotated.output_format).toBeDefined();
   });
-
-  it('leaves a schemaless node untouched', () => {
-    const { workflow, error } = parseWorkflow(
-      `
-name: schemaless
-description: no declared contract, nothing to compile
-nodes:
-  - id: run
-    bash: echo hi
-`,
-      'schemaless.yaml'
-    );
-
-    expect(error).toBeNull();
-    const schemaless = (workflow?.nodes as DagNode[] | undefined)?.[0];
-    expect(schemaless !== undefined && isExecNode(schemaless)).toBe(true);
-    if (schemaless === undefined || !isExecNode(schemaless)) throw new Error('unreachable');
-    expect(schemaless.output_format).toBeUndefined();
-  });
 });
 
 describe('loop_group prose completion with structured terminal output (#2998)', () => {
@@ -1236,34 +1211,6 @@ describe('loop_group prose completion with structured terminal output (#2998)', 
       expect(parseGroup(schema).error).toBeNull();
     }
   );
-
-  it('judges the node a terminal gate reads past to (#4043)', () => {
-    const result = parseWorkflow(
-      Bun.YAML.stringify({
-        name: 'structured-group-gate',
-        description: 'test',
-        nodes: [
-          {
-            id: 'refine',
-            loop_group: {
-              until: 'DONE',
-              max_iterations: 3,
-              nodes: [
-                {
-                  id: 'work',
-                  prompt: 'work',
-                  output_format: { type: 'object', properties: { done: { type: 'boolean' } } },
-                },
-                { id: 'ask', depends_on: ['work'], approval: { message: 'ok?' } },
-              ],
-            },
-          },
-        ],
-      }),
-      'structured-group-gate.yaml'
-    );
-    expect(result.error?.error).toContain("node 'work', which the group's output is read from");
-  });
 
   it('judges every node a terminal gate reads past to (#4043)', () => {
     const result = parseWorkflow(

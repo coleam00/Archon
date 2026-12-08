@@ -69,12 +69,8 @@ export interface InputBearingWorkflow {
 /**
  * Thrown when a TOP-LEVEL invocation supplies no value for a workflow's `required`
  * input. `message` is user-facing and names the missing inputs plus the channels that
- * can carry them.
- *
- * Before #2554 this said the workflow "is a reusable block" that could only be called
- * from another workflow — that was the defect, not a description of the design. A
- * workflow is a workflow: it runs on its own when its inputs are supplied, and composes
- * unchanged.
+ * can carry them. A workflow runs on its own when its inputs are supplied, and composes
+ * unchanged (#2554).
  */
 export class WorkflowMissingInputsError extends Error {
   constructor(

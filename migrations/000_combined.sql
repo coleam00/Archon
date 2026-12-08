@@ -1222,6 +1222,22 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake
   WHERE (status = 'paused' OR (status = 'failed'
     AND metadata->'scheduled_resume'->>'resumeAt' IS NOT NULL
     AND metadata->'scheduled_resume'->>'triggeredAt' IS NULL));
+-- The checkout holder read's lookups, one per way a run is attached to a checkout, so it never
+-- reads run history. Each expression is spelled as the read spells it.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_path
+  ON remote_agent_workflow_runs(codebase_id, working_path) WHERE working_path IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_env
+  ON remote_agent_workflow_runs((metadata->>'isolation_env_id'))
+  WHERE metadata->>'isolation_env_id' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_owned_env
+  ON remote_agent_workflow_runs((metadata->'owned_worktree'->>'envId'))
+  WHERE metadata->'owned_worktree'->>'envId' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_handoff_from
+  ON remote_agent_workflow_runs((metadata->'checkout_handoff'->>'runId'))
+  WHERE metadata->'checkout_handoff'->>'runId' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_asks_worktree
+  ON remote_agent_workflow_runs(codebase_id, (metadata->'asks_checkout'->>'worktree'))
+  WHERE metadata->'asks_checkout'->>'worktree' IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_state_revisions_created_at ON remote_agent_state_revisions(created_at);
 
@@ -1243,6 +1259,10 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
 -- way. One index is enough.
 CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
   ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id);
+-- The starts handed one run's checkout (the checkout holder read).
+CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
+  ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))
+  WHERE (checkout_from::jsonb)->>'runId' IS NOT NULL;
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

@@ -7,9 +7,11 @@ import {
 import { unlink } from 'fs/promises';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { AttachedFile, Conversation, HandleMessageContext, RunActor } from '@archon/core';
+import type { AttachedFile, Conversation, HandleMessageContext, StartActor } from '@archon/core';
+import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
+import type { LaunchOutcome, StartRefusal } from '@archon/core/operations/workflow/launch-outcome';
 import { parseWorkflowRunConfig } from '@archon/core/config';
 import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
@@ -17,14 +19,16 @@ import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { TIER_NAMES, isTierName } from '@archon/workflows/model-validation';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import type { WebAdapter } from '../adapters/web';
 import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
 import { authorizeDispatchConversation } from './api-request-auth';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
-import { dispatchResponseSchema } from './schemas/conversation.schemas';
 import {
+  START_REFUSAL_STATUS,
+  workflowRunLaunchErrorSchema,
   workflowRunLaunchJsonSchema,
   workflowRunLaunchMultipartSchema,
+  workflowRunLaunchResponseSchema,
+  type WorkflowRunLaunchError,
 } from './schemas/workflow-run-launch.schemas';
 
 const runWorkflowRoute = createRoute({
@@ -42,20 +46,28 @@ const runWorkflowRoute = createRoute({
     '(#2554). A start the engine refuses returns HTTP 400 with its reason before anything is ' +
     'written or queued: a workflow that does not resolve, a missing required input, an ' +
     'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
-    '`archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits ' +
-    'in a worktree, or that continues a paused run of the same workflow in the conversation, ' +
-    'is judged by the dispatch on the definition it will run and is answered on conversation ' +
-    'SSE after an HTTP 200. `config` ' +
+    '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
+    "400 when admission refuses the adoption: the project's codebase, a missing estate, a reused " +
+    'worktree that is not this project, or the worktree setting of the workflow it resolves. ' +
+    "An adoption's input and capability gates are still judged by the dispatch on the definition " +
+    'its lane executes. A start whose conversation sits in a worktree, or that continues a ' +
+    'paused run of the same workflow in the conversation, is judged by the dispatch. ' +
+    'The route answers once the dispatch has created or continued the run, with its `runId`, ' +
+    'or has refused the start before any run exists, with `{ error, refusal: { kind } }`: ' +
+    'HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued ' +
+    'behind another turn of the conversation answers HTTP 200 without `runId`; its outcome ' +
+    'arrives on the conversation when it runs. `config` ' +
     'supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. ' +
-    'Caller-supplied filesystem config paths are rejected. JSON requests may supply ' +
+    'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
     'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the ' +
     'conversation holds a run of the same workflow that dispatch would continue, or several ' +
     'it would list, either declaration returns HTTP 400 before anything is written or queued, ' +
     'and execution refuses it again before any of those runs is resumed. ' +
-    'Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. ' +
-    'The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
+    'Beside one failed run the declaration starts a fresh run instead of offering that run ' +
+    'for resume; a failed run can itself be the declaration target. ' +
+    'A refused continuation names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
     'with `/workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
     'An accepted fresh supersede records `adopted_from_run_id` and ' +
     '`metadata.continuation.mode: "supersede"` on the new run.',
@@ -71,13 +83,14 @@ const runWorkflowRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: dispatchResponseSchema } },
-      description: 'Accepted',
+      content: { 'application/json': { schema: workflowRunLaunchResponseSchema } },
+      description: 'Started, continued, or queued behind another turn',
     },
-    400: jsonError('Bad request'),
+    400: launchError('Bad request, or a start the dispatch refused'),
     401: jsonError('Authentication required'),
     404: jsonError('Not found'),
-    500: jsonError('Server error'),
+    409: launchError('A start that conflicts with runs the conversation holds'),
+    500: launchError('Server error, or a start that failed before its run existed'),
     503: jsonError('Identity backend unavailable'),
   },
 });
@@ -277,6 +290,8 @@ async function parseMultipartRunRequest(
 
   const options = parseMultipartRunOptions(body, workflowName);
   if (!options.ok) return options;
+  const continuation = parseContinuationFields(body);
+  if (!continuation.ok) return continuation;
   const files =
     body.files === undefined ? [] : Array.isArray(body.files) ? body.files : [body.files];
   const fileEntries: File[] = [];
@@ -290,6 +305,7 @@ async function parseMultipartRunRequest(
       conversationId,
       message,
       ...options.value,
+      ...continuation.value,
       fileEntries,
     },
   };
@@ -364,12 +380,8 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
 interface RunLaunch {
   workflowName: string;
   request: RunLaunchRequest;
-  actor: RunActor;
+  actor: StartActor;
   savedFiles: AttachedFile[];
-}
-
-function actorUserId(actor: RunActor): string | undefined {
-  return actor.kind === 'user' ? actor.userId : undefined;
 }
 
 async function persistLaunchFiles(
@@ -400,27 +412,20 @@ async function removeLaunchFiles(launch: RunLaunch): Promise<void> {
 }
 
 /**
- * Persist the user message and register its DB ID (same as the message endpoint). File
+ * Persist the user message (same as the message endpoint). File
  * metadata (name/mime/size — no path, since the on-disk file is ephemeral) goes into message
  * metadata when present. Returns false, with the uploads removed, when the message cannot be
  * saved. A run started with an empty message gets no chat row, which would render as an
  * empty bubble, and no title request, which would have nothing to summarize.
  */
-async function recordLaunchMessage(
-  conv: Conversation,
-  launch: RunLaunch,
-  webAdapter: WebAdapter
-): Promise<boolean> {
-  const { workflowName, request, savedFiles } = launch;
-  const userId = actorUserId(launch.actor);
+async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promise<boolean> {
+  const { workflowName, request, savedFiles, actor } = launch;
+  const userId = executionUserIdOf(actor);
   const meta =
     savedFiles.length > 0
       ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
       : undefined;
-  if (!request.message.trim()) {
-    webAdapter.setConversationDbId(request.conversationId, conv.id);
-    return true;
-  }
+  if (!request.message.trim()) return true;
   try {
     await messageDb.addMessage(conv.id, 'user', request.message, meta, userId);
   } catch (e: unknown) {
@@ -428,19 +433,20 @@ async function recordLaunchMessage(
     await removeLaunchFiles(launch);
     return false;
   }
-  webAdapter.setConversationDbId(request.conversationId, conv.id);
   if (!conv.title) {
     // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
     // assistant default (#1855). Both calls never throw.
     void resolveTitleRequest(conv.ai_assistant_type, userId).then(titleRequest =>
-      generateTitleForUser(
-        conv.id,
-        request.message,
-        titleRequest,
-        getArchonWorkspacesPath(),
-        userId,
-        workflowName
-      )
+      titleRequest
+        ? generateTitleForUser(
+            conv.id,
+            request.message,
+            titleRequest,
+            getArchonWorkspacesPath(),
+            userId,
+            workflowName
+          )
+        : undefined
     );
   }
   return true;
@@ -451,11 +457,15 @@ async function recordLaunchMessage(
  * the message would rewrite it and let a word in it set `--force` (#4159), and encoding inputs
  * would invent a chat grammar (#2554/#2555).
  */
-function launchContext(launch: RunLaunch): Omit<HandleMessageContext, 'isolationHints'> {
+function launchContext(
+  launch: RunLaunch,
+  onLaunchOutcome: (outcome: LaunchOutcome) => void
+): Omit<HandleMessageContext, 'isolationHints'> {
   const { request, savedFiles } = launch;
   const { workflowInputs, workflowModelOverrides, workflowRunConfig } = request;
   return {
     actor: launch.actor,
+    onLaunchOutcome,
     workflowName: launch.workflowName,
     ...(savedFiles.length > 0 ? { attachedFiles: savedFiles } : {}),
     ...(workflowInputs ? { workflowInputs } : {}),
@@ -467,7 +477,6 @@ function launchContext(launch: RunLaunch): Omit<HandleMessageContext, 'isolation
 }
 
 interface RunLaunchDeps {
-  webAdapter: WebAdapter;
   dispatchToOrchestrator: OrchestratorDispatch;
 }
 
@@ -489,7 +498,7 @@ async function launchWorkflowRun(
   c: Context,
   workflowName: string,
   request: RunLaunchRequest,
-  { webAdapter, dispatchToOrchestrator }: RunLaunchDeps
+  { dispatchToOrchestrator }: RunLaunchDeps
 ): Promise<Response> {
   // The conversation id arrives in the body, so attachments are written only
   // once it is known that the caller may reach this conversation.
@@ -544,20 +553,38 @@ async function launchWorkflowRun(
 
   try {
     if (access.conversation) {
-      const recorded = await recordLaunchMessage(access.conversation, launch, webAdapter);
+      const recorded = await recordLaunchMessage(access.conversation, launch);
       if (!recorded) return apiError(c, 500, 'Failed to save workflow request to history');
     }
+    const outcome = Promise.withResolvers<LaunchOutcome>();
     const result = await dispatchToOrchestrator(
       request.conversationId,
       request.message,
-      launchContext(launch),
+      launchContext(launch, outcome.resolve),
       launch.savedFiles.length > 0 ? launch.savedFiles : undefined
     );
-    return c.json(result);
+    // A queued turn has not started; it reports to the conversation when it runs.
+    if (result.status !== 'started') return c.json(result);
+    const reported = await outcome.promise;
+    return reported.started
+      ? c.json({ ...result, runId: reported.runId })
+      : startRefused(c, reported.refusal);
   } catch (error) {
     getLog().error({ err: error }, 'run_workflow_failed');
     return apiError(c, 500, 'Failed to run workflow');
   }
+}
+
+function launchError(description: string): {
+  content: { 'application/json': { schema: typeof workflowRunLaunchErrorSchema } };
+  description: string;
+} {
+  return { content: { 'application/json': { schema: workflowRunLaunchErrorSchema } }, description };
+}
+
+function startRefused(c: Context, refusal: StartRefusal): Response {
+  const body: WorkflowRunLaunchError = { error: refusal.message, refusal: { kind: refusal.kind } };
+  return c.json(body, START_REFUSAL_STATUS[refusal.kind]);
 }
 
 export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunchDeps): void {

@@ -8,7 +8,7 @@ import type { RunRecord } from '../../factory/api';
 import { wordsOf } from '../../factory/lib/graph-view.test-fixtures';
 import { CardsContext } from '../../factory/cards-context';
 import type { CardPack } from '../../factory/lib/item-card';
-import type { ItemAsk } from '../../primitives/run';
+import { toRun, type ItemAsk } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import { invalidate, set } from '../../store/cache';
 import { K } from '../../store/keys';
@@ -266,6 +266,82 @@ test('a card whose run lost its owner says so and offers no answer', async () =>
   }
 });
 
+test('a card whose run is stalled stays Running, links to the stalled run and offers no answer', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-11', key: 'issue-11' },
+    standing: { runId: 'run-2', state: 'running', pack: base.standing.pack },
+    questions: [{ kind: 'stalled', ref: 'sub-run:stream', run: { id: 'sub-run' } }],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-11"]');
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Running');
+    const link = card?.querySelector('[data-card-actions] [data-stalled-link]');
+    expect(link?.textContent).toContain('Stalled');
+    // The run the stall is in, which can be a sub-run of the one the item stands at.
+    expect(link?.getAttribute('href')).toBe('/console/p/web/r/sub-run');
+    expect(card?.textContent).not.toContain('waits for an answer');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a live stalled sub-run still shows on a card whose run lost its owner', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-12', key: 'issue-12' },
+    standing: { runId: 'parent', state: 'stopped', pack: base.standing.pack },
+    questions: [
+      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, observedStatus: 'paused' },
+      { kind: 'stalled', ref: 'live-child:stream', run: { id: 'live-child' } },
+    ],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-12"]');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
+      'lost the process running it'
+    );
+    expect(card?.querySelector('[data-stalled-link]')?.getAttribute('href')).toBe(
+      '/console/p/web/r/live-child'
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a card links to each run nothing moves, a sub-run too, and offers no answer', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-13', key: 'issue-13' },
+    standing: { runId: 'broken', state: 'waiting', pack: base.standing.pack },
+    questions: [
+      { kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } },
+      { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
+      { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
+    ],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const actions = view.container.querySelector('[data-item="issue-13"] [data-card-actions]');
+    expect(actions?.textContent).not.toContain('answer');
+    for (const [run, label] of [
+      ['broken', 'Repair needed'],
+      ['given-up-child', 'Cannot continue'],
+      ['lost-child', 'Owner gone'],
+    ])
+      expect(actions?.querySelector(`a[href="/console/p/web/r/${run}"]`)?.textContent).toContain(
+        label
+      );
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {
@@ -429,7 +505,7 @@ test("an outcome the view does not word, and an unplaced run's workflow, read as
   }
 });
 
-test("a card's Needs you N is the open-ask count of the tab its link opens, twins too (#225)", () => {
+test("a card's Needs you N is the number the tab its link opens shows, twins and paused runs too (#225)", () => {
   const on = (ref: string, key: string): ItemAsk => ({
     ...ask,
     ref,
@@ -441,9 +517,18 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     ...item(key, [run(`run-${key}`, '2026-11-20T10:00:00.000Z')]),
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
   }));
+  // issue-7 also has a paused run, which the tab lists beside its ask.
+  const paused = toRun({
+    id: 'paused-7',
+    workflow_name: 'build',
+    codebase_id: 'web',
+    item_key: 'issue-7',
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+  });
   const attention = {
-    runs: [],
-    ownerLost: [],
+    runs: [paused],
+    stuck: [],
     asks,
     entries: [],
     answerRefusals: {},
@@ -451,8 +536,6 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     refs: new Set<string>(),
     degraded: [],
   };
-  // The board reads the install's list, the Needs you tab its project's.
-  set(K.runsAttention, attention);
   set(K.projectAttention('web'), attention);
   set(K.projects, []);
   set(K.boardOrders('web'), reads);
@@ -474,7 +557,7 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
         projectId: 'web',
         packs: new Map(),
         packsError: false,
-        itemAsks: { ...NO_ITEM_ASKS, asks },
+        itemAsks: { ...NO_ITEM_ASKS, asks, others: attention },
       }}
     >
       <CardList reads={reads} projectId="web" className="" />
@@ -484,12 +567,14 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     const counts = reads.map(read => {
       const link = cards.querySelector(`[data-item="${read.item.key}"] [data-needs-you-link]`);
       const tab = markup(link?.getAttribute('href') ?? '', <ProjectNeedsYouPage />);
-      return [link?.textContent, tab.querySelector('[role="status"]')?.textContent];
+      const number = (text: string | null | undefined): string | undefined =>
+        /\d+/.exec(text ?? '')?.[0];
+      return [number(link?.textContent), number(tab.querySelector('[role="status"]')?.textContent)];
     });
     expect(counts).toEqual([
-      ['Needs you · 2', '2 open asks'],
-      ['Needs you · 2', '2 open asks'],
-      ['Needs you · 1', '1 open ask'],
+      ['2', '2'],
+      ['2', '2'],
+      ['2', '2'],
     ]);
   } finally {
     for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);

@@ -10,6 +10,7 @@ import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { RunDefinitions } from '@archon/workflows/schemas/run-metadata';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { preparedSourceConfigRoot } from '@archon/workflows/workflow-source';
 import { findLaunchCodebase } from './workflow-isolation';
 import { resolveLaunchBase } from './workflow-run-config';
 import type { WorkflowRunOptions } from './workflow-shared';
@@ -77,14 +78,23 @@ export function directoryPlan(root: string): RunDefinitionsPlan {
   return { kind: 'directory', root, definitions: undefined };
 }
 
-/** Cut a run whose definitions came from the base branch at the commit they were read at. */
-export function definitionsStartCommit(
-  source: PreparedWorkflowSource | undefined
-): { startCommit: { commit: string; branch: git.BranchName } } | Record<string, never> {
+/**
+ * What a run's worktree takes from its definitions: a run whose definitions came from the
+ * base branch is cut at the commit they were read at, and every run is set up with the
+ * `worktree` settings of the config it records.
+ */
+export function definitionsWorktreeRequest(
+  source: PreparedWorkflowSource | undefined,
+  repoPath: string
+): { configRoot: string; startCommit?: { commit: string; branch: git.BranchName } } {
   const definitions = source?.definitions;
+  const configRoot = preparedSourceConfigRoot(source, repoPath);
   return definitions?.from === 'base'
-    ? { startCommit: { commit: definitions.commit, branch: git.toBranchName(definitions.branch) } }
-    : {};
+    ? {
+        configRoot,
+        startCommit: { commit: definitions.commit, branch: git.toBranchName(definitions.branch) },
+      }
+    : { configRoot };
 }
 
 /** The registered default branch, or the one `--base-branch` registers the project with. */

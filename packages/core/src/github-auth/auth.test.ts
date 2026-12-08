@@ -45,18 +45,31 @@ mock.module('@octokit/auth-app', () => ({
 import { createGitHubAppAuthProvider } from './auth';
 import { loadAppPrivateKey } from './private-key';
 import { AppNotInstalledError, AppPrivateKeyError } from './errors';
+import type { TokenReachResolver } from './types';
 
 const REAL_PEM =
   '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----';
 
-function makeProvider(opts: { defaultInstallationId?: number; apiBaseUrl?: string } = {}) {
-  return createGitHubAppAuthProvider({
-    appId: '12345',
-    privateKey: REAL_PEM,
-    slug: 'archon-test',
-    defaultInstallationId: opts.defaultInstallationId,
-    apiBaseUrl: opts.apiBaseUrl ?? 'https://api.github.com',
-  });
+function makeProvider(
+  opts: { defaultInstallationId?: number; apiBaseUrl?: string; reach?: TokenReachResolver } = {}
+) {
+  return createGitHubAppAuthProvider(
+    {
+      appId: '12345',
+      privateKey: REAL_PEM,
+      slug: 'archon-test',
+      defaultInstallationId: opts.defaultInstallationId,
+      apiBaseUrl: opts.apiBaseUrl ?? 'https://api.github.com',
+    },
+    opts.reach ?? (async () => [])
+  );
+}
+
+/** The body of every token request so far, in order. */
+function tokenRequests(): unknown[] {
+  return mockRequest.mock.calls
+    .filter(([route]) => route === 'POST /app/installations/{installation_id}/access_tokens')
+    .map(([, body]) => body);
 }
 
 function tokenResponse(token: string, expiresInSec: number) {
@@ -195,7 +208,69 @@ describe('getInstallationToken', () => {
       'GET /repos/{owner}/{repo}/installation',
       { owner: 'owner', repo: 'repo' },
     ]);
-    expect(mockRequest.mock.calls[1]?.[1]).toEqual({ installation_id: 99 });
+    expect(mockRequest.mock.calls[1]?.[1]).toEqual({
+      installation_id: 99,
+      repositories: ['repo'],
+    });
+  });
+});
+
+describe('token reach', () => {
+  test('adds the listed repositories of the same installation, once each and sorted', async () => {
+    const provider = makeProvider({
+      reach: async () => [
+        { kind: 'repository', owner: 'acme', repo: 'widgets' },
+        { kind: 'repository', owner: 'acme', repo: 'Docs' },
+        { kind: 'repository', owner: 'other', repo: 'elsewhere' },
+        { kind: 'owner', owner: 'other' },
+        { kind: 'repository', owner: 'acme', repo: 'factory' },
+      ],
+    });
+    provider.primeInstallationLookup('acme', 'factory', 7);
+    provider.primeInstallationLookup('acme', 'widgets', 7);
+    provider.primeInstallationLookup('acme', 'docs', 7);
+    provider.primeInstallationLookup('other', 'elsewhere', 8);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_set', 3600));
+
+    expect(await provider.getInstallationToken('acme', 'factory')).toBe('ghs_set');
+    expect(tokenRequests()).toEqual([
+      { installation_id: 7, repositories: ['Docs', 'factory', 'widgets'] },
+    ]);
+  });
+
+  test("the project owner's owner/* mints a token for the whole installation", async () => {
+    const provider = makeProvider({ reach: async () => [{ kind: 'owner', owner: 'ACME' }] });
+    provider.primeInstallationLookup('acme', 'tools', 7);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_all', 3600));
+
+    expect(await provider.getInstallationToken('acme', 'tools')).toBe('ghs_all');
+    expect(tokenRequests()).toEqual([{ installation_id: 7 }]);
+  });
+
+  test('a changed reach mints a new token instead of serving the cached one', async () => {
+    let reach: Awaited<ReturnType<TokenReachResolver>> = [];
+    const provider = makeProvider({ reach: async () => reach });
+    provider.primeInstallationLookup('acme', 'factory', 7);
+    mockRequest
+      .mockResolvedValueOnce(tokenResponse('ghs_own', 3600))
+      .mockResolvedValueOnce(tokenResponse('ghs_all', 3600));
+
+    expect(await provider.getInstallationToken('acme', 'factory')).toBe('ghs_own');
+    reach = [{ kind: 'owner', owner: 'acme' }];
+    expect(await provider.getInstallationToken('acme', 'factory')).toBe('ghs_all');
+  });
+
+  test('a listed repository the App cannot reach fails the token', async () => {
+    const provider = makeProvider({
+      reach: async () => [{ kind: 'repository', owner: 'acme', repo: 'gone' }],
+    });
+    provider.primeInstallationLookup('acme', 'factory', 7);
+    mockRequest.mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }));
+
+    await expect(provider.getInstallationToken('acme', 'factory')).rejects.toBeInstanceOf(
+      AppNotInstalledError
+    );
+    expect(tokenRequests()).toEqual([]);
   });
 });
 
@@ -318,18 +393,19 @@ describe('expired lookup fallback', () => {
       .mockResolvedValueOnce(tokenResponse('ghs_during_outage', 3600));
 
     expect(await provider.getInstallationToken('o', 'r')).toBe('ghs_during_outage');
-    expect(mockRequest.mock.calls[2]?.[1]).toEqual({ installation_id: 555 });
+    expect(mockRequest.mock.calls[2]?.[1]).toEqual({ installation_id: 555, repositories: ['r'] });
   });
 });
 
 describe('token issuance retry', () => {
   test('retries access_tokens on 5xx', async () => {
-    const provider = makeProvider({ defaultInstallationId: 9 });
+    const provider = makeProvider();
+    provider.primeInstallationLookup('o', 'r', 9);
     mockRequest
       .mockRejectedValueOnce(Object.assign(new Error('Server Error'), { status: 503 }))
       .mockResolvedValueOnce(tokenResponse('ghs_retry', 3600));
 
-    expect(await provider.getInstallationTokenById(9)).toBe('ghs_retry');
+    expect(await provider.getInstallationToken('o', 'r')).toBe('ghs_retry');
     expect(mockRequest).toHaveBeenCalledTimes(2);
   });
 });
@@ -342,7 +418,10 @@ describe('primeInstallationLookup', () => {
 
     expect(await provider.getInstallationToken('owner', 'repo')).toBe('ghs_webhook');
     expect(mockRequest.mock.calls).toEqual([
-      ['POST /app/installations/{installation_id}/access_tokens', { installation_id: 99 }],
+      [
+        'POST /app/installations/{installation_id}/access_tokens',
+        { installation_id: 99, repositories: ['repo'] },
+      ],
     ]);
   });
 
@@ -360,19 +439,21 @@ describe('primeInstallationLookup', () => {
 
 describe('invalidateToken', () => {
   test('causes next call to re-issue', async () => {
-    const provider = makeProvider({ defaultInstallationId: 1 });
+    const provider = makeProvider();
+    provider.primeInstallationLookup('o', 'r', 1);
     mockRequest
       .mockResolvedValueOnce(tokenResponse('ghs_first', 3600))
+      .mockResolvedValueOnce({ status: 200, data: { id: 1 } })
       .mockResolvedValueOnce(tokenResponse('ghs_second', 3600));
 
-    const first = await provider.getInstallationTokenById(1);
+    const first = await provider.getInstallationToken('o', 'r');
     expect(first).toBe('ghs_first');
 
     provider.invalidateToken(1);
 
-    const second = await provider.getInstallationTokenById(1);
+    const second = await provider.getInstallationToken('o', 'r');
     expect(second).toBe('ghs_second');
-    expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(mockRequest).toHaveBeenCalledTimes(3);
   });
 
   test('cascades lookupCache eviction so an App reinstall picks up the new id', async () => {
@@ -404,13 +485,14 @@ describe('invalidateToken', () => {
 describe('invalidateRepo', () => {
   test('evicts repository and fixed-install caches', async () => {
     const provider = makeProvider({ defaultInstallationId: 555 });
+    provider.primeInstallationLookup('fixed', 'one', 555);
     mockRequest
       .mockResolvedValueOnce(tokenResponse('ghs_fixed_before', 3600))
       .mockResolvedValueOnce({ status: 200, data: { id: 99 } })
       .mockResolvedValueOnce(tokenResponse('ghs_repo_before', 3600));
-    expect(await provider.getInstallationTokenById(555)).toBe('ghs_fixed_before');
+    expect(await provider.getInstallationToken('fixed', 'one')).toBe('ghs_fixed_before');
     expect(await provider.getInstallationToken('owner', 'repo')).toBe('ghs_repo_before');
-    expect(mockRequest.mock.calls.at(-1)?.[1]).toEqual({ installation_id: 99 });
+    expect(tokenRequests().at(-1)).toEqual({ installation_id: 99, repositories: ['repo'] });
     const fixedClient = await provider.getOctokitForInstallation('owner', 'repo');
 
     provider.invalidateRepo('owner', 'repo');
@@ -419,13 +501,11 @@ describe('invalidateRepo', () => {
     mockRequest
       .mockResolvedValueOnce(tokenResponse('ghs_fixed_after', 3600))
       .mockResolvedValueOnce({ status: 200, data: { id: 100 } })
-      .mockResolvedValueOnce(tokenResponse('ghs_repo_after', 3600))
-      .mockResolvedValueOnce(tokenResponse('ghs_old_repo_after', 3600));
-    expect(await provider.getInstallationTokenById(555)).toBe('ghs_fixed_after');
+      .mockResolvedValueOnce(tokenResponse('ghs_repo_after', 3600));
+    expect(await provider.getInstallationToken('fixed', 'one')).toBe('ghs_fixed_after');
     expect(await provider.getInstallationToken('owner', 'repo')).toBe('ghs_repo_after');
-    expect(mockRequest.mock.calls.at(-1)?.[1]).toEqual({ installation_id: 100 });
-    expect(await provider.getInstallationTokenById(99)).toBe('ghs_old_repo_after');
-    expect(mockRequest).toHaveBeenCalledTimes(7);
+    expect(tokenRequests().at(-1)).toEqual({ installation_id: 100, repositories: ['repo'] });
+    expect(mockRequest).toHaveBeenCalledTimes(6);
   });
 
   test('evicts both lookup and token caches for the repo', async () => {
@@ -448,15 +528,16 @@ describe('invalidateRepo', () => {
 
   test('default-install mode: invalidateRepo evicts the singleton token', async () => {
     const provider = makeProvider({ defaultInstallationId: 123 });
+    provider.primeInstallationLookup('fixed', 'one', 123);
     mockRequest
       .mockResolvedValueOnce(tokenResponse('ghs_one', 3600))
       .mockResolvedValueOnce(tokenResponse('ghs_two', 3600));
-    const first = await provider.getInstallationTokenById(123);
+    const first = await provider.getInstallationToken('fixed', 'one');
     expect(first).toBe('ghs_one');
 
     provider.invalidateRepo('o', 'r');
 
-    const second = await provider.getInstallationTokenById(123);
+    const second = await provider.getInstallationToken('fixed', 'one');
     expect(second).toBe('ghs_two');
   });
 });
