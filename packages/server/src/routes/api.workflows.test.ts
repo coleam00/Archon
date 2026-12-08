@@ -1468,8 +1468,10 @@ describe('DELETE /api/workflows/:name', () => {
     const packagedFile = `${workflows}/q-pack/x/x.yaml`;
     const copyFile = `${nestedCopy}/x-copy/x-copy.yaml`;
     // With no manifest of its own, the nested copy's folder is also a grouping folder, and
-    // discovery lists its loose files by the names they declare.
+    // discovery lists its loose files by the names they declare: `loose` in `loose-file.yaml`
+    // and `sibling` in `loose-file.yml`.
     const looseFile = `${nestedCopy}/loose-file.yaml`;
+    const siblingFile = `${nestedCopy}/loose-file.yml`;
     await withProject(
       {
         'archon-plugin.json': PACK_MANIFEST,
@@ -1484,6 +1486,7 @@ describe('DELETE /api/workflows/:name', () => {
         [packagedFile]: workflow('x'),
         [copyFile]: workflow('x'),
         [looseFile]: workflow('loose'),
+        [siblingFile]: workflow('sibling'),
       },
       async (dir, app) => {
         expect((await app.request(`/api/workflows/other?cwd=${dir}`)).status).toBe(200);
@@ -1525,6 +1528,7 @@ describe('DELETE /api/workflows/:name', () => {
           await expect(access(join(dir, removed))).rejects.toThrow();
         }
         expect(await readFile(join(dir, copyFile), 'utf-8')).toBe(workflow('x'));
+        expect(await readFile(join(dir, siblingFile), 'utf-8')).toBe(workflow('sibling'));
       }
     );
   });
