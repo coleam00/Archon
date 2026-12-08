@@ -121,6 +121,9 @@ async function resolveNewIsolation(
     adoptionLane?.kind === 'checkout-branch' ||
     adoptionLane?.kind === 'fresh-worktree' ||
     landing !== undefined;
+  // A thread switched to another project while this start waited is bound, if at all, to that
+  // project's checkout, which this run must not take: its binding counts only for this project.
+  const keepsBinding = !ownCheckout && conversation.codebase_id === codebase.id;
   const result = await validateAndResolveIsolation(
     // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
     // conversation's existing env would win over a checkout of its own: a worker's, a
@@ -129,7 +132,7 @@ async function resolveNewIsolation(
     {
       ...conversation,
       codebase_id: codebase.id,
-      ...(ownCheckout ? { isolation_env_id: null } : {}),
+      ...(keepsBinding ? {} : { isolation_env_id: null }),
     },
     codebase,
     platform,

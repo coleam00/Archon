@@ -300,6 +300,21 @@ describe('launchRun', () => {
     });
   });
 
+  test("a thread switched to another project while the run waited does not lend it that project's checkout", async () => {
+    mockGetConversationById.mockImplementationOnce(async (id: string) =>
+      makeConversation({ id, codebase_id: 'codebase-2', isolation_env_id: 'other-project-env' })
+    );
+    const hints = { workflowType: 'issue', workflowId: '42' } as const;
+    const { settled } = await launch(new MockPlatformAdapter(), { isolationHints: hints });
+    await settled();
+
+    // The run resolves its own project's checkout from the thread's hints, not the binding.
+    const [conversation, codebase, , , passedHints] = mockResolveIsolation.mock.calls[0] ?? [];
+    expect(conversation).toMatchObject({ codebase_id: 'codebase-1', isolation_env_id: null });
+    expect(codebase?.id).toBe('codebase-1');
+    expect(passedHints).toEqual(hints);
+  });
+
   test('with ARCHON_PUBLIC_URL set, the notice and the result link the run in the console', async () => {
     process.env.ARCHON_PUBLIC_URL = 'https://archon.example.com/tools/';
     const platform = new MockPlatformAdapter();
