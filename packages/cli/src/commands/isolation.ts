@@ -1,11 +1,7 @@
 /**
  * Isolation commands - list, cleanup, and complete worktrees
  */
-import {
-  holderLogFields,
-  type CheckoutHolder,
-  type IsolationEnvironmentRow,
-} from '@archon/isolation/types';
+import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import { getCodebase } from '@archon/core/db/codebases';
 import * as isolationDb from '@archon/core/db/isolation-environments';
 import { loadRepoConfig } from '@archon/core';
@@ -22,11 +18,6 @@ import {
   getUniqueCommitCount,
   isPatchEquivalent,
 } from '@archon/git';
-import {
-  getIsolationProvider,
-  readWorktreeBranchCreated,
-  readWorktreeCreationId,
-} from '@archon/isolation';
 import { readCheckoutHolders } from '@archon/core/db/isolation-env-users';
 import { cleanupContainerEnvironments } from '@archon/core/services/cleanup-service';
 import { listContainerEnvironments } from '@archon/core/services/cleanup/containers';
@@ -34,8 +25,9 @@ import {
   removeEnvironment,
   type RemoveEnvironmentResult,
 } from '@archon/core/services/cleanup/remove-environment';
+import { recordCleanupRemoval } from '@archon/core/services/cleanup/merged-sweep';
 import {
-  getCleanupRunLock,
+  checkRemoval,
   sweepRemoteTips,
   type RemoteTipsReader,
 } from '@archon/core/services/cleanup/run-lock';
@@ -146,77 +138,61 @@ async function reportCleanupReconciliation(): Promise<void> {
 
 type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironments>>[number];
 
-function skipInUse(env: StaleEnvironment, holder: CheckoutHolder): 'skipped' {
-  getLog().info({ envId: env.id, ...holderLogFields(holder) }, `skip_stale_${holder.reason}`);
-  console.log(`  Status: Skipped — ${holder.display}`);
-  return 'skipped';
-}
-
+/**
+ * Decides and removes one stale worktree through the owners the server's stale sweep
+ * uses (checkRemoval, removeEnvironment, recordCleanupRemoval), so the two sweeps
+ * cannot disagree on what may be removed or how a result counts.
+ */
 async function cleanupStaleWorktree(
   env: StaleEnvironment,
   daysStale: number,
-  provider: ReturnType<typeof getIsolationProvider>,
   remoteTips: RemoteTipsReader
 ): Promise<'cleaned' | 'skipped' | 'failed'> {
   console.log(`\nCleaning: ${env.branch_name ?? env.workflow_id}`);
   console.log(`  Path: ${env.working_path}`);
 
   try {
-    // Same lock the cleanup-service sweeps use: a run that can still claim the
-    // environment blocks removal, even when the conversation recency filter
-    // marks the env stale. A failed run past the window no longer does.
-    const lock = await getCleanupRunLock(env, toRepoPath(env.codebase_default_cwd), {
+    const check = await checkRemoval(env, toRepoPath(env.codebase_default_cwd), {
       kind: 'stale',
       staleDays: daysStale,
       remoteTips,
     });
-    if (lock.kind === 'locked') return skipInUse(env, lock.blocker);
-    if (lock.kind === 'unpushed') {
-      getLog().warn(
-        { envId: env.id, ...(lock.runId ? { runId: lock.runId } : {}) },
-        'skip_stale_unpushed_commits'
-      );
-      console.log(`  Status: Skipped — ${lock.display}`);
+    if (check.blocker) {
+      getLog().info({ envId: env.id, reason: check.blocker.reason }, 'skip_stale_blocked');
+      console.log(`  Status: Skipped — ${check.blocker.display}`);
       return 'skipped';
     }
 
-    // The claim reads the holders again with the same release, so a run that started since
-    // the lock above keeps the checkout.
-    const removal = await isolationDb.withCheckoutRemoval(
-      env,
-      { release: lock.release },
-      async markDestroyed => {
-        const result = await provider.destroy(env.working_path, {
-          // A stale environment's branch is deleted only when the environment created it;
-          // an existing branch it checked out may hold commits that exist nowhere else.
-          branchName:
-            env.branch_name && readWorktreeBranchCreated(env.metadata)
-              ? toBranchName(env.branch_name)
-              : undefined,
-          canonicalRepoPath: toRepoPath(env.codebase_default_cwd),
-          creationId: readWorktreeCreationId(env.metadata) ?? undefined,
-        });
-
-        if (!result.worktreeRemoved || !result.directoryClean) {
-          throw new Error(
-            `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
-          );
-        }
-        await markDestroyed();
-        return result;
-      }
-    );
-    if (removal.kind === 'held') return skipInUse(env, removal.holder);
-    for (const warning of removal.result.warnings) console.log(`  Warning: ${warning}`);
+    const removal = await removeEnvironment(env, { release: check.release });
+    const result: CleanupOperationResult = {
+      removed: [],
+      skipped: [],
+      errors: [],
+      warnings: [],
+      releasedFailedRuns: [],
+    };
+    recordCleanupRemoval(result, env.branch_name, removal, check.released);
+    for (const { message } of result.warnings) console.log(`  Warning: ${message}`);
+    const [failure] = result.errors;
+    if (failure) {
+      console.error(`  Status: Failed - ${failure.error}`);
+      return 'failed';
+    }
+    const [skip] = result.skipped;
+    if (skip) {
+      console.log(`  Status: Skipped — ${skip.reason}`);
+      return 'skipped';
+    }
+    const [released] = result.releasedFailedRuns;
     console.log(
-      lock.kind === 'released'
-        ? `  Status: Cleaned (failed run ${lock.runId.slice(0, 8)} released: ${lock.reason})`
+      released
+        ? `  Status: Cleaned (failed run ${released.runId.slice(0, 8)} released: ${released.reason})`
         : '  Status: Cleaned'
     );
     return 'cleaned';
   } catch (error) {
     const err = error as Error;
-    getLog().warn({ err, envId: env.id, path: env.working_path }, 'worktree_destroy_failed');
+    getLog().warn({ err, envId: env.id, path: env.working_path }, 'stale_cleanup_failed');
     console.error(`  Status: Failed - ${err.message}`);
     return 'failed';
   }
@@ -247,11 +223,9 @@ function printContainerCleanupReport(
 }
 
 /**
- * Cleanup stale isolation environments.
- * Note: This command has its own stale-finding logic (per-env worktree destroy)
- * distinct from the cleanup-service's cleanupStaleWorktrees (which uses different
- * criteria). Kept here because the display-heavy flow doesn't map cleanly to
- * the operations layer's batch-oriented API.
+ * Cleanup stale isolation environments. Candidates come from findStaleEnvironments(days),
+ * which differs from the server sweep's selection; each candidate is then decided and
+ * removed by the same owners as the server sweep (see cleanupStaleWorktree).
  */
 export async function isolationCleanupCommand(daysStale = 7): Promise<0 | 1> {
   await reportCleanupReconciliation();
@@ -270,11 +244,10 @@ export async function isolationCleanupCommand(daysStale = 7): Promise<0 | 1> {
     console.log(`Found ${String(staleEnvs.length)} stale worktree environment(s):`);
   }
 
-  const provider = getIsolationProvider();
   const remoteTips = sweepRemoteTips();
   const counts = { cleaned: 0, skipped: 0, failed: 0 };
   for (const env of staleEnvs) {
-    counts[await cleanupStaleWorktree(env, daysStale, provider, remoteTips)]++;
+    counts[await cleanupStaleWorktree(env, daysStale, remoteTips)]++;
   }
 
   console.log(

@@ -18,12 +18,11 @@ import type * as CleanupContainers from '@archon/core/services/cleanup/container
 import type * as RemoveEnvironment from '@archon/core/services/cleanup/remove-environment';
 import type * as CleanupRunLock from '@archon/core/services/cleanup/run-lock';
 import type * as EnvUsers from '@archon/core/db/isolation-env-users';
-import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
+import type { CheckoutHolder } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type * as Git from '@archon/git';
 import type * as Isolation from '@archon/isolation';
 import { toBranchName, GitFailure } from '@archon/git';
-import { WorktreeRegistrationChangedError, readWorktreeCreationId } from '@archon/isolation';
 import {
   isolationCompleteCommand,
   isolationCleanupCommand,
@@ -73,24 +72,14 @@ mock.module('@archon/core/db/codebases', () => ({ getCodebase: mockGetCodebase }
 const mockFindStaleEnvironments = mock<typeof IsolationDb.findStaleEnvironments>(() =>
   Promise.resolve([])
 );
-/** Observes the registration a removal claim retires. */
-const mockMarkDestroyed = mock((_observed: IsolationEnvironmentRow) => Promise.resolve());
-
-const mockWithCheckoutRemoval = mock<typeof IsolationDb.withCheckoutRemoval>(
-  async (observed, _lease, remove) => ({
-    kind: 'claimed',
-    result: await remove(() => mockMarkDestroyed(observed)),
-  })
-);
-
 mock.module('@archon/core/db/isolation-environments', () => ({
   findActiveByWorkflow: mock(() => Promise.resolve(null)),
   listActive: mockListActive,
   listByCodebaseWithAge: mock(() => Promise.resolve([])),
   findStaleEnvironments: mockFindStaleEnvironments,
+  withCheckoutRemoval: mock(),
   create: mock(() => Promise.resolve({ id: 'iso-123' })),
   updateStatus: mock(() => Promise.resolve()),
-  withCheckoutRemoval: mockWithCheckoutRemoval,
 }));
 
 const mockLoadRepoConfig = mock<typeof Core.loadRepoConfig>(() => Promise.resolve({}));
@@ -101,6 +90,9 @@ mock.module('@archon/core', () => ({
 
 const mockRemoveEnvironment = mock<typeof RemoveEnvironment.removeEnvironment>(() =>
   Promise.resolve({ worktreeRemoved: true, branchDeleted: true, warnings: [] })
+);
+const { incompleteRemovalReason } = await import(
+  '@archon/core/services/cleanup/remove-environment'
 );
 const mockCleanupContainerEnvironments = mock<typeof CleanupService.cleanupContainerEnvironments>(
   () => Promise.resolve({ removed: [], skipped: [], errors: [] })
@@ -126,8 +118,14 @@ function liveRunBlocker(runStatus: WorkflowRunStatus): CheckoutHolder {
   };
 }
 
-const mockGetCleanupRunLock = mock<typeof CleanupRunLock.getCleanupRunLock>(() =>
-  Promise.resolve({ kind: 'free', release: { kind: 'stale', staleDays: 7 } })
+const freeRemoval: CleanupRunLock.RemovalCheck = {
+  blocker: null,
+  released: null,
+  release: { kind: 'stale', staleDays: 7 },
+  removeUntouchedCopies: false,
+};
+const mockCheckRemoval = mock<typeof CleanupRunLock.checkRemoval>(() =>
+  Promise.resolve(freeRemoval)
 );
 
 mock.module('@archon/core/services/cleanup-service', () => ({
@@ -140,17 +138,17 @@ mock.module('@archon/core/services/cleanup/containers', () => ({
 }));
 mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   removeEnvironment: mockRemoveEnvironment,
-  incompleteRemovalReason: mock(),
+  incompleteRemovalReason,
 }));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
   sweepRemoteTips: mock(() => async () => []),
   checkOnRemoteRemoval: mock(),
-  getCleanupRunLock: mockGetCleanupRunLock,
+  getCleanupRunLock: mock(),
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
   readLiveRemoteTips: mock(),
-  checkRemoval: mock(),
+  checkRemoval: mockCheckRemoval,
 }));
 
 const mockListEnvironments = mock<typeof IsolationOperations.listEnvironments>(() =>
@@ -221,16 +219,6 @@ mock.module('@archon/git', () => ({
   isPatchEquivalent: mockIsPatchEquivalent,
 }));
 
-const mockDestroyWorktree = mock<ReturnType<typeof Isolation.getIsolationProvider>['destroy']>(() =>
-  Promise.resolve({
-    worktreeRemoved: true,
-    branchDeleted: true,
-    remoteBranchDeleted: null,
-    directoryClean: true,
-    warnings: [],
-  })
-);
-
 const {
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -257,10 +245,7 @@ mock.module('@archon/isolation', () => ({
   ENVIRONMENT_STATUSES,
   WORKTREE_REMOVAL_OWNER,
   WorktreeRemovalInProgressError,
-  readWorktreeCreationId,
-  getIsolationProvider: mock(() => ({
-    destroy: mockDestroyWorktree,
-  })),
+  getIsolationProvider: mock(),
 }));
 
 type ActiveEnvironment = Isolation.IsolationEnvironmentRow & {
@@ -1242,27 +1227,22 @@ describe('isolationCleanupMergedCommand', () => {
 describe('isolationCleanupCommand', () => {
   let consoleLogSpy: ReturnType<typeof spyOn>;
   let consoleErrorSpy: ReturnType<typeof spyOn>;
+  const output = (): string =>
+    [...consoleLogSpy.mock.calls, ...consoleErrorSpy.mock.calls].flat().join('\n');
 
   beforeEach(() => {
     consoleLogSpy = spyOn(console, 'log').mockImplementation(() => {});
     consoleErrorSpy = spyOn(console, 'error').mockImplementation(() => {});
     mockFindStaleEnvironments.mockReset();
     mockFindStaleEnvironments.mockResolvedValue([]);
-    mockGetCleanupRunLock.mockReset();
-    mockGetCleanupRunLock.mockResolvedValue({
-      kind: 'free',
-      release: { kind: 'stale', staleDays: 7 },
-    });
-    mockReadCheckoutHolders.mockReset();
-    mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
-    mockDestroyWorktree.mockReset().mockResolvedValue({
+    mockCheckRemoval.mockReset();
+    mockCheckRemoval.mockResolvedValue(freeRemoval);
+    mockRemoveEnvironment.mockReset();
+    mockRemoveEnvironment.mockResolvedValue({
       worktreeRemoved: true,
-      directoryClean: true,
       branchDeleted: true,
-      remoteBranchDeleted: null,
       warnings: [],
     });
-    mockMarkDestroyed.mockReset();
   });
 
   afterEach(() => {
@@ -1278,24 +1258,27 @@ describe('isolationCleanupCommand', () => {
   });
 
   it.each([false, true])(
-    'runs container cleanup without worktree destruction (stale container: %s)',
+    'runs container cleanup without worktree removal (stale container: %s)',
     async hasContainer => {
       mockFindStaleEnvironments.mockResolvedValueOnce(
         hasContainer ? [{ ...mockEnv, provider: 'container' }] : []
       );
       mockCleanupContainerEnvironments.mockClear();
       await isolationCleanupCommand(0);
-      expect(mockDestroyWorktree).not.toHaveBeenCalled();
-      expect(mockMarkDestroyed).not.toHaveBeenCalled();
+      expect(mockRemoveEnvironment).not.toHaveBeenCalled();
       expect(mockCleanupContainerEnvironments).toHaveBeenCalledWith(0);
     }
   );
 
   it('continues worktree and container cleanup after a failed removal', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv, { ...mockEnv, id: 'later' }]);
-    mockDestroyWorktree.mockRejectedValueOnce(new Error('removal failed'));
+    mockRemoveEnvironment.mockRejectedValueOnce(new Error('removal failed'));
     expect(await cleanupRoute()).toBe(1);
-    expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'later' }));
+    expect(mockRemoveEnvironment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'later' }),
+      expect.anything()
+    );
+    expect(output()).toContain('Status: Failed - removal failed');
     expect(mockCleanupContainerEnvironments).toHaveBeenCalled();
   });
 
@@ -1308,175 +1291,132 @@ describe('isolationCleanupCommand', () => {
     expect(await cleanupRoute()).toBe(failed ? 1 : 0);
   });
 
-  it('refuses a changed stale registration before destruction', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockWithCheckoutRemoval.mockRejectedValueOnce(new WorktreeRegistrationChangedError(mockEnv.id));
-    expect(await cleanupRoute()).toBe(1);
-    expect(mockWithCheckoutRemoval).toHaveBeenLastCalledWith(
-      mockEnv,
-      { release: { kind: 'stale', staleDays: 7 } },
-      expect.any(Function)
-    );
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('changed during cleanup'));
-  });
-
-  it('rejects before reconciliation or destruction when the initial list rejects a legacy path', async () => {
+  it('rejects before reconciliation or removal when the initial list rejects a legacy path', async () => {
     const { InvalidCodebaseDefaultCwdError } = await import('@archon/core/db/codebases');
     mockListEnvironments.mockRejectedValueOnce(
       new InvalidCodebaseDefaultCwdError('legacy', 'projects/repo')
     );
     await expect(isolationCleanupCommand()).rejects.toThrow('/register-project "legacy"');
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(consoleLogSpy.mock.calls.flat().join(' ')).not.toContain('Status: Cleaned');
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(output()).not.toContain('Status: Cleaned');
   });
 
-  // A record written before worktree_branch_created was persisted has no key.
-  it.each([
-    { branchCreated: true, branchName: 'stale-branch' },
-    { branchCreated: false, branchName: undefined },
-    { branchCreated: 'absent', branchName: undefined },
-  ])(
-    'destroys a stale environment with no live owning run (branch created: $branchCreated)',
-    async ({ branchCreated, branchName }) => {
-      mockFindStaleEnvironments.mockResolvedValueOnce([
-        {
-          ...mockEnv,
-          id: 'env-stale-1',
-          branch_name: 'stale-branch',
-          metadata:
-            branchCreated === 'absent'
-              ? mockEnv.metadata
-              : { ...mockEnv.metadata, worktree_branch_created: branchCreated },
-        },
-      ]);
-
-      await isolationCleanupCommand(7);
-
-      expect(mockDestroyWorktree).toHaveBeenCalledWith('/test/worktree', {
-        branchName,
-        canonicalRepoPath: '/test/repo',
-        creationId: 'checkout-proof',
-      });
-      expect(mockMarkDestroyed).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'env-stale-1' })
-      );
-      expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Cleaned');
-    }
-  );
-
-  it('reports a stale branch deletion warning after retiring the registration', async () => {
+  it('decides removal against the same stale window it swept with and passes the release on', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    const warning = "Cannot delete branch 'feature-branch': checked out elsewhere";
-    mockDestroyWorktree.mockResolvedValueOnce({
-      worktreeRemoved: true,
-      directoryClean: true,
-      branchDeleted: false,
-      remoteBranchDeleted: null,
-      warnings: [warning],
+
+    expect(await cleanupRoute()).toBe(0);
+
+    expect(mockCheckRemoval).toHaveBeenCalledWith(mockEnv, '/test/repo', {
+      kind: 'stale',
+      remoteTips: expect.any(Function),
+      staleDays: 7,
     });
-    await isolationCleanupCommand(7);
-    expect(mockMarkDestroyed).toHaveBeenCalledWith(mockEnv);
-    expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining(warning));
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(mockEnv, {
+      release: { kind: 'stale', staleDays: 7 },
+    });
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Cleaned');
+    expect(output()).toContain('1 cleaned, 0 skipped, 0 failed');
   });
 
-  it.each(['refusal', 'partial'])(
-    'reports %s without marking the stale environment destroyed',
-    async mode => {
-      mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-      if (mode === 'refusal')
-        mockDestroyWorktree.mockRejectedValueOnce(new Error('ownership changed'));
-      else
-        mockDestroyWorktree.mockResolvedValueOnce({
-          worktreeRemoved: true,
-          directoryClean: false,
-          branchDeleted: null,
-          remoteBranchDeleted: null,
-          warnings: ['Retained directory'],
-        });
-      expect(await cleanupRoute()).toBe(1);
-      expect(mockMarkDestroyed).not.toHaveBeenCalled();
-      expect(consoleErrorSpy.mock.calls.flat().join(' ')).toContain(
-        mode === 'refusal' ? 'ownership changed' : 'Retained directory'
-      );
-      expect(consoleLogSpy.mock.calls.flat().join(' ')).not.toContain('Status: Cleaned');
-    }
-  );
-
-  it('reports a registration recreated during cleanup as failed, not cleaned', async () => {
+  it('skips a stale worktree with uncommitted work and exits 0', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockMarkDestroyed.mockRejectedValueOnce(new WorktreeRegistrationChangedError(mockEnv.id));
-    await isolationCleanupCommand(7);
-    expect(mockMarkDestroyed).toHaveBeenCalledWith(mockEnv);
-    expect(consoleErrorSpy.mock.calls.flat().join(' ')).toContain('changed during cleanup');
-  });
-
-  it('skips a stale environment owned by a live run without destroying it', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([
-      { ...mockEnv, id: 'env-stale-2', branch_name: 'stale-branch' },
-    ]);
-    mockGetCleanupRunLock.mockResolvedValueOnce({
-      kind: 'locked',
-      blocker: liveRunBlocker('paused'),
+    mockCheckRemoval.mockResolvedValueOnce({
+      blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' },
     });
 
     expect(await cleanupRoute()).toBe(0);
 
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Skipped — has uncommitted changes');
+    expect(output()).toContain('0 cleaned, 1 skipped, 0 failed');
   });
 
-  it('judges the run lock against the same stale window it swept with', async () => {
+  it('skips a worktree whose edits appeared after the check and exits 0', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-
-    await isolationCleanupCommand(3);
-
-    expect(mockGetCleanupRunLock).toHaveBeenCalledWith(mockEnv, '/test/repo', {
-      kind: 'stale',
-      remoteTips: expect.any(Function),
-      staleDays: 3,
-    });
-  });
-
-  it('destroys a stale environment whose failed run was released and names the run', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockGetCleanupRunLock.mockResolvedValueOnce({
-      kind: 'released',
-      release: { kind: 'stale', staleDays: 7 },
-      runId: 'run-failed-1',
-      reason: 'stale',
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: [],
+      skippedReason: 'has uncommitted changes',
     });
 
-    await isolationCleanupCommand(7);
+    expect(await cleanupRoute()).toBe(0);
 
-    expect(mockDestroyWorktree).toHaveBeenCalled();
-    expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining('run-fail released'));
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Skipped — has uncommitted changes');
+    expect(output()).toContain('0 cleaned, 1 skipped, 0 failed');
   });
 
-  it('keeps a released failed run whose commits are on no remote', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockGetCleanupRunLock.mockResolvedValueOnce({
-      kind: 'unpushed',
-      runId: 'run-failed-1',
-      commits: 2,
+  it.each([
+    liveRunBlocker('paused'),
+    {
+      reason: 'unpushed_commits' as const,
       display: 'failed run run-fail has 2 unpushed commit(s)',
+      runId: 'run-failed-1',
+    },
+  ])('skips a stale environment the run lock keeps ($reason)', async blocker => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockCheckRemoval.mockResolvedValueOnce({ blocker });
+
+    expect(await cleanupRoute()).toBe(0);
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleLogSpy).toHaveBeenCalledWith(`  Status: Skipped — ${blocker.display}`);
+  });
+
+  it('removes a stale environment whose failed run was released and names the run', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockCheckRemoval.mockResolvedValueOnce({
+      ...freeRemoval,
+      released: { runId: 'run-failed-1', reason: 'stale' },
     });
 
     await isolationCleanupCommand(7);
 
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(mockEnv, {
+      release: { kind: 'stale', staleDays: 7 },
+    });
+    expect(consoleLogSpy).toHaveBeenCalledWith(
+      '  Status: Cleaned (failed run run-fail released: stale)'
+    );
   });
 
-  it('keeps the environment and reports a failure when the lock check throws', async () => {
+  it('prints removal warnings', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockGetCleanupRunLock.mockRejectedValueOnce(new Error('rev-list failed'));
+    const warning = "Cannot delete branch 'feature-branch': checked out elsewhere";
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      worktreeRemoved: true,
+      branchDeleted: false,
+      warnings: [warning],
+    });
 
     await isolationCleanupCommand(7);
 
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(consoleErrorSpy.mock.calls.flat().join(' ')).toContain('rev-list failed');
+    expect(consoleLogSpy).toHaveBeenCalledWith(`  Warning: ${warning}`);
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Cleaned');
+  });
+
+  it('reports an incomplete removal as failed', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: ['Retained directory'],
+      skippedReason: 'filesystem removal incomplete; environment remains active',
+    });
+
+    expect(await cleanupRoute()).toBe(1);
+
+    expect(output()).toContain('Status: Failed - filesystem removal incomplete');
+    expect(output()).not.toContain('Status: Cleaned');
+  });
+
+  it('keeps the environment and reports a failure when the removal check throws', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockCheckRemoval.mockRejectedValueOnce(new Error('rev-list failed'));
+
+    expect(await cleanupRoute()).toBe(1);
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(output()).toContain('Status: Failed - rev-list failed');
   });
 });
