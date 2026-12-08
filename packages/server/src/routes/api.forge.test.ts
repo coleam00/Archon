@@ -472,7 +472,7 @@ describe('GET /api/forge/subjects with an answer file', () => {
     const app = new OpenAPIHono();
     registerForgeRoutes(app, {
       remote: async () => CREDENTIALED,
-      deliveredRun: async () => null,
+      deliveredRun: async () => delivered(null),
       changeMergeState: async () => ({ url: PR, merged: false, mergedAt: null, number: 112 }),
       viewWorkItem: async (number, remote) => {
         asked.push(number);
@@ -484,7 +484,7 @@ describe('GET /api/forge/subjects with an answer file', () => {
       now: () => NOW,
       answerFile: file,
     });
-    const res = await app.request('/api/forge/subjects?codebaseId=p&issue=5&issue=7');
+    const res = await app.request(`/api/forge/subjects?codebaseId=p&issue=5&issue=7&${url}`);
     const body = forgeSubjectsResponseSchema.parse(await res.json());
     expect(body.issues.map(entry => entry.title)).toEqual(['Kept title', 'Learned']);
     expect(asked).toEqual([7]);
@@ -492,6 +492,42 @@ describe('GET /api/forge/subjects with an answer file', () => {
     const written = await readFile(answerFile, 'utf8');
     expect(written).not.toContain('tok');
     expect(written).toContain('Kept title');
+    // The change is keyed by the same cleaned remote an older server wrote.
+    expect(Object.keys(JSON.parse(written).changes)).toEqual([
+      `https://[REDACTED]@github.com/coleam00/archon-factory-console.git|${PR}`,
+    ]);
+  });
+
+  test('a kept change of a remote without credentials hits after a restart, whatever its name', async () => {
+    // A repository name shaped like a token is not a credential: its key keeps its bytes.
+    const remote = 'https://github.com/acme/ghs_ABCDEFGHIJ.git';
+    const answerFile = await fileWith({
+      version: 1,
+      changes: {
+        [`${remote}|${PR}`]: {
+          value: { url: PR, merged: true, mergedAt: MERGED_AT, number: 112 },
+          at: NOW,
+        },
+      },
+    });
+    let asked = 0;
+    const app = new OpenAPIHono();
+    registerForgeRoutes(app, {
+      remote: async () => remote,
+      deliveredRun: async () => delivered(null),
+      changeMergeState: async () => {
+        asked++;
+        return { url: PR, merged: false, mergedAt: null, number: 112 };
+      },
+      viewWorkItem: async number => ({ number, title: 'x', state: 'open', url: PR }),
+      waitMs: 20,
+      now: () => NOW + 1000,
+      answerFile: forgeAnswerFile(() => answerFile),
+    });
+    const res = await app.request(`/api/forge/subjects?codebaseId=p&${url}`);
+    const body = forgeSubjectsResponseSchema.parse(await res.json());
+    expect(body.changes[0]).toMatchObject({ merged: true, mergedAt: MERGED_AT });
+    expect(asked).toBe(0);
   });
 
   test('a file that does not parse is an empty cache', async () => {

@@ -40,28 +40,42 @@ export function collectCredentialValues(
  * process, after the exact values above were collected, so they are matched by GitHub's
  * documented `ghs_` token prefix instead.
  */
-const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{20,}/g;
+const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{6,}/g;
 
 /**
  * The userinfo (`user[:pass]`) of any `scheme://userinfo@host` URL. Clone URLs can embed a
  * token on any host (`oauth2:<token>@gitlab.example.com`, `<token>@gitea.example.com`, #1658),
  * and the username itself can be the token, so the whole userinfo goes while scheme and host
- * stay for debugging. `[^@/\s]+` cannot cross a `/`, so a URL without credentials comes out
- * byte-identical: forge cache keys depend on that.
+ * stay for debugging. It runs to the last `@` of the authority, since an email address is a
+ * valid login (as `git-remote.ts` reads it), and never past `/`, `?`, `#`, a quote or
+ * whitespace, so a URL without credentials, or one inside JSON, keeps its bytes.
  */
-const URL_USERINFO = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^@/\s]+@/g;
+const URL_USERINFO = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/?#\s"'`]+@/g;
 
 /**
- * `input` with every credential value, any GitHub App installation token, and any URL
- * userinfo replaced by `[REDACTED]`. Text with nothing to redact comes back unchanged.
+ * `input` with every credential value and any URL userinfo replaced by `[REDACTED]`, and
+ * nothing else changed. For a repository identifier kept as a key: a repository name is never
+ * mistaken for a token, so a remote without credentials keeps its exact bytes.
  */
-export function redactCredentialValues(input: string, credentialValues: readonly string[]): string {
+export function redactRemoteCredentials(
+  input: string,
+  credentialValues: readonly string[]
+): string {
   let result = input;
   for (const value of credentialValues) {
     result = result.replaceAll(value, '[REDACTED]');
   }
   // A value already replaced inside userinfo is `[REDACTED]@`, which this pass rewrites to itself.
-  return result
-    .replace(GITHUB_INSTALLATION_TOKEN, '[REDACTED]')
-    .replace(URL_USERINFO, '$1[REDACTED]@');
+  return result.replace(URL_USERINFO, '$1[REDACTED]@');
+}
+
+/**
+ * `input` with every credential value, any URL userinfo, and any GitHub App installation token
+ * replaced by `[REDACTED]`. Text with nothing to redact comes back unchanged.
+ */
+export function redactCredentialValues(input: string, credentialValues: readonly string[]): string {
+  return redactRemoteCredentials(input, credentialValues).replace(
+    GITHUB_INSTALLATION_TOKEN,
+    '[REDACTED]'
+  );
 }

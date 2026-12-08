@@ -178,6 +178,14 @@ describe('oauth-bridge', () => {
       const res = pollOAuth(start.sessionId, 'u1');
       expect(res.status).toBe('error');
       expect(res.detail).toBe('failed with [REDACTED] https://[REDACTED]@github.com/o/r.git');
+      // The login_failed log carries the error too: neither its message nor its stack leaks.
+      const logged = mockLogger.warn.mock.calls
+        .map(([fields]) => (fields as { err?: unknown }).err)
+        .find((err): err is Error => err instanceof Error);
+      expect(logged?.message).not.toContain('entsecret123');
+      expect(logged?.stack).toBeDefined();
+      expect(logged?.stack).not.toContain('entsecret123');
+      expect(logged?.stack).not.toContain('tok@');
     });
   });
 

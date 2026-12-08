@@ -20,16 +20,18 @@ import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
 import {
   collectCredentialValues,
-  redactCredentialValues,
+  redactRemoteCredentials,
 } from '@archon/paths/credential-redaction';
 import { getLog } from './api-route-kit';
 
 /**
- * A project remote as the cache keys hold it, cleaned of credentials. The route and this file's
- * loader both key through it, so a stored key still matches the one a request builds.
+ * A project remote as the cache keys hold it, cleaned of credentials and otherwise byte for byte.
+ * The route and this file's loader both key through it, so a stored key still matches the one a
+ * request builds; a kept change key is never re-keyed, so a remote without credentials must not
+ * change at all.
  */
 export function remoteKey(remote: string): string {
-  return redactCredentialValues(remote, collectCredentialValues(process.env));
+  return redactRemoteCredentials(remote, collectCredentialValues(process.env));
 }
 
 /** One kept answer and when it settled, as the route's caches hold it. */
