@@ -42,7 +42,14 @@ function expectRefreshes(
     ...refreshTokens,
   ]);
   for (const process of server.processes) {
-    expect(process.methods).toEqual(['initialize', 'account/read']);
+    // An empty read asks Codex whether it stores a login, never for the token itself.
+    const authStatus = process.requests.find(request => request.method === 'getAuthStatus');
+    expect(process.methods).toEqual(
+      authStatus ? ['initialize', 'account/read', 'getAuthStatus'] : ['initialize', 'account/read']
+    );
+    if (authStatus) {
+      expect(authStatus.params).toEqual({ includeToken: false, refreshToken: false });
+    }
     expect(process.stdinEnded).toBe(true);
     expect(process.env).toEqual(server.processes[0]?.env);
     expect(process.binary).toBe(server.processes[0]?.binary);
@@ -118,7 +125,9 @@ describe('Codex native login recheck', () => {
       }
     );
 
-    for (const method of ['initialize', 'account/read'] as const) {
+    // The requests an empty read sends, in order; a rejection ends the process at its own.
+    const sent = ['initialize', 'account/read', 'getAuthStatus'] as const;
+    for (const method of sent) {
       test.each([{ cleanupFails: false }, { cleanupFails: true }])(
         method + ' rejection in attempt ' + attempt + ' with cleanup failure $cleanupFails',
         async ({ cleanupFails }) => {
@@ -152,7 +161,7 @@ describe('Codex native login recheck', () => {
             if (cleanupFails) expect(status.evidence).toContain('cleanup refused [REDACTED]');
             expect(server.processes).toHaveLength(attempt);
             expect(server.processes.at(-1)?.methods).toEqual(
-              method === 'initialize' ? ['initialize'] : ['initialize', 'account/read']
+              sent.slice(0, sent.indexOf(method) + 1)
             );
             expect(server.processes.every(process => process.stdinEnded)).toBe(true);
             expect(stop).toHaveBeenCalledTimes(1);
@@ -197,7 +206,7 @@ describe('Codex native login recheck', () => {
     expect(JSON.stringify(log.info.mock.calls)).not.toContain('fixture-new-refresh-token');
   });
 
-  test('three empty reads are unusable and leave the login unchanged', async () => {
+  test('a stored login that three reads cannot refresh is unusable and left unchanged', async () => {
     const fixture = loginFixture();
     const loaded: string[] = [];
     const server = createFakeAppServer(() => {
@@ -215,6 +224,32 @@ describe('Codex native login recheck', () => {
     expect(loaded).toEqual([fixture.original, fixture.original, fixture.original]);
     expect(readFileSync(fixture.path, 'utf8')).toBe(fixture.original);
     expect(JSON.stringify(log.info.mock.calls)).not.toContain('fixture-old-refresh-token');
+  });
+
+  test('no stored login is not connected after one read, without a refresh', async () => {
+    const server = createFakeAppServer(() => ({ account: null, authMethod: null }));
+    expect(
+      await new CodexProvider(server, 1).checkCredential({
+        env: { CODEX_API_KEY: '' },
+        signal: AbortSignal.timeout(1000),
+      })
+    ).toEqual({ state: 'not_connected', source: 'native' });
+    expectRefreshes(server, [false]);
+    expect(server.processes[0]?.methods).toContain('getAuthStatus');
+  });
+
+  test('a malformed getAuthStatus answer is check_failed', async () => {
+    const server = createFakeAppServer(() => ({ account: null, authStatusResponse: {} }));
+    expect(
+      await new CodexProvider(server, 1).checkCredential({
+        env: { CODEX_API_KEY: '' },
+        signal: AbortSignal.timeout(1000),
+      })
+    ).toMatchObject({
+      state: 'check_failed',
+      evidence: expect.stringContaining('getAuthStatus'),
+    });
+    expectRefreshes(server, [false]);
   });
 
   for (const { attempt, state, script } of [

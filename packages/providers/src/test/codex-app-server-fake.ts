@@ -9,6 +9,8 @@
 import type { DynamicToolCallParams } from '../codex/protocol/v2/DynamicToolCallParams';
 import type { DynamicToolCallResponse } from '../codex/protocol/v2/DynamicToolCallResponse';
 import type { GetAccountResponse } from '../codex/protocol/v2/GetAccountResponse';
+import type { AuthMode } from '../codex/protocol/AuthMode';
+import type { GetAuthStatusResponse } from '../codex/protocol/GetAuthStatusResponse';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
@@ -53,6 +55,14 @@ export interface FakeTurnScript {
   /** `requiresOpenaiAuth` in the default `account/read` answer (default true). */
   requiresOpenaiAuth?: boolean;
   accountResponse?: unknown;
+  /**
+   * `authMethod` in the `getAuthStatus` answer: the login Codex holds in its store. The
+   * default `'chatgpt'` is a stored login, so an `account: null` script drives the refresh
+   * path; `null` is a Codex with no login at all.
+   */
+  authMethod?: AuthMode | null;
+  /** Replaces the whole `getAuthStatus` answer. */
+  authStatusResponse?: unknown;
   /** Never answer `initialize`, as a Codex that hangs on startup would not. */
   ignoreInitialize?: boolean;
   /** Answer `account/read` only when the test calls `answer`; never calling it ignores the read. */
@@ -301,6 +311,19 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           break;
         case 'account/read':
           readAccount(id);
+          break;
+        case 'getAuthStatus':
+          send({
+            id,
+            result:
+              'authStatusResponse' in turn
+                ? turn.authStatusResponse
+                : ({
+                    authMethod: turn.authMethod === undefined ? 'chatgpt' : turn.authMethod,
+                    authToken: null,
+                    requiresOpenaiAuth: turn.requiresOpenaiAuth ?? true,
+                  } satisfies GetAuthStatusResponse),
+          });
           break;
         case 'account/login/start':
           loginAccount(id, params);

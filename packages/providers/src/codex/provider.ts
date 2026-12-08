@@ -9,6 +9,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
+import type { GetAuthStatusResponse } from './protocol/GetAuthStatusResponse';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type {
   CredentialStatus,
@@ -78,6 +79,14 @@ const accountResponseSchema = z.object({
   account: z.object({}).nullable(),
   requiresOpenaiAuth: z.boolean(),
 }) satisfies z.ZodType<Pick<GetAccountResponse, 'requiresOpenaiAuth'>>;
+
+/**
+ * The `getAuthStatus` field that tells a stored login from none. Any string is a stored
+ * login, so an auth mode a newer Codex adds still reads as one.
+ */
+const authStatusResponseSchema = z.object({
+  authMethod: z.string().nullable(),
+}) satisfies z.ZodType<Record<keyof Pick<GetAuthStatusResponse, 'authMethod'>, string | null>>;
 
 const TOOL_SESSION_MARKER = 'archon-codex-tools';
 const codexSessionId = {
@@ -326,7 +335,8 @@ export class CodexProvider implements IAgentProvider {
     const connection = AppServerConnection.start(binary, [], env, this.spawner, {
       processGroupOwner: this.processGroupOwner,
     });
-    let response: unknown;
+    let account: z.infer<typeof accountResponseSchema> | undefined;
+    let authStatus: unknown;
     const errors: string[] = [];
     try {
       await Promise.race([
@@ -337,10 +347,19 @@ export class CodexProvider implements IAgentProvider {
         }),
       ]);
       connection.notify('initialized');
-      response = await Promise.race([
-        aborted,
-        connection.request('account/read', { refreshToken }),
-      ]);
+      account = accountResponseSchema.safeParse(
+        await Promise.race([aborted, connection.request('account/read', { refreshToken })])
+      ).data;
+      // account/read answers null both for no login and for a stored login that cannot be
+      // refreshed. Codex's auth manager tells them apart from whichever store
+      // `cli_auth_credentials_store` selects. Asked only here, so a Codex that fails it
+      // cannot turn a usable login into a failed check.
+      if (account?.account === null && account.requiresOpenaiAuth) {
+        authStatus = await Promise.race([
+          aborted,
+          connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
+        ]);
+      }
     } catch (error) {
       errors.push(
         error instanceof ConnectionClosedError
@@ -358,24 +377,31 @@ export class CodexProvider implements IAgentProvider {
       throw connection.closedError(end, errors);
     }
     if (errors.length) throw new Error(errors.join('\n'));
-    const validated = accountResponseSchema.safeParse(response);
-    if (!validated.success) {
+    if (!account) {
       return {
         state: 'check_failed',
         source: 'native',
         evidence: 'Codex account/read returned an invalid protocol response.',
       };
     }
-    const { account, requiresOpenaiAuth } = validated.data;
-    if (account !== null) return { state: 'usable', source: 'native' };
+    if (account.account !== null) return { state: 'usable', source: 'native' };
     // A model provider configured in Codex that needs no OpenAI login authenticates on its
     // own terms, which account/read does not report.
-    if (!requiresOpenaiAuth) return { state: 'not_checked', source: 'native' };
+    if (!account.requiresOpenaiAuth) return { state: 'not_checked', source: 'native' };
+    const stored = authStatusResponseSchema.safeParse(authStatus);
+    if (!stored.success) {
+      return {
+        state: 'check_failed',
+        source: 'native',
+        evidence: 'Codex getAuthStatus returned an invalid protocol response.',
+      };
+    }
+    if (stored.data.authMethod === null) return { state: 'not_connected', source: 'native' };
     return {
       state: 'unusable',
       source: 'native',
       evidence:
-        'Codex reports no usable login: it is not signed in, or its sign-in could not be refreshed. Run `codex login`.',
+        'Codex holds a login that could not be used or refreshed. Run `codex login` to log in again.',
     };
   }
 
