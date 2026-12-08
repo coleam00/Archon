@@ -2052,8 +2052,7 @@
       "parseProviderRunModel",
       "piDescriptor",
       "providerRegistry",
-      "registerProvider",
-      "singleVendorCatalog"
+      "registerProvider"
     ],
     "packages/server/src/adapters/web/transport.ts": ["DASHBOARD_STREAM"],
     "packages/server/src/adapters/web/workflow-bridge.ts": [

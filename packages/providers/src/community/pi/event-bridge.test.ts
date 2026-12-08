@@ -15,7 +15,6 @@ import {
   buildResultChunk,
   mapPiEvent,
   serializeToolResult,
-  tryParseStructuredOutput,
   usageToTokens,
 } from './event-bridge';
 import { beginPiExtensionTurn } from './extension-error-broker';
@@ -518,125 +517,6 @@ describe('mapPiEvent', () => {
         willRetry: false,
       })
     ).toEqual([]);
-  });
-});
-
-// ─── tryParseStructuredOutput ──────────────────────────────────────────────
-
-describe('tryParseStructuredOutput', () => {
-  test('parses clean JSON object', () => {
-    expect(tryParseStructuredOutput('{"name":"alpha","count":3}')).toEqual({
-      name: 'alpha',
-      count: 3,
-    });
-  });
-
-  test('parses JSON with surrounding whitespace', () => {
-    expect(tryParseStructuredOutput('  \n{"ok":true}\n  ')).toEqual({ ok: true });
-  });
-
-  test('strips ```json fences', () => {
-    const fenced = '```json\n{"area":"web","confidence":0.9}\n```';
-    expect(tryParseStructuredOutput(fenced)).toEqual({ area: 'web', confidence: 0.9 });
-  });
-
-  test('strips bare ``` fences', () => {
-    expect(tryParseStructuredOutput('```\n{"ok":1}\n```')).toEqual({ ok: 1 });
-  });
-
-  test('rejects top-level JSON arrays (object-only contract)', () => {
-    // output_format is an object schema and the augmentation asks for an object;
-    // a top-level array is not valid structured output.
-    expect(tryParseStructuredOutput('[1,2,3]')).toBeUndefined();
-  });
-
-  test('returns undefined on empty string', () => {
-    expect(tryParseStructuredOutput('')).toBeUndefined();
-    expect(tryParseStructuredOutput('   ')).toBeUndefined();
-  });
-
-  test('returns undefined for valid JSON that is not an object', () => {
-    // Schema augmentation always asks for an object — bare primitives are
-    // valid JSON but not "structured output".
-    expect(tryParseStructuredOutput('null')).toBeUndefined();
-    expect(tryParseStructuredOutput('42')).toBeUndefined();
-    expect(tryParseStructuredOutput('"answer"')).toBeUndefined();
-    expect(tryParseStructuredOutput('true')).toBeUndefined();
-  });
-
-  test('returns undefined when model wraps JSON in prose with trailing text', () => {
-    // Caller degrades via the executor's missing-structured-output warning.
-    // Forward scan starts at the JSON object but JSON.parse rejects the
-    // trailing prose, so we fail closed rather than guess.
-    const prose =
-      'Here is the JSON you requested:\n{"ok":true}\nLet me know if you need anything else.';
-    expect(tryParseStructuredOutput(prose)).toBeUndefined();
-  });
-
-  test('parses preamble + trailing JSON (Minimax M2.7 reasoning-model pattern)', () => {
-    // Real-world failure mode observed on Minimax M2.7: the model "thinks out
-    // loud" before emitting the JSON-only output we asked for. Forward scan
-    // from the first `{` (preamble has no braces) recovers the payload.
-    const minimax =
-      'Now I have all the inputs. Let me evaluate the three gates:\n\n' +
-      '**Gate A — Direction alignment**: aligned\n' +
-      '**Gate B — Scope**: focused\n' +
-      '**Gate C — Template**: partial\n\n' +
-      '{"verdict":"review","direction_alignment":"aligned","scope_assessment":"focused","template_quality":"partial"}';
-    expect(tryParseStructuredOutput(minimax)).toEqual({
-      verdict: 'review',
-      direction_alignment: 'aligned',
-      scope_assessment: 'focused',
-      template_quality: 'partial',
-    });
-  });
-
-  test('parses preamble + trailing nested JSON via forward scan', () => {
-    // Forward scan lands on the outer `{` and JSON.parse handles the nesting.
-    const nested =
-      'Reasoning before the JSON.\n' + '{"verdict":"review","details":{"foo":1,"bar":[1,2,3]}}';
-    expect(tryParseStructuredOutput(nested)).toEqual({
-      verdict: 'review',
-      details: { foo: 1, bar: [1, 2, 3] },
-    });
-  });
-
-  test('parses preamble + JSON containing `{` inside a string value', () => {
-    // Forward scan lands on the JSON object's outer `{`; JSON.parse handles
-    // the in-string `{`. Preamble must not itself contain `{`, otherwise the
-    // forward scan would start there and fail.
-    const tricky =
-      'Brief preamble with no extra braces.\n' + '{"key":"value with { inside","ok":true}';
-    expect(tryParseStructuredOutput(tricky)).toEqual({
-      key: 'value with { inside',
-      ok: true,
-    });
-  });
-
-  test('returns undefined when prose contains a brace-bearing example after the real JSON', () => {
-    // Conservative-failure regression. A backward-scan strategy would silently
-    // return the trailing example; forward scan starts at the real payload,
-    // JSON.parse rejects the trailing prose+example, and we fail closed.
-    const withExample = '{"actual":"value"}\nFor example: {"verdict":"review"}';
-    expect(tryParseStructuredOutput(withExample)).toBeUndefined();
-  });
-
-  test('returns undefined on malformed JSON with no key/value structure', () => {
-    // No `:` → not object-shaped, so tier-3 repair is not attempted (stays undefined).
-    expect(tryParseStructuredOutput('{not valid}')).toBeUndefined();
-    expect(tryParseStructuredOutput('{"key" "value"}')).toBeUndefined();
-  });
-
-  test('tier 3 recovers a max_tokens-truncated object', () => {
-    // `{"unclosed":` is a token-capped tail; jsonrepair closes it with a null value.
-    // Wrong-but-object → the dag-executor's schema validation rejects it downstream.
-    expect(tryParseStructuredOutput('{"unclosed":')).toEqual({ unclosed: null });
-  });
-
-  test('preserves backticks inside JSON string values', () => {
-    // Fence stripper matches only at start/end; inner backticks must survive.
-    const withBackticks = '{"code":"run `npm test`"}';
-    expect(tryParseStructuredOutput(withBackticks)).toEqual({ code: 'run `npm test`' });
   });
 });
 
