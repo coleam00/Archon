@@ -4,8 +4,8 @@
  * trigger file can name a kind and start a stage across it (`on.runEnded.linked`), and an
  * active `part_of` carries the landing branch of the item it points at
  * (`resolveItemLanding`) and makes that item a work order whose state the read derives
- * (`readWorkOrder`). An active `depends_on` to an open item keeps a completed stop of the
- * from-item out of attention (`item-depends-on.ts`). A link that stops being true is ended,
+ * (`readWorkOrder`). An active `depends_on` to an open item keeps any stop of the
+ * from-item but a failure out of attention (`item-depends-on.ts`). A link that stops being true is ended,
  * and the record stays and says so.
  */
 import { z } from 'zod';

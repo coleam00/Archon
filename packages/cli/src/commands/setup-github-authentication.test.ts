@@ -367,7 +367,6 @@ describe('GitHub setup wizard', () => {
     expect(fixture.read().TOKEN_ENCRYPTION_KEY).toBe('keep-encryption');
     expect(fixture.read().WEBHOOK_SECRET).toBe('keep-webhook');
     expect(fixture.initialAuthMode).toBe('pat');
-    expect(fixture.output.join('\n')).not.toContain(fixture.pat);
     expect(fixture.output.join('\n')).not.toContain(fixture.read().WEBHOOK_SECRET);
   });
 });

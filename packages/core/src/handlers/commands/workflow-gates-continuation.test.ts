@@ -239,7 +239,7 @@ describe('CommandHandler', () => {
         );
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain('matches more than one run');
+        expect(result.message).toContain('matches 2 runs in this project');
         expect(mockGetWorkflowRun).not.toHaveBeenCalled();
       });
 

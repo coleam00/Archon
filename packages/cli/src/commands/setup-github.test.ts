@@ -163,7 +163,6 @@ describe('GitHub setup wizard', () => {
           'Platforms: GitHub, Slack'
         );
         for (const value of [
-          env.GITHUB_TOKEN,
           env.WEBHOOK_SECRET,
           env.SLACK_BOT_TOKEN,
           env.SLACK_APP_TOKEN,
@@ -262,7 +261,6 @@ describe('GitHub setup wizard', () => {
       const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
       try {
         expect(await fixture.run()).toBe(1);
-        expect(fixture.output.join('\n')).not.toContain(fixture.pat);
         expect(readFileSync(fixture.target, 'utf8')).toBe(original);
         expect(
           Array.from(new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target)))

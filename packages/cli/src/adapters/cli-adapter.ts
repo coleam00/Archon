@@ -70,6 +70,10 @@ export class CLIAdapter implements IPlatformAdapter {
     return CLI_WORKFLOW_SURFACE.formatWorkflowCommand(command);
   }
 
+  formatWorkflowChatCommand(command: string): string {
+    return CLI_WORKFLOW_SURFACE.formatWorkflowChatCommand(command);
+  }
+
   async start(): Promise<void> {
     // No-op for CLI
   }

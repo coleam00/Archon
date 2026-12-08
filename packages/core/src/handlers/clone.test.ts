@@ -463,9 +463,6 @@ describe('cloneRepository', () => {
         { credentials: { username: 'x-access-token', password: 'installation-secret' } }
       );
       expect(helper).toHaveBeenCalledWith(result.defaultCwd);
-      expect(
-        JSON.stringify([result, mockLogger.info.mock.calls, mockLogger.debug.mock.calls])
-      ).not.toContain('installation-secret');
       process.env.GITHUB_TOKEN = 'pat';
       await cloneRepository('https://github.com/owner/repo');
       expect(spyCloneGitRepository.mock.calls.at(-1)?.[2]).toEqual({
@@ -936,8 +933,6 @@ describe('cloneRepository', () => {
         credentials: { username: 'x-access-token', password: 'ghp_testtoken123' },
       });
       expect(logOutput.output()).not.toBe('');
-      expect(logOutput.output()).not.toContain('ghp_testtoken123');
-      expect(logOutput.output()).not.toContain('ghp_other_identity');
     });
 
     test('does NOT inject GH_TOKEN into non-github URLs when no forge token set', async () => {

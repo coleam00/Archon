@@ -5,9 +5,10 @@ import {
 } from '../workflow-notice';
 import { resourceStartFixtures } from '../resource-start-conformance';
 import { SourceReceiptDigestConflictError } from '../resource-start-store';
-import type {
-  ResourceStartBindingIntent,
-  SourceReceiptAcceptance,
+import {
+  RUN_ENDED_SOURCE_ACTOR,
+  type ResourceStartBindingIntent,
+  type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
@@ -614,5 +615,43 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
         ]);
       });
     }
+
+    test('a listed run names the binding that started it and the cause its receipt records', async () => {
+      const fired = acceptance();
+      fired.receipt.sourceInstanceId = 'cron-nightly';
+      const ended = acceptance();
+      ended.receipt.deliveryId = 'ended';
+      ended.receipt.sourceActor = { source: RUN_ENDED_SOURCE_ACTOR, id: 'run-before' };
+      await store.acceptStartReceipt(fired);
+      await store.acceptStartReceipt(ended);
+      const started = async (receiptId: string): Promise<string> =>
+        (
+          await store.createWorkflowRun({
+            workflow_name: 'conformance',
+            user_message: '',
+            metadata: { resource_start: { receiptId, bindingId: binding.bindingId } },
+          })
+        ).id;
+      const byFire = await started(fired.receipt.id);
+      const byEnd = await started(ended.receipt.id);
+      // A receipt that is gone still leaves the binding the run's metadata names.
+      const lost = await started(crypto.randomUUID());
+      const byHand = (
+        await store.createWorkflowRun({ workflow_name: 'conformance', user_message: 'Fix it' })
+      ).id;
+
+      const listed = (await store.listWorkflowRuns()).runs;
+      const originOf = (id: string) => listed.find(run => run.id === id)?.start_origin;
+      expect(originOf(byFire)).toEqual({
+        bindingId: binding.bindingId,
+        cause: { kind: 'receipt', receiptId: fired.receipt.id, sourceInstanceId: 'cron-nightly' },
+      });
+      expect(originOf(byEnd)).toEqual({
+        bindingId: binding.bindingId,
+        cause: { kind: 'run_ended', runId: 'run-before', sourceInstanceId: 'source' },
+      });
+      expect(originOf(lost)).toEqual({ bindingId: binding.bindingId, cause: null });
+      expect(originOf(byHand)).toBeNull();
+    });
   });
 }
