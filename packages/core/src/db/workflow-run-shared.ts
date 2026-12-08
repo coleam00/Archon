@@ -75,7 +75,7 @@ function checkoutRelease(): string {
  * other.
  *
  * Lock order for every start: run row, then checkout records, then admission
- * (`claimAdmissionRefusal`, `runLimitRefusal`). Removal holds one record lock at a time.
+ * (`decideClaim`, `runLimitFact`). Removal holds one record lock at a time.
  * SQLite's write transaction already serializes all of this, so no statement runs there.
  */
 export async function lockRunCheckout(

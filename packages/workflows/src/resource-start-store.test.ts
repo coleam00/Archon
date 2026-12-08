@@ -1,12 +1,8 @@
 import { setLogSink } from '@archon/paths';
 import { expect, test } from 'bun:test';
-import {
-  heldCheckouts,
-  resourceResumeBlocker,
-  type ResourceSlotOccupancy,
-} from './resource-start-store';
+import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { drainableStarts } from './host-start-decision';
-import { decideStart, storedBlocker } from './start-admission';
+import { decideStart, storedBlocker, type ResumeFacts } from './start-admission';
 import type { PreparedWorkflowLaunch } from './schemas/resource-start';
 import { itemHoldKey } from './item-hold';
 
@@ -34,6 +30,9 @@ const newStartBlocker = (
   hostId: string,
   itemId: string | null
 ) => storedBlocker(decideStart({ resource: { slot, launch, hostId, itemId } }));
+/** The blocker a failed or paused run's resume is refused for (`decideStart` on its slot). */
+const resumeBlocker = (slot: ResourceSlotOccupancy, run: ResumeFacts['run']) =>
+  storedBlocker(decideStart({ resume: { slot, run } }));
 const slot = (): ResourceSlotOccupancy => ({
   capacity: 3,
   reusableCheckouts: [],
@@ -160,13 +159,12 @@ test('failed resume ignores foreign-blocked promises but yields to runnable read
   const foreign = heldCheckouts([{ id: 'foreign', working_path: '/shared' }], []);
   const queue = [{ id: 'queued', hostId: 'host', launch: launch(), itemId: null }];
   const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
-  expect(
-    resourceResumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)
-  ).toBeNull();
+  expect(resumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)).toBeNull();
   queue[0]!.launch = launch(false);
-  expect(
-    resourceResumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)
-  ).toEqual({ kind: 'request', id: 'queued' });
+  expect(resumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)).toEqual({
+    kind: 'request',
+    id: 'queued',
+  });
 });
 
 for (const guard of ['false', null]) {
@@ -196,10 +194,7 @@ for (const guard of ['false', null]) {
         id: valid.run.id,
       });
       expect(
-        resourceResumeBlocker(
-          { ...slot(), queue },
-          { id: 'failed', metadata: {}, status: 'failed' }
-        )
+        resumeBlocker({ ...slot(), queue }, { id: 'failed', metadata: {}, status: 'failed' })
       ).toEqual({ kind: 'request', id: valid.run.id });
       expect(logs).toHaveLength(3);
       for (const line of logs) {
@@ -300,8 +295,8 @@ test('unknown foreign checkout identity only blocks guarded shared checkouts', (
   }));
   expect(drainableStarts({ ...occupied, queue }, 'host')).toEqual(queue.slice(1));
   const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
-  expect(resourceResumeBlocker({ ...occupied, queue: queue.slice(0, 1) }, failed)).toBeNull();
-  expect(resourceResumeBlocker({ ...occupied, queue }, failed)).toEqual({
+  expect(resumeBlocker({ ...occupied, queue: queue.slice(0, 1) }, failed)).toBeNull();
+  expect(resumeBlocker({ ...occupied, queue }, failed)).toEqual({
     kind: 'request',
     id: readOnly.run.id,
   });

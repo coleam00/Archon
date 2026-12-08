@@ -67,3 +67,36 @@ test('a start held by every step reports them in the one order, each in turn', (
   facts.runLimit = undefined;
   expect(decideStart(facts)).toBeNull();
 });
+
+test("a claim's or resume's facts follow the same order, the run limit last", () => {
+  const slot: ResourceSlotOccupancy = {
+    capacity: 1,
+    reusableCheckouts: [],
+    holders: [{ id: 'slot-run' }],
+    waiters: [],
+    queue: [],
+    heldCheckouts: new Map(),
+    foreignHeldCheckouts: new Map(),
+    heldItems: new Map(),
+    priorityItems: new Set(),
+  };
+  const facts: StartFacts = {
+    itemHolder: 'item-run',
+    checkoutHolder: 'checkout-run',
+    resume: { slot, run: { id: 'failed', status: 'failed', metadata: {} } },
+    runLimit: { limit: 1, live: 1, oldest: 'tree' },
+  };
+  const held = () => {
+    const blocker = decideStart(facts);
+    return blocker && ('id' in blocker ? `${blocker.holds}:${blocker.id}` : blocker.holds);
+  };
+  expect(held()).toBe('item:item-run');
+  facts.itemHolder = undefined;
+  expect(held()).toBe('checkout:checkout-run');
+  facts.checkoutHolder = undefined;
+  expect(held()).toBe('slot:slot-run');
+  slot.holders = [];
+  expect(held()).toBe('run-limit');
+  facts.runLimit = undefined;
+  expect(held()).toBeNull();
+});
