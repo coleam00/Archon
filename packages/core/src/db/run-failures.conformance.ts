@@ -190,6 +190,9 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       };
       const observer = await launchFailed('landed', 'pr-7', true);
       const step = await launchFailed('discoveries', 'pr-7', false);
+      // A launch failure is read from its stop reason: a step's carries no `run_failed` key, the
+      // shape every launch failure written before this rule has.
+      expect((await store.getWorkflowRun(step))?.metadata).not.toHaveProperty('run_failed');
       const onEnded = await launchFailed('landed', 'pr-8', true);
       const onOpen = await launchFailed('discoveries', 'pr-9', false);
       await failOnItem(harness, 'build', 'pr-10');
@@ -243,8 +246,13 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       );
       // `run --supersedes` starts a later run of the same workflow on the item; abandon cancels.
       await createOnItem(harness, 'landed', 'pr-7', true);
-      await createOnItem(harness, 'discoveries', 'pr-7');
+      const restart = await createOnItem(harness, 'discoveries', 'pr-7');
       await store.cancelWorkflowRun(onOpen);
+      expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
+      // Deleting the restart that closed it does not open it again.
+      await store.cancelWorkflowRun(restart);
+      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await deleteWorkflowRun(restart);
       expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
     }
   );

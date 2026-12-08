@@ -78,7 +78,7 @@ export function prepareWorkflowRunFailure(
   // Replaces any size an earlier pass left; undefined drops the key when the run is written.
   run.metadata[CHANGE_SIZE_METADATA_KEY] = options?.changeSize;
   run.metadata.error = error;
-  Object.assign(run.metadata, runFailedMetadata(run, options?.exitReason));
+  Object.assign(run.metadata, runFailedMetadata(run));
   if (options?.exitReason)
     run.metadata.stop_reason = {
       reason: options.exitReason,

@@ -51,7 +51,7 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
-import { runFailedRecorded } from './schemas/item-role';
+import { runFailureListed } from './schemas/item-role';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -381,13 +381,7 @@ export async function stoppedItems(
       items.push(run);
       continue;
     }
-    // A run whose outcome is unknown stays until resumed or abandoned, even past an item end.
-    if (!isOutcomeUnknownRun(run)) {
-      // A step's launch failure is the run-failure list's (`runFailedMetadata`), listed there
-      // by its own closing rule and not again as a stop.
-      if (runFailedRecorded(run.metadata)) continue;
-      if (await isItemDone(store, run.item_id)) continue;
-    }
+    if (await isStopHidden(store, run)) continue;
     if (await waitsOnOpenItem(store, run)) continue;
     const unknownNodes = isOutcomeUnknownRun(run)
       ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? [])
@@ -402,6 +396,17 @@ export async function stoppedItems(
     if (item !== null) items.push(item);
   }
   return items;
+}
+
+/**
+ * Whether the stop `run` left is not listed. A run whose outcome is unknown stays until resumed
+ * or abandoned, even past an item end. A step's launch failure is the run-failure list's
+ * (`runFailureListed`), listed there by its own closing rule and not again as a stop. Any other
+ * is hidden once its item needs nothing more.
+ */
+async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
+  if (isOutcomeUnknownRun(run)) return false;
+  return runFailureListed(run.metadata) || isItemDone(store, run.item_id);
 }
 
 /** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
@@ -437,7 +442,7 @@ export type RunFailedItemStore = ItemDoneStore &
   >;
 
 /**
- * The failed runs no stop shows (`runFailedMetadata`), for `AttentionQueueSource.itemsWithoutRun`:
+ * The failed runs no stop shows (`runFailureListed`), for `AttentionQueueSource.itemsWithoutRun`:
  * a run that observes its item, but for one on an item that needs nothing more (`isItemDone`),
  * a top-level run on no item, and a run that failed at launch, whatever its item's state. The
  * one rule for the list, the read by ref and the watch: `listRunFailures` decides what a later

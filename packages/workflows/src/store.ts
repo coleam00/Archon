@@ -423,7 +423,7 @@ export interface IWorkflowStore
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The failed top-level runs that recorded a failure no stop shows (`runFailedMetadata`),
+   * The failed top-level runs whose failure no stop shows (`runFailureListed`),
    * oldest first, while no later run of the same work exists and no resume is scheduled. An
    * unknown outcome is a stop (`listStoppedItemRuns`), not listed here. With `runIds`, only
    * those among them. A store without items has none.

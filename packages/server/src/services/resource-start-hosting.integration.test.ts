@@ -892,8 +892,8 @@ describe('server resource-start host', () => {
 
   // What git returned reaches the run record `workflow get` reads, for an exit and a timeout.
   test.each([
-    ['a non-zero exit', ['(exit code 128)', 'does not appear to be a git repository']],
-    ['a timeout', ['timed out after 10000 ms']],
+    ['a non-zero exit', ['exited with code 128', 'does not appear to be a git repository']],
+    ['a timeout', ['timed out after 10s']],
   ] as const)(
     "a landing branch read that fails with %s records git's evidence on the failed launch",
     async (mode, evidence) => {
@@ -930,11 +930,7 @@ describe('server resource-start host', () => {
             signal: 'SIGTERM',
             stderr: '',
           });
-          throw new git.GitFailure(
-            'timeout',
-            `${killed.message} (timed out after 10000 ms)`,
-            killed
-          );
+          throw new git.GitFailure('timeout', killed.message, killed);
         });
       try {
         await expect(
