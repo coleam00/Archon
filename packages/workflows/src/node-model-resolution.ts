@@ -246,14 +246,19 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
-    // Only a provider the node wrote conflicts here. One the collapse pushed from the
-    // workflow is the workflow's, and is reported there once.
-    ...providerConflict(
-      isWorkflowScoped(node, 'provider') ? undefined : node.provider,
-      preset,
-      nodeModel
-    ),
+    ...providerConflict(conflictingProvider(node), preset, nodeModel),
   };
+}
+
+/**
+ * The `provider:` a node's model ref can conflict with: one the node wrote, or one its
+ * workflow wrote together with the `model:` that overrides it (that workflow's own
+ * conflict, carried on each of its nodes). A provider the collapse pushed under the
+ * node's OWN model ref is no conflict: the author never wrote the two together.
+ */
+function conflictingProvider(node: DagNode): string | undefined {
+  if (!isWorkflowScoped(node, 'provider')) return node.provider;
+  return isWorkflowScoped(node, 'model') ? node.provider : undefined;
 }
 
 /** A declared `provider:` that the model ref's preset overrides, as a spreadable field. */

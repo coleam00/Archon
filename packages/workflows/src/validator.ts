@@ -17,7 +17,7 @@ import {
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { collapseWorkflowScope } from './include/workflow-scope';
-import { readComposedFanOutBody } from './compiled-command';
+import { isWorkflowScoped, readComposedFanOutBody, readComposedMeta } from './compiled-command';
 import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
   assistantModelDefaults,
@@ -245,10 +245,7 @@ function resolveInvocations(
         (!workflowConflict ||
           providerConflictKey(providerConflict) !== providerConflictKey(workflowConflict))
       ) {
-        validation.issues.push({
-          ...providerConflictIssue(`Node '${invoked.id}'`, providerConflict),
-          nodeId: invoked.id,
-        });
+        pushNodeProviderConflict(validation, { node, invoked }, providerConflict);
       }
       if (provider !== undefined) {
         invocations.set(node, {
@@ -262,6 +259,32 @@ function resolveInvocations(
     }
   );
   return invocations;
+}
+
+/**
+ * A node's provider conflict, reported where its author wrote it. One the collapse pushed
+ * belongs to the included workflow that declared `provider:` and `model:` together, and
+ * is reported once at that workflow's level; any other is the node's own.
+ */
+function pushNodeProviderConflict(
+  validation: ResourceValidation,
+  { node, invoked }: { node: DagNode; invoked: DagNode },
+  conflict: NonNullable<WorkflowModelScope['providerConflict']>
+): void {
+  const origin = isWorkflowScoped(invoked, 'provider') ? readComposedMeta(node)?.origin : undefined;
+  if (origin === undefined) {
+    validation.issues.push({
+      ...providerConflictIssue(`Node '${invoked.id}'`, conflict),
+      nodeId: invoked.id,
+    });
+    return;
+  }
+  const issue = providerConflictIssue(`Workflow '${origin}'`, conflict);
+  if (
+    validation.issues.some(found => found.nodeId === undefined && found.message === issue.message)
+  )
+    return;
+  validation.issues.push(issue);
 }
 
 function providerConflictIssue(

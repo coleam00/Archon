@@ -2487,9 +2487,40 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
     const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
 
-    expect(summary(issues)).toEqual([
-      { level: 'error', nodeId: expect.stringContaining('a'), field: 'model' },
-    ]);
+    // On the included workflow that wrote it: an expanded node has nothing to edit.
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: undefined, field: 'model' }]);
+    expect(issues[0]?.message).toContain("Workflow 'block'");
+  });
+
+  test("an included workflow's provider its own model overrides is one warning on that workflow", async () => {
+    const caller = await discover(
+      {
+        'block.yaml': [
+          'name: block',
+          'description: d',
+          'provider: pi',
+          "model: '@claude'",
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+          '  - id: b',
+          '    prompt: b',
+        ],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    expect(summary(issues)).toEqual([{ level: 'warning', nodeId: undefined, field: 'provider' }]);
+    expect(issues[0]?.message).toContain("Workflow 'block'");
   });
 
   test('a resolved provider without session resume is an error for persist_session and context: same', async () => {

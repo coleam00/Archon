@@ -59,22 +59,46 @@ export function validateUserAiPrefs(
   }
 }
 
+/** Where a model ref was written: on a node, or at the level of a named workflow. */
+type ModelRefOwner = { nodeId: string } | { workflow: string };
+
+/**
+ * Check one model ref where its author wrote it: portable when the workflow source needs
+ * that, and resolvable. A workflow-level ref is reported once, however many nodes carry it.
+ */
 function validateModelRef(
   validation: ResourceValidation,
   ref: NonNullable<DagNode['model']>,
-  nodeId?: string
+  owner: ModelRefOwner
 ): void {
+  const subject = 'nodeId' in owner ? `Node '${owner.nodeId}'` : `Workflow '${owner.workflow}'`;
+  const push = (issue: Omit<ValidationIssue, 'level' | 'field' | 'nodeId'>): void => {
+    if ('nodeId' in owner) {
+      validation.issues.push({ level: 'error', nodeId: owner.nodeId, field: 'model', ...issue });
+      return;
+    }
+    if (
+      validation.issues.some(found => found.nodeId === undefined && found.message === issue.message)
+    )
+      return;
+    validation.issues.push({ level: 'error', field: 'model', ...issue });
+  };
+  if (validation.requiresPortableModelRefs && isAliasRef(ref)) {
+    push({
+      message: `${subject} uses custom model alias '${ref}', which is not portable for ${validation.config?.workflowSource} workflows`,
+      hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
+    });
+  }
   if (!validation.aiProfile) return;
   try {
     resolveModelRef(validation.aiProfile, ref);
   } catch (error) {
     // Whether a run needs this ref is `validateUserAiPrefs`' to say.
     if (error instanceof UserAiPrefsError) return;
-    validation.issues.push({
-      level: 'error',
-      ...(nodeId !== undefined ? { nodeId } : {}),
-      field: 'model',
-      message: (error as Error).message,
+    const message = (error as Error).message;
+    push({
+      // A workflow-level ref names its workflow: an included one is not the one validated.
+      message: 'workflow' in owner ? `${subject}: ${message}` : message,
       hint: `${MODEL_CONFIG_HINT} — or use a literal provider model string.`,
     });
   }
@@ -85,35 +109,21 @@ export function validateWorkflowModel(
   validation: ResourceValidation,
   workflow: ValidatedWorkflow
 ): void {
-  const { config } = validation;
   const { model } = readAuthoredWorkflowModel(workflow);
-  if (validation.requiresPortableModelRefs && isAliasRef(model)) {
-    validation.issues.push({
-      level: 'error',
-      field: 'model',
-      message: `Workflow '${workflow.name}' uses custom model alias '${model}', which is not portable for ${config?.workflowSource} workflows`,
-      hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
-    });
-  }
-  if (model) validateModelRef(validation, model);
+  if (model) validateModelRef(validation, model, { workflow: workflow.name });
 }
 
 /**
- * Check a node's model ref. One this workflow's own scope pushed is checked once at
- * workflow level; one an included workflow's scope pushed is checked on the node, since
- * this workflow's authored `model:` is not that ref.
+ * Check a node's model ref where its author wrote it: on the node, or, for one the
+ * collapse pushed, at the level of the workflow that declared it. This workflow's own is
+ * checked by `validateWorkflowModel`; an included workflow's is reported under its name.
  */
 export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
   if (!('model' in node) || !node.model) return;
-  if (isWorkflowScoped(node, 'model') && readComposedMeta(node) === undefined) return;
-  if (validation.requiresPortableModelRefs && isAliasRef(node.model)) {
-    validation.issues.push({
-      level: 'error',
-      nodeId: node.id,
-      field: 'model',
-      message: `Node '${node.id}' uses custom model alias '${node.model}', which is not portable for ${validation.config?.workflowSource} workflows`,
-      hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
-    });
+  if (!isWorkflowScoped(node, 'model')) {
+    validateModelRef(validation, node.model, { nodeId: node.id });
+    return;
   }
-  validateModelRef(validation, node.model, node.id);
+  const origin = readComposedMeta(node)?.origin;
+  if (origin !== undefined) validateModelRef(validation, node.model, { workflow: origin });
 }
