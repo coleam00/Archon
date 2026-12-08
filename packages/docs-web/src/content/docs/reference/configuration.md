@@ -128,12 +128,14 @@ streaming:
 #         - { prefix: 'issue-', kind: issue }
 
 # GitHub App mode (global config only): a token covers its own repository only. List
-# other repositories a project's runs may reach; owner/* is every repository the App can
+# other repositories a project's runs may reach, by owner/repo or, for a folder project,
+# _folder/<slug>; owner/* is every repository the App can
 # reach on that owner. See "What a run's token can reach" in the GitHub App guide.
 # githubApp:
 #   tokenRepositories:
 #     acme/factory: [acme/widgets, acme/docs]
 #     acme/tools: [acme/*, partner/api]
+#     _folder/services: [acme/api]   # a folder project reaches only its list
 
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.

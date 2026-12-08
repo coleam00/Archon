@@ -118,9 +118,12 @@ githubApp:
   tokenRepositories:
     acme/factory: [acme/widgets, acme/docs]  # runs of acme/factory may also reach these
     acme/tools: [acme/*, partner/api]        # every acme repository the App can reach, and partner/api
+    _folder/services: [acme/api, acme/web]   # runs of the folder project "services" reach only these
 ```
 
-Each key is a repository project's `owner/repo`, as `archon project list` shows it. Its value lists other repositories as `owner/repo`, or `owner/*` for every repository the App's installation on that owner can reach. `acme/*` in the entry of an `acme` project gives its tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key that is not `owner/repo`, or an entry that is not `owner/repo` or `owner/*`, stops the config load. Folder projects cannot be listed yet.
+Each key is a repository project's `owner/repo`, as `archon project list` shows it, or a folder project's `_folder/<slug>`, where the slug is the name of the project's directory under `~/.archon/workspaces/_folder/`. Its value lists other repositories as `owner/repo`, or `owner/*` for every repository the App's installation on that owner can reach. `acme/*` in the entry of an `acme` project gives its tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key that is not `owner/repo` or `_folder/<slug>`, or an entry that is not `owner/repo` or `owner/*`, stops the config load.
+
+A folder project has no repository of its own, so its list is all its runs reach, and a folder project without an entry gets no GitHub credential. A run of a listed folder project gets no `GH_TOKEN`: its git reaches the listed repositories through Archon's credential helper, which the run's environment registers for the GitHub host (the folder's own git config is not changed). Archon gives its `gh` no token. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) keeps the user's identity instead.
 
 A listed repository may belong to another owner, and so to another installation. The run's `GH_TOKEN` covers the listed repositories of the project's own owner. Git reaches the others through the credential helper, which asks for each repository by its path and gets a token for that repository's installation. `gh` has no such route: a `gh` call against another owner's repository fails until it is given a token. If the App is not installed on a listed repository of the project's own owner, the project's token fails and the run stops before any node executes.
 
@@ -213,7 +216,7 @@ Run output redacts the start-time token only. A token the shim fetches later liv
 
 The helper and the `gh` shim send the process's `ARCHON_GIT_CREDENTIAL`, and the endpoint refuses a request without a valid one:
 
-- **A run** gets its own credential each time it starts or resumes. The run's metadata keeps only its hash (`git_credential_sha256`). The run's nodes can reach only the repositories of the run's project: its own repository and the ones `tokenRepositories` lists for it, read at each request, so narrowing the list takes effect at once. The credential stops working when the run ends, and a resume replaces the earlier attempt's. Run output redacts it.
+- **A run** gets its own credential each time it starts or resumes. The run's metadata keeps only its hash (`git_credential_sha256`). The run's nodes can reach only the repositories of the run's project: a repository project's own repository and the ones `tokenRepositories` lists for it, a folder project's listed ones only, read at each request, so narrowing the list takes effect at once. The credential stops working when the run ends, and a resume replaces the earlier attempt's. Run output redacts it.
 - **Archon's own git**, such as worktree sync, cleanup and repository setup, uses a credential the server makes in memory at each start. It reaches the requested repository's own project. Chat turns inherit it for now; a credential bound to the conversation is tracked in issue 7115.
 - **Any other process**, such as your own shell in a managed clone, gets nothing.
 

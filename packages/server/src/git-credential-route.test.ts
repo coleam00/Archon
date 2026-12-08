@@ -3,6 +3,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { parseGitHubHost } from '@archon/git';
 import { OutsideTokenReachError } from '@archon/core/github-auth/errors';
 import {
+  type GitHubTokenProject,
   formatGitCredential,
   hashGitCredentialSecret,
   newGitCredential,
@@ -13,19 +14,16 @@ import { getLog } from './server-log';
 const RUN_ID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
 const engine = newGitCredential('engine');
 const run = newGitCredential(RUN_ID);
-const factory = { owner: 'acme', repo: 'factory' };
+const factory = { kind: 'repository' as const, owner: 'acme', repo: 'factory' };
 
 function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = null) {
   const host = parseGitHubHost(webUrl);
   if (!host) throw new Error('bad fixture host');
   const getProjectToken = mock(
-    async (
-      project: { owner: string; repo: string },
-      requested: { owner: string; repo: string }
-    ) => {
-      if (requested.repo === 'outside')
-        throw new OutsideTokenReachError(`${project.owner}/${project.repo}`, 'acme/outside');
-      return `ghs_${project.repo}_${requested.repo}`;
+    async (project: GitHubTokenProject, requested: { owner: string; repo: string }) => {
+      const name = project.kind === 'folder' ? project.slug : project.repo;
+      if (requested.repo === 'outside') throw new OutsideTokenReachError(name, 'acme/outside');
+      return `ghs_${name}_${requested.repo}`;
     }
   );
   const readRun = mock(async (_runId: string) => runRow);
@@ -86,7 +84,7 @@ describe('/internal/git-credential', () => {
     const answered = await ask(request('acme/demo', formatGitCredential(engine)));
     expect(await answered.json()).toEqual({ token: 'ghs_demo_demo' });
     expect(getProjectToken).toHaveBeenCalledWith(
-      { owner: 'acme', repo: 'demo' },
+      { kind: 'repository', owner: 'acme', repo: 'demo' },
       { owner: 'acme', repo: 'demo' }
     );
   });
@@ -99,6 +97,14 @@ describe('/internal/git-credential', () => {
     expect(getProjectToken).toHaveBeenCalledWith(factory, { owner: 'acme', repo: 'widgets' });
 
     expect((await ask(request('acme/outside', formatGitCredential(run)))).status).toBe(403);
+  });
+
+  test("a folder run's credential reaches the repositories its project lists", async () => {
+    const folder = { kind: 'folder' as const, slug: 'services' };
+    const { ask, getProjectToken } = serve(undefined, { ...runRow('running'), project: folder });
+    const answered = await ask(request('acme/billing', formatGitCredential(run)));
+    expect(await answered.json()).toEqual({ token: 'ghs_services_billing' });
+    expect(getProjectToken).toHaveBeenCalledWith(folder, { owner: 'acme', repo: 'billing' });
   });
 
   test.each([
