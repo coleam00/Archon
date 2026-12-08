@@ -160,7 +160,9 @@ async function isWorkflowSubdirectory(
 export async function loadWorkflowsFromDir(
   context: WorkflowParseContext,
   dirPath: string,
-  depth = 0
+  depth = 0,
+  /** `dirPath` under the scope's workflows folder: `''` at the top, `<group>/` below. */
+  relativeDir = ''
 ): Promise<DirLoadResult> {
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   let entries: string[];
@@ -180,7 +182,7 @@ export async function loadWorkflowsFromDir(
   for (const entry of entries) {
     const entryPath = join(dirPath, entry);
     try {
-      await loadDirEntry(context, result, dirPath, entry, depth);
+      await loadDirEntry(context, result, dirPath, entry, depth, relativeDir);
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       getLog().warn({ err, entryPath }, 'workflow_file_read_error');
@@ -195,12 +197,18 @@ async function loadDirEntry(
   into: DirLoadResult,
   dirPath: string,
   entry: string,
-  depth: number
+  depth: number,
+  relativeDir: string
 ): Promise<void> {
   const entryPath = join(dirPath, entry);
   if ((await stat(entryPath)).isDirectory()) {
     if (!(await isWorkflowSubdirectory(entryPath, entry, depth))) return;
-    const subResult = await loadWorkflowsFromDir(context, entryPath, depth + 1);
+    const subResult = await loadWorkflowsFromDir(
+      context,
+      entryPath,
+      depth + 1,
+      `${relativeDir}${entry}/`
+    );
     for (const [filename, parsed] of subResult.workflows) {
       into.workflows.set(filename, parsed);
     }
@@ -227,7 +235,7 @@ async function loadDirEntry(
   into.workflows.set(entry, {
     workflow: result.workflow,
     parseWarnings: result.warnings,
-    origin: { kind: 'file', path: resolve(entryPath) },
+    origin: { kind: 'file', path: resolve(entryPath), relativePath: `${relativeDir}${entry}` },
   });
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
@@ -342,7 +350,11 @@ async function loadPackWorkflowFile(
     parsed: {
       workflow: parsed.workflow,
       parseWarnings: [...parsed.warnings, ...packContext.declarationWarnings],
-      origin: { kind: 'file', path: resolve(path, filename) },
+      origin: {
+        kind: 'file',
+        path: resolve(path, filename),
+        relativePath: `${folderLabel}/${filename}`,
+      },
     },
   };
 }

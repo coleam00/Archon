@@ -565,12 +565,20 @@ export interface DeclaredWorkflowConfig {
 
 /**
  * Where discovery read a workflow's text: an absolute file path, or the key of an
- * embedded bundled default (`BUNDLED_WORKFLOWS`) in a compiled binary. In-memory only;
- * no API response or persisted shape carries it.
+ * embedded bundled default (`BUNDLED_WORKFLOWS`) in a compiled binary. In-memory only:
+ * no persisted shape carries it, and an API response carries only `relativePath`.
  */
-export type WorkflowOrigin =
+export type WorkflowOrigin = {
+  /**
+   * The file's path under its scope's workflows folder, with `/` separators:
+   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`. The API reports
+   * it as a workflow's `filename`; it is never resolved to read or write the file.
+   */
+  readonly relativePath: string;
+} & (
   | { readonly kind: 'file'; readonly path: string }
-  | { readonly kind: 'embedded'; readonly key: string };
+  | { readonly kind: 'embedded'; readonly key: string }
+);
 
 /** A workflow definition paired with its discovery source. */
 export interface WorkflowWithSource {

@@ -12,7 +12,10 @@ import * as archonPaths from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import * as discovery from '@archon/workflows/workflow-discovery';
+import { findWorkflowLoadError } from '@archon/workflows/schemas/workflow';
 import { validationErrorHook } from './openapi-defaults';
 import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './api.workflows';
 
@@ -138,15 +141,19 @@ describe('a workflow whose file name differs from its name, or sits in a group f
     expect(await deploy.json()).toMatchObject({
       filename: 'deploy-v2.yaml',
       source: 'project',
-      authored: { name: 'deploy', description: 'Deploy v2' },
+      authored: {
+        name: 'deploy',
+        description: 'Deploy v2',
+        nodes: [{ id: 'ship', bash: 'echo ship' }],
+      },
       workflow: { name: 'deploy' },
     });
 
     const sub = await app.request(`/api/workflows/sub?cwd=${dir}`);
     expect(sub.status).toBe(200);
     expect(await sub.json()).toMatchObject({
-      filename: 'sub.yaml',
-      authored: { name: 'sub', description: 'Grouped' },
+      filename: 'team/sub.yaml',
+      authored: { name: 'sub', description: 'Grouped', nodes: [{ id: 'a', bash: 'echo a' }] },
     });
   });
 
@@ -156,7 +163,11 @@ describe('a workflow whose file name differs from its name, or sits in a group f
       put('deploy', `cwd=${dir}`, deployDefinition('After'))
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ filename: 'deploy-v2.yaml', source: 'project' });
+    expect(await response.json()).toMatchObject({
+      workflow: { name: 'deploy', description: 'After' },
+      filename: 'deploy-v2.yaml',
+      source: 'project',
+    });
     const workflows = join(dir, '.archon', 'workflows');
     expect(await readFile(join(workflows, 'deploy-v2.yaml'), 'utf-8')).toContain(
       'description: After'
@@ -187,9 +198,30 @@ test('PUT of a name discovery does not know creates <name>.yaml in the project w
   );
 });
 
-test('a name that fails the name rule is refused before any file is touched', async () => {
+test('PUT of a new name never replaces a file another workflow occupies', async () => {
+  // deploy-v2.yaml is the file of `deploy`, so the name `deploy-v2` is unknown to discovery.
+  const dir = await project({ '.archon/workflows/deploy-v2.yaml': DEPLOY });
+  const response = await makeApp().request(
+    put('deploy-v2', `cwd=${dir}`, { name: 'deploy-v2', description: 'd', nodes: [NODE] })
+  );
+  expect(response.status).toBe(409);
+  expect(await readFile(join(dir, '.archon', 'workflows', 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
+});
+
+test('DELETE of a name discovery does not know is 404 and removes nothing', async () => {
+  const dir = await project({ '.archon/workflows/deploy-v2.yaml': DEPLOY });
+  expect((await makeApp().request(del('deploy-v2', `cwd=${dir}`))).status).toBe(404);
+  expect(await exists(join(dir, '.archon', 'workflows', 'deploy-v2.yaml'))).toBe(true);
+});
+
+test('a name that fails the name rule is refused before discovery or any file is touched', async () => {
   const dir = await project({});
   const app = makeApp();
+  const discover = spyOn(discovery, 'discoverWorkflowsWithConfig');
+  // The spy sees the routes' discovery: a valid name reaches it.
+  await app.request(`/api/workflows/valid-name?cwd=${dir}`);
+  expect(discover).toHaveBeenCalledTimes(1);
+  discover.mockClear();
   const name = encodeURIComponent('../escape');
   const definition = { name: '../escape', description: 'd', nodes: [] };
   for (const request of [
@@ -199,6 +231,8 @@ test('a name that fails the name rule is refused before any file is touched', as
   ]) {
     expect((await app.request(request)).status).toBe(400);
   }
+  expect(discover).not.toHaveBeenCalled();
+  discover.mockRestore();
   expect(await exists(join(dir, '.archon', 'escape.yaml'))).toBe(false);
   expect(await exists(join(dir, '.archon', 'workflows'))).toBe(false);
 });
@@ -210,10 +244,18 @@ test('a packaged workflow is edited in place, and DELETE removes its workflow fo
   });
   const app = makeApp();
 
+  const fetched = await app.request(`/api/workflows/release?cwd=${dir}`);
+  expect(await fetched.json()).toMatchObject({
+    filename: 'author-pack/release-flow/definition.yaml',
+  });
+
   const saved = await app.request(
     put('release', `cwd=${dir}`, { name: 'release', description: 'After', nodes: [NODE] })
   );
   expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({
+    filename: 'author-pack/release-flow/definition.yaml',
+  });
   expect(await readFile(join(dir, packaged), 'utf-8')).toContain('description: After');
   expect(await exists(join(dir, '.archon', 'workflows', 'release.yaml'))).toBe(false);
 
@@ -238,7 +280,10 @@ test('a project that is itself a pack folder: fetch, save and delete act on its 
 
   const fetched = await app.request(`/api/workflows/one?cwd=${dir}`);
   expect(fetched.status).toBe(200);
-  expect(await fetched.json()).toMatchObject({ filename: 'one.yaml', source: 'project' });
+  expect(await fetched.json()).toMatchObject({
+    filename: 'demo-pack/one/one.yaml',
+    source: 'project',
+  });
 
   const saved = await app.request(
     put('one', `cwd=${dir}`, { name: 'one', description: 'After', nodes: [NODE] })
@@ -252,28 +297,45 @@ test('a project that is itself a pack folder: fetch, save and delete act on its 
 });
 
 describe('a name discovery reports as a load error', () => {
-  test('a file refused after its name is read: GET reports the error, PUT and DELETE change nothing', async () => {
+  test('each route reports the load error discovery holds for the requested name, and changes nothing', async () => {
     // An include of a missing workflow fails at expansion, under the declared name.
-    const broken =
-      'name: broken\ndescription: d\nnodes:\n  - id: a\n    include: no-such-workflow\n';
-    const dir = await project({ '.archon/workflows/broken-file.yaml': broken });
+    const broken = (name: string): string =>
+      `name: ${name}\ndescription: d\nnodes:\n  - id: a\n    include: missing-${name}\n`;
+    const files = {
+      '.archon/workflows/first-file.yaml': broken('first'),
+      '.archon/workflows/second-file.yaml': broken('second'),
+    };
+    const dir = await project(files);
     const app = makeApp();
+    const { errors } = await discovery.discoverWorkflows(dir, {
+      providers: providerRegistry,
+      loadDefaults: false,
+    });
 
-    const fetched = await app.request(`/api/workflows/broken?cwd=${dir}`);
-    expect(fetched.status).toBe(500);
-    expect(((await fetched.json()) as { error: string }).error).toStartWith(
-      'Workflow file is invalid: '
-    );
+    for (const name of ['first', 'second']) {
+      const expected = findWorkflowLoadError(errors, name)?.error;
+      if (expected === undefined) throw new Error(`discovery reports no error for ${name}`);
+      expect(expected).toContain(`missing-${name}`);
 
-    const saved = await app.request(
-      put('broken', `cwd=${dir}`, { name: 'broken', description: 'd', nodes: [NODE] })
-    );
-    expect(saved.status).toBe(500);
-    expect((await app.request(del('broken', `cwd=${dir}`))).status).toBe(500);
+      const fetched = await app.request(`/api/workflows/${name}?cwd=${dir}`);
+      expect(fetched.status).toBe(500);
+      expect(await fetched.json()).toEqual({ error: `Workflow file is invalid: ${expected}` });
 
-    const workflows = join(dir, '.archon', 'workflows');
-    expect(await readFile(join(workflows, 'broken-file.yaml'), 'utf-8')).toBe(broken);
-    expect(await exists(join(workflows, 'broken.yaml'))).toBe(false);
+      const saved = await app.request(
+        put(name, `cwd=${dir}`, { name, description: 'd', nodes: [NODE] })
+      );
+      expect(saved.status).toBe(500);
+      expect(((await saved.json()) as { detail?: string }).detail).toBe(expected);
+
+      const deleted = await app.request(del(name, `cwd=${dir}`));
+      expect(deleted.status).toBe(500);
+      expect(((await deleted.json()) as { detail?: string }).detail).toBe(expected);
+    }
+
+    for (const [path, content] of Object.entries(files)) {
+      expect(await readFile(join(dir, path), 'utf-8')).toBe(content);
+    }
+    expect(await exists(join(dir, '.archon', 'workflows', 'first.yaml'))).toBe(false);
   });
 
   test('two files declaring one name: GET reports the duplicate, PUT and DELETE change nothing', async () => {
@@ -344,4 +406,33 @@ test('a bundled workflow opens read-only: GET returns it, DELETE refuses, PUT cr
   const saved = await app.request(put(name, `cwd=${dir}`, { name, description, nodes: [NODE] }));
   expect(saved.status).toBe(200);
   expect(await exists(join(dir, '.archon', 'workflows', `${name}.yaml`))).toBe(true);
+});
+
+test("in Archon's own source checkout, PUT and DELETE refuse the shipped packs discovery lists as project", async () => {
+  const shipped = '.archon/workflows/core-pack/build/build.yaml';
+  const shippedYaml = 'name: shipped\ndescription: Ships\nnodes:\n  - id: a\n    bash: echo a\n';
+  const dir = await project({
+    [shipped]: shippedYaml,
+    // The bundled scope itself is off: the project scope alone lists the pack, as `project`.
+    '.archon/config.yaml': 'defaults:\n  loadDefaultWorkflows: false\n',
+  });
+  bundledRoot.mockReturnValue(join(dir, '.archon', 'workflows'));
+  const app = makeApp();
+  const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
+    workflows: { workflow: { name: string }; source: string }[];
+  };
+  expect(listed.workflows).toEqual([
+    expect.objectContaining({
+      workflow: expect.objectContaining({ name: 'shipped' }),
+      source: 'project',
+    }),
+  ]);
+
+  const saved = await app.request(
+    put('shipped', `cwd=${dir}`, { name: 'shipped', description: 'Changed', nodes: [NODE] })
+  );
+  expect(saved.status).toBe(400);
+  expect((await app.request(del('shipped', `cwd=${dir}`))).status).toBe(400);
+  expect(await readFile(join(dir, shipped), 'utf-8')).toBe(shippedYaml);
+  expect(await exists(join(dir, '.archon', 'workflows', 'shipped.yaml'))).toBe(false);
 });

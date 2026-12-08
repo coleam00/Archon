@@ -188,7 +188,7 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
     workflows.set(filename, {
       workflow: result.workflow,
       parseWarnings: result.warnings,
-      origin: { kind: 'embedded', key: name },
+      origin: { kind: 'embedded', key: name, relativePath: bundledPath(owner, filename) },
     });
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
@@ -226,10 +226,19 @@ async function loadLiveBundle(
     result.workflows.set(filename, {
       workflow: parsed.workflow,
       parseWarnings: parsed.warnings,
-      origin: { kind: 'file', path: resolve(file.sourcePath) },
+      origin: {
+        kind: 'file',
+        path: resolve(file.sourcePath),
+        relativePath: bundledPath(file.owner, filename),
+      },
     });
   }
   return result;
+}
+
+/** A bundled workflow file's path under the bundled workflows folder, as a pack lays it out. */
+function bundledPath(owner: BundledWorkflowOwner | undefined, filename: string): string {
+  return owner === undefined ? filename : `${owner.pack}/${owner.workflow}/${filename}`;
 }
 
 /** A bundled pack's settings declaration text, and its schemas read through the pack lookup. */

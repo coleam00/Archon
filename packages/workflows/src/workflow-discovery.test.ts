@@ -884,23 +884,30 @@ nodes:
 
       const { workflows } = await discoverWorkflows(testDir, { loadDefaults: true });
       const originOf = (name: string) => workflows.find(w => w.workflow.name === name)?.origin;
-      expect(originOf('deploy')).toEqual({ kind: 'file', path: join(root, 'deploy-v2.yaml') });
-      expect(originOf('sub')).toEqual({ kind: 'file', path: join(root, 'team', 'sub.yaml') });
+      expect(originOf('deploy')).toEqual({
+        kind: 'file',
+        path: join(root, 'deploy-v2.yaml'),
+        relativePath: 'deploy-v2.yaml',
+      });
+      expect(originOf('sub')).toEqual({
+        kind: 'file',
+        path: join(root, 'team', 'sub.yaml'),
+        relativePath: 'team/sub.yaml',
+      });
       expect(originOf('release')).toEqual({
         kind: 'file',
         path: join(root, 'author-pack', 'release', 'release.yaml'),
+        relativePath: 'author-pack/release/release.yaml',
       });
       expect(originOf('fake-review')).toEqual({
         kind: 'file',
         path: join(bundleRoot, 'fake', 'review', 'fake-review.yaml'),
+        relativePath: 'fake/review/fake-review.yaml',
       });
 
       const origin = originOf('deploy');
       if (origin === undefined) throw new Error('deploy was not discovered');
-      expect(await readWorkflowOrigin(origin)).toEqual({
-        filename: 'deploy-v2.yaml',
-        content: deploy,
-      });
+      expect(await readWorkflowOrigin(origin)).toBe(deploy);
     });
 
     it('records the embedded key of a bundled workflow in a binary build', async () => {
@@ -908,11 +915,12 @@ nodes:
       try {
         const { workflows } = await discoverWorkflows(null, { loadDefaults: true });
         const origin = workflows.find(w => w.workflow.name === 'fake-review')?.origin;
-        expect(origin?.kind).toBe('embedded');
+        expect(origin).toMatchObject({
+          kind: 'embedded',
+          relativePath: 'fake/review/fake-review.yaml',
+        });
         if (origin === undefined) throw new Error('fake-review was not discovered');
-        const read = await readWorkflowOrigin(origin);
-        expect(read.filename).toBe('fake-review.yaml');
-        expect(read.content).toContain('name: fake-review');
+        expect(await readWorkflowOrigin(origin)).toContain('name: fake-review');
       } finally {
         isBinaryBuildSpy.mockRestore();
       }

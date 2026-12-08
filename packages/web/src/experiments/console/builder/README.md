@@ -60,6 +60,7 @@ files. The normalized loader can discard authored structure, including fields
 the builder does not represent. Use YAML to edit existing workflows until the
 linked fixes land. Canvas positions are UI state and never enter workflow YAML.
 
-Generated YAML normalizes key order. Workflow names are tied to their filenames.
-A workflow one folder deep, such as `triage/review`, opens and saves like any
-other.
+Generated YAML normalizes key order. The builder opens and saves a workflow by
+its declared `name:`, the name the workflow list shows, whatever its file is
+called and whichever folder holds it. Saving an existing workflow writes the file
+it was read from; saving a new one creates `<name>.yaml`.

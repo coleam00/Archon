@@ -4576,6 +4576,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description A new workflow would replace an existing file */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {

@@ -10,6 +10,7 @@ import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
   getCommandFolderSearchPaths,
+  getBundledWorkflowsPath,
   getHomeCommandsPath,
   getHomeWorkflowsPath,
   isPathInside,
@@ -138,6 +139,7 @@ const saveWorkflowRoute = createRoute({
       description: 'Saved workflow',
     },
     400: jsonError('Bad request'),
+    409: jsonError('A new workflow would replace an existing file'),
     500: jsonError('Server error'),
   },
 });
@@ -263,15 +265,32 @@ function originOf(entry: WorkflowWithSource): WorkflowOrigin {
   return entry.origin;
 }
 
+/**
+ * A workflow this Archon build ships, which PUT and DELETE never change. In Archon's own
+ * source checkout the project's workflow folder is the bundled root, so discovery lists
+ * the shipped packs as `project`; their files are still the build's, not the operator's.
+ */
+function isShipped(entry: WorkflowWithSource): boolean {
+  if (entry.source === 'bundled') return true;
+  const origin = originOf(entry);
+  return (
+    entry.workflow.pack !== undefined &&
+    origin.kind === 'file' &&
+    isPathInside(getBundledWorkflowsPath(), origin.path)
+  );
+}
+
+type FileOrigin = Extract<WorkflowOrigin, { kind: 'file' }>;
+
 /** The file a PUT or DELETE may change: a workflow discovery found in the target's own scope. */
-function targetFile(found: WorkflowByName, target: WorkflowTarget): string | undefined {
-  if (found.kind !== 'workflow' || found.entry.source !== target.source) return undefined;
-  const origin = originOf(found.entry);
+function targetFile(entry: WorkflowWithSource, target: WorkflowTarget): FileOrigin | undefined {
+  if (entry.source !== target.source) return undefined;
+  const origin = originOf(entry);
   // Project and home workflows are always read from a file; only bundled ones are embedded.
   if (origin.kind !== 'file') {
-    throw new Error(`Workflow '${found.entry.workflow.name}' of a user scope has no file`);
+    throw new Error(`Workflow '${entry.workflow.name}' of a user scope has no file`);
   }
-  return origin.path;
+  return origin;
 }
 
 /**
@@ -341,8 +360,14 @@ async function getWorkflowDefinition(
   if (entry.source === 'installed') {
     return c.json({ workflow, filename: entry.workflow.name, source: entry.source });
   }
-  const { filename, content } = await readWorkflowOrigin(originOf(entry));
-  return c.json({ workflow, authored: authoredForm(content), filename, source: entry.source });
+  const origin = originOf(entry);
+  const content = await readWorkflowOrigin(origin);
+  return c.json({
+    workflow,
+    authored: authoredForm(content),
+    filename: origin.relativePath,
+    source: entry.source,
+  });
 }
 
 async function saveWorkflowFile(
@@ -355,14 +380,15 @@ async function saveWorkflowFile(
   if (found.kind === 'invalid') {
     return apiError(c, 500, 'Failed to save workflow', found.error.error);
   }
+  const entry = found.kind === 'workflow' ? found.entry : undefined;
+  if (entry?.source === target.source && isShipped(entry)) {
+    return apiError(c, 400, `Cannot overwrite bundled default workflow: ${name}`);
+  }
   // A workflow of another scope (bundled, installed, the other user scope) is not
   // changed here: saving it to this target creates this scope's own `<name>.yaml`.
-  const existingPath = targetFile(found, target);
-  const existing =
-    existingPath === undefined
-      ? undefined
-      : await readWorkflowOrigin({ kind: 'file', path: existingPath });
-  const filePath = existingPath ?? join(target.dir, `${name}.yaml`);
+  const file = entry && targetFile(entry, target);
+  const existing = file && { ...file, content: await readWorkflowOrigin(file) };
+  const filePath = existing?.path ?? join(target.dir, `${name}.yaml`);
 
   // Serialize over the file on disk so the file keeps its comments and anchors
   let yamlContent: string;
@@ -388,13 +414,22 @@ async function saveWorkflowFile(
     return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
   }
 
-  if (yamlContent !== existing?.content) {
+  if (existing === undefined) {
     await mkdir(dirname(filePath), { recursive: true });
+    try {
+      // A new workflow never replaces a file: `<name>.yaml` may hold a workflow declaring
+      // another name, which discovery lists under that name.
+      await writeFile(filePath, yamlContent, { encoding: 'utf-8', flag: 'wx' });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      return apiError(c, 409, `Cannot create workflow '${name}': ${name}.yaml already exists`);
+    }
+  } else if (yamlContent !== existing.content) {
     await writeFile(filePath, yamlContent, 'utf-8');
   }
   return c.json({
     workflow: parsed.workflow,
-    filename: existing?.filename ?? `${name}.yaml`,
+    filename: existing?.relativePath ?? `${name}.yaml`,
     source: target.source,
   });
 }
@@ -408,20 +443,17 @@ async function deleteWorkflowFiles(
   if (found.kind === 'invalid') {
     return apiError(c, 500, 'Failed to delete workflow', found.error.error);
   }
-  const filePath = targetFile(found, target);
-  if (filePath !== undefined) {
-    // A packaged workflow is its whole `<pack>/<workflow>/` folder.
-    if (found.kind === 'workflow' && found.entry.workflow.pack !== undefined) {
-      await rm(dirname(filePath), { recursive: true });
-    } else {
-      await unlink(filePath);
-    }
-    return c.json({ deleted: true, name });
-  }
-  if (found.kind === 'workflow' && found.entry.source === 'bundled') {
+  if (found.kind === 'missing') return apiError(c, 404, `Workflow not found: ${name}`);
+  const { entry } = found;
+  if (isShipped(entry)) {
     return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);
   }
-  return apiError(c, 404, `Workflow not found: ${name}`);
+  const file = targetFile(entry, target);
+  if (file === undefined) return apiError(c, 404, `Workflow not found: ${name}`);
+  // A packaged workflow is its whole `<pack>/<workflow>/` folder.
+  if (entry.workflow.pack !== undefined) await rm(dirname(file.path), { recursive: true });
+  else await unlink(file.path);
+  return c.json({ deleted: true, name });
 }
 
 /** Command names in `dirPath`; a folder that does not exist yet has none. */

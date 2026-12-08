@@ -305,7 +305,7 @@ curl http://localhost:3090/api/workflows/archon-investigate
 Query parameters:
 - `cwd` (optional) -- Working directory for project-specific lookup
 
-Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the same `workflow`, the YAML mapping as written in `authored`, and the name of the file it was read from. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
+Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the same `workflow`, the YAML mapping as written in `authored`, and in `filename` the file it was read from, as a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`). `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
 
 #### Validate a Workflow
 
@@ -334,7 +334,7 @@ Query parameters:
 - `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
 - `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project` (writes to `<cwd>/.archon/workflows/`). Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. When the target scope already holds a workflow of that name, the save overwrites the file it was read from; otherwise it creates `<name>.yaml` in the scope's workflow folder. A name that discovery reports as a load error is refused with 500 and nothing is written. Returns the saved workflow.
+Validates the definition before saving. When the target scope already holds a workflow of that name, the save overwrites the file it was read from; otherwise it creates `<name>.yaml` in the scope's workflow folder. A create never replaces a file: when `<name>.yaml` already exists (for example as the file of a workflow declaring another name), it returns 409 and writes nothing. A name that discovery reports as a load error is refused with 500, and a workflow Archon ships with 400, and nothing is written. Returns the saved workflow.
 
 #### Delete a Workflow
 
@@ -346,7 +346,7 @@ Query parameters:
 - `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
 - `source` (optional, enum: `project` \| `global`) -- Scope to delete from. Defaults to `project`. Pass `source=global` to delete from `~/.archon/workflows/`. Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Only user-defined workflows can be deleted: the file the target scope's workflow of that name was read from, or the whole workflow folder of a packaged workflow. Bundled defaults cannot be removed (400), and a name that discovery reports as a load error is refused with 500.
+Only user-defined workflows can be deleted: the file the target scope's workflow of that name was read from, or the whole workflow folder of a packaged workflow. Workflows Archon ships cannot be removed (400), including the shipped packs of Archon's own source checkout, and a name that discovery reports as a load error is refused with 500.
 
 ### Runs
 
