@@ -366,7 +366,8 @@ function validateModelessNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
 
 /**
  * Validates and normalizes a selected mode after `dagNodeSchema` rejects misplaced keys.
- * Provider identity is validated in loader/provider-checks.ts; model strings pass
+ * Provider identity is resolved against the registry when the workflow is validated and
+ * when a run starts (the provider walk in dag/capability-preflight.ts); model strings pass
  * through unchanged to the SDK, which owns that vocabulary.
  */
 const dagNodeVariantSchema = z

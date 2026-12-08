@@ -39,7 +39,8 @@ import * as bundleInventory from './defaults/bundle-inventory';
 
 // The bundled set these tests resolve against: a fake pack, never the shipped one. Binary
 // mode reads the records; source mode reads the tree through the bundled root and index.
-// `registry-target-probe` names a provider so an empty registry cannot admit it.
+// `registry-target-probe` resumes a session, so a registry whose Claude cannot fork one
+// does not admit it.
 const bundleRoot = await mkdtemp(join(tmpdir(), 'validator-bundle-'));
 afterAll(() => removeTempTree(bundleRoot));
 const fakeBundle = await writeFakeBundle(
@@ -55,6 +56,10 @@ const fakeBundle = await writeFakeBundle(
       'nodes:',
       '  - id: registry-target-probe-node',
       '    prompt: Check registry admission.',
+      '  - id: registry-target-probe-resume',
+      '    prompt: Continue.',
+      '    depends_on: [registry-target-probe-node]',
+      '    context: { resume: registry-target-probe-node }',
     ].join('\n'),
   },
   ['fake']
@@ -236,12 +241,18 @@ describe('validateWorkflowResources — command nodes', () => {
 describe('validateWorkflowResources — bundled workflow: target check', () => {
   test('bundled targets use the registry supplied to each call', async () => {
     const name = 'registry-target-probe';
-    const emptyRegistry: ProviderRegistry = { get: () => undefined, list: () => [] };
+    const claude = providerRegistry.get('claude');
+    if (!claude) throw new Error('test registry must contain Claude');
+    const noFork = { ...claude, capabilities: { ...claude.capabilities, sessionFork: false } };
+    const noForkRegistry: ProviderRegistry = {
+      get: id => (id === 'claude' ? noFork : undefined),
+      list: () => [noFork],
+    };
     const workflow = makeWorkflow('test', [{ id: 'sub', kind: 'workflow', workflow: name }]);
     const config = { workflowSource: 'bundled' } as const;
     const admitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
     expect(admitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-    const rejected = await validateWorkflowResources(workflow, tmpDir, emptyRegistry, config);
+    const rejected = await validateWorkflowResources(workflow, tmpDir, noForkRegistry, config);
     expect(rejected.filter(issue => issue.field === 'workflow')).toEqual([
       expect.objectContaining({
         level: 'error',
@@ -1977,9 +1988,14 @@ describe('validateWorkflowResources — provider resolution', () => {
 
   // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
   // its provider is installed.
-  test('a provider that is not installed is a warning naming the fix', async () => {
-    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'retired' })]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+  test.each([
+    ['named on the node', { provider: 'retired' }],
+    ['reached through a tier', { model: 'large' }],
+  ])('a provider that is not installed is a warning naming the fix when %s', async (_, fields) => {
+    const workflow = makeWorkflow('test', [prompt('draft', fields)]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
+      tiers: { large: { provider: 'retired', model: 'm' } },
+    });
 
     expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
     expect(issues.filter(issue => issue.field === 'provider')).toEqual([

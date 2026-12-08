@@ -883,6 +883,7 @@ test.each([
 // node a `when:` may skip is checked too: the run checks every AI node before it spends.
 test.each([
   ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
+  ['a node provider that is not installed', { provider: 'retired' }, "Unknown provider: 'retired'"],
   [
     'an unknown alias on a node a condition may skip',
     { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },

@@ -118,20 +118,19 @@ ${hasNodes ? 'nodes:\n  - id: work\n    prompt: work\n' : ''}`,
     }
   );
 
-  it('should reject unknown provider at load time', () => {
-    const result = parseWorkflow(
-      `name: invalid-provider
-description: Invalid provider specified
-provider: claud
-nodes:
-  - id: test
-    command: test
-`,
-      'test.yaml'
+  // Whether the provider is installed is the validator's warning and the run's refusal,
+  // so a workflow can be saved before its provider is installed.
+  it.each([
+    ['on the workflow', 'provider: retired\nnodes:\n  - id: test\n    prompt: p\n'],
+    ['on a node', 'nodes:\n  - id: test\n    prompt: p\n    provider: retired\n'],
+  ])('loads a provider that is not installed %s', (_, body) => {
+    const result = parseWorkflowWithProviders(
+      `name: uninstalled\ndescription: d\n${body}`,
+      'uninstalled.yaml',
+      providerRegistry
     );
-    expect(result.workflow).toBeNull();
-    expect(result.error?.errorType).toBe('validation_error');
-    expect(result.error?.error).toContain("Unknown provider: 'claud'");
+    expect(result.error).toBeNull();
+    expect(result.workflow).not.toBeNull();
   });
 
   it.each([
@@ -1524,32 +1523,6 @@ nodes:
       "'with' is only supported on command, script, include or workflow nodes, not on bash nodes."
     );
   });
-});
-
-it('parsing uses only the supplied registry for provider identity', () => {
-  const claude = providerRegistry.get('claude');
-  if (!claude) throw new Error('test registry must contain Claude');
-  const custom = { ...claude, id: 'custom' };
-  const providers = {
-    get: (id: string) => (id === custom.id ? custom : undefined),
-    list: () => [custom],
-  };
-  const yaml = `name: registry-port
-description: Registry boundary
-provider: custom
-nodes:
-  - id: act
-    prompt: Do something
-`;
-  expect(parseWorkflowWithProviders(yaml, 'registry.yaml', providers).error).toBeNull();
-  const result = parseWorkflowWithProviders(
-    yaml.replace('provider: custom', 'provider: claude'),
-    'registry.yaml',
-    providers
-  );
-  expect(result.error?.error).toBe(
-    "Provider 'claude' is not installed. Add it with: archon provider add claude"
-  );
 });
 
 describe('attention wait labels', () => {
