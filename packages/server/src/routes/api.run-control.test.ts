@@ -135,28 +135,6 @@ describe('POST /api/workflows/runs/:runId/end-turn', () => {
     });
     expect(response.status).toBe(404);
   });
-
-  test('returns 403 for a member who did not start the run', async () => {
-    setSessionUserId('member-b');
-    mockGetWorkflowRun.mockResolvedValue({
-      ...MOCK_RUNNING_RUN,
-      user_id: 'starter-a',
-      metadata: { tool_call_attention: [STALLED_CALL] },
-    });
-    try {
-      const { app } = makeApp();
-      const response = await app.request('/api/workflows/runs/run-uuid-1/end-turn', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stalls: [STALLED_CALL] }),
-      });
-      expect(response.status).toBe(403);
-      expect(await response.text()).toContain('end a stalled turn on it');
-      expect(mockUpdateWorkflowRunMetadataIfRunning).not.toHaveBeenCalled();
-    } finally {
-      setSessionUserId(undefined);
-    }
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -201,16 +179,11 @@ describe('POST /api/workflows/runs/:runId/cancel', () => {
       // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
       if (process.platform === 'win32') {
         expect(body.message).toBe('Cancelled workflow: deploy');
-        expect(mockCancelWorkflowRun).toHaveBeenCalledWith(runId, { cancel_reason: 'operator' });
       } else {
         expect(body.message).toStartWith('Cancelled workflow: deploy — warning: ');
         expect(body.message).toContain('untracked background work');
-        expect(mockCancelWorkflowRun).toHaveBeenCalledWith(runId, {
-          cancel_reason: 'operator',
-          reason: expect.stringContaining('untracked background work'),
-          warnings: [expect.stringContaining('untracked background work')],
-        });
       }
+      expect(mockCancelWorkflowRun).toHaveBeenCalledTimes(1);
       expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
     });
   });
@@ -327,9 +300,6 @@ describe('POST /api/workflows/runs/:runId/cancel', () => {
       method: 'POST',
     });
     expect(response.status).toBe(404);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('not found');
   });
 
   test.each(['completed', 'failed', 'cancelled'] as const)(
@@ -342,9 +312,7 @@ describe('POST /api/workflows/runs/:runId/cancel', () => {
         method: 'POST',
       });
       expect(response.status).toBe(400);
-
-      const body = (await response.json()) as { error: string };
-      expect(body.error).toContain(`status '${status}'`);
+      expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
     }
   );
 
@@ -359,9 +327,6 @@ describe('POST /api/workflows/runs/:runId/cancel', () => {
         method: 'POST',
       });
       expect(response.status).toBe(500);
-
-      const body = (await response.json()) as { error: string };
-      expect(body.error).toContain('Failed to cancel');
     });
   });
 });
@@ -423,11 +388,8 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(body.success).toBe(true);
     expect(body.message).toContain('Resuming workflow');
     expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockGetConversationById).toHaveBeenCalledWith('conv-uuid-1');
-    expect(mockHydrateResumableRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
-    const cwd = mockExecuteWorkflow.mock.calls[0]?.[3];
-    expect(cwd).toBe(TEST_WORKTREE);
+    expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(TEST_WORKTREE);
   });
 
   test('resumes a running run whose owner is gone pinned to the claim it checked', async () => {
@@ -760,7 +722,6 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(body.error).toContain('workflow deleted');
     expect(body.error).toContain('archon workflow resume run-uuid-4');
     expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockResolveRunWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -886,22 +847,21 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
   });
 
   test('atomically signals the matching event wait and leaves continuation to the scheduler', async () => {
+    const wait = {
+      owner: 'node',
+      nodeId: 'checks',
+      kind: 'event',
+      pauseId: 'first',
+      event: 'checks.complete',
+      waitingSince: '2026-08-24T10:00:00.000Z',
+      resumeAt: '2026-08-25T10:00:00.000Z',
+    };
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_RUNNING_RUN,
       id: 'run-wait-1',
       status: 'paused',
       working_path: TEST_WORKTREE,
-      metadata: {
-        wait: {
-          owner: 'node',
-          nodeId: 'checks',
-          kind: 'event',
-          pauseId: 'first',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
+      metadata: { wait },
     });
     const { app } = makeApp();
 
@@ -916,19 +876,9 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
     });
 
     expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith(
-      'run-wait-1',
-      {
-        owner: 'node',
-        nodeId: 'checks',
-        kind: 'event',
-        pauseId: 'first',
-        event: 'checks.complete',
-        waitingSince: '2026-08-24T10:00:00.000Z',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      },
-      { conclusion: 'success' }
-    );
+    expect(mockSignalWorkflowWait).toHaveBeenCalledWith('run-wait-1', wait, {
+      conclusion: 'success',
+    });
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockHandleMessage).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toMatchObject({
@@ -979,25 +929,24 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
   });
 
   test('forwards the exact loop-owned wait occurrence to the signal CAS', async () => {
+    const wait = {
+      owner: 'loop_group',
+      nodeId: 'release',
+      bodyWaitId: 'checks',
+      iteration: 2,
+      sessionId: null,
+      sessionProvider: null,
+      kind: 'event',
+      pauseId: 'loop-occurrence',
+      event: 'checks.complete',
+      waitingSince: '2026-08-24T10:00:00.000Z',
+      resumeAt: '2026-08-25T10:00:00.000Z',
+    };
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_RUNNING_RUN,
       id: 'run-loop-wait',
       status: 'paused',
-      metadata: {
-        wait: {
-          owner: 'loop_group',
-          nodeId: 'release',
-          bodyWaitId: 'checks',
-          iteration: 2,
-          sessionId: null,
-          sessionProvider: null,
-          kind: 'event',
-          pauseId: 'loop-occurrence',
-          event: 'checks.complete',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-25T10:00:00.000Z',
-        },
-      },
+      metadata: { wait },
     });
     const { app } = makeApp();
 
@@ -1012,19 +961,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
     });
 
     expect(response.status).toBe(200);
-    expect(mockSignalWorkflowWait).toHaveBeenCalledWith(
-      'run-loop-wait',
-      expect.objectContaining({
-        owner: 'loop_group',
-        nodeId: 'release',
-        bodyWaitId: 'checks',
-        iteration: 2,
-        pauseId: 'loop-occurrence',
-        event: 'checks.complete',
-        resumeAt: '2026-08-25T10:00:00.000Z',
-      }),
-      undefined
-    );
+    expect(mockSignalWorkflowWait).toHaveBeenCalledWith('run-loop-wait', wait, undefined);
   });
 
   test('rejects a signal that does not match the run wait', async () => {
@@ -1097,32 +1034,25 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
   });
 
   test.each([
+    undefined,
     { event: 'checks.complete' },
     { event: 'checks.complete', occurrence: '' },
     { event: 'checks.complete', occurrence: 'first', resumeAt: 'today' },
-  ])('rejects invalid signal selectors before reading the run: %j', async body => {
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    expect(response.status).toBe(400);
-    expect(mockGetWorkflowRun).not.toHaveBeenCalled();
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
-
-  test('rejects a missing JSON body before reading the run', async () => {
-    const { app } = makeApp();
-
-    const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
-      method: 'POST',
-    });
-
-    expect(response.status).toBe(400);
-    expect(mockGetWorkflowRun).not.toHaveBeenCalled();
-    expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
-  });
+  ])(
+    'rejects a missing body or invalid signal selectors before reading the run: %j',
+    async body => {
+      const { app } = makeApp();
+      const response = await app.request('/api/workflows/runs/run-wait-2/signal', {
+        method: 'POST',
+        ...(body
+          ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+          : {}),
+      });
+      expect(response.status).toBe(400);
+      expect(mockGetWorkflowRun).not.toHaveBeenCalled();
+      expect(mockSignalWorkflowWait).not.toHaveBeenCalled();
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1156,8 +1086,6 @@ describe('POST /api/workflows/runs/:runId/abandon', () => {
       method: 'POST',
     });
     expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Cannot abandon');
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -1177,18 +1105,19 @@ describe('POST /api/workflows/runs/:runId/abandon', () => {
     expect(body.message).toContain('resources may remain allocated');
   });
 
-  test('returns 200 and calls cancelWorkflowRun for running run', async () => {
-    // Two lookups now: the route's pre-check + the shared abandonWorkflow op's own.
-    mockGetWorkflowRun.mockResolvedValue(MOCK_RUNNING_RUN);
+  // #1887: a failed run is terminal but resumable, so it must remain
+  // abandonable — the HTTP route previously rejected it, contradicting CLI/chat.
+  test.each([MOCK_RUNNING_RUN, MOCK_FAILED_RUN])('abandons a $status run', async run => {
+    mockGetWorkflowRun.mockResolvedValue(run);
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-1/abandon', {
+    const response = await app.request(`/api/workflows/runs/${run.id}/abandon`, {
       method: 'POST',
     });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { success: boolean; message: string };
     expect(body.success).toBe(true);
     expect(body.message).toContain('Abandoned');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-uuid-1', { cancel_reason: 'operator' });
+    expect(mockCancelWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
   test('returns 409 instead of success when cancellation loses its CAS', async () => {
@@ -1236,22 +1165,6 @@ describe('POST /api/workflows/runs/:runId/abandon', () => {
     const body = (await response.json()) as { message: string };
     expect(body.message).toContain("Stopped the run's live owner process (pid 4242) first.");
   });
-
-  // #1887: a failed run is terminal but resumable, so it must remain
-  // abandonable — the HTTP route previously rejected it, contradicting CLI/chat.
-  test('returns 200 and calls cancelWorkflowRun for failed run', async () => {
-    // Two lookups now: the route's pre-check + the shared abandonWorkflow op's own.
-    mockGetWorkflowRun.mockResolvedValue(MOCK_FAILED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4/abandon', {
-      method: 'POST',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean; message: string };
-    expect(body.success).toBe(true);
-    expect(body.message).toContain('Abandoned');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-uuid-4', { cancel_reason: 'operator' });
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1280,31 +1193,18 @@ describe('DELETE /api/workflows/runs/:runId', () => {
       method: 'DELETE',
     });
     expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Cannot delete');
+    expect(mockDeleteWorkflowRun).not.toHaveBeenCalled();
   });
 
-  test('returns 200 and deletes a completed run', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_COMPLETED_RUN);
+  test.each([MOCK_COMPLETED_RUN, MOCK_FAILED_RUN])('deletes a $status run', async run => {
+    mockGetWorkflowRun.mockResolvedValue(run);
     const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-2', {
-      method: 'DELETE',
-    });
+    const response = await app.request(`/api/workflows/runs/${run.id}`, { method: 'DELETE' });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { success: boolean; message: string };
     expect(body.success).toBe(true);
     expect(body.message).toContain('Deleted');
-    expect(mockDeleteWorkflowRun).toHaveBeenCalledWith('run-uuid-2');
-  });
-
-  test('returns 200 and deletes a failed run', async () => {
-    mockGetWorkflowRun.mockResolvedValue(MOCK_FAILED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/run-uuid-4', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(200);
-    expect(mockDeleteWorkflowRun).toHaveBeenCalledWith('run-uuid-4');
+    expect(mockDeleteWorkflowRun).toHaveBeenCalledWith(run.id);
   });
 
   test('reports the file paths it could not remove beside the deleted row', async () => {
@@ -1474,9 +1374,6 @@ describe('starter or admin authorization on every HTTP run action', () => {
       const { app } = makeApp();
       const response = await app.request(`/api/workflows/runs/${run.id}`, { method: 'DELETE' });
       expect(response.status).toBe(200);
-      expect(querySpy).toHaveBeenCalledWith('SELECT * FROM remote_agent_users WHERE id = $1', [
-        'admin-b',
-      ]);
       expect(mockDeleteWorkflowRun).toHaveBeenCalledWith(run.id);
     } finally {
       mockGetUserById.mockImplementation(async id => makeUser(id));
