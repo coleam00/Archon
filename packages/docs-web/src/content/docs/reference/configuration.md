@@ -128,12 +128,12 @@ streaming:
 #         - { prefix: 'issue-', kind: issue }
 
 # GitHub App mode (global config only): a token covers its own repository only. List
-# other repositories a project's runs may reach, or `installation` for all of them.
-# See "What a run's token can reach" in the GitHub App guide.
+# other repositories a project's runs may reach; owner/* is every repository the App can
+# reach on that owner. See "What a run's token can reach" in the GitHub App guide.
 # githubApp:
 #   tokenRepositories:
 #     acme/factory: [acme/widgets, acme/docs]
-#     acme/tools: installation
+#     acme/tools: [acme/*, partner/api]
 
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
@@ -261,7 +261,8 @@ CLI commands do not start chat plugins, so CLI cleanup keeps the workspaces of a
 `concurrency.providers.<provider-id>: N` limits how many attempts against that provider run at once across every Archon process sharing this database: server, CLI, detached runs, chat, and title generation. There are no default database-wide caps. A provider without an entry has no admission cap unless Pi has `assistants.pi.maxConcurrent` configured. For Pi, the stricter of `concurrency.providers.pi` and `assistants.pi.maxConcurrent` applies, and this admission is the only cap that enforces either. Both are read from `~/.archon/config.yaml` at every attempt, so a changed value takes effect without a restart. A repository `.archon/config.yaml` that sets `assistants.pi.maxConcurrent` fails to load, naming the file and key and directing the operator to `~/.archon/config.yaml`, whatever the value. Repository `concurrency.providers` does not apply a cap. Set a cap only when the provider cannot take more, such as a local model on one GPU or an account with a hard concurrency limit.
 
 - **Attempts, not runs.** One attempt holds one slot from the moment the provider starts until its stream has closed. Retry backoff between attempts holds no slot. A rate limit is retried with backoff as before; it never lowers the cap.
-- **Waiting.** An attempt that finds the cap full waits and checks again about once a second. Waiting attempts are not queued among themselves: the first check after a slot frees takes it. A slot counts as free once its release commits, wherever the release runs, so a check that overlaps the release can find the slot still full and wait for its next check while a later check takes the slot. Cancelling the run stops the wait without starting the attempt. Time spent waiting for a slot does not count toward the node's `idle_timeout`.
+- **Waiting.** An attempt that finds the cap full waits and checks again about once a second. Waiting attempts are not queued among themselves: the first check after a slot frees takes it. A slot counts as free once its release commits, wherever the release runs, so a check that overlaps the release can find the slot still full and wait for its next check while a later check takes the slot. Cancelling the run stops the wait without starting the attempt, also when the cancel lands while a slot is being taken: the slot is given straight back. Time spent waiting for a slot does not count toward the node's `idle_timeout`.
+- **Seeing a wait.** An attempt that has to wait records a `provider_slot_wait` event on its node: `waiting` when the wait starts, then `admitted` when it takes a slot, with the provider, the cap and the attempt id. An attempt that finds a free slot records nothing. While the node waits, run listings name it in `queued_nodes`, `archon workflow status` and `archon workflow runs` show it as `<node> (waiting for a <provider> slot)`, and the console shows it the same way. Retry backoff, quota continuation and workflow waits are not slot waits and hold no slot.
 - **Changes apply immediately.** The cap is re-read on every admission check, including by attempts already waiting. Lowering it blocks new attempts until enough running ones finish; running attempts are never cancelled.
 - **Strict.** A value that is not a positive integer fails the config load, naming the key, like any other wrong value. A key that is not a registered provider ID, or a config file that does not load, refuses every provider attempt with an error naming the problem, instead of silently running uncapped. Which providers are registered depends on the host, so loading a file with such a key is not refused; admission and settings writes refuse it, and a write leaves the file unchanged, including an edit to another setting while the file already holds one.
 - **Process loss.** A slot belongs to the process that took it. When that process dies, the next admission on the same host releases the slot. A holder from another host is never released by time or guesswork: list it with `archon ai capacity` and, once you have verified that process is gone, release it with `archon ai capacity release <attempt-id>`. Hosts that share one PostgreSQL database need distinct hostnames. A recreated Docker container gets a new hostname unless the compose service sets `hostname:`, so holders left by the old container need an explicit release.
@@ -550,7 +551,7 @@ A start is refused, naming the files or the ref, when:
 
 These runs read their definitions as they are instead:
 
-- **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose.
+- **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose. A binding's checks (`archon trigger check`, `archon pack bindings`, and the check a run gets before it starts) read the same copy its start does.
 - **An explicit source** (`--workflow-source`, a binding's `launch.discoveryCwd`) reads its workflows, commands and scripts from that directory, and `.archon/config.yaml` from the launch checkout. Name the checkout itself this way to run its committed branch changes.
 - **Adopting a run's worktree or branch** reads that worktree or branch.
 

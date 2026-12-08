@@ -448,61 +448,12 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
  * live run holds keeps its place and is passed over until that frees, so FIFO holds per
  * checkout and per item, and the slot goes to the next request that can run.
  */
-function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
+export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
   return validQueuedStarts(slot).filter(
     start =>
       checkoutHolder(slot, start.launch) === undefined &&
       queuedItemHolder(slot.heldItems, start) === undefined
   );
-}
-
-/**
- * What keeps a new start request for `launch`, made by `hostId`, from being admitted now.
- *
- * An older request of the same host that could run keeps FIFO even when a slot is free:
- * that host is acting now, and its own queue goes first. A new start is the newest of its
- * rank, so a start on an item with priority (`hasPriority`) is held only by an older priority
- * request, and passes ordinary ones. An older request of another host
- * is waiting only for that host to drain it. It holds no slot and blocks nothing; it keeps
- * its place and takes the next free slot when its host drains. So a hand start (which no
- * queued request shares a host with) takes any free slot, and on a busy resource can
- * delay queued work.
- *
- * A live run of the same workflow on the start's item blocks it whatever the capacity or
- * queue: one item is worked by one run of a workflow at a time. A stored blocker is only that run, so
- * its reader tells an item hold from a capacity hold by the blocker run's workflow and item.
- */
-export function startBlocker(
-  slot: ResourceSlotOccupancy,
-  launch: PreparedWorkflowLaunch,
-  hostId: string,
-  itemId: string | null
-): StartBlocker | null {
-  readAdmissionCheckoutGuard(launch);
-  if (slot.queueError) throw slot.queueError;
-  // The item check comes first: a refused (skipped) start records this blocker, and the
-  // item read names the holder only when it is the run on the same item.
-  const itemRun = queuedItemHolder(slot.heldItems, { launch, itemId });
-  if (itemRun !== undefined) return { kind: 'run', id: itemRun, holds: 'item' };
-  const priority = hasPriority(slot, itemId);
-  const older = runnableQueue(slot).find(
-    start => start.hostId === hostId && (!priority || hasPriority(slot, start.itemId))
-  );
-  if (older) return { kind: 'request', id: older.id, holds: 'turn' };
-  const holder = checkoutHolder(slot, launch);
-  if (holder !== undefined) return { kind: 'run', id: holder, holds: 'checkout' };
-  const first = slot.holders[0] ?? slot.waiters[0];
-  return first && slot.holders.length + slot.waiters.length >= slot.capacity
-    ? { kind: 'run', id: first.id, holds: 'slot' }
-    : null;
-}
-
-/** `startBlocker` as a queued or skipped request stores it. */
-export function resourceStartBlocker(
-  ...start: Parameters<typeof startBlocker>
-): ResourceBlocker | null {
-  const blocker = startBlocker(...start);
-  return blocker && { kind: blocker.kind, id: blocker.id };
 }
 
 /**

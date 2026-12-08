@@ -29,6 +29,7 @@ import { replaceStreamToolCallAttention } from '../schemas/run-attention';
 import { randomUUID } from 'node:crypto';
 import {
   WorkflowNotResumableError,
+  ResumeOutcomeUnknownError,
   WorkflowRunPauseConflictError,
   type IWorkflowStore,
   type WorkflowEventInput,
@@ -56,6 +57,7 @@ import {
   operatorPauseWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
+import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
   isTerminalRunStatus,
   isWorkflowWaitContext,
@@ -89,6 +91,7 @@ export type TransactionView = Omit<
   | 'deleteWorkflowNodeSessions'
   | 'releasePausedRunSlot'
   | 'readCheckoutRefusal'
+  | 'listCheckoutPaths'
   | 'getItemRuns'
   | 'getItem'
   | 'listItemRulings'
@@ -246,8 +249,8 @@ export function createTransactionView(
       throw new WorkflowNotResumableError(id, run.status);
     // An automatic claim never continues a run holding a live unknown outcome.
     const runEvents = events.filter(event => event.workflow_run_id === id);
-    if (isAutomaticClaim(cursor) && liveUnknownOutcomes(run, runEvents).length > 0)
-      throw new WorkflowNotResumableError(id, run.status);
+    const unknown = isAutomaticClaim(cursor) ? liveUnknownOutcomes(run, runEvents) : [];
+    if (unknown.length > 0) throw new ResumeOutcomeUnknownError(id, run.status, unknown);
     return run;
   };
   const gateOpen = (
@@ -408,6 +411,7 @@ export function createTransactionView(
       if (run?.status !== 'pending') return null;
       run.status = 'running';
       run.metadata[EXECUTION_OWNER_METADATA_KEY] = currentExecutionOwner();
+      delete run.metadata[START_WAIT_METADATA_KEY];
       run.working_path ??= workingPath ?? null;
       run.last_activity_at = new Date();
       return structuredClone(run);
@@ -471,6 +475,8 @@ export function createTransactionView(
       return { startReceipts: [] };
     },
     failWorkflowRun: async (id, error, options): ReturnType<IWorkflowStore['failWorkflowRun']> => {
+      // A start receipt names an item, and items are refused before a run starts.
+      if ((options?.startReceipts?.length ?? 0) > 0) throw new FileStoreUnsupportedError('items');
       const run = prepareWorkflowRunFailure(id, runs.get(id), error, options);
       if (!run) return { failed: false };
       terminal(run, {

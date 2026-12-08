@@ -52,6 +52,19 @@ describe('runPosition', () => {
     expect(runPosition(bareRun)).toEqual({ kind: 'nodes', names: ['implement'] });
     expect(runPosition({ ...bareRun, activeNodes: [] })).toBeNull();
   });
+
+  test('a node waiting for a provider slot says so wherever the run names it', () => {
+    const queuedNodes = [{ node_id: 'implement', provider: 'codex' }];
+    const waiting = 'implement (waiting for a codex slot)';
+    expect(runPosition({ ...titledRun, queuedNodes })).toMatchObject({ name: waiting });
+    expect(runPosition({ ...bareRun, queuedNodes })).toEqual({ kind: 'nodes', names: [waiting] });
+    expect(
+      runPosition({ ...parallelRun, queuedNodes: [{ node_id: 'tests', provider: 'claude' }] })
+    ).toEqual({
+      kind: 'parallel',
+      names: ['code', 'tests (waiting for a claude slot)', 'docs'],
+    });
+  });
 });
 
 describe('runActivity', () => {

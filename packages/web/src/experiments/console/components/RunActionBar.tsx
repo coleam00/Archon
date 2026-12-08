@@ -86,7 +86,6 @@ function isContinueEligible(run: Run): run is Run & { projectId: string } {
   return (
     run.projectId !== null &&
     run.workflow !== '' &&
-    !run.id.startsWith('demo-') &&
     (run.status === 'completed' || run.status === 'failed')
   );
 }
@@ -116,11 +115,9 @@ function ContinueActionButton({ run }: { run: Run }): ReactElement | null {
 
 function RerunAction({ run }: RunActionBarProps): ReactElement | null {
   const navigate = useNavigate();
-  const isDemo = run.id.startsWith('demo-');
   const canRerun =
     run.projectId !== null &&
     run.workflow !== '' &&
-    !isDemo &&
     run.status !== 'running' &&
     run.status !== 'paused';
 

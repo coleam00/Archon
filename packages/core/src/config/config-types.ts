@@ -99,19 +99,21 @@ const githubRepositorySchema = z
   .string()
   .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, { error: 'must be owner/repo' });
 
+/** A listed repository, or `owner/*` for every repository the owner's installation reaches. */
+const githubReachEntrySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]+\/([A-Za-z0-9._-]+|\*)$/, { error: 'must be owner/repo or owner/*' });
+
 /**
  * GitHub App settings. `tokenRepositories` maps a repository project, by its `owner/repo`,
- * to the other repositories its installation tokens may reach, or to `installation` for
- * every repository the installation can reach. A project without an entry gets tokens for
- * its own repository only. Global-only, so a repository cannot widen its own credential.
+ * to the other repositories its installation tokens may reach; `owner/*` names every
+ * repository that owner's installation can reach. A project without an entry gets tokens
+ * for its own repository only. Global-only, so a repository cannot widen its own credential.
  */
 export const githubAppConfigSchema = z
   .object({
     tokenRepositories: z
-      .record(
-        githubRepositorySchema,
-        z.union([z.literal('installation'), z.array(githubRepositorySchema)])
-      )
+      .record(githubRepositorySchema, z.array(githubReachEntrySchema))
       .superRefine((entries, ctx) => {
         // GitHub names are case-insensitive, so two spellings would be one project.
         const seen = new Set<string>();
@@ -136,7 +138,6 @@ export const retentionConfigSchema = z
   .object({ days: z.union([z.number().int().min(1), z.literal(false)]).optional() })
   // Strict: a misspelled `days: false` must refuse the config, not leave retention on.
   .strict();
-export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
 
 /**
  * Global configuration (non-secret user preferences)

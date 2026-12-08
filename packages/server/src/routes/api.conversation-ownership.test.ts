@@ -5,7 +5,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
@@ -164,7 +164,12 @@ mock.module('@archon/core/db/workflows', () => ({
   isRunTranscriptConversation: mockIsRunTranscriptConversation,
 }));
 
-const mockHandleMessage = mock(async (..._args: unknown[]) => {});
+// A dispatch that starts its run, so a run launch gets its answer.
+const mockHandleMessage = mock(
+  async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
+    context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+  }
+);
 const mockAddMessage = mock(async (..._args: unknown[]) => ({ id: 'msg-1' }));
 const mockListMessages = mock(async () => []);
 
@@ -212,6 +217,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -235,6 +241,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),

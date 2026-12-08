@@ -202,6 +202,7 @@ function SectionHeader({ section, view }: { section: LogSection; view: LogView }
       failureKind={node.failureKind}
       showDetail={view.showSystem}
       waiting={section.waiting}
+      slotWait={node.slotWait}
     />
   );
 }

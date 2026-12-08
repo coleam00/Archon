@@ -13,6 +13,7 @@ import { startRunLiveOwner } from '../../services/run-live-owner';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { formatResumableRunState } from './resume-prompt';
+import { refuseStart } from '../../operations/workflow/launch-outcome';
 import type { DispatchScope } from './scope';
 
 export interface ForegroundResumeInput {
@@ -51,7 +52,9 @@ export async function continueForegroundResume(
   }
   try {
     const admission = await admitResume(scope, input, engine, resumeOwner.lease);
-    if (admission !== undefined) await admission.settled;
+    if (admission === undefined) return;
+    scope.options?.reportLaunch?.({ started: true, runId: input.resumableRun.id });
+    await admission.settled;
   } finally {
     await resumeOwner.close();
   }
@@ -68,8 +71,9 @@ async function admitResume(
   const { workflow, resumableRun } = input;
   try {
     if (options?.runConfig) {
-      await platform.sendMessage(
-        conversationId,
+      await refuseStart(
+        scope,
+        'continuation_refused',
         'This command would resume an existing run, so a new run config cannot be applied. ' +
           'Resume without config, or force a fresh run.'
       );
@@ -160,7 +164,7 @@ async function noticeIgnoredOverrides(
 
 /** Tell the user why the run could not be resumed here, or rethrow what is not a refusal. */
 async function reportRefusedResume(
-  { platform, conversationId, options }: DispatchScope,
+  scope: DispatchScope,
   { workflow, resumableRun, deferredInputError }: ForegroundResumeInput,
   err: unknown
 ): Promise<void> {
@@ -184,11 +188,12 @@ async function reportRefusedResume(
   // continuation; when the run does not continue here it is never surfaced
   // anywhere else. Say it rather than let an already-computed, actionable error die.
   const deferredNote =
-    deferredInputError && options?.inputs && Object.keys(options.inputs).length > 0
+    deferredInputError && scope.options?.inputs && Object.keys(scope.options.inputs).length > 0
       ? `\n\nAlso note: ${deferredInputError.message}`
       : '';
-  await platform.sendMessage(
-    conversationId,
+  await refuseStart(
+    scope,
+    'continuation_refused',
     chatResumeRefusalText(refusal, workflow.name) + deferredNote
   );
 }
@@ -203,6 +208,7 @@ export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: str
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
       return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
     case 'not_resumable':
     case 'awaiting_answer':
@@ -211,6 +217,8 @@ export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: str
     case 'already_continuing':
     case 'run_files_retired':
     case 'checkout_released':
+    case 'checkout_missing':
+    case 'outcome_unknown':
       return `⚠️ ${refusal.message}`;
     default: {
       const unhandled: never = refusal;

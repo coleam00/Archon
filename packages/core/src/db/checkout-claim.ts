@@ -2,6 +2,7 @@
  * The checkout decision (`decideCheckout`) of a run about to become `running`, read and taken
  * in the transaction that moves it.
  */
+import { onePath } from '@archon/workflows/checkout-keys';
 import {
   decideCheckout,
   holdsCheckout,
@@ -11,6 +12,7 @@ import {
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   CheckoutHeldError,
+  claimedCheckout,
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
   type CheckoutUse,
@@ -21,7 +23,7 @@ import { normalizeMetadata } from './workflow-run-normalization';
 
 /** The run that holds the checkout, or what the claimed run records of sharing it. */
 export type CheckoutClaim =
-  | { heldBy: { runId: string; path: string } }
+  | { heldBy: { runId: string; path: string; heldByCaller: boolean } }
   | ({ heldBy?: undefined } & Pick<CheckoutClaimedRun, 'checkoutShared'>);
 
 /**
@@ -49,22 +51,25 @@ export async function claimCheckout(
   ).rows[0];
   const path = run?.working_path ?? use.workingPath;
   if (!run || !path) return {};
-  const holders = await readStartHolders(query, path);
-  const runs = await withAncestors(query, [id, ...holders]);
+  const at = claimedCheckout(path, use);
+  const holders = await readStartHolders(query, at);
+  const caller = use.callerRunId === undefined ? [] : [use.callerRunId];
+  const runs = await withAncestors(query, [id, ...holders, ...caller]);
   const own = runs.get(id);
   if (own) runs.set(id, { ...own, working_path: path });
   const decision = decideCheckout({
     id,
-    path,
+    path: at,
     holders,
     runs,
     alreadyHolds:
       run.working_path !== null &&
       holdsCheckout({ status: from, admitted: run.request_id !== null }),
+    ...(use.callerRunId === undefined ? {} : { callerRunId: use.callerRunId }),
   });
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }
-    : { heldBy: { runId: decision.heldBy, path } };
+    : { heldBy: { runId: decision.heldBy, path, heldByCaller: decision.heldByCaller } };
 }
 
 /**
@@ -77,13 +82,13 @@ export async function placeClaimedRun(
   workingPath: string | undefined,
   use: CheckoutUse | undefined
 ): Promise<CheckoutClaimedRun> {
-  const moved = movedCheckoutRefusal(run, workingPath);
+  const moved = movedCheckoutRefusal(run, workingPath, use);
   if (moved) throw moved;
   const { heldBy, ...checkout } = await claimCheckout(query, run.id, 'pending', {
     ...use,
     workingPath,
   });
-  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path);
+  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
   if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
   await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
     run.id,
@@ -101,9 +106,10 @@ export async function checkoutSharers(
   id: string,
   path: string
 ): Promise<ReadonlySet<string>> {
-  const holders = await readStartHolders(query, path);
+  const at = onePath(path);
+  const holders = await readStartHolders(query, at);
   const runs = await withAncestors(query, [id, ...holders]);
-  return new Set(holders.filter(holder => sharesCheckout(id, holder, path, runs)));
+  return new Set(holders.filter(holder => sharesCheckout(id, holder, at, runs)));
 }
 
 /** The runs `ids` and their ancestors, by id, one primary-key read per generation. */

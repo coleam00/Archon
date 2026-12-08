@@ -1,11 +1,10 @@
 /**
- * What a start that has not begun waits for, and why a start was refused, in words, from the
- * typed facts the item read carries. One mapping for the run label's reason, the run page and
- * the board card.
- *
- * A hand start waiting for a resource slot or a held checkout records nothing the item read
- * can see, nor does a run on no item; those read only "Waiting to start".
+ * What a start that has not begun waits for, and why a start was refused, in words: from what
+ * the start recorded on its run (`start_wait`), else from the typed facts the item read
+ * carries. One mapping for the run label's reason, the run page and the board card. A pending
+ * run that recorded nothing and whose item read says nothing reads only "Waiting to start".
  */
+import type { components } from '@/lib/api.generated';
 import type { ItemRead } from '../skills/items';
 import { shortRunId } from './format';
 import { refusalCause } from './stop-reason';
@@ -14,6 +13,29 @@ import { refusalCause } from './stop-reason';
 export interface StartWait {
   text: string;
   holderRunId?: string;
+}
+
+type RecordedWait = components['schemas']['StartWait'];
+
+/** What each kind of recorded wait says; `run` is the run that holds it, when one does. */
+const RECORDED_WAIT: Record<RecordedWait['kind'], (run: string | undefined) => string> = {
+  checkout: run => `Waits for ${run ?? 'another run'} to end, which holds its checkout`,
+  item: run => `Waits for ${run ?? 'another run'} on its item to end`,
+  resource: run =>
+    run === undefined
+      ? 'Waits for a slot on its resource, behind a queued start'
+      : `Waits for a slot on its resource, held by ${run}`,
+  install_hold: () => 'Waits for the install hold to be lifted',
+  run_limit: () => 'Waits for a run to end: the run limit is full',
+};
+
+/** What a pending run recorded it waits for (`Run.startWait`), in words. */
+export function recordedStartWait({ kind, heldBy }: RecordedWait): StartWait {
+  const run = heldBy === undefined ? undefined : `run ${shortRunId(heldBy)}`;
+  return {
+    text: RECORDED_WAIT[kind](run),
+    ...(heldBy === undefined ? {} : { holderRunId: heldBy }),
+  };
 }
 
 type HeldBehind = NonNullable<ItemRead['runs'][number]['heldBehind']>;

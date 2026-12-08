@@ -8,7 +8,8 @@ import { errorSchema } from './common.schemas';
  * busy resource, a held item or checkout, a full run limit or a lost claim, the same request
  * can succeed once that work ends. A released checkout is final once the worktree is gone (the
  * run is restarted from its record; the message names the command) and can clear only if a
- * removal in progress fails. 400: the run itself cannot continue as asked.
+ * removal in progress fails; a missing working path is final the same way. 400: the run
+ * itself cannot continue as asked, as a run holding an unknown outcome cannot by itself.
  */
 export const RESUME_REFUSAL_STATUS = {
   not_resumable: 400,
@@ -16,12 +17,15 @@ export const RESUME_REFUSAL_STATUS = {
   live_owner: 400,
   owner_unreachable: 400,
   run_files_retired: 400,
+  outcome_unknown: 400,
   already_continuing: 409,
   resource_busy: 409,
   item_held: 409,
   checkout_held: 409,
   run_limit_full: 409,
+  install_held: 409,
   checkout_released: 409,
+  checkout_missing: 409,
 } as const satisfies Record<ResumeRefusal['kind'], 400 | 409>;
 
 const resumeRefusalKindSchema = z.enum(

@@ -3,12 +3,8 @@ import { skippedFireNotice } from '@archon/workflows/skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
-import {
-  DIRECT_START_HOST_ID,
-  preparedBindingStart,
-  resourceStartBlocker,
-  startBlocker,
-} from '@archon/workflows/resource-start-store';
+import { DIRECT_START_HOST_ID, preparedBindingStart } from '@archon/workflows/resource-start-store';
+import { decideStart, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
   PreparedBindingInput,
@@ -48,13 +44,14 @@ import {
   lockResourceSlot,
   lockResourceSlotForAdmission,
   readInstallHold,
-  runLimitRefusal,
+  runLimitFact,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
-import { drainAdmits, runLimitBlocker } from './run-room';
+import { drainAdmits } from './run-room';
+import { newStartRunLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
 import { promisedBranch } from './promised-checkout';
 import {
@@ -80,7 +77,7 @@ export {
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
-import { InstallHeldError } from '@archon/workflows/store';
+import { InstallHeldError, RunLimitError } from '@archon/workflows/store';
 
 /** Start requests are the run holder's durable FIFO waiters for a resource slot. */
 async function admitExisting(
@@ -122,11 +119,18 @@ async function admitResourceStartWithQuery(
 
   const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
   const slot = await resourceStartOccupancy(query, intent.resource, capacity);
-  // The limit is asked last, when the resource admits the start; `overlap` then acts on
-  // whichever blocker holds it, as it does on a resource blocker.
-  const blocker =
-    resourceStartBlocker(slot, launch, intent.hostId, itemId) ??
-    (await runLimitBlocker(query, intent.hostId, intent.resource, slot, itemId));
+  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start.
+  // The run limit is read only when nothing else holds the start, as it decides only then:
+  // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
+  // resource would otherwise pay once each. Unreadable, it is reported only then too.
+  const resource = { slot, launch, hostId: intent.hostId, itemId };
+  const blocker = storedBlocker(
+    decideStart({ resource }) ??
+      decideStart({
+        resource,
+        runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
+      })
+  );
   const status = blocker && intent.overlap === 'skip' ? 'skipped' : 'queued';
   await query(
     `INSERT INTO remote_agent_resource_start_requests
@@ -235,23 +239,26 @@ export async function admitPendingRun(input: {
     const status = run.rows[0]?.status;
     // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
-    const hold = await readInstallHold(query);
-    if (hold) throw new InstallHeldError(hold);
+    const topLevel = run.rows[0]?.parent_run_id == null;
     const itemId = run.rows[0]?.item_id;
-    const sharers =
-      run.rows[0]?.parent_run_id == null
-        ? undefined
-        : await checkoutSharers(query, id, launch.execution.cwd);
-    const blocker = startBlocker(
-      await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
-      launch,
-      DIRECT_START_HOST_ID,
-      itemId == null ? null : String(itemId)
-    );
-    if (blocker) return blocker;
-    // Thrown: the caller waits for the limit, not a resource. A sub-run of a counted tree passes.
-    const refusal = await runLimitRefusal(query, id);
-    if (refusal) throw refusal;
+    const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
+    const held = decideStart({
+      // A child belongs to a parent that already runs: the hold keeps it out of no slot, as the
+      // claim lets it through (`claimAdmissionRefusal`).
+      hold: topLevel ? await readInstallHold(query) : null,
+      resource: {
+        slot: await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
+        launch,
+        hostId: DIRECT_START_HOST_ID,
+        itemId: itemId == null ? null : String(itemId),
+      },
+      // A sub-run of a counted tree passes.
+      runLimit: await runLimitFact(query, id),
+    });
+    // The hold and the limit are thrown: the caller waits for them, not for a resource.
+    if (held?.holds === 'install') throw new InstallHeldError(held.hold);
+    if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
+    if (held) return held;
     await query(
       `INSERT INTO remote_agent_resource_start_requests
          (id, resource_key, host_id, overlap_policy, status, launch, admitted_at)

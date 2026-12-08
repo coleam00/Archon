@@ -11,6 +11,7 @@ import {
   mutableRunMetadata,
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
+import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
 import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
 import {
   claimedFailureStatuses,
@@ -68,7 +69,7 @@ import {
   observeRunTerminalArtifacts,
 } from './workflow-terminal-event';
 import { reportRunTerminal } from './workflow-terminal-telemetry';
-import { insertStartReceipt } from './start-receipt-writes';
+import { insertCausedStarts } from './start-receipt-writes';
 import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
@@ -273,7 +274,7 @@ export async function claimPendingWorkflowRun(
     const claimed = await query(
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
-              metadata = ${getDialect().jsonMerge('metadata', 3)}
+              metadata = ${getDialect().jsonMerge(getDialect().jsonRemove('metadata', START_WAIT_METADATA_KEY), 3)}
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
           AND ${admissionHeld}`,
@@ -454,8 +455,7 @@ export async function completeWorkflowRun(
         // A limit that resets on this workflow starts its count again from this end.
         await recordStartLimitReset(query, id);
         // The starts this end causes commit with it, and only when this write won.
-        for (const receipt of result?.startReceipts ?? [])
-          if (!(await insertStartReceipt(query, receipt)).replay) started.push(receipt);
+        started.push(...(await insertCausedStarts(query, result?.startReceipts ?? [])));
         started.push(...(await insertLinkedStarts(query, result?.linkedStarts ?? [])));
         // The asks, waits and end it leaves on its item, with it too.
         await recordCompletedItemFacts(query, id, result);
@@ -503,6 +503,7 @@ export async function failWorkflowRun(
     expectedExecutionClaim,
     pendingOnly,
     changeSize,
+    startReceipts = [],
   } = options;
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
@@ -529,6 +530,7 @@ export async function failWorkflowRun(
         }`;
   let result: Awaited<ReturnType<IDatabase['query']>>;
   let failureKind: NodeFailureKind | undefined;
+  let started: SourceReceiptAcceptance[] = [];
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
@@ -571,6 +573,8 @@ export async function failWorkflowRun(
           artifacts
         );
         failureKind = firstFailedNodeState(record)?.failure_kind;
+        // The starts this failure causes commit with it, and only when this write won.
+        started = await insertCausedStarts(query, startReceipts);
       }
       return update;
     });
@@ -588,7 +592,11 @@ export async function failWorkflowRun(
     throw new Error(`Workflow run not found or not in pending/running state (id: ${id})`);
   }
   await reportRunTerminal(id);
-  return { failed: true, ...(failureKind !== undefined ? { failureKind } : {}) };
+  return {
+    failed: true,
+    ...(started.length > 0 ? { startReceipts: started } : {}),
+    ...(failureKind !== undefined ? { failureKind } : {}),
+  };
 }
 
 export async function cancelWorkflowRun(

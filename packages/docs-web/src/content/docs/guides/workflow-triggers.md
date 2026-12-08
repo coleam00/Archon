@@ -296,7 +296,7 @@ A container execution receives no `ARCHON_CLI_COMMAND`, so start the work from a
 
 **The node's run has no GitHub identity.** This applies only with [per-user GitHub identity](/adapters/github-app-setup/#step-8-optional-enable-per-user-github-identity) on, to a run whose user has not connected a token. Archon scrubs GitHub credentials from that run's nodes, and a CLI a node starts inherits the scrub: Archon's env files do not restore it inside a run, and the forge credential lookup reports an empty `GH_TOKEN` as missing rather than asking `gh` for the host's login. The node's own `gh` and git commands stay scrubbed.
 
-The work a node fires does not use the calling run's credential. The fire reads the remote (default-branch detection, the item's landing branch, the base branch its definitions come from) with the binding's `runAsUserId` credential. The process that executes the started run carries that user's credential too, so the git Archon runs before the first node (the landing check, worktree fetches, submodules), the forge check and the nodes all use it, for `gh` and for git over HTTPS to `https://github.com`. So only the run-as user needs a token, connected with [`archon auth github`](/reference/cli/#auth-github). [`archon trigger whoami`](#find-your-run-as-user-id) prints the user for your CLI identity.
+The work a node fires does not use the calling run's credential. The fire reads the remote (default-branch detection, the item's landing branch, the base branch its definitions come from) with the binding's `runAsUserId` credential. The process that executes the started run carries that user's credential too, so the git Archon runs before the first node (the landing check, worktree fetches, submodules), the forge check and the nodes all use it, for `gh` and for git over HTTPS to the GitHub host (`https://github.com`, or the Enterprise Server `GITHUB_URL` names). So only the run-as user needs a token, connected with [`archon auth github`](/reference/cli/#auth-github). [`archon trigger whoami`](#find-your-run-as-user-id) prints the user for your CLI identity.
 
 When the run-as user has no token, the fire and the started run are scrubbed as well, and nothing falls back to the calling process's or the host's login. A fired start that reads its definitions from the base branch of a private repository over HTTPS fails before admission with `Cannot read <ref>, the base branch this run's definitions come from: ...`, or `Cannot read the base branch for this run's definitions: ...` when the base is detected from the remote. A workflow that declares forge needs is refused before admission with `credential environment GH_TOKEN or GITHUB_TOKEN is empty`, and others fail at their first GitHub command that needs authentication. A public repository still fetches anonymously, and SSH remotes still use the host's SSH keys. `ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK=true` is not a fix for one node; it lets every unconnected user's run on the install use the shared token.
 
@@ -645,6 +645,25 @@ A worktree separates checkouts; it is not a sandbox. A check with `mutates_check
 
 An older Archon binary that prepares one of these starts reads only the branch in `launch.isolation`: it runs the stage on that branch with no commit check and no read-only copy, or fails when it cannot check the branch out. It never uses the base branch.
 
+## Start a stage when a run on an item fails
+
+A trigger file with `on.runFailed` starts its binding when a top-level run of a named workflow fails on an item, on that item. It is how a deployment reacts to a failure, by starting a stage that diagnoses it, reports it or repairs it, without polling. The file is written and added like a [run-ended file](#start-a-stage-when-a-run-on-an-item-ends), with `on.runFailed` in place of `on.runEnded`:
+
+```json
+"on": {
+  "runFailed": {
+    "workflowName": "build",
+    "inputs": { "issue": { "item": "key" }, "plan": { "input": "plan" } }
+  }
+}
+```
+
+- `workflowName` is the workflow whose failure starts the binding.
+- `inputs` maps the started workflow's inputs from the failed run: `{ "input": "<name>" }` for one of its own inputs, `{ "item": "key" }` for its item's key, or `{ "item": "answers" }` for every answer on the item. A failed run has no result, so `{ "result": … }` is refused.
+- `checkout: "ended-run"` starts the stage in the checkout the failed run left, as for a [run-ended file](#work-in-the-checkout-the-ended-run-left).
+
+The engine writes the start in the same write that fails the run, so it exists exactly when the failure does. Each failure is its own start: a run that is resumed and fails again starts the binding again, and a replayed write never starts it twice. Only a run whose nodes ran starts it. A run that fails at launch, or with an [unknown outcome](/reference/workflow-language/#a-failure-whose-outcome-is-unknown), starts nothing: nothing ran, or what ran must be checked first. A run on no item, or a child run, starts nothing either; [attention](/getting-started/operate/) lists a failed run on no item. When a run-failed file cannot be read at the failure, the run still fails, and its error says no stage started and why. `workflow runs --item` shows the started run's cause as `after run <id> failed`. `archon trigger check` lists the file under `runFailed`; a pack does not declare this form, so the pack graph shows no arrow for it.
+
 ## Start a stage on an item when the items it links to end
 
 A run-ended binding with `linked` starts its stage on the items the ended run's item is [linked](/reference/cli/#workflow-link) to, instead of on that item. With it, a work order can start its own stage as its members finish, and an item that depends on another can start when that one finishes, with no operator watching. It is the same binding as above, read at the same moment, through the same receipt, preparation, admission, capacity, overlap and queue order, and written in the same transaction that completes the run.
@@ -962,7 +981,7 @@ A hand start of a full resource waits as a `pending` run and prints `Waiting for
 
 An included workflow runs inside its parent's run and takes no slot of its own. A `workflow:` sub-run takes none when one of its ancestor runs already holds the same resource, so a workflow that runs another declaring its resource holds one slot. A sub-run whose ancestors hold no slot on its resource waits for one like a hand start. A workflow without `resource:` that no binding starts takes no slot; a start of it on an item still waits for another run of it on that item ([one run of a workflow per item](#one-run-of-a-workflow-per-item)).
 
-A hand start of a workflow that declares a resource waits for its item the same way. While another run of the workflow holds the item, the slot is not given to it even when one is free, and it prints `Waiting for item '<key>'` instead of the resource. It also waits, with a slot free, while another run holds its checkout, and the message names that run.
+A hand start of a workflow that declares a resource waits for its item the same way. While another run of the workflow holds the item, the slot is not given to it even when one is free, and it prints `Waiting for item '<key>'` instead of the resource. It also waits, with a slot free, while another run holds its checkout, and the message names that run. A start of a workflow without `resource:` waits for a held checkout the same way. A binding start admitted before its checkout path was known, which finds the checkout held only when it runs, waits too, keeping the slot and item admission gave it. A waiting start records what it waits for on its run (`metadata.start_wait`).
 
 ## Hold all new starts on an install
 
@@ -981,7 +1000,7 @@ The hold is a fact of the install's database: every process that uses it sees it
 - **Queued requests.** Requests already waiting for capacity, their item or their checkout keep their places and are not admitted.
 - **Hand starts** (`archon workflow run`, chat, Web or API). The start creates its `pending` run and waits in its own process, printing `Waiting for the install hold`, then starts after the lift. `--no-wait` refuses it instead. A waiting start dies with its process, as one waiting for a full resource does.
 
-Runs already running or paused are not touched: they finish, pause at their gates and waits, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start.
+Runs already running or paused are not touched: they finish, pause at their gates and waits, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start and take their resource slot. A failed top-level run is not resumed while the hold is set, by hand or by a scheduled retry: it stays `failed`, and resumes after the lift.
 
 To update Archon, you do not need to wait for running runs to end: a run that ends after the update leaves its next start to the installed version ([after an update](#start-a-stage-when-a-run-on-an-item-ends)). A waiting start a run's end or settled asks caused also follows its trigger file when you register it again ([check bindings after an update](#check-bindings-after-an-update)).
 

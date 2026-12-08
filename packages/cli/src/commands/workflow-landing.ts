@@ -19,7 +19,7 @@ import type { ItemLanding } from '@archon/workflows/schemas/item-landing';
 import { assertItemKey } from '@archon/workflows/schemas/workflow-run';
 import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
-import { type ItemTarget, NoRunItemError, resolveItemTarget } from './item-target';
+import { type ItemTarget, resolveItemTarget, itemWriteFailed } from './item-target';
 
 export type WorkflowLandingRequest = ItemTarget & {
   branch: string;
@@ -83,13 +83,6 @@ export async function workflowLandingCommand(
       );
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (json)
-      await writeJsonLine({
-        ok: false,
-        error: error instanceof NoRunItemError ? 'no_item' : message,
-      });
-    else console.error(`Error: ${message}`);
-    return 1;
+    return itemWriteFailed(error, json);
   }
 }

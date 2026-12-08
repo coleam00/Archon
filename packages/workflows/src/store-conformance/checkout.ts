@@ -1,4 +1,9 @@
 import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { resolveCheckoutPath } from '../checkout-path';
 import { resourceStartFixtures } from '../resource-start-conformance';
 import { CheckoutHeldError, ResumeCheckoutHeldError } from '../store/errors';
 import { WorkflowNotResumableError } from '../store';
@@ -47,6 +52,38 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     if (!loser || !winner) throw new Error('Expected exactly one refusal');
     expect(claims[refused]).toMatchObject({ reason: { holderRunId: winner.id } });
     expect([await status(winner), await status(loser)]).toEqual(['running', 'pending']);
+  });
+
+  test("a claim says when its checkout is held by its caller's own run or an ancestor of it", async () => {
+    const { store } = getHarness();
+    const holder = await running('/checkout/caller');
+    const child = await create('/checkout/caller-elsewhere', { parent_run_id: holder.id });
+    const grandchild = await create('/checkout/caller-elsewhere', { parent_run_id: child.id });
+    const unrelated = await create('/checkout/caller-other');
+    const start = await create('/checkout/caller');
+    for (const [callerRunId, heldByCaller] of [
+      [holder.id, true],
+      [grandchild.id, true],
+      [unrelated.id, false],
+    ] as const)
+      await expect(
+        store.claimPendingWorkflowRun(start.id, undefined, { callerRunId })
+      ).rejects.toMatchObject({ name: 'CheckoutHeldError', holderRunId: holder.id, heldByCaller });
+    expect(await status(start)).toBe('pending');
+  });
+
+  test('the claim removes what the start recorded it waited for', async () => {
+    const { store } = getHarness();
+    const run = await create('/checkout/start-wait');
+    const startWait = { kind: 'checkout', heldBy: 'holder', since: new Date().toISOString() };
+    expect(await store.updateWorkflowRunMetadataIfPending(run.id, { start_wait: startWait })).toBe(
+      true
+    );
+    expect((await store.getWorkflowRun(run.id))?.metadata).toMatchObject({ start_wait: startWait });
+    expect((await store.claimPendingWorkflowRun(run.id))?.metadata).not.toHaveProperty(
+      'start_wait'
+    );
+    expect((await store.getWorkflowRun(run.id))?.metadata).not.toHaveProperty('start_wait');
   });
 
   test('an admitted start holds its checkout at any age, and an unadmitted one never does', async () => {
@@ -164,6 +201,48 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
       expect(
         await store.admitPendingRun({ resource: 'spelling', capacity: 1, launch })
       ).toMatchObject({ id: holder.id, holds: 'checkout' });
+    }
+  });
+
+  test('a directory reached through a link and by its real path is one checkout', async () => {
+    const { store } = getHarness();
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-checkout-link-')));
+    try {
+      const real = join(root, 'real');
+      const link = join(root, 'link');
+      await mkdir(real);
+      // 'junction' is the Windows link type that needs no elevation; POSIX ignores it.
+      await symlink(real, link, 'junction');
+      const claimAt = async (run: WorkflowRun, cwd: string) => {
+        const at = await resolveCheckoutPath(store, cwd);
+        return store.claimPendingWorkflowRun(run.id, at.path, { spellings: at.spellings });
+      };
+      // A run recorded through the link, as an older binary wrote it, holds the directory
+      // against a start by the real path; and a run at the real path against one by the link.
+      for (const [recorded, other] of [
+        [link, real],
+        [real, link],
+      ] as const) {
+        const holder = await running(recorded);
+        const next = await store.createWorkflowRun({ workflow_name: 'next', user_message: '' });
+        await expect(claimAt(next, other)).rejects.toMatchObject({ holderRunId: holder.id });
+        await store.failWorkflowRun(holder.id, 'done');
+        await store.failWorkflowRun(next.id, 'done');
+      }
+      // A failed run recorded through the link resumes by the real path once nothing holds it,
+      // and is held while another run works there.
+      const failed = await running(link);
+      await store.failWorkflowRun(failed.id, 'failed');
+      const holder = await running(real);
+      const at = await resolveCheckoutPath(store, real, link);
+      const use = { workingPath: at.path, spellings: at.spellings };
+      await expect(store.resumeWorkflowRun(failed.id, undefined, use)).rejects.toMatchObject({
+        holderRunId: holder.id,
+      });
+      await store.failWorkflowRun(holder.id, 'done');
+      expect((await store.resumeWorkflowRun(failed.id, undefined, use)).working_path).toBe(link);
+    } finally {
+      await removeTempTree(root);
     }
   });
 

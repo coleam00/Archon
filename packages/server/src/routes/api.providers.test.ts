@@ -101,6 +101,7 @@ mock.module('@archon/workflows/defaults', () => ({
 }));
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -139,6 +140,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),

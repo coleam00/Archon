@@ -223,7 +223,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--no-wait',
     description:
-      "For 'workflow run': refuse instead of waiting, naming the resource when the workflow's\nresource is full, or the holding run when another run of the workflow on the same --item\nis not terminal (with or without a resource:), or who set the install hold while it is set",
+      "For 'workflow run': refuse instead of waiting, naming the holding run when another run\nholds the checkout or another run of the workflow on the same --item is not terminal,\nthe resource when the workflow's resource is full, or who set the install hold while it is set",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {

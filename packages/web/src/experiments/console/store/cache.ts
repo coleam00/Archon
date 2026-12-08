@@ -163,14 +163,6 @@ export function invalidate(keyPrefix: string): void {
   }
 }
 
-export function keysStartingWith(prefix: string): string[] {
-  const out: string[] = [];
-  for (const k of cache.keys()) {
-    if (k.startsWith(prefix)) out.push(k);
-  }
-  return out;
-}
-
 /**
  * Module-level subscription primitive backing `useEntity`. A plain function
  * (not a hook) so the subscribe/unsubscribe lifecycle is unit-testable — the

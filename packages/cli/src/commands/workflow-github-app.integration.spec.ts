@@ -407,7 +407,9 @@ await import(${JSON.stringify(CLI_ENTRY)});
       name: 'fixture',
       default_cwd: project,
       kind: options.git ? 'repo' : 'folder',
-      repository_url: options.repositoryUrl ?? 'https://github.com/fixture-owner/fixture-repo.git',
+      // On the host GITHUB_URL names: only its repositories get the App's token.
+      repository_url:
+        options.repositoryUrl ?? `${github.url.origin}/fixture-owner/fixture-repo.git`,
     });
     f.codebaseId = codebase.id;
     f.triggerUserId = (await users.findOrCreateUserByPlatformIdentity('cli', 'trigger-fixture')).id;
@@ -665,7 +667,7 @@ test('a run token reaches its own repository unless the install config widens it
   mkdirSync(f.home, { recursive: true });
   writeFileSync(
     join(f.home, 'config.yaml'),
-    'githubApp:\n  tokenRepositories:\n    Fixture-Owner/fixture-repo: installation\n'
+    'githubApp:\n  tokenRepositories:\n    Fixture-Owner/fixture-repo: [fixture-owner/*]\n'
   );
   const { clearConfigCache } = await import('@archon/core/config/config-loader');
   // The loaded global config is process-wide; later tests use their own homes.

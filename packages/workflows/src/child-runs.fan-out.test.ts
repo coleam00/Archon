@@ -377,7 +377,9 @@ nodes:
               cwd,
               outside,
               'outside',
-              { conversationId: 'outside' }
+              { conversationId: 'outside' },
+              // A start without it waits for the parent; refused, it shows who holds the checkout.
+              { noWait: true }
             );
             this.pairClaimed.resolve();
           }

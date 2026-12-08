@@ -698,6 +698,27 @@ describe("a run's definitions", () => {
     expect(projectReads).toBe(2);
   }, 30_000);
 
+  test('a binding check reads the checkout for a workflow pinned in place, with a base that composes', async () => {
+    const { checkout, upstream } = project();
+    const pinned = (description: string) =>
+      `name: inplace\ndescription: ${description}\nworktree:\n  enabled: false\nnodes:\n  - id: one\n    bash: echo one\n`;
+    land(upstream, { '.archon/workflows/inplace.yaml': pinned('checkout') });
+    git(checkout, 'pull', '-q');
+    // Landed after the checkout pulled: the base composes, and the start reads the checkout.
+    land(upstream, { '.archon/workflows/inplace.yaml': pinned('landed') });
+    const launch = {
+      cwd: checkout,
+      workflowName: 'inplace',
+      isolation: { kind: 'default' as const },
+    };
+
+    const read = await discoverBindingWorkflows(launch, checkDeps(checkout, 'dev'));
+
+    if ('refused' in read) throw new Error(read.refused);
+    const found = read.discovered.workflows.find(entry => entry.workflow.name === 'inplace');
+    expect(found?.workflow.description).toBe('checkout');
+  });
+
   test('compose a local file that replaces a tracked directory', async () => {
     const { checkout, upstream } = project();
     land(upstream, { '.archon/scripts/lib/x.ts': 'x\n' });

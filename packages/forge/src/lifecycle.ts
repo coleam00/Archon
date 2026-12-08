@@ -582,7 +582,7 @@ export const workItemViewSchema = subjectRecordSchema.extend({
 const timestamp = z.iso.datetime({ offset: true });
 /**
  * When a pull request was opened, merged and closed. A merged pull request's
- * `closed_at` is whatever the forge reports: GitHub sets it, GitLab does not.
+ * `closed_at` is whatever the forge reports; a forge may leave it unset.
  */
 export const prTimestampsSchema = z.object({
   created_at: timestamp,

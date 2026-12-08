@@ -325,6 +325,7 @@ export function cliResumeRefusalError(
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
       text = subject(' now');
       break;
     case 'live_owner':
@@ -337,6 +338,8 @@ export function cliResumeRefusalError(
     case 'already_continuing':
     case 'run_files_retired':
     case 'checkout_released':
+    case 'checkout_missing':
+    case 'outcome_unknown':
       text = subject('');
       break;
     default: {
@@ -359,7 +362,9 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
 export function jsonWriteError(runId: string, action: string, error: unknown) {
   const refusal = resumeRefusalOf(error);
   const restartCommand =
-    refusal?.kind === 'not_resumable' || refusal?.kind === 'checkout_released'
+    refusal?.kind === 'not_resumable' ||
+    refusal?.kind === 'checkout_released' ||
+    refusal?.kind === 'checkout_missing'
       ? refusal.restartCommand
       : undefined;
   return {

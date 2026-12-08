@@ -129,9 +129,16 @@ export const mockFindConversationByPlatformId = mock(
       codebase_id: string | null;
     }
 );
-export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
-  async () => {}
-);
+/** What a dispatch that starts its run does: report the run to a launch that waits for it. */
+export const startsRun: typeof import('@archon/core')['handleMessage'] = async (
+  _platform,
+  _conversationId,
+  _message,
+  context
+) => {
+  context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+};
+export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(startsRun);
 /** The engine's answer to a run start; `undefined` admits it. */
 export const mockWorkflowStartRefusal = mock<
   typeof import('@archon/core/operations/workflow-start-admission')['workflowStartRefusal']
@@ -207,6 +214,7 @@ mock.module('@archon/core', () => ({
       signalWorkflowWait: mockSignalWorkflowWait,
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mock(async () => {}),
+      listCheckoutPaths: async () => [],
     },
   })),
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
@@ -333,6 +341,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -574,6 +583,7 @@ mock.module('@archon/core/db/item-asks', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
   listLatestEventTimes: mockListLatestEventTimes,

@@ -45,12 +45,10 @@ interface ActiveRunCardProps {
 
 type IdeEnv = ReturnType<typeof useIdeEnv>;
 
-function cardClassName(quiet: boolean, selected: boolean, canOpen: boolean): string {
-  return `group relative rounded-console-12 border px-4 pb-3.5 pt-3.25 transition-colors hover:bg-surface-hover ${
+function cardClassName(quiet: boolean, selected: boolean): string {
+  return `group relative cursor-pointer rounded-console-12 border px-4 pb-3.5 pt-3.25 transition-colors hover:bg-surface-hover focus-visible:outline-none ${
     quiet ? 'bg-warning/10' : 'bg-surface'
-  } ${selected ? 'ring-2 ring-accent-bright/40' : ''} ${
-    canOpen ? 'cursor-pointer focus-visible:outline-none' : ''
-  }`;
+  } ${selected ? 'ring-2 ring-accent-bright/40' : ''}`;
 }
 
 // Inline because the console scope's wildcard border-color rule repaints Tailwind
@@ -190,8 +188,7 @@ function RunInternals({
 }): ReactElement {
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
-  const ideWorkingPath =
-    !isDocker && hasValue(run.workingPath) && !run.id.startsWith('demo-') ? run.workingPath : null;
+  const ideWorkingPath = !isDocker && hasValue(run.workingPath) ? run.workingPath : null;
   const baseBranch = run.progress?.base_branch;
   return (
     <div data-run-internals className="mt-2.5 grid gap-x-7 gap-y-0.75 sm:grid-cols-2">
@@ -303,29 +300,23 @@ export function ActiveRunCard({
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
   const amber = quietMinutes !== null || isStalled(run);
-  const canOpen = !run.id.startsWith('demo-');
-
   const onCardClick = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
 
   return (
     <article
       data-run-id={run.id}
       onClick={onCardClick}
-      role={canOpen ? 'button' : undefined}
-      tabIndex={canOpen ? 0 : undefined}
-      onKeyDown={
-        canOpen
-          ? (e): void => {
-              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                e.preventDefault();
-                onCardClick();
-              }
-            }
-          : undefined
-      }
-      className={cardClassName(amber, selected, canOpen)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e): void => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onCardClick();
+        }
+      }}
+      className={cardClassName(amber, selected)}
       style={{ borderColor: cardBorderColor(selected, amber) }}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">

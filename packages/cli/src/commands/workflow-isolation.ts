@@ -1,7 +1,6 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { statSync } from 'node:fs';
 import { ProjectRegistrationError } from '@archon/core/handlers/clone';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
@@ -386,24 +385,6 @@ export async function assertInheritedWorkflowExecutionCwd(
   if (!(await inheritedWorkflowCodebase(host))) return;
   const { codebase } = await resolveCodebaseForPath(cwd, host.records.codebases);
   await assertInheritedWorkflowCodebase(host, codebase?.id);
-}
-
-/**
- * A resume continues in the run's own checkout. Cleanup removes a failed run's
- * worktree once its outcome is settled or stale (#4090), and nothing can recreate it.
- */
-export function assertResumeWorkingPathExists(workingPath: string): void {
-  try {
-    statSync(workingPath);
-  } catch (error) {
-    // Only absence means cleanup removed it; a permission error or symlink loop is the operator's to fix.
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    throw new Error(
-      `Cannot resume: the working path from the run no longer exists: ${workingPath}\n` +
-        'The worktree may have been cleaned up. Start a fresh run with --branch instead.'
-    );
-  }
 }
 
 /** The folder-backend seam's result: where the run executes, and its container if any. */

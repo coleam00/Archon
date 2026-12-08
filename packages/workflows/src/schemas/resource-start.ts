@@ -6,6 +6,7 @@ import {
   entryReadsNeedLinkedItems,
   linkedReadsNoItemAnswers,
   runEndedInputSourceSchema,
+  runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
@@ -79,6 +80,12 @@ export const RUN_SOURCE_ACTOR = 'archon-run';
 export const RUN_ENDED_SOURCE_ACTOR = 'archon-run-ended';
 
 /**
+ * `sourceActor.source` of a receipt a run's failure caused (a run-failed binding): `id` is
+ * the failed run.
+ */
+export const RUN_FAILED_SOURCE_ACTOR = 'archon-run-failed';
+
+/**
  * `sourceActor.source` of a receipt the settlement of a run's asks caused (an
  * asks-settled binding): `id` is the run that left the asks and `display` how the set
  * settled, `answered` or `withdrawn`.
@@ -93,6 +100,7 @@ export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
   z.object({ kind: z.literal('run_ended'), runId: z.string(), sourceInstanceId: z.string() }),
+  z.object({ kind: z.literal('run_failed'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
@@ -107,6 +115,8 @@ export function startCause(receipt: {
   const actor = receipt.sourceActor;
   if (actor?.source === RUN_ENDED_SOURCE_ACTOR)
     return { kind: 'run_ended', runId: actor.id, sourceInstanceId: receipt.sourceInstanceId };
+  if (actor?.source === RUN_FAILED_SOURCE_ACTOR)
+    return { kind: 'run_failed', runId: actor.id, sourceInstanceId: receipt.sourceInstanceId };
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
@@ -646,6 +656,23 @@ export type LinkedRunEndedStart = {
 );
 
 /**
+ * `on.runFailed` of a trigger file: the binding starts when a top-level run of
+ * `workflowName` on an item fails while it ran, in the project the binding launches in, on
+ * that item. Its start commits with the write that fails the run, once per failure, so a run
+ * resumed and failed again starts it again. A failure at launch or with an unknown outcome
+ * starts nothing: nothing ran, or what ran must be checked first.
+ */
+export const runFailedTriggerSchema = z
+  .object({
+    workflowName: z.string().min(1),
+    inputs: z.record(z.string().min(1), runFailedInputSourceSchema).optional(),
+    /** `ended-run`: the started run works in the checkout the failed run left, as for runEnded. */
+    checkout: z.literal('ended-run').optional(),
+  })
+  .strict();
+export type RunFailedTrigger = z.infer<typeof runFailedTriggerSchema>;
+
+/**
  * `on.asksSettled` of a trigger file: the binding starts when the asks a run of
  * `workflowName` left on an item are settled, in the project the binding launches in.
  * `answered` matches a set with at least one answer, `withdrawn` one whose every ask was
@@ -709,12 +736,16 @@ export const triggerConfigSchema = z
     on: z
       .object({
         runEnded: runEndedTriggerSchema.optional(),
+        runFailed: runFailedTriggerSchema.optional(),
         asksSettled: asksSettledTriggerSchema.optional(),
       })
       .strict()
-      .refine(on => (on.runEnded === undefined) !== (on.asksSettled === undefined), {
-        message: 'on has exactly one of runEnded or asksSettled',
-      })
+      .refine(
+        on =>
+          [on.runEnded, on.runFailed, on.asksSettled].filter(form => form !== undefined).length ===
+          1,
+        { message: 'on has exactly one of runEnded, runFailed or asksSettled' }
+      )
       .optional(),
   })
   .strict()
@@ -740,9 +771,11 @@ export const triggerConfigSchema = z
     const field =
       config.on?.runEnded?.checkout !== undefined
         ? 'on.runEnded.checkout'
-        : config.on?.asksSettled?.checkout !== undefined
-          ? 'on.asksSettled.checkout'
-          : undefined;
+        : config.on?.runFailed?.checkout !== undefined
+          ? 'on.runFailed.checkout'
+          : config.on?.asksSettled?.checkout !== undefined
+            ? 'on.asksSettled.checkout'
+            : undefined;
     if (field !== undefined && config.binding.launch.isolation.kind !== 'default')
       context.addIssue({
         code: 'custom',

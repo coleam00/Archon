@@ -1,12 +1,12 @@
 /**
- * What a run waiting to start waits for, with a link to the run that holds it, as its item read
- * says (`runStartWait`). The read comes from the project's items, the one read the board uses,
- * so a run page needs no item key. Nothing for a run that is not waiting, is on no item, or whose
- * item read says nothing: its label already reads "Waiting to start".
+ * What a run waiting to start waits for, with a link to the run that holds it: what the start
+ * recorded on its run (`recordedStartWait`), else what its item read says (`runStartWait`). The
+ * read comes from the project's items, the one read the board uses, so a run page needs no item
+ * key. Nothing when neither says: its label already reads "Waiting to start".
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
-import { runStartWait } from '../lib/start-wait';
+import { recordedStartWait, runStartWait, type StartWait } from '../lib/start-wait';
 import type { Run } from '../primitives/run';
 import { runPath } from '../routes/board/standing';
 import { useBoardItems } from '../factory/useBoardItems';
@@ -15,11 +15,15 @@ export function StartWaitNote({
   run,
   className = '',
 }: {
-  run: Pick<Run, 'id' | 'projectId' | 'waitingToStart'>;
+  run: Pick<Run, 'id' | 'projectId' | 'waitingToStart' | 'startWait'>;
   className?: string;
 }): ReactElement | null {
-  const { projectId } = run;
+  const { projectId, startWait } = run;
   if (run.waitingToStart !== true || projectId === null) return null;
+  if (startWait != null)
+    return (
+      <WaitText wait={recordedStartWait(startWait)} projectId={projectId} className={className} />
+    );
   return <ItemWait runId={run.id} projectId={projectId} className={className} />;
 }
 
@@ -35,7 +39,20 @@ function ItemWait({
   const { data } = useBoardItems(projectId);
   const read = data?.find(item => item.runs.some(run => run.id === runId));
   const wait = read === undefined ? null : runStartWait(read, runId);
-  if (wait === null) return null;
+  return wait === null ? null : (
+    <WaitText wait={wait} projectId={projectId} className={className} />
+  );
+}
+
+function WaitText({
+  wait,
+  projectId,
+  className,
+}: {
+  wait: StartWait;
+  projectId: string;
+  className: string;
+}): ReactElement {
   return (
     <span data-start-wait className={`text-console-12 text-text-secondary ${className}`}>
       {wait.text}

@@ -29,9 +29,11 @@ import {
   MOCK_PENDING_RUN,
   makeApp,
   MOCK_PAUSED_RUN,
+  TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
 import { RUN_ACTIONS } from '@archon/core/operations/run-authorization';
 import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { join } from 'node:path';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
 import type { RunActor } from '@archon/core';
@@ -410,7 +412,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-uuid-4',
+      working_path: TEST_WORKTREE,
     });
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-uuid-4/resume', {
@@ -425,7 +427,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(mockHydrateResumableRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     const cwd = mockExecuteWorkflow.mock.calls[0]?.[3];
-    expect(cwd).toBe('/tmp/worktrees/run-uuid-4');
+    expect(cwd).toBe(TEST_WORKTREE);
   });
 
   test('resumes a running run whose owner is gone pinned to the claim it checked', async () => {
@@ -440,7 +442,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       ...MOCK_RUNNING_RUN,
       id: runId,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-killed',
+      working_path: TEST_WORKTREE,
       metadata: { execution_claim: 'claim-checked' },
     });
     const { app } = makeApp();
@@ -463,7 +465,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-busy',
+      working_path: TEST_WORKTREE,
     });
     mockHydrateResumableRun.mockRejectedValueOnce(
       new WorkflowResourceBusyError('run-busy', { kind: 'run', id: 'holder' })
@@ -485,7 +487,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-released',
+      working_path: TEST_WORKTREE,
     });
     const released = new ResumeCheckoutReleasedError('run-released', 'failed', true, null);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
@@ -508,7 +510,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-held',
+      working_path: TEST_WORKTREE,
     });
     const held = new WorkflowItemHeldError('run-held', 'holder-run', 'fix-issue', 'issue-7');
     mockHydrateResumableRun.mockRejectedValueOnce(held);
@@ -528,7 +530,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-held',
+      working_path: TEST_WORKTREE,
     });
     mockHydrateResumableRun.mockRejectedValueOnce(
       new ResumeCheckoutHeldError('run-held', 'failed', 'holder-run')
@@ -541,7 +543,27 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       error: expect.stringContaining('holder-run'),
       refusal: { kind: 'checkout_held', holderRunId: 'holder-run' },
     });
-    expect(text).not.toContain('/tmp/worktrees');
+    expect(text).not.toContain(TEST_WORKTREE);
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a run whose worktree is gone answers 409 with the path, and is not claimed', async () => {
+    const gone = join(TEST_WORKTREE, 'removed-worktree');
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: gone,
+    });
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-gone/resume', { method: 'POST' });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining(`its working path no longer exists: ${gone}`),
+      refusal: { kind: 'checkout_missing' },
+    });
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -551,7 +573,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-db-down',
+      working_path: TEST_WORKTREE,
     });
     mockHydrateResumableRun.mockRejectedValueOnce(new Error('connection refused'));
     const { app } = makeApp();
@@ -569,7 +591,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     origin: null,
     conversation_id: null,
     parent_conversation_id: null,
-    working_path: `/tmp/worktrees/${id}`,
+    working_path: TEST_WORKTREE,
   });
 
   test.each([
@@ -597,6 +619,14 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
         return new RunLimitError({ limit: 1, live: 1 });
       },
     ],
+    [
+      'the install hold',
+      409,
+      async () => {
+        const { InstallHeldError } = await import('@archon/workflows/store');
+        return new InstallHeldError({ setBy: 'operator', setAt: '2026-12-08T09:00:00.000Z' });
+      },
+    ],
   ] as const)(
     'a resume refused for %s after the precheck answers %i with the reason',
     async (_name, status, makeError) => {
@@ -618,7 +648,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       ...MOCK_PAUSED_RUN,
       id: 'run-awaiting',
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-awaiting',
+      working_path: TEST_WORKTREE,
       metadata: {
         wait: {
           owner: 'node',
@@ -669,7 +699,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-config-eio',
+      working_path: TEST_WORKTREE,
     });
     // The real resolver runs; only discovery (mocked by the harness) fails, as a config read would.
     mockResolveRunWorkflow.mockImplementationOnce(realResolveRunWorkflow);
@@ -692,7 +722,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       origin: null,
       conversation_id: null,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-local',
+      working_path: TEST_WORKTREE,
     });
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-local/resume', { method: 'POST' });
@@ -713,7 +743,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,
       parent_conversation_id: null,
-      working_path: '/tmp/worktrees/run-uuid-4',
+      working_path: TEST_WORKTREE,
     });
     mockResolveRunWorkflow.mockResolvedValueOnce({
       ok: false,
@@ -795,7 +825,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
         ...MOCK_FAILED_RUN,
         conversation_id: 'worker-conv-uuid',
         parent_conversation_id: 'parent-conv-uuid',
-        working_path: '/tmp/worktrees/run-uuid-4',
+        working_path: TEST_WORKTREE,
       });
       mockGetConversationById.mockImplementation(async id => ({
         id,
@@ -860,7 +890,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
       ...MOCK_RUNNING_RUN,
       id: 'run-wait-1',
       status: 'paused',
-      working_path: '/tmp/worktrees/run-wait-1',
+      working_path: TEST_WORKTREE,
       metadata: {
         wait: {
           owner: 'node',
@@ -913,7 +943,7 @@ describe('POST /api/workflows/runs/:runId/signal', () => {
       id: 'run-wait-web',
       status: 'paused',
       parent_conversation_id: 'parent-conv-uuid',
-      working_path: '/tmp/worktrees/run-wait-web',
+      working_path: TEST_WORKTREE,
       metadata: {
         wait: {
           owner: 'node',

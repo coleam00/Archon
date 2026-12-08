@@ -29,15 +29,19 @@ export function refusedResume(refusal: ResumeRefusal): RefusedResume {
     case 'resource_busy':
       return { holderRunId: refusal.holderRunId ?? null, closed: false };
     case 'run_limit_full':
+    case 'install_held':
     case 'already_continuing':
     case 'live_owner':
     case 'owner_unreachable':
+    // Only an automatic claim is refused for it; a resume by hand still claims the run.
+    case 'outcome_unknown':
       return { holderRunId: null, closed: false };
     // The run must be answered, restarted from its record, or abandoned instead.
     case 'not_resumable':
     case 'awaiting_answer':
     case 'run_files_retired':
     case 'checkout_released':
+    case 'checkout_missing':
       return { holderRunId: null, closed: true };
     default: {
       // A console older than its server still shows the server's message for a new kind.

@@ -42,7 +42,6 @@ export const OVERVIEW_REPLY_OFFSET = 24;
 const tokenPx = (token: string): number => Number(token.slice('text-console-'.length));
 /** A card's title, in the Visual standard's Card title role. */
 export const OVERVIEW_TITLE_TEXT = 'text-console-15';
-export const OVERVIEW_TITLE_PX = tokenPx(OVERVIEW_TITLE_TEXT);
 /** A card's line of text. */
 export const OVERVIEW_TEXT = 'text-console-13';
 /** The smallest text the overview draws: kind labels, group labels and line labels. */

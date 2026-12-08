@@ -20,12 +20,22 @@ export type RunPosition =
   /** The list served no progress for the run, only the nodes it reports active. */
   | { kind: 'nodes'; names: string[] };
 
+/** A node as the run views name it: a queued one says which provider's slot it waits for. */
+export function nodeLabel(run: Pick<Run, 'queuedNodes'>, nodeId: string): string {
+  const queued = run.queuedNodes.find(node => node.node_id === nodeId);
+  return queued === undefined ? nodeId : `${nodeId} (waiting for a ${queued.provider} slot)`;
+}
+
 export function runPosition(
-  run: Pick<Run, 'status' | 'waitingToStart' | 'ownerObservation' | 'progress' | 'activeNodes'>
+  run: Pick<
+    Run,
+    'status' | 'waitingToStart' | 'ownerObservation' | 'progress' | 'activeNodes' | 'queuedNodes'
+  >
 ): RunPosition | null {
+  const label = (nodeId: string): string => nodeLabel(run, nodeId);
   const steps = run.progress?.steps;
   if (steps === undefined) {
-    return run.activeNodes.length > 0 ? { kind: 'nodes', names: run.activeNodes } : null;
+    return run.activeNodes.length > 0 ? { kind: 'nodes', names: run.activeNodes.map(label) } : null;
   }
   // Only a live run is starting. A paused run, one still waiting to start, or one whose owner is
   // gone says where it is elsewhere: its status, its wait, why it has not started or stopped.
@@ -38,10 +48,11 @@ export function runPosition(
       kind: 'step',
       index: steps.indexOf(only) + 1,
       total: steps.length,
-      name: only.node_id,
+      name: label(only.node_id),
     };
   }
-  if (running.length > 1) return { kind: 'parallel', names: running.map(step => step.node_id) };
+  if (running.length > 1)
+    return { kind: 'parallel', names: running.map(step => label(step.node_id)) };
   const done = steps.filter(step => step.state === 'completed').length;
   return { kind: 'between', done, total: steps.length };
 }

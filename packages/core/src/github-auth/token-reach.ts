@@ -3,8 +3,8 @@ import type { TokenReach } from './types';
 
 /**
  * The {@link TokenReach} that `githubApp.tokenRepositories` gives the project `owner/repo`:
- * the repositories its entry lists, `installation`, or nothing beyond its own repository
- * when it has no entry. GitHub names are case-insensitive, so the lookup is too.
+ * the entries it lists, or nothing beyond its own repository when it has no entry. GitHub
+ * names are case-insensitive, so the lookup is too.
  */
 export function tokenReachFor(
   settings: GitHubAppSettings | undefined,
@@ -15,10 +15,11 @@ export function tokenReachFor(
   const entry = Object.entries(settings?.tokenRepositories ?? {}).find(
     ([key]) => key.toLowerCase() === project
   )?.[1];
-  if (entry === undefined) return [];
-  if (entry === 'installation') return entry;
-  return entry.map(listed => {
+  return (entry ?? []).map(listed => {
+    // The schema admits only `owner/repo` and `owner/*`.
     const [listedOwner = '', listedRepo = ''] = listed.split('/');
-    return { owner: listedOwner, repo: listedRepo };
+    return listedRepo === '*'
+      ? { kind: 'owner', owner: listedOwner }
+      : { kind: 'repository', owner: listedOwner, repo: listedRepo };
   });
 }

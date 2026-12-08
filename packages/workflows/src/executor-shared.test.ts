@@ -1,6 +1,8 @@
 // @archon-test-isolated
 import { providerFailureClassSchema } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { redactSubprocessError, runSubprocess, type RawSubprocessRejection } from './subprocess';
 import type { NodeOutput } from './schemas';
@@ -11,6 +13,7 @@ import {
   stripCompletionTags,
   isInlineScript,
   formatSubprocessFailure,
+  formatHostSpawnFailure,
   retainStreamTail,
   getRetryDelayMs,
   RATE_LIMIT_RETRY_DELAY_MS,
@@ -401,6 +404,22 @@ describe('formatSubprocessFailure', () => {
       truncated: true,
       originalBytes: 3004,
     });
+  });
+});
+
+describe('formatHostSpawnFailure', () => {
+  // A spawn reports ENOENT for a missing program and for a missing working directory alike.
+  it('names a working directory that is gone instead of blaming the program', () => {
+    const gone = join(tmpdir(), `archon-removed-worktree-${process.pid}`);
+    expect(formatHostSpawnFailure('ENOENT', 'bun', 'bun', "Script node 'second'", gone)).toBe(
+      `Script node 'second' failed: its working directory does not exist: ${gone}`
+    );
+  });
+
+  it('still blames a program that is missing from an existing directory', () => {
+    expect(formatHostSpawnFailure('ENOENT', 'bun', 'bun', "Script node 'second'", tmpdir())).toBe(
+      "Script node 'second' failed: 'bun' executable not found in PATH"
+    );
   });
 });
 

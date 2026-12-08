@@ -104,3 +104,15 @@ export async function checkProviderDiagnostics(
     ];
   }
 }
+
+/** The row for a registered provider that nothing selects; its diagnostics do not run. */
+export function unusedProviderDiagnostics(id: string): CheckResult[] {
+  return [
+    {
+      label: `${id} diagnostics`,
+      status: 'skip',
+      message:
+        'present but unused: no default provider, tier, alias or discovered workflow selects it',
+    },
+  ];
+}

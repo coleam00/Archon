@@ -1,5 +1,5 @@
 /**
- * Reading the trigger files that hold run-ended and asks-settled bindings, from
+ * Reading the trigger files that hold run-ended, run-failed and asks-settled bindings, from
  * `ARCHON_HOME/triggers` only: every binding with `on`, and the files by source and host.
  */
 import { readdir, readFile } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import {
   triggerConfigSchema,
   type AsksSettledTrigger,
   type RunEndedTrigger,
+  type RunFailedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
 
@@ -41,12 +42,17 @@ export interface RunEndedBinding extends OnBindingFile {
   runEnded: RunEndedTrigger;
 }
 
+/** A trigger file whose binding the failure of a run starts (see `run-failed`). */
+export interface RunFailedBinding extends OnBindingFile {
+  runFailed: RunFailedTrigger;
+}
+
 /** A trigger file whose binding the settling of a run's asks starts (see `asks-settled`). */
 export interface AsksSettledBinding extends OnBindingFile {
   asksSettled: AsksSettledTrigger;
 }
 
-export type OnBinding = RunEndedBinding | AsksSettledBinding;
+export type OnBinding = RunEndedBinding | RunFailedBinding | AsksSettledBinding;
 
 /**
  * Every trigger file in `directory` with `on`, in file-name order. A file without `on` is
@@ -177,6 +183,11 @@ export async function readRunEndedBindings(directory: string): Promise<RunEndedB
   return (await readOnBindings(directory)).filter(binding => 'runEnded' in binding);
 }
 
+/** Every run-failed binding in `directory`; any broken `on` file throws. */
+export async function readRunFailedBindings(directory: string): Promise<RunFailedBinding[]> {
+  return (await readOnBindings(directory)).filter(binding => 'runFailed' in binding);
+}
+
 /** Every asks-settled binding in `directory`; any broken `on` file throws. */
 export async function readAsksSettledBindings(directory: string): Promise<AsksSettledBinding[]> {
   return (await readOnBindings(directory)).filter(binding => 'asksSettled' in binding);
@@ -209,10 +220,11 @@ function onBindingOf(file: string, config: TriggerConfig): OnBinding | undefined
     throw new TriggerFileError(
       `Trigger file ${file} is invalid: binding.launch.cwd must be absolute`
     );
-  // The schema holds exactly one of the two.
+  // The schema holds exactly one of the three.
   if (on.runEnded) return { file, sourceInstanceId, binding, runEnded: on.runEnded };
+  if (on.runFailed) return { file, sourceInstanceId, binding, runFailed: on.runFailed };
   if (on.asksSettled) return { file, sourceInstanceId, binding, asksSettled: on.asksSettled };
   throw new TriggerFileError(
-    `Trigger file ${file} is invalid: on has neither runEnded nor asksSettled`
+    `Trigger file ${file} is invalid: on has none of runEnded, runFailed or asksSettled`
   );
 }

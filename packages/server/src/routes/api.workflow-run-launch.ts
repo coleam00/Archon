@@ -11,6 +11,7 @@ import type { AttachedFile, Conversation, HandleMessageContext, StartActor } fro
 import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
+import type { LaunchOutcome, StartRefusal } from '@archon/core/operations/workflow/launch-outcome';
 import { parseWorkflowRunConfig } from '@archon/core/config';
 import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
@@ -21,10 +22,13 @@ import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-confi
 import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
 import { authorizeDispatchConversation } from './api-request-auth';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
-import { dispatchResponseSchema } from './schemas/conversation.schemas';
 import {
+  START_REFUSAL_STATUS,
+  workflowRunLaunchErrorSchema,
   workflowRunLaunchJsonSchema,
   workflowRunLaunchMultipartSchema,
+  workflowRunLaunchResponseSchema,
+  type WorkflowRunLaunchError,
 } from './schemas/workflow-run-launch.schemas';
 
 const runWorkflowRoute = createRoute({
@@ -47,8 +51,12 @@ const runWorkflowRoute = createRoute({
     'worktree that is not this project, or the worktree setting of the workflow it resolves. ' +
     "An adoption's input and capability gates are still judged by the dispatch on the definition " +
     'its lane executes. A start whose conversation sits in a worktree, or that continues a ' +
-    'paused run of the same workflow in the conversation, is judged by the dispatch and is ' +
-    'answered on conversation SSE after an HTTP 200. `config` ' +
+    'paused run of the same workflow in the conversation, is judged by the dispatch. ' +
+    'The route answers once the dispatch has created or continued the run, with its `runId`, ' +
+    'or has refused the start before any run exists, with `{ error, refusal: { kind } }`: ' +
+    'HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued ' +
+    'behind another turn of the conversation answers HTTP 200 without `runId`; its outcome ' +
+    'arrives on the conversation when it runs. `config` ' +
     'supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. ' +
     'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
@@ -59,8 +67,7 @@ const runWorkflowRoute = createRoute({
     'and execution refuses it again before any of those runs is resumed. ' +
     'Beside one failed run the declaration starts a fresh run instead of offering that run ' +
     'for resume; a failed run can itself be the declaration target. ' +
-    'Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. ' +
-    'The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
+    'A refused continuation names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
     'with `/workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
     'An accepted fresh supersede records `adopted_from_run_id` and ' +
     '`metadata.continuation.mode: "supersede"` on the new run.',
@@ -76,13 +83,14 @@ const runWorkflowRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: dispatchResponseSchema } },
-      description: 'Accepted',
+      content: { 'application/json': { schema: workflowRunLaunchResponseSchema } },
+      description: 'Started, continued, or queued behind another turn',
     },
-    400: jsonError('Bad request'),
+    400: launchError('Bad request, or a start the dispatch refused'),
     401: jsonError('Authentication required'),
     404: jsonError('Not found'),
-    500: jsonError('Server error'),
+    409: launchError('A start that conflicts with runs the conversation holds'),
+    500: launchError('Server error, or a start that failed before its run existed'),
     503: jsonError('Identity backend unavailable'),
   },
 });
@@ -449,11 +457,15 @@ async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promi
  * the message would rewrite it and let a word in it set `--force` (#4159), and encoding inputs
  * would invent a chat grammar (#2554/#2555).
  */
-function launchContext(launch: RunLaunch): Omit<HandleMessageContext, 'isolationHints'> {
+function launchContext(
+  launch: RunLaunch,
+  onLaunchOutcome: (outcome: LaunchOutcome) => void
+): Omit<HandleMessageContext, 'isolationHints'> {
   const { request, savedFiles } = launch;
   const { workflowInputs, workflowModelOverrides, workflowRunConfig } = request;
   return {
     actor: launch.actor,
+    onLaunchOutcome,
     workflowName: launch.workflowName,
     ...(savedFiles.length > 0 ? { attachedFiles: savedFiles } : {}),
     ...(workflowInputs ? { workflowInputs } : {}),
@@ -544,17 +556,35 @@ async function launchWorkflowRun(
       const recorded = await recordLaunchMessage(access.conversation, launch);
       if (!recorded) return apiError(c, 500, 'Failed to save workflow request to history');
     }
+    const outcome = Promise.withResolvers<LaunchOutcome>();
     const result = await dispatchToOrchestrator(
       request.conversationId,
       request.message,
-      launchContext(launch),
+      launchContext(launch, outcome.resolve),
       launch.savedFiles.length > 0 ? launch.savedFiles : undefined
     );
-    return c.json(result);
+    // A queued turn has not started; it reports to the conversation when it runs.
+    if (result.status !== 'started') return c.json(result);
+    const reported = await outcome.promise;
+    return reported.started
+      ? c.json({ ...result, runId: reported.runId })
+      : startRefused(c, reported.refusal);
   } catch (error) {
     getLog().error({ err: error }, 'run_workflow_failed');
     return apiError(c, 500, 'Failed to run workflow');
   }
+}
+
+function launchError(description: string): {
+  content: { 'application/json': { schema: typeof workflowRunLaunchErrorSchema } };
+  description: string;
+} {
+  return { content: { 'application/json': { schema: workflowRunLaunchErrorSchema } }, description };
+}
+
+function startRefused(c: Context, refusal: StartRefusal): Response {
+  const body: WorkflowRunLaunchError = { error: refusal.message, refusal: { kind: refusal.kind } };
+  return c.json(body, START_REFUSAL_STATUS[refusal.kind]);
 }
 
 export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunchDeps): void {

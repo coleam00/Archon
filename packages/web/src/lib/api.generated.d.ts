@@ -1889,7 +1889,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP 400 when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch and is answered on conversation SSE after an HTTP 200. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration returns HTTP 400 before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP 400 when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration returns HTTP 400 before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -1907,22 +1907,22 @@ export interface paths {
         };
       };
       responses: {
-        /** @description Accepted */
+        /** @description Started, continued, or queued behind another turn */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['DispatchResponse'];
+            'application/json': components['schemas']['WorkflowRunLaunchResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description Bad request, or a start the dispatch refused */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowRunLaunchError'];
           };
         };
         /** @description Authentication required */
@@ -1943,13 +1943,22 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Server error */
+        /** @description A start that conflicts with runs the conversation holds */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['WorkflowRunLaunchError'];
+          };
+        };
+        /** @description Server error, or a start that failed before its run existed */
         500: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowRunLaunchError'];
           };
         };
         /** @description Identity backend unavailable */
@@ -2981,7 +2990,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed checkout means restart the run from its record, and one still being removed clears only if that removal fails */
+        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed or missing checkout means restart the run from its record, and one still being removed clears only if that removal fails */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6079,6 +6088,7 @@ export interface components {
       | 'node_deferred_usage'
       | 'run_budget_work_unit'
       | 'node_retry_scheduled'
+      | 'provider_slot_wait'
       | 'script_tool_call'
       | 'loop_iteration_started'
       | 'loop_iteration_completed'
@@ -7163,6 +7173,26 @@ export interface components {
       /** @enum {string} */
       errorType: 'read_error' | 'parse_error' | 'validation_error';
     };
+    WorkflowRunLaunchResponse: components['schemas']['DispatchResponse'] & {
+      runId?: string;
+    };
+    WorkflowRunLaunchError: {
+      error: string;
+      detail?: string;
+      refusal?: components['schemas']['StartRefusal'];
+    };
+    StartRefusal: {
+      /** @enum {string} */
+      kind:
+        | 'no_project'
+        | 'workflow_unavailable'
+        | 'gate_refused'
+        | 'continuation_refused'
+        | 'resume_offered'
+        | 'access_refused'
+        | 'source_unavailable'
+        | 'start_failed';
+    };
     /** @description Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive. */
     WorkflowRunLaunchJson: {
       conversationId: string;
@@ -7353,6 +7383,10 @@ export interface components {
       worker_platform_id: string | null;
       parent_platform_id: string | null;
       active_nodes: string[];
+      queued_nodes: {
+        node_id: string;
+        provider: string;
+      }[];
       current_step_name: string | null;
       total_steps: number | null;
       /** @enum {string|null} */
@@ -7994,6 +8028,7 @@ export interface components {
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
+      start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
     } & {
       [key: string]: unknown;
@@ -8303,6 +8338,14 @@ export interface components {
     CancelledByNodeMetadata: {
       node_id: string;
       reason: string;
+    };
+    /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
+    StartWait: {
+      /** @enum {string} */
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';
+      heldBy?: string;
+      /** Format: date-time */
+      since: string;
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -9620,6 +9663,12 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
               runId: string;
               sourceInstanceId: string;
             }
@@ -11005,6 +11054,12 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
               runId: string;
               sourceInstanceId: string;
             }
@@ -13104,12 +13159,15 @@ export interface components {
         | 'live_owner'
         | 'owner_unreachable'
         | 'run_files_retired'
+        | 'outcome_unknown'
         | 'already_continuing'
         | 'resource_busy'
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
-        | 'checkout_released';
+        | 'install_held'
+        | 'checkout_released'
+        | 'checkout_missing';
       holderRunId?: string;
     };
     GateRefusal: components['schemas']['Error'] & {

@@ -1,7 +1,7 @@
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
 import { createAdmissionTransaction, type AdmissionTransaction } from './admission-transaction';
-import { claimCheckout, type CheckoutClaim } from './checkout-claim';
+import { claimCheckout, listCheckoutPaths, type CheckoutClaim } from './checkout-claim';
 import {
   type ReusableCheckout,
   type ResourceCapacityOverride,
@@ -11,6 +11,8 @@ import {
   NODE_LIFECYCLE_EVENT_TYPES,
   WorkflowResourceBusyError,
   foldActiveNodeIds,
+  foldQueuedNodes,
+  queuedNodesOf,
   pauseCursorMatches,
 } from '../store';
 import { createFileStateDocumentStore } from './state-documents';
@@ -254,6 +256,12 @@ export async function createFileWorkflowStore(
     ...createFileEventFeed(root),
     getCodebase,
     getCodebaseEnvVars,
+    listCheckoutPaths: () =>
+      listCheckoutPaths(
+        root,
+        createAdmissionTransaction(root, options.listReusableCheckouts),
+        options.listReusableCheckouts ?? (async () => [])
+      ),
     createWorkflowRun: data => {
       const input = { ...data, id: data.id ?? crypto.randomUUID() };
       return write([input.id], async view => {
@@ -275,7 +283,7 @@ export async function createFileWorkflowStore(
         // the reason. Any other run is the view's compare-and-set to refuse.
         let checkoutShared: boolean | undefined;
         if (run.status === 'pending') {
-          const moved = movedCheckoutRefusal(run, path);
+          const moved = movedCheckoutRefusal(run, path, use);
           if (moved) throw moved;
           if (await options.isCheckoutReleased?.(run, path))
             throw new PendingClaimRefusedError(id, 'checkout_released');
@@ -283,7 +291,12 @@ export async function createFileWorkflowStore(
             throw new PendingClaimRefusedError(id, 'admission_revoked');
           const checkout = await checkoutOf(admission, run, { ...use, workingPath: path });
           if (checkout.heldBy)
-            throw new CheckoutHeldError(id, checkout.heldBy.runId, checkout.heldBy.path);
+            throw new CheckoutHeldError(
+              id,
+              checkout.heldBy.runId,
+              checkout.heldBy.path,
+              checkout.heldBy.heldByCaller
+            );
           ({ checkoutShared } = checkout);
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
@@ -303,7 +316,7 @@ export async function createFileWorkflowStore(
         const run = view.resumableRun(id, cursor);
         // As in the database store, every start onto a checkout reads whether it is released.
         const path = use?.workingPath;
-        const refusal = movedCheckoutRefusal(run, path) ?? (await checkoutRefusal(run, path));
+        const refusal = movedCheckoutRefusal(run, path, use) ?? (await checkoutRefusal(run, path));
         if (refusal) throw refusal;
         const { checkoutShared } = await resumeCheckout(admission, run, use);
         const blocker = await admission.resume(run);
@@ -514,9 +527,11 @@ export async function createFileWorkflowStore(
         result.runs.map(async run => {
           const events = await eventsFor([run.id]);
           const active = new Set<string>();
+          const queued = new Map<string, string>();
           for (const event of events) {
             const type = NODE_LIFECYCLE_EVENT_TYPES.find(type => type === event.event_type);
             if (type) foldActiveNodeIds(active, event.step_name, type);
+            foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }
           const activeNodes = [...active];
           const parallel = events
@@ -525,6 +540,7 @@ export async function createFileWorkflowStore(
           return {
             ...run,
             active_nodes: activeNodes,
+            queued_nodes: queuedNodesOf(queued, active),
             current_step_name: activeNodes.length === 1 ? (activeNodes[0] ?? null) : null,
             current_step_status: activeNodes.length === 1 ? ('running' as const) : null,
             agents_completed: events.filter(

@@ -117,8 +117,12 @@ type ResumePayload =
  * its own; that decision belongs at the call site.
  */
 export type ExecuteWorkflowOptions = ResumePayload & {
-  /** Refuse a fresh run whose workflow's `resource:` is full instead of waiting for a slot. */
+  /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
   noWait?: boolean;
+  /** Refuse, not wait, only for a held checkout: a chat start inside its lock (#6955). */
+  refuseHeldCheckout?: boolean;
+  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+  callerRunId?: string;
   /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
   onExecutionClaimed?: (claim: string | null) => void;
   /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
@@ -262,10 +266,8 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * The owner's adopt/hold handle from the surrounding `withCapturedSource`. When set,
    * `executeWorkflow` calls `adopt()` itself — at the rename success site — so a rename
    * failure leaves the staged directory un-adopted and the wrap's `finally` reclaims
-   * it. Optional: omitting it preserves the legacy behavior where callers own adoption
-   * (used by `executeWorkflow` paths that move the staged capture themselves, and by
-   * tests that mock `executeWorkflow`). Never set by callers that did not wrap
-   * themselves in `withCapturedSource`.
+   * it. When omitted, the caller owns adoption, as one that moves the staged capture
+   * itself does. Never set by a caller that did not wrap itself in `withCapturedSource`.
    */
   capturedSourceOwner?: CapturedSourceOwner;
 };

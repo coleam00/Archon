@@ -5,7 +5,13 @@
  * in the write that moves the run, so nothing checks the checkout afterwards. Nothing about
  * the hold is stored: the rule reads runs and start requests.
  */
-import { checkoutKeys, pathCheckout, sameCheckout, type ReusableCheckout } from './checkout-keys';
+import {
+  atCheckout,
+  checkoutKeys,
+  pathCheckout,
+  type CheckoutPath,
+  type ReusableCheckout,
+} from './checkout-keys';
 import { holdsItem } from './item-hold';
 import type { PreparedWorkflowLaunch } from './schemas/prepared-launch';
 import { readSubrunMetadata } from './schemas/run-metadata';
@@ -26,12 +32,12 @@ export interface CheckoutCandidate extends Pick<WorkflowRun, 'id' | 'status' | '
 }
 
 /**
- * The ids of the runs among `candidates` that hold the checkout at `path`, in their order. A
- * run's recorded path says where it works. An admitted run with none yet is kept off `path` by
- * the branch its launch names, through the registered worktrees (`reusable`).
+ * The ids of the runs among `candidates` that hold the checkout `at`, in any of its spellings,
+ * in their order. A run's recorded path says where it works. An admitted run with none yet is
+ * kept off `at` by the branch its launch names, through the registered worktrees (`reusable`).
  */
 export function checkoutHolderIds(
-  path: string,
+  at: CheckoutPath,
   candidates: readonly CheckoutCandidate[],
   reusable: readonly ReusableCheckout[]
 ): string[] {
@@ -40,44 +46,55 @@ export function checkoutHolderIds(
       run =>
         holdsCheckout(run) &&
         (run.working_path === null
-          ? checkoutKeys(run.launch, null, reusable).has(pathCheckout(path))
-          : sameCheckout(run.working_path, path))
+          ? hasPath(checkoutKeys(run.launch, null, reusable), at)
+          : atCheckout(run.working_path, at))
     )
     .map(run => run.id);
 }
 
+const hasPath = (keys: ReadonlySet<string>, at: CheckoutPath): boolean =>
+  at.spellings.some(spelling => keys.has(pathCheckout(spelling)));
+
 /** What the rule reads of a run and its ancestors to tell whether two runs share by design. */
 export type CheckoutRun = Pick<WorkflowRun, 'id' | 'parent_run_id' | 'working_path' | 'metadata'>;
 
-/** Another run holds the checkout, or the run may have it. */
+/**
+ * Another run holds the checkout, or the run may have it. `heldByCaller`: the holder is the
+ * run that started this one from a node, or one of its ancestors, so waiting would never end.
+ */
 export type CheckoutDecision =
-  | { heldBy: string }
+  | { heldBy: string; heldByCaller: boolean }
   /** `shared`: a run it shares its checkout with works there too, or can again. */
   | { heldBy?: undefined; shared: boolean };
 
 /**
  * Whether run `id` may work at `path` beside `holders` (`checkoutHolderIds`). `runs` has the
- * run, the holders and all their ancestors. A run that `alreadyHolds` its checkout (it is
- * paused, or was admitted with it recorded) is not decided again: a run that joined it there declared
- * `mutates_checkout: false`.
+ * run, the holders, `callerRunId` and all their ancestors. A run that `alreadyHolds` its
+ * checkout (it is paused, or was admitted with it recorded) is not decided again: a run that
+ * joined it there declared `mutates_checkout: false`.
  */
 export function decideCheckout(input: {
   id: string;
-  path: string;
+  path: CheckoutPath;
   holders: readonly string[];
   runs: ReadonlyMap<string, CheckoutRun>;
   alreadyHolds: boolean;
+  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+  callerRunId?: string;
 }): CheckoutDecision {
   const { id, path, runs } = input;
   const others = input.holders.filter(holder => holder !== id);
   if (!input.alreadyHolds) {
     const heldBy = others.find(holder => !sharesCheckout(id, holder, path, runs));
-    if (heldBy !== undefined) return { heldBy };
+    if (heldBy !== undefined) {
+      const caller = input.callerRunId === undefined ? [] : lineage(input.callerRunId, runs);
+      return { heldBy, heldByCaller: caller.some(run => run.id === heldBy) };
+    }
   }
   const ancestors = lineage(id, runs).slice(1);
   return {
     shared:
-      others.length > 0 || ancestors.some(ancestor => sameCheckout(ancestor.working_path, path)),
+      others.length > 0 || ancestors.some(ancestor => atCheckout(ancestor.working_path, path)),
   };
 }
 
@@ -89,7 +106,7 @@ export function decideCheckout(input: {
 export function sharesCheckout(
   id: string,
   other: string,
-  path: string,
+  path: CheckoutPath,
   runs: ReadonlyMap<string, CheckoutRun>
 ): boolean {
   return shareByDesign(path, lineage(id, runs), lineage(other, runs));
@@ -112,7 +129,7 @@ function lineage(id: string, runs: ReadonlyMap<string, CheckoutRun>): CheckoutRu
  * Children of separate `workflow:` nodes are not, and exclude each other.
  */
 function shareByDesign(
-  path: string,
+  path: CheckoutPath,
   a: readonly CheckoutRun[],
   b: readonly CheckoutRun[]
 ): boolean {
@@ -131,10 +148,10 @@ function shareByDesign(
 /** The `fan_out` node that started the run at `path`; undefined for any other run. */
 export function fanOutOf(
   run: CheckoutRun,
-  path: string
+  path: CheckoutPath
 ): { parentRunId: string; nodeId: string } | undefined {
   const { parentNodeId, childIndex } = readSubrunMetadata(run.metadata);
-  return sameCheckout(run.working_path, path) &&
+  return atCheckout(run.working_path, path) &&
     run.parent_run_id &&
     parentNodeId !== undefined &&
     childIndex !== undefined

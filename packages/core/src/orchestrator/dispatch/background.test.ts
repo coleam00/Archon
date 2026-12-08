@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import { makeRun } from '../../test/orchestrator-agent-fixtures';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
@@ -38,6 +39,7 @@ const realVerifyWorktreeOwnership = (await import('@archon/git')).verifyWorktree
 const mockVerifyWorktreeOwnership = mock<typeof realVerifyWorktreeOwnership>(async () => {});
 const mockGetCurrentBranchStrict = mock(async (): Promise<string | null> => 'issue-42');
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mockVerifyWorktreeOwnership,
 }));
@@ -746,14 +748,41 @@ describe('dispatchBackgroundWorkflow', () => {
     const prepare = mock<NonNullable<IPlatformAdapter['prepareBackgroundConversation']>>(
       async () => async () => {}
     );
+    const reportLaunch = mock<LaunchReporter>(() => {});
     mockPrepareWorkflowSource.mockRejectedValueOnce(new Error('capture failed'));
     await dispatchBackgroundWorkflow(
-      makeRoutingCtx({ platform: { ...platform, prepareBackgroundConversation: prepare } }),
+      makeRoutingCtx({
+        platform: { ...platform, prepareBackgroundConversation: prepare },
+        reportLaunch,
+      }),
       makeWorkflow()
     );
     await flushBackgroundExecution();
     expect(prepare).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    // A run launch hears the refusal the conversation shows.
+    expect(reportLaunch.mock.calls).toEqual([
+      [
+        {
+          started: false,
+          refusal: {
+            kind: 'source_unavailable',
+            message: expect.stringContaining('capture failed'),
+          },
+        },
+      ],
+    ]);
+  });
+
+  // The run route answers with this id, so it must be the row the console then reads.
+  test('reports the pre-created run to a waiting launch before execution starts', async () => {
+    const reportLaunch = mock<LaunchReporter>(() => {});
+    await dispatchBackgroundWorkflow(
+      makeRoutingCtx({ reportLaunch }),
+      makeWorkflow({ worktree: { enabled: false } })
+    );
+    expect(reportLaunch.mock.calls).toEqual([[{ started: true, runId: 'run-1' }]]);
+    await flushBackgroundExecution();
   });
 
   test.each(['own', 'composed'] as const)(

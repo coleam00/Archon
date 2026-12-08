@@ -14,7 +14,6 @@ import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/res
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import type { NodeFailureKind } from './schemas/node-execution';
 import type { ExpectedApprovalGate } from './schemas/workflow-run';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
@@ -38,7 +37,7 @@ import type {
 import type { AttentionAnswer } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
-import type { CheckoutClaimedRun, CheckoutUse } from './store/checkout-claim';
+import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type {
@@ -52,7 +51,7 @@ import type {
 import type { IRunResumeStore } from './store/resume-store';
 import type { DagResumeSnapshot } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
-import type { WorkflowRunFailureOptions } from './workflow-run-failure';
+import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
   FanOutCancelReason,
@@ -77,7 +76,7 @@ export * from './store/event-types';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
-export type { WorkflowRunFailureOptions } from './workflow-run-failure';
+export type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */
 export interface WorkflowNodeSessionKey {
@@ -168,6 +167,7 @@ export interface IWorkflowRunNodeSessionStore {
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
+    ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,
@@ -509,15 +509,14 @@ export interface IWorkflowStore
     item_key?: string;
   }): Promise<WorkflowRun>;
   /**
-   * Fresh execution must win this pending-to-running CAS before doing any work.
-   * `workingPath` is the checkout the run will use; the claim decides it for a row created
-   * without one and records it (`CheckoutUse`). The claim records the calling process as the run's execution
-   * owner (`currentExecutionOwner`). A store with items throws `WorkflowItemHeldError`,
-   * writing nothing, while another run of the run's workflow holds its item (`holdsItem`).
-   * A store with the install hold throws `InstallHeldError`, writing nothing, while the hold
-   * is set and nothing admitted the run (a top-level run with no start request). It throws
-   * `CheckoutHeldError`, writing nothing, while another run holds the checkout
-   * (`decideCheckout`); an admitted run already holds the one it recorded.
+   * Fresh execution must win this pending-to-running CAS before doing any work. `workingPath`
+   * is the checkout the run will use (`resolveCheckoutPath`); the claim decides it for a row
+   * created without one and records it (`CheckoutUse`), with the calling process as the run's
+   * execution owner (`currentExecutionOwner`). Each refusal writes nothing: with items, it
+   * throws `WorkflowItemHeldError` while another run of the workflow holds the run's item
+   * (`holdsItem`); with the install hold, `InstallHeldError` while the hold is set and nothing
+   * admitted the run (a top-level run with no start request); and `CheckoutHeldError` while
+   * another run holds the checkout (`decideCheckout`). An admitted run holds the one it recorded.
    */
   claimPendingWorkflowRun(
     id: string,
@@ -700,14 +699,7 @@ export interface IWorkflowStore
     id: string,
     error: string,
     options?: WorkflowRunFailureOptions
-  ): Promise<{
-    failed: boolean;
-    /**
-     * When this call failed the run: the recorded kind of the node it failed at, from the
-     * terminal record written in the same transaction. Absent when no node failure caused it.
-     */
-    failureKind?: NodeFailureKind;
-  }>;
+  ): Promise<WorkflowRunFailure>;
   /**
    * Pause a running run for human review, stamping the approval context. Optional
    * `extraMetadata` is folded into the SAME atomic metadata write (e.g. the

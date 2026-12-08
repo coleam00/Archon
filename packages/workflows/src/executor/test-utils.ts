@@ -110,6 +110,7 @@ mock.module('@archon/paths', () => ({
 export const mockGetDefaultBranch = mock(async () => 'main');
 export const mockGetDefaultRemote = mock(async (): Promise<string | null> => 'origin');
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
   toRepoPath: mock((p: string) => p),
@@ -192,6 +193,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       findChildRuns: mock(async () => []),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
+      listCheckoutPaths: mock(async () => []),
       claimPendingWorkflowRun: mock(async () => ({ ...makeRun(), checkoutShared: false })),
       pendingRunSlotFull: mock(async () => false),
       recordWorkflowRunCheckoutBaseline: mock(
