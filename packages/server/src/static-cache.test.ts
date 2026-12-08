@@ -73,6 +73,14 @@ describe('serveWebUi cache headers', () => {
     expect(res.headers.get('Cache-Control')).toBe(HTML_CACHE_CONTROL);
   });
 
+  test('an API path that matches no route is a 404, not the shell', async () => {
+    for (const path of ['/api', '/api/does-not-exist']) {
+      expect((await app.request(path)).status).toBe(404);
+    }
+    // A page path that merely starts with "api" is still a page.
+    expect((await app.request('/apis')).status).toBe(200);
+  });
+
   test('the attention service worker is served as JavaScript and revalidated', async () => {
     const res = await app.request('/attention-sw.js');
     expect(res.headers.get('Content-Type')).toContain('javascript');

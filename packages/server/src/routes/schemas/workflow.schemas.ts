@@ -163,19 +163,6 @@ export const deleteWorkflowResponseSchema = z
   .object({ deleted: z.boolean(), name: z.string() })
   .openapi('DeleteWorkflowResponse');
 
-/** A single command entry returned by GET /api/commands. */
-export const commandEntrySchema = z
-  .object({
-    name: z.string(),
-    source: workflowSourceSchema,
-  })
-  .openapi('CommandEntry');
-
-/** GET /api/commands response. */
-export const commandListResponseSchema = z
-  .object({ commands: z.array(commandEntrySchema) })
-  .openapi('CommandListResponse');
-
 // =========================================================================
 // Workflow run schemas
 // =========================================================================

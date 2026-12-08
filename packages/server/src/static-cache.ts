@@ -32,7 +32,8 @@ export const HTML_CACHE_CONTROL = 'no-cache';
 
 /**
  * Register the web UI routes on `app`. The `*` SPA fallback must be registered
- * after every API route, so call this last.
+ * after every API route, so call this last. It answers every unmatched page
+ * path with the SPA shell, and every unmatched `/api` path with a 404.
  */
 export function serveWebUi<E extends Env, S extends Schema, B extends string>(
   app: Hono<E, S, B>,
@@ -60,6 +61,9 @@ export function serveWebUi<E extends Env, S extends Schema, B extends string>(
   );
   app.use('/favicon.png', serveStatic({ root: webDistPath, path: 'favicon.png' }));
   app.get('*', async c => {
+    // An API path that matched no route is a missing resource, not a page: the
+    // shell would answer a JSON client with HTML and a 200.
+    if (c.req.path === '/api' || c.req.path.startsWith('/api/')) return c.notFound();
     let html: string;
     try {
       html = await readFile(join(webDistPath, 'index.html'), 'utf8');
