@@ -4,7 +4,6 @@ import { readComposedMeta, type ComposedBlockBoundary } from '../compiled-comman
 import type { LoopBodyScope } from './loop-scope';
 import { evaluateCondition } from '../condition-evaluator';
 import { formatIncludeBoundaryId } from '../skip-cause';
-import { parseWhenExpression } from '../when-atom';
 
 export type TriggerRuleDecision =
   | { decision: 'run' }
@@ -101,9 +100,9 @@ export type BoundaryAdmission = TriggerRuleDecision | { decision: 'unknown' };
 /**
  * The include-boundary admission rule, for the walker and for a plan made before the pass.
  * `unresolved` names nodes whose value this pass has yet to produce; the walker has none. A
- * boundary whose trigger reads one is undecided, but a condition that reads only resolved
- * nodes and is false still skips the node, whatever the trigger decides: the walker would
- * skip it either way, only the recorded cause could differ.
+ * boundary whose trigger reads one is undecided, but a condition the evaluator settles false
+ * without them still skips the node, whatever the trigger decides: the walker would skip it
+ * either way, only the recorded cause could differ.
  */
 export function composedBoundaryAdmission(
   node: DagNode,
@@ -137,9 +136,14 @@ function boundaryAdmission(
     const blocked = blockedBoundaryTrigger(boundary, nodeOutputs);
     if (blocked !== undefined) return blocked;
   }
-  if (conditionReadsUnresolved(boundary, unresolved)) return { decision: 'unknown' };
-  const condition = checkBoundaryCondition(boundary, nodeOutputs, inputs, options.loopBodyScopes);
-  if (condition.decision === 'skip') return condition;
+  const condition = checkBoundaryCondition(
+    boundary,
+    nodeOutputs,
+    inputs,
+    options.loopBodyScopes,
+    unresolved
+  );
+  if (condition.decision !== 'run') return condition;
   return triggerDecided ? { decision: 'run' } : { decision: 'unknown' };
 }
 
@@ -172,22 +176,13 @@ export function checkComposedBlockBoundaries(
   return admission;
 }
 
-function conditionReadsUnresolved(
-  boundary: ComposedBlockBoundary,
-  unresolved: (nodeId: string) => boolean
-): boolean {
-  if (boundary.when === undefined) return false;
-  // Parsed only for the nodes it names; evaluation reports a bad expression.
-  const expression = parseWhenExpression(boundary.when, true);
-  return (expression ?? []).flat().some(({ ref }) => ref.kind === 'node' && unresolved(ref.nodeId));
-}
-
 function checkBoundaryCondition(
   boundary: ComposedBlockBoundary,
   nodeOutputs: Map<string, NodeOutput>,
   inputs: Record<string, JsonValue> | undefined,
-  loopBodyScopes: readonly LoopBodyScope[] | undefined
-): TriggerRuleDecision {
+  loopBodyScopes: readonly LoopBodyScope[] | undefined,
+  unresolved: (nodeId: string) => boolean
+): BoundaryAdmission {
   if (boundary.when === undefined) return { decision: 'run' };
   try {
     const depth = boundary.loopDepth ?? 0;
@@ -195,7 +190,9 @@ function checkBoundaryCondition(
     const loopPrevOutputs = loopBodyScopes?.[scopeIndex]?.loopPrevOutputs;
     const condition = evaluateCondition(boundary.when, nodeOutputs, inputs, {
       loopPrevOutputs,
+      unresolved,
     });
+    if (condition.result === 'unknown') return { decision: 'unknown' };
     if (!condition.parsed) {
       return {
         decision: 'skip',
