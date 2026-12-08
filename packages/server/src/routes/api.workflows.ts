@@ -373,30 +373,38 @@ async function getWorkflowDefinition(
   });
 }
 
-async function saveWorkflowFile(
+/**
+ * Where a PUT writes. A workflow of the target scope is updated in its own file. Any other
+ * name gets a new file in the target scope: one discovery does not know is `<name>.yaml`;
+ * one another scope holds keeps that workflow's file name, because discovery keys every
+ * scope by bare file name and a higher scope's file of that name overrides it. A different
+ * name would leave both files declaring the name, which discovery refuses as a duplicate.
+ */
+type SaveDestination =
+  | { kind: 'update'; file: FileOrigin; content: string }
+  | { kind: 'create'; filename: string; path: string };
+
+async function saveDestination(
+  found: WorkflowByName,
+  target: WorkflowTarget,
+  name: string
+): Promise<SaveDestination> {
+  const entry = found.kind === 'workflow' ? found.entry : undefined;
+  const file = entry && targetFile(entry, target);
+  if (file) return { kind: 'update', file, content: await readWorkflowOrigin(file) };
+  const filename = entry ? basename(originOf(entry).relativePath) : `${name}.yaml`;
+  return { kind: 'create', filename, path: join(target.dir, filename) };
+}
+
+/** The YAML to save, serialized over `existing` so the file keeps its comments and anchors. */
+function serializeForSave(
   c: Context,
   name: string,
-  target: WorkflowTarget,
-  definition: z.infer<typeof saveWorkflowBodySchema>['definition']
-): Promise<Response> {
-  const found = workflowByName(await discover(target.discoveryCwd), name);
-  if (found.kind === 'invalid') {
-    return apiError(c, 500, 'Failed to save workflow', found.error.error);
-  }
-  const entry = found.kind === 'workflow' ? found.entry : undefined;
-  if (entry?.source === target.source && isShipped(entry)) {
-    return apiError(c, 400, `Cannot overwrite bundled default workflow: ${name}`);
-  }
-  // A workflow of another scope (bundled, installed, the other user scope) is not
-  // changed here: saving it to this target creates this scope's own `<name>.yaml`.
-  const file = entry && targetFile(entry, target);
-  const existing = file && { ...file, content: await readWorkflowOrigin(file) };
-  const filePath = existing?.path ?? join(target.dir, `${name}.yaml`);
-
-  // Serialize over the file on disk so the file keeps its comments and anchors
-  let yamlContent: string;
+  definition: z.infer<typeof saveWorkflowBodySchema>['definition'],
+  existing: string | undefined
+): string | Response {
   try {
-    yamlContent = serializeWorkflowPreservingText(definition, existing?.content);
+    return serializeWorkflowPreservingText(definition, existing);
   } catch (error) {
     if (error instanceof WorkflowReadBackError) {
       // A serializer defect, not bad input: writing would store a different workflow.
@@ -411,30 +419,57 @@ async function saveWorkflowFile(
     getLog().error({ err, name }, 'workflow.serialize_failed');
     return apiError(c, 400, 'Failed to serialize workflow definition');
   }
+}
 
-  const parsed = parseWorkflow(yamlContent, `${name}.yaml`, providerRegistry);
+/** Write `yaml` to `destination`; false when a create finds its file already there. */
+async function writeSaved(destination: SaveDestination, yaml: string): Promise<boolean> {
+  if (destination.kind === 'update') {
+    if (yaml !== destination.content) await writeFile(destination.file.path, yaml, 'utf-8');
+    return true;
+  }
+  await mkdir(dirname(destination.path), { recursive: true });
+  try {
+    // A create never replaces a file: it may hold a workflow declaring another name.
+    await writeFile(destination.path, yaml, { encoding: 'utf-8', flag: 'wx' });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+async function saveWorkflowFile(
+  c: Context,
+  name: string,
+  target: WorkflowTarget,
+  definition: z.infer<typeof saveWorkflowBodySchema>['definition']
+): Promise<Response> {
+  const found = workflowByName(await discover(target.discoveryCwd), name);
+  if (found.kind === 'invalid') {
+    return apiError(c, 500, 'Failed to save workflow', found.error.error);
+  }
+  if (found.kind === 'workflow' && found.entry.source === target.source && isShipped(found.entry)) {
+    return apiError(c, 400, `Cannot overwrite bundled default workflow: ${name}`);
+  }
+  const destination = await saveDestination(found, target, name);
+  const yaml = serializeForSave(
+    c,
+    name,
+    definition,
+    destination.kind === 'update' ? destination.content : undefined
+  );
+  if (yaml instanceof Response) return yaml;
+
+  const parsed = parseWorkflow(yaml, `${name}.yaml`, providerRegistry);
   if (parsed.error) {
     return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
   }
-
-  if (existing === undefined) {
-    await mkdir(dirname(filePath), { recursive: true });
-    try {
-      // A new workflow never replaces a file: `<name>.yaml` may hold a workflow declaring
-      // another name, which discovery lists under that name.
-      await writeFile(filePath, yamlContent, { encoding: 'utf-8', flag: 'wx' });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      return apiError(c, 409, `Cannot create workflow '${name}': ${name}.yaml already exists`);
-    }
-  } else if (yamlContent !== existing.content) {
-    await writeFile(filePath, yamlContent, 'utf-8');
+  const filename =
+    destination.kind === 'update' ? destination.file.relativePath : destination.filename;
+  if (!(await writeSaved(destination, yaml))) {
+    return apiError(c, 409, `Cannot create workflow '${name}': ${filename} already exists`);
   }
-  return c.json({
-    workflow: parsed.workflow,
-    filename: existing?.relativePath ?? `${name}.yaml`,
-    source: target.source,
-  });
+  return c.json({ workflow: parsed.workflow, filename, source: target.source });
 }
 
 async function deleteWorkflowFiles(

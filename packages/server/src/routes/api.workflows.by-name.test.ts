@@ -384,6 +384,35 @@ test('a project file refused under another declared name does not hide the home 
   });
 });
 
+test('saving a home workflow into a project overrides it under its file name, leaving one workflow of the name', async () => {
+  // The home file's name differs from the workflow's: `<name>.yaml` would not override it,
+  // and the project would then hold a second `deploy`.
+  await writeTree(home, { 'workflows/deploy-v2.yaml': DEPLOY });
+  const dir = await project({});
+  const app = makeApp();
+
+  const saved = await app.request(put('deploy', `cwd=${dir}`, deployDefinition('Project copy')));
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({ filename: 'deploy-v2.yaml', source: 'project' });
+  const workflows = join(dir, '.archon', 'workflows');
+  expect(await exists(join(workflows, 'deploy.yaml'))).toBe(false);
+  expect(await readFile(join(home, 'workflows', 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
+
+  const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
+    workflows: { workflow: { name: string }; source: string }[];
+    errors?: unknown[];
+  };
+  expect(listed.errors).toBeUndefined();
+  expect(listed.workflows.filter(entry => entry.workflow.name === 'deploy')).toEqual([
+    expect.objectContaining({ source: 'project' }),
+  ]);
+  const fetched = await app.request(`/api/workflows/deploy?cwd=${dir}`);
+  expect(await fetched.json()).toMatchObject({
+    source: 'project',
+    authored: { description: 'Project copy' },
+  });
+});
+
 test('source=global saves and deletes the home file, even when a project file shadows it', async () => {
   await writeTree(home, { 'workflows/home-flow.yml': DEPLOY.replace('deploy', 'home-flow') });
   await project({ '.archon/workflows/home-flow.yaml': DEPLOY.replace('deploy', 'home-flow') });
@@ -428,7 +457,11 @@ test('a bundled workflow opens read-only: GET returns it, DELETE refuses, PUT cr
 
   const saved = await app.request(put(name, `cwd=${dir}`, { name, description, nodes: [NODE] }));
   expect(saved.status).toBe(200);
-  expect(await exists(join(dir, '.archon', 'workflows', `${name}.yaml`))).toBe(true);
+  // The copy takes the bundled file's name, so it overrides the bundled workflow.
+  expect(await saved.json()).toMatchObject({ filename: body.filename, source: 'project' });
+  expect(await exists(join(dir, '.archon', 'workflows', body.filename))).toBe(true);
+  const reopened = await app.request(`/api/workflows/${encodeURIComponent(name)}?cwd=${dir}`);
+  expect(await reopened.json()).toMatchObject({ source: 'project', filename: body.filename });
 });
 
 test("in Archon's own source checkout, the shipped packs discovery lists as project read as bundled and cannot be changed", async () => {
