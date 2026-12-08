@@ -312,22 +312,25 @@ describe('shared usage selection', () => {
         { costUsd: 0.25, tokens: { input: 4, output: 2 } }
       )
     );
+    // Text a user wrote: malformed JSON, whose parse error quotes it, and a JSON string literal,
+    // which is not a record and must not be parsed a second time.
+    const cases = [
+      { data: '{"output":"PRIVATE_OUTPUT', errorName: 'SyntaxError' },
+      { data: JSON.stringify('{"output":"PRIVATE_OUTPUT'), errorName: 'TypeError' },
+    ];
     for (const eventType of ['node_completed', 'node_deferred_usage']) {
-      // Malformed JSON that carries text a user wrote; a JSON.parse error message quotes it.
-      const unreadable = {
-        step_name: 'review',
-        event_type: eventType,
-        data: '{"output":"PRIVATE_OUTPUT',
-      };
-      const before = loggedWarnings.length;
-      const fold = foldUsageHistory([measured, unreadable], 'run');
-      expect(countedUsage(fold)).toMatchObject({ costUsd: 0.25, costPartial: true });
-      expect(fold.unreadable).toEqual([{ path: 'review' }]);
-      const warnings = loggedWarnings.slice(before);
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatchObject({ errorName: 'SyntaxError', path: 'review' });
-      expect(warnings[0]).not.toHaveProperty('err');
-      expect(JSON.stringify(warnings)).not.toContain('PRIVATE_OUTPUT');
+      for (const { data, errorName } of cases) {
+        const unreadable = { step_name: 'review', event_type: eventType, data };
+        const before = loggedWarnings.length;
+        const fold = foldUsageHistory([measured, unreadable], 'run');
+        expect(countedUsage(fold)).toMatchObject({ costUsd: 0.25, costPartial: true });
+        expect(fold.unreadable).toEqual([{ path: 'review' }]);
+        const warnings = loggedWarnings.slice(before);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatchObject({ errorName, path: 'review' });
+        expect(warnings[0]).not.toHaveProperty('err');
+        expect(JSON.stringify(warnings)).not.toContain('PRIVATE_OUTPUT');
+      }
     }
   });
 

@@ -191,6 +191,11 @@ export function foldUsageRow(fold: DagUsageFold, row: DagUsageRow): UsageRowRead
   } catch (error) {
     return unreadableRow(fold, row, 'not_json', error);
   }
+  // The record readers decode a string again, so decoded text (a JSON string literal) must not
+  // reach them: it is not a record, and a second parse would quote it in its error.
+  if (typeof data === 'string') {
+    return unreadableRow(fold, row, 'invalid', new TypeError('usage row data is not a record'));
+  }
   const envelope = { workflow_run_id: fold.runId, ...row, data };
   // Only the record readers sit inside the catch: a throw from folding a record that read is a
   // defect in this file, not an unreadable row.
@@ -222,13 +227,11 @@ function unreadableRow(
   error: unknown
 ): UsageRowRead {
   fold.unreadable.push({ path: row.step_name });
-  // A JSON.parse error's message quotes the rejected text, which may be a user's, so only its
-  // name is logged. A validation error names the field that failed, never its value.
+  // Only the error's name: a parse or validation message can quote the row's text, which may be
+  // a user's. The path locates the row; a caller that refuses resume keeps the error as a cause.
   getLog().warn(
     {
-      ...(failure === 'not_json'
-        ? { errorName: error instanceof Error ? error.name : typeof error }
-        : { err: error }),
+      errorName: error instanceof Error ? error.name : typeof error,
       runId: fold.runId,
       path: row.step_name,
     },
