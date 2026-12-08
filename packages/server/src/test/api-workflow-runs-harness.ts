@@ -75,6 +75,7 @@ export const mockFindOrCreateUser = mock(
 export const realGetUserById = (await import('@archon/core/db/users')).getUserById;
 export const mockGetUserById = mock(async (id: string): Promise<User | null> => makeUser(id));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
   getUserById: mockGetUserById,
 }));

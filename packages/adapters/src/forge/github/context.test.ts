@@ -122,6 +122,7 @@ const mockFindOrCreateUserByPlatformIdentity = mock(async () => ({
 }));
 
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUserByPlatformIdentity,
 }));
 

@@ -11,5 +11,9 @@ export async function readCliUserAiPrefs(
   host: WorkflowHost
 ): Promise<UserAiPrefsLayer | UserAiPrefsError> {
   if (!host.deps.getUserAiPrefs) return {};
-  return readActorAiPrefs(host.deps, await resolveCliUser(host));
+  // A read: an identity with no user yet has no preferences, and gets no user row.
+  const actor = await resolveCliUser(cliId =>
+    host.records.users.findUserByPlatformIdentity('cli', cliId)
+  );
+  return readActorAiPrefs(host.deps, actor);
 }
