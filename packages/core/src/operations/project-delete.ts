@@ -18,7 +18,11 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
 import { readCheckoutHolders, readClaimableRunPaths } from '../db/isolation-env-users';
-import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
+import {
+  ActiveContainerEnvironmentsError,
+  ActiveWorktreeEnvironmentsError,
+  WorktreeRegistrationChangedError,
+} from '../db/codebase-delete-error';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -108,6 +112,61 @@ export class ProjectWorkspaceRetainedError extends Error {
 }
 
 /**
+ * Why `deleteProject` did not finish. Each surface projects the kind with one exhaustive
+ * table, so a new kind fails type-check until every surface handles it. `message` is the
+ * reason as an operator reads it.
+ *
+ * The project is kept, and nothing was removed:
+ * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts.
+ * `clone_holds_other_checkouts`: its managed clone holds another project's checkout.
+ * `clone_path_unreadable`: a path the managed-clone check must resolve could not be read.
+ * `active_containers`: container environments remain.
+ * `active_worktrees`: worktree environments appeared after the worktrees were removed.
+ * `registration_changed`: a worktree's registration changed, or is being removed, while
+ *   the deletion claimed it.
+ *
+ * Removal failed partway:
+ * `worktree_cleanup_failed`: a worktree could not be removed; the project and that
+ *   worktree's record are kept.
+ * `workspace_retained`: the registration is gone, but the managed clone stayed on disk.
+ */
+export type ProjectRemovalRefusal = {
+  kind:
+    | 'checkouts_held'
+    | 'clone_holds_other_checkouts'
+    | 'clone_path_unreadable'
+    | 'active_containers'
+    | 'active_worktrees'
+    | 'registration_changed'
+    | 'worktree_cleanup_failed'
+    | 'workspace_retained';
+  message: string;
+};
+
+/**
+ * The refusal `deleteProject` threw, or undefined for an unexpected error, which the caller
+ * rethrows or logs.
+ */
+export function projectRemovalRefusalOf(error: unknown): ProjectRemovalRefusal | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const kind = refusalKindOf(error);
+  return kind ? { kind, message: error.message } : undefined;
+}
+
+function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined {
+  if (error instanceof ProjectCheckoutsHeldError) return 'checkouts_held';
+  if (error instanceof ProjectCloneHoldsOtherCheckoutsError) return 'clone_holds_other_checkouts';
+  if (error instanceof ProjectClonePathUnreadableError) return 'clone_path_unreadable';
+  if (error instanceof ActiveContainerEnvironmentsError) return 'active_containers';
+  if (error instanceof ActiveWorktreeEnvironmentsError) return 'active_worktrees';
+  // Also matches its subclass WorktreeRemovalInProgressError.
+  if (error instanceof WorktreeRegistrationChangedError) return 'registration_changed';
+  if (error instanceof ProjectWorktreeCleanupError) return 'worktree_cleanup_failed';
+  if (error instanceof ProjectWorkspaceRetainedError) return 'workspace_retained';
+  return undefined;
+}
+
+/**
  * Delete a project. Refuses, before removing anything, while active containers remain
  * (ActiveContainerEnvironmentsError) or while a run, a waiting start, or open asks or
  * waits hold any of its worktrees, or a run without a worktree works in the managed
@@ -119,6 +178,8 @@ export class ProjectWorkspaceRetainedError extends Error {
  * first worktree is removed, so a holder that appears on any of them after the early read
  * refuses the whole deletion with nothing removed. The managed clone has no registration
  * to claim; its holder read is the early one only.
+ *
+ * Callers classify what it throws with `projectRemovalRefusalOf`.
  */
 export async function deleteProject(
   codebase: { id: string; default_cwd: string },
