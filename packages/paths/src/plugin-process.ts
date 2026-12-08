@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { extname, isAbsolute } from 'node:path';
+import type { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { createLogger } from './logger';
 import { terminateWindowsTree } from './windows-process-tree';
@@ -76,6 +77,46 @@ function processGroupHasEnded(pgid: number, listing: string): boolean {
     if (group === pgid && !fields[2].startsWith('Z')) return false;
   }
   return true;
+}
+
+/** The parts of a spawned child that say whether the runtime has seen it exit. */
+export type OwnedChild = {
+  readonly pid?: number;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+};
+
+/**
+ * Stop the group `child` leads, only while its id is still ours: the POSIX side of the owned
+ * process tree (issue 7039).
+ *
+ * A group id is ours while its leader is unreaped: even a zombie keeps its PID, so no other
+ * process can create a group with that id. Bun and Node reap a child only in the event-loop
+ * step that reports its exit, so a child whose exit is not yet observed is unreaped, and
+ * `terminateTree` sends its signal before its first `await`. Once the exit is observed the PID
+ * may already belong to another process, of this user or another, so nothing is signalled:
+ * descendants a leader left behind are then not stopped, which beats stopping someone else's.
+ */
+export async function stopOwnedGroup(child: OwnedChild): Promise<void> {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  await terminateTree(child.pid);
+}
+
+/**
+ * A plugin's stdin as a web stream whose close leaves it open. A handshake closes its side when
+ * it ends, and a plugin exits when its stdin does; a probe keeps the plugin running until
+ * `stopOwnedGroup`, so the stop reaches its group while the group id is still ours.
+ */
+export function stdinKeptOpen(stdin: Writable): WritableStream<Uint8Array> {
+  return new WritableStream<Uint8Array>({
+    write: chunk =>
+      new Promise<void>((resolve, reject) => {
+        stdin.write(chunk, error => {
+          if (error) reject(error);
+          else resolve();
+        });
+      }),
+  });
 }
 
 /** End the process group led by `pid` on POSIX, or the tree rooted at `pid` on Windows. */
