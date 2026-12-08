@@ -1,5 +1,5 @@
 import { listCheckoutPaths } from '../db/isolation-env-users';
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -234,9 +234,7 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    const heldBack = (await read).some(
-      start => start.phase === 'unprepared' || start.role !== 'observer'
-    );
+    const heldBack = (await read).some(startMovesItem);
     if (!heldBack) stopped.push(run);
   }
   return stopped;

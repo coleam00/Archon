@@ -373,11 +373,16 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       );
       expect(shadow?.status).toBe('queued');
       expect(await stopped()).toEqual([`stopped:${planned}`]);
+      // Standing reads the observer the same way: it does not make the item queued.
+      expect(await standingAndStops(harness, planned)).toEqual({
+        state: 'stopped',
+        stops: [{ runId: planned, cancelled: undefined }],
+      });
 
       // A step queued on the item holds the stop back while it waits, even one no run caused:
       // the item waits for it, and stands `queued`.
       await queue('fired', { deliveryId: planned, sourceActor: null, itemKey: 'pr-7' });
-      expect(await stopped()).toEqual([]);
+      expect(await standingAndStops(harness, planned)).toEqual({ state: 'queued', stops: [] });
       // A read scoped to the run holds it back too.
       expect(await store.listStoppedItemRuns({ runs: [planned], items: [] })).toEqual([]);
     } finally {
@@ -854,18 +859,23 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       await harness.store.cancelWorkflowRun(earlier);
       expect((await reads(afterLive)).stops).toEqual([{ runId: afterLive, cancelled: true }]);
 
-      // The item depends on an open item: it waits for it, and shows once that item merges.
-      await harness.store.recordItemLink({
-        projectKey,
-        fromKey: 'blocked',
-        toKey: 'blocker',
-        kind: 'depends_on',
-        via: 'cli',
-        by: { declared: 'maintainer' },
-        fromRun: null,
-      });
-      const blocked = await cancelOnItem('blocked');
-      expect(await reads(blocked)).toEqual({ state: 'waiting', stops: [] });
+      // The item depends on an open item: it waits for it, and shows once that item merges,
+      // or once an operator ends it. Standing and attention read one rule (`waitsOn`) for both.
+      const dependsOn = async (from: string, to: string) => {
+        await harness.store.recordItemLink({
+          projectKey,
+          fromKey: from,
+          toKey: to,
+          kind: 'depends_on',
+          via: 'cli',
+          by: { declared: 'maintainer' },
+          fromRun: null,
+        });
+        const run = await cancelOnItem(from);
+        expect(await reads(run)).toEqual({ state: 'waiting', stops: [] });
+        return run;
+      };
+      const merged = await dependsOn('blocked', 'blocker');
       await harness.store.recordItemMerge({
         projectKey,
         key: 'blocker',
@@ -875,9 +885,22 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         via: 'cli',
         fromRun: null,
       });
-      expect(await reads(blocked)).toEqual({
+      expect(await reads(merged)).toEqual({
         state: 'stopped',
-        stops: [{ runId: blocked, cancelled: true }],
+        stops: [{ runId: merged, cancelled: true }],
+      });
+      const ended = await dependsOn('blocked-too', 'dropped');
+      await harness.store.recordItemEnd({
+        itemId: (await harness.store.getItemRuns(projectKey, 'dropped'))?.item.id ?? '',
+        key: 'dropped',
+        reason: 'Not needed.',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
+      expect(await reads(ended)).toEqual({
+        state: 'stopped',
+        stops: [{ runId: ended, cancelled: true }],
       });
     } finally {
       await harness.close();

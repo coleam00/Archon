@@ -804,9 +804,9 @@ test.serial(
     expect((await readItemJson('item-blocker')).workOrder).toMatchObject({ state: 'open' });
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([{ state: 'ended' }]);
     expect(await stoppedRefs()).toContain(`stopped:${waiting}`);
-    // Standing's rule is stricter than attention's: an operator's end says nothing more happens
-    // on the blocker, not that it delivered, so the board keeps the item waiting (`item-parts.ts`).
-    expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'waiting' });
+    // Standing reads the same rule as attention (`waitsOn`): an operator's end on the blocker
+    // releases the item, and nothing moves it now but a decision.
+    expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'stopped' });
   }
 );
 

@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { runPackKey } from './run-pack';
 import type { AttentionQueueItem, StoppedQueueItem } from './attention-queue';
 import { pendingScheduledResume } from './schemas/run-wait';
-import { observesItemRecorded } from './schemas/item-role';
+import { waitsOn, type ItemDependency } from './item-depends-on';
+import { observesItemRecorded, startMovesItem, type QueuedItemRole } from './schemas/item-role';
 import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run';
 
 /**
@@ -26,9 +27,12 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *
  * Its parts are the items joined to it by an active `part_of` link pointing at it; a part is
  * done when it merged, any end holds on it, or it stands `done`, as a work order counts its
- * members. What it depends on are the items its own active `depends_on` links point at; one
- * of those is done when it merged or stands `done`: the engine's end counts, because it
- * stands the item `done`, and an operator's end does not.
+ * members. What it depends on are the items its own active `depends_on` links point at
+ * (`readDependsOn`); the item waits while one is open, by the rule the stop list reads too
+ * (`waitsOn`): a merge or any end that holds on it, an operator's included, closes it. An
+ * operator's end says nothing more happens there, so nothing will release the item but a
+ * decision. A queued start of a workflow that observes the item, like its run, moves it
+ * nowhere (`startMovesItem`).
  *
  * Whether the item is stopped, and whether by a failure, is the attention queue's stop rule
  * (`listStoppedItemRuns`), read here as the `stopped` and `refused_start` questions the queue
@@ -92,7 +96,8 @@ export type ItemStanding = z.infer<typeof itemStandingSchema>;
 /** The one rule for where an item stands; see `itemStandingSchema`. `runs` are in start order. */
 export function itemStanding(facts: {
   runs: readonly Pick<WorkflowRun, 'id' | 'status' | 'metadata'>[];
-  queued: readonly unknown[];
+  /** The item's queued starts, with the role each prepared launch records. */
+  queued: readonly { readonly role: QueuedItemRole }[];
   held: readonly unknown[];
   waits: readonly unknown[];
   /** The item's questions as the attention queue lists them; a failed run's stop carries `failed`. */
@@ -105,8 +110,8 @@ export function itemStanding(facts: {
   ended: 'outcome' | 'operator' | null;
   /** The item's parts, each with whether it is done (merged, ended, or standing `done`). */
   parts: readonly { done: boolean }[];
-  /** What the item depends on, each with whether it is done (merged, or standing `done`). */
-  dependsOn: readonly { done: boolean }[];
+  /** What the item depends on (`readDependsOn`), each with its state. */
+  dependsOn: readonly ItemDependency[];
 }): ItemStanding {
   const { runs } = facts;
   const steps = runs.filter(run => !observesItemRecorded(run.metadata));
@@ -141,13 +146,16 @@ export function itemStanding(facts: {
     if (lost !== undefined) return 'stopped';
     if (status('running')) return 'running';
     if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
-    if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
+    // A queued start of a workflow that observes the item moves it nowhere, as its run would not.
+    if (status('pending') || facts.queued.some(startMovesItem) || facts.held.length > 0)
+      return 'queued';
     const finished = finishedState(facts, refusedBeforeLaunch);
     if (finished !== undefined) return finished;
     if (failedStop !== undefined) return 'failed';
     // The step the item is on failed and a wake pass resumes it by itself.
     if (at !== undefined && pendingScheduledResume(at) !== undefined) return 'waiting';
-    if (facts.dependsOn.some(other => !other.done)) return 'waiting';
+    // The stop list's own rule (`waitsOn`), so an item that waits here lists no stop there.
+    if (waitsOn(facts.dependsOn).length > 0) return 'waiting';
     return stops.length > 0 ? 'stopped' : 'resting';
   })();
   // A failed item stands at the run its stop names, which may be an observing run, or one a
