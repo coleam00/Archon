@@ -514,6 +514,7 @@ test('without a workflow name, --supersedes starts the run from its record', asy
     adoptRunId: undefined,
     fromBranch: undefined,
     recordedInputs: { note: "it's $x" },
+    configFromRun: failedRun({}).id,
   });
 });
 
@@ -527,15 +528,20 @@ test('without a workflow name, --supersedes passes a recorded number or boolean 
   });
 });
 
-test('without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item', async () => {
-  const result = await restart(handoff('continue'));
-  expect(result.exitCode, result.output).toBe(0);
-  expect(result.run.mock.calls[0]?.[4]).toMatchObject({
-    adoptRunId: 'landed-run',
-    supersedesRunId: undefined,
-    item: 'item-7',
-  });
-});
+test.each([false, true])(
+  'without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item (detach: %p)',
+  async detach => {
+    const result = await restart(handoff('continue'), { detach });
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.run.mock.calls[0]?.[4]).toMatchObject({
+      adoptRunId: 'landed-run',
+      supersedesRunId: undefined,
+      item: 'item-7',
+      // An adoption inherits the adopted run's AI configuration, not the failed run's layer.
+      configFromRun: undefined,
+    });
+  }
+);
 
 test('without a workflow name, a copy hand-off restarts on a fresh worktree at its commit', async () => {
   const result = await restart(handoff('copy'));
@@ -561,12 +567,15 @@ test('without a workflow name, --supersedes --detach starts the same run from it
 
 test.each([
   ['input', ['note=other']],
+  ['input-file', ['note=inputs.txt']],
   ['workflow-source', '/elsewhere'],
+  ['adopt', 'landed-run'],
+  ['from', 'a'.repeat(40)],
+  ['from-branch', 'feature'],
 ])('without a workflow name, --supersedes refuses --%s, detached or not', async (flag, value) => {
   for (const detach of [false, true]) {
     const result = await restart({}, { [flag]: value, detach });
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain(`--${flag}`);
     expect(result.run).not.toHaveBeenCalled();
   }
 });

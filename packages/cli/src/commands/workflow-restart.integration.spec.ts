@@ -168,6 +168,17 @@ function setUp() {
   return { root, repo, source, archonHome, rows };
 }
 
+/** A run config layer file, and what a restart of a run started with it records. */
+function restartConfig(root: string) {
+  const path = join(root, 'restart.yaml');
+  writeFileSync(path, 'env:\n  CONFIG_PROOF: restart\n');
+  const carried = (runId: string) => ({
+    source: { label: `run ${runId} (restart.yaml)` },
+    keys: ['env.CONFIG_PROOF'],
+  });
+  return { path, carried };
+}
+
 /** Start the probe, which ends paused at its only node with no live owner. */
 async function startProbe(
   { repo, source, archonHome, rows }: ReturnType<typeof setUp>,
@@ -185,14 +196,18 @@ async function startProbe(
   return started;
 }
 
-/** Run a command line through `sh -c` in the repo, with this checkout's CLI as `archon`. */
-function pasteIntoSh({ root, repo, archonHome }: ReturnType<typeof setUp>, line: string) {
+/** Run a command line through `sh -c` in `cwd`, with this checkout's CLI as `archon`. */
+function pasteIntoSh(
+  { root, repo, archonHome }: ReturnType<typeof setUp>,
+  line: string,
+  cwd: string = repo
+) {
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'archon'), `#!/bin/sh\nexec '${process.execPath}' '${CLI_PATH}' "$@"\n`);
   chmodSync(join(bin, 'archon'), 0o755);
   return Bun.spawnSync(['sh', '-c', line], {
-    cwd: repo,
+    cwd,
     env: {
       ...process.env,
       ...OPERATOR_ENV,
@@ -211,8 +226,10 @@ test.skipIf(process.platform === 'win32')(
   'the line resume prints for a run with no checkout starts it again from its record, pasted into sh',
   async () => {
     const setup = setUp();
-    const { repo, source, archonHome, rows } = setup;
-    const started = await startProbe(setup);
+    const { root, repo, source, archonHome, rows } = setup;
+    // Started on a config and no item: only the run's own record holds the config.
+    const config = restartConfig(root);
+    const started = await startProbe(setup, { config: config.path });
     failBeforeCheckout(archonHome, started.id);
 
     const resume = await archon(archonHome, repo, ['resume', started.id]);
@@ -233,10 +250,12 @@ test.skipIf(process.platform === 'win32')(
       inputs?: Record<string, unknown>;
       continuation?: unknown;
       workflow_source?: { definitions?: unknown };
+      run_config?: unknown;
     };
     expect(metadata.inputs?.note).toBe(NOTE);
     expect(metadata.continuation).toEqual({ mode: 'supersede' });
     expect(metadata.workflow_source?.definitions).toEqual({ from: 'source', root: source });
+    expect(metadata.run_config).toMatchObject(config.carried(started.id));
     // The restart got the checkout the first start skipped: a worktree of its own.
     expect(next?.working_path).not.toBe(repo);
     expect(next?.working_path).toBeString();
@@ -245,16 +264,28 @@ test.skipIf(process.platform === 'win32')(
 );
 
 test.skipIf(process.platform === 'win32')(
-  'the same line with --detach starts the run from its record in the background',
+  'the same line with --detach, run in another project, starts the run from its record in the background',
   async () => {
     const setup = setUp();
-    const { repo, source, archonHome, rows } = setup;
-    const started = await startProbe(setup);
+    const { root, repo, source, archonHome, rows } = setup;
+    const config = restartConfig(root);
+    const started = await startProbe(setup, { config: config.path });
     failBeforeCheckout(archonHome, started.id);
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, 'readme.md'), 'elsewhere\n');
+    initRepo(elsewhere);
+    const added = await captureWorkflowCommand(archonHome, host =>
+      projectAddCommand(host, { path: elsewhere }).then(code => {
+        if (code !== 0) throw new Error(`project add exited ${String(code)}`);
+      })
+    );
+    expect(added.status, added.output).toBe(0);
 
     const launched = pasteIntoSh(
       setup,
-      `archon workflow run --supersedes ${started.id} --detach --json`
+      `archon workflow run --supersedes ${started.id} --detach --json`,
+      elsewhere
     );
     const stdout = launched.stdout.toString();
     expect(launched.exitCode, launched.stderr.toString() + stdout).toBe(0);
@@ -276,15 +307,18 @@ test.skipIf(process.platform === 'win32')(
       workflow_name: '@restart-probe',
       status: 'paused',
       adopted_from_run_id: started.id,
+      codebase_id: started.codebase_id,
     });
     const metadata = JSON.parse(next?.metadata ?? '{}') as {
       inputs?: Record<string, unknown>;
       continuation?: unknown;
       workflow_source?: { definitions?: unknown };
+      run_config?: unknown;
     };
     expect(metadata.inputs?.note).toBe(NOTE);
     expect(metadata.continuation).toEqual({ mode: 'supersede' });
     expect(metadata.workflow_source?.definitions).toEqual({ from: 'source', root: source });
+    expect(metadata.run_config).toMatchObject(config.carried(started.id));
 
     const abandon = await archon(archonHome, repo, ['abandon', ack.runId ?? '']);
     expect(abandon.status, abandon.output).toBe(0);

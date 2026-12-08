@@ -298,7 +298,10 @@ async function supersededRun(route: WorkflowRoute, codebaseId: string | undefine
   return declaration.superseded;
 }
 
-/** Set the lane the record gives a restart: adopt a continue hand-off, else supersede. */
+/**
+ * Set the lane the record gives a restart: adopt a continue hand-off, else supersede on
+ * the run's recorded config.
+ */
 async function applyRestartLane(
   host: WorkflowRoute['host'],
   options: WorkflowRunOptions,
@@ -316,6 +319,10 @@ async function applyRestartLane(
     return;
   }
   options.supersedesRunId = lane.runId;
+  // The config layer the run recorded, read as `--config-from-run` reads it, rather than the
+  // item's latest. An adoption inherits the adopted run's AI configuration instead, as any
+  // adoption does (`itemLaunchRunConfig`). An explicit config flag wins.
+  if (options.configPath === undefined) options.configFromRun ??= failed.id;
   options.fromBranch = lane.copyHandoff?.commit;
   options.checkoutHandoff = lane.copyHandoff;
   // An explicit --base wins; --no-worktree runs in place, where a base has no effect.
@@ -324,9 +331,10 @@ async function applyRestartLane(
 
 /**
  * `workflow run --supersedes <run-id>` with no workflow name: start the run again as its
- * record describes it, with its workflow, message, inputs, definitions source and lane
- * (see `restartOfRun`). This is the line `workflow resume` prints for a run that failed
- * before its checkout was prepared; it holds only the run id, so it pastes into any shell.
+ * record describes it, with its workflow, message, inputs, definitions source, run config
+ * and lane (see `restartOfRun` and `applyRestartLane`). This is the line `workflow resume`
+ * prints for a run that failed before its checkout was prepared; it holds only the run id,
+ * so it pastes into any shell.
  * With `--detach` the launcher hands its child only the run id (`restartOf`), and the child
  * re-enters this function, so both forms start the run from the same record.
  */

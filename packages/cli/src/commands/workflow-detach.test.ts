@@ -305,13 +305,15 @@ describe('workflowRunCommand — detach', () => {
   });
 
   // A nameless --supersedes restart: the child re-enters that form and derives the source
-  // and lane from the run's record, which refuses them as flags.
+  // and lane from the run's record, which refuses them as flags. A named supersession
+  // keeps its pins: the lane, and the source as an absolute path the child's cwd cannot move.
   it.each([
-    { lane: 'adopt', handoff: undefined },
-    { lane: 'supersede', handoff: 'copy' },
+    { lane: 'adopt', handoff: undefined, named: false },
+    { lane: 'supersede', handoff: 'copy', named: false },
+    { lane: 'supersede', handoff: undefined, named: true },
   ] as const)(
-    'hands a detached restart ($lane) its child only the full run id',
-    async ({ lane, handoff }) => {
+    'pins a detached $lane launch (named: $named) for its child',
+    async ({ lane, handoff, named }) => {
       const restartOf = '0b1ee8da-1111-2222-3333-444455556666';
       const laneRunId = '1c2ff9eb-1111-2222-3333-444455556666';
       const checkoutHandoff = handoff && {
@@ -348,7 +350,8 @@ describe('workflowRunCommand — detach', () => {
       const child = createDetachedChildFixture();
       const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
       const savedArgv = process.argv;
-      process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', '--supersedes', '0b1e', '--detach'];
+      const name = named ? ['assist', 'the message'] : [];
+      process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', ...name, '--supersedes', '0b1e'];
 
       let spawnCmd: string[] = [];
       try {
@@ -359,7 +362,7 @@ describe('workflowRunCommand — detach', () => {
           'the message',
           {
             detach: true,
-            restartOf,
+            ...(named ? {} : { restartOf }),
             discoveryCwd: '/recorded/source',
             ...(lane === 'adopt'
               ? { adoptRunId: '1c2ff9eb' }
@@ -374,11 +377,17 @@ describe('workflowRunCommand — detach', () => {
         findByPrefix.mockResolvedValue([]);
       }
 
-      expect(spawnCmd[spawnCmd.lastIndexOf('--supersedes') + 1]).toBe(restartOf);
-      expect(spawnCmd).not.toContain('--adopt');
-      expect(spawnCmd).not.toContain('--workflow-source');
-      expect(spawnCmd).not.toContain('assist');
-      expect(spawnCmd).not.toContain(laneRunId);
+      const last = (flag: string) => spawnCmd[spawnCmd.lastIndexOf(flag) + 1];
+      if (named) {
+        expect(last('--supersedes')).toBe(laneRunId);
+        expect(last('--workflow-source')).toBe('/recorded/source');
+      } else {
+        expect(last('--supersedes')).toBe(restartOf);
+        expect(spawnCmd).not.toContain('--adopt');
+        expect(spawnCmd).not.toContain('--workflow-source');
+        expect(spawnCmd).not.toContain('assist');
+        expect(spawnCmd).not.toContain(laneRunId);
+      }
       expect(mockCreateWorkflowRun).toHaveBeenCalledWith(
         expect.objectContaining({
           adopted_from_run_id: laneRunId,
