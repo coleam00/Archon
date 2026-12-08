@@ -53,7 +53,7 @@ export class WebAdapter implements IPlatformAdapter {
     this.transport.registerStream(conversationId, stream);
   }
 
-  removeStream(conversationId: string, expectedStream?: SSEWriter): void {
+  removeStream(conversationId: string, expectedStream: SSEWriter): void {
     // Clean up stale tool tracking state once the last writer is gone to prevent
     // spurious tool_result events on the next message to this conversation. A
     // stale writer leaving while another is live must not wipe live tool state.

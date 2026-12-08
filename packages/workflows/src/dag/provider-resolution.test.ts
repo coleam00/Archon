@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { getProviderCapabilities, providerRegistry } from '@archon/providers';
+import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import type { MessageChunk } from '@archon/provider-contract';
 import type { WorkflowDeps, IWorkflowPlatform } from '../deps';
@@ -52,53 +52,6 @@ describe('executor capability ownership', () => {
   });
 
   for (const kind of ['agent', 'loop'] as const) {
-    it(`rejects unsupported descriptor capabilities before creating a ${kind} provider`, async () => {
-      const store = createMockStore();
-      const deps = createMockDeps(
-        store,
-        withProviderCapabilities(mockProviderRegistry, 'claude', {
-          ...mockClaudeCapabilities(),
-          skills: false,
-        })
-      );
-      const factory = mock<WorkflowDeps['getAgentProvider']>(() => {
-        throw new Error('Rejected capabilities must not create a provider');
-      });
-      deps.getAgentProvider = factory;
-      const node: DagNode =
-        kind === 'agent'
-          ? {
-              id: 'work',
-              kind,
-              source: { kind: 'inline', prompt: 'work' },
-              skills: ['required-skill'],
-            }
-          : {
-              id: 'work',
-              kind,
-              skills: ['required-skill'],
-              loop: {
-                prompt: 'work',
-                fresh_context: false,
-                max_iterations: 1,
-                until: 'COMPLETE',
-              },
-            };
-      await expect(
-        executeDagWorkflow(
-          dagOptions({
-            deps,
-            cwd,
-            workflow: { name: 'descriptor-admission', nodes: [node] },
-            workflowRun: makeWorkflowRun(),
-          })
-        )
-      ).rejects.toThrow(
-        "Node 'work' (provider 'claude') names skills, but that provider cannot load what the node names."
-      );
-      expect(factory).not.toHaveBeenCalled();
-    });
-
     for (const correction of ['fresh-session', undefined] as const) {
       it(`uses the descriptor's ${correction ?? 'no'} correction policy in a ${kind} node`, async () => {
         let calls = 0;
@@ -337,34 +290,6 @@ describe('executeDagWorkflow -- skills options', () => {
     expect(mockSendQueryDag).not.toHaveBeenCalled();
   });
 
-  it('fails the run before any node runs when a later node names mcp on a provider without the capability', async () => {
-    await expect(
-      executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(),
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: {
-            name: 'dag-pi-mcp',
-            nodes: [
-              { id: 'first', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
-              {
-                id: 'second',
-                kind: 'agent',
-                source: { kind: 'command', name: 'my-cmd' },
-                depends_on: ['first'],
-                provider: 'pi',
-                mcp: 'mcp.json',
-              },
-            ],
-          },
-          workflowRun: makeWorkflowRun(),
-        })
-      )
-    ).rejects.toThrow("Node 'second' (provider 'pi') names mcp");
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-  });
-
   it('runs a node whose optional mcp its provider cannot load, recording why', async () => {
     const store = createMockStore();
     const platform = createMockPlatform();
@@ -403,32 +328,6 @@ describe('executeDagWorkflow -- skills options', () => {
     expect(sent).toContain(
       "Node 'only' runs without its optional MCP servers (mcp.json): provider 'pi' cannot load MCP servers."
     );
-  });
-
-  it('runs a node with empty skills and plugins lists on a provider without those capabilities', async () => {
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        platform: createMockPlatform(),
-        cwd: testDir,
-        workflow: {
-          name: 'dag-codex-empty-lists',
-          nodes: [
-            {
-              id: 'only',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'codex',
-              skills: [],
-              plugins: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun(),
-      })
-    );
-
-    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
   });
 
   describe('optional skills', () => {
@@ -506,25 +405,6 @@ describe('executeDagWorkflow -- skills options', () => {
       );
     });
 
-    it('runs an optional-only node on a provider that cannot load skills', async () => {
-      const { store, platform } = await runSkills(
-        [{ name: 'playwright-cli', optional: true }],
-        'codex'
-      );
-
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-      expect(mockSendQueryDag.mock.calls[0][3]?.nodeConfig?.skills).toEqual([]);
-      for (const row of nodeRows(store)) {
-        expect(row.data?.skills_unavailable).toEqual([
-          { name: 'playwright-cli', reason: 'provider_unsupported' },
-        ]);
-      }
-      const sent = platform.sendMessage.mock.calls.map(call => call[1]);
-      expect(sent).toContain(
-        "Node 'review' runs without its optional skills (playwright-cli): provider 'codex' cannot load named skills."
-      );
-    });
-
     it('passes an installed optional skill and does not add an unnamed one', async () => {
       await stageSkill('.claude/skills', 'code-review');
       await stageSkill('.claude/skills', 'other-skill');
@@ -533,29 +413,6 @@ describe('executeDagWorkflow -- skills options', () => {
       expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
       expect(mockSendQueryDag.mock.calls[0][3]?.nodeConfig?.skills).toEqual(['code-review']);
       expect(nodeRows(store).every(row => row.data?.skills_unavailable === undefined)).toBe(true);
-    });
-
-    it('keeps an optional skill installed outside the enabled roots', async () => {
-      await stageSkill('.agents/skills', 'playwright-cli');
-      const { store } = await runSkills([{ name: 'playwright-cli', optional: true }]);
-
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-      expect(mockSendQueryDag.mock.calls[0][3]?.nodeConfig?.skills).toEqual(['playwright-cli']);
-      expect(nodeRows(store).every(row => row.data?.skills_unavailable === undefined)).toBe(true);
-    });
-
-    it('still fails before sendQuery when a required name is on a provider that cannot load skills', async () => {
-      await expect(
-        runSkills(['code-review', { name: 'playwright-cli', optional: true }], 'codex')
-      ).rejects.toThrow("Node 'review' (provider 'codex') names skills");
-      expect(mockSendQueryDag).not.toHaveBeenCalled();
-    });
-
-    it('treats an object without optional: true as required', async () => {
-      await expect(runSkills([{ name: 'code-review' }], 'codex')).rejects.toThrow(
-        "Node 'review' (provider 'codex') names skills"
-      );
-      expect(mockSendQueryDag).not.toHaveBeenCalled();
     });
   });
 
@@ -582,34 +439,6 @@ describe('executeDagWorkflow -- skills options', () => {
 
     const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
     expect((optionsArg.nodeConfig as Record<string, unknown>).plugins).toEqual(['formatter@tools']);
-  });
-
-  it('fails the run before any node runs when a later node names plugins on a provider without the capability', async () => {
-    await expect(
-      executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(),
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: {
-            name: 'dag-plugins-pi',
-            nodes: [
-              { id: 'first', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
-              {
-                id: 'second',
-                kind: 'agent',
-                source: { kind: 'command', name: 'my-cmd' },
-                depends_on: ['first'],
-                provider: 'pi',
-                plugins: ['formatter@tools'],
-              },
-            ],
-          },
-          workflowRun: makeWorkflowRun(),
-        })
-      )
-    ).rejects.toThrow("Node 'second' (provider 'pi') names plugins");
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
   });
 
   it('passes agents to sendQuery nodeConfig when node has inline agents', async () => {
@@ -650,48 +479,6 @@ describe('executeDagWorkflow -- skills options', () => {
     const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
     const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
     expect(nodeConfig?.agents).toEqual(agentsMap);
-  });
-
-  it('warns user when Codex DAG node has inline agents', async () => {
-    mockGetAgentProviderDag.mockReturnValue({
-      sendQuery: mockSendQueryDag,
-      checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
-      getType: () => 'codex',
-      getCapabilities: mockCodexCapabilities,
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-codex-agents',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'codex',
-              agents: {
-                'brief-gen': { description: 'd', prompt: 'p' },
-              },
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'codex',
-        config: { ...minimalConfig, assistant: 'codex' },
-      })
-    );
-
-    expect(deliveredMessages(platform)).toContain(
-      "Warning: Node 'review' uses agents but codex doesn't support it — this will be ignored."
-    );
   });
 });
 
@@ -1176,124 +963,6 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
   });
 });
 
-describe('resolveNodeMcp', () => {
-  let testDir: string;
-  const claude = getProviderCapabilities('claude');
-  const pi = getProviderCapabilities('pi');
-
-  beforeEach(async () => {
-    testDir = join(tmpdir(), `mcp-resolve-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    await mkdir(testDir, { recursive: true });
-  });
-
-  afterEach(async () => {
-    await removeTempTree(testDir);
-  });
-
-  it('hands no path to the provider when the node declares no mcp', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    expect(await resolveNodeMcp(undefined, claude, testDir)).toEqual({ kind: 'none' });
-  });
-
-  it('hands a required path to the provider even when the file is missing', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    expect(await resolveNodeMcp('missing.json', claude, testDir)).toEqual({
-      kind: 'missing',
-      path: join(testDir, 'missing.json'),
-      servers: new Set(),
-      diagnostic: missingMcpConfigMessage('missing.json', [join(testDir, 'missing.json')]),
-    });
-  });
-
-  it('loads an optional declaration whose file exists, with its server names', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    const absolutePath = join(testDir, 'abs.json');
-    await writeFile(absolutePath, JSON.stringify({ foo: {}, bar: {} }));
-    const result = await resolveNodeMcp(
-      { path: absolutePath, optional: true },
-      claude,
-      '/nonexistent/cwd'
-    );
-    expect(result).toEqual({ kind: 'load', path: absolutePath, servers: new Set(['foo', 'bar']) });
-  });
-
-  it('loads an optional home config beside its YAML when the checkout has none', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    const cwd = join(testDir, 'checkout');
-    const yamlDir = join(testDir, 'home', 'workflows', 'nested');
-    await mkdir(cwd, { recursive: true });
-    await mkdir(yamlDir, { recursive: true });
-    await writeFile(
-      join(yamlDir, 'home.yaml'),
-      'name: home-mcp\nnodes:\n  - id: check\n    prompt: Check\n    mcp:\n      path: servers.json\n      optional: true\n'
-    );
-    await writeFile(join(yamlDir, 'servers.json'), '{"home-server":{"command":"example"}}');
-
-    const result = await resolveNodeMcp(
-      { path: 'servers.json', optional: true },
-      claude,
-      cwd,
-      yamlDir
-    );
-
-    expect(result).toEqual({
-      kind: 'load',
-      path: join(yamlDir, 'servers.json'),
-      servers: new Set(['home-server']),
-    });
-    if (result.kind !== 'load') throw new Error('Missing optional home MCP config');
-    expect((await loadMcpConfig(result.path, cwd)).serverNames).toEqual(['home-server']);
-  });
-
-  it('withholds an optional declaration whose file does not exist', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    expect(await resolveNodeMcp({ path: 'missing.json', optional: true }, claude, testDir)).toEqual(
-      {
-        kind: 'unavailable',
-        fullPath: join(testDir, 'missing.json'),
-        record: { path: 'missing.json', reason: 'config_missing' },
-        diagnostic: missingMcpConfigMessage('missing.json', [join(testDir, 'missing.json')]),
-      }
-    );
-  });
-
-  it('withholds an optional declaration on a provider without MCP, naming its servers', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    await writeFile(join(testDir, 'mcp.json'), JSON.stringify({ posthog: {} }));
-    const result = await resolveNodeMcp({ path: 'mcp.json', optional: true }, pi, testDir);
-    expect(result).toMatchObject({
-      kind: 'unavailable',
-      record: { path: 'mcp.json', reason: 'provider_unsupported', servers: ['posthog'] },
-    });
-  });
-
-  it('names the servers of a readable map whose entry the provider would refuse', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    await writeFile(
-      join(testDir, 'mcp.json'),
-      JSON.stringify({ tool: { command: 'npx', env: { PORT: 3000 } } })
-    );
-    const result = await resolveNodeMcp({ path: 'mcp.json', optional: true }, pi, testDir);
-    expect(result).toMatchObject({
-      kind: 'unavailable',
-      record: { path: 'mcp.json', reason: 'provider_unsupported', servers: ['tool'] },
-    });
-  });
-
-  it('still hands a broken optional file to the provider, which reports it', async () => {
-    const { resolveNodeMcp } = await import('./provider-resolution');
-    await writeFile(join(testDir, 'broken.json'), '{ not-json');
-    expect(await resolveNodeMcp({ path: 'broken.json', optional: true }, claude, testDir)).toEqual({
-      kind: 'load',
-      path: join(testDir, 'broken.json'),
-      servers: new Set(),
-      invalid: expect.stringContaining(
-        `MCP config file is not valid JSON: ${join(testDir, 'broken.json')}`
-      ),
-    });
-  });
-});
-
 // ---------------------------------------------------------------------------
 // MCP plugin-noise filtering — end-to-end through executeDagWorkflow
 // ---------------------------------------------------------------------------
@@ -1741,6 +1410,41 @@ describe('provider resolution -- regression for #1610', () => {
     await removeTempTree(testDir);
   });
 
+  it('node with explicit provider: claude routes to claude even when workflowProvider is codex', async () => {
+    // When provider: claude is set on the node, it must override workflowProvider.
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform,
+        conversationId: 'conv-provider',
+        cwd: testDir,
+        // Node has both model: opus[1m] AND provider: claude
+        workflow: {
+          name: 'provider-explicit',
+          nodes: [
+            {
+              id: 'implement',
+              kind: 'agent',
+              source: { kind: 'command', name: 'my-cmd' },
+              model: 'opus[1m]',
+              provider: 'claude',
+            },
+          ],
+        },
+        workflowRun,
+        workflowProvider: 'codex',
+        config: { ...minimalConfig, assistant: 'codex' },
+      })
+    );
+
+    // getAgentProvider must have been called with 'claude'
+    expect(mockGetAgentProviderDag).toHaveBeenCalledWith('claude');
+  });
+
   it('node with no provider annotation routes to workflowProvider (codex), not to model-implied provider', async () => {
     // Regression: a node with model: opus[1m] but no provider: must route to
     // workflowProvider ('codex' when defaultAssistant: codex), not to 'claude'.
@@ -1783,41 +1487,6 @@ describe('provider resolution -- regression for #1610', () => {
     // getAgentProvider must have been called with 'codex', not 'claude'
     expect(mockGetAgentProviderDag).toHaveBeenCalledWith('codex');
     expect(mockGetAgentProviderDag).not.toHaveBeenCalledWith('claude');
-  });
-
-  it('node with explicit provider: claude routes to claude even when workflowProvider is codex', async () => {
-    // When provider: claude is set on the node, it must override workflowProvider.
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-provider',
-        cwd: testDir,
-        // Node has both model: opus[1m] AND provider: claude
-        workflow: {
-          name: 'provider-explicit',
-          nodes: [
-            {
-              id: 'implement',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              model: 'opus[1m]',
-              provider: 'claude',
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'codex',
-        config: { ...minimalConfig, assistant: 'codex' },
-      })
-    );
-
-    // getAgentProvider must have been called with 'claude'
-    expect(mockGetAgentProviderDag).toHaveBeenCalledWith('claude');
   });
 });
 

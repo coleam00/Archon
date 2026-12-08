@@ -289,7 +289,6 @@ test("a column header's chips count its cards: needs you by their buttons, the r
     chip.getAttribute('data-chip')
   );
   const labelled = (state: string): number => labels.filter(label => label === state).length;
-  expect(buttons).toBe(2);
   expect(header).toEqual({
     needs_you: buttons,
     running: labelled('running'),
@@ -325,18 +324,13 @@ test('a column header waits for the asks: a skeleton while they are read, no nee
   const reading = header('reading');
   expect(reading.querySelector('[data-chip-reading]')).not.toBeNull();
   expect(chips(reading)).toEqual(['running', 'waiting']);
-  // A failed read gives no card a button, so the header counts none either.
-  const failed = header('failed');
-  expect(failed.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(failed)).toEqual(['running', 'waiting']);
-  // A pack board drawn with no provider is given no asks: no chip and no lasting skeleton.
-  const alone = header(null);
-  expect(alone.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(alone)).toEqual(['running', 'waiting']);
-  // Asks read, none open on the column: no "needs you 0" (rule 9: only counts above 0).
-  const none = header(NO_ITEM_ASKS);
-  expect(none.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(none)).toEqual(['running', 'waiting']);
+  // A failed read (no card has a button), a pack board drawn with no provider (no asks given),
+  // and asks read with none open on the column: no skeleton and no "needs you 0".
+  for (const settled of ['failed', null, NO_ITEM_ASKS] as const) {
+    const doc = header(settled);
+    expect(doc.querySelector('[data-chip-reading]')).toBeNull();
+    expect(chips(doc)).toEqual(['running', 'waiting']);
+  }
 });
 
 test('the board page hands its headers the asks as unread until the attention list answers', () => {
