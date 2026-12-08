@@ -296,7 +296,8 @@ not carried forward as context, and that session is discarded — the next itera
 resumes the conversation the loop was already threading. The repaired answer still
 reaches it through `$LOOP_PREV_OUTPUT`. On Codex the correction continues the
 iteration's own thread with only the schema errors, so that thread stays the one the
-next iteration resumes.
+next iteration resumes. A retry after a failed attempt starts the iteration again from its
+prompt, never inside an earlier attempt's correction.
 
 ### `until_bash`
 

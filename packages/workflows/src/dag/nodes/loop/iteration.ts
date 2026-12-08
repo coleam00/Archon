@@ -27,7 +27,7 @@ import {
 import { gateOccurrence } from '../../../schemas/workflow-run';
 import type { ApprovalContext } from '../../../schemas';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { declaredOutputPathsFromSchema, canonicalValueText } from '../../../output-ref';
+import { declaredOutputPathsFromSchema } from '../../../output-ref';
 import { logNodeComplete } from '../../../logger';
 import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
@@ -66,8 +66,7 @@ export async function runLoopIteration(
 
   const reply = await runIterationAttempts(run, state, i, iterationStart);
   if (reply.kind === 'failed') return reply.result;
-  const accepted = await acceptIterationReply(run, state, i, reply);
-  if (accepted.kind === 'failed') return accepted.result;
+  const accepted = await acceptIterationReply(run, state, reply);
 
   const completion = await checkCompletion(run, state, i, {
     reply,
@@ -167,37 +166,11 @@ function recordIterationStarted(run: LoopRun, i: number): void {
 async function acceptIterationReply(
   run: LoopRun,
   state: LoopState,
-  i: number,
   reply: IterationReply
-): Promise<
-  | { kind: 'accepted'; structuredText: string | undefined; prevIterationOutput: string }
-  | IterationFailed
-> {
+): Promise<{ structuredText: string | undefined; prevIterationOutput: string }> {
   const { ctx, node } = run;
-  let structuredText: string | undefined;
-  if (reply.payload !== undefined) {
-    try {
-      structuredText = canonicalValueText(reply.payload);
-    } catch (serializeErr) {
-      const err = serializeErr as Error;
-      return {
-        kind: 'failed',
-        result: await failLoopNode(
-          ctx,
-          node.id,
-          state,
-          `Loop node '${node.id}': failed to serialize structured_output to JSON: ${err.message}`,
-          {
-            failureKind: 'output_contract',
-            ...loopSpend(state),
-            loopIterations: i,
-            data: { iteration: i },
-          }
-        ),
-      };
-    }
-    state.lastStructuredOutput = reply.payload;
-  }
+  const { structuredText } = reply;
+  if (reply.payload !== undefined) state.lastStructuredOutput = reply.payload;
 
   // Stripped from the whole reply: a completion tag can span reply blocks, and each
   // block's own whitespace is part of the text.
@@ -212,7 +185,7 @@ async function acceptIterationReply(
 
   const prevIterationOutput = state.lastOutput;
   state.lastOutput = structuredText ?? (cleanOutput || reply.fullOutput);
-  return { kind: 'accepted', structuredText, prevIterationOutput };
+  return { structuredText, prevIterationOutput };
 }
 
 /** The loop's completion channels for one iteration; a cancelled until_bash fails the node. */

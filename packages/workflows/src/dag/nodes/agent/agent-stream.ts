@@ -133,7 +133,7 @@ export function turnSubject(pc: AgentPassContext): string {
 }
 
 /** The turn's log context: the node id, and the iteration for a loop turn. */
-function turnLog(pc: AgentPassContext): { nodeId: string; iteration?: number } {
+export function turnLog(pc: AgentPassContext): { nodeId: string; iteration?: number } {
   return pc.loopIteration === undefined
     ? { nodeId: pc.node.id }
     : { nodeId: pc.node.id, iteration: pc.loopIteration };
