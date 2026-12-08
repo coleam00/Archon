@@ -50,8 +50,24 @@ export const worktreeConfigSchema = z
   })
   .partial();
 
-/** Throws when a linked path overlaps a copied one; the schema checks each field on its own. */
+/**
+ * Throws when a copied or linked entry names the repository root, or a linked path overlaps
+ * a copied one; the schema checks each field on its own.
+ */
 export function validateWorktreeConfig(config: WorktreeCreateConfig | null | undefined): void {
+  // An entry naming the root (`.`, `./`, `a/..`) would copy or link the whole repository.
+  // Names the entries by position, not by path: config errors never repeat values.
+  const roots = (['copyFiles', 'linkFiles'] as const).flatMap(list =>
+    (config?.[list] ?? []).flatMap((entry, index) =>
+      pathSegments(entry).length === 0 ? [`${list}.${index}`] : []
+    )
+  );
+  if (roots.length > 0) {
+    throw new Error(
+      `worktree.${roots.join(', ')} names the repository root; list the files or directories to copy or link instead`
+    );
+  }
+
   const linkFiles = config?.linkFiles;
   if (linkFiles === undefined) return;
   // A path both copied and linked has no single meaning. Copying runs first, so a
@@ -59,7 +75,6 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
   // belongs, and the link step then finds the destination taken: the operator
   // silently gets a copy.
   const copied = (config?.copyFiles ?? []).map(pathSegments);
-  // Names the entries by position, not by path: config errors never repeat values.
   const conflicts = linkFiles.flatMap((entry, index) => {
     const linked = pathSegments(entry);
     const overlaps = copied.some(copy => startsWith(copy, linked) || startsWith(linked, copy));

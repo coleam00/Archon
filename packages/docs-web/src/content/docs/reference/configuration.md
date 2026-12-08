@@ -641,6 +641,7 @@ worktree:
 
 - Each entry is a path (file or directory) relative to the repo root — source and destination are always identical. No rename syntax.
 - A blank entry fails the config load, naming its position, such as `worktree.copyFiles.1`.
+- An entry that names the repository root itself, such as `.` or `./`, fails the config load, naming its position: it would copy the whole repository, `.env` included. List the files or directories instead.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.
@@ -673,7 +674,7 @@ worktree:
 - A path that already exists in the new worktree (a checked-out path, an earlier link) is left as it is and logged.
 - Links are made after `copyFiles` and before `postCreate`, so setup commands write through them.
 - Per-entry failures and path-traversal attempts are logged and skipped; worktree creation goes on, as with `copyFiles`.
-- A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string. Either mistake fails config loading with an error naming the config file.
+- A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string that does not name the repository root itself (`.`). Any of these mistakes fails config loading with an error naming the config file.
 - Destroying a worktree removes the link, not the canonical content.
 - Windows refuses `linkFiles`: worktree creation fails with an error that says so, before any git work. Without elevated rights the only directory link Windows offers is a junction, and Git for Windows treats a junction as a real directory, so `git worktree remove` or a `git clean -fdx` in the worktree would walk into it and delete the shared content in the canonical repo. Use `copyFiles` there, or set `linkFiles: []` in the project to turn off a global list.
 
