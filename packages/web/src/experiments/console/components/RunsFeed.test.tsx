@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import type { Run } from '../primitives/run';
@@ -54,12 +55,39 @@ describe('a run a binding started with no message', () => {
     });
 
   for (const view of ['cards', 'rows'] as const)
-    test(`a titled run names its item key beside why it started, in ${view}`, () => {
-      const titled: Run = { ...titledRun, id: 'run-titled', userMessage: '', startOrigin: ORIGIN };
-      const text = feed([titled], view);
-
-      expect(text).toContain('#42 Fix the parser');
-      expect(text).toContain(`issue-42 · ${LABEL}`);
+    test(`a titled run names its recorded item key and what it followed, in ${view}`, () => {
+      // The title's reference (#7) is not the key, so the key cannot come from the title.
+      const titled: Run = {
+        ...titledRun,
+        id: 'run-titled',
+        itemKey: 'acme/web#138',
+        itemTitle: '#7 Version history',
+        userMessage: '',
+        startOrigin: {
+          bindingId: 'after-plan',
+          cause: { kind: 'run_ended', runId: '1a2b3c4d-ffff', sourceInstanceId: 'after-plan' },
+        },
+      };
+      const document = new Window().document;
+      document.body.innerHTML = renderToStaticMarkup(
+        <MemoryRouter>
+          <RunsFeed
+            runs={[titled]}
+            showProject={false}
+            draftProject={null}
+            selectedRunId={null}
+            recentLabel="Recent"
+            view={view}
+            expanded={false}
+            notice={null}
+          />
+        </MemoryRouter>
+      );
+      expect(document.body.textContent).toContain('Version history');
+      expect(document.querySelector('[data-start-origin-key]')?.textContent).toBe('acme/web#138');
+      const origin = document.querySelector('[data-start-origin]')?.textContent ?? '';
+      expect(origin).toContain('after-plan');
+      expect(origin).toContain('1a2b3c4d');
     });
 
   for (const view of ['cards', 'rows'] as const)
