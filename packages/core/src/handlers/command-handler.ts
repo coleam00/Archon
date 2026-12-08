@@ -21,7 +21,7 @@ import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './com
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
 import { handleWorktreeCommand } from './commands/worktree';
-import { handleWorkflowCommand } from './commands/workflow';
+import { WORKFLOW_COMMAND, handleWorkflowCommand } from './commands/workflow';
 import { handleInitCommand } from './commands/init';
 
 export { startWorkflow } from './commands/workflow';
@@ -81,7 +81,7 @@ async function projectReply(reply: Promise<string>): Promise<CommandResult> {
  */
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
-    name: 'workflow',
+    name: WORKFLOW_COMMAND,
     args: '<subcommand>',
     summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',

@@ -1,7 +1,7 @@
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
-import { WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
+import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
 
 /** How `/help` presents one top-level chat command. */
 export interface ChatCommandHelp {
@@ -9,7 +9,6 @@ export interface ChatCommandHelp {
   /** The arguments after the command, e.g. `<name> <path>`; absent when it takes none. */
   readonly args?: string;
   readonly summary: string;
-  /** `workflows` holds the `/workflow` command itself, which each surface spells. */
   readonly group: 'workflows' | 'projects' | 'session';
 }
 
@@ -24,12 +23,10 @@ export function helpCommand(
 ): CommandResult {
   const line = (spellings: readonly string[], summary: string): string =>
     `- ${spellings.map(spelling => `\`${spelling}\``).join(' or ')} — ${summary}`;
-  // A surface may spell the `/workflow` command its own way (Slack's
-  // `/archon-workflow`), so the workflows group is spelled by the surface.
-  const usage = (c: ChatCommandHelp): string =>
-    c.group === 'workflows'
-      ? spellWorkflowCommand(surface, c.args ?? '')
-      : `/${c.name}${c.args ? ` ${c.args}` : ''}`;
+  const usage = ({ name, args }: ChatCommandHelp): string =>
+    name === WORKFLOW_COMMAND
+      ? spellWorkflowChatCommand(surface, args ?? '')
+      : `/${name}${args ? ` ${args}` : ''}`;
   const groupLines = (group: ChatCommandHelp['group']): string[] =>
     commands.filter(c => c.group === group).map(c => line([usage(c)], c.summary));
   const workflowLines = [

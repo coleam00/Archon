@@ -6,10 +6,6 @@ import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { cliPolicy } from '@archon/adapters/cli/policy';
 import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import { createLogger } from '@archon/paths';
-import { workflowHelp } from '../help-table/workflow';
-
-/** The `archon workflow` verbs the CLI routes itself, as its help table lists them. */
-const CLI_WORKFLOW_VERBS = new Set(workflowHelp.entries.map(entry => entry.subcommand));
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -70,15 +66,12 @@ export class CLIAdapter implements IPlatformAdapter {
     return cliPolicy.id;
   }
 
-  /**
-   * A chat verb the CLI has no `archon workflow` route for (`reload`, the `ls`
-   * alias) keeps the chat spelling, which `archon chat` still accepts.
-   */
-  formatWorkflowCommand(command: string): string | undefined {
-    const verb = command.split(' ')[0];
-    return CLI_WORKFLOW_VERBS.has(verb)
-      ? CLI_WORKFLOW_SURFACE.formatWorkflowCommand(command)
-      : undefined;
+  formatWorkflowCommand(command: string): string {
+    return CLI_WORKFLOW_SURFACE.formatWorkflowCommand(command);
+  }
+
+  formatWorkflowChatCommand(command: string): string {
+    return CLI_WORKFLOW_SURFACE.formatWorkflowChatCommand(command);
   }
 
   async start(): Promise<void> {

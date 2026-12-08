@@ -7,7 +7,11 @@ import {
   type WorkflowWithSource,
   type WorkflowLoadError,
 } from '@archon/workflows/schemas/workflow';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import {
+  spellWorkflowChatCommand,
+  spellWorkflowCommand,
+  type WorkflowCommandSurface,
+} from '@archon/workflows/deps';
 import type { RunActor } from '../../operations/run-authorization';
 import type { WorkflowOperations } from '../../operations/workflow-operations';
 import { loadConfig } from '../../config/config-loader';
@@ -116,13 +120,19 @@ export function usageOf(subcommand: WorkflowSubcommand, verb = subcommand.name):
   return subcommand.args ? `${verb} ${subcommand.args}` : verb;
 }
 
+/**
+ * The top-level chat command these subcommands belong to. A surface may spell it
+ * its own way (Slack's `/archon-workflow`), through `spellWorkflowChatCommand`.
+ */
+export const WORKFLOW_COMMAND = 'workflow';
+
 /** Every way an operator on `surface` can type a subcommand: its usage, then each alias. */
 export function spellingsOf(
   surface: WorkflowCommandSurface,
   subcommand: WorkflowSubcommand
 ): string[] {
   return [subcommand.name, ...(subcommand.aliases ?? [])].map(verb =>
-    spellWorkflowCommand(surface, usageOf(subcommand, verb))
+    spellWorkflowChatCommand(surface, usageOf(subcommand, verb))
   );
 }
 

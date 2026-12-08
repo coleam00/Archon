@@ -175,11 +175,10 @@ export interface IPlatformAdapter {
 
   /**
    * Optional: how an operator types a workflow command on this surface, given the
-   * command after the verb prefix (`cancel <id>`). Absent, or `undefined` for a verb the
-   * surface has no spelling of its own for, means the chat grammar the core command
-   * handler parses, `/workflow <command>`.
+   * command after the verb prefix (`cancel <id>`). Absent means the chat grammar the
+   * core command handler parses, `/workflow <command>`.
    */
-  formatWorkflowCommand?(command: string): string | undefined;
+  formatWorkflowCommand?(command: string): string;
 
   /**
    * Optional: Append a small footer summarising cost / token usage / stop reason

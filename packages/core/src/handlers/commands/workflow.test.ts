@@ -4,6 +4,7 @@ import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
 import { WORKFLOW_SUBCOMMANDS } from './workflow';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   operator,
   makeConversation,
@@ -578,6 +579,19 @@ describe('CommandHandler', () => {
         expect(result.message).toContain(
           '/workflow resume <id> - Resume a failed, paused or killed run'
         );
+      });
+
+      test('in CLI chat, the usage reply lists chat commands, not native routes', async () => {
+        const usage = await handleCommand(
+          conversationWithCodebase,
+          '/workflow',
+          operator,
+          CLI_WORKFLOW_SURFACE
+        );
+
+        expect(usage.message).toContain('/workflow cancel [id] - ');
+        expect(usage.message).toContain('/workflow reload - ');
+        expect(usage.message).not.toContain('archon workflow');
       });
 
       test('advertises exactly the verbs dispatch accepts, respond included', async () => {

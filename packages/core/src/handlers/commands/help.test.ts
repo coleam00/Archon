@@ -2,6 +2,8 @@
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { CHAT_COMMANDS, handleCommand } from '../command-handler';
 import { WORKFLOW_SUBCOMMANDS } from './workflow';
+import { helpCommand } from './help';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   operator,
   mockGetCodebaseCommands,
@@ -62,19 +64,27 @@ describe('CommandHandler', () => {
         }
       });
 
-      test('in CLI chat, spells only the verbs the CLI routes as `archon workflow`', async () => {
-        const cli = {
-          formatWorkflowCommand: (command: string) =>
-            command.startsWith('reload') || command.startsWith('ls')
-              ? undefined
-              : `archon workflow ${command}`,
-        };
-        const { message } = await handleCommand(baseConversation, '/help', operator, cli);
+      test('in CLI chat, lists chat commands in the chat grammar archon chat accepts', async () => {
+        const { message } = await handleCommand(
+          baseConversation,
+          '/help',
+          operator,
+          CLI_WORKFLOW_SURFACE
+        );
 
-        expect(message).toContain('`archon workflow cancel [id]`');
-        expect(message).toContain('`archon workflow list` or `/workflow ls`');
+        expect(message).toContain('`/workflow cancel [id]`');
+        expect(message).toContain('`/workflow reset-sessions <workflow-name> [<node-id>]`');
         expect(message).toContain('`/workflow reload`');
-        expect(message).not.toContain('archon workflow reload');
+        expect(message).toContain('`/workflow list` or `/workflow ls`');
+        expect(message).not.toContain('archon workflow');
+      });
+
+      test('shows a command in the workflows group under its own name', () => {
+        const { message } = helpCommand({ formatWorkflowCommand: c => `/archon-workflow ${c}` }, [
+          { name: 'workflow-catalog', args: '<name>', summary: 'Browse', group: 'workflows' },
+        ]);
+
+        expect(message).toContain('`/workflow-catalog <name>` — Browse');
       });
     });
 
