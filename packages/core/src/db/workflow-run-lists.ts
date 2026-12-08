@@ -33,6 +33,7 @@ import {
 } from './workflow-run-normalization';
 import { getLog, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
+import { sqlInList } from './sql-in-list';
 
 export async function getRunningWorkflows(): Promise<
   { id: string; conversation_id: string | null; workflow_name: string }[]
@@ -78,11 +79,7 @@ function buildDashboardWhereClauses(
   const whereClauses: string[] = [];
 
   if (options?.status) {
-    const placeholders = dashboardStatuses(options.status).map(status => {
-      values.push(status);
-      return `$${String(values.length)}`;
-    });
-    whereClauses.push(`r.status IN (${placeholders.join(', ')})`);
+    whereClauses.push(`r.status IN (${sqlInList(values, dashboardStatuses(options.status))})`);
   }
   if (options?.codebaseId) {
     values.push(options.codebaseId);
@@ -98,12 +95,8 @@ function buildDashboardWhereClauses(
     whereClauses.push(`r.parent_run_id IN (${parents})`);
   }
   if (options?.excludeLeafStatuses?.length) {
-    const placeholders = options.excludeLeafStatuses.map(status => {
-      values.push(status);
-      return `$${String(values.length)}`;
-    });
     whereClauses.push(
-      `(r.status NOT IN (${placeholders.join(', ')}) OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs child WHERE child.parent_run_id = r.id))`
+      `(r.status NOT IN (${sqlInList(values, options.excludeLeafStatuses)}) OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs child WHERE child.parent_run_id = r.id))`
     );
   }
   if (options?.search) {
@@ -418,12 +411,7 @@ export async function listWorkflowRuns(options?: {
   }
   if (options?.status !== undefined) {
     const statuses = Array.isArray(options.status) ? options.status : [options.status];
-    if (statuses.length > 0) {
-      const startIdx = values.length + 1;
-      values.push(...statuses);
-      const placeholders = statuses.map((_, i) => `$${String(startIdx + i)}`).join(', ');
-      whereClauses.push(`status IN (${placeholders})`);
-    }
+    if (statuses.length > 0) whereClauses.push(`status IN (${sqlInList(values, statuses)})`);
   }
   if (options?.codebaseId) {
     values.push(options.codebaseId);
@@ -532,10 +520,11 @@ export async function listNotifiedTerminalRuns(): Promise<WorkflowRun[]> {
     getDatabaseType() === 'postgresql'
       ? `COALESCE(${baseline}, 'false') <> 'true'`
       : `COALESCE(${baseline}, 0) = 0`;
+  const params: unknown[] = [];
   const result = await pool.query<WorkflowRunRow>(
     `
     SELECT r.*, CAST(r.origin AS TEXT) AS origin FROM remote_agent_workflow_runs r
-    WHERE r.status IN (${TERMINAL_WORKFLOW_STATUSES.map((_, i) => `$${String(i + 1)}`).join(', ')})
+    WHERE r.status IN (${sqlInList(params, TERMINAL_WORKFLOW_STATUSES)})
       AND EXISTS (SELECT 1 FROM remote_agent_workflow_events e
         WHERE e.workflow_run_id = r.id AND e.event_type = 'attention_notice_sent'
           AND ${nonBaseline} AND ${field('e', 'key')} <> 'terminal'
@@ -543,7 +532,7 @@ export async function listNotifiedTerminalRuns(): Promise<WorkflowRun[]> {
             WHERE t.workflow_run_id = r.id AND t.event_type = 'attention_notice_sent'
               AND ${field('t', 'key')} = 'terminal'
               AND ${field('t', 'destination')} = ${field('e', 'destination')}))`,
-    [...TERMINAL_WORKFLOW_STATUSES]
+    params
   );
   return result.rows.map(normalizeWorkflowRun);
 }

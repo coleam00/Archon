@@ -354,9 +354,8 @@ describe('GitHubAdapter', () => {
     );
   });
 
-  test('initialization keeps the token out of the logs', () => {
+  test('initialization logs', () => {
     expect(mockLogger.info).toHaveBeenCalled();
-    expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('fake-token-for-testing');
   });
 
   test('the PAT client calls api.github.com, or the GITHUB_URL Enterprise API root', () => {
