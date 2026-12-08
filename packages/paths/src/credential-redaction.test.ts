@@ -89,6 +89,14 @@ describe('redactCredentialText', () => {
     expect(masked).toBe('clone https://*** failed');
   });
 
+  it('masks the values a caller passes, after the URLs', () => {
+    expect(
+      redactCredentialText('clone https://clone-user:clone-pass@git.example/a as clone-user', {
+        values: ['clone-user', 'clone-pass'],
+      })
+    ).toBe('clone https://***@git.example/a as [REDACTED]');
+  });
+
   it('reads the URL before a secret equal to its scheme is replaced', () => {
     process.env.SHORT_TOKEN = 'https';
     const masked = redactCredentialText('clone https://user:p/wsecret@git.example/acme/app');

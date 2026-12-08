@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, test } from 'bun:test';
+import { describe, expect, expectTypeOf, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,6 +11,7 @@ import {
   type DeliveredRun,
   type ForgeRouteDeps,
 } from './api.forge';
+import { getLog } from './api-route-kit';
 import {
   CHANGES_KEPT,
   changeEntry,
@@ -18,6 +19,7 @@ import {
   issueEntry,
   keepBounded,
   type Kept,
+  remoteKey,
 } from './forge-answer-file';
 
 const track = trackTempRoots();
@@ -499,8 +501,9 @@ describe('GET /api/forge/subjects with an answer file', () => {
     const written = await readFile(answerFile, 'utf8');
     expect(written).not.toContain('tok');
     expect(written).toContain('Kept title');
-    // The change is keyed by the remote without its login.
-    expect(Object.keys(JSON.parse(written).changes)).toEqual([`${REMOTE}|${PR}`]);
+    // The change is keyed by the digest of the remote, which holds no login.
+    expect(remoteKey(CREDENTIALED)).toStartWith('sha256:');
+    expect(Object.keys(JSON.parse(written).changes)).toEqual([`${remoteKey(CREDENTIALED)}|${PR}`]);
   });
 
   test.each([
@@ -578,7 +581,126 @@ describe('GET /api/forge/subjects with an answer file', () => {
     expect(await title('one')).toBe(remotes.one);
     expect(await title('two')).toBe(remotes.two);
     expect(asked).toEqual([remotes.one, remotes.two]);
-    expect([...file.issues.keys()]).toEqual([`${remotes.one}#5`, `${remotes.two}#5`]);
+    const keys = [...file.issues.keys()];
+    expect(new Set(keys).size).toBe(2);
+    for (const key of keys) {
+      expect(key).toStartWith('sha256:');
+      expect(key).not.toMatch(/(one|two)@v2/);
+    }
+  });
+
+  test.each([
+    ['a login', 'https://tok123@github.com/o/r.git', 'tok123'],
+    ['a query token', 'https://github.com/o/r.git?access_token=canary-q', 'canary-q'],
+    ['a password holding a `#`', 'https://user:a#canary-h@git.example/o/r', 'canary-h'],
+  ])('a remote with %s reaches no key, file or warning', async (_, remote, canary) => {
+    const dir = track(await mkdtemp(join(tmpdir(), 'forge-answers-')));
+    const path = join(dir, 'forge-subjects.json');
+    const file = forgeAnswerFile(() => path);
+    const warn = spyOn(getLog(), 'warn');
+    try {
+      const app = new OpenAPIHono();
+      registerForgeRoutes(app, {
+        remote: async () => remote,
+        deliveredRun: async () => delivered(null),
+        changeMergeState: async () => {
+          throw new Error('forge down');
+        },
+        viewWorkItem: async number => ({ number, unknown: 'x' }),
+        waitMs: 20,
+        now: () => NOW,
+        answerFile: file,
+      });
+      await app.request(`/api/forge/subjects?codebaseId=p&issue=5&${url}`);
+      await file.flush();
+      expect(await readFile(path, 'utf8')).not.toContain(canary);
+      const warned = warn.mock.calls.filter(
+        ([, event]) => event === 'forge_issue_unknown' || event === 'forge_change_state_unknown'
+      );
+      expect(warned.map(([, event]) => event).sort()).toEqual([
+        'forge_change_state_unknown',
+        'forge_issue_unknown',
+      ]);
+      expect(JSON.stringify(warned)).not.toContain(canary);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("a credentialed remote's answers are served after a restart without asking again", async () => {
+    const CREDENTIALED = 'https://user:tok@github.com/acme/app.git';
+    const dir = track(await mkdtemp(join(tmpdir(), 'forge-answers-')));
+    const path = join(dir, 'forge-subjects.json');
+    const server = (file: ReturnType<typeof forgeAnswerFile>, asked: string[]) => {
+      const app = new OpenAPIHono();
+      registerForgeRoutes(app, {
+        remote: async () => CREDENTIALED,
+        deliveredRun: async () => delivered(null),
+        changeMergeState: async () => {
+          asked.push('change');
+          return { url: PR, merged: true, mergedAt: MERGED_AT, number: 112 };
+        },
+        viewWorkItem: async number => {
+          asked.push('issue');
+          return { number, title: 'Learned', state: 'open', url: PR };
+        },
+        waitMs: 20,
+        now: () => NOW,
+        answerFile: file,
+      });
+      return app;
+    };
+    const first = forgeAnswerFile(() => path);
+    const before: string[] = [];
+    await server(first, before).request(`/api/forge/subjects?codebaseId=p&issue=5&${url}`);
+    expect(before.sort()).toEqual(['change', 'issue']);
+    await first.flush();
+
+    const after: string[] = [];
+    const res = await server(
+      forgeAnswerFile(() => path),
+      after
+    ).request(`/api/forge/subjects?codebaseId=p&issue=5&${url}`);
+    const body = forgeSubjectsResponseSchema.parse(await res.json());
+    expect(body.issues[0]?.title).toBe('Learned');
+    expect(body.changes[0]).toMatchObject({ merged: true, mergedAt: MERGED_AT });
+    expect(after).toEqual([]);
+  });
+
+  test('a credential-free remote keeps its exact bytes as a key, case and port included', async () => {
+    const remote = 'https://GIT.EXAMPLE:443/o/r.git';
+    const answerFile = await fileWith({
+      version: 1,
+      issues: { [`${remote}#5`]: { value: issue5, at: NOW } },
+      changes: {
+        [`${remote}|${PR}`]: {
+          value: { url: PR, merged: true, mergedAt: MERGED_AT, number: 112 },
+          at: NOW,
+        },
+      },
+    });
+    const asked: string[] = [];
+    const app = new OpenAPIHono();
+    registerForgeRoutes(app, {
+      remote: async () => remote,
+      deliveredRun: async () => delivered(null),
+      changeMergeState: async () => {
+        asked.push('change');
+        return { url: PR, merged: false, mergedAt: null, number: 112 };
+      },
+      viewWorkItem: async number => {
+        asked.push('issue');
+        return { number, title: 'x', state: 'open', url: PR };
+      },
+      waitMs: 20,
+      now: () => NOW + 1000,
+      answerFile: forgeAnswerFile(() => answerFile),
+    });
+    const res = await app.request(`/api/forge/subjects?codebaseId=p&issue=5&${url}`);
+    const body = forgeSubjectsResponseSchema.parse(await res.json());
+    expect(body.issues[0]?.title).toBe('Kept title');
+    expect(body.changes[0]).toMatchObject({ merged: true, mergedAt: MERGED_AT });
+    expect(asked).toEqual([]);
   });
 
   test('a file that does not parse is an empty cache', async () => {

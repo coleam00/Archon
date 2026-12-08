@@ -178,7 +178,7 @@ function maskGitFailure(cause: unknown, args: readonly string[]): void {
   const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
   for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
     const value = fields[key];
-    if (typeof value === 'string') fields[key] = redactCredentialText(value, addresses);
+    if (typeof value === 'string') fields[key] = redactCredentialText(value, { addresses });
   }
 }
 

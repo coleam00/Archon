@@ -128,13 +128,17 @@ describe('execFileAsync git failures', () => {
   });
 
   it('masks a known address and its password echoed apart from it', async () => {
-    const shown = await failing([
-      '-c',
-      'remote.x.url=https://user:se/cr@et@git.example/acme/app',
-      '-c',
-      'user.name=se/cr@et',
-      ...VERIFY,
-    ]);
+    // The address is an argument; its password reaches only stderr, through an alias.
+    const shown = await failing(
+      ['-c', 'remote.x.url=https://user:se/cr@et@git.example/acme/app', 'leak'],
+      {
+        ...process.env,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'alias.leak',
+        GIT_CONFIG_VALUE_0: '!echo "reached se/cr@et" >&2; exit 1',
+      }
+    );
+    expect(shown).toContain('reached');
     expect(shown).not.toContain('se/cr@et');
   });
 

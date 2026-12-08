@@ -14,10 +14,12 @@
  * is unknown) is kept too, with its time: a restarted server shows it at once and asks again in
  * the background once its shorter life is over, instead of holding a read for a first lookup.
  */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -27,30 +29,29 @@ export interface Kept<T> {
 }
 
 /**
+ * A project remote as the cache keys hold it. The key is exact: two remotes that differ anywhere
+ * get different keys. It never holds what the display mask would hide, because it is written to
+ * the answer file and to warnings. So a remote `maskRemoteCredentials` leaves alone keeps its
+ * bytes, and keys an earlier server stored for it still match; any other remote is keyed by the
+ * digest of its exact bytes. No URL is parsed here: the mask alone decides what may be shown.
+ * A `sha256:` key is itself left alone by the mask, so rebuilding a stored key is idempotent.
+ */
+export function remoteKey(remote: string): string {
+  return maskRemoteCredentials(remote) === remote
+    ? remote
+    : `sha256:${createHash('sha256').update(remote).digest('hex')}`;
+}
+
+/** An issue's cache key: its project's remote as `remoteKey` holds it, and its number. */
+export const issueKey = (remote: string | null, number: number | string): string =>
+  `${remoteKey(remote ?? '')}#${String(number)}`;
+
+/**
  * The most issue answers, and the most change answers, kept in memory and in the file. A
  * board shows a few hundred cards per project and a server serves a handful of projects, so
  * this is far above what a real install reads; it bounds what a caller naming endless distinct
  * URLs or issue numbers can make the server, and its file, hold.
  */
-/**
- * A project remote as the cache keys hold it: exact, not a display mask, so two remotes that
- * differ anywhere keep apart (`acme/one@v2.git`, `acme/two@v2.git`). A URL the WHATWG parser
- * reads a username or password in is keyed by the parser's form of it without them; any other
- * remote, an scp-style one or a URL without credentials, keeps its bytes.
- */
-export function remoteKey(remote: string): string {
-  if (!URL.canParse(remote)) return remote;
-  const url = new URL(remote);
-  if (url.username === '' && url.password === '') return remote;
-  url.username = '';
-  url.password = '';
-  return url.href;
-}
-
-/** An issue's cache key: its project's remote, without credentials, and its number. */
-export const issueKey = (remote: string | null, number: number | string): string =>
-  `${remoteKey(remote ?? '')}#${String(number)}`;
-
 export const ISSUES_KEPT = 5000;
 export const CHANGES_KEPT = 5000;
 
@@ -168,9 +169,12 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       return;
     }
     // An answer a request already settled is newer than the file's.
-    // An issue is keyed by its project's remote, which an older server kept with any
-    // credentials it carried, or masked as `[REDACTED]@`: the key is rebuilt as the route
-    // builds it, so the answer is kept and the credentials are never written back (#286).
+    // An issue's stored key is rebuilt through `issueKey`, as the route builds it. A key an
+    // older server kept with raw credentials (before #286) becomes the digest key, so the
+    // answer is kept and the credentials are never written back; a digest key or a
+    // credential-free remote comes back unchanged. A masked key (`https://***@...`) matches
+    // nothing, since masked keys could collide across projects; it ages out under ISSUES_KEPT.
+    // Change keys load as stored.
     for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
       const number = stored.lastIndexOf('#');
       if (number < 0) continue;

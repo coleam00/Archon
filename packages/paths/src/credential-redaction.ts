@@ -119,8 +119,14 @@ export function redactCredentialValues(
  * Addresses are read first, on the original text: a secret replaced first can break a URL's
  * syntax (an env value equal to `https`) and hide its password from the mask.
  */
-export function redactCredentialText(text: string, addresses: readonly string[] = []): string {
-  return redactCredentialValues(maskRemoteCredentialsInText(text, addresses));
+export function redactCredentialText(
+  text: string,
+  {
+    addresses = [],
+    values = [],
+  }: { addresses?: readonly string[]; values?: readonly string[] } = {}
+): string {
+  return redactCredentialValues(maskRemoteCredentialsInText(text, addresses), values);
 }
 
 /** Characters JSON never escapes, so a run of them reads the same at every nesting level. */
