@@ -14,6 +14,7 @@ import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { runFailedLines } from '@archon/workflows/attention-text';
 import { LAUNCH_FAILED_REASON } from '@archon/workflows/schemas/run-terminal-reason';
+import { prHeadRunMetadataSchema } from '@archon/workflows/schemas/resource-start';
 import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
 import { itemDeps, operator, type Harness } from './item-asks.conformance';
@@ -236,21 +237,31 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
       // its record is refused.
       await store.updateWorkflowRun(onOpen, {
         metadata: {
-          pr_head: { pr: { number: 9 }, commit: 'a'.repeat(40), ref: 'refs/pull/9/head' },
+          // As a `checkout: pr-head` launch records it: it must read as a head.
+          pr_head: prHeadRunMetadataSchema.parse({
+            pr: { repo: { host: 'github.com', path: 'acme/web' }, number: 9 },
+            commit: 'a'.repeat(40),
+            ref: 'refs/pull/9/head',
+          }),
         },
       });
       const restarts = Object.fromEntries(
         (await listed(harness)).flatMap(item =>
-          item.kind === 'run_failed' ? [[item.failedIn.runId, item.restart]] : []
+          item.kind === 'run_failed' ? [[item.failedIn.runId, [item.restart, item.resumable]]] : []
         )
       );
-      expect([restarts[step], restarts[onOpen]]).toEqual(['record', 'binding']);
+      // Neither has a checkout to resume in: each failed before it was prepared.
+      expect([restarts[step], restarts[onOpen]]).toEqual([
+        ['record', false],
+        ['binding', false],
+      ]);
       // A step's launch failure names its restart and its dismissal.
       const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
       if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');
       const lines = runFailedLines(stepEntry).join('\n');
       expect(lines).toContain(`run --supersedes ${step}`);
       expect(lines).toContain(`abandon ${step}`);
+      expect(lines).not.toContain(`resume ${step}`);
       // A step of another workflow on the item closes neither.
       await createOnItem(harness, 'audit', 'pr-7');
       await createOnItem(harness, 'audit', 'pr-9');

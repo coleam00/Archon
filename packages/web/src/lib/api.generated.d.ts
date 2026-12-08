@@ -8869,6 +8869,7 @@ export interface components {
           checkout: string | null;
           /** @enum {string} */
           restart: 'record' | 'binding';
+          resumable: boolean;
         }
       | {
           /** @enum {string} */
@@ -9520,6 +9521,7 @@ export interface components {
             checkout: string | null;
             /** @enum {string} */
             restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -10452,6 +10454,7 @@ export interface components {
             checkout: string | null;
             /** @enum {string} */
             restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -11747,6 +11750,7 @@ export interface components {
             checkout: string | null;
             /** @enum {string} */
             restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -12809,6 +12813,7 @@ export interface components {
                 checkout: string | null;
                 /** @enum {string} */
                 restart: 'record' | 'binding';
+                resumable: boolean;
               }
             | {
                 /** @enum {string} */

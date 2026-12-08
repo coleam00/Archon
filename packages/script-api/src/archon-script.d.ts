@@ -3071,6 +3071,7 @@ declare module 'archon:script' {
       };
       readonly checkout: string | null;
       readonly restart: 'record' | 'binding';
+      readonly resumable: boolean;
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4058,6 +4059,7 @@ declare module 'archon:script' {
         };
         readonly checkout: string | null;
         readonly restart: 'record' | 'binding';
+        readonly resumable: boolean;
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;

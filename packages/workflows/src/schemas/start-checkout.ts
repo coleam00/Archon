@@ -98,6 +98,15 @@ export function restartFrom(run: {
 }
 
 /**
+ * Whether a run can be resumed: only in the checkout it worked in. A run that failed before
+ * its checkout was prepared, as a launch failure can, has none, and the resume route refuses
+ * it; preparing one now would be a new start.
+ */
+export function resumesInCheckout(run: { working_path: string | null }): boolean {
+  return Boolean(run.working_path);
+}
+
+/**
  * Run metadata key of the checkout a run left for the start that follows it later: a run
  * that completed leaving asks while an asks-settled binding with `checkout: "asking-run"`
  * matched it, or any run that completed leaving waits, which a wake binding with

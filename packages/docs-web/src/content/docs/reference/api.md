@@ -622,8 +622,9 @@ only `attention` and `awaiting_response` accept answers. A `stalled` item names 
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
 and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
 one that only observes its item, one on no item or one that failed at launch (`failedIn`,
-`failed`, `checkout`, `restart`, and `item` when it has one; `restart` is `binding` for a run on a
-pull request's head, which `--supersedes` cannot start again); its text is in `lines` too. Outside answerers can submit an
+`failed`, `checkout`, `restart`, `resumable`, and `item` when it has one; `restart` is `binding`
+for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
+false for a run that failed before its checkout was prepared); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
 
 ---

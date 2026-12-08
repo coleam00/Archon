@@ -264,6 +264,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
      * `workflow run --supersedes`, or, for a run on a pull request's head, from its binding.
      */
     restart: z.enum(['record', 'binding']),
+    /**
+     * Whether `workflow resume` accepts the run (`resumesInCheckout`): not one that failed
+     * before its checkout was prepared, as a launch failure can.
+     */
+    resumable: z.boolean(),
   }),
   z.object({
     kind: z.literal('refused_start'),

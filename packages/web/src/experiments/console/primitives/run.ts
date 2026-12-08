@@ -531,7 +531,7 @@ export interface StoppedEntry extends EntryFacts {
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
-  failure: Pick<RunFailedItem, 'failedIn' | 'failed' | 'restart'>;
+  failure: Pick<RunFailedItem, 'failedIn' | 'failed' | 'restart' | 'resumable'>;
 }
 
 export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
@@ -576,8 +576,8 @@ export function toAttentionEntries(
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, failed, restart } = item;
-      return { ...entry, kind: item.kind, failure: { failedIn, failed, restart } };
+      const { failedIn, failed, restart, resumable } = item;
+      return { ...entry, kind: item.kind, failure: { failedIn, failed, restart, resumable } };
     }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);

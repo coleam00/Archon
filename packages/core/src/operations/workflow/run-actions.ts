@@ -8,6 +8,7 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { restartFrom, resumesInCheckout } from '@archon/workflows/schemas/resource-start';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
@@ -181,12 +182,13 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
  * completed nodes.
  *
  * A `workflow:` sub-run gets none, also after its parent was deleted: restarting it alone
- * would run the child outside its parent, and the parent is the run to resume or abandon.
+ * would run the child outside its parent, and the parent is the run to resume or abandon. A
+ * run on a pull request's head gets none either: the restart route refuses it (`restartFrom`).
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return isSubrun(run) ? undefined : supersedesCommand(run.id);
+  return isSubrun(run) || restartFrom(run) === 'binding' ? undefined : supersedesCommand(run.id);
 }
 
 /**
@@ -196,7 +198,7 @@ export function restartCommandFor(
  * names the command that makes one.
  */
 function assertHasCheckout(run: WorkflowRun): void {
-  if (run.working_path) return;
+  if (resumesInCheckout(run)) return;
   const restart = restartCommandFor(run);
   throw notResumableError(
     `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
