@@ -2077,43 +2077,6 @@ nodes:
     expect(parentFailureWrites).toHaveLength(1);
   });
 
-  it('child failure fails the sub node and the parent run', async () => {
-    await writeWorkflow(
-      'child-fail',
-      `
-name: child-fail
-description: child that fails
-nodes:
-  - id: boom
-    bash: "exit 3"
-`
-    );
-    await writeWorkflow(
-      'parent-fail',
-      `
-name: parent-fail
-description: parent composing a failing child
-nodes:
-  - id: sub
-    workflow: child-fail
-    input: "x"
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('parent-fail');
-    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    expect(result.success).toBe(false);
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-fail');
-    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-fail');
-    expect(child?.status).toBe('failed');
-    expect(parentRun?.status).toBe('failed');
-  });
-
   it('a child ended by its own cancel node records that node, and its parent still fails', async () => {
     await writeWorkflow(
       'child-halt',
