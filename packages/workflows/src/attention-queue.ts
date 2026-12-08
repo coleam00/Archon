@@ -140,8 +140,9 @@ const startCheckoutSchema = z.string().nullable();
  * unknown, until it is resumed or abandoned;
  * `run_failed`, which takes no answer, is a failed top-level run that stopped no item: one
  * that observes its item (`observes: true`), until a later run of its workflow on the item, its
- * resume or abandon, or the item's end or merge; or one on no item, until a later top-level run
- * of its workflow on no item in the same project, its resume or abandon;
+ * resume or abandon, or, unless it failed at launch, the item's end or merge; or one on no item,
+ * until a later top-level run of its workflow on no item in the same project, its resume or
+ * abandon;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due

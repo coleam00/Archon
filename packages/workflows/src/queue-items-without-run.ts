@@ -10,7 +10,8 @@
  * (`getItemMerge`); a completed quiet stop is also left out while the item depends on an open
  * item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
  * are left out too: an item at rest asks nothing. A failed run that stopped no item, one that
- * observes its item or one on no item, is listed apart from the stops (`runFailedItems`).
+ * observes its item or one on no item, is listed apart from the stops (`runFailedItems`); one
+ * that failed at launch is listed whatever its item's state.
  */
 import { readRunStopReason } from './schemas/run-metadata';
 import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
@@ -422,8 +423,8 @@ export type RunFailedItemStore = ItemDoneStore &
 
 /**
  * The failed runs that stopped no item, for `AttentionQueueSource.itemsWithoutRun`: a run that
- * observes its item, but for one on an item that needs nothing more (`isItemDone`), and a
- * top-level run on no item. The one rule for the list, the read
+ * observes its item, but for one on an item that needs nothing more (`isItemDone`) unless it
+ * failed at launch, and a top-level run on no item. The one rule for the list, the read
  * by ref and the watch: `listRunFailures` decides what a later run, a resume or an
  * abandon closed. None of them stops its item or says where it stands (`itemStanding`).
  * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
@@ -449,7 +450,10 @@ export async function runFailedItems(
       items.push(run);
       continue;
     }
-    if (await isItemDone(store, run.item_id)) continue;
+    // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
+    // nothing else watches, so the item's state must not hide it.
+    const launchFailed = readRunStopReason(run.metadata)?.reason === 'launch_failed';
+    if (!launchFailed && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await runCodebase(store, run, codebases);
     items.push({
@@ -464,10 +468,9 @@ export async function runFailedItems(
       failedIn: { runId: run.id, workflow: run.workflow_name },
       // A launch failure's error can carry setup output and local paths, and this entry reaches
       // attention watchers, which show such a run only by its fixed reason.
-      failed:
-        readRunStopReason(run.metadata)?.reason === 'launch_failed'
-          ? { error: LAUNCH_FAILED_REASON }
-          : failedStop(run, events.get(run.id) ?? [], []),
+      failed: launchFailed
+        ? { error: LAUNCH_FAILED_REASON }
+        : failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
     });
   }

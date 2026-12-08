@@ -12,6 +12,7 @@ import {
 } from '@archon/workflows/attention-queue';
 import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { readItemOfRun } from '@archon/workflows/item-read';
+import { LAUNCH_FAILED_REASON } from '@archon/workflows/schemas/run-terminal-reason';
 import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
 import { itemDeps, operator, type Harness } from './item-asks.conformance';
@@ -172,6 +173,47 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     });
     expect(await failures(harness)).toEqual([]);
   });
+
+  withHarness(
+    'a launch failure on a done item stays listed until a later run closes it',
+    async harness => {
+      const { store } = harness;
+      const launchFailed = (key: string) =>
+        createOnItem(harness, 'landed', key, true).then(id =>
+          failObserving(harness, id, { exitReason: 'launch_failed' })
+        );
+      const merged = await launchFailed('pr-7');
+      const ended = await launchFailed('pr-8');
+      const projectKey =
+        (await readItemOfRun(itemDeps(harness).queue, merged))?.item.projectKey ?? '';
+      await store.recordItemMerge({
+        projectKey,
+        key: 'pr-7',
+        change: 'https://example.test/pull/7',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      await store.recordItemEnd({
+        itemId: (await store.getWorkflowRun(ended))?.item_id ?? '',
+        key: 'pr-8',
+        reason: 'Not needed.',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
+      expect(
+        (await listed(harness)).flatMap(item => (item.kind === 'run_failed' ? [item] : []))
+      ).toMatchObject([
+        { failedIn: { runId: merged }, failed: { error: LAUNCH_FAILED_REASON } },
+        { failedIn: { runId: ended }, failed: { error: LAUNCH_FAILED_REASON } },
+      ]);
+      // `run --supersedes` starts a later run of the same workflow on the item.
+      await createOnItem(harness, 'landed', 'pr-7', true);
+      expect(await failures(harness)).toEqual([ended]);
+    }
+  );
 
   withHarness(
     'a run with no recorded fact, a scheduled resume or an unknown outcome is not listed',
