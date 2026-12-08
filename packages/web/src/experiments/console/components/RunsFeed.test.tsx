@@ -5,7 +5,7 @@ import type { Run } from '../primitives/run';
 import { RunsFeed, type RunsFeedProps } from './RunsFeed';
 import { activeRuns, visible } from './run-views.test-fixtures';
 
-const { keyOnlyRun, noItemRun } = activeRuns();
+const { keyOnlyRun, noItemRun, titledRun } = activeRuns();
 
 const ORIGIN: NonNullable<Run['startOrigin']> = {
   bindingId: 'research-lane',
@@ -51,6 +51,15 @@ describe('a run a binding started with no message', () => {
       expect(text).toContain('issue-43');
       // The running run on an item, the one on none, and the ended run.
       expect(text.split(LABEL)).toHaveLength(4);
+    });
+
+  for (const view of ['cards', 'rows'] as const)
+    test(`a titled run names its item key beside why it started, in ${view}`, () => {
+      const titled: Run = { ...titledRun, id: 'run-titled', userMessage: '', startOrigin: ORIGIN };
+      const text = feed([titled], view);
+
+      expect(text).toContain('#42 Fix the parser');
+      expect(text).toContain(`issue-42 · ${LABEL}`);
     });
 
   for (const view of ['cards', 'rows'] as const)

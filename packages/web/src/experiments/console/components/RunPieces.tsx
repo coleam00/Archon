@@ -76,7 +76,8 @@ function runHeadline(run: Run): { source: 'title' | 'key' | 'input'; text: strin
  * the whole text as its tooltip. A key is shown whole and wraps: it is the run's subject, and
  * half of one identifies nothing. A title and a key are shown as recorded; neither is parsed,
  * and no forge is read. A run with no message that a binding started also says why, under
- * the headline, as the recent-run row does in the message's place.
+ * the headline, as the recent-run row does in the message's place; under a title, that line
+ * leads with the item's key, so runs of one lane on different items read apart.
  */
 export function RunItemLine({
   run,
@@ -88,6 +89,8 @@ export function RunItemLine({
   const headline = runHeadline(run);
   const origin =
     run.userMessage === '' && run.startOrigin != null ? startOriginLabel(run.startOrigin) : null;
+  // Under a title the key is not shown, and the key is what tells a lane's runs apart.
+  const originKey = headline?.source === 'title' && hasValue(run.itemKey) ? run.itemKey : null;
   if (headline === null && origin === null) return null;
   const referenceEnd = headline?.source === 'title' ? leadingReferenceEnd(headline.text) : 0;
   return (
@@ -109,8 +112,13 @@ export function RunItemLine({
         <span
           data-start-origin
           className="block min-w-0 truncate text-console-11 text-text-tertiary"
-          title={origin}
+          title={originKey === null ? origin : `${originKey} · ${origin}`}
         >
+          {originKey !== null ? (
+            <>
+              <span className="font-mono">{originKey}</span> ·{' '}
+            </>
+          ) : null}
           {origin}
         </span>
       ) : null}
