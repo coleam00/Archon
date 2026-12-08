@@ -1,0 +1,162 @@
+import { describe, expect, test } from 'bun:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { confirmProcessGroupsGone } from './plugin-process';
+import { type OwnedTree, spawnOwnedTree } from './owned-tree';
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+async function until(label: string, check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+function shell(script: string): OwnedTree {
+  return spawnOwnedTree('/bin/sh', ['-c', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
+/** The first line the tree's command writes, as a number: the pid of a child it started. */
+async function firstPid(tree: OwnedTree): Promise<number> {
+  const stdout = tree.child.stdout;
+  if (!stdout) throw new Error('no stdout');
+  const [data] = (await once(stdout, 'data')) as [Buffer];
+  return Number(String(data).trim().split('\n')[0]);
+}
+
+function killIfAlive(pid: number | undefined): void {
+  if (pid !== undefined && alive(pid)) process.kill(pid, 'SIGKILL');
+}
+
+describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
+  test.each([
+    ['exit 7', [7, null]],
+    ['exit 137', [137, null]],
+    ['kill -TERM $$', [null, 'SIGTERM']],
+    ['kill -KILL $$', [null, 'SIGKILL']],
+  ] as const)('reports the command own exit for %p', async (script, expected) => {
+    const tree = shell(script);
+    try {
+      expect(await once(tree.child, 'exit')).toEqual([...expected]);
+    } finally {
+      tree.release();
+    }
+  });
+
+  test('passes stdin and stdout straight through', async () => {
+    const tree = spawnOwnedTree('cat', [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    try {
+      tree.child.stdin?.end('through the tree\n');
+      const [data] = (await once(tree.child.stdout!, 'data')) as [Buffer];
+      expect(String(data)).toBe('through the tree\n');
+      expect(await once(tree.child, 'exit')).toEqual([0, null]);
+    } finally {
+      tree.release();
+    }
+  });
+
+  test('a command that cannot start fails as spawn does', async () => {
+    const tree = spawnOwnedTree('/nonexistent/archon-owned-tree', [], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const [error] = (await once(tree.child, 'error')) as [NodeJS.ErrnoException];
+    expect(error.code).toBe('ENOENT');
+    expect(await tree.stop()).toBe(false);
+  });
+
+  test('stops a child the command left running after it exited and was reaped', async () => {
+    const tree = shell('sleep 30 >/dev/null 2>&1 & echo $!');
+    let leftover: number | undefined;
+    try {
+      leftover = await firstPid(tree);
+      // Output closes while the keeper still holds the group.
+      await once(tree.child, 'close');
+      expect(alive(leftover)).toBe(true);
+      expect(await tree.stop('SIGKILL')).toBe(true);
+      expect(alive(leftover)).toBe(false);
+      await confirmProcessGroupsGone([tree.child.pid!], 2000);
+    } finally {
+      killIfAlive(leftover);
+    }
+  });
+
+  test('catches children the command starts while the stop is under way', async () => {
+    // Bounded, so a failed stop cannot leave an endless fork loop behind.
+    const tree = shell(
+      'i=0; while [ $i -lt 200 ]; do sleep 30 >/dev/null 2>&1 & echo $!; i=$((i+1)); done; wait'
+    );
+    const leader = tree.child.pid!;
+    try {
+      await firstPid(tree);
+      expect(await tree.stop('SIGKILL')).toBe(true);
+      await confirmProcessGroupsGone([leader], 2000);
+    } finally {
+      if (alive(leader)) process.kill(-leader, 'SIGKILL');
+    }
+  });
+
+  test('SIGTERM reaches every member once and leaves the tree owned', async () => {
+    const tree = shell('sleep 30 >/dev/null 2>&1 & echo $!; trap "exit 5" TERM; wait');
+    let leftover: number | undefined;
+    try {
+      leftover = await firstPid(tree);
+      const exited = once(tree.child, 'exit');
+      expect(await tree.stop('SIGTERM')).toBe(true);
+      expect(await exited).toEqual([5, null]);
+      await until('the child to take SIGTERM', () => !alive(leftover!));
+      expect(await tree.stop('SIGKILL')).toBe(true);
+    } finally {
+      killIfAlive(leftover);
+    }
+  });
+
+  test('release ends ownership and leaves what is still running alone', async () => {
+    const tree = shell('sleep 30 >/dev/null 2>&1 & echo $!');
+    let leftover: number | undefined;
+    try {
+      leftover = await firstPid(tree);
+      await once(tree.child, 'exit');
+      tree.release();
+      await expect(tree.stop()).rejects.toThrow('no longer owned');
+      expect(alive(leftover)).toBe(true);
+    } finally {
+      killIfAlive(leftover);
+    }
+  });
+
+  test('the tree ends when its owner dies', async () => {
+    // The owner is the subject: a separate process that is killed without any cleanup.
+    const owner = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { spawnOwnedTree } = await import(${JSON.stringify(require.resolve('./owned-tree'))});
+         const tree = spawnOwnedTree('/bin/sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!; sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+         tree.child.stdout.on('data', data => process.stdout.write(String(tree.child.pid) + ' ' + String(data)));
+         setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] }
+    );
+    let pids: number[] = [];
+    try {
+      const [data] = (await once(owner.stdout!, 'data')) as [Buffer];
+      pids = String(data).trim().split(/\s+/).map(Number);
+      expect(pids.every(alive)).toBe(true);
+      owner.kill('SIGKILL');
+      await until('the owned tree to end', () => !pids.some(alive));
+    } finally {
+      owner.kill('SIGKILL');
+      for (const pid of pids) killIfAlive(pid);
+    }
+  });
+});
