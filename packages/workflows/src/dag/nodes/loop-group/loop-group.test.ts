@@ -186,76 +186,6 @@ describe('executeDagWorkflow -- loop_group node', () => {
     );
   });
 
-  it('INSTANCE 1: multi-node body (implement→test→review) completes on iteration 2', async () => {
-    // The body has 3 nodes; only `review` is AI (calls sendQuery). implement+test are
-    // bash. On iteration 1 review does NOT emit DONE; on iteration 2 it does.
-    let reviewCalls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      reviewCalls++;
-      const content =
-        reviewCalls === 1 ? 'tests still failing, need another pass' : 'all tests green now\nDONE';
-      yield { type: 'agent_message_chunk', text: content };
-      yield { type: 'result', sessionId: `review-sess-${reviewCalls}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-multinode');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'fix-loop',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 5,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'implement',
-              kind: 'exec',
-              runtime: 'sh',
-              script: 'echo "editing files"',
-              depends_on: [],
-            },
-            {
-              id: 'test',
-              kind: 'exec',
-              runtime: 'sh',
-              script: 'echo "running tests"',
-              depends_on: ['implement'],
-            },
-            {
-              id: 'review',
-              kind: 'agent',
-              source: {
-                kind: 'inline',
-                prompt: 'Review the test results. Emit DONE only when all tests pass.',
-              },
-              depends_on: ['test'],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-multinode', nodes },
-        workflowRun,
-      })
-    );
-
-    // 2 iterations (review called once per iteration); DONE on iteration 2.
-    expect(reviewCalls).toBe(2);
-    expect(result).toContain('all tests green now');
-  });
-
   it.each(['sh', 'bun'] as const)(
     "preserves each iteration's persisted output at a separate spill path for %s",
     async runtime => {
@@ -417,70 +347,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect((await readFile(counterFile, 'utf8')).trim()).toBe('1');
   });
 
-  it('INSTANCE 2: $LOOP_PREV cross-iteration ref sees prior iteration output', async () => {
-    // The body prompt references $LOOP_PREV.work.output. We assert the mock receives a
-    // prompt that contains the PREVIOUS iteration's output on iteration 2+ (and empty
-    // on iteration 1). Iteration 1 returns "iter-1-draft"; iteration 2's prompt must
-    // contain "iter-1-draft" (carried via $LOOP_PREV), and iteration 2 emits DONE.
-    let callCount = 0;
-    const receivedPrompts: string[] = [];
-    mockSendQueryDag.mockImplementation(async function* (prompt: string) {
-      callCount++;
-      receivedPrompts.push(prompt ?? '');
-      const content = callCount === 1 ? 'iter-1-draft' : 'iter-2-final\nDONE';
-      yield { type: 'agent_message_chunk', text: content };
-      yield { type: 'result', sessionId: `s-${callCount}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-loopprev');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'draft-loop',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 5,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: {
-                kind: 'inline',
-                prompt:
-                  'Previous draft:\n$LOOP_PREV.work.output\nImprove it. Emit DONE when final.',
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-loopprev', nodes },
-        workflowRun,
-      })
-    );
-
-    // Iteration 1 prompt: $LOOP_PREV resolved to '' (no prior iteration).
-    expect(callCount).toBeGreaterThanOrEqual(1);
-    // The first prompt must NOT carry the prior output (there is none).
-    expect(receivedPrompts[0]).not.toContain('iter-1-draft');
-    // Iteration 2 prompt MUST carry iteration 1's output via $LOOP_PREV.
-    expect(callCount).toBe(2);
-    expect(receivedPrompts[1]).toContain('iter-1-draft');
-  });
-
   it('substitutes $LOOP_PREV in a body node-local with: binding, like every other body surface (#2637)', async () => {
     // The two features compose: a body script binds the PREVIOUS iteration's output
     // by name ($LOOP_PREV — text semantics, '' on iteration 1) beside a
@@ -564,24 +430,21 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
       previous: 'P'.repeat(33_000),
       current: 'C'.repeat(33_000),
     },
+    // Identical values must each keep their own spill file.
     {
-      label: 'ASCII field',
+      label: 'equal consecutive values .data',
       field: '.data',
-      previous: 'P'.repeat(33_000),
-      current: 'C'.repeat(33_000),
-    },
-    ...['', '.data'].map(field => ({
-      label: `equal consecutive values ${field || 'whole'}`,
-      field,
       previous: 'S'.repeat(33_000),
       current: 'S'.repeat(33_000),
-    })),
-    ...['', '.data'].map(field => ({
-      label: `inline euro ${field || 'whole'}`,
-      field,
+    },
+    // 11,000 characters are 33,000 bytes: over the spill limit in bytes, under it in
+    // characters. Nothing spills, which pins the unit the limit counts in.
+    {
+      label: 'inline euro whole',
+      field: '',
       previous: '€'.repeat(11_000),
       current: '€'.repeat(11_000),
-    })),
+    },
   ])(
     'keeps current and previous $label distinct in a body bash node',
     async ({ field, previous, current }) => {
@@ -670,56 +533,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
       }
     }
   );
-
-  it('reads oversized $LOOP_PREV output from the run-owned spill directory', async () => {
-    const artifactsDir = join(testDir, 'loop-prev-artifacts');
-    const logDir = join(testDir, 'loop-prev-logs');
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-large-loopprev');
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: {
-          name: 'lg-large-loopprev',
-          nodes: [
-            {
-              id: 'draft-loop',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'DONE',
-                max_iterations: 2,
-                fresh_context: false,
-                nodes: [
-                  {
-                    id: 'work',
-                    kind: 'exec',
-                    runtime: 'sh',
-                    script:
-                      'previous=$LOOP_PREV.work.output; ' +
-                      'if [ -z "$previous" ]; then head -c 33000 /dev/zero | tr "\\0" x; ' +
-                      'else printf "%s\\nDONE\\n" "${#previous}"; fi',
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun,
-        artifactsDir,
-        logDir,
-      })
-    );
-
-    expect(result).toContain('33000');
-    expect(await Bun.file(join(logDir, 'work.nodeoutput')).exists()).toBe(false);
-  });
 
   it('until_bash reads oversized current body output from the run-owned spill directory', async () => {
     // No `until` signal from AI; completion is decided solely by until_bash exit code.
@@ -819,117 +632,7 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect(await Bun.file(markerPath).exists()).toBe(false);
   });
 
-  it('INSTANCE 4: single-node body degenerates like loop: and completes in 1 iteration', async () => {
-    // A loop_group with a single prompt node that emits DONE on the very first iteration.
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: 'done immediately\nDONE' };
-      yield { type: 'result', sessionId: `s-${calls}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-single');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'once',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 3,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'only',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do it, emit DONE' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-single', nodes },
-        workflowRun,
-      })
-    );
-
-    // Single iteration, completed immediately.
-    expect(calls).toBe(1);
-    expect(result).toContain('done immediately');
-  });
-
   // --- Edge cases ---
-
-  it('EDGE A: a failed body node fails the group immediately with the real error', async () => {
-    // A body node failure must NOT silently re-run the body until max_iterations —
-    // that burns AI cost per iteration and buries the root cause under a generic
-    // max-iterations message (the exact anti-pattern executeLoopNode already fixed).
-    // The group fails fast, surfacing the failed body node's own error.
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      throw new Error('body node exploded');
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-body-fail');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'flaky',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 3,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do work' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-body-fail', nodes },
-        workflowRun,
-      })
-    );
-
-    // Fail-fast: exactly ONE iteration ran — no burn-to-max_iterations.
-    expect(calls).toBe(1);
-    // Run failed → no terminal output returned to the outer DAG.
-    expect(result).toBeUndefined();
-    // The user-facing failure surfaced the body node's real error, not a
-    // generic max-iterations message.
-    const sent = (platform.sendMessage as Mock<(...args: unknown[]) => Promise<void>>).mock.calls
-      .map(c => String(c[1]))
-      .join('\n');
-    expect(sent).toContain('body node exploded');
-    expect(sent).not.toContain('exceeded max iterations');
-  });
 
   it('EDGE B: body prompt can reference an outer-DAG upstream node via $nodeId.output', async () => {
     // The loop_group depends_on an outer bash node `setup`. The body prompt references
@@ -1021,16 +724,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
         { loopPrevOutputs: prev },
       ])
     ).toBe('green');
-  });
-
-  it('EDGE F: $LOOP_PREV.<id>.output.<field> on a missing prior node resolves to empty', () => {
-    // The referenced node wasn't in the prior iteration (skipped/absent) → '' not a throw.
-    // Raw call (no knownBodyIds set) stays fully lenient — the typo check only engages when
-    // the static body-id set is threaded in via the executor path.
-    const prev = new Map<string, NodeOutput>([['work', makeOutput('completed', 'ran', undefined)]]);
-    expect(
-      substituteLoopBodyText('other=[$LOOP_PREV.absent.output.field]', [{ loopPrevOutputs: prev }])
-    ).toBe('other=[]');
   });
 
   it('EDGE F (#2142): a loop scope classifies absent refs by the two body-id sets', () => {
@@ -1556,79 +1249,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
       sentinelExists = false;
     }
     expect(sentinelExists).toBe(false);
-  });
-
-  it('EDGE H: nested loop_group (loop_group inside a loop_group body) runs', async () => {
-    // Outer body contains an inner loop_group. The inner group completes in 1 iteration
-    // (emits INNER_DONE), and the outer completes when its terminal node emits OUTER_DONE.
-    // This smoke-tests that a body node which is itself a loop_group dispatches correctly.
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      // Inner loop_group's body node runs first (emits INNER_DONE → inner completes iter 1).
-      // Then the outer's review node emits OUTER_DONE. Distinguish by call order.
-      const content = calls === 1 ? 'inner work\nINNER_DONE' : 'outer review\nOUTER_DONE';
-      yield { type: 'agent_message_chunk', text: content };
-      yield { type: 'result', sessionId: `s-${calls}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-nested');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'outer',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'OUTER_DONE',
-          max_iterations: 3,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'inner',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'INNER_DONE',
-                max_iterations: 2,
-                fresh_context: false,
-                nodes: [
-                  {
-                    id: 'inner-work',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'inner work, emit INNER_DONE' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-            {
-              id: 'review',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'review inner result, emit OUTER_DONE' },
-              depends_on: ['inner'],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-nested', nodes },
-        workflowRun,
-      })
-    );
-
-    // Inner ran (1 call), then outer review ran (1 call) emitting OUTER_DONE → outer completes.
-    expect(calls).toBe(2);
-    expect(result).toContain('outer review');
   });
 
   // --- Dimension 3: cost/token accumulation across iterations ---

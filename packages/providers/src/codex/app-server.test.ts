@@ -1,3 +1,4 @@
+import { settlesWithin } from '../shared/settles-within';
 import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
@@ -14,7 +15,6 @@ import {
   AppServerConnection,
   ConnectionClosedError,
   JsonRpcError,
-  settlesWithin,
   type Spawner,
 } from './app-server';
 

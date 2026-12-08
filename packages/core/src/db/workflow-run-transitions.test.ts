@@ -511,7 +511,9 @@ describe('workflow run transitions', () => {
       });
 
       const [lockedRead] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(lockedRead).toContain('SELECT status, metadata FROM remote_agent_workflow_runs');
+      expect(lockedRead).toContain(
+        'SELECT status, metadata, item_id, parent_run_id FROM remote_agent_workflow_runs'
+      );
       const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain('metadata = ');
       expect(query).toContain('status NOT IN ($2, $3)');

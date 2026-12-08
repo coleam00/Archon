@@ -49,12 +49,14 @@ import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
-import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
+import type { TransactionQuery } from './resource-slots';
+import { decideClaim, runLimitFact } from './start-facts';
+import { decideStart } from '@archon/workflows/start-admission';
 import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
-import { observerFailedMetadata } from '@archon/workflows/schemas/item-role';
+import { runFailedMetadata } from '@archon/workflows/schemas/item-role';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getWorkflowRunStatus } from './workflow-run-reads';
 import {
@@ -62,7 +64,6 @@ import {
   lockRunCheckout,
   getLog,
   lockedRunRow,
-  normalizeMetadata,
 } from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
@@ -216,10 +217,10 @@ async function insertRunRow(
 export async function createWorkflowRun(data: WorkflowRunInsert): Promise<WorkflowRun> {
   try {
     return await getDatabase().withTransaction(async query => {
-      const full = data.parent_run_id
-        ? await runLimitRefusal(query, data.parent_run_id)
-        : undefined;
-      if (full) throw full;
+      const held = data.parent_run_id
+        ? decideStart({ runLimit: await runLimitFact(query, data.parent_run_id) })
+        : null;
+      if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
       return insertWorkflowRun(query, data);
     });
   } catch (error) {
@@ -267,8 +268,8 @@ export async function claimPendingWorkflowRun(
   return getDatabase().withTransaction(async query => {
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
     await lockRunCheckout(query, id, workingPath ?? null);
-    const held = await claimAdmissionRefusal(query, id, use?.mutatesCheckout !== false);
-    if (held) throw held;
+    // Decided before the write; a held checkout is thrown after it, by `placeClaimedRun`.
+    const checkout = await decideClaim(query, id, { ...use, workingPath });
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();
     const claimed = await query(
@@ -304,10 +305,8 @@ export async function claimPendingWorkflowRun(
       'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
       [id]
     );
-    // Last, because it refuses the start where the others make it wait: a checkout is often
-    // freed by the run the start was waiting for. A throw rolls the claim back.
     return selected.rows[0]
-      ? placeClaimedRun(query, normalizeWorkflowRun(selected.rows[0]), workingPath, use)
+      ? placeClaimedRun(query, normalizeWorkflowRun(selected.rows[0]), workingPath, use, checkout)
       : null;
   });
 }
@@ -547,7 +546,7 @@ export async function failWorkflowRun(
           id,
           JSON.stringify({
             error,
-            ...observerFailedMetadata(normalizeMetadata(locked?.metadata, { workflowRunId: id })),
+            ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined
               ? {
@@ -737,11 +736,7 @@ export async function requestOperatorPause(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const write =
-        row &&
-        operatorPauseRequestWrite(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          requested
-        );
+        row && operatorPauseRequestWrite({ status: row.status, metadata: row.metadata }, requested);
       if (write?.metadata) {
         await query(
           `UPDATE remote_agent_workflow_runs
@@ -774,7 +769,7 @@ export async function pauseWorkflowRunForOperator(
           {
             id,
             status: row.status,
-            metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+            metadata: row.metadata,
           },
           claimId,
           new Date().toISOString()

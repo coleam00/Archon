@@ -30,7 +30,7 @@ import {
   workflowResumeTargetForRun,
 } from '../services/workflow-resume-service';
 import type { WebAdapter } from '../adapters/web';
-import { authorizeConversation, resolveRunActor } from './api-request-auth';
+import { authorizeConversation, authorizeRunAction, resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -300,12 +300,9 @@ export function registerRunControlRoutes(
   registerOpenApiRoute(resumeWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'resume');
+      const authorized = await authorizeRunAction(c, runId, 'resume', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       const checked = await resumeWorkflow(runId, actor);
       const chat = await startingChat(run);
       if (chat.kind === 'elsewhere')
@@ -443,12 +440,9 @@ export function registerRunCleanupRoutes(
   registerOpenApiRoute(deleteWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'delete');
+      const authorized = await authorizeRunAction(c, runId, 'delete', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       if (!TERMINAL_WORKFLOW_STATUSES.includes(run.status)) {
         return apiError(
           c,

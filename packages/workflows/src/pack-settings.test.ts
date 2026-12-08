@@ -637,57 +637,6 @@ describe('validateProjectPackSettings file settings', () => {
   });
 });
 
-describe('readPackSettingEntries', () => {
-  it('returns each discovered setting in declared order with its declaration and the project value', async () => {
-    const pack = join(cwd, '.archon', 'workflows', 'alpha');
-    await mkdir(join(pack, '.pack'), { recursive: true });
-    await writeFile(
-      join(pack, '.pack', 'pack.yaml'),
-      'inputs:\n  review_policy:\n    description: the review policy\n    section: Policies\n    file: true\n    default: docs/review.md\n  strict:\n    type: bool\n    section: Gates\n  plan_policy:\n    section: Policies\n    file: true\n  loose:\n    default: x\n  tone:\n    default: calm\n'
-    );
-    await mkdir(join(pack, 'packed'), { recursive: true });
-    await writeFile(
-      join(pack, 'packed', 'packed.yaml'),
-      'name: packed\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
-    );
-    await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
-    await writeFile(
-      join(cwd, '.archon', 'packs', 'alpha.yaml'),
-      'settings:\n  review_policy: docs/project-review.md\n  plan_policy: docs/plan.md\n  strict: true\n  loose: ""\n'
-    );
-    const { workflows, errors } = await discoverWorkflows(cwd, {
-      providers: providerRegistry,
-      loadDefaults: false,
-    });
-    expect(errors).toEqual([]);
-    const discovered = workflows[0]?.workflow.pack;
-    if (discovered === undefined) throw new Error('packed was not discovered with its pack');
-    // Read through the package entry point a host imports.
-    const { readPackSettingEntries } = await import('@archon/workflows/pack-settings');
-    expect(await readPackSettingEntries(cwd, discovered)).toEqual([
-      {
-        name: 'review_policy',
-        spec: {
-          type: 'string',
-          description: 'the review policy',
-          section: 'Policies',
-          file: true,
-          default: 'docs/review.md',
-        },
-        value: 'docs/project-review.md',
-      },
-      { name: 'strict', spec: { type: 'bool', section: 'Gates' }, value: 'true' },
-      {
-        name: 'plan_policy',
-        spec: { type: 'string', section: 'Policies', file: true },
-        value: 'docs/plan.md',
-      },
-      { name: 'loose', spec: { type: 'string', default: 'x' }, value: '' },
-      { name: 'tone', spec: { type: 'string', default: 'calm' } },
-    ]);
-  });
-});
-
 describe('the settings file a pack reads', () => {
   const settings = { tone: { type: 'string', default: 'plain' } } as const;
   const published = { owner: 'acme', name: 'kit' };

@@ -332,13 +332,11 @@ describe('manage_run — reads', () => {
     expect(await tool.handler({ action: 'get' })).toContain('requires a runId');
   });
 
-  test('get is project-scoped — the lookup is constrained to this codebase', async () => {
-    // The query is scoped to the codebase, so a foreign run never comes back.
+  // Project scoping is proven by the undashed-UUID test, whose lookup answers only for CODEBASE_ID.
+  test('get with no match in the project says so', async () => {
     mockFindByPrefix.mockResolvedValue([]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
-    const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
-    expect(out).toContain('no run found');
-    expect(mockFindByPrefix).toHaveBeenCalledWith('r1abcdef', CODEBASE_ID);
+    expect(await tool.handler({ action: 'get', runId: 'r1abcdef' })).toContain('no run found');
   });
 
   test('get with an ambiguous prefix asks for more characters', async () => {
@@ -543,13 +541,6 @@ describe('manage_run — reads', () => {
     });
   });
 
-  test('get preserves the prior detail shape when outcome is undeclared', async () => {
-    mockFindByPrefix.mockResolvedValue([makeRun({ status: 'completed' })]);
-    const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
-    const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
-    expect(out).not.toContain('authored outcome:');
-  });
-
   test('get does not crash on SQLite rows where timestamps are strings (#2078)', async () => {
     // SQLite hydrates started_at/completed_at as 'YYYY-MM-DD HH:MM:SS' TEXT
     // even though the schema type says Date. formatRunDetail must not call
@@ -643,11 +634,12 @@ describe('manage_run — destructive confirmation gate', () => {
   // This covers the whole DESTRUCTIVE_ACTIONS set so dropping a member is caught.
   test('cancel without confirm previews and does NOT mutate', async () => {
     mockFindByPrefix.mockResolvedValue([makeRun()]);
+    mockCancel.mockClear();
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     const out = await tool.handler({ action: 'cancel', runId: 'r1abcdef' });
     expect(out).toContain('confirm: true');
     expect(out).toContain('irreversible');
-    expect(mockAbandon).not.toHaveBeenCalled();
+    expect(mockCancel).not.toHaveBeenCalled();
   });
 
   test('abandon without confirm previews and does NOT mutate', async () => {

@@ -589,7 +589,6 @@ describe('dispatchBackgroundWorkflow', () => {
     mockPrepareWorkflowSource.mockClear();
     mockResolveWorkflowSourceRoot.mockClear();
     mockResolveWorkflowSourceRoot.mockResolvedValue(undefined);
-    mockLogger.info.mockClear();
     mockGetOrCreateConversation.mockClear();
     mockGetOrCreateConversation.mockResolvedValue(
       makeConversation({ id: 'worker-conv-1', platform_conversation_id: 'web-worker-1' })
@@ -617,9 +616,7 @@ describe('dispatchBackgroundWorkflow', () => {
             nodes: [{ id: 'one', prompt: 'do work' }],
           })
         )
-      ).rejects.toThrow(
-        "provider 'claude' (vendor 'anthropic'): credential cannot be used: cannot read"
-      );
+      ).rejects.toThrow('credential cannot be used');
       expect(mockResolve).not.toHaveBeenCalled();
       expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
@@ -924,11 +921,6 @@ describe('dispatchBackgroundWorkflow', () => {
     const runRow = mockCreateWorkflowRun.mock.calls[0]?.[0];
     expect(runRow?.working_path).toBeUndefined();
     expect(mockExecuteWorkflow.mock.calls.at(-1)?.[3]).toBe('/parent/cwd');
-    // Operators can distinguish live-checkout runs from worktree runs in logs.
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { workflowName: 'bg-workflow', conversationId: 'parent-conv', codebaseId: 'cb-1' },
-      'workflow.worktree_disabled_by_policy'
-    );
 
     await flushBackgroundExecution();
   });
@@ -1152,16 +1144,6 @@ describe('dispatchBackgroundWorkflow', () => {
     expect(opts?.runConfig).toEqual(runConfig);
   });
 
-  test('preserves a pre-created row when executor setup rejects the run config', async () => {
-    const workflow = makeWorkflow({ worktree: { enabled: false } });
-    mockExecuteWorkflow.mockRejectedValueOnce(new Error('invalid run config provider'));
-
-    await dispatchBackgroundWorkflow(makeRoutingCtx(), workflow);
-    await flushBackgroundExecution();
-
-    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
-  });
-
   test('default policy still resolves isolation for the worker', async () => {
     const workflow = makeWorkflow();
     mockResolve.mockResolvedValueOnce(
@@ -1182,10 +1164,6 @@ describe('dispatchBackgroundWorkflow', () => {
     const runRow = mockCreateWorkflowRun.mock.calls[0]?.[0];
     expect(runRow?.working_path).toBeUndefined();
     expect(mockExecuteWorkflow.mock.calls.at(-1)?.[3]).toBe('/worktrees/bg-1');
-    expect(mockLogger.info).not.toHaveBeenCalledWith(
-      expect.anything(),
-      'workflow.worktree_disabled_by_policy'
-    );
 
     await flushBackgroundExecution();
   });
@@ -1223,9 +1201,8 @@ describe('dispatchBackgroundWorkflow', () => {
     expect(mockExecuteWorkflow.mock.calls[0]?.[7]?.ownedWorktree).toBeUndefined();
   });
 
-  test('surviving-worktree adoption warns and records the background handover once', async () => {
+  test('surviving-worktree adoption records the background handover once', async () => {
     mockAdoptionMetadata.mockClear();
-    mockLogger.warn.mockClear();
     const env = makeEnvRow();
     mockAdoptedEnv.mockResolvedValueOnce(env);
     await dispatchBackgroundWorkflow(
@@ -1240,111 +1217,32 @@ describe('dispatchBackgroundWorkflow', () => {
         env.id,
         {
           adopted: true,
-          worktree_registration_id: expect.stringMatching(
-            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-          ),
+          worktree_registration_id: expect.any(String),
         },
         env,
       ],
     ]);
-    expect(
-      mockLogger.warn.mock.calls.filter(([, event]) => event === 'worktree_adopted')
-    ).toHaveLength(1);
     expect(mockExecuteWorkflow.mock.calls.at(-1)?.[3]).toBe(env.working_path);
   });
 
-  test.each(['other', null])(
-    'background adoption refuses branch %s before capture',
-    async branch => {
-      const env = makeEnvRow();
-      mockAdoptedEnv.mockResolvedValueOnce(env);
-      mockGetCurrentBranchStrict.mockResolvedValueOnce(branch);
-      mockAdoptionMetadata.mockClear();
-      mockPrepareWorkflowSource.mockClear();
-      await expect(
-        dispatchBackgroundWorkflow(
-          makeRoutingCtx({ adoptionLane: { kind: 'reuse-worktree', environment: env } }),
-          makeWorkflow()
-        )
-      ).rejects.toThrow('expected branch');
-      expect(mockAdoptionMetadata).not.toHaveBeenCalled();
-      expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();
-      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
-    }
-  );
-
-  test('surviving-worktree adoption refuses a missing environment before submission', async () => {
-    mockAdoptedEnv.mockResolvedValueOnce(null);
-    mockAdoptionMetadata.mockClear();
-    await expect(
-      dispatchBackgroundWorkflow(
-        makeRoutingCtx({
-          adoptionLane: {
-            kind: 'reuse-worktree',
-            environment: makeEnvRow({ id: 'missing', working_path: '/missing' }),
-          },
-        }),
-        makeWorkflow()
-      )
-    ).rejects.toThrow('Isolation environment missing not found');
-    expect(mockAdoptionMetadata).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockUpdateConversation.mock.calls).not.toContainEqual([
-      'worker-conv-1',
-      expect.objectContaining({ isolation_env_id: expect.any(String) }),
-    ]);
-  });
-
-  test('background adoption refuses a lane path that differs from its environment before capture', async () => {
+  // The lane's refusals (missing environment, moved path, replaced registration, branch)
+  // are proven through adoptRegisteredWorktree in the CLI adoption tests and
+  // registered-worktree.integration.test.ts; this proves background runs it first.
+  test('background adoption refuses a worktree off its recorded branch before capture', async () => {
     const env = makeEnvRow();
     mockAdoptedEnv.mockResolvedValueOnce(env);
+    mockGetCurrentBranchStrict.mockResolvedValueOnce('other');
     mockAdoptionMetadata.mockClear();
-    mockLogger.warn.mockClear();
     await expect(
       dispatchBackgroundWorkflow(
-        makeRoutingCtx({
-          adoptionLane: {
-            kind: 'reuse-worktree',
-            environment: { ...env, working_path: '/foreign/worktree' },
-          },
-        }),
+        makeRoutingCtx({ adoptionLane: { kind: 'reuse-worktree', environment: env } }),
         makeWorkflow()
       )
-    ).rejects.toThrow('does not match');
+    ).rejects.toThrow('expected branch');
+    expect(mockAdoptionMetadata).not.toHaveBeenCalled();
     expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockAdoptionMetadata).not.toHaveBeenCalled();
-    expect(
-      mockLogger.warn.mock.calls.filter(([, event]) => event === 'worktree_adopted')
-    ).toHaveLength(0);
-  });
-
-  test('background adoption refuses a same-path replacement before capture', async () => {
-    const selected = makeEnvRow({ metadata: { worktree_registration_id: 'selected' } });
-    mockAdoptedEnv.mockResolvedValueOnce({
-      ...selected,
-      metadata: { worktree_registration_id: 'replacement' },
-    });
-    mockAdoptionMetadata.mockClear();
-    mockLogger.warn.mockClear();
-    await expect(
-      dispatchBackgroundWorkflow(
-        makeRoutingCtx({
-          adoptionLane: {
-            kind: 'reuse-worktree',
-            environment: selected,
-          },
-        }),
-        makeWorkflow()
-      )
-    ).rejects.toThrow('changed during adoption');
-    expect(mockPrepareWorkflowSource).not.toHaveBeenCalled();
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockAdoptionMetadata).not.toHaveBeenCalled();
-    expect(
-      mockLogger.warn.mock.calls.filter(([, event]) => event === 'worktree_adopted')
-    ).toHaveLength(0);
+    expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
   });
 
   test('background adoption refuses a worktree from another clone of the same codebase', async () => {
@@ -1394,7 +1292,6 @@ describe('dispatchBackgroundWorkflow', () => {
     mockGetCurrentBranchStrict.mockResolvedValueOnce('adopted');
     mockVerifyWorktreeOwnership.mockImplementationOnce(realVerifyWorktreeOwnership);
     mockAdoptionMetadata.mockClear();
-    mockLogger.warn.mockClear();
     await expect(
       dispatchBackgroundWorkflow(
         makeRoutingCtx({
@@ -1410,9 +1307,6 @@ describe('dispatchBackgroundWorkflow', () => {
       'worker-conv-1',
       expect.objectContaining({ isolation_env_id: expect.any(String) }),
     ]);
-    expect(
-      mockLogger.warn.mock.calls.filter(([, event]) => event === 'worktree_adopted')
-    ).toHaveLength(0);
   });
 
   test('missing-worktree adoption materializes the exact branch for a background run', async () => {

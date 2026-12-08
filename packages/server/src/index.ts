@@ -167,7 +167,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info('server_starting');
   reportDeploymentShape(chatPlugins);
 
-  // Phase 2: validate the encryption key the moment per-user provider keys are
+  // Validate the encryption key the moment per-user provider keys are
   // enabled, regardless of GitHub App configuration. TOKEN_ENCRYPTION_KEY alone
   // is the gate — a malformed key must fail boot here rather than at the first
   // PUT /api/auth/providers/* (when an operator is already wired in).

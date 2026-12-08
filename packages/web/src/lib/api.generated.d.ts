@@ -8780,7 +8780,7 @@ export interface components {
         }
       | {
           /** @enum {string} */
-          kind: 'observer_failed';
+          kind: 'run_failed';
           ref: string;
           project: {
             key: string;
@@ -9429,7 +9429,7 @@ export interface components {
           }
         | {
             /** @enum {string} */
-            kind: 'observer_failed';
+            kind: 'run_failed';
             ref: string;
             project: {
               key: string;
@@ -10359,7 +10359,7 @@ export interface components {
           }
         | {
             /** @enum {string} */
-            kind: 'observer_failed';
+            kind: 'run_failed';
             ref: string;
             project: {
               key: string;
@@ -11652,7 +11652,7 @@ export interface components {
           }
         | {
             /** @enum {string} */
-            kind: 'observer_failed';
+            kind: 'run_failed';
             ref: string;
             project: {
               key: string;
@@ -12712,7 +12712,7 @@ export interface components {
               }
             | {
                 /** @enum {string} */
-                kind: 'observer_failed';
+                kind: 'run_failed';
                 ref: string;
                 project: {
                   key: string;

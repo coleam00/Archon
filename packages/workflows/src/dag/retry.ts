@@ -155,8 +155,8 @@ export async function runBudgetedAttempt(
  * never retried, and a platform notification before each retry. Used by both the
  * AI-node path in `dispatchAgentNode` and {@link runDeterministicNodeWithRetry} so
  * the backoff math and user-facing wording are defined once and can't drift.
- * `initialOutput` seeds `output` for the unreachable zero-iteration case. Usage is
- * accumulated across failed attempts so a later success still reports all paid work.
+ * Usage is accumulated across failed attempts so a later success still reports all
+ * paid work.
  *
  * Each attempt also writes its OWN terminal event carrying only that attempt's usage,
  * so the event log and this accumulated total agree rather than double-counting: two
@@ -173,10 +173,9 @@ export async function runNodeRetryLoop(
   stepName: string,
   retryConfig: { maxRetries: number; delayMs: number; onError: RetryOnError },
   run: () => Promise<NodeExecutionResult>,
-  initialOutput: NodeExecutionResult,
   iteration?: number
 ): Promise<NodeExecutionResult> {
-  let output = initialOutput;
+  let output: NodeExecutionResult;
   let usage: Pick<NodeExecutionResult, 'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'> = {
     tokensUnknown: false,
   };
@@ -328,11 +327,6 @@ export async function runDeterministicNodeWithRetry(
     stepName,
     retryConfig,
     run,
-    {
-      state: 'failed',
-      output: '',
-      error: 'Node did not execute',
-    },
     iteration
   );
 }

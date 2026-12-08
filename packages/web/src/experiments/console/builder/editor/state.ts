@@ -5,7 +5,7 @@
  * wrapper stamps `Date.now()`.
  *
  * The reducer owns the canonical `BuilderWorkflow` plus the UI-only canvas
- * state PR-1 deliberately excluded from the data layer: positions, selection,
+ * state the data layer deliberately leaves out: positions, selection,
  * undo history, and the clipboard envelope.
  */
 import { VARIANT_REGISTRY } from '../variants';

@@ -7,7 +7,6 @@ export const forgePluginCommandSchema = pluginCommandSchema.extend({
   plugin: forgePluginNameSchema,
   token_env: z.string().min(1).optional(),
 });
-export type ForgePluginCommand = z.infer<typeof forgePluginCommandSchema>;
 
 export const forgeHostPluginSchema = z.union([
   forgePluginNameSchema,

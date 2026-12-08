@@ -5,7 +5,11 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { RunLimitError, WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
+import {
+  ResumeCheckoutHeldError,
+  RunLimitError,
+  WorkflowRunDeleteRefusedError,
+} from '@archon/workflows/store';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
@@ -427,6 +431,25 @@ describe('run limit', () => {
       for (const id of ended) expect(await status(id)).toBe('completed');
     });
   }
+
+  test("a recovery its checkout and the run limit both hold reports the checkout's holder", async () => {
+    await setRunLimit(1);
+    const parent = await running();
+    const child = await hand(parent.id);
+    await store.claimPendingWorkflowRun(child.id, '/checkout/shared');
+    await getDatabase().query(
+      `UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = $2 WHERE id = $1`,
+      [child.id, JSON.stringify({ cancelled_reason: 'fan_out_sibling' })]
+    );
+    await setStatus(parent.id, 'cancelled');
+    // Another tree takes the one place, in the child's checkout.
+    const other = await hand();
+    await store.claimPendingWorkflowRun(other.id, '/checkout/shared');
+    const refused = await refusal(store.recoverCancelledFanOutRun(child.id));
+    expect(refused).toBeInstanceOf(ResumeCheckoutHeldError);
+    expect((refused as Error).message).toContain(other.id);
+    expect(await status(child.id)).toBe('cancelled');
+  });
 
   test('a sub-run created or recovered after its whole tree ended needs room', async () => {
     await setRunLimit(1);

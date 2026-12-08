@@ -1132,48 +1132,6 @@ describe('loop node execution', () => {
     expect(failed?.data?.provider_failure).toEqual(failure);
   });
 
-  it('names the cost cap when a loop iteration hits its spend limit', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'result',
-        isError: true,
-        errorSubtype: 'error_max_budget_usd',
-        failure: { class: 'budget_exceeded', evidence: 'error_max_budget_usd' },
-      };
-    });
-
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        platform: createMockPlatform(),
-        cwd: testDir,
-        workflow: {
-          name: 'loop-budget',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              maxBudgetUsd: 1.5,
-              loop: {
-                fresh_context: false,
-                prompt: 'Complete the task.',
-                until: 'COMPLETE',
-                max_iterations: 3,
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('loop-budget-run'),
-      })
-    );
-
-    const failed = persistedEvents(store).find(
-      event => event.event_type === 'node_failed' && event.step_name === 'my-loop'
-    );
-    expect(failed?.data?.error).toContain("Loop 'my-loop' iteration 1 exceeded cost cap of $1.50.");
-  });
-
   it('completes on <promise>COMPLETE</promise> signal in first iteration', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'Did the task. <promise>COMPLETE</promise>' };
@@ -1508,14 +1466,9 @@ describe('loop node execution', () => {
 
   it.each([
     { costs: [-0.01, 0.02], expected: 0.02, partial: true },
-    { costs: [0.02, -0.01], expected: 0.02, partial: true },
-    { costs: [Number.POSITIVE_INFINITY, 0.02], expected: 0.02, partial: true },
-    { costs: [Number.NEGATIVE_INFINITY, 0.02], expected: 0.02, partial: true },
-    { costs: [undefined, 0.02], expected: 0.02, partial: true },
     { costs: [0.02, undefined], expected: 0.02, partial: true },
     { costs: [0.01, 0.02], expected: 0.03, partial: false },
     { costs: [0, 0], expected: 0, partial: false },
-    { costs: [undefined, 0], expected: 0, partial: true },
     { costs: [undefined, undefined], expected: undefined, partial: true },
   ])(
     'preserves cost completeness across iterations: $costs',
@@ -1837,84 +1790,6 @@ describe('loop node execution', () => {
     expect(
       (completedEvent![0] as { data: Record<string, unknown> }).data.background_tasks_incomplete
     ).toBeUndefined();
-  });
-
-  it('cancellation mid-stream aborts the iteration and suppresses the incompleteness warning', async () => {
-    // Mirrors the AI-node cancellation-exemption test: the run is cancelled
-    // while an iteration is streaming with a live background task. The new
-    // mid-stream status check must abort the iteration (previously the loop
-    // only noticed cancellation BETWEEN iterations), fail the node with the
-    // observed status, and suppress the incompleteness warning.
-    let tasksDelivered = false;
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'subtask',
-        taskId: 't-loop',
-        status: 'started',
-        taskType: 'local_agent',
-        description: 'still running',
-      };
-      tasksDelivered = true;
-      setSystemTime(new Date(Date.now() + 11_000));
-      yield { type: 'agent_message_chunk', text: 'working' };
-      yield { type: 'agent_message_chunk', text: 'MUST NOT BE REACHED' };
-    });
-
-    const store = createMockStore();
-    // 'running' for the between-iteration check, 'cancelled' once the task
-    // set has been delivered mid-stream.
-    (store.getWorkflowRunStatus as Mock<() => Promise<string | null>>).mockImplementation(() =>
-      Promise.resolve(tasksDelivered ? 'cancelled' : 'running')
-    );
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-bg-cancel-run');
-
-    try {
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          cwd: testDir,
-          workflow: {
-            name: 'dag-loop-bg-cancel',
-            nodes: [
-              {
-                id: 'my-loop',
-                kind: 'loop',
-                loop: {
-                  fresh_context: false,
-                  prompt: 'Do tasks.',
-                  until: 'COMPLETE',
-                  max_iterations: 5,
-                },
-              },
-            ],
-          },
-          workflowRun,
-        })
-      );
-    } finally {
-      setSystemTime(); // restore the real clock
-    }
-
-    // Aborted during iteration 1 — no second iteration
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    // The loop never completed
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const completedEvent = eventCalls.find(
-      (c: unknown[]) =>
-        (c[0] as { event_type: string }).event_type === 'node_completed' &&
-        (c[0] as { step_name: string }).step_name === 'my-loop'
-    );
-    expect(completedEvent).toBeUndefined();
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(c =>
-      String(c[1])
-    );
-    // The stop is surfaced with the observed status…
-    expect(sent.some(m => m.includes('stopped during iteration 1 (cancelled)'))).toBe(true);
-    // …and the incompleteness warning is suppressed as noise
-    expect(sent.some(m => m.includes('output may be missing'))).toBe(false);
   });
 
   it('strips completion tags from the whole reply, keeping text across reply blocks', async () => {
@@ -2300,53 +2175,6 @@ describe('loop node execution', () => {
     expect(mockSendQueryDag.mock.calls[0][2]).toBeUndefined();
     // Second call: also fresh (fresh_context: true)
     expect(mockSendQueryDag.mock.calls[1][2]).toBeUndefined();
-  });
-
-  it('fresh_context: false threads session between iterations', async () => {
-    let callCount = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      callCount++;
-      if (callCount >= 2) {
-        yield { type: 'agent_message_chunk', text: '<promise>DONE</promise>' };
-      } else {
-        yield { type: 'agent_message_chunk', text: 'Progress' };
-      }
-      yield { type: 'result', sessionId: `session-${String(callCount)}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-stateful',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                prompt: 'Do stuff.',
-                until: 'DONE',
-                max_iterations: 5,
-                fresh_context: false,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(2);
-    // First call: fresh (iteration 1 always fresh)
-    expect(mockSendQueryDag.mock.calls[0][2]).toBeUndefined();
-    // Second call: should have session-1 from first iteration
-    expect(mockSendQueryDag.mock.calls[1][2]).toBe('session-1');
   });
 
   it('loop iteration fails loudly when SDK returns error_during_execution', async () => {

@@ -3,7 +3,7 @@ import { createLogger } from '@archon/paths';
 import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
-import { observerFailedLines, stalledLines } from '@archon/workflows/attention-text';
+import { runFailedLines, stalledLines } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { z } from 'zod';
 import {
@@ -176,7 +176,7 @@ const HOW_TO_ANSWER = [
   '- kind stalled is a running run whose open calls (calls) made no progress since quietSince. It takes no answer: tell the user what is open; they stop that one process, end the turn with archon workflow end-turn <run.id>, which discards its unfinished work, or keep waiting.',
   '- kind no_waker lists due continuations (paused runs ready to continue) that nothing on this install resumes. It takes no answer: tell the user to start a waker with one of wakeWith; it closes once one passes.',
   '- kind stopped is an item whose last step (stoppedIn) left nothing to move it: an outcome no step followed, with no ask (summary says why), or a start its end or settled asks caused that was refused (limit, refused). It takes no answer: a new step on the item moves it on; a run of a workflow that observes the item (observes: true) does not. One whose failed.outcomeUnknown is set (any failed run, on an item or not, whose named nodes may or may not have done their write) is different: check what they did, then resume or abandon that run; a new run or ending the item does not clear it.',
-  '- kind observer_failed is a failed run (failedIn, failed.error) of a workflow that only observes its item, so the item did not stop. It takes no answer: tell the user what failed; a new run of that workflow on the item (archon workflow run --supersedes <failedIn.runId>) clears it, and so does resuming or abandoning the run.',
+  '- kind run_failed is a failed top-level run (failedIn, failed.error) that stopped no item: it only observes its item (item set), or it ran on no item. It takes no answer: tell the user what failed; a later run of that workflow (on the same item, or for a run on no item in the same project; archon workflow run --supersedes <failedIn.runId>) clears it, and so does resuming or abandoning the run.',
 ].join('\n');
 
 const chooseSchema = z.array(z.string().min(1)).min(1);
@@ -277,8 +277,8 @@ function notAnswered(
           return `attention: item '${ref}' waits for ${result.item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${result.item.deadline}. It takes no answer: the event meets it, a new run of ${result.item.waitingIn.workflow} on the item replaces it, or \`archon workflow answer --withdraw ${ref}\` closes it.`;
         case 'stopped':
           return stoppedText(ref, result.item);
-        case 'observer_failed':
-          return `attention: item '${ref}' is a failed run and takes no answer. ${observerFailedLines(result.item).join('. ')}.`;
+        case 'run_failed':
+          return `attention: item '${ref}' is a failed run and takes no answer. ${runFailedLines(result.item).join('. ')}.`;
         case 'no_waker':
           return `attention: item '${ref}' is ${String(result.item.continuations.length)} due continuation(s) (${result.item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${result.item.wakeWith.join(' or ')}.`;
       }

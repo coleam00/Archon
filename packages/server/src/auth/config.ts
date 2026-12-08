@@ -129,7 +129,7 @@ export function isConversationOwnershipEnforced(env: NodeJS.ProcessEnv = process
  * Keep this in lockstep with the Archon-owned `/api/auth/*` routes:
  *   - `/api/auth/status`            (web-auth status)
  *   - `/api/auth/github` + sub      (per-user GitHub device flow)
- *   - `/api/auth/providers` + sub   (per-user AI-provider keys; sub = PR-3 OAuth)
+ *   - `/api/auth/providers` + sub   (per-user AI-provider keys; sub = OAuth)
  *   - `/api/auth/me/ai-prefs` + sub  (per-user AI prefs: tiers/aliases/default)
  *
  * NOTE: only GET/POST go through the catch-all, so PUT/DELETE on these paths are

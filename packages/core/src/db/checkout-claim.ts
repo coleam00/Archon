@@ -74,20 +74,19 @@ export async function claimCheckout(
 
 /**
  * Give the pending run this transaction just claimed its checkout: the one it recorded, or
- * `workingPath`, which is then recorded (`CheckoutUse`). Throws when it may not work there.
+ * `workingPath`, which is then recorded (`CheckoutUse`). `checkout` is the claim's decision
+ * (`decideClaim`), read before the write. Throws when the run may not work there: a moved
+ * checkout first, then one another run holds.
  */
 export async function placeClaimedRun(
   query: TransactionQuery,
   run: WorkflowRun,
   workingPath: string | undefined,
-  use: CheckoutUse | undefined
+  use: CheckoutUse | undefined,
+  { heldBy, ...checkout }: CheckoutClaim
 ): Promise<CheckoutClaimedRun> {
   const moved = movedCheckoutRefusal(run, workingPath, use);
   if (moved) throw moved;
-  const { heldBy, ...checkout } = await claimCheckout(query, run.id, 'pending', {
-    ...use,
-    workingPath,
-  });
   if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
   if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
   await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [

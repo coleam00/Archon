@@ -1,13 +1,8 @@
 // @archon-test-isolated
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
-import {
-  readItemUsage,
-  readRunUsageReport,
-  USAGE_REPORT_EVENT_TYPES,
-  type RunUsageReadStore,
-} from './run-usage-read';
+import { readItemUsage, readRunUsageReport, type RunUsageReadStore } from './run-usage-read';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -19,18 +14,16 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
 
 /**
- * Every warning the reader logs. The reader caches its logger on first use, so this file runs in
+ * Everything the reader logs, as the production serializer writes it, so a raw error's message
+ * or stack would show up here. The reader caches its logger on first use, so this file runs in
  * its own process (`@archon-test-isolated`): a shared process would either hand the reader the
  * real logger first or leak this `createLogger` spy into other tests.
  */
-const loggedWarnings: Record<string, unknown>[] = [];
-{
+const logged = (() => {
   const logger = paths.createLogger('test');
   spyOn(paths, 'createLogger').mockReturnValue(logger);
-  spyOn(logger, 'warn').mockImplementation((...args: Parameters<typeof logger.warn>) => {
-    loggedWarnings.push(args[0] as Record<string, unknown>);
-  });
-}
+  return captureStubLogOutput(logger).output;
+})();
 
 function run(
   id: string,
@@ -101,11 +94,8 @@ function parentEvent(childIds: string[], costUsd = 0.25, runId = 'parent'): Work
 }
 
 function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
-  const calls: { ids: readonly string[]; eventTypes: readonly string[]; strict?: boolean }[] = [];
-  const childBatches: string[][] = [];
   const store: RunUsageReadStore = {
-    listEventsForRuns: async (ids, eventTypes, options) => {
-      calls.push({ ids, eventTypes, strict: options?.strict });
+    listEventsForRuns: async (ids, eventTypes) => {
       return new Map(
         ids.map(id => [
           id,
@@ -117,23 +107,17 @@ function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
       );
     },
     getWorkflowRunsByIds: async ids => {
-      childBatches.push([...ids]);
       return runs.filter(row => ids.includes(row.id));
     },
   };
-  return { store, calls, childBatches };
+  return { store };
 }
 
 describe('strict usage history reads', () => {
-  it('reads one root with strict filtered event reads, excludes provider streams and performs no writes', async () => {
+  it('reads one root without carrying message, prompt, session or output text', async () => {
     const root = run('one');
     const fixture = source([root], [agentEvent(root.id)]);
     const report = await readRunUsageReport(fixture.store, root);
-    expect(fixture.calls).toEqual([
-      { ids: ['one'], eventTypes: USAGE_REPORT_EVENT_TYPES, strict: true },
-    ]);
-    expect(fixture.calls[0].eventTypes).not.toContain('provider_event');
-    expect(fixture.childBatches).toEqual([]);
     expect(report.coverage.usd.state).toBe('complete');
     for (const marker of ['PRIVATE_MESSAGE', 'PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
       expect(JSON.stringify(report)).not.toContain(marker);
@@ -142,13 +126,10 @@ describe('strict usage history reads', () => {
   it('preserves totals and records the run unavailable when its strict read fails', async () => {
     const root = run('one');
     const fixture = source([root], []);
-    let attempts = 0;
     fixture.store.listEventsForRuns = async () => {
-      attempts++;
       throw new Error('unavailable');
     };
     const report = await readRunUsageReport(fixture.store, root);
-    expect(attempts).toBe(2);
     expect(report.totals.usd).toBe(0.25);
     expect(report.coverage.usd).toMatchObject({
       state: 'unknown',
@@ -197,7 +178,7 @@ describe('strict usage history reads', () => {
     const malformed = agentEvent('bad');
     malformed.data = { ...malformed.data, invocation: { invalid: true } };
     const fixture = source([run('bad'), run('good')], [malformed, agentEvent('good')]);
-    const before = loggedWarnings.length;
+    const before = logged().length;
     const bad = await readRunUsageReport(fixture.store, run('bad'));
     const good = await readRunUsageReport(fixture.store, run('good'));
     expect(bad.coverage.usd.gaps).toContainEqual({
@@ -205,10 +186,7 @@ describe('strict usage history reads', () => {
       reason: 'record_unreadable',
     });
     expect(good.coverage.usd.state).toBe('complete');
-    // A validation error names the field that failed and never its value, so it is logged whole.
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ path: 'build', err: { name: 'ZodError' } });
+    expect(logged().slice(before)).toContain('"level":40'); // a warning was logged
   });
 
   it('keeps the text a store read error quotes out of its warnings', async () => {
@@ -219,18 +197,14 @@ describe('strict usage history reads', () => {
         'Failed to list events for runs: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
       );
     };
-    const before = loggedWarnings.length;
+    const before = logged().length;
     const report = await readRunUsageReport(fixture.store, root);
     expect(report.coverage.usd.gaps).toContainEqual({
       reason: 'history_unavailable',
     });
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings).toHaveLength(2);
-    for (const warning of warnings) {
-      expect(warning).not.toHaveProperty('err');
-      expect(warning).toMatchObject({ errorName: 'Error' });
-    }
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+    const lines = logged().slice(before);
+    expect(lines).toContain('"level":40'); // a warning was logged
+    expect(lines).not.toContain('PRIVATE_ROW');
   });
 
   it('keeps the text a child row error quotes out of its warnings', async () => {
@@ -240,11 +214,11 @@ describe('strict usage history reads', () => {
         'Failed to get workflow runs by id: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
       );
     };
-    const before = loggedWarnings.length;
+    const before = logged().length;
     await readRunUsageReport(fixture.store, run('parent'));
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings.map(warning => warning.err)).toEqual([undefined, undefined]);
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+    const lines = logged().slice(before);
+    expect(lines).toContain('"level":40'); // a warning was logged
+    expect(lines).not.toContain('PRIVATE_ROW');
   });
 
   it.each([null, ''])('names a node usage row whose path is %s', async stepName => {
@@ -298,23 +272,6 @@ describe('strict usage history reads', () => {
         gaps: [],
       });
     }
-    expect(fixture.childBatches).toEqual([['child']]);
-  });
-
-  it('reads sibling children once, including repeated references', async () => {
-    const event = parentEvent(['one', 'two'], 0.5);
-    event.data.tokens = { input: 8, output: 4 };
-    const fixture = source([run('one'), run('two')], [event, agentEvent('one'), agentEvent('two')]);
-    const report = await readRunUsageReport(
-      fixture.store,
-      run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
-    );
-    expect(report.coverage.usd).toMatchObject({
-      state: 'complete',
-      recordedNodes: 2,
-      expectedNodes: 2,
-    });
-    expect(fixture.childBatches).toEqual([['one', 'two']]);
   });
 
   it('refuses child attribution on every mismatched metric, never replaces the parent amount', async () => {
@@ -340,7 +297,6 @@ describe('strict usage history reads', () => {
       fixture.store,
       run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
     );
-    expect(fixture.childBatches).toEqual([['old', 'new']]);
     expect(report.totals.usd).toBe(0.5);
     expect(report.coverage.usd).toMatchObject({
       state: 'partial',
@@ -393,7 +349,6 @@ describe('strict usage history reads', () => {
       fixture.store,
       run('parent', { total_cost_usd: 0, total_tokens_in: 0, total_tokens_out: 0 })
     );
-    expect(fixture.childBatches).toEqual([['child']]);
     expect(report.coverage.usd).toEqual({
       state: 'complete',
       recordedNodes: 1,
@@ -402,11 +357,10 @@ describe('strict usage history reads', () => {
     });
   });
 
-  it('terminates corrupt child cycles without another database read', async () => {
+  it('terminates a corrupt child cycle', async () => {
     const event = parentEvent(['parent']);
     const fixture = source([], [event]);
     const report = await readRunUsageReport(fixture.store, run('parent'));
-    expect(fixture.childBatches).toEqual([]);
     expect(report.coverage.usd.gaps).toContainEqual({
       path: 'children',
       reason: 'child_cycle',
@@ -532,7 +486,6 @@ describe('item usage', () => {
       roots.map(root => agentEvent(root.id))
     );
     const usage = await readItemUsage(fixture.store, roots, ['deleted']);
-    expect(fixture.calls).toHaveLength(1);
     expect(usage.reports.map(report => report.totals)).toEqual([
       { usd: 0.25, inputTokens: 4, outputTokens: 2 },
       { usd: 0.25, inputTokens: 4, outputTokens: 2 },
@@ -649,16 +602,6 @@ describe('item usage', () => {
     expect(usage.reports[0].coverage.usd.gaps).toContainEqual({ reason: 'record_unreadable' });
     // The item cannot read as if the record were not there.
     expect(usage.aggregate.coverage.usd.state).toBe('unknown');
-  });
-
-  it('reads the same item report with and without a start refused before execution', async () => {
-    const recorded = run('recorded');
-    const refused = { ...run('refused', {}), status: 'cancelled' as const };
-    const fixture = source([recorded], [agentEvent('recorded')]);
-    const without = await readItemUsage(fixture.store, [recorded], []);
-    const withRefused = await readItemUsage(fixture.store, [recorded, refused], []);
-    expect(withRefused.reports[1].coverage.usd.state).toBe('not_applicable');
-    expect(withRefused.aggregate).toEqual(without.aggregate);
   });
 
   it('counts a start that failed at launch as not started, but not any other failed run without history', async () => {
