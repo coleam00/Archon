@@ -747,6 +747,45 @@ nodes:
       })
     ).toThrow("Node 'body' (provider 'codex') names allowed_tools/denied_tools");
   });
+
+  // A `loop:` names the same ignored fields a loop_group does, but it calls the provider
+  // on every iteration, so a required capability it names must still fail the run before
+  // the first one rather than be exempted as inert.
+  it('refuses a loop that names a skill its provider cannot load, before its first iteration', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-loop-capability-'));
+    try {
+      mockSendQueryDag.mockClear();
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: {
+              name: 'loop-skills',
+              nodes: [
+                {
+                  id: 'grind',
+                  kind: 'loop',
+                  provider: 'codex',
+                  skills: ['required-skill'],
+                  loop: {
+                    prompt: 'work',
+                    fresh_context: false,
+                    max_iterations: 3,
+                    until: 'COMPLETE',
+                  },
+                },
+              ],
+            },
+            workflowRun: makeWorkflowRun('loop-capability'),
+          })
+        )
+      ).rejects.toThrow("Node 'grind' (provider 'codex') names skills");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    } finally {
+      await removeTempTree(testDir);
+    }
+  });
 });
 
 describe('composed fan-out bodies reach the run preflight', () => {

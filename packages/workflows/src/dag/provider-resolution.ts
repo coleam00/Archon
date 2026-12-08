@@ -22,7 +22,6 @@ import {
   type EffortLevel,
   type NodeMcp,
   type NodeSkill,
-  ignoredFieldsForNode,
   mcpDeclaration,
   skillDeclaration,
 } from '../schemas';
@@ -41,6 +40,7 @@ import {
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
 import type { RunLayersContext, WorkflowLevelOptions } from './run-context';
+import { providerInvocation } from './provider-invocation';
 import type { ScopedCapabilityMismatch } from './capability-preflight';
 
 export function applyPresetOptions(
@@ -672,9 +672,8 @@ export type ScopedCapability = (typeof SCOPED_CAPABILITIES)[number];
 
 /**
  * The YAML fields that name each scoped capability, as an author writes them and as
- * `ignoredFieldsForNode` lists them. A kind that ignores a field reads nothing from it, so
- * {@link namesScopedCapability} consults this list against the kind's ignored fields
- * instead of restating which kinds read what.
+ * `ignoredFieldsForNode` lists them, so {@link scopedCapabilityField} reports one
+ * author-facing label per capability rather than the internal axis name.
  */
 const SCOPED_CAPABILITY_FIELDS: Record<ScopedCapability, readonly string[]> = {
   mcp: ['mcp'],
@@ -691,11 +690,12 @@ export function scopedCapabilityField(capability: ScopedCapability): string {
 }
 
 export function namesScopedCapability(node: DagNode, capability: ScopedCapability): boolean {
-  // A kind that ignores the field never applies it, and the loader already warned, so
-  // refusing here would refuse a field no node in the run reads.
-  const ignored = ignoredFieldsForNode(node)?.fields;
-  if (ignored !== undefined && SCOPED_CAPABILITY_FIELDS[capability].some(f => ignored.includes(f)))
-    return false;
+  // Only a kind that never invokes a provider with its own fields is exempt: nothing
+  // spends there, and the loader already warned that the field is ignored. A `loop:`
+  // ignores `mcp`/`skills`/`plugins`/`tools`/`agents` exactly as a gate does, but it
+  // calls the provider on every iteration, so a required capability it names and drops
+  // must still fail the run before the first one.
+  if (providerInvocation(node).kind !== 'invokes') return false;
   switch (capability) {
     case 'mcp':
       return 'mcp' in node && mcpDeclaration(node.mcp)?.optional === false;
