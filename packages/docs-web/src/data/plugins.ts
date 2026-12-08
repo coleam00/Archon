@@ -160,7 +160,10 @@ export async function discoverPlugins({
       });
     }
   }
-  return plugins.sort((a, b) => a.id.localeCompare(b.id));
+  // Catalog order: the name printed on each card, then id for plugins that share a name.
+  return plugins.sort(
+    (a, b) => a.manifest.name.localeCompare(b.manifest.name) || a.id.localeCompare(b.id)
+  );
 }
 
 let index: Promise<ListedPlugin[]> | undefined;

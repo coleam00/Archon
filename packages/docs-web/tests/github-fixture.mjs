@@ -65,11 +65,14 @@ export function fixtureResponse(url) {
       ? []
       : [{ name: 'v1.0.0' }];
   if (pathname.includes('/git/blobs/')) {
+    // untagged-pack's name sorts before its id does, so name order differs from id order.
     const manifest = pathname.includes('invalid-pack')
       ? { ...pack, schemaVersion: 99 }
       : pathname.includes('archived-forge')
         ? forge
-        : pack;
+        : pathname.includes('untagged-pack')
+          ? { ...pack, name: 'automation-kit' }
+          : pack;
     return {
       encoding: 'base64',
       content: Buffer.from(JSON.stringify(manifest)).toString('base64'),

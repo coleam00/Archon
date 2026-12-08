@@ -17,27 +17,28 @@ const plugins = await getPluginIndex();
   )}
   <div id="plugin-list">
     {plugins.map(plugin => (
-      <article data-id={plugin.id} data-stars={plugin.stars} data-pushed={plugin.pushedAt}>
+      <article data-stars={plugin.stars} data-pushed={plugin.pushedAt}>
         <h2><a href={`/plugins/${plugin.id}/`}>{plugin.manifest.name}</a></h2>
         <PluginMetadata plugin={plugin} />
       </article>
     ))}
   </div>
   <script>
-    // The page renders in id order; this only reorders the rendered articles by their data attributes.
+    // The build renders the catalog in name order (discoverPlugins owns it), so Name restores the
+    // rendered order. Stars and Last push sort a copy of it by the article's data attributes; the
+    // sort is stable, so ties keep name order.
     const select = document.querySelector<HTMLSelectElement>('#plugin-sort');
     const list = document.querySelector<HTMLElement>('#plugin-list');
     if (select && list) {
+      const rendered = Array.from(list.querySelectorAll<HTMLElement>(':scope > article'));
+      const by: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
+        stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars),
+        // ISO 8601 UTC timestamps order correctly as strings.
+        pushed: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? ''),
+      };
       select.addEventListener('change', () => {
-        const articles = Array.from(list.querySelectorAll<HTMLElement>(':scope > article'));
-        const id = (a: HTMLElement, b: HTMLElement) => (a.dataset.id ?? '').localeCompare(b.dataset.id ?? '');
-        const order: Record<string, (a: HTMLElement, b: HTMLElement) => number> = {
-          name: id,
-          stars: (a, b) => Number(b.dataset.stars) - Number(a.dataset.stars) || id(a, b),
-          // ISO 8601 UTC timestamps compare correctly as strings.
-          pushed: (a, b) => (b.dataset.pushed ?? '').localeCompare(a.dataset.pushed ?? '') || id(a, b),
-        };
-        list.append(...articles.sort(order[select.value] ?? id));
+        const compare = by[select.value];
+        list.append(...(compare ? [...rendered].sort(compare) : rendered));
       });
     }
   </script>

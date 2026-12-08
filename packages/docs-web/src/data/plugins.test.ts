@@ -25,13 +25,14 @@ function fixture() {
 test('topic search includes tagged forks and lists root and nested plugins at a frozen commit', async () => {
   const { options, requests, messages } = fixture();
   const plugins = await discoverPlugins(options);
+  // Ordered by manifest name, then id for the two review-kit plugins.
   expect(plugins.map(plugin => plugin.id)).toEqual([
+    'test-author/untagged-pack',
     'test-author/archived-forge',
     'test-author/test-pack',
     'test-author/test-pack/packs/second',
-    'test-author/untagged-pack',
   ]);
-  expect(plugins[0]).toMatchObject({
+  expect(plugins[1]).toMatchObject({
     archived: true,
     stars: 3,
     pushedAt: '2024-02-01T00:00:00Z',
@@ -43,13 +44,13 @@ test('topic search includes tagged forks and lists root and nested plugins at a 
     manifest: { kind: 'workflow-pack' },
     installCommand: 'archon plugin add test-author/untagged-pack',
   });
-  expect(plugins[2]).toMatchObject({
+  expect(plugins[3]).toMatchObject({
     commit,
     installCommand: 'archon plugin add test-author/test-pack/packs/second',
     sourceUrl: `https://github.com/test-author/test-pack/tree/${commit}/packs/second`,
   });
   // Plugins in one repository carry that repository's signals.
-  for (const plugin of plugins.slice(1, 3))
+  for (const plugin of plugins.slice(2))
     expect(plugin).toMatchObject({ stars: 42, pushedAt: '2026-11-30T12:00:00Z' });
   expect(requests.some(url => url.includes('git/trees/' + commit))).toBe(true);
   expect(
@@ -67,8 +68,8 @@ test('denylist excludes repositories before reading their manifests, ignoring ca
     deniedRepositories: ['TEST-AUTHOR/TEST-PACK'],
   });
   expect(plugins.map(plugin => plugin.id)).toEqual([
-    'test-author/archived-forge',
     'test-author/untagged-pack',
+    'test-author/archived-forge',
   ]);
   expect(requests.some(url => url.includes('/repos/test-author/test-pack/'))).toBe(false);
   expect(messages).toContain('[plugins] Skipping test-author/test-pack: denylisted repository');
@@ -84,8 +85,8 @@ test('an empty repository is skipped, and a 409 elsewhere still fails the build'
         : options.fetch(url, init),
   });
   expect(plugins.map(plugin => plugin.id)).toEqual([
-    'test-author/archived-forge',
     'test-author/untagged-pack',
+    'test-author/archived-forge',
   ]);
   expect(messages).toContain('[plugins] Skipping test-author/test-pack: empty repository');
 
@@ -142,15 +143,17 @@ for (const [field, value] of [
   ['stargazers_count', null],
   ['pushed_at', undefined],
   ['pushed_at', null],
+  ['stargazers_count', -1],
+  ['pushed_at', 'yesterday'],
 ] as const) {
-  test(`a search item with ${field} ${value === null ? 'null' : 'missing'} fails the build`, async () => {
+  test(`a search item with ${field} ${value === undefined ? 'missing' : JSON.stringify(value)} fails the build`, async () => {
     await expect(
       discoverPlugins({
         log: () => {},
         fetch: async url => {
           if (!url.includes('/search/')) return Response.json(fixtureResponse(url));
           const { [field]: _, ...item } = searchItems['test-author/test-pack'];
-          const items = [value === null ? { ...item, [field]: null } : item];
+          const items = [value === undefined ? item : { ...item, [field]: value }];
           return Response.json({ total_count: 1, incomplete_results: false, items });
         },
       })
