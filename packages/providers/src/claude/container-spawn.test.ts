@@ -3,7 +3,12 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcess } from 'child_process';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { buildDockerExecArgs, buildContainerSpawn, type Spawner } from './container-spawn';
+import {
+  buildDockerExecArgs,
+  buildDockerExecPrefix,
+  buildContainerSpawn,
+  type Spawner,
+} from './container-spawn';
 
 const CTX = { kind: 'container' as const, containerId: 'cid-123' };
 
@@ -53,6 +58,17 @@ function recordingSpawner(): Spawner & {
 }
 
 const PIDFILE = '/tmp/archon-claude-test.pid';
+
+describe('buildDockerExecPrefix', () => {
+  test('emits exec -i, then -u, then -w, then the container env args, then the container id', () => {
+    const args = buildDockerExecPrefix({ ...CTX, execUser: 'runner' }, '/w', {
+      KEEP: '1',
+      PATH: '/host/bin',
+      UNSET: undefined,
+    });
+    expect(args).toEqual(['exec', '-i', '-u', 'runner', '-w', '/w', '-e', 'KEEP=1', 'cid-123']);
+  });
+});
 
 describe('buildDockerExecArgs', () => {
   test('builds docker exec -i with cwd, env flags, container id, pid-wrapped claude, and args', () => {

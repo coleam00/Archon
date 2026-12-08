@@ -96,7 +96,7 @@ export {
   systemPromptInputSchema,
   systemPromptText,
   type AgentDefinition,
-  CONTAINER_ENV_DENYLIST,
+  containerEnvArgs,
   defineNativeToolInputSchema,
   type MessageChunk,
   type ResultChunk,

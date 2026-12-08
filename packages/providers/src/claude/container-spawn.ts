@@ -24,7 +24,7 @@ import { spawn, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
 import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import type { ExecutionContext } from '../types';
-import { CONTAINER_ENV_DENYLIST } from '../types';
+import { containerEnvArgs } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 
 /**
@@ -147,11 +147,7 @@ export function buildDockerExecPrefix(
   const args = ['exec', '-i'];
   if (execContext.execUser) args.push('-u', execContext.execUser);
   if (cwd) args.push('-w', cwd);
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
-    args.push('-e', `${key}=${value}`);
-  }
-  args.push(execContext.containerId);
+  args.push(...containerEnvArgs(env), execContext.containerId);
   return args;
 }
 

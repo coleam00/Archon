@@ -3,7 +3,7 @@ import { confirmProcessGroupsGone, terminateTree } from '@archon/paths/plugin-pr
 import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
-import { CONTAINER_ENV_DENYLIST } from '@archon/provider-contract';
+import { containerEnvArgs } from '@archon/provider-contract';
 import { execFileAsync } from '@archon/git';
 import {
   collectCredentialValues,
@@ -40,13 +40,12 @@ export function buildSubprocessDockerArgs(
   const dockerArgs = ['exec', '-w', options.cwd];
   if (options.input !== undefined) dockerArgs.push('-i');
   if (execContext.execUser) dockerArgs.push('-u', execContext.execUser);
-  for (const [key, value] of Object.entries(options.env)) {
-    // Skip the denylist (PATH/HOME/…): a project env var must not clobber the
-    // in-container binary/home resolution — same policy as the Claude spawn path.
-    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
-    dockerArgs.push('-e', `${key}=${value}`);
-  }
-  dockerArgs.push(execContext.containerId, containerCommandName(cmd), ...args);
+  dockerArgs.push(
+    ...containerEnvArgs(options.env),
+    execContext.containerId,
+    containerCommandName(cmd),
+    ...args
+  );
   return dockerArgs;
 }
 

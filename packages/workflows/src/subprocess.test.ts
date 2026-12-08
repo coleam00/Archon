@@ -737,4 +737,26 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
     expect(joined).not.toContain('PWD=/x');
     expect(joined).toContain('KEEP=1'); // non-denylisted keys still forwarded
   });
+
+  it('emits exec -w, then -i for stdin, then -u, then the container env args, then the command', () => {
+    const args = buildSubprocessDockerArgs({ ...CTX, execUser: 'runner' }, 'bash', ['-c', 'true'], {
+      cwd: '/w',
+      env: { KEEP: '1', PATH: '/host/bin', UNSET: undefined },
+      input: '',
+    });
+    expect(args).toEqual([
+      'exec',
+      '-w',
+      '/w',
+      '-i',
+      '-u',
+      'runner',
+      '-e',
+      'KEEP=1',
+      'cid-9',
+      'bash',
+      '-c',
+      'true',
+    ]);
+  });
 });
