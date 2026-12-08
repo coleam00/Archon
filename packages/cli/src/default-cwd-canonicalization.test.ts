@@ -36,8 +36,6 @@ const CANONICALIZING_SITES = [
   // The pre-dispatch project gate — the reader that decides whether a command
   // may run at all in a non-git directory.
   'packages/cli/src/run-cli.ts',
-  // `archon doctor`'s folder-project check.
-  'packages/cli/src/commands/doctor-folder-project.ts',
 ] as const;
 
 /**

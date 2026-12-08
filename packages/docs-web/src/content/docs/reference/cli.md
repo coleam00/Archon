@@ -43,7 +43,7 @@ After you pick the default assistant, the wizard offers an optional default chat
 
 ### `doctor`
 
-Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, workspace writability, bundled defaults, folder-project detection (contained repos, when run from one), the target repo `.env` keys kept out of runs, telemetry state, AI credentials connected in Archon, and adapter token pings (Slack, best-effort). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
+Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, telemetry state, AI credentials connected in Archon, and adapter token pings (Slack, best-effort). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
 
 ```bash
 archon doctor
@@ -3804,6 +3804,12 @@ stderr. `--json` and `workflow logs` print no logs at all, except the `env.cwd_k
 
 `archon serve` is the exception: its logs are its output, so it logs at `info` (or debug with `--verbose`) on stdout,
 as the server does when started directly.
+
+Every log line is masked before it is written: a GitHub token Archon minted or selected (an App
+installation token, a per-user token, the token a forge operation uses) and the value of every
+environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET` or
+`PASSWORD`, and `DATABASE_URL`) show as `[REDACTED]`. Values shorter than 8 characters are not
+masked this way.
 
 Workflow definition problems, such as deprecated or unknown keys, are reported by
 `archon validate workflows`, inline under the workflow in `workflow list`, and on stderr

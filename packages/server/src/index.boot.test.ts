@@ -440,15 +440,8 @@ describe('server conversation admission configuration', () => {
       env: '5',
       limit: 5,
     },
-    {
-      name: 'invalid environment preserves YAML',
-      yaml: 'concurrency:\n  maxConversations: 3\n',
-      env: 'abc',
-      limit: 3,
-    },
     { name: 'default', yaml: '', env: undefined, limit: 10 },
     { name: 'environment only', yaml: '', env: '4', limit: 4 },
-    { name: 'invalid environment preserves default', yaml: '', env: 'abc', limit: 10 },
   ])('$name admits $limit conversations', async ({ yaml, env, limit }) => {
     const configPath = join(pluginsDir, 'config.yaml');
     await writeFile(configPath, yaml);
@@ -489,6 +482,36 @@ describe('server conversation admission configuration', () => {
       delete process.env.MAX_CONCURRENT_CONVERSATIONS;
     }
   });
+
+  test.each(['0', 'abc', '2.5', '5abc', '-1', ''])(
+    'invalid MAX_CONCURRENT_CONVERSATIONS %s stops startup before listening',
+    async value => {
+      process.env.MAX_CONCURRENT_CONVERSATIONS = value;
+      // Another environment value the error must not repeat.
+      process.env.CODEX_ACCESS_TOKEN = 'sentinel-env-value';
+      clearConfigCache();
+      mockRegisterApiRoutes.mockClear();
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        const error = await startServer({ port: 12345, skipPlatformAdapters: true }).catch(
+          (err: unknown) => err
+        );
+        expect(error).toBeInstanceOf(InvalidConfigError);
+        const message = (error as Error).message;
+        expect(message).toContain(`MAX_CONCURRENT_CONVERSATIONS='${value}'`);
+        expect(message).toContain('must be a positive whole number');
+        expect(message).not.toContain('sentinel-env-value');
+        expect(mockRegisterApiRoutes).not.toHaveBeenCalled();
+        expect(serveSpy).not.toHaveBeenCalled();
+      } finally {
+        serveSpy.mockRestore();
+        clearConfigCache();
+        delete process.env.MAX_CONCURRENT_CONVERSATIONS;
+        delete process.env.CODEX_ACCESS_TOKEN;
+      }
+    }
+  );
 
   test.each(['-1', '1.5', 'abc', 'true', '{}', '[]', '.inf', '0', 'null', '.nan'])(
     'invalid global YAML maxConversations %s stops startup before admitting conversations',
