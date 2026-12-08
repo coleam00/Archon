@@ -492,6 +492,24 @@ describe('toRun — durable wait', () => {
       label: 'Answered, continuing',
     },
     {
+      // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
+      name: 'node attention unanswered without server attention',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      label: 'Paused',
+    },
+    {
       name: 'node usage limit',
       wait: {
         owner: 'node',
@@ -562,6 +580,20 @@ describe('toRun — durable wait', () => {
       expect(runStatusLabel(r)).toBe(waitCase.label);
     });
   }
+});
+
+test('an operator pause reads as one, not as a wait for approval', () => {
+  const requested = { by: null, via: 'cli', at: '2026-08-25T09:00:00.000Z', fromRun: null };
+  const r = toRun(
+    raw({
+      id: 'r1',
+      workflow_name: 'durable-wait',
+      status: 'paused',
+      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      attention: null,
+    })
+  );
+  expect(runStatusLabel(r)).toBe('Paused by operator');
 });
 
 describe('stop reason', () => {
