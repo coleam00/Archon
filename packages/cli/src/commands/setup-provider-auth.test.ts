@@ -11,6 +11,7 @@ import {
   PI_BACKENDS,
   PI_DEFAULT_MODELS,
   piBackendEnvVar,
+  readSavedPiModel,
 } from './setup-provider-auth';
 import * as providerAuth from './setup-provider-auth';
 import { SetupExit } from './setup-shared';
@@ -130,7 +131,10 @@ describe('Pi backend key variables', () => {
       .mockResolvedValueOnce('apiKey');
     const password = spyOn(prompts, 'password').mockResolvedValue('hf-key');
     try {
-      expect(await collectPiConfig()).toMatchObject({ apiKey: 'hf-key', apiKeyEnvVar: 'HF_TOKEN' });
+      expect(await collectPiConfig(undefined)).toMatchObject({
+        apiKey: 'hf-key',
+        apiKeyEnvVar: 'HF_TOKEN',
+      });
     } finally {
       select.mockRestore();
       password.mockRestore();
@@ -170,7 +174,7 @@ describe('collectPiConfig', () => {
     saveModel('openai/gpt-4o');
     const select = answerAll('xai', 'keep', 'piLogin');
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'openai/gpt-4o',
       apiKeyEnvVar: 'OPENAI_API_KEY',
       apiKeyEnvVars: ['OPENAI_API_KEY'],
@@ -191,7 +195,7 @@ describe('collectPiConfig', () => {
     saveModel('openai/gpt-4o');
     answerAll('xai', 'switch', 'piLogin');
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'xai/grok-4.7',
       apiKeyEnvVar: 'XAI_API_KEY',
       apiKeyEnvVars: ['XAI_API_KEY'],
@@ -203,7 +207,9 @@ describe('collectPiConfig', () => {
     saveModel('xai/grok-4.5');
     const select = answerAll('xai', 'keep', 'piLogin');
 
-    expect(await collectPiConfig()).toMatchObject({ model: 'xai/grok-4.5' });
+    expect(await collectPiConfig(await readSavedPiModel())).toMatchObject({
+      model: 'xai/grok-4.5',
+    });
     expect(select.mock.calls[1]?.[0]).toMatchObject({ initialValue: 'keep' });
   });
 
@@ -211,7 +217,10 @@ describe('collectPiConfig', () => {
     saveModel('xai/grok-4.7');
     answerAll('xai', 'piLogin');
 
-    expect(await collectPiConfig()).toMatchObject({ model: 'xai/grok-4.7', piLogin: true });
+    expect(await collectPiConfig(await readSavedPiModel())).toMatchObject({
+      model: 'xai/grok-4.7',
+      piLogin: true,
+    });
   });
 
   it('stops setup when the model question is cancelled', async () => {
@@ -221,21 +230,18 @@ describe('collectPiConfig', () => {
     spies.push(spyOn(prompts, 'isCancel').mockImplementation(value => value === cancelled));
     spies.push(spyOn(prompts, 'cancel').mockImplementation(() => undefined));
 
-    await expect(collectPiConfig()).rejects.toBeInstanceOf(SetupExit);
+    await expect(collectPiConfig(await readSavedPiModel())).rejects.toBeInstanceOf(SetupExit);
   });
 
-  it('stops before asking about the saved model when another config block fails validation', async () => {
+  it('stops setup when another config block fails validation, before any question', async () => {
     // loadGlobalConfig refuses `tiers.bad`, and so would the model write: stop and save nothing.
     const configPath = join(home, 'config.yaml');
     const content = 'assistants:\n  pi:\n    model: openai/gpt-4o\ntiers:\n  bad: 3\n';
     writeFileSync(configPath, content);
     const cancel = spyOn(prompts, 'cancel').mockImplementation(() => undefined);
     spies.push(cancel);
-    spies.push(spyOn(prompts, 'password').mockResolvedValue(''));
-    const select = answerAll('xai');
 
-    await expect(collectPiConfig()).rejects.toBeInstanceOf(SetupExit);
-    expect(select).toHaveBeenCalledTimes(1);
+    await expect(readSavedPiModel()).rejects.toBeInstanceOf(SetupExit);
     expect(cancel).toHaveBeenCalledWith(expect.stringContaining(configPath));
     expect(cancel).toHaveBeenCalledWith(expect.stringContaining('tiers.bad'));
     expect(readFileSync(configPath, 'utf-8')).toBe(content);
@@ -249,7 +255,7 @@ describe('collectPiConfig', () => {
     const info = spyOn(prompts.log, 'info').mockImplementation(() => undefined);
     spies.push(info);
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'amazon-bedrock/anthropic.claude-sonnet-4',
       piLogin: false,
       // No key variable, so there is no name for the credential check to look for.
@@ -283,7 +289,7 @@ describe('collectPiConfig', () => {
     const password = spyOn(prompts, 'password').mockResolvedValue('');
     spies.push(password);
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'xai/grok-4.7',
       apiKeyEnvVar: 'XAI_API_KEY',
       apiKeyEnvVars: ['XAI_API_KEY'],
@@ -320,7 +326,7 @@ describe('collectPiConfig', () => {
       const password = spyOn(prompts, 'password').mockResolvedValue('');
       spies.push(password);
 
-      const config = await collectPiConfig();
+      const config = await collectPiConfig(await readSavedPiModel());
       expect(config).toEqual({
         model: 'openrouter/qwen/qwen3-coder',
         apiKeyEnvVar: 'OPENROUTER_API_KEY',
@@ -348,7 +354,7 @@ describe('collectPiConfig', () => {
     answer('apiKey');
     spies.push(spyOn(prompts, 'password').mockResolvedValue('  xai-key  '));
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'xai/grok-4.7',
       apiKey: 'xai-key',
       apiKeyEnvVar: 'XAI_API_KEY',
@@ -364,7 +370,7 @@ describe('collectPiConfig', () => {
       .mockResolvedValueOnce('piLogin');
     spies.push(select);
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'anthropic/claude-haiku-4-5',
       apiKeyEnvVar: 'ANTHROPIC_API_KEY',
       apiKeyEnvVars: ['ANTHROPIC_API_KEY'],
@@ -382,7 +388,7 @@ describe('collectPiConfig', () => {
     // clack 1.x resolves `undefined` when Enter is pressed on an empty password.
     spies.push(spyOn(prompts, 'password').mockResolvedValue(undefined as unknown as string));
 
-    expect(await collectPiConfig()).toEqual({
+    expect(await collectPiConfig(await readSavedPiModel())).toEqual({
       model: 'xai/grok-4.7',
       apiKeyEnvVar: 'XAI_API_KEY',
       apiKeyEnvVars: ['XAI_API_KEY'],

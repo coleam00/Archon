@@ -39,6 +39,7 @@ import {
   collectClaudeBinaryPath,
   collectCodexAuth,
   collectPiConfig,
+  readSavedPiModel,
 } from './setup-provider-auth';
 
 /** Sentinel select values for the default-chat-model prompt. Prefixed with
@@ -293,7 +294,13 @@ export async function collectAIConfig(
     installSetupProviders(ids, options.repoPath),
   diagnose: (id: string) => Promise<CheckResult[]> = id => checkProviderDiagnostics(id)
 ): Promise<SetupConfig['ai']> {
-  const selectedProviders = await selectSetupProviders(options.providers, install);
+  let savedPiModel: string | undefined;
+  const selectedProviders = await selectSetupProviders(options.providers, async ids => {
+    // Read before any plugin is installed, so a config that does not load stops setup
+    // before it changes anything.
+    if (ids.includes('pi')) savedPiModel = await readSavedPiModel();
+    await install(ids);
+  });
   await reportProviderDiagnostics(selectedProviders, diagnose);
   const hasClaude = selectedProviders.includes('claude');
   const hasCodex = selectedProviders.includes('codex');
@@ -326,7 +333,7 @@ export async function collectAIConfig(
   }
 
   if (hasPi) {
-    const piConfig = await collectPiConfig();
+    const piConfig = await collectPiConfig(savedPiModel);
     piModel = piConfig.model;
     piApiKey = piConfig.apiKey;
     piApiKeyEnvVar = piConfig.apiKeyEnvVar;
@@ -337,10 +344,12 @@ export async function collectAIConfig(
   const defaultAssistant = await selectDefaultAssistant(selectedProviders);
 
   // Optional, skippable default-chat-model step for the default assistant
-  // (#1999). Pi is excluded: its model was already chosen in collectPiConfig
-  // and is saved by writePiModelPreference in setup.ts.
+  // (#1999). Pi's model was already chosen in collectPiConfig, so when Pi is the
+  // default it is saved with the default, as `archon ai default pi <model>` does.
   let defaultModel: string | undefined;
-  if (defaultAssistant !== undefined && defaultAssistant !== 'pi') {
+  if (defaultAssistant === 'pi') {
+    defaultModel = piModel;
+  } else if (defaultAssistant !== undefined) {
     defaultModel = await collectDefaultChatModel(defaultAssistant);
   }
 

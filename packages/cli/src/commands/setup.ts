@@ -186,8 +186,8 @@ async function runSetup(options: SetupOptions): Promise<void> {
   }
   const writeResult = await writeConfiguration(config, target, inheritedEnv, replaceKeys, s);
 
-  await writePiModelPreference(config.ai);
   await writeInstallDefaults(config.ai);
+  await writePiModelPreference(config.ai);
   if (config.ai.defaultAssistant !== undefined) await confirmModelTiers(config.ai.defaultAssistant);
   reportEnvWrite(writeResult);
 
@@ -370,13 +370,14 @@ async function writeConfiguration(
 }
 
 /**
- * Save the chosen Pi model through the global config writer. `collectPiConfig` already
- * stopped setup when the file does not load, so a refusal here comes from the write itself
- * (a provider cap admission would refuse, YAML that cannot be patched, I/O). It only warns,
- * since the env file is already written.
+ * Save the chosen Pi model through the global config writer when Pi is not the default
+ * assistant; as the default, `writeInstallDefaults` already saved it with the default.
+ * `readSavedPiModel` already stopped setup when the file does not load, so a refusal here
+ * comes from the write itself (a provider cap admission would refuse, YAML that cannot be
+ * patched, I/O). It only warns, since the env file is already written.
  */
 async function writePiModelPreference(ai: SetupConfig['ai']): Promise<void> {
-  if (!ai.pi || !ai.piModel) return;
+  if (!ai.pi || !ai.piModel || ai.defaultAssistant === 'pi') return;
   try {
     await updateGlobalConfig({ assistants: { pi: { model: ai.piModel } } });
     log.info(`Pi model ${ai.piModel} saved to ${getArchonConfigPath()}`);

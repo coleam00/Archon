@@ -6,6 +6,8 @@ import { existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync } from 
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { bootstrapProjectConfig, configureDocsPath, setupCommand } from './setup';
+import { aiDefaultCommand } from './ai';
+import { registerPiProvider } from '@archon/providers/in-process';
 import { collectAIConfig } from './setup-ai';
 import * as setupAi from './setup-ai';
 import * as providerAuth from './setup-provider-auth';
@@ -409,6 +411,8 @@ describe('setup with a Pi login over a saved key', () => {
       piApiKeyEnvVar: 'XAI_API_KEY',
       piLogin: true,
       defaultAssistant: 'pi',
+      defaultAssistantSelected: true,
+      defaultModel: 'xai/grok-4.7',
     });
     // Setup-mode question first (an env file exists), then the saved-key question.
     // clack's select is generic over its option values, so the stub needs the cast.
@@ -443,8 +447,8 @@ describe('setup from the real Pi questions', () => {
   /**
    * Runs setup with the real collectAIConfig and collectPiConfig for Pi, picking xAI and
    * Pi's login. `modelAnswer` answers the saved-model question; every saved-key question
-   * is answered with remove. Returns the exit code, every select message shown, and every
-   * message setup stopped with.
+   * is answered with remove. Returns the exit code, every select message shown, every
+   * message setup stopped with, and how often the plugin install and the platform question ran.
    */
   async function runPiLoginSetup(
     home: string,
@@ -454,7 +458,8 @@ describe('setup from the real Pi questions', () => {
     code: number;
     messages: string[];
     cancels: string[];
-    platforms: ReturnType<typeof spyOn>;
+    installs: number;
+    platformQuestions: number;
   }> {
     const messages: string[] = [];
     const cancels: string[] = [];
@@ -475,13 +480,10 @@ describe('setup from the real Pi questions', () => {
       return match[1];
     }) as typeof prompts.select);
     const isCancel = spyOn(prompts, 'isCancel').mockImplementation(value => value === cancelled);
+    const install = mock(async (_ids: readonly string[]) => undefined);
     const originalCollect = collectAIConfig;
     const collect = spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
-      originalCollect(
-        options,
-        async () => undefined,
-        async () => []
-      )
+      originalCollect(options, install, async () => [])
     );
     const policies = spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
@@ -494,7 +496,14 @@ describe('setup from the real Pi questions', () => {
     process.env.ARCHON_HOME = home;
     try {
       const code = await setupCommand({ repoPath: repo, providers: ['pi'], inheritedEnv: {} });
-      return { code, messages, cancels, platforms };
+      // Read before the spies are restored: mockRestore clears their calls.
+      return {
+        code,
+        messages,
+        cancels,
+        installs: install.mock.calls.length,
+        platformQuestions: platforms.mock.calls.length,
+      };
     } finally {
       for (const spy of [select, isCancel, collect, policies, platforms, confirm, note, cancel])
         spy.mockRestore();
@@ -551,11 +560,11 @@ describe('setup from the real Pi questions', () => {
     writeFileSync(join(home, 'config.yaml'), configYaml);
     writeFileSync(join(home, '.env'), envFile);
 
-    const { code, messages, platforms } = await runPiLoginSetup(home, root, cancelled);
+    const { code, messages, platformQuestions } = await runPiLoginSetup(home, root, cancelled);
 
     expect(code).toBe(0);
     expect(messages.some(m => m.startsWith('How do you want Pi to authenticate'))).toBe(false);
-    expect(platforms).not.toHaveBeenCalled();
+    expect(platformQuestions).toBe(0);
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(configYaml);
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
   });
@@ -568,34 +577,59 @@ describe('setup from the real Pi questions', () => {
     writeFileSync(configPath, configYaml);
     writeFileSync(join(home, '.env'), envFile);
 
-    const { code, messages, cancels, platforms } = await runPiLoginSetup(home, root);
+    const { code, messages, cancels, installs } = await runPiLoginSetup(home, root);
 
     expect(code).toBe(1);
-    expect(messages.some(m => m.includes('already sets the Pi model'))).toBe(false);
-    expect(platforms).not.toHaveBeenCalled();
+    expect(installs).toBe(0);
+    expect(messages).toEqual(['What would you like to do?']);
     expect(cancels.some(m => m.includes(configPath) && m.includes('tiers.bad'))).toBe(true);
     expect(readFileSync(configPath, 'utf8')).toBe(configYaml);
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
   });
 
-  it('saves the switched model and keeps the comments and other settings', async () => {
-    const configPath = join(home, 'config.yaml');
-    writeFileSync(
-      configPath,
-      '# my settings\nbotName: Helper # keep me\nassistants:\n  pi:\n    model: openai/gpt-4o\n'
-    );
+  // Setup and `archon ai default pi <model> --scope install` must write the same bytes.
+  it.each([
+    ['a file that sets neither default', '# my settings\nbotName: Helper # keep me\n', undefined],
+    [
+      'a CRLF file with Pi already the default',
+      '# my settings\r\ndefaultAssistant: pi\r\nassistants:\r\n  pi:\r\n    model: openai/gpt-4o # was\r\n',
+      'switch',
+    ],
+  ] as const)(
+    'saves the Pi model as archon ai default does, from %s',
+    async (_name, file, answer) => {
+      const configPath = join(home, 'config.yaml');
+      writeFileSync(configPath, file);
+      const { code } = await runPiLoginSetup(home, root, answer);
+      expect(code).toBe(0);
+      const setupText = readFileSync(configPath, 'utf8');
 
-    const { code } = await runPiLoginSetup(home, root, 'switch');
+      // `archon ai default` refuses a provider that is not registered; setup installs Pi.
+      registerPiProvider();
+      const aiHome = join(root, 'ai-home');
+      mkdirSync(aiHome);
+      writeFileSync(join(aiHome, 'config.yaml'), file);
+      const savedHome = process.env.ARCHON_HOME;
+      process.env.ARCHON_HOME = aiHome;
+      const policies = spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
+      const log = spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        expect(await aiDefaultCommand('pi', 'xai/grok-4.7', 'install')).toBe(0);
+      } finally {
+        policies.mockRestore();
+        log.mockRestore();
+        if (savedHome === undefined) delete process.env.ARCHON_HOME;
+        else process.env.ARCHON_HOME = savedHome;
+      }
 
-    expect(code).toBe(0);
-    const text = readFileSync(configPath, 'utf8');
-    expect(text).toContain('# my settings');
-    expect(text).toContain('botName: Helper # keep me');
-    expect(Bun.YAML.parse(text)).toMatchObject({
-      botName: 'Helper',
-      assistants: { pi: { model: 'xai/grok-4.7' } },
-    });
-  });
+      expect(setupText).toContain('# my settings');
+      expect(Bun.YAML.parse(setupText)).toMatchObject({
+        defaultAssistant: 'pi',
+        assistants: { pi: { model: 'xai/grok-4.7' } },
+      });
+      expect(setupText).toBe(readFileSync(join(aiHome, 'config.yaml'), 'utf8'));
+    }
+  );
 });
 
 describe('setup with a Pi login over a key it cannot remove', () => {

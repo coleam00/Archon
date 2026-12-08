@@ -178,7 +178,7 @@ function tryReadCodexAuth(): CodexTokens | null {
 /**
  * Collect the Pi model setup saves and how Pi authenticates to its backend.
  *
- * The model is settled first: when `~/.archon/config.yaml` already sets a
+ * The model is settled first: when `savedModel` (from `readSavedPiModel`) is a
  * different Pi model, the user keeps it or switches to the chosen backend's
  * default. The credential question then names the backend of the model runs
  * will use, so a kept model for another backend is not checked against the
@@ -191,7 +191,7 @@ function tryReadCodexAuth(): CodexTokens | null {
  * The wizard configures one Pi backend per run; users with multiple backends
  * can re-run setup or hand-edit `.env` and `~/.archon/config.yaml`.
  */
-export async function collectPiConfig(): Promise<{
+export async function collectPiConfig(savedModel: string | undefined): Promise<{
   model: string;
   /**
    * The key variable for the model's backend, set for both choices so setup can check it
@@ -220,7 +220,8 @@ export async function collectPiConfig(): Promise<{
   }
   const model = await resolvePiModel(
     PI_DEFAULT_MODELS[backendChoice] ?? `${backendChoice}/default`,
-    backend.label
+    backend.label,
+    savedModel
   );
   const provider = parsePiModelRef(model)?.provider;
   const envVar = provider ? primaryPiEnvVar(provider) : undefined;
@@ -274,22 +275,32 @@ export async function collectPiConfig(): Promise<{
 }
 
 /**
- * The Pi model setup will save: `chosen`, or the different model already in
- * `~/.archon/config.yaml` when the user keeps it. Read through the config loader
- * runs use, so the saved value is the one a run would see. A file the loader refuses
- * stops setup before anything is written: the model write would refuse it too.
+ * The Pi model saved in `~/.archon/config.yaml`, read through the config loader runs use,
+ * so it is the value a run would see. A file the loader refuses stops setup: the model
+ * write would refuse it too. Setup calls this before it installs any provider plugin, so
+ * the stop comes before setup changes anything.
  */
-async function resolvePiModel(chosen: string, chosenLabel: string): Promise<string> {
-  const configPath = getArchonConfigPath();
-  let saved: string | undefined;
+export async function readSavedPiModel(): Promise<string | undefined> {
   try {
     const model = (await loadGlobalConfig(true, { readOnly: true })).assistants?.pi?.model;
-    saved = typeof model === 'string' ? model.trim() : undefined;
+    return typeof model === 'string' ? model.trim() : undefined;
   } catch (error) {
     // The loader's errors name the file and the bad setting.
     cancel(`${(error as Error).message}\nNothing was saved. Fix the file and run setup again.`);
     exitSetup(1);
   }
+}
+
+/**
+ * The Pi model setup will save: `chosen`, or the different `saved` model when the user
+ * keeps it.
+ */
+async function resolvePiModel(
+  chosen: string,
+  chosenLabel: string,
+  saved: string | undefined
+): Promise<string> {
+  const configPath = getArchonConfigPath();
   if (!saved || saved === chosen) return chosen;
 
   const savedProvider = parsePiModelRef(saved)?.provider;
