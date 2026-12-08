@@ -307,8 +307,11 @@ const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRout
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
+const mockRegisterGithubWebhookRoute = mock(
+  (_app: unknown, _github: Pick<MockGitHubAdapter, 'getAuthMode'>): void => undefined
+);
 mock.module('./routes/webhooks', () => ({
-  registerGithubWebhookRoute: (): void => undefined,
+  registerGithubWebhookRoute: mockRegisterGithubWebhookRoute,
   registerWebhookSourceRoutes: (): void => undefined,
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
@@ -585,9 +588,13 @@ describe('server platform composition', () => {
     const serveSpy = stubServe();
     try {
       mockGitHubAuth.mockClear();
+      mockRegisterGithubWebhookRoute.mockClear();
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
       expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
+      // The PAT adapter reaches `/webhooks/github`, not only construction.
+      expect(mockRegisterGithubWebhookRoute).toHaveBeenCalledTimes(1);
+      expect(mockRegisterGithubWebhookRoute.mock.calls[0]?.[1].getAuthMode()).toBe('pat');
       const tokenKey = env.expected === env.GH_TOKEN ? 'GH_TOKEN' : 'GITHUB_TOKEN';
       expect(logOutput.output()).toContain(`"tokenKey":"${tokenKey}"`);
       for (const token of [env.GH_TOKEN, env.GITHUB_TOKEN]) {

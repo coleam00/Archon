@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
+import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 
 const trackTempRoot = trackTempRoots();
 const entrypoint = fileURLToPath(new URL('../docker-entrypoint.sh', import.meta.url));
@@ -66,6 +67,8 @@ async function fixture(uid = '1001') {
     GITHUB_TOKEN: '',
     WEBHOOK_SECRET: '',
     GH_TOKEN: '',
+    WORKFLOW_ID: '',
+    [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '',
     SLACK_BOT_TOKEN: '',
     SLACK_APP_TOKEN: '',
     FAIL_PROVISION: '',
@@ -215,17 +218,33 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
       'GH_TOKEN',
     ] as const;
     const f = await fixture();
-    for (let mask = 0; mask < 1 << names.length; mask++) {
-      const env: NodeJS.ProcessEnv = {};
-      names.forEach((name, bit) => {
-        env[name] = mask & (1 << bit) ? `test-${name}` : '';
-      });
+    function expectAgreement(env: NodeJS.ProcessEnv) {
       f.git('config', '--global', '--replace-all', helperKey, patHelper);
       f.start(env);
       const kind = selectGitHubAuthMode(env).kind;
       expect(f.helpers(), `${kind}: ${JSON.stringify(env)}`).toEqual(
         kind === 'app' ? [] : [patHelper]
       );
+    }
+    for (let mask = 0; mask < 1 << names.length; mask++) {
+      const env: NodeJS.ProcessEnv = {};
+      names.forEach((name, bit) => {
+        env[name] = mask & (1 << bit) ? `test-${name}` : '';
+      });
+      expectAgreement(env);
+    }
+    // A run's identity exempts its token from the App/PAT conflict; only the App ID and
+    // the tokens decide the outcome under a marker.
+    for (const marker of [
+      { WORKFLOW_ID: 'run-1' },
+      { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' },
+      { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: 'true' },
+    ]) {
+      for (const appId of ['', '123']) {
+        for (const tokens of [{}, { GH_TOKEN: 'run' }, { GITHUB_TOKEN: 'run' }]) {
+          expectAgreement({ ...appMode, GITHUB_APP_ID: appId, ...tokens, ...marker });
+        }
+      }
     }
   });
 
