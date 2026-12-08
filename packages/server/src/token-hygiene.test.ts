@@ -60,8 +60,8 @@ const { registerGitCredentialRoute } = await import('./git-credential-route');
 const { ensureRepoReady } = await import('@archon/adapters/forge/github/repository-readiness');
 const { GitHubAdapter } = await import('@archon/adapters');
 const { handleGithubOperation } = await import('@archon/adapters/forge/github/operations');
-const { ConversationLockManager, createGitHubAppAuthProvider, getLinkedIssueNumbers } =
-  await import('@archon/core');
+const { ConversationLockManager, createGitHubAppAuthProvider } = await import('@archon/core');
+const { buildIsolationHints } = await import('@archon/adapters/forge/github/webhook-intake');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
 const { installCredentialHelper, installCredentialHelperScript } = await import(
@@ -103,6 +103,16 @@ const fake = {
 function fakeGitHub(request: Request): Response {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path === '/api/graphql') {
+    if (fake.api === 'refuse') {
+      return Response.json({ message: 'Resource not accessible by integration' }, { status: 403 });
+    }
+    return Response.json({
+      data: {
+        repository: { pullRequest: { closingIssuesReferences: { nodes: [{ number: 7 }] } } },
+      },
+    });
+  }
   if (path.startsWith('/api/v3/')) {
     const api = path.slice('/api/v3'.length);
     if (/^\/repos\/[^/]+\/[^/]+\/installation$/.test(api)) return Response.json({ id: 1 });
@@ -236,16 +246,11 @@ const value = request.op === 'repo.overview'
 console.log(JSON.stringify({ operationId: request.operationId, ok: true, result: { op: request.op, value } }));
 `;
 
-/** `gh auth token` prints the token file; `gh api graphql` answers or echoes GH_TOKEN. */
+/** `gh auth token` prints the token file, or fails echoing it. */
 const ghScript = (dir: string): string => `#!/bin/sh
 dir='${dir}'
-mode=$(cat "$dir/gh-mode")
-if [ "$1" = auth ]; then
-  if [ "$mode" = fail ]; then echo "gh: token $(cat "$dir/gh-token") is invalid" >&2; exit 4; fi
-  cat "$dir/gh-token"; exit 0
-fi
-if [ "$mode" = fail ]; then echo "HTTP 401: Bad credentials (token $GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN)" >&2; exit 1; fi
-echo 7
+if [ "$(cat "$dir/gh-mode")" = fail ]; then echo "gh: token $(cat "$dir/gh-token") is invalid" >&2; exit 4; fi
+cat "$dir/gh-token"
 `;
 
 async function run(args: string[], cwd?: string): Promise<void> {
@@ -489,12 +494,25 @@ function prView(host: string) {
   };
 }
 
+/** The fixture host's `acme/widget` as a registered repository project. */
+function widgetCodebase() {
+  return {
+    id: 'widget',
+    kind: 'repo' as const,
+    name: 'acme/widget',
+    repository_url: `${webUrl}/acme/widget.git`,
+    default_cwd: join(process.env.ARCHON_HOME ?? '', 'widget'),
+  };
+}
+
 /** The App dependency a run's credential resolution takes, minting from the fake host. */
 function appInstallations(provider = appProvider()) {
   return {
     resolveInstallationToken: (owner: string, repo: string) =>
       provider.getInstallationToken(owner, repo),
     installCliShim: () => binDir,
+    folderHasTokenReach: async () => false,
+    installCredentialHelper: installCredentialHelperScript,
   };
 }
 
@@ -762,26 +780,29 @@ const PATHS: TokenPath[] = [
           must(!response.ok, 'the operation to fail');
         },
       },
-      'GraphQL linked issues read': {
-        forms: PAT_FORMS,
-        run: async (token, form, captured) => {
-          process.env[form] = token;
-          setMode('gh-mode', 'ok');
-          const issues = await getLinkedIssueNumbers('acme', 'widget', 1, ghe);
-          captured.record(JSON.stringify(issues));
-          must(issues.length === 1, 'the linked issue');
-        },
-      },
-      'GraphQL failure echoes the token': {
-        forms: PAT_FORMS,
-        run: async (token, form, captured) => {
-          process.env[form] = token;
-          setMode('gh-mode', 'fail');
-          for (const host of ['github.com', ghe]) {
-            captured.record(JSON.stringify(await getLinkedIssueNumbers('acme', 'widget', 1, host)));
-          }
-        },
-      },
+      ...Object.fromEntries(
+        (['ok', 'refuse'] as const).map(mode => [
+          `GraphQL linked issues ${mode === 'ok' ? 'read' : 'refused'}`,
+          {
+            forms: ALL_FORMS,
+            run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
+              supply(form, token);
+              fake.api = mode;
+              // The webhook's lookup, through the adapter's own client for the repository.
+              const hints = await buildIsolationHints(
+                adapter(form, token)['callApi'],
+                { owner: 'acme', repo: 'widget', number: 1 },
+                true
+              );
+              captured.record(JSON.stringify(hints));
+              must(
+                (hints.linkedIssues?.[0] === 7) === (mode === 'ok'),
+                mode === 'ok' ? 'the linked issue' : 'no linked issues'
+              );
+            },
+          },
+        ])
+      ),
     },
   },
   {
@@ -795,14 +816,7 @@ const PATHS: TokenPath[] = [
             supply(form, token);
             setMode('plugin-mode', mode);
             const { env, config } = forgeOptions();
-            const githubApp =
-              form === 'app'
-                ? {
-                    resolveInstallationToken: (owner: string, repo: string) =>
-                      appProvider().getInstallationToken(owner, repo),
-                    installCliShim: () => binDir,
-                  }
-                : undefined;
+            const githubApp = form === 'app' ? appInstallations() : undefined;
             const read = createProjectForgeReader({
               discover: () => discoverPlugins({ config, env }),
               dispatch: (request, options) => dispatchForge(request, { ...options, env }),
@@ -812,15 +826,9 @@ const PATHS: TokenPath[] = [
               })),
               now: () => new Date('2026-12-01T00:00:00Z'),
             });
-            const forge = await read(
-              { id: 'p', kind: 'repo', repository_url: `${webUrl}/acme/widget.git` },
-              undefined
-            );
+            const forge = await read(widgetCodebase(), undefined);
             captured.record(JSON.stringify(forge));
-            must(
-              forge.kind === 'forge',
-              `a forge answer ${JSON.stringify(forge).replaceAll(token, '<S>')}`
-            );
+            must(forge.kind === 'forge', 'a forge answer');
           },
         },
       ])
@@ -976,7 +984,7 @@ const PATHS: TokenPath[] = [
               githubApp: appInstallations(provider),
               store: { getCodebase: async () => null },
             },
-            { repository_url: `${webUrl}/acme/widget.git` },
+            widgetCodebase(),
             undefined,
             { envVars: {} }
           );
@@ -996,7 +1004,7 @@ const PATHS: TokenPath[] = [
               getUserGithubToken: async () => token,
               store: { getCodebase: async () => null },
             },
-            { repository_url: `${webUrl}/acme/widget.git` },
+            widgetCodebase(),
             'user-1',
             { envVars: {} }
           );
@@ -1017,7 +1025,7 @@ const PATHS: TokenPath[] = [
                 getUserGithubToken: async () => token,
                 store: { getCodebase: async () => null },
               },
-              { repository_url: `${webUrl}/acme/widget.git` },
+              widgetCodebase(),
               'user-1',
               { envVars: {} }
             )
@@ -1038,7 +1046,7 @@ const PATHS: TokenPath[] = [
               },
               store: { getCodebase: async () => null },
             },
-            { repository_url: `${webUrl}/acme/widget.git` },
+            widgetCodebase(),
             'user-1',
             { envVars: {} }
           );
