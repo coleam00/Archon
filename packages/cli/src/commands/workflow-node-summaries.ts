@@ -7,6 +7,10 @@ import {
   readNodeRecordEvent,
   type ReadNodeRecordEvent,
 } from '@archon/workflows/node-record-reader';
+import {
+  NODE_REPLAY_EVENT_TYPES,
+  isReplayEvent,
+} from '@archon/workflows/node-record-serialization';
 import type {
   NodeExecutionMetadata,
   NodeFailureKind,
@@ -180,11 +184,10 @@ function recordSession(fold: NodeSummaryFold, nodeId: string, sessionId: unknown
   if (!ids.includes(sessionId)) fold.sessionIds.set(nodeId, [...ids, sessionId]);
 }
 
+/** A replay that discards the prior run. A prior-success replay keeps the start time its
+ * completion summary reads, so it is not one. */
 function isResumeReset(record: ReadNodeRecordEvent): boolean {
-  return (
-    record.eventType === 'node_always_run_reset' ||
-    record.eventType === 'node_prior_cache_invalidated'
-  );
+  return isReplayEvent(record.eventType) && record.eventType !== NODE_REPLAY_EVENT_TYPES.replayed;
 }
 
 /** The node's summary after this record, or undefined to keep the current one. */
