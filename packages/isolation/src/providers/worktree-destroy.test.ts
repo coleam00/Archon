@@ -12,7 +12,7 @@ import {
   REPO,
   resetWorktreeMocks,
 } from './worktree-test-fixture';
-import { describe, test, expect, beforeEach } from 'bun:test';
+import { describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import * as git from '@archon/git';
 import { WorktreeUncommittedChangesError } from '../errors';
 import { WorktreeProvider } from './worktree';
@@ -21,19 +21,26 @@ const provider = new WorktreeProvider();
 const WORKTREE = git.toWorktreePath('/workspace/worktrees/repo/feature-branch');
 const BRANCH = git.toBranchName('feature-branch');
 const ownedDestroyOptions = { canonicalRepoPath: REPO, creationId: 'test-creation' };
+const removeSafeDirectorySpy = spyOn(git, 'removeSafeDirectory');
 
-// A registered checkout that carries this creation's proof and is gone once removed.
+// A registered checkout that carries this creation's proof and its safe.directory
+// marker, and is gone once removed.
 beforeEach(() => {
   resetWorktreeMocks();
-  mockAccess.mockResolvedValue(undefined);
+  removeSafeDirectorySpy.mockReset().mockResolvedValue(undefined);
+  mockAccess.mockImplementation(async () => {
+    if (ranGit('remove')) throw errno('ENOENT');
+  });
   mockReadFile.mockResolvedValue('test-creation');
   readWorktreeRegistrationSpy.mockResolvedValueOnce({ lockReason: null });
-  mockLstat.mockImplementation(async path => {
-    await mockAccess(path);
-    if (ranGit('remove')) throw errno('ENOENT');
-    return { isDirectory: () => true };
-  });
 });
+
+type Leftover = 'directory' | 'dangling link';
+/** Git removal leaves `entry` at the checkout path: `lstat` sees it, `access` follows a link to nothing. */
+const leaveAfterRemoval = (entry: Leftover): void => {
+  if (entry === 'directory') mockAccess.mockResolvedValue(undefined);
+  mockLstat.mockResolvedValue({ isDirectory: () => entry === 'directory' });
+};
 
 /** The checkout is already gone from disk and from git. */
 const alreadyRemoved = (): void => {
@@ -205,17 +212,50 @@ describe('ownership and removal', () => {
     }
   );
 
-  test('reports a surviving directory and skips branch cleanup without recursively removing it', async () => {
-    mockLstat.mockResolvedValue({ isDirectory: () => true });
-    const result = await provider.destroy('/workspace/wt', {
+  test.each<Leftover>(['directory', 'dangling link'])(
+    'retains a %s left after removal, keeps its safe.directory entry and skips branch cleanup',
+    async entry => {
+      leaveAfterRemoval(entry);
+      const result = await provider.destroy('/workspace/wt', {
+        ...ownedDestroyOptions,
+        branchName: BRANCH,
+      });
+      expect(result.worktreeRemoved).toBe(true);
+      expect(result.directoryClean).toBe(false);
+      expect(result.warnings.join(' ')).toContain('Retained directory at /workspace/wt');
+      expect(mockRm).not.toHaveBeenCalled();
+      expect(removeSafeDirectorySpy).not.toHaveBeenCalled();
+      expect(ranGit('branch')).toBe(false);
+    }
+  );
+});
+
+describe('guarded release', () => {
+  const release = () =>
+    provider.destroy(WORKTREE, {
       ...ownedDestroyOptions,
-      branchName: BRANCH,
+      guardedRemoval: { creationId: 'test-creation', beforeRemove: async () => {} },
     });
+
+  test('drops the safe.directory entry once the checkout is gone', async () => {
+    const result = await release();
+
+    expect(ranGit('remove')).toBe(true);
+    expect(result.directoryClean).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(removeSafeDirectorySpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('retains a dangling link left at the path and keeps its safe.directory entry', async () => {
+    leaveAfterRemoval('dangling link');
+
+    const result = await release();
+
     expect(result.worktreeRemoved).toBe(true);
     expect(result.directoryClean).toBe(false);
-    expect(result.warnings.join(' ')).toContain('Retained directory');
+    expect(result.warnings.join(' ')).toContain(`Retained directory at ${WORKTREE}`);
     expect(mockRm).not.toHaveBeenCalled();
-    expect(ranGit('branch')).toBe(false);
+    expect(removeSafeDirectorySpy).not.toHaveBeenCalled();
   });
 });
 
