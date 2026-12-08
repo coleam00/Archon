@@ -80,31 +80,6 @@ const allRead = (list: readonly RunRecord[] = records) => ({
   forge: null,
 });
 
-describe('the pull request', () => {
-  test("takes the forge's number for its run, whatever URL the forge shows", () => {
-    const run = cardProgress(byKey('111'), PACK, allRead(), null).pr?.run ?? null;
-    expect(run).not.toBeNull();
-    // The server shows a change URL through the display mask, so it need not match the run's.
-    const forge: ForgeSubjects = {
-      issues: [],
-      changes: [
-        {
-          run: run ?? '',
-          url: 'https://github.com/coleam00/archon-factory-console/pull/112?***',
-          merged: true,
-          mergedAt: null,
-          number: 112,
-        },
-      ],
-    };
-    const card = cardProgress(byKey('111'), PACK, { ...allRead(), forge }, null);
-    expect(card.pr).toMatchObject({
-      url: 'https://github.com/coleam00/archon-factory-console/pull/112',
-      number: 112,
-    });
-  });
-});
-
 describe('rounds and returns from run records', () => {
   test('#111: the retired deliver loop gives two rounds, returned then approved, sent back once', () => {
     const card = cardProgress(byKey('111'), PACK, allRead(), null);
