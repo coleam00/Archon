@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { forgeResponseSchema } from '@archon/forge/operations';
+import { contentDigest, forgeResponseSchema } from '@archon/forge/operations';
 import { handleGithubOperation } from './operations';
 
 const repo = { host: 'github.com', path: 'archon/test' };
@@ -410,7 +410,14 @@ describe('workitem.edit-body', () => {
       )
     ).toMatchObject({
       ok: true,
-      result: { value: { changed: true, workitem: { kind: 'issue' } } },
+      result: {
+        value: {
+          changed: true,
+          workitem: { kind: 'issue' },
+          // The digest of the body read back after the write.
+          bodyDigest: contentDigest(body),
+        },
+      },
     });
     expect(github.calls.filter(call => call.method === 'PATCH' && call.url === ISSUE)).toHaveLength(
       1

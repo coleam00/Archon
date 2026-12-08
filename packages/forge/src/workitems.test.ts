@@ -56,7 +56,6 @@ test('create proof distinguishes fresh content from recovery without exposing au
   expect(matches(create, result)).toBe(true);
   for (const changed of [
     { titleDigest: 'wrong' },
-    { bodyDigest: 'wrong' },
     { markerDigest: 'wrong' },
     { workitem: { ...item, ref: { ...ref, repo: { ...repo, path: 'other/repo' } } } },
     { workitem: { ...item, state: 'closed' } },

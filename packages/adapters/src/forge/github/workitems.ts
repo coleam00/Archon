@@ -101,7 +101,7 @@ export async function readIssue(fetchImpl: Fetch, token: string, ref: PrRef): Pr
     await githubRequest(fetchImpl, token, `${root}/repos/${path}/issues/${String(ref.number)}`)
   );
 }
-function firstLine(body: string | null): string {
+export function firstLine(body: string | null): string {
   return (body ?? '').split(/\r?\n/, 1)[0];
 }
 const searchSchema = z.object({
@@ -550,9 +550,12 @@ export async function editWorkItemBody(
   const before = await readIssue(fetchImpl, token, request.ref);
   // subjectRecord refuses a pull request number, so the record is an issue's.
   const workitem = { ...subjectRecord(issue, before), kind: 'issue' as const };
-  const bodyDigest = contentDigest(request.body);
   if ((before.body ?? '') === request.body)
-    return applied(request, { changed: false, workitem, bodyDigest });
+    return applied(request, {
+      changed: false,
+      workitem,
+      bodyDigest: contentDigest(before.body ?? ''),
+    });
   const { root, path } = location(request.ref.repo);
   submit('submitted');
   await githubRequest(
@@ -573,7 +576,11 @@ export async function editWorkItemBody(
   }
   const observed = issueRecord(request.ref.repo, after, request.ref.number);
   return (after.body ?? '') === request.body
-    ? applied(request, { changed: true, workitem: observed, bodyDigest })
+    ? applied(request, {
+        changed: true,
+        workitem: observed,
+        bodyDigest: contentDigest(after.body ?? ''),
+      })
     : unverified(request, 'Issue body read-back did not match', leaveBehind, {
         workitem: observed,
       });

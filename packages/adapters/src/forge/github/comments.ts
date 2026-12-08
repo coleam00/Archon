@@ -37,7 +37,7 @@ function namesSameIssue(issueUrl: string, repoPath: string, number: number): boo
   }
   return pathname.endsWith(`/repos/${repoPath.toLowerCase()}/issues/${String(number)}`);
 }
-import { readIssue, subjectRecord } from './workitems';
+import { firstLine, readIssue, subjectRecord } from './workitems';
 import { actor, userSchema } from './actor';
 
 const commentSchema = z.object({
@@ -100,6 +100,7 @@ export async function upsertComment(
       changed: false,
       ...subject,
       comment: commentRecord(ref, previous),
+      markerDigest: contentDigest(firstLine(previous.body)),
     });
   }
   submit('submitted');
@@ -147,7 +148,12 @@ export async function upsertComment(
       comment,
     });
   }
-  return applied(request, { changed: true, ...subject, comment });
+  return applied(request, {
+    changed: true,
+    ...subject,
+    comment,
+    markerDigest: contentDigest(firstLine(observed.body)),
+  });
 }
 
 export async function handleGithubWorkItemComments(

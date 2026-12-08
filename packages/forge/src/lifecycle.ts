@@ -672,6 +672,11 @@ export const workItemCommentsSchema = z.object({
   workitem: subjectRecordSchema,
   comments: z.array(workItemCommentSchema),
 });
+/**
+ * `bodyDigest` in every write receipt is the sha256 of the body the forge stored, as read
+ * back. It may differ from the request's when the forge rewrites Markdown; the host accepts
+ * the write and records that it was stored differently.
+ */
 export const commentRecordSchema = z.object({
   ref: prRefSchema,
   id: text,
@@ -750,6 +755,7 @@ export const mutationResultSchemas = [
       workitem: workItemRecordSchema,
       markerDigest: text,
       titleDigest: text,
+      // The stored body's digest, as on every write receipt (see commentRecordSchema).
       bodyDigest: text,
       // The item's labels as read back, fresh or recovered. Must hold every name the request
       // named; a plugin that predates the field then fails the response check rather than
@@ -811,18 +817,26 @@ export const mutationResultSchemas = [
   z.object({ op: prCreateRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({
     op: prEditBodyRequestSchema.shape.op,
+    // `bodyDigest` is the stored body's, as read back (see commentRecordSchema).
     value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: text }),
   }),
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prCloseRequestSchema.shape.op, value: appliedPrSchema }),
+  // `markerDigest` is the digest of the stored comment's first line: what proves the comment
+  // is the request's marked one. The host requires it; it is optional only so audit records
+  // written before it still parse.
   z.object({
     op: commentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ comment: commentRecordSchema }),
+    value: appliedSchema.extend({ comment: commentRecordSchema, markerDigest: text.optional() }),
   }),
   z.object({
     op: workItemCommentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ workitem: subjectRecordSchema, comment: commentRecordSchema }),
+    value: appliedSchema.extend({
+      workitem: subjectRecordSchema,
+      comment: commentRecordSchema,
+      markerDigest: text.optional(),
+    }),
   }),
   // `reason` is the close reason as read back after the write.
   z.object({
@@ -862,6 +876,7 @@ export const mutationResultSchemas = [
   }),
   z.object({
     op: workItemEditBodyRequestSchema.shape.op,
+    // `bodyDigest` is the stored body's, as read back (see commentRecordSchema).
     value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: text }),
   }),
   // `digest` is the sha256 hex of the stored bytes; `changed: false` means the forge

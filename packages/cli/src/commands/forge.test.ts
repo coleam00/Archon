@@ -104,6 +104,59 @@ test('records qualified target and evaluated revision through the host audit', a
   });
 });
 
+test("a body the forge stored differently is said on the envelope and in the run's audit", async () => {
+  const observed: unknown[] = [];
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const code = await forgeCommand(
+    'pr.edit-body',
+    { data: JSON.stringify({ ref, body: 'text  ' }) },
+    {
+      readConfig: async () => ({}),
+      env: { WORKFLOW_ID: 'run-7' },
+      dispatch: async request => {
+        const result = dispatched(request, {
+          operationId: request.operationId,
+          ok: true,
+          result: {
+            op: 'pr.edit-body',
+            value: {
+              target: ref,
+              outcome: 'applied',
+              changed: true,
+              pr: {
+                schemaVersion: 1,
+                ...ref,
+                url: 'https://forge.example/team/repo/pull/7',
+                head: 'feature',
+                base: 'dev',
+                is_draft: false,
+                state: 'open',
+                head_repo: ref.repo,
+                head_revision: null,
+                base_revision: null,
+                maintainer_can_modify: null,
+              },
+              bodyDigest: 'stored-digest',
+            },
+          },
+        });
+        return { ...result, audit: { ...result.audit, bodyStored: 'differently' } };
+      },
+      audit: async audit => {
+        observed.push(audit);
+      },
+      write: async value => {
+        observed.push(value);
+      },
+    }
+  );
+  expect(code).toBe(0);
+  expect(observed).toMatchObject([
+    { bodyStored: 'differently' },
+    { ok: true, bodyStored: 'differently', result: { op: 'pr.edit-body' } },
+  ]);
+});
+
 test('audit failure retains the known result and returns a distinct nonzero exit', async () => {
   const output: unknown[] = [];
   const code = await forgeCommand(

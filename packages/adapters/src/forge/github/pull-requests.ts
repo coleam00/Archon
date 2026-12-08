@@ -189,7 +189,7 @@ export async function editPullRequestBody(
     return applied(request, {
       changed: false,
       pr: prRecord(request.ref.repo, before),
-      bodyDigest: contentDigest(request.body),
+      bodyDigest: contentDigest(before.body ?? ''),
     });
   }
   const { root, path } = location(request.ref.repo);
@@ -212,7 +212,7 @@ export async function editPullRequestBody(
   }
   const pr = prRecord(request.ref.repo, after);
   return (after.body ?? '') === request.body
-    ? applied(request, { changed: true, pr, bodyDigest: contentDigest(request.body) })
+    ? applied(request, { changed: true, pr, bodyDigest: contentDigest(after.body ?? '') })
     : unverified(request, 'Pull request body read-back did not match', leaveBehind, { pr });
 }
 

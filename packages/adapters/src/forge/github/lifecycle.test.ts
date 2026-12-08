@@ -236,7 +236,10 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     );
     expect(edited).toMatchObject({
       ok: true,
-      result: { op: 'pr.edit-body', value: { outcome: 'applied', changed: false } },
+      result: {
+        op: 'pr.edit-body',
+        value: { outcome: 'applied', changed: false, bodyDigest: contentDigest('same') },
+      },
     });
     const ready = await run({ operationId: 'ready', op: 'pr.ready', ref }, github);
     expect(ready).toMatchObject({
@@ -425,6 +428,7 @@ describe('the canonical comment is one comment across rounds', () => {
           outcome: 'applied',
           changed: true,
           comment: { bodyDigest: contentDigest(round2) },
+          markerDigest: contentDigest(marker),
         },
       },
     });
@@ -460,7 +464,10 @@ describe('the canonical comment is one comment across rounds', () => {
     );
     expect(response).toMatchObject({
       ok: true,
-      result: { op: 'comment.upsert', value: { outcome: 'applied', changed: false } },
+      result: {
+        op: 'comment.upsert',
+        value: { outcome: 'applied', changed: false, markerDigest: contentDigest(marker) },
+      },
     });
     expect(github.calls.every(call => call.method === 'GET')).toBe(true);
   });
