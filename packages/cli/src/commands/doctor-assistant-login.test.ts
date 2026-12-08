@@ -159,7 +159,7 @@ describe('checkAssistantLogin', () => {
     registerBuiltinProviders();
     registerCommunityProviders();
     const load = spyOn(core, 'loadConfig').mockResolvedValue({ ...config, assistant: 'pi' });
-    const user = spyOn(userDb, 'findOrCreateUserByPlatformIdentity').mockResolvedValue({
+    const user = spyOn(userDb, 'findUserByPlatformIdentity').mockResolvedValue({
       id: 'cli-user',
       display_name: null,
       email: null,

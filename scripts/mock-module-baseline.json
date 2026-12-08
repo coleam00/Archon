@@ -28,7 +28,6 @@
     "packages/chat-slack/src/test/preload.ts": ["@slack/bolt"],
     "packages/cli/src/adapters/cli-adapter.test.ts": ["@archon/paths"],
     "packages/cli/src/commands/ai.test.ts": [
-      "./auth",
       "@archon/core",
       "@archon/core/db/users",
       "@archon/paths"
@@ -1471,7 +1470,6 @@
       "watch",
       "writeFile"
     ],
-    "packages/cli/src/commands/auth.ts": ["authGithubCommand"],
     "packages/cli/src/routes/route-loader.ts": [
       "closeDb",
       "markDatabaseRouteLoaded",

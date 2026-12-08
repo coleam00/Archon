@@ -7,15 +7,51 @@ describe('checkConnectedProviders', () => {
 
   function depsWith(
     rows: Awaited<ReturnType<ProviderDeps['listUserProviderKeys']>>,
-    statuses: Record<string, Status> = {}
+    statuses: Record<string, Status> = {},
+    findUser: ProviderDeps['findUserByPlatformIdentity'] = async () => mockUser
   ): () => Promise<ProviderDeps> {
     return async () => ({
       listUserProviderKeys: async () => rows,
       getStoredCredentialStatus: async (_userId, vendor) =>
         statuses[vendor] ?? { state: 'usable', source: 'archon' },
-      findOrCreateUserByPlatformIdentity: async () => mockUser,
+      findUserByPlatformIdentity: findUser,
     });
   }
+
+  it('looks up the trimmed identity and reports its stored credential', async () => {
+    const looked: string[] = [];
+    const result = await checkConnectedProviders(
+      { ARCHON_USER_ID: 'alice ' },
+      depsWith([{ provider: 'openrouter', kind: 'api_key', label: null }], {}, async (_p, id) => {
+        looked.push(id);
+        return id === 'alice' ? mockUser : null;
+      })
+    );
+    expect(looked).toEqual(['alice']);
+    expect(result.status).toBe('pass');
+    expect(result.message).toStartWith('1 connected');
+  });
+
+  it('skips a blank ARCHON_USER_ID and checks $USER', async () => {
+    const looked: string[] = [];
+    await checkConnectedProviders(
+      { ARCHON_USER_ID: '   ', USER: 'bob' },
+      depsWith([], {}, async (_p, id) => {
+        looked.push(id);
+        return mockUser;
+      })
+    );
+    expect(looked).toEqual(['bob']);
+  });
+
+  it('reports none connected for an identity with no user, without creating one', async () => {
+    const result = await checkConnectedProviders(
+      { USER: 'newcomer' },
+      depsWith([{ provider: 'openrouter', kind: 'api_key', label: null }], {}, async () => null)
+    );
+    expect(result.status).toBe('skip');
+    expect(result.message).toContain('none connected');
+  });
 
   it('returns skip when CLI identity is not resolvable', async () => {
     const result = await checkConnectedProviders({}, depsWith([]));
