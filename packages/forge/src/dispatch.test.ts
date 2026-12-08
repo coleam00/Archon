@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +6,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { discoverPlugins } from './discovery';
 import { checkForgeAccess, dispatchForge } from './dispatch';
 import { repoRefSchema, type RepoRef } from './identity';
+import * as pluginProcess from './plugin-process';
 
 const fixture = join(import.meta.dir, 'fixtures', 'test-plugin.ts');
 
@@ -400,3 +401,21 @@ test.skipIf(process.platform === 'win32').each([
     expect(check.remedy).not.toContain('sentinel-secret');
   }
 );
+
+test('an operation process is handed a cache directory under the Archon home, per plugin', async () => {
+  const processSpy = spyOn(pluginProcess, 'runPluginProcess');
+  try {
+    const home = join(tmpdir(), 'archon-forge-cache-home');
+    const result = await dispatchForge(
+      { operationId: 'cache', op: 'resolve', remote: 'https://forge.example/a/b.git' },
+      { config: config(), env: { ARCHON_HOME: home } }
+    );
+    expect(result.response.ok).toBe(true);
+    const operation = processSpy.mock.calls.find(([, args]) => args[0] === 'op');
+    expect(operation?.[2].cacheDir).toBe(join(home, 'cache', 'forge', 'test'));
+    const handshake = processSpy.mock.calls.find(([, args]) => args[0] === 'metadata');
+    expect(handshake?.[2].cacheDir).toBeUndefined();
+  } finally {
+    processSpy.mockRestore();
+  }
+});

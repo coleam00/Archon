@@ -13,6 +13,7 @@ import {
 import { githubErrorDetail, parseRemote, parseSubjectUrl, type Fetch, type Sleep } from './api';
 import { handleGithubActorSelf } from './actor';
 import { handleGithubChecksLogs } from './check-logs';
+import { revalidatingFetch } from './conditional-fetch';
 import { handleGithubChecksCommit, handleGithubChecksState } from './commit-checks';
 import { handleGithubWorkItemComments } from './comments';
 import { handleGithubPrFiles, handleGithubRepoFile } from './files';
@@ -106,6 +107,8 @@ export const githubPluginMetadata = {
 export interface GitHubOperationOptions {
   readonly token: string | undefined;
   readonly fetch?: Fetch;
+  /** Where GET answers are kept for revalidation with ETags; without it every read is full. */
+  readonly cacheDir?: string;
   /** The wait inside a write's read-back; tests replace it so they do not sleep. */
   readonly sleep?: Sleep;
 }
@@ -195,7 +198,8 @@ export async function handleGithubOperation(
           }
         : failure(request.operationId, error);
     }
-    const fetchImpl = options.fetch ?? globalThis.fetch;
+    const base = options.fetch ?? globalThis.fetch;
+    const fetchImpl = options.cacheDir ? revalidatingFetch(base, options.cacheDir) : base;
     const token = options.token;
     const sleep = options.sleep ?? Bun.sleep;
     if (isMutationRequest(request))

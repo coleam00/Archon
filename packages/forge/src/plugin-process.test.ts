@@ -118,3 +118,10 @@ test('excludes the GitHub origin and ambient credentials from generic plugin env
     ARCHON_FORGE_TOKEN: 'selected-token',
   });
 });
+
+test('names the cache directory only when the host gives one', () => {
+  expect(pluginProcessEnv({}, undefined, 'github', '/home/cache/forge/github')).toEqual({
+    ARCHON_FORGE_CACHE_DIR: '/home/cache/forge/github',
+  });
+  expect(pluginProcessEnv({ ARCHON_FORGE_CACHE_DIR: '/ambient' }, undefined, 'github')).toEqual({});
+});

@@ -1,4 +1,6 @@
+import { join } from 'node:path';
 import { z } from 'zod';
+import { getArchonHome } from '@archon/paths/archon-paths';
 import {
   forgeAuditResponse,
   forgeOperationAuditSchema,
@@ -693,9 +695,13 @@ async function runOperation(
   hosts: DispatchHosts,
   options: DispatchOptions
 ): Promise<ForgeResponse> {
+  const env = options.env ?? process.env;
   const outcome = await runPluginProcess(plugin, ['op', request.op], {
-    env: options.env ?? process.env,
+    env,
     forge: plugin.metadata.forge,
+    // Plugin names are path-safe (`forgePluginNameSchema`), and one directory per plugin
+    // keeps one plugin's entries out of another's.
+    cacheDir: join(getArchonHome(env), 'cache', 'forge', plugin.metadata.name),
     stdin: JSON.stringify(request),
     token,
     remote: request.op === 'resolve' ? request.remote : null,

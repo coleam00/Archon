@@ -56,6 +56,8 @@ export async function runGithubPlugin(args: readonly string[]): Promise<number> 
 
   const response = await handleGithubOperation(request.data, {
     token: process.env.ARCHON_FORGE_TOKEN,
+    // The host's home is scrubbed from this process, so the cache lives only where the host says.
+    cacheDir: process.env.ARCHON_FORGE_CACHE_DIR || undefined,
   });
   await respond(response);
   return response.ok ? 0 : 1;
