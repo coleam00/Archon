@@ -17,13 +17,18 @@ async function statError(path: string): Promise<unknown> {
 }
 
 describe('isMissingPathError', () => {
-  test('a stat on a missing path is missing; a path through a regular file is not', async () => {
+  test('a stat on a missing path is missing; a path through a regular file is missing only where the OS says so', async () => {
     const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-missing-path-')));
     await writeFile(join(root, 'file'), '');
 
     expect(isMissingPathError(await statError(join(root, 'absent')))).toBe(true);
-    // ENOTDIR: the caller decides whether that also reads as absent.
-    expect(isMissingPathError(await statError(join(root, 'file', 'child')))).toBe(false);
+    // POSIX reports ENOTDIR, which callers judge themselves. Windows reports the same path
+    // as ENOENT (the path is not found), and the helper reads the code the OS gave.
+    const throughFile = await statError(join(root, 'file', 'child'));
+    expect((throughFile as NodeJS.ErrnoException).code).toBe(
+      process.platform === 'win32' ? 'ENOENT' : 'ENOTDIR'
+    );
+    expect(isMissingPathError(throughFile)).toBe(process.platform === 'win32');
   });
 
   test('only an Error carrying ENOENT counts', () => {
