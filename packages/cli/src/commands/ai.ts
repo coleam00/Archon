@@ -70,7 +70,7 @@ import {
   releaseProviderAttemptHolder,
 } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
-import { resolveCliUserId } from './auth';
+import { resolveCliUserId } from '../utils/cli-user';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {

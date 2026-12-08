@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   maintainedProviderPluginId,
+  pluginExecutableFile,
   providerManifestSchema,
   providerReceiptSchema,
 } from '@archon/plugin-manifest';
@@ -234,7 +235,7 @@ async function installPiPlugin(pluginsDir: string, binary: string): Promise<void
       )
     )
   );
-  const fileName = `${manifest.executable}${process.platform === 'win32' ? '.exe' : ''}`;
+  const fileName = pluginExecutableFile(manifest, process.platform);
   const bytes = await readFile(path);
   await mkdir(pluginsDir, { recursive: true });
   await copyFile(path, join(pluginsDir, fileName));

@@ -1,8 +1,19 @@
-export const DEFAULT_CHAT_MODEL_OPTIONS: Record<string, { value: string; hint?: string }[]> = {
-  claude: [
-    { value: 'sonnet', hint: 'balanced (SDK default)' },
-    { value: 'opus', hint: 'most capable' },
-    { value: 'haiku', hint: 'fastest' },
-  ],
-  codex: [{ value: 'gpt-6.1-sol' }, { value: 'gpt-6.1-terra' }, { value: 'gpt-6-luna' }],
+import { buildAiProfile, TIER_NAMES, type TierName } from '@archon/workflows/model-validation';
+
+const TIER_HINTS: Record<TierName, string> = {
+  large: 'most capable',
+  medium: 'balanced',
+  small: 'fastest',
 };
+
+/**
+ * Setup's suggested chat models for `provider`: its built-in tier models,
+ * largest first. A provider without built-in tiers gets none.
+ */
+export function defaultChatModelOptions(provider: string): { value: string; hint: string }[] {
+  const { aliases } = buildAiProfile(provider);
+  return [...TIER_NAMES].reverse().flatMap(tier => {
+    const preset = aliases[tier];
+    return preset ? [{ value: preset.model, hint: TIER_HINTS[tier] }] : [];
+  });
+}

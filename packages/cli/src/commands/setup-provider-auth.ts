@@ -18,7 +18,7 @@ import { loadGlobalConfig } from '@archon/core/config/config-loader';
 import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
-import { getArchonHome as pathsGetArchonHome } from '@archon/paths';
+import { getArchonConfigPath, getArchonHome as pathsGetArchonHome } from '@archon/paths';
 import { type Document, isMap, parseDocument, type YAMLMap } from 'yaml';
 import { cancelSetup, exitSetup, type CodexTokens } from './setup-shared';
 
@@ -286,7 +286,7 @@ export async function collectPiConfig(): Promise<{
  * runs use, so the saved value is the one a run would see.
  */
 async function resolvePiModel(chosen: string, chosenLabel: string): Promise<string> {
-  const configPath = join(pathsGetArchonHome(), 'config.yaml');
+  const configPath = getArchonConfigPath();
   let saved: string | undefined;
   try {
     const model = (await loadGlobalConfig(true, { readOnly: true })).assistants?.pi?.model;
@@ -584,7 +584,7 @@ export async function writeHomePiModelConfig(model: string): Promise<void> {
   // handled correctly.
   const home = pathsGetArchonHome();
   mkdirSync(home, { recursive: true });
-  const configPath = join(home, 'config.yaml');
+  const configPath = getArchonConfigPath(home);
   const existing = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
   const doc = parseDocument(existing);
   const manualNote = (): void =>

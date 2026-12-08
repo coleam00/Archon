@@ -116,7 +116,8 @@ mock.module('@archon/core', () => ({
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: mock(async () => ({ id: 'u1' })),
 }));
-mock.module('./auth', () => ({ resolveCliUserId: () => 'cli-alice' }));
+const cliUser = await import('../utils/cli-user');
+mock.module('../utils/cli-user', () => ({ ...cliUser, resolveCliUserId: () => 'cli-alice' }));
 mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
 
 // @archon/providers is NOT mocked — register the providers exercised by the

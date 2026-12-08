@@ -7,7 +7,7 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
 import { writeJsonLine } from '../utils/stdout';
-import { resolveCliUserId } from './auth';
+import { resolveCliUserId } from '../utils/cli-user';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import type { TriggerDispatch } from './trigger';
 

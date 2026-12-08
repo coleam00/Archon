@@ -23,7 +23,6 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 import { resolveCliUserId } from '../utils/cli-user';
-export { resolveCliUserId } from '../utils/cli-user';
 
 export async function authGithubCommand(): Promise<number> {
   if (!isPerUserGitHubEnabled()) {
