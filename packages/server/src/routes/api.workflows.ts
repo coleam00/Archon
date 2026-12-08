@@ -17,6 +17,10 @@ import {
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { nodeTypeName } from '@archon/workflows/node-type-name';
+import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
+import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
+import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import { parseWorkflow } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
@@ -45,8 +49,8 @@ import {
 } from './workflow-files';
 import type { RawWorkflowFile, WorkflowFile } from './workflow-files';
 import { serializeWorkflowPreservingText, WorkflowReadBackError } from './workflow-yaml';
+import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
 import {
-  workflowListResponseSchema,
   workflowLoadErrorSchema,
   validateWorkflowBodySchema,
   validateWorkflowResponseSchema,
@@ -305,13 +309,29 @@ type DiscoveredWorkflow = Awaited<
   ReturnType<typeof discoverWorkflowsWithConfig>
 >['workflows'][number];
 
+/**
+ * A node as the list serves it: its closed kind under `kind`, the same value the pack graph
+ * serves, in place of the engine's discriminator (`exec`, `agent`, ...). A loop group's body
+ * nodes are served the same way.
+ */
+function listNode(node: DagNode): Record<string, unknown> {
+  const kind = nodeTypeName(node);
+  if (!isLoopGroupNode(node)) return { ...node, kind };
+  const nodes = resolvedBodyNodes(node.loop_group).map(listNode);
+  return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
+}
+
 function workflowListEntry(ws: DiscoveredWorkflow): Record<string, unknown> {
   return {
     // Display shows what the AUTHOR wrote. Composition collapses workflow-level
     // node config onto the nodes and removes it (#1764), so the declared values are
     // layered back over the definition for this listing only — the console reads
     // `workflow.provider` to label a card, and execution never reads this response.
-    workflow: Object.assign({}, ws.workflow, ws.declared),
+    workflow: {
+      ...ws.workflow,
+      ...ws.declared,
+      nodes: ws.workflow.nodes.map(listNode),
+    },
     source: ws.source,
     // Keys the engine dropped from this YAML (#2213) — the console is the
     // surface most authors edit workflows on, so it has to carry them.

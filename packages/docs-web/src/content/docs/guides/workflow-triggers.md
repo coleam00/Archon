@@ -516,8 +516,8 @@ A workflow whose runs act on an item without being steps of it, such as an advic
       "asks": true,
       "waits": false,
       "nodes": [
-        { "id": "read", "kind": "agent", "dependsOn": [], "loopGroup": null, "blocks": [], "fanOut": null },
-        { "id": "decide", "kind": "agent", "dependsOn": ["read"], "loopGroup": null, "blocks": [], "fanOut": null }
+        { "id": "read", "kind": "prompt", "dependsOn": [], "loopGroup": null, "blocks": [], "fanOut": null },
+        { "id": "decide", "kind": "prompt", "dependsOn": ["read"], "loopGroup": null, "blocks": [], "fanOut": null }
       ]
     },
     {
@@ -536,16 +536,16 @@ A workflow whose runs act on an item without being steps of it, such as an advic
       "waits": false,
       "nodes": [
         { "id": "rounds", "kind": "loop_group", "dependsOn": [], "loopGroup": null, "blocks": [], "fanOut": null },
-        { "id": "rounds.implement", "kind": "agent", "dependsOn": [], "loopGroup": "rounds", "blocks": [], "fanOut": null },
+        { "id": "rounds.implement", "kind": "prompt", "dependsOn": [], "loopGroup": "rounds", "blocks": [], "fanOut": null },
         {
           "id": "rounds.review__check",
-          "kind": "agent",
+          "kind": "prompt",
           "dependsOn": ["rounds.implement"],
           "loopGroup": "rounds",
           "blocks": [{ "include": "rounds.review", "workflow": "review-block" }],
           "fanOut": null
         },
-        { "id": "verdict", "kind": "exec", "dependsOn": ["rounds"], "loopGroup": null, "blocks": [], "fanOut": null }
+        { "id": "verdict", "kind": "bash", "dependsOn": ["rounds"], "loopGroup": null, "blocks": [], "fanOut": null }
       ]
     },
     { "name": "ship", "returns": null, "outcome": null, "observes": false, "asks": false, "waits": false, "nodes": [] }
@@ -578,7 +578,7 @@ A workflow whose runs act on an item without being steps of it, such as an advic
 ```
 
 - A stage is a workflow of the pack. Its `outcome` is what its [`returns:`](/reference/workflow-language/) declares, read through an `include:` when the returns node is in an included block; a boolean outcome lists `succeeded` and `failed`.
-- `nodes` are the stage's nodes after includes are expanded, under the ids its runs record (`<include>__<id>`); `blocks` names the include each came from, outermost first. A `loop_group` is a node, and its body follows it: each body node has `loopGroup` set to the group's id, and its `id` and `dependsOn` are the step names its runs are recorded under (`<group>.<id>`, composing across nested groups, as in `rounds.review__check`). A body's included blocks are named the same way (`rounds.review`). An `include:` with `fan_out:` is one `compose_fan_out` node, because its width is known only at run time; its `fanOut.workflow` names its body in `fanOutBlocks`, which lists each such body's nodes once, including bodies a body fans out to.
+- `nodes` are the stage's nodes after includes are expanded, under the ids its runs record (`<include>__<id>`); `blocks` names the include each came from, outermost first. A node's `kind` says what it does, such as `bash`, `script`, `prompt`, `command`, `approval` or `cancel`, from the closed list the API declares as `WorkflowNodeKind`; `GET /api/workflows` serves the same `kind` on each of a workflow's nodes. A `loop_group` is a node, and its body follows it: each body node has `loopGroup` set to the group's id, and its `id` and `dependsOn` are the step names its runs are recorded under (`<group>.<id>`, composing across nested groups, as in `rounds.review__check`). A body's included blocks are named the same way (`rounds.review`). An `include:` with `fan_out:` is one `compose_fan_out` node, because its width is known only at run time; its `fanOut.workflow` names its body in `fanOutBlocks`, which lists each such body's nodes once, including bodies a body fans out to.
 - An arrow's `linked` is the binding's [`linked`](#start-a-stage-on-an-item-when-the-items-it-links-to-end), with its `items` when it names them, or `null` when the stage starts on the ended run's own item. Its `entries` maps each input of the started stage that reads the started item's [own entry](#name-the-linked-items-that-start) to that entry pointer, for example `{ "brief": "/brief" }`, and is `{}` when none does. An active arrow shows the installed file's `entries`, an inactive one the declaration's. A declared arrow is active only through a file with the same `kind`, `holder` and `items`; `entries`, like any input mapping, does not part them.
 - An arrow is `active` when a trigger file launches it in this project. A declared arrow with no file is reported with `active: false`, not left out. `to` may be a workflow outside the pack. An active arrow's `installed.problems` is what `archon trigger check` reports as the check a run gets before it starts: when it is not empty, every run of `from.stage` on an item is refused before it starts, so the arrow starts nothing until the file is fixed. A file whose `launch.cwd` no longer exists is in no project, so the end of a run never starts it; it is shown with that problem because which project it was meant for cannot be known.
 - A declared binding that names a workflow which is not a stage as the pack loaded keeps the name as written, and its `declared.problems` says so. When that stage failed to load, its load error is in `discoveryErrors`; the rest of the graph is still read.

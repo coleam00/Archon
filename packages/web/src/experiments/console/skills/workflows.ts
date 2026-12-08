@@ -18,22 +18,9 @@ import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { BuilderWorkflowDefinition } from '../builder/types';
 import type { WireWorkflowDefinition } from '../builder/types/wire';
 
-type RawNode = components['schemas']['DagNode'];
-
 export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   return { workflows: res.workflows.map(toWorkflow), recommended: res.recommended ?? [] };
-}
-
-function nodeKind(n: RawNode): WorkflowGraphNode['kind'] {
-  if (n.loop !== undefined) return 'loop';
-  if (n.approval !== undefined) return 'approval';
-  if (n.wait !== undefined) return 'wait';
-  if (n.cancel !== undefined) return 'cancel';
-  if (n.bash !== undefined) return 'bash';
-  if (n.command !== undefined) return 'command';
-  if (n.script !== undefined) return 'script';
-  return 'prompt';
 }
 
 /**
@@ -56,7 +43,7 @@ export async function getWorkflowGraph(name: string, cwd: string): Promise<Workf
     (n): WorkflowGraphNode => ({
       id: n.id,
       dependsOn: n.depends_on ?? [],
-      kind: nodeKind(n),
+      kind: n.kind,
     })
   );
 }
