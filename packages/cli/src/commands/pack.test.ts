@@ -1157,27 +1157,73 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(written).not.toContain(source);
   });
 
+  /**
+   * The fixture pack folder with a run-ended binding, which generation checks against its
+   * workflow source, so an installed-only key is refused there and not only at start.
+   */
+  async function writeRunEndedPackFolder(): Promise<string> {
+    const dir = await writePackFolder();
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'fixture',
+        description: 'd',
+        entrypoints: {
+          'fixture-plan': 'fixture-plan/fixture-plan.yaml',
+          'fixture-build': 'fixture-build/fixture-build.yaml',
+        },
+      })
+    );
+    await writeFile(join(dir, '.pack', 'pack.yaml'), RUN_ENDED_DECLARATION);
+    await writeWorkflow(dir, 'fixture-plan', PLAN_WORKFLOW);
+    await writeWorkflow(dir, 'fixture-build', BUILD_WORKFLOW);
+    return dir;
+  }
+
+  async function bindInstalledKey(workflowSource: string): Promise<string> {
+    const config = join(root, 'run.yaml');
+    await writeFile(config, 'assistants: {}\n');
+    const refused = await packCommand(
+      'bindings',
+      ['acme.fixture'],
+      options({ workflowSource, config })
+    ).then(
+      () => undefined,
+      (error: unknown) => (error as Error).message
+    );
+    if (refused === undefined) throw new Error('pack bindings did not refuse');
+    expect(existsSync(out)).toBe(false);
+    return refused;
+  }
+
   it("names the folder's key once when the given key names only the installed copy", async () => {
-    const source = await writePackFolder();
+    const source = await writeRunEndedPackFolder();
     await installCopy(source);
 
-    await expect(
-      packCommand(
-        'bindings',
-        ['acme.fixture'],
-        options({ workflowSource: source, repo: 'github.com/acme/widgets' })
-      )
-    ).rejects.toThrow(
-      `--workflow-source ${source} is the folder of pack 'fixture'; 'acme.fixture' names the installed copy. To bind the folder's copy, name 'fixture'. To bind the installed copy, drop --workflow-source.`
-    );
-    expect(existsSync(out)).toBe(false);
+    const refused = await bindInstalledKey(source);
+
+    // One line, in place of one refusal per binding and outcome.
+    expect(refused.split('\n')).toEqual([expect.stringContaining(`--workflow-source ${source}`)]);
+    expect(refused).toContain("'acme.fixture' names the installed copy");
+    expect(refused).toContain("name 'fixture'");
   });
 
-  it('leaves a source that is not a pack folder to the per-binding checks', async () => {
-    await installCopy(await writePackFolder());
-    // A plain checkout as the source: it holds no copy of the pack. The fixture's bindings
-    // are not refused while generating (only run-ended and asks-settled ones check their
-    // workflow source then), so the command writes them as it did before.
+  it("names the folder's key when its workflows fail to load, and keeps their load errors", async () => {
+    const source = await writeRunEndedPackFolder();
+    await installCopy(source);
+    await writeWorkflow(source, 'fixture-build', 'name: fixture-build\nnodes: [\n');
+
+    const refused = await bindInstalledKey(source);
+
+    expect(refused).toContain("name 'fixture'");
+    expect(refused).toContain('fixture-build');
+    expect(refused).not.toContain("is not in the binding's workflow source");
+  });
+
+  it('keeps the per-binding refusal when the source is not a pack folder', async () => {
+    await installCopy(await writeRunEndedPackFolder());
     const source = join(root, 'plain-source');
     await mkdir(join(source, '.archon'), { recursive: true });
     await writeFile(
@@ -1185,14 +1231,11 @@ describe('archon pack: a pack folder as the workflow source', () => {
       'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
     );
 
-    await packCommand(
-      'bindings',
-      ['acme.fixture'],
-      options({ workflowSource: source, only: 'sweep' })
-    );
-    expect(JSON.stringify(await readJson(await fileFor('sweep')))).toContain(
-      'acme/fixture:fixture-sweep'
-    );
+    const refused = await bindInstalledKey(source);
+
+    expect(refused).toContain("Binding 'build'");
+    expect(refused).toContain("is not in the binding's workflow source");
+    expect(refused).not.toContain('is the folder of pack');
   });
 });
 

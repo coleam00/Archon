@@ -63,7 +63,11 @@ import {
   packWorkflows,
 } from '@archon/workflows/pack-graph';
 import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import {
+  liveSourceRoots,
+  sourcePackFolder,
+  splitInstalledPackKey,
+} from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
 import { writeJsonLine } from '../utils/stdout';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
@@ -72,7 +76,7 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { isSourcePackFolder, loadedLine, otherCopyLine } from './pack-copies';
+import { loadedLine, otherCopyLine } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
@@ -408,15 +412,22 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
-  // A binding under --workflow-source refuses an installed workflow, so when the key names
+  // A binding under --workflow-source refuses an installed workflow. When the key names
   // only the installed copy and the source is that pack's own folder, every binding would
-  // be refused one by one; name the folder's key once instead.
+  // be refused one by one; name the folder's key once instead. The manifest decides what
+  // the folder is, so this holds when the folder's workflows fail to load too, and their
+  // load errors stay in the refusal.
   if (explicitSource && copies.loaded.every(copy => copy.source === 'installed')) {
-    const folder = copies.otherCopies.find(copy => isSourcePackFolder(copy, cwd));
-    if (folder !== undefined)
+    const folder = await sourcePackFolder(cwd);
+    if (folder !== null && folder.name === splitInstalledPackKey(packKey)?.name) {
+      const errors = [...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`))];
       throw new Error(
-        `--workflow-source ${cwd} is the folder of pack '${folder.key}'; '${packKey}' names the installed copy. To bind the folder's copy, name '${folder.key}'. To bind the installed copy, drop --workflow-source.`
+        [
+          `--workflow-source ${cwd} is the folder of pack '${folder.name}'; '${packKey}' names the installed copy. To bind the folder's copy, name '${folder.name}'. To bind the installed copy, drop --workflow-source.`,
+          ...(errors.length > 0 ? ['Discovery reported these load errors:', ...errors] : []),
+        ].join('\n')
       );
+    }
   }
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
