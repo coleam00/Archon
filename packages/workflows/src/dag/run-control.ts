@@ -51,12 +51,13 @@ export function runAcceptsWork(
 export async function readRunStatusAtBoundary(
   store: Pick<WorkflowDeps['store'], 'getWorkflowRunStatus'>,
   runId: string,
-  nodeId: string
+  /** The node or layer the read follows; a run-level finalization read names the workflow. */
+  boundary: string
 ): Promise<WorkflowRunStatus | null> {
   try {
     return await store.getWorkflowRunStatus(runId);
   } catch (cause) {
-    throw new ParentStatusReadError(runId, nodeId, cause);
+    throw new ParentStatusReadError(runId, boundary, cause);
   }
 }
 

@@ -19,7 +19,7 @@ import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellWorkflowCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { resolveRunExecutionMode, type ContainerRunContext } from './container-context';
-import type { ResolvedWorkflow, WorkflowRunNodeSession } from './schemas';
+import type { ResolvedWorkflow, WorkflowRun, WorkflowRunNodeSession } from './schemas';
 import { isTerminalRunStatus } from './schemas';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import type {
@@ -55,6 +55,7 @@ import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
+import { readRunStatusAtBoundary } from './dag/run-control';
 import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
@@ -414,7 +415,7 @@ export async function executeDagWorkflow(
   const boundary = runCtx.containerPause;
   // A run that ended during the pass (a failure whose outcome is unknown ends it at once) is
   // not suspended for a pause a sibling staged: the tally sees it ended.
-  if (boundary?.publish !== undefined && (await runEnded(deps.store, workflowRun.id)))
+  if (boundary?.publish !== undefined && (await runEnded(deps.store, workflowRun)))
     return finishRun({
       ...runCtx,
       workflow,
@@ -455,9 +456,9 @@ export async function executeDagWorkflow(
 
 async function runEnded(
   store: Pick<IWorkflowStore, 'getWorkflowRunStatus'>,
-  runId: string
+  run: WorkflowRun
 ): Promise<boolean> {
-  const status = await store.getWorkflowRunStatus(runId);
+  const status = await readRunStatusAtBoundary(store, run.id, run.workflow_name);
   return status !== null && isTerminalRunStatus(status);
 }
 
