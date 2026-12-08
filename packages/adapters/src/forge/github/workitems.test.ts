@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { runForgeMutationConformance } from '@archon/forge/conformance';
 import {
   forgeRequestSchema,
@@ -774,6 +774,79 @@ test('an item view returns its author, and a response without one reports none',
   const legacy = { fetch: async () => Response.json(withoutUser) };
   const response = await runOn({ operationId: 'view', op: 'workitem.view', ref }, legacy);
   expect(response.ok && response.result.value).not.toHaveProperty('author');
+});
+
+describe('an enterprise instance reached through a proxy', () => {
+  // GitHub Enterprise Server builds `repository_url` from its own configured public URL, not
+  // the address Archon reached it on, and echoes `owner/name` in its registered case.
+  const proxied = { repo: { host: 'ghe-internal.corp', path: 'owner/repo' }, number: 1 };
+  const api = 'https://ghe-internal.corp/api/v3/repos/owner/repo';
+  const item = (answer: Record<string, unknown> = {}) => ({
+    number: 1,
+    repository_url: 'https://github.corp.example/api/v3/repos/Owner/Repo',
+    html_url: 'https://github.corp.example/Owner/Repo/issues/1',
+    title: 'Title',
+    body: null,
+    state: 'open',
+    labels: [{ name: 'queued' }],
+    updated_at: '2026-01-01T00:00:00Z',
+    ...answer,
+  });
+  // Answers only the proxy address Archon is configured with, so a read that went elsewhere fails.
+  const proxy = (routes: Record<string, unknown>) => ({
+    fetch: async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const answer = routes[url.origin + url.pathname];
+      return answer === undefined ? Response.json({}, { status: 404 }) : Response.json(answer);
+    },
+  });
+  const view = (answer?: Record<string, unknown>) =>
+    runOn(
+      { operationId: 'view', op: 'workitem.view', ref: proxied },
+      proxy({ [`${api}/issues/1`]: item(answer) })
+    );
+  let previous: string | undefined;
+  beforeEach(() => {
+    previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://ghe-internal.corp';
+  });
+  afterEach(() => {
+    if (previous === undefined) delete process.env.GITHUB_URL;
+    else process.env.GITHUB_URL = previous;
+  });
+
+  test('an item read back under the canonical host is the requested item', async () => {
+    expect(await view()).toMatchObject({
+      ok: true,
+      result: { value: { ref: proxied, kind: 'issue' } },
+    });
+  });
+
+  test('items listed under the canonical host are the repository items', async () => {
+    expect(
+      await runOn(
+        { operationId: 'list', op: 'workitem.list', repo: proxied.repo, label: 'queued' },
+        proxy({ [`${api}/issues`]: [item()] })
+      )
+    ).toMatchObject({ ok: true, result: { value: { items: [{ ref: proxied }] } } });
+  });
+
+  test.each([
+    [
+      'another repository',
+      { repository_url: 'https://github.corp.example/api/v3/repos/owner/other' },
+    ],
+    [
+      'a path under the repository',
+      { repository_url: 'https://github.corp.example/api/v3/repos/owner/repo/other' },
+    ],
+    ['another number', { number: 2 }],
+  ])('an item read back for %s is refused', async (_case, answer) => {
+    expect(await view(answer)).toMatchObject({
+      ok: false,
+      error: { kind: 'invalid_response', message: expect.stringContaining('did not match') },
+    });
+  });
 });
 
 /** One GitHub item with its conversation comments and close state. */
