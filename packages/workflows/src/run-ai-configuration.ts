@@ -1,5 +1,5 @@
 import { type ProviderRegistry, requireProvider } from '@archon/provider-contract';
-import type { WorkflowConfig } from './deps';
+import type { WorkflowConfig, WorkflowDeps } from './deps';
 import {
   readRunModelBindingsMetadata,
   type ResolvedAiProfile,
@@ -40,7 +40,10 @@ export function createRunAiConfigurationSnapshot(
 }
 
 export function readRunAiConfigurationSnapshot(
-  providers: ProviderRegistry,
+  {
+    providers,
+    readRecordedProviderDefaults,
+  }: Pick<WorkflowDeps, 'providers' | 'readRecordedProviderDefaults'>,
   metadata: Record<string, unknown> | undefined
 ): RunAiConfigurationSnapshot | undefined {
   if (!metadata || !Object.hasOwn(metadata, RUN_AI_CONFIGURATION_METADATA_KEY)) return undefined;
@@ -55,13 +58,25 @@ export function readRunAiConfigurationSnapshot(
         effective: { defaultProvider: parsed.data.baseAiProfile.defaultProvider, aliases: {} },
       },
     });
-    for (const [provider, defaults] of Object.entries(parsed.data.assistants)) {
-      requireProvider(providers, provider).parseConfig(defaults, 'run');
-    }
+    // Returned without the provider settings the host reads as unknown, so none reaches the
+    // run or a snapshot recorded from it; the rest stays as recorded, the input `run` reads.
+    // Without the host's reader every key must pass `run`, as before tolerance existed.
+    const readDefaults =
+      readRecordedProviderDefaults ??
+      ((provider, defaults) => (provider.parseConfig(defaults, 'run'), defaults));
+    const assistants = Object.fromEntries(
+      Object.entries(parsed.data.assistants).map(([provider, defaults]) => [
+        provider,
+        readDefaults(requireProvider(providers, provider), defaults),
+      ])
+    );
+    return {
+      ...parsed.data,
+      assistants: runAiConfigurationSnapshotSchema.shape.assistants.parse(assistants),
+    };
   } catch {
     throw new Error('Recorded run AI configuration has unavailable or invalid provider defaults.');
   }
-  return parsed.data;
 }
 
 export function restoreRunAiConfigurationDefaults(

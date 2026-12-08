@@ -13,8 +13,8 @@ import {
 } from '../schemas/workflow-run';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
-import type { DashboardWorkflowRun } from '../schemas/workflow-run-listing';
-import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
+import type { ListedWorkflowRun } from '../schemas/workflow-run-listing';
+import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
 import { isOutcomeUnknownRun } from '../unknown-outcome';
@@ -48,8 +48,18 @@ type TransactionReads = Pick<
   | 'listProviderEvents'
 >;
 
-export const listRunEvents = (events: WorkflowEventRow[], id: string): WorkflowEventRow[] =>
-  structuredClone(events.filter(event => event.workflow_run_id === id));
+/** A run's events, only `types` when given; filtered before the clone, so an unread row costs no copy. */
+export const listRunEvents = (
+  events: WorkflowEventRow[],
+  id: string,
+  types?: readonly string[]
+): WorkflowEventRow[] =>
+  structuredClone(
+    events.filter(
+      event =>
+        event.workflow_run_id === id && (types === undefined || types.includes(event.event_type))
+    )
+  );
 
 export const newestFirst = (rows: WorkflowRun[]): WorkflowRun[] =>
   rows.sort((a, b) => b.started_at.getTime() - a.started_at.getTime());
@@ -100,7 +110,8 @@ export function createTransactionReads(
   events: WorkflowEventRow[],
   getCodebase: IWorkflowStore['getCodebase']
 ): TransactionReads {
-  const listEvents = (id: string): WorkflowEventRow[] => listRunEvents(events, id);
+  const listEvents = (id: string, types?: readonly string[]): WorkflowEventRow[] =>
+    listRunEvents(events, id, types);
   return {
     listDueWorkflowContinuations: async (
       now,
@@ -135,13 +146,7 @@ export function createTransactionReads(
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>
       listEvents(id).filter(event => !options?.excludeEventTypes?.includes(event.event_type)),
-    listEventsForRuns: async (ids, types) =>
-      new Map(
-        ids.map(id => [
-          id,
-          listEvents(id).filter(event => types.some(type => type === event.event_type)),
-        ])
-      ),
+    listEventsForRuns: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
     listAttentionWaitStarts: async () =>
       events
         .filter(
@@ -204,7 +209,8 @@ export function createTransactionReads(
             },
           ];
         }),
-    getDagResumeSnapshot: async id => foldDagResumeSnapshot(listEvents(id), id),
+    getDagResumeSnapshot: async id =>
+      foldDagResumeSnapshot(listEvents(id, DAG_RESUME_EVENT_TYPES), id),
     findChildRuns: async id =>
       structuredClone(
         [...runs.values()]
@@ -308,7 +314,7 @@ export function createTransactionReads(
             ? options.status.includes(run.status)
             : run.status === options.status)
       );
-      const listed: DashboardWorkflowRun[] = [];
+      const listed: ListedWorkflowRun[] = [];
       for (const run of filtered
         .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())
         .slice(options?.offset ?? 0, (options?.offset ?? 0) + (options?.limit ?? 50))) {
@@ -319,17 +325,13 @@ export function createTransactionReads(
           // This store holds no items, so no run in it is on one.
           item_key: null,
           item_title: null,
+          // Receipts live in admission documents, outside this view; the store fills it.
+          start_origin: null,
           platform_type: null,
           worker_platform_id: null,
           parent_platform_id: null,
           active_nodes: [],
           queued_nodes: [],
-          current_step_name: null,
-          current_step_status: null,
-          total_steps: null,
-          agents_completed: null,
-          agents_failed: null,
-          agents_total: null,
         });
       }
       return { runs: listed, total: filtered.length, counts };

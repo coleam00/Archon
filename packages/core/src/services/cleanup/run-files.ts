@@ -29,6 +29,7 @@ import {
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import { pathBytes } from '@archon/paths/path-bytes';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { STAGED_SOURCE_TTL_MS } from '@archon/workflows/staged-source-ttl';
 import {
   unreferencedEntries,
@@ -89,14 +90,11 @@ function runPaths(root: string, runId: string): RunPath[] {
   ];
 }
 
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
-
 /** A path that does not exist, or runs through a file where it names a directory. */
 function isMissing(error: unknown): boolean {
   return (
-    isNotFound(error) || (error instanceof Error && 'code' in error && error.code === 'ENOTDIR')
+    isMissingPathError(error) ||
+    (error instanceof Error && 'code' in error && error.code === 'ENOTDIR')
   );
 }
 
@@ -130,7 +128,7 @@ export async function containment(
   try {
     realWorkspaces = await realpath(workspaces);
   } catch (error) {
-    if (isNotFound(error)) return 'missing';
+    if (isMissingPathError(error)) return 'missing';
     throw error;
   }
   const expected = join(realWorkspaces, rel);
@@ -144,7 +142,7 @@ export async function containment(
   try {
     info = await lstat(path);
   } catch (error) {
-    if (isNotFound(error)) return 'missing';
+    if (isMissingPathError(error)) return 'missing';
     throw error;
   }
   if (!info.isSymbolicLink()) return 'contained';
@@ -214,7 +212,7 @@ async function removePath(
     report.removedBytes += candidate.bytes;
     return true;
   } catch (error) {
-    if (!isNotFound(error)) report.failed.push({ path, error: describe(error) });
+    if (!isMissingPathError(error)) report.failed.push({ path, error: describe(error) });
     return false;
   }
 }
@@ -358,7 +356,7 @@ async function children(path: string): Promise<Dirent[]> {
   try {
     return await readdir(path, { withFileTypes: true });
   } catch (error) {
-    if (isNotFound(error)) return [];
+    if (isMissingPathError(error)) return [];
     throw error;
   }
 }

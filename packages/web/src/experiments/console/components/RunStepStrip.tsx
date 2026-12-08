@@ -12,8 +12,7 @@ interface StripRun {
   quiet: boolean;
 }
 
-// Inline colours: the console scope's wildcard border-color rule repaints Tailwind
-// utilities (see theme.css), and a segment's colour is its whole meaning.
+// A segment's colour is its whole meaning.
 const STEP_COLOR: Record<RunStep['state'], string> = {
   completed: 'var(--success)',
   running: 'var(--running)',

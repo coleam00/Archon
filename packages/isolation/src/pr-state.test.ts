@@ -52,14 +52,28 @@ const BRANCH = toBranchName('feature-branch');
 
 function setupGhResponse(remoteUrl: string, ghStdout: string | Error): void {
   mockExecFileAsync.mockReset();
-  mockExecFileAsync.mockImplementation((cmd: string, _args: string[]) => {
+  mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
     if (cmd === 'git') return Promise.resolve({ stdout: remoteUrl, stderr: '' });
     if (cmd === 'gh') {
       if (ghStdout instanceof Error) return Promise.reject(ghStdout);
-      return Promise.resolve({ stdout: ghStdout, stderr: '' });
+      return Promise.resolve({ stdout: openOnly(ghStdout, args), stderr: '' });
     }
     return Promise.resolve({ stdout: '', stderr: '' });
   });
+}
+
+// `gh pr list --state open` lists only the open PRs of a readable payload, as gh does.
+function openOnly(stdout: string, args: string[]): string {
+  if (args.join(' ').includes('--state open') === false) return stdout;
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    if (!Array.isArray(parsed)) return stdout;
+    return JSON.stringify(
+      parsed.filter(pr => typeof pr === 'object' && pr !== null && pr.state === 'OPEN')
+    );
+  } catch {
+    return stdout;
+  }
 }
 
 describe('getPrState', () => {
@@ -162,10 +176,20 @@ describe('getPrState', () => {
   ])('asks about %s by the selector %s', async (remote, selector) => {
     setupGhResponse(remote, '[{"state":"MERGED","headRefOid":"abc123"}]');
     expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
-    const args = mockExecFileAsync.mock.calls[1][1];
-    expect(args).toContain(selector);
+    const ghCalls = mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh');
+    for (const [, args] of ghCalls) expect(args).toContain(selector);
     // Without `--state all`, gh lists only open pull requests and a merged one reads as none.
-    expect(args.join(' ')).toContain('--state all');
+    expect(ghCalls.map(([, args]) => args.join(' ')).join('\n')).toContain('--state all');
+  });
+
+  // gh lists the newest PR first, so a newer closed PR under the same head name would
+  // hide an older one that is still in review.
+  test('an open PR wins over a newer closed PR for the same head name', async () => {
+    setupGhResponse(
+      'https://github.com/owner/repo.git',
+      '[{"state":"CLOSED","headRefOid":"newer"},{"state":"OPEN","headRefOid":"older"}]'
+    );
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'OPEN', headSha: 'older' });
   });
 
   test.each([

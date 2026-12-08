@@ -2039,6 +2039,9 @@
     "ProviderDiagnoseRequest": {
       "type": "object",
       "properties": {
+        "model": {
+          "type": "string"
+        },
         "assistantConfig": {
           "type": "object",
           "propertyNames": {

@@ -4,6 +4,10 @@
  * Re-exported from the `./workflows` entry.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import {
+  readResourceStartOrigin,
+  type RunStartOrigin,
+} from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   isAttentionQueueRow,
@@ -19,6 +23,7 @@ import type {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
+import { storedStartCause } from './item-step';
 import { listRunNodeActivity } from './workflow-events';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import {
@@ -26,11 +31,11 @@ import {
   readWorkflowRunOrigin,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, jsonIntExtract, validJson } from './workflow-run-shared';
+import { getLog, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 export async function getRunningWorkflows(): Promise<
-  { id: string; conversation_id: string | null; workflow_name: string; started_at: string }[]
+  { id: string; conversation_id: string | null; workflow_name: string }[]
 > {
   try {
     const result = await pool.query<{
@@ -40,15 +45,13 @@ export async function getRunningWorkflows(): Promise<
       user_id: string | null;
       origin: unknown;
       workflow_name: string;
-      started_at: string;
     }>(
-      "SELECT id, conversation_id, parent_conversation_id, user_id, CAST(origin AS TEXT) AS origin, workflow_name, started_at FROM remote_agent_workflow_runs WHERE status = 'running' ORDER BY started_at ASC LIMIT 100",
+      "SELECT id, conversation_id, parent_conversation_id, user_id, CAST(origin AS TEXT) AS origin, workflow_name FROM remote_agent_workflow_runs WHERE status = 'running' ORDER BY started_at ASC LIMIT 100",
       []
     );
     return result.rows.map(row => ({
       id: row.id,
       workflow_name: row.workflow_name,
-      started_at: row.started_at,
       conversation_id: readWorkflowRunOrigin(row)?.conversationId ?? null,
     }));
   } catch (error) {
@@ -133,20 +136,9 @@ type JoinedWorkflowRunRow = WorkflowRunRow &
     | 'item_title'
   >;
 
-type DashboardRunRow = JoinedWorkflowRunRow & {
-  // COUNT is BIGINT on PostgreSQL, which node-postgres returns as text.
-  agents_completed: number | string | null;
-  agents_failed: number | string | null;
-  agents_total: number | string | null;
-};
-
-function toCount(value: number | string | null): number | null {
-  return value === null ? null : Number(value);
-}
-
 /**
- * The dashboard's listing for one page: a codebase's runs newest first, with the page's agent
- * totals. Exported so a plan test asserts the SQL that ships instead of a copy of it.
+ * The dashboard's listing for one page: a codebase's runs newest first. Exported so a plan test
+ * asserts the SQL that ships instead of a copy of it.
  */
 export function dashboardRunsListSql(
   whereClause: string,
@@ -159,15 +151,7 @@ export function dashboardRunsListSql(
                 pc.platform_conversation_id AS parent_platform_id,
                 cb.name AS codebase_name,
                 i.key AS item_key,
-                i.title AS item_title,
-                (SELECT COUNT(*) FROM remote_agent_workflow_events e
-                 WHERE e.workflow_run_id = r.id AND e.event_type = 'parallel_agent_completed') AS agents_completed,
-                (SELECT COUNT(*) FROM remote_agent_workflow_events e
-                 WHERE e.workflow_run_id = r.id AND e.event_type = 'parallel_agent_failed') AS agents_failed,
-                (SELECT ${jsonIntExtract('e.data', 'totalAgents')}
-                 FROM remote_agent_workflow_events e
-                 WHERE e.workflow_run_id = r.id AND e.event_type = 'parallel_agent_started'
-                 ORDER BY COALESCE(e.event_order, 0) DESC, e.created_at DESC, e.id DESC LIMIT 1) AS agents_total
+                i.title AS item_title
          FROM remote_agent_workflow_runs r
          LEFT JOIN remote_agent_conversations c ON r.conversation_id = c.id AND ${notOriginAnchor('c.id')}
          LEFT JOIN remote_agent_conversations pc ON r.parent_conversation_id = pc.id
@@ -216,6 +200,53 @@ async function runIdWithUnknownStatus(
 }
 
 /**
+ * Each listed run with its `start_origin`: the binding its `resource_start` metadata names and
+ * the cause its start receipt records, read in one query per page. Null for a run no binding
+ * started; a binding whose receipt row is gone still names the binding, with no cause.
+ */
+async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
+  runs: readonly R[]
+): Promise<(R & { start_origin: RunStartOrigin | null })[]> {
+  const origins = runs.map(run => readResourceStartOrigin(run.metadata));
+  const receiptIds = [
+    ...new Set(origins.flatMap(origin => (origin === undefined ? [] : [origin.receiptId]))),
+  ];
+  const receipts = new Map<string, { source_instance_id: string; source_actor: unknown }>();
+  if (receiptIds.length > 0) {
+    const result = await pool.query<{
+      id: string;
+      source_instance_id: string;
+      source_actor: unknown;
+    }>(
+      `SELECT CAST(id AS TEXT) AS id, source_instance_id, source_actor
+         FROM remote_agent_start_receipts
+        WHERE id IN (${receiptIds.map((_, i) => `$${String(i + 1)}`).join(', ')})`,
+      receiptIds
+    );
+    for (const row of result.rows) receipts.set(row.id, row);
+  }
+  return runs.map((run, index) => {
+    const origin = origins[index];
+    if (origin === undefined) return { ...run, start_origin: null };
+    const receipt = receipts.get(origin.receiptId);
+    return {
+      ...run,
+      start_origin: {
+        bindingId: origin.bindingId,
+        cause:
+          receipt === undefined
+            ? null
+            : storedStartCause({
+                id: origin.receiptId,
+                sourceInstanceId: receipt.source_instance_id,
+                sourceActor: receipt.source_actor,
+              }),
+      },
+    };
+  });
+}
+
+/**
  * List workflow runs with enriched JOINs for the dashboard Command Center.
  * Supports server-side search, status/date filtering, and offset-based pagination.
  * Returns runs, total matching count, and per-status counts for the filter bar.
@@ -249,7 +280,7 @@ export async function listDashboardRuns(
 
   try {
     const [listResult, countResult] = await Promise.all([
-      pool.query<DashboardRunRow>(
+      pool.query<JoinedWorkflowRunRow>(
         dashboardRunsListSql(whereStr, limitParam, offsetParam),
         listValues
       ),
@@ -285,21 +316,14 @@ export async function listDashboardRuns(
       : counts.all;
 
     const activityByRun = await listRunNodeActivity(listResult.rows.map(run => run.id));
-    const runs = listResult.rows.map(run => {
-      const activeNodes = activityByRun.get(run.id)?.active ?? [];
-      const hasSingleActiveNode = activeNodes.length === 1;
-      return normalizeWorkflowRun({
+    const normalized = listResult.rows.map(run =>
+      normalizeWorkflowRun({
         ...run,
-        agents_completed: toCount(run.agents_completed),
-        agents_failed: toCount(run.agents_failed),
-        agents_total: toCount(run.agents_total),
-        active_nodes: activeNodes,
+        active_nodes: activityByRun.get(run.id)?.active ?? [],
         queued_nodes: activityByRun.get(run.id)?.queued ?? [],
-        current_step_name: hasSingleActiveNode ? (activeNodes[0] ?? null) : null,
-        current_step_status: hasSingleActiveNode ? ('running' as const) : null,
-        total_steps: null,
-      });
-    });
+      })
+    );
+    const runs = await withStartOrigins(normalized);
 
     return { runs, total, counts };
   } catch (error) {
@@ -352,14 +376,8 @@ async function readAttentionRows(
     try {
       run = normalizeWorkflowRun({
         ...row,
-        agents_completed: null,
-        agents_failed: null,
-        agents_total: null,
         active_nodes: [],
         queued_nodes: [],
-        current_step_name: null,
-        current_step_status: null,
-        total_steps: null,
       });
     } catch {
       // Parser errors can quote stored data, including message text.

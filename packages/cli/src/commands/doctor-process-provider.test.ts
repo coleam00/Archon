@@ -39,9 +39,11 @@ test('doctor renders diagnostics returned by a registered process provider', asy
   registerProvider(registration);
   try {
     expect(
-      await checkProviderDiagnostics(registration.id, undefined, async () => ({
-        assistants: { claude: {}, codex: {}, [registration.id]: { model: 'fixture/model' } },
-      }))
+      await checkProviderDiagnostics(registration.id, {
+        load: async () => ({
+          assistants: { claude: {}, codex: {}, [registration.id]: { model: 'fixture/model' } },
+        }),
+      })
     ).toEqual([
       {
         label: `${registration.id}: Configuration`,
@@ -66,13 +68,10 @@ test.each([
       resolve(import.meta.dir, '../../../core/src/providers/fixtures/process-provider.ts'),
       mode,
     ]);
-    const [check] = await checkProviderDiagnostics(
-      registration.id,
-      registration.factory(),
-      async () => ({
-        assistants: { claude: {}, codex: {} },
-      })
-    );
+    const [check] = await checkProviderDiagnostics(registration.id, {
+      provider: registration.factory(),
+      load: async () => ({ assistants: { claude: {}, codex: {} } }),
+    });
     expect(check.status).toBe(status);
     expect(check.message).toContain(message);
     expect(check.message).not.toContain('private message and token');

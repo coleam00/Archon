@@ -135,13 +135,15 @@ const startCheckoutSchema = z.string().nullable();
  * `overdue_wait` is an item whose waits a completed run left (`returns.waits`) are still
  * open past their deadline, which the awaited event, another run of the waiting workflow
  * on the item, or a withdrawal closes; `stopped`, which takes no answer, is an item whose newest
- * step (not an `observes: true` run) failed, or completed starting no step, asking nothing and
- * ending nothing, until a newer step, its end or its merge; or a failed run whose outcome is
- * unknown, until it is resumed or abandoned;
- * `run_failed`, which takes no answer, is a failed top-level run that stopped no item: one
- * that observes its item (`observes: true`), until a later run of its workflow on the item, its
- * resume or abandon, or the item's end or merge; or one on no item, until a later top-level run
- * of its workflow on no item in the same project, its resume or abandon;
+ * step (not an `observes: true` run) failed after launch, or completed starting no step, asking
+ * nothing and ending nothing, until a newer step, its end or its merge; or a failed run whose
+ * outcome is unknown, until it is resumed or abandoned;
+ * `run_failed`, which takes no answer, is a failed top-level run no stop shows: one that
+ * observes its item (`observes: true`), until a later run of its workflow on the item, its
+ * resume or abandon, or the item's end or merge; one that failed at launch on an item, whatever
+ * its role or the item's state, until a later run of its workflow on the item, its resume or
+ * abandon; or one on no item, until a later top-level run of its workflow on no item in the
+ * same project, its resume or abandon;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
@@ -257,6 +259,17 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
     failed: failedRunSchema,
     checkout: startCheckoutSchema,
+    /**
+     * Where the run is started again (`restartFrom`): from its record with
+     * `workflow run --supersedes`, or, for a run on a pull request's head, from its binding.
+     */
+    restart: z.enum(['record', 'binding']),
+    /**
+     * Whether the run's record lets `workflow resume` accept it (`recordedResumeRefusal`):
+     * not one whose files retention retired, or one that failed before its checkout was
+     * prepared, as a launch failure can.
+     */
+    resumable: z.boolean(),
   }),
   z.object({
     kind: z.literal('refused_start'),

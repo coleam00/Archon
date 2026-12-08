@@ -4,6 +4,7 @@
 // announcement, detach; then, detached, checkout and execution. The dispatch prepared
 // everything else once (`owned-dispatch.ts`, `source.ts`).
 import { spellWorkflowCommand } from '@archon/workflows/deps';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
@@ -12,7 +13,7 @@ import { START_WAIT_METADATA_KEY, type StartWait } from '@archon/workflows/schem
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -63,7 +64,7 @@ export interface RunLaunch {
   adoptionLane: AdoptionLane | undefined;
   preparedAiConfiguration: PreparedAiConfiguration;
   /** The caller's inputs, with those naming the repository the forge check judged. */
-  inputs: Readonly<Record<string, string>> | undefined;
+  inputs: Readonly<Record<string, JsonValue>> | undefined;
   /** A fresh run's landing branch and the identity that fetches it. */
   landing: DispatchLanding | undefined;
 }
@@ -303,9 +304,7 @@ function preCreateRun(
         ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAiConfiguration.runConfigMetadata }
         : {}),
       // Stamped here because the executor writes inputs only on a row it creates itself.
-      ...(inputs && Object.keys(inputs).length > 0
-        ? { [SUBRUN_METADATA_KEYS.inputs]: { ...inputs } }
-        : {}),
+      ...(inputs && Object.keys(inputs).length > 0 ? runInputsMetadata({ ...inputs }) : {}),
       ...(declaredContinuation ? { [CONTINUATION_METADATA_KEY]: declaredContinuation.stamp } : {}),
       ...observesItemMetadata(workflow),
     },

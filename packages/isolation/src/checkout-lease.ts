@@ -135,9 +135,16 @@ export type CheckoutRemoval<T> =
   | { kind: 'held'; holder: CheckoutHolder }
   | { kind: 'claimed'; result: T };
 
+/** How a removal that found the checkout held names what kept it. */
+export type HeldCheckoutReason = `${string}; checkout kept`;
+
+export function heldCheckoutReason(holder: CheckoutHolder): HeldCheckoutReason {
+  return `${holder.display}; checkout kept`;
+}
+
 /** `remove`'s result; a held checkout throws, naming the holder, for callers whose refusal is a failure. */
 export function claimedOrThrow<T>(removal: CheckoutRemoval<T>): T {
-  if (removal.kind === 'held') throw new Error(`${removal.holder.display}; checkout kept`);
+  if (removal.kind === 'held') throw new Error(heldCheckoutReason(removal.holder));
   return removal.result;
 }
 

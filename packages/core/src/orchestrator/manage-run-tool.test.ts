@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import type { RunActor } from '../operations/run-authorization';
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
-import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
+import type { ListedWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { pausedAttentionWait, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
   ApprovalOperationResult,
@@ -185,23 +185,18 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   };
 }
 
-function makeDashboardRun(): DashboardWorkflowRun {
+function makeDashboardRun(): ListedWorkflowRun {
   return {
     ...makeRun(),
     codebase_name: null,
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
     queued_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
   };
 }
 
@@ -542,9 +537,9 @@ describe('manage_run — reads', () => {
   });
 
   test('get does not crash on SQLite rows where timestamps are strings (#2078)', async () => {
-    // SQLite hydrates started_at/completed_at as 'YYYY-MM-DD HH:MM:SS' TEXT
-    // even though the schema type says Date. formatRunDetail must not call
-    // Date methods unguarded — this used to throw and fail interactive resume.
+    // A SQLite row can carry started_at/completed_at as 'YYYY-MM-DD HH:MM:SS' UTC TEXT
+    // even though the schema type says Date. This used to throw and fail interactive
+    // resume; it renders as the same UTC instant.
     mockFindByPrefix.mockResolvedValue([
       makeRun({
         status: 'completed',
@@ -556,8 +551,8 @@ describe('manage_run — reads', () => {
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
     expect(out).not.toContain('manage_run error');
-    expect(out).toContain('started: 2026-07-10 18:26:36');
-    expect(out).toContain('finished: 2026-07-10 18:30:00');
+    expect(out).toContain('started: 2026-07-10T18:26:36.000Z');
+    expect(out).toContain('finished: 2026-07-10T18:30:00.000Z');
   });
 
   test('get surfaces the structured gate state on a paused interactive_loop run (#2074 E)', async () => {

@@ -32,7 +32,7 @@ import {
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 /** A JSON column reads as text on SQLite and as a value on PostgreSQL. */
 function parseStoredJson(value: unknown): unknown {
@@ -125,7 +125,7 @@ export async function lastStartLimitReset(
   if (row === undefined) return null;
   const ids = parseStoredJson(row.queued_ids);
   return {
-    at: toHydratedTimestamp(row.reset_at).toISOString(),
+    at: toIsoTimestamp(row.reset_at),
     afterPosition: Number(row.after_position),
     queuedIds: queuedIdsSchema.parse(ids),
   };

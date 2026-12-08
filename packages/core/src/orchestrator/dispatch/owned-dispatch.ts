@@ -1,3 +1,4 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { resolveRunContinuation } from '../../operations/workflow-continuation';
 import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
@@ -145,9 +146,9 @@ async function checkLaunchForge(
   }: {
     adoptionLane: AdoptionLane | undefined;
     launchConfigCwd: string;
-    resolvedInputs: Record<string, string> | undefined;
+    resolvedInputs: Record<string, JsonValue> | undefined;
   }
-): Promise<Record<string, string> | undefined> {
+): Promise<Record<string, JsonValue> | undefined> {
   const checkForge = (settingsCwd: string) =>
     assertRunForgeAccess(createWorkflowDeps(), workflow, prepared, {
       cwd: codebase.default_cwd,

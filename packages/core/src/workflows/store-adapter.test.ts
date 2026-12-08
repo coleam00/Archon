@@ -3,7 +3,6 @@ import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import type { DagResumeSnapshot, IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { CredentialStatus, ProviderRegistry } from '@archon/provider-contract';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { StoredCredential } from '../db/user-provider-key-store';
 import type { ResolvedCredential } from '../credentials/delivery';
 
@@ -82,15 +81,13 @@ const mockGetDagResumeSnapshot = mock<(_id: string) => Promise<DagResumeSnapshot
     costUsd: 0,
   })
 );
-const mockListWorkflowEvents = mock<IWorkflowStore['listWorkflowEvents']>(async () => []);
-const mockListEventsForRuns = mock<IWorkflowStore['listEventsForRuns']>(async () => new Map());
 mock.module('../db/workflow-events', () => ({
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   insertWorkflowEvent: mock(() => Promise.resolve()),
-  listWorkflowEvents: mockListWorkflowEvents,
-  listEventsForRuns: mockListEventsForRuns,
+  listWorkflowEvents: mock<IWorkflowStore['listWorkflowEvents']>(async () => []),
+  listEventsForRuns: mock<IWorkflowStore['listEventsForRuns']>(async () => new Map()),
   createWorkflowEvent: mockCreateWorkflowEvent,
   persistWorkflowEvent: mockPersistWorkflowEvent,
   persistWorkflowEventIfRunning: mockPersistWorkflowEventIfRunning,
@@ -152,11 +149,6 @@ mock.module('../config/config-loader', () => ({
 }));
 
 // Per-user provider credentials mocks
-const mockIsPerUserProviderKeysEnabled = mock(() => false);
-mock.module('../credentials/config', () => ({
-  isPerUserProviderKeysEnabled: mockIsPerUserProviderKeysEnabled,
-}));
-
 const mockStoredProviderCredentials = mock<
   (_userId: string) => Promise<{ provider: string; cred: ResolvedCredential }[]>
 >(async () => []);
@@ -223,49 +215,6 @@ const { createWorkflowStore, createWorkflowDeps, completedRunWorktreeDeps } = aw
 );
 
 describe('createWorkflowStore', () => {
-  test('hydrates individual and batched event timestamps at the SQL store boundary', async () => {
-    const row: WorkflowEventRow = {
-      id: 'event',
-      workflow_run_id: 'run',
-      event_type: 'node_completed',
-      step_index: null,
-      step_name: 'build',
-      data: {},
-      created_at: '2026-03-08 01:30:00',
-    };
-    mockListWorkflowEvents.mockResolvedValueOnce([row]);
-    mockListEventsForRuns.mockResolvedValueOnce(new Map([['run', [row]]]));
-    const store = createWorkflowStore();
-    const options = { excludeEventTypes: ['provider_event'] };
-    const events = await store.listWorkflowEvents('run', options);
-    expect(events[0]?.created_at).toBe('2026-03-08T01:30:00.000Z');
-    expect(mockListWorkflowEvents).toHaveBeenCalledWith('run', options);
-    const batch = await store.listEventsForRuns(['run'], ['node_completed'], { strict: true });
-    expect(mockListEventsForRuns).toHaveBeenCalledWith(['run'], ['node_completed'], {
-      strict: true,
-    });
-    expect(batch.get('run')?.[0]?.created_at).toBe(events[0]?.created_at);
-    expect(row.created_at).toBe('2026-03-08 01:30:00');
-    const previousTimezone = process.env.TZ;
-    try {
-      process.env.TZ = 'America/New_York';
-      const end = { ...row, id: 'end', created_at: '2026-03-08 03:30:00' };
-      mockListWorkflowEvents.mockResolvedValueOnce([row, end]);
-      mockListEventsForRuns.mockResolvedValueOnce(new Map([['run', [row, end]]]));
-      const individual = await store.listWorkflowEvents('run');
-      const batched = (await store.listEventsForRuns(['run'], ['node_completed'])).get('run');
-      for (const hydrated of [individual, batched]) {
-        expect(hydrated?.map(event => event.created_at)).toEqual([
-          '2026-03-08T01:30:00.000Z',
-          '2026-03-08T03:30:00.000Z',
-        ]);
-      }
-    } finally {
-      if (previousTimezone === undefined) delete process.env.TZ;
-      else process.env.TZ = previousTimezone;
-    }
-  });
-
   test('createWorkflowEvent catches and logs unexpected throws', async () => {
     mockCreateWorkflowEvent.mockRejectedValueOnce(new Error('DB connection lost'));
     const store = createWorkflowStore();
@@ -332,14 +281,6 @@ describe('createWorkflowDeps', () => {
     beforeEach(() => {
       mockStoredProviderCredentials.mockReset();
       mockStoredProviderCredentials.mockImplementation(async () => []);
-      mockIsPerUserProviderKeysEnabled.mockReset();
-      mockIsPerUserProviderKeysEnabled.mockImplementation(() => false);
-    });
-
-    test('isPerUserProviderKeysEnabled reports the credential config', () => {
-      mockIsPerUserProviderKeysEnabled.mockImplementation(() => true);
-      const deps = createWorkflowDeps();
-      expect(deps.isPerUserProviderKeysEnabled?.()).toBe(true);
     });
 
     test('getUserProviderEnv refuses delivery when list query throws', async () => {
