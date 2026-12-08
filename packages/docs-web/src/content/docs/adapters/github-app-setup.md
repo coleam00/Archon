@@ -199,24 +199,7 @@ A 401 from any installation Octokit evicts the cached token and the call is retr
 
 Workflows that span >1h need a fresh token to push from the cloned worktree. In App mode, Archon installs a git credential helper after cloning and refreshes it whenever it sets up an existing repository, including webhook handling and adding a codebase by URL: the worktree's `.git/config` points git's credential requests for the GitHub host (github.com, or the Enterprise Server `GITHUB_URL` names) at `~/.archon/bin/git-credential-archon`, which talks back to Archon's internal endpoint for a fresh installation token on each operation. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) does not use this helper; it pushes with the user's token. The endpoint answers only for that host, over its scheme and port. Git skips credential helpers when a remote URL carries credentials, so the same setup removes any token embedded in the repository's remote URLs on that host, such as one left by an older PAT-mode clone. The helper reads the server's port from `ARCHON_PORT`, which Archon sets for the processes it launches. The endpoint answers only a process that presents an Archon git credential; see [Who the endpoint answers](#who-the-endpoint-answers). A `git` command from your own shell in a managed clone gets no token from Archon, and the helper says so on stderr.
 
-Archon registers the helper only in repositories it sets up itself: clones it makes, and existing repositories it sets up for webhook handling or when a codebase is added by URL. It leaves the git config of any other clone to the operator. A clone you made by hand gets no credential, and `archon workflow run` from it fails at its first read of `origin` with `could not read Username`. If that clone's `origin` is an HTTP(S) URL without embedded credentials, you can give it the App's credentials by running these commands in it. Set the three values first: `archon_home` to the running server's Archon home (`ARCHON_HOME`, `~/.archon` by default), `github_url` to `https://github.com` or, for an Enterprise Server, the exact origin `GITHUB_URL` names (scheme, host and any port), and `ARCHON_PORT` to the server's port. The helper asks the server on `127.0.0.1`, so run git on the same host as the server. With Archon in Docker, that means inside the container, where the Archon home is `/.archon`.
-
-```bash
-archon_home="$HOME/.archon"
-github_url="https://github.com"
-git config --local --add "credential.$github_url.helper" ""
-git config --local --add "credential.$github_url.helper" '!'"'$archon_home/bin/git-credential-archon'"
-git config --local "credential.$github_url.useHttpPath" true
-export ARCHON_PORT=3000
-```
-
-The empty `helper` entry clears helpers inherited from global config for that host, such as a keychain, so they do not answer first with a stored credential. The `!'...'` form runs the helper through the shell with its path quoted, as Archon's own setup registers it, so a path with spaces still works. `useHttpPath` sends the repository path to the helper, which needs it to request a token for that repository; without it the helper answers `malformed path`. The helper script exists once the server has set up at least one repository in App mode. This does not switch an SSH remote, or a remote URL that carries a token, to App credentials: git does not ask a credential helper for either.
-
-Archon's own setup writes a single `helper` entry, and it fails on a key that already holds two values. Before Archon sets this checkout up itself, whether you add it by URL or a webhook for its repository arrives, remove the pair, with `github_url` set as above, so Archon's setup can register the helper itself:
-
-```bash
-git config --local --unset-all "credential.$github_url.helper"
-```
+Archon registers the helper only in repositories it sets up itself: clones it makes, and existing repositories it sets up for webhook handling or when a codebase is added by URL. It leaves the git config of a clone you made by hand to you. `git` from your own shell in such a clone uses your own login or an SSH remote, as in any clone. The git that `archon workflow run` does in it before the run starts gets its credential from the engine, not from that clone's config; a CLI run's credential is tracked in issue 7289.
 
 The helper is embedded in compiled binaries. Each setup replaces an outdated managed script and registers the helper and GitHub path forwarding in the repository's local Git config. Existing repositories are refreshed on their next setup, not swept at server startup. If helper installation or registration fails, repository setup stops before URL registration, sync, or workflow dispatch; a later setup retries registration and repairs partial config.
 
