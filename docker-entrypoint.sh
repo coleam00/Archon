@@ -85,10 +85,13 @@ ARCHON_PAT_HELPER='!f() { echo "username=x-access-token"; echo "password=${GH_TO
 # never reads, so docker.md requires the GitHub auth variables in the container
 # env. WEBHOOK_SECRET is not part of it: it gates only the webhook adapter.
 # A partial App config or an App/PAT conflict leaves PAT behavior untouched.
+# A token is a conflict unless it carries a run's identity
+# (carriesRunGitHubIdentity in packages/paths/src/github-token-env.ts).
 # scripts/docker-entrypoint.test.ts checks the two agree.
 if [ -n "${GITHUB_APP_ID:-}" ] &&
   [ -n "${GITHUB_APP_PRIVATE_KEY:-}${GITHUB_APP_PRIVATE_KEY_PATH:-}" ] &&
-  [ -z "${GITHUB_TOKEN:-}" ]; then
+  { [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || [ -n "${WORKFLOW_ID:-}" ] ||
+    [ "${ARCHON_RUN_GITHUB_IDENTITY:-}" = 1 ]; }; then
   # Exact matching preserves operator helpers; Git returns 5 when none match.
   $RUNNER git config --global --fixed-value --unset-all \
     credential."https://github.com".helper "$ARCHON_PAT_HELPER" || [ $? -eq 5 ]

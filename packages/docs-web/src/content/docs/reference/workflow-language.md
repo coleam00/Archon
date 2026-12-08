@@ -158,12 +158,12 @@ group `SIGTERM`. Detached CLI runs now use separate node groups too.
 `until_bash` checks end only their own process. A container node's timeout ends only the
 local `docker exec` client, so the command inside the container may keep running.
 
-For a detached POSIX node, Archon signals the group only while its leader is unreaped,
-then inspects the process table to confirm the group is gone before reporting an ordinary
-timeout. It never sends a delayed group signal after the leader exits. If members remain,
-inspection fails, or termination fails, the node fails with a cleanup error instead of
-taking `on_timeout: skip`. If the leader ignores `SIGTERM`, Archon can kill that unreaped
-leader by exact PID; it does not escalate the group after reaping.
+On macOS and Linux a small keeper process stays in each node's group until the node
+settles. While it lives, the group id cannot pass to another process, so Archon can end
+the node's tree even after the node's own process exited, and it never signals a group id
+it no longer holds. For a detached POSIX node, a node's process still running one second
+after `SIGTERM` is killed with its whole tree, and the node fails with a cleanup error
+instead of taking `on_timeout: skip`.
 
 Foreground and serve timeouts do not confirm group disappearance or send a later group
 `SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
@@ -180,10 +180,10 @@ running host `bash:` and `script:` nodes and `until_bash` checks within about a 
 records the node failed as cancelled. Other runs' processes are not touched. A process that
 left the node's group with `setsid` escapes. On Windows, background work whose node process
 already exited is not reached. A container node's command is not reached.
-On macOS and Linux, detached cancellation first stops unfinished node groups whose leaders
-are still unreaped, then stops the owner group and confirms those groups are gone.
-Archon never signals a group whose leader was already reaped. If a node's output pipes
-remain held after safe group signals, cancellation still ends the run and warns in the
+On macOS and Linux, detached cancellation first ends every unfinished node's tree through
+its keeper, including work whose node process already exited, then stops the owner group
+and confirms those groups are gone. If a node's output pipes
+remain held after that, cancellation still ends the run and warns in the
 cancel result and run event that some process outside the run's process group holds the
 output and was not signalled. Archon does not identify that holder. Use `lsof` on the run's
 checkout to find it before reusing or removing the checkout.
@@ -193,8 +193,8 @@ background work in the cancel result and run event, including after continuation
 new detached owner. Neither a survivor nor cleanup is confirmed. Inspect checkout processes
 with `lsof`, verify ownership, and stop leftovers before checkout reuse or removal.
 Owner-stop warnings retain owned checkouts for inspection.
-Detached POSIX commands rely on
-explicit cancellation; abrupt owner death does not run their group cleanup.
+When any POSIX owner dies, even by `SIGKILL`, each keeper sees its owner's channel close
+and ends its unfinished node's tree.
 On Windows, cancellation ends the
 owner's Job Object, which also holds node processes whose parent already exited.
 A detached Windows owner's Job Object also ends when the owner exits for any reason, so
@@ -1747,7 +1747,8 @@ Three properties worth knowing:
   still reaches its consumers whole.
 - **Credentials are removed on write.** Values the engine put in the subprocess environment
   (keys ending in `TOKEN`/`KEY`/`SECRET`/`PASSWORD`, `DATABASE_URL`, and credentials Archon
-  injected) are replaced with `[REDACTED]` before the row is written. This protects the
+  injected), the same secret-named values of Archon's own environment, and every GitHub token
+  Archon minted or selected are replaced with `[REDACTED]` before the row is written. This protects the
   transcript, not the `node_output` preview above. The "never print secrets" rule still stands.
 
 ## Cross-Run State with `$STATE_DIR`

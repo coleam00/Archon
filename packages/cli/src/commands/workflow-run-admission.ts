@@ -554,7 +554,9 @@ export async function admitRunExecution(
 
   // A continued run, and a detached child, runs as the user its row records, so only a new
   // start needs this lookup to succeed.
-  const cliUser = await resolveCliUser(host);
+  const cliUser = await resolveCliUser(cliId =>
+    host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId)
+  );
   if (!selection.isContinuation && !selection.preCreatedRun) requireStartActor(cliUser);
 
   // Capability gate: hard-fail before the --detach fork and any worktree/clone/

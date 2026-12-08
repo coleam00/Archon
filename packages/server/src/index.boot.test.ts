@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -15,7 +16,14 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
+import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import {
+  GIT_CREDENTIAL_HASH_METADATA_KEY,
+  formatGitCredential,
+  hashGitCredentialSecret,
+  newGitCredential,
+} from '@archon/workflows/run-git-credential-binding';
 import { descriptor } from './chat-host/fixtures/descriptor';
 
 const trackTempRoot = trackTempRoots();
@@ -180,9 +188,9 @@ mock.module('@archon/core', () => ({
   },
   logConfig: (): void => undefined,
   getPort: async (): Promise<number> => 12345,
-  // The real owner returns a provider exactly when App credentials are set.
+  // The real owner decides: no App settings give null, a conflict or bad settings throw.
   initializeWorkflowGitHubAppAuth: (): IGitHubAppAuthProvider | null =>
-    process.env.GITHUB_APP_ID ? installationTokenProvider : null,
+    loadGitHubAppConfig(process.env) ? installationTokenProvider : null,
   isPerUserGitHubEnabled: (): boolean => false,
   isPerUserProviderKeysEnabled: (): boolean => false,
   getDatabaseType: (): string => 'sqlite',
@@ -194,6 +202,11 @@ mock.module('@archon/core/config/store-selection', () => ({
   loadStoreKindSetting: async (): Promise<'database'> => 'database',
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
+
+/** A usable App key, so the real App credential decision accepts the fixtures. */
+const appPrivateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  .privateKey.export({ type: 'pkcs1', format: 'pem' })
+  .toString();
 
 const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inherited-port-token');
 const installationTokenProvider = {
@@ -214,7 +227,10 @@ const installationTokenProvider = {
 
 const mockGitHubAuth = mock((_auth: GitHubAuth): void => undefined);
 class MockGitHubAdapter {
-  constructor(auth: GitHubAuth) {
+  constructor(
+    readonly auth: GitHubAuth,
+    readonly webhookSecret: string
+  ) {
     mockGitHubAuth(auth);
   }
   async start(): Promise<void> {}
@@ -295,7 +311,9 @@ const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRout
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
-const mockRegisterGithubWebhookRoute = mock((): void => undefined);
+const mockRegisterGithubWebhookRoute = mock(
+  (_app: unknown, _github: MockGitHubAdapter): void => undefined
+);
 mock.module('./routes/webhooks', () => ({
   registerGithubWebhookRoute: mockRegisterGithubWebhookRoute,
   registerWebhookSourceRoutes: (): void => undefined,
@@ -346,6 +364,44 @@ mock.module('./auth', () => ({
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
+}));
+// The git credential endpoint's run lookup reads one run and its codebase; the rest of each
+// module stays real.
+const credentialRun = {
+  id: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
+  codebaseId: '1a2b3c4d-0000-4000-8000-000000000001',
+  credential: newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b'),
+};
+const realRunReads = await import('@archon/core/db/workflow-run-reads');
+mock.module('@archon/core/db/workflow-run-reads', () => ({
+  ...realRunReads,
+  getWorkflowRun: async (runId: string) =>
+    runId === credentialRun.id
+      ? {
+          id: runId,
+          status: 'running',
+          codebase_id: credentialRun.codebaseId,
+          metadata: {
+            [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
+              credentialRun.credential.secret
+            ),
+          },
+        }
+      : realRunReads.getWorkflowRun(runId),
+}));
+const realCodebases = await import('@archon/core/db/codebases');
+mock.module('@archon/core/db/codebases', () => ({
+  ...realCodebases,
+  getCodebase: async (id: string) =>
+    id === credentialRun.codebaseId
+      ? {
+          id,
+          kind: 'repository',
+          name: 'acme/factory',
+          default_cwd: '/nonexistent/acme/factory',
+          repository_url: 'https://github.com/acme/factory',
+        }
+      : realCodebases.getCodebase(id),
 }));
 const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
@@ -426,15 +482,8 @@ describe('server conversation admission configuration', () => {
       env: '5',
       limit: 5,
     },
-    {
-      name: 'invalid environment preserves YAML',
-      yaml: 'concurrency:\n  maxConversations: 3\n',
-      env: 'abc',
-      limit: 3,
-    },
     { name: 'default', yaml: '', env: undefined, limit: 10 },
     { name: 'environment only', yaml: '', env: '4', limit: 4 },
-    { name: 'invalid environment preserves default', yaml: '', env: 'abc', limit: 10 },
   ])('$name admits $limit conversations', async ({ yaml, env, limit }) => {
     const configPath = join(pluginsDir, 'config.yaml');
     await writeFile(configPath, yaml);
@@ -475,6 +524,36 @@ describe('server conversation admission configuration', () => {
       delete process.env.MAX_CONCURRENT_CONVERSATIONS;
     }
   });
+
+  test.each(['0', 'abc', '2.5', '5abc', '-1', ''])(
+    'invalid MAX_CONCURRENT_CONVERSATIONS %s stops startup before listening',
+    async value => {
+      process.env.MAX_CONCURRENT_CONVERSATIONS = value;
+      // Another environment value the error must not repeat.
+      process.env.CODEX_ACCESS_TOKEN = 'sentinel-env-value';
+      clearConfigCache();
+      mockRegisterApiRoutes.mockClear();
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        const error = await startServer({ port: 12345, skipPlatformAdapters: true }).catch(
+          (err: unknown) => err
+        );
+        expect(error).toBeInstanceOf(InvalidConfigError);
+        const message = (error as Error).message;
+        expect(message).toContain(`MAX_CONCURRENT_CONVERSATIONS='${value}'`);
+        expect(message).toContain('must be a positive whole number');
+        expect(message).not.toContain('sentinel-env-value');
+        expect(mockRegisterApiRoutes).not.toHaveBeenCalled();
+        expect(serveSpy).not.toHaveBeenCalled();
+      } finally {
+        serveSpy.mockRestore();
+        clearConfigCache();
+        delete process.env.MAX_CONCURRENT_CONVERSATIONS;
+        delete process.env.CODEX_ACCESS_TOKEN;
+      }
+    }
+  );
 
   test.each(['-1', '1.5', 'abc', 'true', '{}', '[]', '.inf', '0', 'null', '.nan'])(
     'invalid global YAML maxConversations %s stops startup before admitting conversations',
@@ -563,8 +642,8 @@ describe('server platform composition', () => {
       GITHUB_TOKEN: 'github-fallback-identity',
       expected: 'github-fallback-identity',
     },
-    { GH_TOKEN: 'gh-only-identity', GITHUB_TOKEN: undefined, expected: undefined },
-  ])('server PAT API auth uses the shared token order after activation: %j', async env => {
+    { GH_TOKEN: 'gh-only-identity', GITHUB_TOKEN: undefined, expected: 'gh-only-identity' },
+  ])('server PAT mode follows the shared token order: %j', async env => {
     const logOutput = captureStubLogOutput(logger);
     for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
       if (env[key] === undefined) delete process.env[key];
@@ -574,14 +653,15 @@ describe('server platform composition', () => {
     const serveSpy = stubServe();
     try {
       mockGitHubAuth.mockClear();
+      mockRegisterGithubWebhookRoute.mockClear();
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
-      if (env.expected) {
-        expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
-      } else {
-        expect(mockGitHubAuth).not.toHaveBeenCalled();
-      }
-      expect(logOutput.output()).not.toBe('');
+      expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
+      // The PAT adapter reaches `/webhooks/github`, not only construction.
+      expect(mockRegisterGithubWebhookRoute).toHaveBeenCalledTimes(1);
+      expect(mockRegisterGithubWebhookRoute.mock.calls[0]?.[1].auth.kind).toBe('pat');
+      const tokenKey = env.expected === env.GH_TOKEN ? 'GH_TOKEN' : 'GITHUB_TOKEN';
+      expect(logOutput.output()).toContain(`"tokenKey":"${tokenKey}"`);
       for (const token of [env.GH_TOKEN, env.GITHUB_TOKEN]) {
         if (token) expect(logOutput.output()).not.toContain(token);
       }
@@ -594,11 +674,41 @@ describe('server platform composition', () => {
     }
   });
 
+  // The conflict is decided by the real loadGitHubAppConfig, before any listener and
+  // without the webhook secret.
+  test.each(['GH_TOKEN', 'GITHUB_TOKEN'] as const)(
+    'server refuses to boot with App credentials and %s, naming only the variable',
+    async tokenKey => {
+      process.env.GITHUB_APP_ID = '123';
+      process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+      process.env[tokenKey] = 'stray-token-value';
+      const logOutput = captureStubLogOutput(logger);
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        const message = await startServer({ port: 12345 }).then(
+          () => 'started',
+          (error: unknown) => (error instanceof Error ? error.message : String(error))
+        );
+        expect(message).toContain(`PAT mode (${tokenKey})`);
+        expect(message).not.toContain('stray-token-value');
+        expect(logOutput.output()).not.toContain('stray-token-value');
+        expect(serveSpy).not.toHaveBeenCalled();
+      } finally {
+        logOutput.restore();
+        serveSpy.mockRestore();
+        delete process.env.GITHUB_APP_ID;
+        delete process.env.GITHUB_APP_PRIVATE_KEY;
+        delete process.env[tokenKey];
+      }
+    }
+  );
+
   test.each([{ WEBHOOK_SECRET: 'test-webhook' }, { WEBHOOK_SECRET: undefined }])(
     'App credentials reach the URL API routes; WEBHOOK_SECRET gates only the webhook adapter: %j',
     async env => {
       process.env.GITHUB_APP_ID = '123';
-      process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
+      process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
       if (env.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = env.WEBHOOK_SECRET;
       const logOutput = captureStubLogOutput(logger);
       const serveSpy = stubServe();
@@ -617,6 +727,10 @@ describe('server platform composition', () => {
             provider: installationTokenProvider,
           });
           expect(mockRegisterGithubWebhookRoute).toHaveBeenCalledTimes(1);
+          // The webhook route verifies signatures with the configured secret, unchanged.
+          expect(mockRegisterGithubWebhookRoute.mock.calls[0]?.[1].webhookSecret).toBe(
+            env.WEBHOOK_SECRET
+          );
         } else {
           expect(mockGitHubAuth).not.toHaveBeenCalled();
           expect(mockRegisterGithubWebhookRoute).not.toHaveBeenCalled();
@@ -639,7 +753,7 @@ describe('server platform composition', () => {
     { HOST: 'localhost', allow: undefined, rejects: false, WEBHOOK_SECRET: 'test-webhook' },
   ])('App credentials refuse a public bind before listening: %j', async env => {
     process.env.GITHUB_APP_ID = '123';
-    process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
+    process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
     if (env.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = env.WEBHOOK_SECRET;
     process.env.HOST = env.HOST;
     if (env.allow) process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND = env.allow;
@@ -720,37 +834,49 @@ describe('server platform composition', () => {
       process.env.ARCHON_PORT = '3090';
       process.env.PORT = '3000';
       process.env.GITHUB_APP_ID = '123';
-      process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
+      process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
       if (secret.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = secret.WEBHOOK_SECRET;
       mockInstallationToken.mockClear();
       try {
         const { startServer } = await import('./index');
         await startServer({ port: 0 });
         expect(listener?.port).not.toBe(3090);
-        const child = Bun.spawn(['git', '-C', repoPath, 'credential', 'fill'], {
-          env: {
-            ...process.env,
-            ARCHON_HOME: root,
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            GIT_CONFIG_SYSTEM: '/dev/null',
-            GIT_TERMINAL_PROMPT: '0',
-          },
-          stdin: 'pipe',
-          stdout: 'pipe',
-          stderr: 'pipe',
-        });
-        child.stdin.write('protocol=https\nhost=github.com\npath=owner/.github-private.git\n\n');
-        child.stdin.end();
-        const [exitCode, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ]);
-        expect(exitCode, stderr).toBe(0);
-        expect(stdout).toContain('password=inherited-port-token');
-        expect(stderr).toBe('');
+        const fill = async (path: string, credential?: string) => {
+          const child = Bun.spawn(['git', '-C', repoPath, 'credential', 'fill'], {
+            env: {
+              ...process.env,
+              ...(credential ? { ARCHON_GIT_CREDENTIAL: credential } : {}),
+              ARCHON_HOME: root,
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_SYSTEM: '/dev/null',
+              GIT_TERMINAL_PROMPT: '0',
+            },
+            stdin: 'pipe',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          });
+          child.stdin.write(`protocol=https\nhost=github.com\npath=${path}\n\n`);
+          child.stdin.end();
+          const [exitCode, stdout, stderr] = await Promise.all([
+            child.exited,
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+          ]);
+          expect(exitCode, stderr).toBe(0);
+          expect(stdout).toContain('password=inherited-port-token');
+          expect(stderr).toBe('');
+        };
+        // The server's own git presents the engine credential it published at startup.
+        await fill('owner/.github-private.git');
         expect(mockInstallationToken).toHaveBeenCalledTimes(1);
         expect(mockInstallationToken).toHaveBeenCalledWith('owner', '.github-private');
+        // A running run presents its own credential, read back through the server's run
+        // lookup; each git operation, such as a push late in the run, gets a fresh mint.
+        const runCredential = formatGitCredential(credentialRun.credential);
+        await fill('acme/factory.git', runCredential);
+        await fill('acme/factory.git', runCredential);
+        expect(mockInstallationToken).toHaveBeenCalledTimes(3);
+        expect(mockInstallationToken).toHaveBeenLastCalledWith('acme', 'factory');
       } finally {
         serveSpy.mockRestore();
         listener?.stop(true);

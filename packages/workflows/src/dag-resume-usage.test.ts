@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { foldDagResumeSnapshot, type DagResumeEvent } from './dag-resume-snapshot';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
-import { serializeNodeStateRecord, serializeDeferredNodeUsage } from './node-record-serialization';
+import {
+  NODE_REPLAY_EVENT_TYPES,
+  serializeNodeStateRecord,
+  serializeDeferredNodeUsage,
+} from './node-record-serialization';
+import { WORKTREE_SETUP_EVENT_TYPES } from './schemas/worktree-setup';
 
 const valid: DagResumeEvent = {
   step_name: 'valid',
@@ -373,5 +378,40 @@ describe('loop configuration failure accounting', () => {
         }
       }
     );
+  }
+});
+
+describe('rows the resume fold does not own', () => {
+  for (const eventType of WORKTREE_SETUP_EVENT_TYPES) {
+    it(`a ${eventType} row with a step name leaves a completed node completed`, async () => {
+      const snapshot = await foldDagResumeSnapshot(
+        [
+          { step_name: 'build', event_type: 'node_completed', data: { node_output: 'built' } },
+          { step_name: 'build', event_type: eventType, data: {} },
+        ],
+        'run'
+      );
+      expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('built');
+      expect(snapshot.unresolvedNodeStarts.size).toBe(0);
+      expect(snapshot.failedNodes.size).toBe(0);
+    });
+  }
+});
+
+describe('replay rows', () => {
+  for (const eventType of Object.values(NODE_REPLAY_EVENT_TYPES)) {
+    it(`${eventType} forgets the unfinished invocation it replaces`, async () => {
+      const start = startNodeExecution({
+        runId: 'run',
+        path: 'build',
+        node: { id: 'build', kind: 'exec', runtime: 'sh', script: 'true' },
+        invocation: newNodeInvocation(),
+      });
+      const snapshot = await foldDagResumeSnapshot(
+        [serializeNodeStateRecord(start), { step_name: 'build', event_type: eventType, data: {} }],
+        'run'
+      );
+      expect(snapshot.unfinishedInvocations).toEqual(new Map());
+    });
   }
 });

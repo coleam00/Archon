@@ -13,6 +13,7 @@
  */
 
 import { resolveGitHubHost } from '@archon/git';
+import { registerSecret } from '@archon/paths/credential-redaction';
 
 // Read per request from the GitHub host (`GITHUB_URL`, or github.com), the same
 // source the adapter and the App use, so the user's token comes from the host
@@ -158,7 +159,7 @@ export async function pollDeviceFlowOnce(
       grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
     }
   );
-  if (!data.error) return { status: 'authorized', token: data };
+  if (!data.error) return { status: 'authorized', token: registerUserTokens(data) };
   if (data.error === 'authorization_pending') return { status: 'pending' };
   if (data.error === 'slow_down') return { status: 'slow_down', interval: data.interval ?? 5 };
   return { status: 'error', code: data.error };
@@ -175,7 +176,14 @@ export async function refreshUserToken(
     refresh_token: refreshToken,
   });
   if (data.error) throw new DeviceFlowError(data.error);
-  return data;
+  return registerUserTokens(data);
+}
+
+/** Every per-user token GitHub hands Archon arrives here; mask it before anything can log it. */
+function registerUserTokens(token: DeviceAccessToken): DeviceAccessToken {
+  registerSecret(token.access_token);
+  if (token.refresh_token) registerSecret(token.refresh_token);
+  return token;
 }
 
 /** Fetch the authenticated user's profile (id is the no-reply-email anchor). */

@@ -66,8 +66,14 @@ export function runStatusLabel(run: Run): string {
 function pausedStatusLabel(run: Run): string {
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
   if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
+  // The server's attention decides whether the operator is asked; the wait only says what for.
+  if (run.attention?.kind === 'attention') return 'Waiting for action';
   if (run.wait == null) return statusLabel.paused;
-  if (run.wait.kind === 'attention') return 'Waiting for action';
+  // The server no longer asks about this attention wait. The answer is read only to say
+  // "Answered": a wait kept after a bare resume or a source release has none, and must
+  // neither ask the operator to act nor claim an answer was recorded.
+  if (run.wait.kind === 'attention')
+    return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }

@@ -1,6 +1,7 @@
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
   NODE_EXECUTION_EVENT_TYPES,
+  NODE_REPLAY_EVENT_TYPES,
   type SerializedDeferredNodeUsageEvent,
   type SerializedNodeEvent,
 } from '../node-record-serialization';
@@ -18,23 +19,15 @@ export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
 export const NODE_LIFECYCLE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
-  'node_skipped_prior_success',
+  NODE_REPLAY_EVENT_TYPES.replayed,
 ] as const;
 
 export type NodeLifecycleEventType = (typeof NODE_LIFECYCLE_EVENT_TYPES)[number];
 
 /** Node state writes must remain durable, including resume-cache invalidations. */
 export const NODE_STATE_EVENT_TYPES = [
-  ...NODE_LIFECYCLE_EVENT_TYPES,
-  // #2402 — written when a cached prior-success node is invalidated because a
-  // dependency re-executed during the current resume (e.g. an `always_run: true`
-  // upstream, or any dep that re-ran with fresh output). `data.prior_output` is the
-  // stale cached value being thrown away; `data.invalidating_deps` lists the
-  // upstream node ids whose current output no longer matches the prior snapshot.
-  // The audit counterpart to the resume cache invalidation; absence never implies
-  // the cache was honored — a skipped node only writes `node_skipped_prior_success`.
-  'node_prior_cache_invalidated',
-  'node_always_run_reset',
+  ...Object.values(NODE_EXECUTION_EVENT_TYPES),
+  ...Object.values(NODE_REPLAY_EVENT_TYPES),
 ] as const;
 
 export type NodeStateEventType = (typeof NODE_STATE_EVENT_TYPES)[number];
