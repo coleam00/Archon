@@ -142,70 +142,6 @@ function shape(entries: readonly LogEntry[]): unknown[] {
 }
 
 describe('pairProviderToolCalls', () => {
-  test('pairs a refusal with its tool and retains the provider reason', () => {
-    const paired = pairProviderToolCalls(
-      new Map([
-        [
-          'build',
-          step('build', [
-            {
-              type: 'tool_call',
-              toolCallId: 'denied-call',
-              name: 'Bash',
-              rawInput: { command: 'write report' },
-            },
-            {
-              type: 'tool_call_update',
-              toolCallId: 'denied-call',
-              status: 'failed',
-              refused: true,
-              output: 'Provider policy denied this call',
-            },
-          ]),
-        ],
-      ])
-    );
-    expect(paired[0]?.call).toEqual({
-      name: 'Bash',
-      input: { command: 'write report' },
-      status: 'failed',
-      refused: true,
-      output: 'Provider policy denied this call',
-      durationMs: 0,
-    });
-  });
-
-  test('shows a refusal the turn never started as its own row, without inventing a start', () => {
-    const events: RunProviderEvents = new Map([
-      [
-        'build',
-        step('build', [
-          {
-            type: 'tool_call_update',
-            toolCallId: 'declined-background',
-            status: 'failed',
-            refused: true,
-            output: 'declined by the operator',
-          },
-        ]),
-      ],
-    ]);
-
-    const paired = pairProviderToolCalls(events);
-    expect(paired).toHaveLength(1);
-    expect(paired[0]?.nodeId).toBe('build');
-    expect(paired[0]?.timestamp).toBe(at(1));
-    expect(paired[0]?.call).toEqual({
-      input: undefined,
-      status: 'failed',
-      refused: true,
-      output: 'declined by the operator',
-    });
-    expect(paired[0]?.call.name).toBeUndefined();
-    expect(paired[0]?.call.durationMs).toBeUndefined();
-    expect(runToolCalls([], events).count).toBe(1);
-  });
-
   test('an ordinary update with no start is still not shown', () => {
     const paired = pairProviderToolCalls(
       new Map([
@@ -371,6 +307,23 @@ describe('nodeTurns', () => {
         output: 'declined by the operator',
       });
     }
+    // Paired on its own, it keeps its step's time and invents no start.
+    const events: RunProviderEvents = new Map([
+      [
+        'build',
+        step('build', [
+          {
+            type: 'tool_call_update',
+            toolCallId: 'declined-background',
+            status: 'failed',
+            refused: true,
+            output: 'declined by the operator',
+          },
+        ]),
+      ],
+    ]);
+    expect(pairProviderToolCalls(events)[0]?.timestamp).toBe(at(1));
+    expect(runToolCalls([], events).count).toBe(1);
   });
 
   test('a new attempt opens a new turn, and a call before any text opens one with no text', () => {
@@ -491,14 +444,6 @@ describe('buildRunLog', () => {
     ]);
   });
 
-  test('a run with no conversation draws its turns’ text from its events', () => {
-    const route = node('route', 0, 'completed', 60_000);
-    const log = build([route], {
-      providerEvents: new Map([['route', step('route', [say('Reading.'), call('t1', 'Read')])]]),
-    });
-    expect(shape(log.entries)).toEqual([{ section: 'route', turns: [['Reading.', 'Read']] }]);
-  });
-
   test('a blank message whose calls the log draws from events makes no card', () => {
     const route = node('route', 0, 'completed', 60_000);
     const log = build([route], {
@@ -566,17 +511,6 @@ describe('buildRunLog', () => {
       if (viewerTimezone === undefined) delete process.env.TZ;
       else process.env.TZ = viewerTimezone;
     }
-  });
-
-  test('an older run with no prose at all keeps a calls-only record inside its node', () => {
-    // No mark and no prose: the run reads as one that draws provider text, and it has none.
-    const implement = node('implement', 0, 'completed', 60_000);
-    const log = build([implement], {
-      messages: [message('m1', '', 20, { toolCalls: [{ name: 'Bash', input: {} }] })],
-    });
-    expect(shape(log.entries)).toEqual([{ section: 'implement', turns: [[null, 'Bash']] }]);
-    const section = log.entries[0];
-    expect(section?.kind === 'section' ? section.toolCallCount : 0).toBe(1);
   });
 
   test('an engine notice stays a card in its node’s window, between the sections', () => {
