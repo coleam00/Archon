@@ -1,4 +1,6 @@
-import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
+// Not './home-paths': that loads the logger, and the CWD env strip imports this module
+// at boot, before the logger may read LOG_LEVEL (see home-input-keys.ts).
+import { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
 
 /**
  * Environment inputs that determine the install key and Archon home: the home inputs

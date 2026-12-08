@@ -10,6 +10,9 @@ import { mkdir } from 'fs/promises';
 import { readFileSync } from 'fs';
 import { createLogger } from './logger';
 
+// The keys that decide the home live in a module with no imports; see there for why.
+export { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -27,21 +30,6 @@ export function expandTilde(path: string): string {
   }
   return path;
 }
-
-/**
- * Environment keys that decide the Archon home: ARCHON_HOME directly, ARCHON_DOCKER,
- * WORKSPACE_PATH and HOME through `isDocker`, and HOME and USERPROFILE (Windows)
- * through `os.homedir()` for the default `~/.archon`. Every list of keys that must
- * not move, or must carry, the home is built from this one. A conformance test in
- * home-paths.test.ts fails when `getArchonHome` reads a key not listed here.
- */
-export const ARCHON_HOME_INPUT_KEYS = [
-  'ARCHON_HOME',
-  'HOME',
-  'USERPROFILE',
-  'ARCHON_DOCKER',
-  'WORKSPACE_PATH',
-] as const;
 
 /**
  * Detect if running in Docker container

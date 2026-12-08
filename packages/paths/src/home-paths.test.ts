@@ -136,6 +136,20 @@ describe('home-paths', () => {
   });
 
   describe('ARCHON_HOME_INPUT_KEYS', () => {
+    // usePathEnvSnapshot (top of this file) restores every home input after each test.
+    // Bun runs a file's tests in order, so the second sees what the first left behind.
+    const before: Record<string, string | undefined> = {};
+    test('usePathEnvSnapshot: a test changes every home input', () => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) {
+        before[key] = process.env[key];
+        process.env[key] = `leaked-${key}`;
+      }
+    });
+
+    test('usePathEnvSnapshot: the next test sees every home input restored', () => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) expect(process.env[key]).toBe(before[key]);
+    });
+
     function keysRead(env: NodeJS.ProcessEnv): Set<string> {
       const read = new Set<string>();
       getArchonHome(
