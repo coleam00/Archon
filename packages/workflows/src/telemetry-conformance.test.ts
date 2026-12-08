@@ -1,22 +1,23 @@
 // @archon-test-isolated
 /**
  * `@archon/paths` sits below `@archon/workflows` and cannot import its types, so it
- * mirrors the telemetry vocabularies this package owns. Workflow sources share an
- * owner in `@archon/paths`. These checks make either kind of vocabulary disagreement
- * a compile or test failure the moment they drift, instead of a silent wrong enum.
+ * mirrors the telemetry vocabularies this package owns. Workflow sources and node
+ * type names are owned in `@archon/paths` instead. These checks make either kind of
+ * vocabulary disagreement a compile or test failure the moment they drift, instead
+ * of a silent wrong enum.
  */
 import { describe, expect, test } from 'bun:test';
 import type {
   WorkflowCancelReason,
   WorkflowErrorClass,
   WorkflowExitReason,
-  WorkflowNodeType,
   WorkflowTelemetrySource,
 } from '@archon/paths';
+import { WORKFLOW_NODE_TYPES } from '@archon/paths/telemetry-events';
 import { nodeFailureKindSchema, type NodeDescriptor } from './schemas/node-execution';
 import { runCancelReasonSchema, runExitReasonSchema } from './schemas/run-terminal-reason';
 import type { WorkflowSource } from './schemas/workflow';
-import { telemetryNodeType } from './telemetry-node-type';
+import { nodeTypeName } from './node-type-name';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const workflowSourcesMatch: Same<WorkflowSource, WorkflowTelemetrySource> = true;
@@ -44,7 +45,7 @@ describe('telemetry vocabulary conformance with @archon/paths', () => {
     ]);
   });
 
-  test('every telemetry node type is produced by some node kind', () => {
+  test('every node type name is produced by some node kind', () => {
     // One descriptor per discriminator combination the mapping switches on.
     const descriptors: NodeDescriptor[] = [
       { id: 'a', kind: 'agent', source: { kind: 'inline' } },
@@ -60,20 +61,9 @@ describe('telemetry vocabulary conformance with @archon/paths', () => {
       { id: 'k', kind: 'compose_fan_out' },
       { id: 'l', kind: 'compose_fan_out_instance' },
     ];
-    const produced = new Set(descriptors.map(telemetryNodeType));
-    const all = {
-      command: true,
-      prompt: true,
-      bash: true,
-      script: true,
-      loop: true,
-      loop_group: true,
-      approval: true,
-      wait: true,
-      workflow: true,
-      cancel: true,
-      compose_fan_out: true,
-    } satisfies Record<WorkflowNodeType, true>;
-    expect([...produced].map(String).sort()).toEqual(Object.keys(all).sort());
+    const produced = new Set(descriptors.map(nodeTypeName));
+    // `nodeTypeName`'s `never` default already refuses an unnamed kind at compile
+    // time; this covers the other direction: no name in the list is unreachable.
+    expect([...produced].sort()).toEqual([...WORKFLOW_NODE_TYPES].sort());
   });
 });

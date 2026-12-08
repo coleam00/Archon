@@ -1,8 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { WORKFLOW_NODE_TYPES } from '@archon/paths/telemetry-events';
 import { makeTestWorkflow } from './test-utils';
 import { formatDryRunTrace } from './dry-run';
 import { resolveWorkflow } from './graph-plan';
-import { dryRunWorkflow } from './dry-run-test-utils';
+import { nodeTypeName } from './node-type-name';
+import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
+
+const { commandFiles } = useDryRunFiles();
 
 describe('dry-run outcomes and trace', () => {
   test('reports every simulation outcome independently from authored outcome', async () => {
@@ -519,6 +523,42 @@ describe('dry-run outcomes and trace', () => {
       expect(result.trace[0]?.reason).toContain('does not execute reachable compose_fan_out nodes');
     }
   );
+
+  test('reports the same node type name as telemetry for every node kind', async () => {
+    const cwd = commandFiles({ run: 'run' });
+    const nodes: Record<string, unknown>[] = [
+      { id: 'n', prompt: 'p' },
+      { id: 'n', command: 'run' },
+      { id: 'n', bash: 'echo' },
+      { id: 'n', runtime: 'bun', script: 'console.log(1)' },
+      { id: 'n', loop: { prompt: 'p', until: 'DONE', max_iterations: 1 } },
+      {
+        id: 'n',
+        loop_group: { until: 'DONE', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
+      },
+      { id: 'n', approval: { message: 'ok?' } },
+      { id: 'n', wait: { duration_ms: 1 } },
+      { id: 'n', workflow: 'other' },
+      { id: 'n', cancel: 'stop' },
+      {
+        id: 'n',
+        kind: 'compose_fan_out',
+        include: 'block',
+        fan_out: { items: "['a']", as: 'item', max_parallel: 1 },
+      },
+    ];
+    const reported = new Set<string>();
+    for (const node of nodes) {
+      const workflow = resolveWorkflow(makeTestWorkflow({ name: 'kinds', nodes: [node] }));
+      const result = await dryRunWorkflow({ workflow, cwd, defaultStubs: true });
+      const entry = result.trace.find(e => e.nodeId === 'n');
+      const dagNode = workflow.nodes[0];
+      if (entry === undefined || dagNode === undefined) throw new Error('node not traced');
+      expect(entry.nodeType).toBe(nodeTypeName(dagNode));
+      reported.add(entry.nodeType);
+    }
+    expect([...reported].sort()).toEqual([...WORKFLOW_NODE_TYPES].sort());
+  });
 
   test('formats a stable human trace', async () => {
     const workflow = makeTestWorkflow({ name: 'format', nodes: [{ id: 'node', prompt: 'hello' }] });

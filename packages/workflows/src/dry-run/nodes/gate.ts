@@ -1,6 +1,7 @@
 import { substituteNodeOutputRefs } from '../../dag/references';
 import type { GateNode, NodeOutput } from '../../schemas';
 import type { DryRunContext } from '../context';
+import { nodeTypeName } from '../../node-type-name';
 
 export function simulateGate(
   node: GateNode,
@@ -13,7 +14,7 @@ export function simulateGate(
     outputs.set(node.id, { state: 'pending', output: '' });
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: 'approval',
+      nodeType: nodeTypeName(node),
       state: 'paused',
       reason: 'approval gate',
       resolvedText,
@@ -24,7 +25,7 @@ export function simulateGate(
     outputs.set(node.id, { state: 'completed', output: 'approved' });
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: 'approval',
+      nodeType: nodeTypeName(node),
       state: 'completed',
       reason: 'auto-approved',
       resolvedText,
