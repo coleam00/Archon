@@ -186,7 +186,13 @@ describe('PiProvider tools', () => {
     expect(merged.env).toEqual({ PATH: '/usr/bin', STRIPE_KEY: 'sk_test_abc' });
   });
 
-  test.each([
+  type PathCase = {
+    name: string;
+    caller: string;
+    pi: Record<string, string>;
+    merged: Record<string, string>;
+  };
+  test.each<PathCase>([
     {
       name: 'goes first and keeps Pi bin dir entries after it',
       caller: ['/archon/gh-shim', '/usr/bin'].join(delimiter),

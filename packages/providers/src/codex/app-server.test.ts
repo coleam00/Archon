@@ -338,7 +338,7 @@ describe('AppServerConnection', () => {
     await tick();
     fake.stdout.write('ond"}\n{"id":1,"result":"first"}\n');
     expect(await first).toBe('first');
-    expect(await second).toBe('second');
+    expect<unknown>(await second).toBe('second');
   });
 
   test('a JSON-RPC error rejects with its code and the method', async () => {
