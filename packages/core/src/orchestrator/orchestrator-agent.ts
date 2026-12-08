@@ -77,6 +77,20 @@ import {
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
 
+/**
+ * The chat command a message invokes, if any. A named workflow start invokes none:
+ * its message is the run's input, never a command.
+ */
+function chatCommandOf(
+  trimmedMessage: string,
+  workflowName: string | undefined
+): { command: commandHandler.ChatCommand; args: string[] } | undefined {
+  if (workflowName !== undefined || !trimmedMessage.startsWith('/')) return undefined;
+  const { command, args } = commandHandler.parseCommand(trimmedMessage);
+  const entry = commandHandler.findChatCommand(command);
+  return entry && { command: entry, args };
+}
+
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
 /**
@@ -111,16 +125,12 @@ export async function handleMessage(
     const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    const parsed =
-      workflowName === undefined && trimmedMessage.startsWith('/')
-        ? commandHandler.parseCommand(message)
-        : undefined;
-    const command = parsed && commandHandler.findChatCommand(parsed.command);
-    if (parsed && command?.phase === 'before-conversation') {
-      const result = await command.handler({
+    const invoked = chatCommandOf(trimmedMessage, workflowName);
+    if (invoked?.command.phase === 'before-conversation') {
+      const result = await invoked.command.handler({
         platform,
         conversationId,
-        args: parsed.args,
+        args: invoked.args,
         parentConversationId,
       });
       await platform.sendMessage(conversationId, result.message);
@@ -154,7 +164,7 @@ export async function handleMessage(
         conversationId,
         message,
         conversation,
-        command,
+        invoked?.command,
         context
       )
     ) {
