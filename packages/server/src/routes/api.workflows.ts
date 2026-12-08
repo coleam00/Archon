@@ -4,8 +4,8 @@ import { rm, writeFile, unlink, mkdir } from 'fs/promises';
 import { basename, join, dirname } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
-import { readExecutionUserAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
-import { executionUserOf } from '@archon/core/operations/run-authorization';
+import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
+import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
@@ -598,8 +598,9 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
           return apiError(c, 400, INVALID_CWD);
         }
         const config = await loadConfig(workingDir.path);
-        const userAiPrefs = await readExecutionUserAiPrefs(
-          executionUserOf(await resolveRunActor(c))
+        const userAiPrefs = await readActorAiPrefs(
+          { getUserAiPrefs: requireUserAiPrefs },
+          await resolveRunActor(c)
         );
         issues.push(
           ...(await validateWorkflowResources(

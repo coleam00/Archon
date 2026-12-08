@@ -11,7 +11,7 @@ import {
   type RunAction,
 } from '../run-authorization';
 import type { requestDetachedRunStop } from '../../services/run-owner-stop';
-import type { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../../services/run-live-owner';
+import type { isRunOwnedByThisProcess, probeRunOwner } from '../../services/run-live-owner';
 import type { reclaimRunWorktree as ReclaimRunWorktree } from '../../services/cleanup/run-worktree';
 
 // Lazy logger — NEVER at module scope
@@ -50,7 +50,7 @@ export interface WorkflowOperationsDeps {
   hostStore: { isolation: IIsolationStore };
   requestDetachedRunStop: typeof requestDetachedRunStop;
   isRunOwnedByThisProcess: typeof isRunOwnedByThisProcess;
-  isRunOwnerAnswering: typeof isRunOwnerAnswering;
+  probeRunOwner: typeof probeRunOwner;
   reclaimContainerEnv: (envId: string, store: IIsolationStore) => Promise<void>;
   reclaimRunWorktree: typeof ReclaimRunWorktree;
   releaseRunResources?: WorkflowDeps['releaseRunResources'];

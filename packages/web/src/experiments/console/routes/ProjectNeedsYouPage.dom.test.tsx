@@ -8,11 +8,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { AttentionEntry, ItemAsk } from '../primitives/run';
+import type { AttentionEntry, ItemAsk, StoppedEntry } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
-const { mount: mountTree } = await installDom();
+const { mount: mountTree, settle } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
 const { ProjectNeedsYouPage } = await import('./ProjectNeedsYouPage');
 const { NeedsYouPage } = await import('./NeedsYouPage');
@@ -49,7 +49,7 @@ async function mount(
   // The project's list, as the server selects it for `?project=web`.
   const listed = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks,
     entries,
     answerRefusals: {},
@@ -252,7 +252,7 @@ test("moving to another project's tab leaves the asks answered here behind", asy
     // The server lists nothing for docs.
     set(K.projectAttention('docs'), {
       runs: [],
-      ownerLost: [],
+      stuck: [],
       asks: [],
       entries: [],
       answerRefusals: {},
@@ -269,47 +269,160 @@ test("moving to another project's tab leaves the asks answered here behind", asy
   }
 });
 
-/** A stopped item on `key`, with the lines the server wrote for it. */
-function stopped(ref: string, key: string, lines: string[]): AttentionEntry {
+/** A stopped item on `key`, and what its stop recorded. */
+function stopped(
+  runId: string,
+  key: string,
+  stop: Partial<StoppedEntry['stop']> & { workflow: string; outcome?: string }
+): StoppedEntry {
+  const { workflow, outcome = null, ...facts } = stop;
   return {
-    ref,
+    ref: `stopped:${runId}`,
     kind: 'stopped',
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
     pausedAt: null,
-    lines,
+    stop: {
+      stoppedIn: { runId, workflow, outcome },
+      summary: null,
+      checkout: '/work/web',
+      ...facts,
+    },
   };
 }
 
-// The three stops the CLI lists as `stopped:<run-id>` in #6666, with the lines it prints for them.
-const failed = stopped('stopped:run-1', 'issue-198', [
-  'stage-build failed: Provider plugin claude protocol failed: provider stream ended before settled',
-  'start it again from its record, which closes this: archon workflow run --supersedes run-1',
-]);
-const refused = stopped('stopped:run-2', 'issue-300', [
-  "link ended as 'waiting'; a start it caused was refused",
-  'the start of attend (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: preparing its launch failed',
-  'see the refusal: archon trigger inspect receipt-1',
-]);
-const unfollowed = stopped('stopped:run-3', 'issue-301', [
-  "split ended as 'waiting'; no step followed it and it left no ask (a stage that observes the item moves it on not at all)",
-]);
+const failed = stopped('run-1', 'issue-198', {
+  workflow: 'stage-build',
+  failed: { error: 'provider stream ended before settled' },
+});
+const refused = stopped('run-2', 'issue-300', {
+  workflow: 'link',
+  outcome: 'waiting',
+  refused: [
+    {
+      receiptId: 'receipt-1',
+      bindingId: 'b-1',
+      workflow: 'attend',
+      reason: 'launch_preparation_failed',
+      refusedAt: '2026-12-01T10:00:00.000Z',
+    },
+    {
+      receiptId: 'receipt-1',
+      bindingId: 'b-3',
+      workflow: 'notify',
+      reason: 'checkout_refused',
+      refusedAt: '2026-12-01T10:00:00.000Z',
+    },
+  ],
+});
+const unfollowed = stopped('run-3', 'issue-301', { workflow: 'split', outcome: 'waiting' });
+const limited = stopped('run-4', "it's", {
+  workflow: 'review',
+  outcome: 'findings',
+  limit: { name: 'fixes', starts: 2, granted: 1, used: 3, bindingId: 'b-2', workflow: 'fix' },
+});
+const unknown = stopped('run-5', 'issue-302', {
+  workflow: 'land',
+  failed: { error: 'connection lost', outcomeUnknown: ['merge'] },
+});
 
 const entryLines = (root: HTMLElement, ref: string): string[] =>
   [...root.querySelectorAll(`[data-attention-entry="${ref}"] p`)].map(
     line => line.textContent ?? ''
   );
 
-test('stopped items show with the lines the CLI prints, and count in the badge and the status', async () => {
-  const root = await mount('/console/p/web/needs-you', undefined, [failed, refused, unfollowed]);
-  for (const entry of [failed, refused, unfollowed])
-    expect(entryLines(root, entry.ref)).toEqual(entry.lines);
-  expect(root.querySelector('[data-attention-entry="stopped:run-1"]')?.textContent).toContain(
-    '#198'
+test('a stopped item says why, links its run and gives what moves it on, and counts', async () => {
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    failed,
+    refused,
+    unfollowed,
+    limited,
+    unknown,
+  ]);
+  const card = (entry: StoppedEntry) => root.querySelector(`[data-attention-entry="${entry.ref}"]`);
+  const step = (key: string, workflow = '<workflow>') =>
+    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`;
+  for (const [entry, why, commands] of [
+    [failed, 'provider stream ended before settled', ['archon workflow run --supersedes run-1']],
+    [
+      refused,
+      'the start of attend was refused (launch preparation failed)',
+      ['archon trigger inspect receipt-1', step('issue-300')],
+    ],
+    [unfollowed, 'nothing followed', [step('issue-301')]],
+    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", [step("it'\\''s", "'fix'")]],
+    // Only a resume or an abandon closes it, on the run's page.
+    [unknown, 'resume or abandon it on its page', []],
+  ] as const) {
+    const { runId } = entry.stop.stoppedIn;
+    expect(card(entry)?.textContent).toContain(why);
+    expect(card(entry)?.querySelector('a')?.getAttribute('href')).toBe(`/console/p/web/r/${runId}`);
+    expect([...(card(entry)?.querySelectorAll('code') ?? [])].map(c => c.textContent)).toEqual([
+      ...commands,
+    ]);
+  }
+  expect(card(failed)?.textContent).toContain('#198');
+  // The badge counts what the tab draws: two asks and five stops.
+  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('7');
+  expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^7\b/);
+});
+
+test('a failed run that observes its item says why, offers resume and abandon, and links the run', async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    ...facts
+  } = stopped('run-4', 'issue-302', { workflow: 'inspect' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      ref: 'run-failed:run-4',
+      kind: 'run_failed',
+      failure: {
+        failedIn: { runId: 'run-4', workflow: 'inspect' },
+        failed: { error: "Bash node 'review' failed: the provider refused the request" },
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="run-failed:run-4"]');
+  expect(card?.textContent).toContain('Run failed');
+  expect(card?.textContent).toContain(
+    "inspect failed: Bash node 'review' failed: the provider refused the request"
   );
-  // The badge counts what the tab draws: two asks and three stops.
-  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('5');
-  expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^5\b/);
+  expect(card?.textContent).toContain('the item did not stop');
+  expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
+    'Resume',
+    'Abandon',
+  ]);
+  expect([...(card?.querySelectorAll('code') ?? [])].map(code => code.textContent)).toEqual([
+    'archon workflow run --supersedes run-4',
+  ]);
+  expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
+});
+
+test('a failed run on no item says nothing else shows it', async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    item: _item,
+    ...facts
+  } = stopped('run-5', 'issue-303', { workflow: 'nightly' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      item: undefined,
+      ref: 'run-failed:run-5',
+      kind: 'run_failed',
+      failure: {
+        failedIn: { runId: 'run-5', workflow: 'nightly' },
+        failed: { error: "Script node 'sync' failed: exit 1" },
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="run-failed:run-5"]');
+  expect(card?.textContent).toContain("nightly failed: Script node 'sync' failed: exit 1");
+  expect(card?.textContent).toContain('It ran on no item');
+  expect(card?.textContent).not.toContain('the item did not stop');
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
@@ -372,5 +485,135 @@ test('the tab and its badge show what the server lists for the project, a key-on
 test('a project with only a stopped item is not empty', async () => {
   const root = await mount('/console/p/web/needs-you', [], [unfollowed]);
   expect(root.textContent).not.toContain('Nothing needs you');
-  expect(entryLines(root, 'stopped:run-3')).toEqual(unfollowed.lines);
+  expect(root.querySelector('[data-attention-entry="stopped:run-3"]')).not.toBeNull();
 });
+
+const minutesAgo = (minutes: number): string =>
+  new Date(Date.now() - minutes * 60_000).toISOString();
+const stalledCall = (stream: string, title: string) => ({
+  streamId: stream,
+  nodeId: stream,
+  provider: 'codex',
+  toolCallId: `call-${stream}`,
+  name: 'shell',
+  title,
+  startedAt: minutesAgo(50),
+  lastProgressAt: minutesAgo(45),
+  raisedAt: minutesAgo(15),
+  thresholdMs: 1_800_000,
+});
+const STALLED_CALLS = [stalledCall('inspect', 'bun test'), stalledCall('security', 'bun audit')];
+const STALLED_ENTRIES = STALLED_CALLS.map(
+  (open): AttentionEntry => ({
+    ref: `run-9:${open.streamId}`,
+    kind: 'stalled',
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: undefined,
+    pausedAt: open.raisedAt,
+    stall: {
+      run: {
+        id: 'run-9',
+        workflow: 'review',
+        parentRunId: null,
+        fanOut: null,
+        context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+        node: open.nodeId,
+      },
+      quietSince: open.lastProgressAt,
+      calls: [open],
+    },
+  })
+);
+/** Answers a read of the stalled run as `run` has it, and keeps the body of each end-turn request. */
+function serveStalledRun(run: object): { bodies: string[]; restore: () => void } {
+  const bodies: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/end-turn')) {
+        bodies.push(String(init?.body));
+        return Response.json({ success: true, message: 'Recorded for inspect, security.' });
+      }
+      return Response.json({
+        run: {
+          id: 'run-9',
+          workflow_name: 'review',
+          codebase_id: 'web',
+          status: 'running',
+          started_at: minutesAgo(60),
+          metadata: { tool_call_attention: STALLED_CALLS },
+          ...run,
+          nodes: [],
+          known_paths: [],
+        },
+        events: [],
+      });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  return {
+    bodies,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
+const pressIn = async (card: Element | undefined, text: string): Promise<void> => {
+  await press([...(card?.querySelectorAll('button') ?? [])].find(b => b.textContent === text));
+  await settle();
+};
+
+test("each stalled stream is a card with its open calls, and its action ends all of the run's stalled turns", async () => {
+  const { bodies, restore } = serveStalledRun({});
+  try {
+    const root = await mount('/console/p/web/needs-you', [], STALLED_ENTRIES);
+    const cards = [...root.querySelectorAll('[data-attention-entry]')];
+    expect(cards.length).toBe(2);
+    const [inspect] = cards;
+    for (const fact of ['inspect', '45 min', 'shell: bun test', 'running 50 min'])
+      expect(inspect?.textContent).toContain(fact);
+    expect(root.textContent).not.toContain('archon workflow');
+    expect(root.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+
+    await pressIn(inspect, "End the run's stalled turns…");
+    // The confirmation names the other card's node too, because it ends that turn as well.
+    expect(inspect?.textContent).toContain('inspect, security');
+    expect(bodies).toEqual([]);
+    await pressIn(inspect, 'Record end-turn request');
+    expect(bodies.map(body => JSON.parse(body))).toEqual([
+      {
+        stalls: STALLED_CALLS.map(({ streamId, toolCallId, raisedAt }) => ({
+          streamId,
+          toolCallId,
+          raisedAt,
+        })),
+      },
+    ]);
+  } finally {
+    restore();
+  }
+});
+
+test.each([
+  ['cleared', { metadata: { tool_call_attention: [] } }, /cleared/],
+  ['was left by an owner that is gone', { owner_observation: 'unreachable' }, /owner is gone/],
+])(
+  'a card whose stall %s since it was drawn says so and sends nothing',
+  async (_case, run, says) => {
+    const { bodies, restore } = serveStalledRun(run);
+    try {
+      const root = await mount('/console/p/web/needs-you', [], STALLED_ENTRIES);
+      const card = root.querySelector('[data-attention-entry]') ?? undefined;
+      const buttons = card?.querySelectorAll('button').length;
+      await pressIn(card, "End the run's stalled turns…");
+      expect(card?.querySelector('[role="status"]')?.textContent).toMatch(says);
+      // No confirmation opened, so there is nothing to press that would send a request.
+      expect(card?.querySelectorAll('button').length).toBe(buttons);
+      expect(bodies).toEqual([]);
+    } finally {
+      restore();
+    }
+  }
+);

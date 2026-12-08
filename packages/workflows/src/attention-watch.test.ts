@@ -1601,6 +1601,58 @@ describe('watchAttentionQueue', () => {
     }
   });
 
+  test('a paused parent is not reported while a resumed sub-run is the one to name', async () => {
+    const store = await makeStore();
+    const parent = await running(store);
+    const child = (
+      await store.createWorkflowRun({
+        workflow_name: 'alpha',
+        user_message: '',
+        parent_run_id: parent,
+      })
+    ).id;
+    await store.claimPendingWorkflowRun(child);
+    await store.failWorkflowRun(child, 'boom');
+    await store.pauseWorkflowRun(parent, {
+      nodeId: 'work',
+      message: '',
+      type: 'child_workflow',
+      childRunId: child,
+    });
+    const died = Promise.withResolvers<void>();
+    let checks = 0;
+    const stream = await watch(
+      store,
+      { bookmarkIntervalMs: 0 },
+      {
+        ...host,
+        // The parent's watch, armed while the sub-run was failed, follows the resumed sub-run.
+        ownerLoss: async (runId, signal) => {
+          if (runId !== parent)
+            return new Promise(resolve => signal.addEventListener('abort', () => resolve(null)));
+          checks++;
+          await died.promise;
+          return { observedStatus: 'paused' };
+        },
+      }
+    );
+    try {
+      await stream.next(line => line.type === 'ready');
+      await store.resumeWorkflowRun(child);
+      died.resolve();
+      await emitWorkflowNotice(store, { runId: child, node: 'work', text: 'on', labels: {} });
+      await stream.next(line => line.type === 'notice');
+      expect(checks).toBe(1);
+      expect(stream.lines.some(ofRun(parent, 'owner_lost'))).toBe(false);
+      // Once the sub-run ends, the parent is the run to name again.
+      await store.completeWorkflowRun(child, { duration_ms: 1 });
+      await stream.next(ofRun(parent, 'owner_lost'));
+      expect(checks).toBe(2);
+    } finally {
+      await stream.close();
+    }
+  });
+
   test('a running row whose project cannot be read does not keep the watch from other runs', async () => {
     const store = await makeStore();
     // The scan sees nothing until all three rows exist, so it meets them in one read.

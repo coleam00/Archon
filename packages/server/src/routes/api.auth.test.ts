@@ -39,6 +39,8 @@ const mockLogger = {
 let authEnabled = false;
 let signupMode: 'allowlist' | 'open' | 'disabled' = 'disabled';
 let apiGateEnabled = false;
+/** The install has distinct users: web auth on, or a proxy identity header configured. */
+let distinctUsers = false;
 let authInstance: { api: { getSession: (args: unknown) => Promise<unknown> } } | null = null;
 
 mock.module('../auth', () => ({
@@ -46,7 +48,7 @@ mock.module('../auth', () => ({
   isWebAuthEnabled: () => authEnabled,
   getSignupMode: () => signupMode,
   isApiGateEnabled: () => apiGateEnabled,
-  isConversationOwnershipEnforced: () => false,
+  installHasDistinctUsers: () => distinctUsers,
 }));
 
 // --- Identity resolution ---
@@ -92,8 +94,12 @@ mock.module('@archon/core', () => ({
   createLogger: () => mockLogger,
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => path,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
   createLogger: () => mockLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
@@ -107,6 +113,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -147,6 +154,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
@@ -176,7 +184,6 @@ function makeApp(
   app = new OpenAPIHono({ defaultHook: validationErrorHook })
 ): OpenAPIHono {
   const mockWebAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;
@@ -492,6 +499,7 @@ describe('per-request auth helpers', () => {
     mockLogger.warn.mockClear();
     mockLogger.error.mockClear();
     authEnabled = false;
+    distinctUsers = false;
     authInstance = null;
     delete process.env.ARCHON_WEB_AUTH_HEADER;
     mockFindOrCreateUser.mockClear();
@@ -521,6 +529,7 @@ describe('per-request auth helpers', () => {
   for (const enabled of [false, true]) {
     test(`no identity with web auth ${enabled ? 'enabled' : 'disabled'} preserves unattributed requests`, async () => {
       authEnabled = enabled;
+      distinctUsers = enabled;
       if (enabled) authInstance = { api: { getSession: async () => null } };
       const c = await request();
       expect(await resolveAuthContext(c)).toBeUndefined();
@@ -567,6 +576,7 @@ describe('per-request auth helpers', () => {
 
   test('every identity reader ignores the default header once a custom one is configured', async () => {
     process.env.ARCHON_WEB_AUTH_HEADER = 'X-Trusted-User';
+    distinctUsers = true;
     expect(await resolveRunActor(await request({ 'X-Trusted-User': 'proxy-user' }))).toEqual({
       kind: 'user',
       userId: 'user-from-proxy-user',
@@ -575,9 +585,9 @@ describe('per-request auth helpers', () => {
 
     const defaultOnly = await request({ 'X-Archon-User': 'forged-user' });
     expect(await resolveAuthContext(defaultOnly)).toBeUndefined();
-    // With web auth off, an install with no supplied identity acts as the operator;
-    // the default header must not count as a supplied identity.
-    expect(await resolveRunActor(defaultOnly)).toEqual({ kind: 'operator' });
+    // Configuring the header makes the install multi-user, so a request that does not
+    // supply it acts on no run; the default header must not count as a supplied identity.
+    expect(await resolveRunActor(defaultOnly)).toEqual({ kind: 'unidentified' });
     const strict = await requireWebUser(defaultOnly);
     if (!('error' in strict)) throw new Error('Expected authentication refusal');
     expect(strict.error.status).toBe(401);
@@ -628,7 +638,7 @@ describe('per-request auth helpers', () => {
     );
     expect(result.error.status).toBe(503);
     expect(await result.error.json()).toEqual({
-      error: 'Could not verify session — backend unavailable',
+      error: expect.stringMatching(/^Could not verify session.*archon doctor/),
     });
     expect(mockFindOrCreateUser).not.toHaveBeenCalled();
     expect(await resolveAuthContext(await request())).toBeUndefined();
@@ -674,7 +684,7 @@ describe('per-request auth helpers', () => {
       );
       expect(result.error.status).toBe(503);
       expect(await result.error.json()).toEqual({
-        error: 'Could not verify web identity — backend unavailable',
+        error: expect.stringMatching(/^Could not verify web identity.*archon doctor/),
       });
     });
   }

@@ -12,8 +12,7 @@ import type {
 } from '../schemas';
 import { SUBRUN_METADATA_KEYS, subrunSummaryMetadata } from '../schemas';
 import { itemCompletion, keptAsksResult, type ItemCompletion } from './item-completion';
-import type { RunExitReason } from '../schemas/run-terminal-reason';
-import { CHANGE_SIZE_METADATA_KEY, type ChangeSize } from '../schemas/change-size';
+import { CHANGE_SIZE_METADATA_KEY } from '../schemas/change-size';
 import {
   RESULT_COMMIT_METADATA_KEY,
   WORKTREE_DISPOSITION_METADATA_KEY,
@@ -23,6 +22,7 @@ import { readCompletingResult, sampleResultCommit } from '../run-result';
 import { measureChangeSize, measureFailedChangeSize } from '../change-size';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { requireTerminalStatusWrite } from '../terminal-status-write';
+import { failRun } from './fail-run';
 import { rootOutputFields, type DeclaredOutputPaths, type JsonValue } from '../output-ref';
 import { declaredOutcome, readCompletedOutcome } from '../completed-outcome';
 import { readCompletedItemFacts, type CompletedItemFacts } from '../completed-asks';
@@ -339,7 +339,9 @@ async function failAtCompletion(
   await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
     workflowId: workflowRun.id,
   });
-  await failRun(deps, workflowRun, workflow.name, failMsg, 'node_error', site);
+  await failRun(deps, workflowRun, workflow.name, failMsg, 'node_error', site, {
+    failedWorkflow: workflow,
+  });
 }
 
 function countNodeStates(nodeOutputs: ReadonlyMap<string, NodeOutput>, total: number): NodeCounts {
@@ -392,7 +394,7 @@ async function failOnNodeOutcome(
     // A first-node failure completes nothing, but it is still a node failure.
     noneCompleted && !anyFailed ? 'no_nodes_completed' : 'node_error',
     noneCompleted ? 'dag.no_nodes_completed_fail' : 'dag.node_failure_fail',
-    { changeSize }
+    { changeSize, failedWorkflow: workflow }
   );
 }
 
@@ -725,44 +727,6 @@ async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
     { workflowId: workflowRun.id }
   );
   return true;
-}
-
-/**
- * The engine's terminal failure write: it publishes `workflow_failed` only when this call
- * committed the failure; a run another writer finished first keeps that writer's outcome.
- * `ownClaim` fails only under the pass's own claim, also a row its own wait or gate paused.
- */
-export async function failRun(
-  deps: WorkflowDeps,
-  workflowRun: WorkflowRun,
-  workflowName: string,
-  failMsg: string,
-  exitReason: RunExitReason,
-  site: string,
-  { changeSize, ownClaim }: { changeSize?: ChangeSize | null; ownClaim?: string | null } = {}
-): Promise<void> {
-  const emitter = getWorkflowEventEmitter();
-  try {
-    const { failed, failureKind } = await requireTerminalStatusWrite(
-      deps.store.failWorkflowRun(workflowRun.id, failMsg, {
-        exitReason,
-        ...(changeSize && { changeSize }),
-        ...(ownClaim !== undefined && { expectedExecutionClaim: ownClaim, pausedUnderClaim: true }),
-      }),
-      { workflowRunId: workflowRun.id, site }
-    );
-    if (failed) {
-      emitter.emit({
-        type: 'workflow_failed',
-        runId: workflowRun.id,
-        workflowName,
-        error: failMsg,
-        ...(failureKind !== undefined ? { failureKind } : {}),
-      });
-    }
-  } finally {
-    emitter.unregisterRun(workflowRun.id);
-  }
 }
 
 /**

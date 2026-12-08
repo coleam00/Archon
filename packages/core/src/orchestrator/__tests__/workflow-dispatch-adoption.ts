@@ -48,6 +48,7 @@ export function setupRoutingTests() {
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
+      worktreeEnabled?: boolean;
       /** The model of the workflow's one agent node. */
       model?: string;
     } = {}
@@ -62,6 +63,9 @@ export function setupRoutingTests() {
             definition: makeTestResolvedWorkflow({
               name: 'test-workflow',
               ...(options.inputs ? { inputs: options.inputs } : {}),
+              ...(options.worktreeEnabled === undefined
+                ? {}
+                : { worktree: { enabled: options.worktreeEnabled } }),
               ...(options.model
                 ? { nodes: [{ id: 'ask', prompt: 'hi', model: options.model }] }
                 : {}),
@@ -107,7 +111,7 @@ export function setupRoutingTests() {
     );
     const lost = refusal ?? new WorkflowNotResumableError('raced-run-1', 'running');
     if (at === 'owner') mockStartRunLiveOwner.mockRejectedValueOnce(lost);
-    else mockHydrateResumableRun.mockReturnValueOnce(Promise.reject(lost));
+    else mockHydrateResumableRun.mockRejectedValueOnce(lost);
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       ...(workflowInputs ? { workflowInputs } : {}),
@@ -713,6 +717,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(sent).not.toContain('Name the one to continue');
     // No unrelated run is looked up to resume, claimed or executed.
     for (const run of runs) expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
+    expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();

@@ -39,8 +39,7 @@ describe('retry usage completeness', () => {
         store,
         node.id,
         { maxRetries: 1, delayMs: 0, onError: 'all' },
-        run,
-        unpriced
+        run
       );
       expect(run).toHaveBeenCalledTimes(2);
       expect(result.costUsd).toBe(0.03);
@@ -61,8 +60,7 @@ describe('retry usage completeness', () => {
       store,
       node.id,
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run,
-      unpriced
+      run
     );
     expect(run).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
@@ -88,8 +86,7 @@ describe('retry usage completeness', () => {
       createMockStore(),
       'exec',
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run,
-      unpriced
+      run
     );
     expect(run).toHaveBeenCalledTimes(2);
     expect(result.costUsd).toBeUndefined();

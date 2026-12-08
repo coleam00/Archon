@@ -33,6 +33,10 @@ import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
   foldActiveNodeIds,
+  foldQueuedNodes,
+  queuedNodesOf,
+  PROVIDER_SLOT_WAIT_EVENT_TYPE,
+  type QueuedNode,
   type NodeLifecycleEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
@@ -59,14 +63,20 @@ export type { WorkflowEventRow } from '../schemas/workflow-event';
  */
 function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
   if (typeof row.data !== 'string') return row;
+  return { ...row, data: parseEventData(row) as Record<string, unknown> };
+}
+
+/** A row's `data`, parsed when the backend returns JSON text; `{}`, logged, when it does not parse. */
+function parseEventData(row: { id: string; workflow_run_id: string; data: unknown }): unknown {
+  if (typeof row.data !== 'string') return row.data;
   try {
-    return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+    return JSON.parse(row.data) as unknown;
   } catch {
     getLog().warn(
       { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
     );
-    return { ...row, data: {} };
+    return {};
   }
 }
 
@@ -271,36 +281,59 @@ export async function listProviderEvents(
   );
 }
 
-interface NodeLifecycleEvent {
-  step_name: string | null;
-  event_type: NodeLifecycleEventType;
-}
-
-interface NodeLifecycleEventRow extends NodeLifecycleEvent {
+interface NodeActivityEventRow {
+  id: string;
   workflow_run_id: string;
+  step_name: string | null;
+  event_type: NodeLifecycleEventType | typeof PROVIDER_SLOT_WAIT_EVENT_TYPE;
+  data: unknown;
 }
 
-export async function listActiveWorkflowNodeIds(
+/** Which nodes of a run are active, and which of those wait for a provider slot. */
+export interface RunNodeActivity {
+  active: string[];
+  queued: QueuedNode[];
+}
+
+const NODE_ACTIVITY_EVENT_TYPES = [
+  ...NODE_LIFECYCLE_EVENT_TYPES,
+  PROVIDER_SLOT_WAIT_EVENT_TYPE,
+] as const;
+
+export async function listRunNodeActivity(
   workflowRunIds: readonly string[]
-): Promise<Map<string, string[]>> {
+): Promise<Map<string, RunNodeActivity>> {
   if (workflowRunIds.length === 0) return new Map();
 
-  const activeByRun = new Map(workflowRunIds.map(id => [id, new Set<string>()]));
-  const result = await pool.query<NodeLifecycleEventRow>(
+  const byRun = new Map(
+    workflowRunIds.map(id => [id, { active: new Set<string>(), queued: new Map<string, string>() }])
+  );
+  const result = await pool.query<NodeActivityEventRow>(
     runEventsSql(
-      'workflow_run_id, step_name, event_type',
+      'id, workflow_run_id, step_name, event_type, data',
       workflowRunIds.length,
-      NODE_LIFECYCLE_EVENT_TYPES.length
+      NODE_ACTIVITY_EVENT_TYPES.length
     ),
-    [...workflowRunIds, ...NODE_LIFECYCLE_EVENT_TYPES]
+    [...workflowRunIds, ...NODE_ACTIVITY_EVENT_TYPES]
   );
 
   for (const row of result.rows) {
-    const activeNodeIds = activeByRun.get(row.workflow_run_id);
-    if (activeNodeIds) foldActiveNodeIds(activeNodeIds, row.step_name, row.event_type);
+    const run = byRun.get(row.workflow_run_id);
+    if (!run) continue;
+    if (row.event_type === PROVIDER_SLOT_WAIT_EVENT_TYPE) {
+      foldQueuedNodes(run.queued, row.step_name, row.event_type, parseEventData(row));
+      continue;
+    }
+    foldActiveNodeIds(run.active, row.step_name, row.event_type);
+    foldQueuedNodes(run.queued, row.step_name, row.event_type, undefined);
   }
 
-  return new Map([...activeByRun].map(([runId, activeNodeIds]) => [runId, [...activeNodeIds]]));
+  return new Map(
+    [...byRun].map(([runId, run]) => [
+      runId,
+      { active: [...run.active], queued: queuedNodesOf(run.queued, run.active) },
+    ])
+  );
 }
 
 /**

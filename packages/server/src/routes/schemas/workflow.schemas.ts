@@ -1,6 +1,7 @@
 import { runFilesReportSchema } from '@archon/core/schemas/run-files';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import { operatorPauseSchema } from '@archon/workflows/schemas/operator-pause';
+import { START_WAIT_METADATA_KEY, startWaitSchema } from '@archon/workflows/schemas/start-wait';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
 import {
   toolCallAttentionArraySchema,
@@ -19,10 +20,9 @@ import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
-import { itemReadSchema } from '@archon/workflows/item-read';
+import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
-import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { itemRulingSchema } from '@archon/workflows/schemas/item-ruling';
@@ -203,10 +203,7 @@ export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema
   id: 'CancelledByNodeMetadata',
 });
 
-/**
- * Run metadata stays open-ended, but approval, waits, tool advisories, cost, stop reasons and
- * the cancel node that ended a run are engine-owned and typed.
- */
+/** Run metadata stays open-ended; what the engine owns in it is typed. */
 export const workflowRunMetadataSchema = z
   .object({
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
@@ -214,6 +211,7 @@ export const workflowRunMetadataSchema = z
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
     [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
+    [START_WAIT_METADATA_KEY]: startWaitSchema.optional(),
     ...runCostMetadataShape,
   })
   .catchall(z.unknown())
@@ -317,6 +315,21 @@ export const runRecordsResponseSchema = z
   })
   .meta({ id: 'RunRecords' });
 
+const runCurrentItemSchema = z
+  .object({
+    questions: z.array(z.object({ message: z.string() })),
+    waits: z.array(
+      itemOpenWaitSchema.pick({
+        event: true,
+        about: true,
+        workflow: true,
+        deadline: true,
+        overdue: true,
+      })
+    ),
+  })
+  .openapi('RunCurrentItem');
+
 /** GET /api/workflows/runs/:runId response. */
 export const workflowRunDetailSchema = z
   .object({
@@ -330,6 +343,18 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      continued_from_run_id: z.string().nullable().openapi({
+        description:
+          'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',
+      }),
+      adopted_by: z.array(z.string()).openapi({
+        description:
+          'Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed.',
+      }),
+      current_item: runCurrentItemSchema.nullable().openapi({
+        description:
+          "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
+      }),
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
@@ -618,9 +643,6 @@ export const itemWindowQuerySchema = z.object({
       'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
   }),
 });
-
-/** GET /api/items/window response: a page of items, as `archon workflow items --json`. */
-export const itemWindowResponseSchema = itemWindowSchema.meta({ id: 'ItemWindow' });
 
 /** POST /api/items/rulings body: the item, by project and key, and the ruling's text. */
 export const recordItemRulingBodySchema = z

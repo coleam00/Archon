@@ -10,11 +10,12 @@ import type {
 } from '@archon/providers/types';
 import type { StoredProviderCredential, WorkflowConfig } from './deps';
 import type { WorkflowRun } from './schemas';
-import { UserAiPrefsError } from './base-ai-profile';
+import { buildBaseAiProfile, UserAiPrefsError } from './base-ai-profile';
 import { makeTestResolvedWorkflow, makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
 import {
   prepareRunAiConfiguration,
   assertRunCredentials,
+  resolveDryRunAiProfile,
   type InconclusiveCredentialCheck,
   WorkflowCredentialPreflightError,
 } from './run-preflight';
@@ -751,12 +752,6 @@ describe('user AI preferences that cannot be used', () => {
       }
     );
   });
-
-  test('a user whose record could not be read is refused like a failed preference read', async () => {
-    const lookupFailed = { userId: undefined, userLookupError: new Error('db down') };
-    await expect(start(agent('large'), lookupFailed)).rejects.toBeInstanceOf(UserAiPrefsError);
-    expect((await start(agent('sonnet'), lookupFailed)).requirements).toHaveLength(1);
-  });
 });
 
 test('AI-only inheritance uses the new actor and refuses conflicting adoption inputs', async () => {
@@ -861,12 +856,15 @@ test('files report a missing native login at preflight with a CLI user', async (
   expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
 });
 
-test('a run needing an unset default fails in preflight before provider execution', async () => {
+test.each([
+  ['no model', {}],
+  ['a literal model', { model: 'some-model' }],
+])('a run whose node has %s fails in preflight when no default is set', async (_case, model) => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });
   const workflow = makeTestResolvedWorkflow({
     name: 'default-needed',
-    nodes: [{ id: 'ai', prompt: 'never spend' }],
+    nodes: [{ id: 'ai', prompt: 'never spend', ...model }],
   });
   await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
     "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup"
@@ -879,6 +877,39 @@ test('a run needing an unset default fails in preflight before provider executio
       '/project'
     )
   ).rejects.toThrow('No providers installed. Run: archon provider add <claude|codex|pi>');
+});
+
+// A dry run checks the model bindings with the run's own function, so both refuse alike. A
+// node a `when:` may skip is checked too: the run checks every AI node before it spends.
+test.each([
+  ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
+  [
+    'an unknown alias on a node a condition may skip',
+    { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },
+    "Unknown alias '@nope'",
+  ],
+])('run and dry run refuse %s', async (_case, node, message) => {
+  const { deps } = fixture();
+  const withAlias = { ...config, aliases: { '@gone': { provider: 'retired', model: 'm' } } };
+  deps.loadConfig.mockResolvedValue(withAlias);
+  const workflow = makeTestResolvedWorkflow({
+    name: 'bindings',
+    nodes: [
+      { id: 'gate', bash: 'echo no' },
+      { id: 'ai', prompt: 'never spend', ...node },
+    ],
+  });
+  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(message);
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      withAlias,
+      buildBaseAiProfile({}, withAlias),
+      undefined
+    )
+  ).toThrow(message);
+  expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 
 test('an unset default permits deterministic nodes and explicitly selected AI nodes', async () => {

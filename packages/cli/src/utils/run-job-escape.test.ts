@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import { isRunOwnerAnswering } from '@archon/core/services/run-live-owner';
+import { probeRunOwner } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import {
   acceptRelayConnection,
@@ -423,7 +423,7 @@ nodes:
       const ack: { runId: string } = JSON.parse(Buffer.concat(stdout).toString());
       runId = ack.runId;
       const deadline = Date.now() + 15_000;
-      while (!existsSync(ready) || !(await isRunOwnerAnswering(runId))) {
+      while (!existsSync(ready) || (await probeRunOwner(runId)) !== 'answers') {
         if (Date.now() >= deadline) throw new Error('Detached executor did not claim its owner');
         await Bun.sleep(25);
       }
@@ -432,7 +432,7 @@ nodes:
       await (await requestDetachedRunStop(runId)).stop();
       runId = undefined;
     } finally {
-      if (runId && (await isRunOwnerAnswering(runId))) {
+      if (runId && (await probeRunOwner(runId)) === 'answers') {
         await (await requestDetachedRunStop(runId)).stop();
       }
       await server.close();

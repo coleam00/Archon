@@ -55,14 +55,13 @@ export interface BackgroundRun {
 
 /** Run the workflow in the worker conversation; resolves once it settles and is reported. */
 export async function runInBackground(run: BackgroundRun): Promise<void> {
-  const { ctx, workerPlatformId, workerConv } = run;
+  const { ctx, workerPlatformId } = run;
   let finalizeConversation: (() => Promise<void>) | undefined;
   try {
     try {
       finalizeConversation = await ctx.platform.prepareBackgroundConversation?.({
         workerConversationId: workerPlatformId,
         parentConversationId: ctx.conversationId,
-        conversationDbId: workerConv.id,
       });
       const result = await submitRun(run);
       await run.closeRunLiveOwner();

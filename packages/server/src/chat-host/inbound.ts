@@ -46,7 +46,7 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('server'));
 }
 
-/** A failed identity lookup preserves message delivery, with an unresolved actor. */
+/** A failed identity lookup still delivers the message; core refuses it. */
 export async function resolveChatActor(
   platform: IdentityPlatform,
   sender: { platformUserId: string; displayName?: string }
@@ -312,12 +312,13 @@ function continued(outcome: ContinueOutcome) {
 
 /**
  * Whether an explicit resume answers `refused` for this refusal rather than `done` with
- * `resumed: false`. Only a released checkout refuses it; an answer or approval is recorded
+ * `resumed: false`. Only a released or missing checkout refuses it; an answer or approval is recorded
  * either way, so its continuation never refuses the action.
  */
 function refusesResumeAction(refusal: ResumeRefusal): boolean {
   switch (refusal.kind) {
     case 'checkout_released':
+    case 'checkout_missing':
       return true;
     case 'not_resumable':
     case 'awaiting_answer':
@@ -326,8 +327,11 @@ function refusesResumeAction(refusal: ResumeRefusal): boolean {
     case 'already_continuing':
     case 'resource_busy':
     case 'item_held':
+    case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
     case 'run_files_retired':
+    case 'outcome_unknown':
       return false;
     default: {
       const unhandled: never = refusal;

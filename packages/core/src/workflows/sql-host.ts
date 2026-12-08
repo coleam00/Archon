@@ -20,7 +20,7 @@ import {
 import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
-import { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../services/run-live-owner';
+import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
 
 export function createWorkflowHostStore(): IWorkflowHostStore {
   return {
@@ -50,7 +50,7 @@ export function createSqlWorkflowOperations(
     releaseRunResources: effects.releaseRunResources,
     requestDetachedRunStop,
     isRunOwnedByThisProcess,
-    isRunOwnerAnswering,
+    probeRunOwner,
     reclaimRunWorktree: async (run, isolation) => {
       const { reclaimRunWorktree } = await import('../services/cleanup/run-worktree');
       return reclaimRunWorktree(run, isolation);

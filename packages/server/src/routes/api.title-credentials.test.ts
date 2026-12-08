@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, mock, afterAll } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { mockAllWorkflowModules } from '../test/workflow-mock-factories';
@@ -31,7 +31,12 @@ mock.module('@archon/core/operations/workflow-start-admission', () => ({
   workflowStartRefusal: mock(async () => undefined),
 }));
 mock.module('@archon/core', () => ({
-  handleMessage: mock(async () => {}),
+  // A dispatch that starts its run, so a workflow launch gets its answer.
+  handleMessage: mock(
+    async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
+      context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+    }
+  ),
   getDatabaseType: () => 'sqlite',
   loadConfig: mock(async () => ({})),
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
@@ -103,6 +108,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
 }));
@@ -123,6 +129,7 @@ mock.module('../../../core/src/config/config-loader', () => ({
 const requireUserAiPrefs = mock(async (_userId: string) => ({}));
 mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   getUserAiPrefs: async () => ({}),
+  getUserAiPrefsWithProblems: async () => ({}),
   requireUserAiPrefs,
 }));
 const listCredentials = mock(async (_userId: string) => []);
@@ -171,7 +178,6 @@ function createTitleApp(): OpenAPIHono {
   registerApiRoutes(
     app,
     {
-      setConversationDbId() {},
       emitLockEvent() {},
       async emitSSE() {},
     } as unknown as WebAdapter,
@@ -244,11 +250,6 @@ describe('Web title credential isolation', () => {
     requireUserAiPrefs.mockRejectedValueOnce(new Error('read failed'));
     await post();
     expect(requireUserAiPrefs).toHaveBeenCalledWith('requesting-user');
-
-    // Without per-user GitHub, a title for nobody runs on the install's login.
-    delete process.env.GITHUB_APP_ID;
-    findUser.mockRejectedValueOnce(new Error('lookup failed'));
-    await post();
     // Title generation starts by resolving the credential it would run on.
     expect(listCredentials).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();

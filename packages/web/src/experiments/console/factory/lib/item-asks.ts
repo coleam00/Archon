@@ -10,7 +10,7 @@ import type { ItemAsks } from '../../components/ItemAsksSection';
 import { openAsksOf } from '../../lib/item-key';
 import { waitingCount, waitingOn } from '../../lib/pending-input';
 import type { ItemAsk, RunsAttention } from '../../primitives/run';
-import type { Chip } from '../../routes/board/standing';
+import { stateChip, type Chip } from '../../routes/board/standing';
 import type { ItemRead } from '../../skills/items';
 
 /**
@@ -67,5 +67,5 @@ export function askedCount(asks: AskRead | null, items: readonly ItemRead[]): nu
  * state as its label and its asks as its button.
  */
 export function shownChip(read: ItemRead, asked: boolean): Chip {
-  return asked ? 'needs_you' : read.standing.state;
+  return asked ? 'needs_you' : stateChip(read);
 }

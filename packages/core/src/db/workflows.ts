@@ -9,11 +9,7 @@ export {
   WorkflowResourceBusyError,
   type GateResolutionEvent,
 } from '@archon/workflows/store';
-export type {
-  DashboardWorkflowRun,
-  ListDashboardRunsOptions,
-  DashboardRunsResult,
-} from '../schemas/workflow-run';
+export type { DashboardWorkflowRun, DashboardRunsResult } from '../schemas/workflow-run';
 export {
   getWorkflowRun,
   getWorkflowRunsByIds,
@@ -25,8 +21,6 @@ export {
   WorkflowStatusReadError,
   getActiveWorkflowRun,
   getPausedWorkflowRun,
-  STALE_PENDING_AGE_MS,
-  getActiveWorkflowRunByPath,
   findChildRuns,
   getRunAncestry,
   isRunTranscriptConversation,
@@ -36,7 +30,6 @@ export {
 export {
   getRunningWorkflows,
   listDashboardRuns,
-  listRunsNeedingAttention,
   listAttentionQueueRows,
   listWorkflowRuns,
   findOpenWorkRuns,
@@ -64,7 +57,6 @@ export {
   labelAttentionWait,
   signalWorkflowWait,
   type WorkflowEventSignalCandidate,
-  type WorkflowContinuationCursor,
 } from './workflow-run-waits';
 export {
   insertWorkflowRun,
@@ -78,7 +70,6 @@ export {
   releaseRunForUnreadableSource,
   pauseWorkflowRunForOperator,
   requestOperatorPause,
-  type WorkflowRunInsert,
 } from './workflow-run-transitions';
 export {
   updateWorkflowRun,

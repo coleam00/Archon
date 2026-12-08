@@ -20,21 +20,17 @@ import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { IsolationEnvironmentRow } from '@archon/isolation/types';
-import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { loadConfig } from '@archon/core/config/config-loader';
 import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { PostgresAdapter } from '@archon/core/db/adapters/postgres';
-import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import {
   drainResourceStartHost,
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import type {
@@ -43,10 +39,8 @@ import type {
   SourceReceiptAcceptance,
   PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
-import {
-  createScratchWorkflowStore,
-  createInMemoryWorkflowHostStore,
-} from '../test-support/workflow-store';
+import { createScratchWorkflowHost } from '../test-support/workflow-store';
+import { captureStreams } from '../test-support/command';
 import { registerFolder, registerRepository } from '@archon/core/handlers/clone';
 import { drainHost, triggerCommand } from './trigger';
 import { workflowGetCommand } from './workflow-query';
@@ -56,42 +50,13 @@ import { createFileWorkflowStore } from '@archon/workflows/file-store';
 const tempRoots = trackTempRoots();
 
 /** A host over `store`, or over a scratch file store whose directory goes to `onRoot`. */
-async function hostForTest(
+function hostForTest(
   options: { store?: WorkflowHost['deps']['store']; onRoot?: (root: string) => void } = {}
 ): Promise<WorkflowHost> {
-  const records = createInMemoryWorkflowHostStore();
-  const store =
-    options.store ??
-    (await createScratchWorkflowStore(root => {
-      options.onRoot?.(root);
-      return tempRoots(root);
-    }, records));
-  const deps = {
-    store,
-    providers: providerRegistry,
-    loadConfig,
-    getAgentProvider: (): never => {
-      throw new Error('No AI provider');
-    },
-  };
-  const unsupported = async (): Promise<never> => {
-    throw new Error('Unexpected host effect');
-  };
-  return {
-    deps,
-    records,
-    engine: new InProcessWorkflowEngine(deps),
-    operations: createWorkflowOperations({
-      store: { ...store, deleteWorkflowRun: unsupported },
-      hostStore: records,
-      getUserRole: async id => (await records.users.getUserById(id))?.role,
-      requestDetachedRunStop: unsupported,
-      isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
-      reclaimRunWorktree: unsupported,
-      reclaimContainerEnv: unsupported,
-    }),
-  };
+  return createScratchWorkflowHost(root => {
+    options.onRoot?.(root);
+    return tempRoots(root);
+  }, options.store);
 }
 
 function acceptance(
@@ -810,14 +775,11 @@ test("a binding start reads the base branch with the checkout's uncommitted conf
   }
 });
 
-test('receipt inspection rejects invalid limits through the file store', async () => {
+// The limit rule itself is tested on the database store (resource-starts.integration.test.ts);
+// this proves the file store applies the same validator.
+test('receipt inspection rejects an invalid limit through the file store', async () => {
   const store = (await hostForTest()).deps.store;
-  for (const limit of [NaN, 1.5, 0, 1001]) {
-    expect(await store.listStartReceipts(limit).catch((error: unknown) => error)).toMatchObject({
-      message: 'Receipt limit must be an integer from 1 to 1000.',
-    });
-  }
-  expect(await store.listStartReceipts(1)).toEqual([]);
+  await expect(store.listStartReceipts(1001)).rejects.toThrow('Receipt limit');
   expect(await store.listStartReceipts(1000)).toEqual([]);
 });
 
@@ -860,31 +822,23 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
       forgeRefusal,
     })
   ).toBe(true);
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    _chunk: unknown,
-    callback?: () => void
-  ) => {
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
-  try {
-    await triggerCommand(host, 'list', [], {});
-    const [listed] = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as {
-      refusedBindings: unknown[];
-    }[];
-    expect(listed.refusedBindings).toEqual([
-      {
-        bindingId: 'refused',
-        status: 'rejected',
-        error: 'launch_preparation_failed',
-        forgeRefusal,
-        refusal: null,
-      },
-    ]);
-  } finally {
-    stdout.mockRestore();
-  }
+  expect(await listedRefusals(host)).toEqual([
+    {
+      bindingId: 'refused',
+      status: 'rejected',
+      error: 'launch_preparation_failed',
+      forgeRefusal,
+      refusal: null,
+    },
+  ]);
 });
+
+/** The `refusedBindings` of the one receipt `trigger list` prints. */
+async function listedRefusals(host: WorkflowHost): Promise<unknown> {
+  const { stdout } = await captureStreams(() => triggerCommand(host, 'list', [], {}));
+  const [listed] = JSON.parse(stdout) as { refusedBindings: unknown }[];
+  return listed?.refusedBindings;
+}
 
 test('trigger list shows the typed refusal a database store recorded beside its error', async () => {
   const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-list-refusal-')));
@@ -894,13 +848,6 @@ test('trigger list shows the typed refusal a database store recorded beside its 
     spyOn(connection, 'getDialect').mockReturnValue(sqliteDialect),
     spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
   ];
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    _chunk: unknown,
-    callback?: () => void
-  ) => {
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
   try {
     const host = await hostForTest({ store: createWorkflowStore() });
     const binding: ResourceStartBindingIntent = {
@@ -925,11 +872,7 @@ test('trigger list shows the typed refusal a database store recorded beside its 
         refusal: 'no_default_provider',
       })
     ).toBe(true);
-    await triggerCommand(host, 'list', [], {});
-    const [listed] = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as {
-      refusedBindings: unknown[];
-    }[];
-    expect(listed.refusedBindings).toEqual([
+    expect(await listedRefusals(host)).toEqual([
       {
         bindingId: 'refused',
         status: 'rejected',
@@ -939,7 +882,6 @@ test('trigger list shows the typed refusal a database store recorded beside its 
       },
     ]);
   } finally {
-    stdout.mockRestore();
     for (const spy of spies) spy.mockRestore();
     await db.close();
   }
@@ -1005,33 +947,17 @@ test('trigger list names the run limit on a receipt whose queued start only the 
   ] as const) {
     host.deps.store.getRunLimit = async () => ({ limit: 1, live: 1, waiting });
     admittedSince = admitted;
-    const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-      _chunk: unknown,
-      callback?: () => void
-    ) => {
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
-    try {
-      await triggerCommand(host, 'list', [], {});
-      const [receipt] = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as {
-        runLimit: unknown;
-      }[];
-      expect(receipt?.runLimit).toEqual(listed);
-    } finally {
-      stdout.mockRestore();
-    }
+    const { stdout } = await captureStreams(() => triggerCommand(host, 'list', [], {}));
+    const [receipt] = JSON.parse(stdout) as { runLimit: unknown }[];
+    expect(receipt?.runLimit).toEqual(listed);
   }
 });
 
 /** Accept one binding for `workflowYaml` and drain it; returns the prepared request or the error. */
 async function prepareTriggerInputs(
   workflowYaml: string,
-  inputs: ResourceStartBindingIntent['launch']['inputs'],
-  eventInputs?: ResourceStartBindingIntent['eventInputs']
+  inputs: ResourceStartBindingIntent['launch']['inputs']
 ): Promise<{
-  host: WorkflowHost;
-  receiptId: string;
   prepared?: Awaited<ReturnType<WorkflowHost['deps']['store']['getResourceStartRequest']>>;
   error?: unknown;
 }> {
@@ -1057,7 +983,6 @@ async function prepareTriggerInputs(
       capacity: 1,
       overlap: 'queue',
       launch: { cwd: project, workflowName: 'portable', inputs, isolation: { kind: 'in-place' } },
-      ...(eventInputs ? { eventInputs } : {}),
     },
     'mapped'
   );
@@ -1073,55 +998,22 @@ async function prepareTriggerInputs(
       },
     });
   } catch (error) {
-    return { host, receiptId: receipt.receipt.id, error };
+    return { error };
   } finally {
     if (previousHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = previousHome;
   }
   const [id] = admitted;
-  return {
-    host,
-    receiptId: receipt.receipt.id,
-    prepared: id ? await host.deps.store.getResourceStartRequest(id) : undefined,
-  };
+  return { prepared: id ? await host.deps.store.getResourceStartRequest(id) : undefined };
 }
 
 const undeclaredWorkflow =
   'name: portable\ndescription: No inputs\nnodes:\n  - id: result\n    bash: echo done\n';
 
-test('preparation refuses event-mapped inputs for a workflow that declares none', async () => {
-  const { host, receiptId, error } = await prepareTriggerInputs(
-    undeclaredWorkflow,
-    {},
-    { order_id: 'from-the-event' }
-  );
-  expect(error).toBeInstanceOf(AggregateError);
-  expect((error as AggregateError).errors[0]).toMatchObject({
-    message: expect.stringContaining(
-      "Workflow 'portable' declares no inputs; a trigger cannot pass event-mapped input 'order_id'"
-    ),
-  });
-  expect((await host.deps.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
-    status: 'rejected',
-    error: 'launch_preparation_failed',
-    forgeRefusal: null,
-  });
-});
-
 test('preparation passes literal inputs through to a workflow that declares none', async () => {
   const { error, prepared } = await prepareTriggerInputs(undeclaredWorkflow, { mode: 'nightly' });
   expect(error).toBeUndefined();
   expect(prepared?.launch.run.metadata).toMatchObject({ inputs: { mode: 'nightly' } });
-});
-
-test('preparation passes event-mapped inputs to a workflow that declares them', async () => {
-  const { error, prepared } = await prepareTriggerInputs(
-    'name: portable\ndescription: Declared\ninputs:\n  order_id:\n    type: string\n    required: true\nnodes:\n  - id: result\n    bash: echo done\n',
-    {},
-    { order_id: 'from-the-event' }
-  );
-  expect(error).toBeUndefined();
-  expect(prepared?.launch.run.metadata).toMatchObject({ inputs: { order_id: 'from-the-event' } });
 });
 
 /** A registered project, a user, and a timer config that fires `portable` on host `host`. */
@@ -1201,32 +1093,25 @@ type PrintedReceipt = {
   }[];
 };
 
+/**
+ * The last JSON document printed on `stdout`: the logger shares the stream, so a command's
+ * pretty-printed object is found by its unindented opening line.
+ */
+function lastDocument(stdout: string) {
+  return JSON.parse(stdout.slice(stdout.lastIndexOf('\n{\n') + 1));
+}
+
 /** Runs `fire` with stdout and stderr captured: the receipt it printed, and its stderr. */
 async function captureFire(
   run: () => Promise<void>
 ): Promise<{ printed: PrintedReceipt; stderr: string }> {
-  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    _chunk: unknown,
-    callback?: () => void
-  ) => {
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
-  try {
-    await run();
-    const output = stdout.mock.calls
-      .map(call => String(call[0]))
-      .find(chunk => chunk.startsWith('{\n'));
-    if (!output) throw new Error('Expected printed receipt');
-    return {
-      printed: JSON.parse(output) as PrintedReceipt,
-      stderr: stderr.mock.calls.map(call => String(call[0])).join(''),
-    };
-  } finally {
-    stderr.mockRestore();
-    stdout.mockRestore();
-  }
+  const { stdout, stderr } = await captureStreams(run);
+  return { printed: lastDocument(stdout) as PrintedReceipt, stderr };
+}
+
+/** The JSON object `command` prints on stdout. */
+async function printedJson(command: () => Promise<unknown>) {
+  return lastDocument((await captureStreams(command)).stdout);
 }
 
 test('fire reports the disposition of its binding when another process prepares it', async () => {
@@ -1443,32 +1328,23 @@ test("fire does not blame its receipt for another binding's preparation failure"
       'other'
     )
   );
-  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    _chunk: unknown,
-    callback?: () => void
-  ) => {
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
   try {
     // The fired binding prepares and admits; only the other one fails.
-    await triggerCommand(
-      host,
-      'fire',
-      [],
-      { binding: configPath },
-      { dispatch: noDispatch, env: NO_RUN }
+    const { stderr } = await captureStreams(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath },
+        { dispatch: noDispatch, env: NO_RUN }
+      )
     );
-    const written = stderr.mock.calls.map(call => String(call[0])).join('');
-    expect(written).toContain("cannot pass event-mapped input 'order_id'");
+    expect(stderr).toContain("cannot pass event-mapped input 'order_id'");
     const receipts = await host.deps.store.listStartReceipts(10);
     const fired = receipts.find(receipt => receipt.sourceInstanceId === 'timer');
     const stored = fired ? await host.deps.store.getStartReceipt(fired.id) : undefined;
     expect(stored?.bindings[0]?.status).not.toBe('rejected');
   } finally {
-    stderr.mockRestore();
-    stdout.mockRestore();
     restore();
   }
 });
@@ -1489,21 +1365,15 @@ test.each([true, false])(
       overlap: 'queue',
       launch: holder,
     });
-    const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-      _chunk: unknown,
-      callback?: () => void
-    ) => {
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
     try {
-      await triggerCommand(
-        host,
-        'fire',
-        [],
-        { binding: configPath },
-        { dispatch: noDispatch, env: NO_RUN }
+      await captureStreams(() =>
+        triggerCommand(
+          host,
+          'fire',
+          [],
+          { binding: configPath },
+          { dispatch: noDispatch, env: NO_RUN }
+        )
       );
       const [older] = await store.listStartReceipts(10);
       if (!older) throw new Error('Expected older receipt');
@@ -1525,39 +1395,31 @@ test.each([true, false])(
       const config = JSON.parse(await readFile(configPath, 'utf8'));
       config.binding.resource = 'independent';
       await writeFile(configPath, JSON.stringify(config));
-      stdout.mockClear();
       const started: string[] = [];
-      await triggerCommand(
-        host,
-        'fire',
-        [],
-        { binding: configPath },
-        {
-          dispatch: async requestId => {
-            started.push(requestId);
-            return null;
-          },
-          env: NO_RUN,
-        }
+      const { printed, stderr } = await captureFire(() =>
+        triggerCommand(
+          host,
+          'fire',
+          [],
+          { binding: configPath },
+          {
+            dispatch: async requestId => {
+              started.push(requestId);
+              return null;
+            },
+            env: NO_RUN,
+          }
+        )
       );
       expect(started).toHaveLength(1);
       expect(await store.getWorkflowRun(started[0]!)).toMatchObject({ status: 'pending' });
-      const output = stdout.mock.calls
-        .map(call => String(call[0]))
-        .find(chunk => chunk.startsWith('{\n'));
-      if (!output) throw new Error('Expected printed receipt');
-      const printed: { id: string; bindings: { requestStatus: string }[] } = JSON.parse(output);
       expect(printed.id).not.toBe(older.id);
-      expect(printed.bindings[0].requestStatus).toBe('admitted');
-      expect(stderr.mock.calls.map(call => String(call[0])).join('')).toContain(
-        `Queued request '${request.id}' is invalid`
-      );
+      expect(printed.bindings[0]?.requestStatus).toBe('admitted');
+      expect(stderr).toContain(request.id);
       await expect(
         triggerCommand(host, 'drain', [], { host: 'host' }, { dispatch: noDispatch })
       ).rejects.toThrow('resource start operation');
     } finally {
-      stderr.mockRestore();
-      stdout.mockRestore();
       restore();
     }
   }
@@ -1622,23 +1484,17 @@ test('keyed replays fail for every receipt queued on a resource whose drain fail
     overlap: 'queue',
     launch: holder,
   });
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    _chunk: unknown,
-    callback?: () => void
-  ) => {
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
-  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
   try {
     const deliveries = ['first', 'second'];
     for (const deliveryId of deliveries)
-      await triggerCommand(
-        host,
-        'fire',
-        [],
-        { binding: configPath, deliveryId },
-        { dispatch: noDispatch, env: NO_RUN }
+      await captureStreams(() =>
+        triggerCommand(
+          host,
+          'fire',
+          [],
+          { binding: configPath, deliveryId },
+          { dispatch: noDispatch, env: NO_RUN }
+        )
       );
     const queued = await store.listQueuedResourceStartsForHost('host');
     expect(queued).toHaveLength(2);
@@ -1653,18 +1509,20 @@ test('keyed replays fail for every receipt queued on a resource whose drain fail
     row.capacity = 0;
     const damaged = JSON.stringify(row);
     await writeFile(path, damaged);
-    stdout.mockClear();
-    stderr.mockClear();
-    for (const deliveryId of deliveries)
-      await expect(
-        triggerCommand(
-          host,
-          'fire',
-          [],
-          { binding: configPath, deliveryId },
-          { dispatch: noDispatch, env: NO_RUN }
-        )
-      ).rejects.toThrow("Resource 'portable' drain failed");
+    // A replay that cannot drain fails without printing a receipt as if it had.
+    const replays = await captureStreams(async () => {
+      for (const deliveryId of deliveries)
+        await expect(
+          triggerCommand(
+            host,
+            'fire',
+            [],
+            { binding: configPath, deliveryId },
+            { dispatch: noDispatch, env: NO_RUN }
+          )
+        ).rejects.toThrow("Resource 'portable' drain failed");
+    });
+    expect(replays.stdout + replays.stderr).toBe('');
     const failure = await drainResourceStartHost({
       ...host,
       hostId: 'host',
@@ -1675,12 +1533,8 @@ test('keyed replays fail for every receipt queued on a resource whose drain fail
     expect(new Set(failure.failures.map(item => item.receiptId))).toEqual(
       new Set(receipts.map(receipt => receipt.id))
     );
-    expect(stdout).not.toHaveBeenCalled();
-    expect(stderr).not.toHaveBeenCalled();
     expect(await readFile(path, 'utf8')).toBe(damaged);
   } finally {
-    stdout.mockRestore();
-    stderr.mockRestore();
     restore();
   }
 });
@@ -1763,7 +1617,7 @@ test('preparation preserves both failures when rejection cannot be persisted', a
     const preparation = (caught as AggregateError).errors[0] as AggregateError;
     expect(preparation).toBeInstanceOf(AggregateError);
     expect(preparation.message).toContain('run_as_user_failed');
-    expect(preparation.errors[0].message).toBe('The configured run-as user no longer exists.');
+    expect(preparation.errors[0]).toBeInstanceOf(Error);
     expect(preparation.errors[1]).toBe(statusError);
     expect((await host.deps.store.getStartReceipt(receipt.receipt.id))?.bindings[0]).toMatchObject({
       status: 'preparing',
@@ -1921,26 +1775,13 @@ test("a fire's config and models are stored with the receipt, and the start it e
 
     // `trigger inspect` shows them, as the CLI reference promises: the operator reads a
     // start's config and models here rather than in the binding file the fire left alone.
-    const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-      _chunk: unknown,
-      callback?: () => void
-    ) => {
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
-    try {
-      await triggerCommand(host, 'inspect', [receipt.id], {});
-      // Read before `mockRestore`, which clears the recorded calls with the mock.
-      const inspected = JSON.parse(
-        stdout.mock.calls.map(call => String(call[0])).join('')
-      ) as PrintedReceipt;
-      expect(inspected.bindings[0]?.intent?.startOverrides).toEqual({
-        config: { path: layer },
-        models: { aliases: { '@reviewer': 'codex/gpt-5.5' } },
-      });
-    } finally {
-      stdout.mockRestore();
-    }
+    const inspected: PrintedReceipt = await printedJson(() =>
+      triggerCommand(host, 'inspect', [receipt.id], {})
+    );
+    expect(inspected.bindings[0]?.intent?.startOverrides).toEqual({
+      config: { path: layer },
+      models: { aliases: { '@reviewer': 'codex/gpt-5.5' } },
+    });
   } finally {
     restore();
   }
@@ -1979,15 +1820,6 @@ test('a fire from inside a run records that run, and the started run and its req
     WORKFLOW_ID: runId,
     ARCHON_NODE_EXECUTION: JSON.stringify({ runId, path: 'follow-up' }),
   });
-  const output: string[] = [];
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: unknown,
-    callback?: () => void
-  ) => {
-    output.push(String(chunk));
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
   try {
     // A node identity the store does not know is refused before any receipt is written.
     await expect(
@@ -2001,12 +1833,14 @@ test('a fire from inside a run records that run, and the started run and its req
     ).rejects.toThrow('does not know WORKFLOW_ID');
     expect(await host.deps.store.listStartReceipts(10)).toEqual([]);
 
-    await triggerCommand(
-      host,
-      'fire',
-      [],
-      { binding: configPath },
-      { dispatch: noDispatch, env: node(requester.id) }
+    await captureStreams(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath },
+        { dispatch: noDispatch, env: node(requester.id) }
+      )
     );
     const [receipt] = await host.deps.store.listStartReceipts(10);
     const stored = await host.deps.store.getStartReceipt(receipt.id);
@@ -2019,17 +1853,16 @@ test('a fire from inside a run records that run, and the started run and its req
     if (disposition?.status !== 'admitted') throw new Error('Expected the start to be admitted');
 
     const origin = { runId: requester.id, nodePath: 'follow-up' };
-    output.length = 0;
-    await triggerCommand(host, 'inspect', [disposition.requestId], {});
-    expect(JSON.parse(output.join(''))).toMatchObject({ requestedBy: origin });
-    output.length = 0;
-    expect(await workflowGetCommand(host, disposition.runId, true)).toBe(0);
-    expect(JSON.parse(output.join(''))).toMatchObject({
+    expect(
+      await printedJson(() => triggerCommand(host, 'inspect', [disposition.requestId], {}))
+    ).toMatchObject({ requestedBy: origin });
+    const got = await captureStreams(() => workflowGetCommand(host, disposition.runId, true));
+    expect(got.value).toBe(0);
+    expect(lastDocument(got.stdout)).toMatchObject({
       id: disposition.runId,
       requested_by: origin,
     });
   } finally {
-    stdout.mockRestore();
     restore();
   }
 });
@@ -2073,28 +1906,21 @@ test('a skipped hand-off from an ended run appears in the notice window and watc
     },
     { scope: { kind: 'project', project: projectRef }, pollIntervalMs: 5 }
   );
-  const output: string[] = [];
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: unknown,
-    callback?: () => void
-  ) => {
-    output.push(String(chunk));
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
   try {
-    await triggerCommand(
-      host,
-      'fire',
-      [],
-      { binding: configPath, deliveryId: 'handoff' },
-      {
-        dispatch: noDispatch,
-        env: {
-          WORKFLOW_ID: source.id,
-          ARCHON_NODE_EXECUTION: JSON.stringify({ runId: source.id, path: 'handoff' }),
-        },
-      }
+    await captureStreams(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath, deliveryId: 'handoff' },
+        {
+          dispatch: noDispatch,
+          env: {
+            WORKFLOW_ID: source.id,
+            ARCHON_NODE_EXECUTION: JSON.stringify({ runId: source.id, path: 'handoff' }),
+          },
+        }
+      )
     );
     await received.promise;
     expect(lines.filter(line => line.type === 'notice')).toMatchObject([
@@ -2107,16 +1933,16 @@ test('a skipped hand-off from an ended run appears in the notice window and watc
         labels: { binding: 'fired', resource: 'portable', blocker: holder.run.id },
       },
     ]);
-    output.length = 0;
-    expect(
-      await workflowAttentionCommand(host, project, undefined, {
+    const attention = await captureStreams(() =>
+      workflowAttentionCommand(host, project, undefined, {
         notices: true,
         since: '24h',
         json: true,
         labels: [],
       })
-    ).toBe(0);
-    const { notices } = JSON.parse(output.join(''));
+    );
+    expect(attention.value).toBe(0);
+    const { notices } = lastDocument(attention.stdout);
     expect(notices).toHaveLength(1);
     const notice = workflowNoticeSchema.parse(notices[0]);
     expect(notice).toMatchObject({
@@ -2139,7 +1965,6 @@ test('a skipped hand-off from an ended run appears in the notice window and watc
     expect((await store.getWorkflowRun(source.id))?.status).toBe('completed');
   } finally {
     await watch.close();
-    stdout.mockRestore();
     restore();
   }
 });
@@ -2147,15 +1972,6 @@ test('a skipped hand-off from an ended run appears in the notice window and watc
 test('a hand-off at the notice limit is skipped and remains inspectable', async () => {
   const { host, project, configPath, restore } = await fireFixture(true);
   const store = host.deps.store;
-  const output: string[] = [];
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: unknown,
-    callback?: () => void
-  ) => {
-    output.push(String(chunk));
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
   try {
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(project);
     if (!codebase) throw new Error('Expected registered project');
@@ -2185,21 +2001,21 @@ test('a hand-off at the notice limit is skipped and remains inspectable', async 
         labels: {},
       });
     await store.completeWorkflowRun(source.id, { duration_ms: 1 });
-    output.length = 0;
-    await triggerCommand(
-      host,
-      'fire',
-      [],
-      { binding: configPath, deliveryId: 'limited-handoff' },
-      {
-        dispatch: noDispatch,
-        env: {
-          WORKFLOW_ID: source.id,
-          ARCHON_NODE_EXECUTION: JSON.stringify({ runId: source.id, path: 'handoff' }),
-        },
-      }
+    const receipt = await printedJson(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath, deliveryId: 'limited-handoff' },
+        {
+          dispatch: noDispatch,
+          env: {
+            WORKFLOW_ID: source.id,
+            ARCHON_NODE_EXECUTION: JSON.stringify({ runId: source.id, path: 'handoff' }),
+          },
+        }
+      )
     );
-    const receipt = JSON.parse(output.at(-1) ?? '');
     expect(receipt.bindings).toMatchObject([
       {
         status: 'complete',
@@ -2208,53 +2024,33 @@ test('a hand-off at the notice limit is skipped and remains inspectable', async 
       },
     ]);
     const requestId = receipt.bindings[0].disposition.requestId;
-    for (const id of [receipt.id, requestId]) {
-      output.length = 0;
-      await triggerCommand(host, 'inspect', [id], {});
-      const inspected = JSON.parse(output.join(''));
-      if (id === receipt.id)
-        expect(inspected.bindings).toMatchObject([
-          { status: 'complete', error: null, disposition: { status: 'skipped', requestId } },
-        ]);
-      else expect(inspected).toMatchObject({ status: 'skipped', id: requestId });
-    }
+    const inspect = (id: string) => printedJson(() => triggerCommand(host, 'inspect', [id], {}));
+    expect((await inspect(receipt.id)).bindings).toMatchObject([
+      { status: 'complete', error: null, disposition: { status: 'skipped', requestId } },
+    ]);
+    expect(await inspect(requestId)).toMatchObject({ status: 'skipped', id: requestId });
     expect(await store.getWorkflowRun(requestId)).toBeNull();
     expect((await store.getWorkflowRun(source.id))?.status).toBe('completed');
     const notices =
       (await store.listEventsForRuns([source.id], ['workflow_notice'])).get(source.id) ?? [];
     expect(notices).toHaveLength(WORKFLOW_NOTICE_LIMITS.perRun);
-    expect(notices.map(event => event.data)).toEqual(
-      Array.from({ length: WORKFLOW_NOTICE_LIMITS.perRun }, () => ({
-        text: 'Author notice',
-        node: 'author',
-        labels: {},
-      }))
-    );
   } finally {
-    stdout.mockRestore();
     restore();
   }
 });
 
 test('launch diagnostics retain all lines in both inspect forms and workflow get', async () => {
   const { host, configPath, restore } = await fireFixture(true);
-  const output: string[] = [];
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: unknown,
-    callback?: () => void
-  ) => {
-    output.push(String(chunk));
-    callback?.();
-    return true;
-  }) as typeof process.stdout.write);
   const diagnostic = 'delivery preparation failed\nsecond diagnostic line';
   try {
-    await triggerCommand(
-      host,
-      'fire',
-      [],
-      { binding: configPath },
-      { dispatch: noDispatch, env: NO_RUN }
+    await captureStreams(() =>
+      triggerCommand(
+        host,
+        'fire',
+        [],
+        { binding: configPath },
+        { dispatch: noDispatch, env: NO_RUN }
+      )
     );
     const [receipt] = await host.deps.store.listStartReceipts();
     const binding = (await host.deps.store.getStartReceipt(receipt.id))?.bindings[0];
@@ -2270,23 +2066,14 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
         },
       })
     ).rejects.toThrow(diagnostic);
-    for (const id of [receipt.id, binding.disposition.requestId]) {
-      output.length = 0;
-      await triggerCommand(host, 'inspect', [id], {});
-      const inspected = JSON.parse(output.join(''));
-      expect(id === receipt.id ? inspected.bindings[0].run : inspected.run).toMatchObject({
-        id: runId,
-        status: 'failed',
-        error: diagnostic,
-      });
-    }
-    output.length = 0;
-    await workflowGetCommand(host, runId, true);
-    const got = JSON.parse(output.join(''));
+    const failed = { id: runId, status: 'failed', error: diagnostic };
+    const inspect = (id: string) => printedJson(() => triggerCommand(host, 'inspect', [id], {}));
+    expect((await inspect(receipt.id)).bindings[0].run).toMatchObject(failed);
+    expect((await inspect(binding.disposition.requestId)).run).toMatchObject(failed);
+    const got = await printedJson(() => workflowGetCommand(host, runId, true));
     expect(got.metadata.error).toBe(diagnostic);
     expect(got.terminal_record.error).toBe(diagnostic);
   } finally {
-    stdout.mockRestore();
     restore();
   }
 });

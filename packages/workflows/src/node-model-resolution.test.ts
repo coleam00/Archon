@@ -52,3 +52,31 @@ describe('model preference lists resolve through the shared chain', () => {
     expect(resolveLens(['@review-tests', '@reviewer', 'medium'], aliases).model).toBe('gpt-5.5');
   });
 });
+
+describe('an install model written as a ref', () => {
+  const profile = buildAiProfile('claude', {
+    globalAliases: { '@fast': { provider: 'codex', model: 'gpt-5.5' } },
+  });
+
+  test.each([
+    ['a workflow on that provider', 'claude'],
+    ['a node on that provider in a workflow on another', 'codex'],
+  ])('resolves for %s', (_case, workflowProvider) => {
+    const models = { claude: '@fast', codex: undefined };
+    const scope = resolveWorkflowModelScope(
+      { provider: workflowProvider },
+      'claude',
+      models,
+      profile
+    );
+    const node = { ...lens(undefined), provider: 'claude' } as DagNode;
+    const resolved = resolveNodeModel(node, scope, models, profile);
+    expect([resolved.provider, resolved.model]).toEqual(['codex', 'gpt-5.5']);
+  });
+
+  test('a literal keeps the provider the node runs on', () => {
+    const scope = resolveWorkflowModelScope({}, 'claude', { claude: 'sonnet' }, profile);
+    const resolved = resolveNodeModel(lens(undefined), scope, { claude: 'sonnet' }, profile);
+    expect([resolved.provider, resolved.model]).toEqual(['claude', 'sonnet']);
+  });
+});

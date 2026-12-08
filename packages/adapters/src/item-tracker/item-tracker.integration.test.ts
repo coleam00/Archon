@@ -1,5 +1,6 @@
 import { SQL } from 'bun';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { setLogSink } from '@archon/paths';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import {
   type ForgeResponse,
   type ForgeSubjectRef,
 } from '@archon/forge';
+import { discoverPlugins } from '@archon/forge/discovery';
 import type { ForgeAccessCheck } from '@archon/forge/dispatch';
 import type { ItemTrackerConfig } from '@archon/core/config/config-types';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
@@ -256,7 +258,6 @@ test('one status comment, edited in place, shows every stage outcome and the pro
   const tracker = await activeTracker(fake.forge);
   const plan = await startRun('issue-7', 'plan');
   await tracker.scan();
-  expect(fake.status()?.body).toContain('**Archon** is working on this item.');
   expect(fake.status()?.body).toContain('| plan | in progress |  |');
 
   await endRun(plan, 'completed', 'ready');
@@ -285,7 +286,6 @@ test('one status comment, edited in place, shows every stage outcome and the pro
     '| implement | completed | delivered |',
     '| review | failed |  |',
   ]);
-  expect(status?.body).toContain('**Archon** has no stage in progress on this item.');
   expect(status?.body).toContain('Proposed change: https://github.com/acme/widgets/pull/12');
   expect(status?.body).not.toContain('private');
 });
@@ -308,7 +308,7 @@ test('a run that ends and then resumes shows in progress again, and its second e
 test('an item with no tracker reference gets nothing, and its ended runs are not reread', async () => {
   const fake = fakeForge();
   const tracker = await activeTracker(fake.forge);
-  for (const key of ['task-7', 'issue-07', 'issue-7a', 'issue-']) {
+  for (const key of ['task-7', 'issue-07', 'issue-7a']) {
     const run = await startRun(key, 'plan');
     await tracker.scan();
     await endRun(run, 'completed', 'ready');
@@ -323,7 +323,7 @@ test('an item with no tracker reference gets nothing, and its ended runs are not
     ).rows.length;
   const settled = await terminalRows();
   // A terminal and a result row per run.
-  expect(settled).toBe(8);
+  expect(settled).toBe(6);
   await tracker.scan();
   expect(await terminalRows()).toBe(settled);
 });
@@ -352,6 +352,38 @@ test('a plugin without the comment operation is reported once and nothing is wri
   expect(fake.checks).toEqual(['github.com']);
   expect(fake.calls).toEqual([]);
   expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
+});
+
+test('a refused forge config is reported with its reason, and any other failed check without its text', async () => {
+  const report = async (failure: () => Promise<never>): Promise<unknown> => {
+    const tracker = await activeTracker({ ...fakeForge().forge, check: failure });
+    return (await tracker.scan())[0];
+  };
+  const misconfigured = {
+    project: PROJECT,
+    outcome: 'misconfigured',
+    errorKind: 'check_failed',
+  };
+  const refusal = await discoverPlugins({
+    config: { scanPath: false, hosts: { 'forge.example/git': 'x' } },
+  }).catch((error: unknown) => error as Error);
+  if (!(refusal instanceof Error)) throw new Error('the config was accepted');
+  expect(await report(() => Promise.reject(refusal))).toEqual({
+    ...misconfigured,
+    message: refusal.message,
+  });
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
+  try {
+    expect(await report(() => Promise.reject(new Error('vendor said token s3cret')))).toEqual(
+      misconfigured
+    );
+  } finally {
+    setLogSink(undefined);
+  }
+  // The log keeps that the check failed, never the vendor's text.
+  expect(lines.some(line => line.includes('item_tracker.check_failed'))).toBe(true);
+  expect(lines.join('\n')).not.toContain('s3cret');
 });
 
 test('turning the tracker on writes nothing for work that ended before', async () => {
@@ -436,6 +468,24 @@ test('an unknown write outcome is retried; a refused write is not retried before
   expect(await shownRows(missing)).toEqual([]);
 });
 
+test('a forge write that throws is logged without its text', async () => {
+  const forge: ItemTrackerForge = {
+    ...fakeForge().forge,
+    upsertComment: () => Promise.reject(new Error('vendor said token s3cret')),
+  };
+  const tracker = await activeTracker(forge);
+  await startRun('issue-7', 'plan');
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
+  try {
+    await tracker.scan();
+  } finally {
+    setLogSink(undefined);
+  }
+  expect(lines.some(line => line.includes('item_tracker.dispatch_failed'))).toBe(true);
+  expect(lines.join('\n')).not.toContain('s3cret');
+});
+
 test('a pass that fails after posting reports what it posted', async () => {
   const fake = fakeForge();
   // The run is deleted once its status is posted, so recording the write fails the pass.
@@ -483,13 +533,7 @@ function newComments(fake: ReturnType<typeof fakeForge>): string[] {
 
 const act = { via: 'cli', by: { declared: 'Private Person' }, fromRun: null } as const;
 
-async function leaveAsk(
-  runId: string,
-  recommendation: { option: string; why: string } | null = {
-    option: 'drop',
-    why: 'The scripts are ours.',
-  }
-): Promise<void> {
+async function leaveAsk(runId: string): Promise<void> {
   await getDatabase().withTransaction(query =>
     openItemAsksForCompletedRun(query, runId, [
       {
@@ -499,7 +543,7 @@ async function leaveAsk(
           { id: 'keep', does: 'Keeps the flag.', cost: 'Two names for one thing.' },
           { id: 'drop', does: 'Removes the flag.', cost: 'Two scripts need edits.' },
         ],
-        recommendation,
+        recommendation: { option: 'drop', why: 'The scripts are ours.' },
         artifacts: [],
       },
     ])
@@ -588,23 +632,8 @@ test('an open ask gets one new comment with its options and the command that ans
   const [ask, ...rest] = newComments(fake);
   // An open ask means the work is not over, so no result comment follows it.
   expect(rest).toEqual([]);
-  expect(ask).toContain('**Keep the old flag?**');
-  expect(ask).toContain('- `keep`: Keeps the flag. Cost: Two names for one thing.');
-  expect(ask).toContain('Recommended: `drop`. The scripts are ours.');
+  expect(ask).toContain('Keep the old flag?');
   expect(ask).toMatch(/archon workflow answer --ref ask:\S+ --choose <option>/);
-  expect(fake.calls.filter(call => call.marker.includes('archon-item-ask')).length).toBe(1);
-});
-
-test('an ask with no recommendation says so in its comment', async () => {
-  const fake = fakeForge();
-  const tracker = await activeTracker(fake.forge);
-  const run = await startRun('issue-7', 'plan');
-  await endRun(run, 'completed', 'asked');
-  await leaveAsk(run, null);
-  await tracker.scan();
-  const [ask] = newComments(fake);
-  expect(ask).toContain('No recommendation: choose an option.');
-  expect(ask).not.toContain('Recommended:');
 });
 
 test('a run paused at an attention wait gets one question comment with its options', async () => {

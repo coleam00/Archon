@@ -279,6 +279,41 @@ describe('item mapping', () => {
     ]);
   });
 
+  test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const file = (on: unknown) =>
+      triggerConfigSchema.safeParse({
+        version: 1,
+        sourceInstanceId: 'source',
+        binding: {
+          bindingId: 'b',
+          bindingRevision: null,
+          hostId: 'h',
+          runAsUserId: 'u',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+        },
+        on,
+      });
+    const inputs = {
+      plan: { input: 'plan' },
+      issue: { item: 'key' },
+      decided: { item: 'answers' },
+    };
+    const runFailed = { workflowName: 'build', inputs, checkout: 'ended-run' };
+    expect(file({ runFailed }).success).toBe(true);
+    // A failed run has no result to read.
+    expect(
+      file({ runFailed: { workflowName: 'build', inputs: { plan: { result: '/p' } } } }).success
+    ).toBe(false);
+    expect(
+      file({ runFailed, runEnded: { workflowName: 'build', outcome: 'done' } }).error?.issues.map(
+        issue => issue.message
+      )
+    ).toEqual(['on has exactly one of runEnded, runFailed or asksSettled']);
+  });
+
   test('a trigger file reads a linked entry only beside linked.items', async () => {
     const { triggerConfigSchema } = await import('./schemas/resource-start');
     const file = (linked: unknown) => ({

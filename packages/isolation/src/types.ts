@@ -61,6 +61,14 @@ interface IsolationRequestBase {
   canonicalRepoPath: RepoPath;
 
   /**
+   * Where the run this worktree is for reads its project `.archon/config.yaml`, when that
+   * is not `canonicalRepoPath`: the capture of definitions read from the base branch. The
+   * `worktree` settings come from here, so setup runs the config the run records rather
+   * than whatever the operator's checkout last pulled.
+   */
+  configRoot?: string;
+
+  /**
    * Preferred base branch for new worktrees when repo config does not override
    * it (`worktree.baseBranch` still wins).
    *
@@ -296,6 +304,12 @@ export interface WorktreeDestroyOptions extends DestroyOptions {
    * the lock may pass this — for anyone else, a lock means "not yours".
    */
   removeLocked?: boolean;
+  /**
+   * Untouched `worktree.copyFiles` copies recorded at creation may go with the checkout.
+   * Only a caller that has ruled out an open PR (merged cleanup) passes this. Unlike
+   * `force`, the provider still reads the checkout and refuses any other work.
+   */
+  removeUntouchedCopies?: boolean;
   /** Expected repository; required for present-checkout removal and absent-path branch cleanup. */
   canonicalRepoPath?: RepoPath;
   /** Delete the remote branch (best-effort, e.g., after PR merge) */
@@ -632,14 +646,11 @@ export type ResolvedIsolation = Extract<IsolationResolution, { status: 'resolved
 //
 // Repo-kind projects keep the worktree path (IIsolationProvider above) untouched.
 // Folder-kind projects route through a pluggable backend selected by
-// `resolveFolderBackend()`. v1 backends: `in-place` (default, today's behavior)
-// and `container` (Phase B). Worktrees are deliberately NOT a backend — the two
+// `resolveFolderBackend()`: `in-place` (the default) and `container`. Worktrees are deliberately NOT a backend — the two
 // lifecycles don't share an interface (user decision 2026-07-13).
 
 /**
  * Minimal identity of a codebase a backend needs to prepare an environment.
- * Container-specific inputs (image, network, run id) are added by Phase B — kept
- * out of the Phase A contract to avoid speculative surface (YAGNI).
  */
 export interface BackendPrepareRequest {
   codebase: {
@@ -676,8 +687,8 @@ export interface BackendPrepareRequest {
  * Result of a backend `prepare()`: the working directory the run should use and
  * the execution context (host vs container) threaded through the engine to every
  * provider turn and deterministic subprocess. `envId` references the tracked
- * `isolation_environments` row when the backend created one (container backend,
- * Phase B); in-place runs create no row and leave it undefined.
+ * `isolation_environments` row when the backend created one (the container
+ * backend); in-place runs create no row and leave it undefined.
  */
 export interface PreparedEnv {
   cwd: string;
@@ -695,7 +706,7 @@ export interface PreparedEnv {
 /**
  * Isolation backend for FOLDER-kind projects. Every backend implements the core
  * lifecycle (`prepare`/`destroy`); the pause/resume + write-back methods below
- * are OPTIONAL because only the container backend (Phase C) needs them — the
+ * are OPTIONAL because only the container backend needs them — the
  * in-place backend has no container to stop, no overlay to diff, and never sets
  * a `PreparedEnv.envId`, so the engine never calls them for it. The container
  * backend implements all of them (required on its concrete type), so the CLI can
@@ -763,7 +774,7 @@ export interface ContainerBackendConfig {
 
 /**
  * Docker label keys stamped on every Archon-managed container and volume, so
- * `isolation list/cleanup` and Phase C resume can find them without guessing
+ * `isolation list/cleanup` and resume can find them without guessing
  * names. `managed` scopes ALL pruning (never a bare `docker prune`); `env-id`
  * is the stable per-run handle used for name construction and rediscovery.
  */

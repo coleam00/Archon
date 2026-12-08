@@ -53,7 +53,7 @@ import {
 } from './run-ended';
 import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
 import {
-  selectStartedWorkflows,
+  selectStartedWorkflow,
   startedWorkflowInputProblems,
   type StartedWorkflow,
 } from './binding-workflow';
@@ -345,22 +345,20 @@ export async function asksSettledBindingCheck(
   if ('refused' in read) return [read.refused];
   const { discovered } = read;
   const workflows = discovered.workflows.map(found => found.workflow);
-  const started = selectStartedWorkflows(binding, discovered);
+  const started = selectStartedWorkflow(binding.launch, discovered);
   return [
     ...askingWorkflowProblems(asksSettled, workflows),
     ...checkoutProblems(asksSettled, started, workflows),
-    ...started.flatMap(each =>
-      startedWorkflowInputProblems(each, binding.launch.inputs, {
-        mapped: Object.keys(asksSettled.inputs ?? {}),
-      })
-    ),
+    ...startedWorkflowInputProblems(started, binding.launch.inputs, {
+      mapped: Object.keys(asksSettled.inputs ?? {}),
+    }),
   ];
 }
 
 /** With `checkout`, both runs need a worktree: one to leave it, one to take it. */
 function checkoutProblems(
   asksSettled: AsksSettledTrigger,
-  started: readonly StartedWorkflow[],
+  started: StartedWorkflow,
   workflows: readonly ResolvedWorkflow[]
 ): string[] {
   if (asksSettled.checkout === undefined) return [];
@@ -372,11 +370,11 @@ function checkoutProblems(
     problems.push(
       `workflow '${asking.name}' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: asking-run`
     );
-  for (const each of started)
-    if ('workflow' in each && each.workflow.worktree?.enabled === false)
-      problems.push(
-        `workflow '${each.workflow.name}' runs in place (worktree.enabled: false), so it cannot take the asking run's checkout`
-      );
+  const target = 'workflow' in started ? started.workflow : undefined;
+  if (target?.worktree?.enabled === false)
+    problems.push(
+      `workflow '${target.name}' runs in place (worktree.enabled: false), so it cannot take the asking run's checkout`
+    );
   return problems;
 }
 

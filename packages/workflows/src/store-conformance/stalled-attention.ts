@@ -90,14 +90,15 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
           observe: async run => (gone.includes(run.id) ? 'unreachable' : 'unknown'),
         });
       const stalled = { kind: 'stalled', run: { id: child.id } };
-      const ownerLost = { kind: 'owner_lost', run: { id: parent.id } };
+      const ownerLost = (run: { id: string }) => ({ kind: 'owner_lost', run: { id: run.id } });
       // An owner nobody could observe hides nothing, and neither does another run's lost owner.
       expect(await listed(ids, owners())).toMatchObject([stalled]);
-      expect(await listed(ids, owners(parent.id))).toMatchObject([stalled, ownerLost]);
+      expect(await listed(ids, owners(parent.id))).toMatchObject([stalled, ownerLost(parent)]);
       expect(await readAttentionQueueItem(owners(parent.id), child.id)).toMatchObject(stalled);
-      expect(await listed(ids, owners(child.id))).toEqual([]);
-      expect(await listed(ids, owners(...ids))).toMatchObject([ownerLost]);
-      expect(await readAttentionQueueItem(owners(...ids), child.id)).toMatchObject(ownerLost);
+      expect(await listed(ids, owners(child.id))).toMatchObject([ownerLost(child)]);
+      expect(await readAttentionQueueItem(owners(child.id), child.id)).toMatchObject(
+        ownerLost(child)
+      );
     });
   });
 }

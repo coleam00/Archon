@@ -635,6 +635,8 @@ Commands:
   ai capacity [--json]       Show provider attempts holding concurrency.providers capacity
   ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
+                             A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.
+                             A workflow node uses the install or repo default when it, its workflow and --config give no provider.
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
@@ -692,9 +694,9 @@ Options:
   --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
-  --no-wait                  For 'workflow run': refuse instead of waiting, naming the resource when the workflow's
-                             resource is full, or the holding run when another run of the workflow on the same --item
-                             is not terminal (with or without a resource:), or who set the install hold while it is set
+  --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
+                             holds the checkout or another run of the workflow on the same --item is not terminal,
+                             the resource when the workflow's resource is full, or who set the install hold while it is set
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)

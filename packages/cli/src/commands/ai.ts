@@ -69,6 +69,7 @@ import {
   listProviderAttemptHolders,
   releaseProviderAttemptHolder,
 } from '@archon/core/db/provider-attempts';
+import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { resolveCliUserId } from './auth';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -718,6 +719,7 @@ export async function aiDefaultCommand(
           `✓ Your default assistant set to '${provider}' (just you; any model pin cleared).`
         );
       }
+      for (const line of USER_DEFAULT_COVERAGE) console.log(`  ${line}`);
     } else {
       await setAndReportInstallDefault(provider, model);
     }

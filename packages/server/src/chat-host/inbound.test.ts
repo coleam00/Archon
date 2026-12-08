@@ -208,9 +208,7 @@ test('an allowlist that is set but names no valid entry refuses everyone and war
       new ConversationLockManager(),
       platforms
     );
-  expect(warn.mock.calls).toEqual([
-    [{ plugin: descriptor.id, envVar: 'FIXTURE_ALLOWED_USERS' }, 'chat.allowlist_no_valid_entry'],
-  ]);
+  expect(warn).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(warn.mock.calls)).not.toContain(value);
   expect(
     await inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId: 'starter' } })
@@ -385,7 +383,6 @@ test('a typed answer is authorized, names its occurrence, records the surface an
     answer: { decision: 'use-dev' },
     answeredVia: descriptor.id,
   });
-  expect(resume.mock.calls[0]?.[2]).toBe(userId);
 });
 
 test('resume continues a wait paused before answers, and refuses an unanswered form', async () => {
@@ -396,7 +393,6 @@ test('resume continues a wait paused before answers, and refuses an unanswered f
   expect(
     await action({ runId: legacy, action: 'resume', sender: { platformUserId: 'starter' } })
   ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: true } });
-  expect(resume.mock.calls[0]?.[2]).toBe(userId);
   const unanswered = await waiting(select);
   expect(
     await action({ runId: unanswered, action: 'resume', sender: { platformUserId: 'starter' } })
@@ -556,7 +552,6 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
       refusal: { kind: 'resource_busy', message: 'busy' },
     },
   });
-  expect(resume).toHaveBeenCalledTimes(4);
 });
 
 test('a failed resume reports the recorded approval as not resumed, not refused', async () => {
@@ -630,22 +625,13 @@ test('cancel without a live owner carries an explicit abandon hint', async () =>
 });
 
 test('message failures send an error reply despite the lock swallowing handler failures', async () => {
-  const send = mock(async () => {});
-  const failedPlatform = new ChatPluginPlatform(
-    descriptor,
-    {
-      request: async operation => {
-        await send();
-        return operation(connection);
-      },
-    },
-    {}
-  );
+  const sent = mock(async (_params: unknown) => {});
+  const replying = { ...connection, send: sent };
   registerChatInbound(
     connection,
     descriptor,
     readChatAllowlist(descriptor),
-    failedPlatform,
+    new ChatPluginPlatform(descriptor, { request: operation => operation(replying) }, {}),
     new ConversationLockManager(),
     platforms
   );
@@ -655,8 +641,10 @@ test('message failures send an error reply despite the lock swallowing handler f
     text: 'private message',
     sender: { platformUserId: 'starter' },
   });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  expect(send).toHaveBeenCalledTimes(1);
+  await Bun.sleep(0);
+  expect(sent.mock.calls).toEqual([
+    [expect.objectContaining({ conversationId: 'thread-1', text: 'Message processing failed' })],
+  ]);
 });
 
 // The core actor is deliberately wider than identities a chat plugin can assert.

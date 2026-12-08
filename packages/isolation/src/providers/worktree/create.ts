@@ -13,6 +13,7 @@ import {
   getDefaultRemote,
   getGitCheckoutIdentity,
   mkdirAsync,
+  recordUntrackedCopies,
   refreshWorktreeIndex,
   syncWorkspace,
   toBranchName,
@@ -20,6 +21,7 @@ import {
 } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
 import { isInsideArchonWorkspaces } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { validateWorktreeConfig } from '../../worktree-config';
 import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
 import { copyWorktreeFiles } from '../../worktree-copy';
@@ -83,7 +85,10 @@ export async function createWorktreeEnvironment(
     );
   }
 
-  const repoConfig = await loadRepoConfig(request.canonicalRepoPath, loadConfig);
+  const repoConfig = await loadRepoConfig(
+    request.configRoot ?? request.canonicalRepoPath,
+    loadConfig
+  );
   validateWorktreeConfig(repoConfig);
   // Here, not in validateWorktreeConfig: core's global config load calls that,
   // and a Windows refusal there would stop every config load.
@@ -94,7 +99,9 @@ export async function createWorktreeEnvironment(
   const branchName = toBranchName(generateBranchName(request));
   // envId is, by contract, the worktree filesystem path (see `destroy()` docstring),
   // so the environment's id is this resolved path and never a separately computed one.
-  const worktreePath = worktreePathFor(request, branchName, repoConfig);
+  // Canonical (`canonicalPath`), as Git records it: a base reached through a link must not
+  // give the record and the runs in it a second spelling of the directory.
+  const worktreePath = await canonicalPath(worktreePathFor(request, branchName, repoConfig));
 
   const existing = await findExisting(request, branchName, worktreePath);
   if (existing) {
@@ -139,7 +146,7 @@ export async function createWorktreeEnvironment(
 }
 
 async function loadRepoConfig(
-  repoPath: RepoPath,
+  repoPath: string,
   loadConfig: RepoConfigLoader
 ): Promise<WorktreeCreateConfig | null> {
   try {
@@ -359,7 +366,9 @@ async function finishWorktreeSetup(
     await initSubmodules(worktreePath);
   }
 
-  await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
+  const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
+  // Before postCreate, so a setup command that edits a copy leaves it counted as work.
+  await recordUntrackedCopies(toWorktreePath(worktreePath), repoPath, copied);
   // Before postCreate, so a setup command (a cache warm-up) writes into the shared path.
   await linkConfiguredFiles(repoPath, worktreePath, worktreeConfig?.linkFiles ?? []);
 
@@ -629,7 +638,10 @@ async function syncWorkspaceBeforeCreate(
 }
 
 /**
- * Copy the git-ignored files the operator listed under `worktree.copyFiles`.
+ * Copy the files the operator listed under `worktree.copyFiles`, returning the
+ * destinations copied. A copy of a file the repository does not ignore shows as
+ * untracked; the caller records it so merged cleanup does not count it as work while
+ * it stays unchanged (`recordUntrackedCopies` in `@archon/git`).
  *
  * `.archon` used to be copied unconditionally, because it was the only way a
  * workflow's own commands and scripts could be seen from inside the worktree it
@@ -647,10 +659,10 @@ async function copyConfiguredFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   configuredFiles: string[]
-): Promise<void> {
+): Promise<string[]> {
   // Only what the operator explicitly configured. Set deduplicates a repeated entry.
   const copyFiles = [...new Set(configuredFiles)];
-  if (copyFiles.length === 0) return;
+  if (copyFiles.length === 0) return [];
 
   // Copy files - errors are handled inside copyWorktreeFiles, but wrap in
   // try/catch for defense against unexpected errors
@@ -666,10 +678,12 @@ async function copyConfiguredFiles(
     if (copiedCount < attemptedCount) {
       getLog().warn({ worktreePath, copiedCount, attemptedCount }, 'worktree_file_copy_partial');
     }
+    return copied.map(entry => entry.destination);
   } catch (error) {
     // Should not happen as copyWorktreeFiles handles errors internally,
     // but guard against unexpected errors
     getLog().error({ err: error, worktreePath }, 'worktree_file_copy_failed');
+    return [];
   }
 }
 

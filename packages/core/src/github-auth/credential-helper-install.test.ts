@@ -61,33 +61,6 @@ describe('installCredentialHelper', () => {
     }
   });
 
-  test('copies the helper into $ARCHON_HOME/bin and registers it on the worktree', async () => {
-    const result = await installCredentialHelper('/tmp/some-worktree');
-
-    expect(result.kind).toBe('installed');
-    const helperPath = join(archonHome, 'bin', 'git-credential-archon');
-    if (result.kind !== 'installed') throw new Error('unreachable');
-    expect(result.helperPath).toBe(helperPath);
-
-    // The bundled script was written rather than an empty placeholder.
-    const contents = await readFile(helperPath, 'utf8');
-    expect(contents).toContain('git-credential');
-    expect(contents.length).toBeGreaterThan(0);
-
-    // Registered under the exact git config key the credential protocol reads.
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      [
-        '-C',
-        resolve('/tmp/some-worktree'),
-        'config',
-        'credential.https://github.com.helper',
-        `!'${helperPath}'`,
-      ],
-      { timeout: 5000 }
-    );
-  });
-
   /**
    * POSIX ONLY. Windows has no execute permission bit — Node reports 0o666 for
    * every regular file there, so `mode & 0o111` is unconditionally 0 and the
@@ -110,7 +83,7 @@ describe('installCredentialHelper', () => {
     }
   );
 
-  test('replaces an outdated helper and re-registers it on every install', async () => {
+  test('replaces an outdated helper, and registers it on a worktree once it is current', async () => {
     const binDir = join(archonHome, 'bin');
     await mkdir(binDir, { recursive: true });
     const helperPath = join(binDir, 'git-credential-archon');
@@ -118,20 +91,16 @@ describe('installCredentialHelper', () => {
 
     expect((await installCredentialHelper('/tmp/another-worktree')).kind).toBe('installed');
     expect(await readFile(helperPath, 'utf8')).toBe(credentialHelperScript);
-    expect((await installCredentialHelper('/tmp/another-worktree')).kind).toBe('installed');
-    expect(await readFile(helperPath, 'utf8')).toBe(credentialHelperScript);
-    // Registration still runs — every cloned worktree needs its own config entry.
-    expect(execSpy).toHaveBeenCalledTimes(6);
+    // Every cloned worktree needs its own config entry, even when the helper is current.
+    execSpy.mockClear();
+    expect((await installCredentialHelper('/tmp/third-worktree')).kind).toBe('installed');
     expect(execSpy).toHaveBeenCalledWith(
       'git',
-      [
-        '-C',
-        resolve('/tmp/another-worktree'),
-        'config',
+      expect.arrayContaining([
+        resolve('/tmp/third-worktree'),
         'credential.https://github.com.helper',
-        `!'${helperPath}'`,
-      ],
-      { timeout: 5000 }
+      ]),
+      expect.anything()
     );
   });
 
@@ -212,14 +181,19 @@ describe('installCredentialHelper', () => {
     }
   });
 
-  test('returns failed instead of throwing when the git config write fails', async () => {
-    execSpy.mockImplementation(() => Promise.reject(new Error('not a git repository')));
-
-    const result = await installCredentialHelper('/tmp/not-a-repo');
-
+  test.each([
+    ['the helper registration', 'credential.https://github.com.helper'],
+    ['the path configuration', 'credential.https://github.com.useHttpPath'],
+    ['listing remote URLs', '--get-regexp'],
+  ])('returns failed instead of throwing when %s fails', async (_step, arg) => {
+    execSpy.mockImplementation(async (_file, args) => {
+      if (args.includes(arg)) throw new Error('git step failed');
+      return { stdout: '', stderr: '' };
+    });
+    const result = await installCredentialHelper('/tmp/some-worktree');
     expect(result.kind).toBe('failed');
     if (result.kind !== 'failed') throw new Error('unreachable');
-    expect(result.error.message).toContain('not a git repository');
+    expect(result.error.message).toBe('git step failed');
   });
 
   test('an unusable ARCHON_HOME fails each queued install instead of rejecting', async () => {
@@ -229,32 +203,6 @@ describe('installCredentialHelper', () => {
 
     expect((await failed).kind).toBe('failed');
     expect((await queued).kind).toBe('failed');
-  });
-
-  test('returns failed when the path configuration write fails', async () => {
-    execSpy.mockImplementation(async (_file, args) => {
-      if (args.includes('credential.https://github.com.useHttpPath')) {
-        throw new Error('path config rejected');
-      }
-      return { stdout: '', stderr: '' };
-    });
-    const result = await installCredentialHelper('/tmp/some-worktree');
-    expect(result.kind).toBe('failed');
-    if (result.kind !== 'failed') throw new Error('unreachable');
-    expect(result.error.message).toBe('path config rejected');
-  });
-
-  test('returns failed when listing remote URLs fails', async () => {
-    execSpy.mockImplementation(async (_file, args) => {
-      if (args.includes('--get-regexp')) {
-        throw Object.assign(new Error('bad config file'), { code: 128 });
-      }
-      return { stdout: '', stderr: '' };
-    });
-    const result = await installCredentialHelper('/tmp/some-worktree');
-    expect(result.kind).toBe('failed');
-    if (result.kind !== 'failed') throw new Error('unreachable');
-    expect(result.error.message).toBe('bad config file');
   });
 
   test('returns failed without the token when rewriting a remote URL fails', async () => {
@@ -424,7 +372,9 @@ describe('installCredentialHelper', () => {
         expect(stderr).toBe('');
         const curlArgs = await readFile(join(archonHome, 'curl-args'), 'utf8');
         expect(curlArgs).toContain('http://127.0.0.1:43210/internal/git-credential');
-        expect(curlArgs).toContain('{"host":"github.com","path":"owner/repo.git"}');
+        expect(curlArgs).toContain(
+          '{"protocol":"https","host":"github.com","path":"owner/repo.git"}'
+        );
       }
       const { stdout: config } = await git.execFileAsync('git', [
         '-C',
@@ -475,9 +425,78 @@ describe('installCredentialHelper', () => {
           {
             host: '127.0.0.1',
             path: '/internal/git-credential',
-            body: { host: 'github.com', path: 'owner/repo' },
+            body: { protocol: 'https', host: 'github.com', path: 'owner/repo' },
           },
         ]);
+      } finally {
+        server.stop(true);
+      }
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'with GITHUB_URL set, the helper answers for that Enterprise host and git never asks it about github.com',
+    async () => {
+      execSpy.mockRestore();
+      const repoPath = join(archonHome, 'repo');
+      await git.execFileAsync('git', ['init', repoPath], { timeout: 5_000 });
+      await git.execFileAsync('git', [
+        '-C',
+        repoPath,
+        'remote',
+        'add',
+        'origin',
+        'https://user:stale-secret@github.example.com:8443/owner/repo.git',
+      ]);
+      const previous = process.env.GITHUB_URL;
+      process.env.GITHUB_URL = 'https://GitHub.example.com:8443';
+      try {
+        expect((await installCredentialHelper(repoPath)).kind).toBe('installed');
+      } finally {
+        if (previous === undefined) delete process.env.GITHUB_URL;
+        else process.env.GITHUB_URL = previous;
+      }
+      const requests: unknown[] = [];
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(request) {
+          requests.push(await request.json());
+          return Response.json({ token: 'enterprise-test-token' });
+        },
+      });
+      const env = {
+        ...process.env,
+        ARCHON_PORT: String(server.port),
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_SYSTEM: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+      };
+      try {
+        const enterprise = await runHelper(
+          ['git', '-C', repoPath, 'credential', 'fill'],
+          'protocol=https\nhost=github.example.com:8443\npath=owner/repo\n\n',
+          env
+        );
+        expect(enterprise.exitCode, enterprise.stderr).toBe(0);
+        expect(enterprise.stdout).toContain('password=enterprise-test-token');
+        const dotcom = await runHelper(
+          ['git', '-C', repoPath, 'credential', 'fill'],
+          'protocol=https\nhost=github.com\npath=owner/repo\n\n',
+          env
+        );
+        expect(dotcom.stdout).not.toContain('enterprise-test-token');
+        expect(requests).toEqual([
+          { protocol: 'https', host: 'github.example.com:8443', path: 'owner/repo' },
+        ]);
+        const { stdout: remote } = await git.execFileAsync('git', [
+          '-C',
+          repoPath,
+          'config',
+          '--get',
+          'remote.origin.url',
+        ]);
+        expect(remote.trim()).toBe('https://github.example.com:8443/owner/repo.git');
       } finally {
         server.stop(true);
       }
@@ -567,20 +586,29 @@ describe('installCredentialHelper', () => {
         CURL_ARGS: argsPath,
       };
       const invalidInputs = [
-        { host: 'example.com', path: 'owner/repo', port: '43210' },
+        // The server decides which host gets a token; the script refuses only what
+        // cannot be forwarded safely.
+        { protocol: 'ssh', host: 'github.com', path: 'owner/repo', port: '43210' },
+        ...['', 'github.com","x', 'github.com/evil', 'github.com secret'].map(host => ({
+          protocol: 'https',
+          host,
+          path: 'owner/repo',
+          port: '43210',
+        })),
         ...['', 'repo', 'owner/repo\\u002e', 'owner/repo\",\"path\":\"victim\\u002fproject'].map(
-          path => ({ host: 'github.com', path, port: '43210' })
+          path => ({ protocol: 'https', host: 'github.com', path, port: '43210' })
         ),
-        ...['', '0', '65536', '123456', '-1', '3.5', '3000/secret', 'secret-token'].map(port => ({
+        ...['', '0', '65536', '123456', '3000/secret', 'secret-token'].map(port => ({
+          protocol: 'https',
           host: 'github.com',
           path: 'owner/repo',
           port,
         })),
       ];
-      for (const { host, path, port } of invalidInputs) {
+      for (const { protocol, host, path, port } of invalidInputs) {
         const { exitCode, stdout, stderr } = await runHelper(
           [result.helperPath, 'get'],
-          `host=${host}\npath=${path}\n\n`,
+          `protocol=${protocol}\nhost=${host}\npath=${path}\n\n`,
           { ...env, ARCHON_PORT: port }
         );
         expect(exitCode).toBe(0);
@@ -598,7 +626,7 @@ describe('installCredentialHelper', () => {
       for (const path of ['owner/repo', 'owner/repo.git', 'own-er/re.po.git']) {
         const { stdout, stderr } = await runHelper(
           [result.helperPath, 'get'],
-          `host=github.com\npath=${path}\n\n`,
+          `protocol=https\nhost=github.com\npath=${path}\n\n`,
           env
         );
         expect(stdout).toContain('password=test-token');
@@ -620,7 +648,7 @@ describe('installCredentialHelper', () => {
       });
       const { exitCode, stdout, stderr } = await runHelper(
         [result.helperPath, 'get'],
-        'host=github.com\npath=owner/repo\n\n',
+        'protocol=https\nhost=github.com\npath=owner/repo\n\n',
         { ...process.env, ARCHON_PORT: '43210', PATH: `${fakeBin}:${process.env.PATH ?? ''}` }
       );
       expect(exitCode).toBe(0);

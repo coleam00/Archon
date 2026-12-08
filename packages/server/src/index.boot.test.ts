@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, writeFile, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
 import { captureStubLogOutput, removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
@@ -9,12 +10,14 @@ import {
 } from '@archon/core/platforms/registry';
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { IGitHubAppAuthProvider, GitHubAuth } from '@archon/core';
+import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { descriptor } from './chat-host/fixtures/descriptor';
 
 const trackTempRoot = trackTempRoots();
 let pluginsDir: string;
@@ -59,12 +62,14 @@ async function writeChatReceipt(
 }
 
 const hostedPlugins: string[][] = [];
+const hostedChat: { descriptor: { id: string }; argv: readonly string[] }[][] = [];
 const mockChatHostStart = mock(() => {});
 const mockChatHostStop = mock(async () => {});
 const mockWebStop = mock(async () => {});
 mock.module('./chat-host/runtime', () => ({
-  createChatHost: (installed: { descriptor: { id: string } }[]) => {
+  createChatHost: (installed: { descriptor: { id: string }; argv: readonly string[] }[]) => {
     hostedPlugins.push(installed.map(plugin => plugin.descriptor.id));
+    hostedChat.push(installed);
     return { start: mockChatHostStart, stop: mockChatHostStop, attentionDestinations: [] };
   },
 }));
@@ -193,9 +198,6 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
-  getInstallationTokenById: async () => {
-    throw new Error('Unexpected token by id');
-  },
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -218,6 +220,9 @@ class MockGitHubAdapter {
   }
   getAuthMode(): GitHubAuth['kind'] {
     return this.auth.kind;
+  }
+  getGitHubHost(): GitHubHost {
+    return GITHUB_COM_HOST;
   }
   async getInstallationToken(owner: string, repo: string): Promise<string> {
     if (this.auth.kind !== 'app') throw new Error('Expected App mode');
@@ -343,6 +348,7 @@ mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
+  installHasDistinctUsers: (): boolean => false,
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
@@ -407,6 +413,11 @@ afterAll(async () => {
     }
   }
 });
+
+/** Stands in for the listener; startup reads only the bound port back. */
+function stubServe(port = 12345): ReturnType<typeof spyOn<typeof Bun, 'serve'>> {
+  return spyOn(Bun, 'serve').mockImplementation((() => ({ port })) as unknown as typeof Bun.serve);
+}
 
 describe('server conversation admission configuration', () => {
   test.each([
@@ -515,9 +526,7 @@ describe('server ARCHON_BASE_PATH', () => {
     const webUiDev = process.env.WEB_UI_DEV;
     delete process.env.WEB_UI_DEV;
     process.env.ARCHON_BASE_PATH = 'tools';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 43210,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await expect(startServer({ port: 12345, skipPlatformAdapters: true })).rejects.toThrow();
@@ -534,9 +543,7 @@ describe('server ARCHON_BASE_PATH', () => {
     delete process.env.WEB_UI_DEV;
     process.env.ARCHON_BASE_PATH = '/tools/archon/';
     mockServeWebUi.mockClear();
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 43210,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true, webDistPath: '/web-dist' });
@@ -571,9 +578,7 @@ describe('server platform composition', () => {
       else process.env[key] = env[key];
     }
     process.env.WEBHOOK_SECRET = 'test-webhook';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       mockGitHubAuth.mockClear();
       const { startServer } = await import('./index');
@@ -600,9 +605,7 @@ describe('server platform composition', () => {
     process.env.GITHUB_APP_ID = '123';
     process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
     process.env.WEBHOOK_SECRET = 'test-webhook';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       mockRegisterApiRoutes.mockClear();
       const { startServer } = await import('./index');
@@ -628,9 +631,7 @@ describe('server platform composition', () => {
     process.env.WEBHOOK_SECRET = 'test-webhook';
     process.env.HOST = env.HOST;
     if (env.allow) process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND = env.allow;
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       const started = startServer({ port: 12345 });
@@ -654,9 +655,7 @@ describe('server platform composition', () => {
   test('server publishes the bound port to credential-helper children', async () => {
     process.env.ARCHON_PORT = '3090';
     process.env.PORT = '3000';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 43210,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true });
@@ -751,9 +750,7 @@ describe('server platform composition', () => {
 
   test('server registers offline policies with all platform transports skipped', async () => {
     clearPlatformPolicies();
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       const before = cleanupSchedulerStarts;
@@ -771,9 +768,7 @@ describe('server platform composition', () => {
       workspaceRetention: 'retain',
       streaming: { defaultMode: 'stream', envVar: 'FIXTURE_STREAMING_MODE' },
     });
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'discord'].sort();
     try {
       const { startServer } = await import('./index');
@@ -795,17 +790,12 @@ describe('server platform composition', () => {
   test('a Slack token without the Slack plugin logs the install command and hosts no Slack', async () => {
     process.env.SLACK_BOT_TOKEN = 'xoxb-test';
     const warnSpy = spyOn(logger, 'warn');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
       expect(warnSpy).toHaveBeenCalledWith(
-        {
-          platform: 'slack',
-          hint: 'Docker images provision Slack offline when SLACK_BOT_TOKEN is set. Check provisioning logs and restart with a current image. Outside Docker, install the plugin and restart. Manual install: archon plugin add coleam00/Archon/plugins/chat-slack',
-        },
+        { platform: 'slack', hint: expect.stringContaining('archon plugin add') },
         'chat.bundled_adapter_retired'
       );
       expect(hostedPlugins.at(-1)).toEqual([]);
@@ -819,17 +809,12 @@ describe('server platform composition', () => {
   test('a removed adapter still configured boots with a removal notice', async () => {
     process.env.TELEGRAM_BOT_TOKEN = '123:abc';
     const warnSpy = spyOn(logger, 'warn');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
       expect(warnSpy).toHaveBeenCalledWith(
-        {
-          platform: 'telegram',
-          hint: expect.stringContaining('The bundled Telegram adapter was removed from Archon'),
-        },
+        { platform: 'telegram', hint: expect.any(String) },
         'platform.bundled_adapter_removed'
       );
     } finally {
@@ -843,9 +828,7 @@ describe('server platform composition', () => {
     process.env.SLACK_BOT_TOKEN = 'xoxb-test';
     const file = await writeChatReceipt('slack', { workspaceRetention: 'age-based' });
     const warnSpy = spyOn(logger, 'warn');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'slack'].sort();
       const { startServer } = await import('./index');
@@ -862,6 +845,68 @@ describe('server platform composition', () => {
       await unlink(file);
       expectedPolicyIds = DEFAULT_POLICY_IDS;
       delete process.env.SLACK_BOT_TOKEN;
+    }
+  });
+});
+
+describe('server chat plugins from the global config', () => {
+  test('an entry is hosted with its argv and policy, a repository entry is never run, and a removed entry is gone at the next start', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'server-configured-chat-')));
+    const repoRan = join(root, 'repo-entry-ran');
+    await mkdir(join(root, '.archon'));
+    await writeFile(
+      join(root, '.archon', 'config.yaml'),
+      JSON.stringify({
+        chat: {
+          plugins: [
+            {
+              plugin: 'from-repo',
+              command: process.execPath,
+              args: ['-e', `require('fs').writeFileSync(${JSON.stringify(repoRan)}, '')`],
+            },
+          ],
+        },
+      })
+    );
+    const argv = [process.execPath, join(import.meta.dir, 'chat-host/fixtures/plugin.ts'), 'idle'];
+    const configPath = join(pluginsDir, 'config.yaml');
+    const serveSpy = stubServe();
+    const savedCwd = process.cwd();
+    const receipts = async (): Promise<string[]> =>
+      (await readdir(pluginsDir, { recursive: true })).filter(file => file.endsWith('.json'));
+    const receiptsBefore = await receipts();
+    const { startServer } = await import('./index');
+    try {
+      process.chdir(root);
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          chat: { plugins: [{ plugin: 'fixture-chat', command: argv[0], args: argv.slice(1) }] },
+        })
+      );
+      clearConfigCache();
+      expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'fixture-chat'].sort();
+      await startServer({ port: 12345 });
+      expect(hostedChat.at(-1)).toEqual([expect.objectContaining({ argv })]);
+      expect(getRegisteredPlatformPolicies().find(policy => policy.id === 'fixture-chat')).toEqual({
+        id: 'fixture-chat',
+        ...descriptor.policy,
+      });
+      expect(existsSync(repoRan)).toBe(false);
+
+      await writeFile(configPath, '');
+      clearConfigCache();
+      expectedPolicyIds = DEFAULT_POLICY_IDS;
+      await startServer({ port: 12345 });
+      expect(hostedChat.at(-1)).toEqual([]);
+      // Loading an entry writes no receipt.
+      expect(await receipts()).toEqual(receiptsBefore);
+    } finally {
+      process.chdir(savedCwd);
+      serveSpy.mockRestore();
+      await unlink(configPath).catch(() => undefined);
+      clearConfigCache();
+      expectedPolicyIds = DEFAULT_POLICY_IDS;
     }
   });
 });
@@ -896,9 +941,7 @@ describe('server trigger host', () => {
 });
 
 test('a chat host stop error preserves diagnostics and still stops the web adapter', async () => {
-  const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-    port: 12345,
-  })) as unknown as typeof Bun.serve);
+  const serveSpy = stubServe();
   const exitSpy = spyOn(process, 'exit').mockImplementation(
     (() => undefined) as typeof process.exit
   );

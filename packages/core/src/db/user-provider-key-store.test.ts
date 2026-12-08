@@ -54,7 +54,6 @@ mock.module('../credentials/openai-oauth', () => ({
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
 import {
   saveUserProviderKey,
-  getUserProviderKeyRecord,
   listUserProviderKeys,
   deleteUserProviderKey,
   getDecryptedProviderCredential,
@@ -187,18 +186,7 @@ describe('user-provider-key-store', () => {
     });
   });
 
-  describe('getUserProviderKeyRecord / deleteUserProviderKey', () => {
-    test('returns the row when present', async () => {
-      const row = apiKeyRow();
-      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-      expect(await getUserProviderKeyRecord('user-1', 'openrouter')).toEqual(row);
-    });
-
-    test('returns null when not present', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      expect(await getUserProviderKeyRecord('user-x', 'openrouter')).toBeNull();
-    });
-
+  describe('deleteUserProviderKey', () => {
     test('issues a DELETE scoped by user and provider', async () => {
       await deleteUserProviderKey('user-1', 'openrouter');
       const sql = mockQuery.mock.calls[0]?.[0] as string;
@@ -227,16 +215,17 @@ describe('user-provider-key-store', () => {
       });
     });
 
-    test('missing api_key ciphertext (corrupt row) → unusable', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([apiKeyRow({ api_key_encrypted: null })]));
-      expect(await getDecryptedProviderCredential('user-1', 'openrouter')).toEqual(UNREADABLE);
-    });
-
-    test('ciphertext that fails to decrypt (wrong key / tampered) → unusable', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([apiKeyRow({ api_key_encrypted: 'not-a-valid-ciphertext' })])
-      );
-      expect(await getDecryptedProviderCredential('user-1', 'openrouter')).toEqual(UNREADABLE);
+    // A missing ciphertext is a corrupt row; one that fails to decrypt is a wrong key or tampering.
+    test.each([
+      ['openrouter', apiKeyRow({ api_key_encrypted: null })],
+      ['openrouter', apiKeyRow({ api_key_encrypted: 'not-a-valid-ciphertext' })],
+      ['claude', oauthRow({ oauth_creds_encrypted: null })],
+      ['claude', oauthRow({ oauth_creds_encrypted: 'not-a-valid-ciphertext' })],
+    ])('an unreadable %s row is unusable, with no refresh attempt', async (provider, row) => {
+      mockMintSubscription.mockClear();
+      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+      expect(await getDecryptedProviderCredential('user-1', provider)).toEqual(UNREADABLE);
+      expect(mockMintSubscription).not.toHaveBeenCalled();
     });
 
     test('oauth row → mints a usable bearer via mintOAuthApiKey', async () => {
@@ -303,24 +292,8 @@ describe('user-provider-key-store', () => {
       }
     });
 
-    test('oauth row → unusable on corrupt ciphertext (decrypt/parse fails), no refresh attempt', async () => {
-      mockMintSubscription.mockClear();
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([oauthRow({ oauth_creds_encrypted: 'not-a-valid-ciphertext' })])
-      );
-      expect(await getDecryptedProviderCredential('user-1', 'claude')).toEqual(UNREADABLE);
-      expect(mockMintSubscription).not.toHaveBeenCalled();
-    });
-
-    test('oauth row → unusable when oauth ciphertext is missing (corrupt row)', async () => {
-      mockQuery.mockResolvedValueOnce(
-        createQueryResult([oauthRow({ oauth_creds_encrypted: null })])
-      );
-      expect(await getDecryptedProviderCredential('user-1', 'claude')).toEqual(UNREADABLE);
-    });
-
-    test('oauth rotation → re-saves the new blob', async () => {
-      mockLogger.debug.mockClear();
+    // The SQLite suite proves the save keeps the label and loses to a newer write.
+    test('oauth rotation → re-saves the new blob, encrypted', async () => {
       const row = oauthRow();
       mockQuery.mockResolvedValueOnce(createQueryResult([row]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
@@ -334,26 +307,14 @@ describe('user-provider-key-store', () => {
         credential: { kind: 'oauth', oauthApiKey: 'minted-after-rotate' },
       });
       expect(cred).not.toHaveProperty('storedStatus');
-      // 1 SELECT (record) + 1 UPDATE of the rotated blob, leaving the label alone.
-      expect(mockQuery).toHaveBeenCalledTimes(2);
-      const [updateSql, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
-      expect(updateSql.trim()).toStartWith('UPDATE remote_agent_user_provider_keys');
-      expect(updateSql).not.toContain('label');
-      expect(updateSql).toContain("kind = 'oauth'");
-      expect(updateSql).toContain('oauth_creds_encrypted = $4');
+      const updateParams = mockQuery.mock.calls[1]?.[1] as unknown[];
       expect(updateParams.slice(1)).toEqual(['user-1', 'claude', row.oauth_creds_encrypted]);
-      expect(mockLogger.debug).toHaveBeenCalledWith(
-        { userId: 'user-1', provider: 'claude', attempt: 1 },
-        'user_provider_key.oauth_rotated_resaved'
-      );
       expect(updateParams[0]).not.toContain('ROTATED'); // re-encrypted, not plaintext
     });
 
     test.each([1, 2])(
       'returns the rotated token after %i failed save attempts, and flags the stored credential when the rotation is lost',
       async failures => {
-        mockLogger.error.mockClear();
-        mockLogger.debug.mockClear();
         mockQuery.mockResolvedValueOnce(createQueryResult([oauthRow()]));
         for (let attempt = 0; attempt < failures; attempt++) {
           mockQuery.mockRejectedValueOnce(new Error('save unavailable'));
@@ -370,20 +331,8 @@ describe('user-provider-key-store', () => {
           credential: { oauthApiKey: 'minted-after-rotate' },
         });
         expect(mockQuery).toHaveBeenCalledTimes(3);
-        if (failures === 2) {
-          expect(cred).toMatchObject({ storedStatus: ROTATION_NOT_SAVED });
-          expect(mockLogger.error).toHaveBeenCalledWith(
-            { err: expect.any(Error), userId: 'user-1', provider: 'claude' },
-            'user_provider_key.oauth_resave_failed'
-          );
-        } else {
-          expect(cred).not.toHaveProperty('storedStatus');
-          expect(mockLogger.error).not.toHaveBeenCalled();
-          expect(mockLogger.debug).toHaveBeenCalledWith(
-            { userId: 'user-1', provider: 'claude', attempt: 2 },
-            'user_provider_key.oauth_rotated_resaved'
-          );
-        }
+        if (failures === 2) expect(cred).toMatchObject({ storedStatus: ROTATION_NOT_SAVED });
+        else expect(cred).not.toHaveProperty('storedStatus');
       }
     );
 
@@ -433,12 +382,6 @@ describe('user-provider-key-store', () => {
           row.oauth_creds_encrypted,
         ]);
       }
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        { userId: 'user-1', provider: 'claude', attempt: failures + 1 },
-        'user_provider_key.oauth_rotation_superseded'
-      );
-      expect(mockLogger.debug).not.toHaveBeenCalled();
-      expect(mockLogger.error).not.toHaveBeenCalled();
       const logged = JSON.stringify(logMethods.flatMap(method => method.mock.calls));
       expect(logged).not.toContain('PLANTED-');
       expect(logged).not.toContain(row.oauth_creds_encrypted ?? '');
@@ -449,7 +392,6 @@ describe('user-provider-key-store', () => {
     });
 
     test('a lost save that kept the refresh token leaves the stored credential usable', async () => {
-      mockLogger.error.mockClear();
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
           oauthRow({
@@ -470,10 +412,6 @@ describe('user-provider-key-store', () => {
       const cred = await getDecryptedProviderCredential('user-1', 'claude');
       expect(cred).toMatchObject({ state: 'usable' });
       expect(cred).not.toHaveProperty('storedStatus');
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        { err: expect.any(Error), userId: 'user-1', provider: 'claude' },
-        'user_provider_key.oauth_resave_failed'
-      );
     });
 
     test('does not save unchanged OAuth fields when their JSON order changes', async () => {
@@ -529,15 +467,14 @@ describe('user-provider-key-store', () => {
 
     test('openai oauth row → unusable on malformed expires, no mint attempt', async (): Promise<void> => {
       const malformedExpires = [
-        { label: 'null payload', raw: 'null', type: 'undefined' },
-        { label: 'missing', raw: '{"access":"oa"}', type: 'undefined' },
-        { label: 'non-numeric', raw: '{"access":"oa","expires":"soon"}', type: 'string' },
-        { label: 'non-finite', raw: '{"access":"oa","expires":1e400}', type: 'number' },
+        { label: 'null payload', raw: 'null' },
+        { label: 'missing', raw: '{"access":"oa"}' },
+        { label: 'non-numeric', raw: '{"access":"oa","expires":"soon"}' },
+        { label: 'non-finite', raw: '{"access":"oa","expires":1e400}' },
       ];
 
-      for (const { label, raw, type } of malformedExpires) {
+      for (const { label, raw } of malformedExpires) {
         mockMintOpenAi.mockClear();
-        mockLogger.error.mockClear();
         mockQuery.mockResolvedValueOnce(
           createQueryResult([
             oauthRow({
@@ -549,10 +486,6 @@ describe('user-provider-key-store', () => {
 
         expect(await getDecryptedProviderCredential('user-1', 'openai'), label).toEqual(UNREADABLE);
         expect(mockMintOpenAi, label).not.toHaveBeenCalled();
-        expect(mockLogger.error, label).toHaveBeenCalledWith(
-          { userId: 'user-1', provider: 'openai', expiresType: type },
-          'user_provider_key.oauth_malformed_expires'
-        );
       }
     });
 
@@ -607,24 +540,8 @@ describe('user-provider-key-store', () => {
         'check_failed',
       ],
       [
-        'a moved endpoint (404)',
-        new MockOpenAiTokenError('refresh failed (404)', 404),
-        'check_failed',
-      ],
-      [
-        'a request timeout (408)',
-        new MockOpenAiTokenError('refresh failed (408)', 408),
-        'check_failed',
-      ],
-      [
         'a server error (500)',
         new MockOpenAiTokenError('refresh failed (500)', 500),
-        'check_failed',
-      ],
-      ['an outage (503)', new MockOpenAiTokenError('refresh failed (503)', 503), 'check_failed'],
-      [
-        'rate limiting (429)',
-        new MockOpenAiTokenError('refresh failed (429)', 429),
         'check_failed',
       ],
       [

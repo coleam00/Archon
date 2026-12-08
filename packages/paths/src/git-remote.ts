@@ -1,3 +1,5 @@
+import { escapeRegExp } from './regexp';
+
 /**
  * The one parser of a Git remote URL into host, port and repository path. It
  * reads what a remote names and decides nothing: each caller applies its own
@@ -132,4 +134,90 @@ function location(parts: {
     repository,
     segments: repository.split('/').filter(segment => segment !== ''),
   };
+}
+
+/** An address split at its login, or null for a local path, which has none. */
+function splitLogin(address: string): { scheme: string; login: string; rest: string } | null {
+  const url = /^([^/]*:\/\/)(.*)$/s.exec(address);
+  const isPath = url
+    ? /^\s*file:/i.test(address)
+    : /^[a-z]:[\\/]/i.test(address) || !/^[^/\\]*:/.test(address);
+  if (isPath) return null;
+  const [, scheme, body] = url ?? [address, '', address];
+  // A URL's password may hold an unescaped `/`, so its login runs to the last `@`.
+  const login = (url ? /^.*@/s : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
+  return { scheme, login, rest: body.slice(login.length) };
+}
+
+/**
+ * `address` as it may be shown or logged: its login and anything after `?` or `#`
+ * become `***`. Only the login `git` stays, since a token can stand in any other
+ * login. A local path comes back unchanged. This works on the text and not on the
+ * parse, so an address the parser cannot read is masked too.
+ */
+export function maskRemoteCredentials(address: string): string {
+  const split = splitLogin(address);
+  if (!split) return address;
+  const { scheme, login, rest } = split;
+  // An `@` after `?` or `#` may end a login or sit in a query, so no part is safe to show.
+  if (/[?#]/.test(login)) return `${scheme}***`;
+  const shown = login === '' || login === 'git@' ? login : '***@';
+  return `${scheme}${shown}${rest.replace(/([?#]).+$/s, '$1***')}`;
+}
+
+/** Whether `address` was masked by {@link maskRemoteCredentials}, so it no longer names the remote. */
+export function isMaskedRemote(address: string): boolean {
+  return /(?:^|:\/\/)\*{3}(?:@|$)|[?#]\*{3}$/.test(address.trim());
+}
+
+/** The parts of an address that may be secret, also as ssh receives them: percent-decoded. */
+function secretParts(address: string): string[] {
+  const split = splitLogin(address);
+  if (!split) return [];
+  const login = split.login.slice(0, -1);
+  const parts = [
+    ...(login === 'git' ? [] : [login, login.slice(login.indexOf(':') + 1)]),
+    /[?#](.+)$/s.exec(split.rest)?.[1] ?? '',
+  ];
+  const decoded = parts.map(part => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  });
+  return [...new Set([...parts, ...decoded])]
+    .filter(part => part !== '')
+    .sort((a, b) => b.length - a.length);
+}
+
+/**
+ * `text`, such as a failed command and its output, with every remote address in it
+ * masked by {@link maskRemoteCredentials}. `addresses` are ones the caller knows: their
+ * secret parts are masked wherever they stand as a word, also outside the address.
+ */
+export function maskRemoteCredentialsInText(
+  text: string,
+  addresses: readonly string[] = []
+): string {
+  let masked = text;
+  for (const address of addresses) {
+    masked = masked.replaceAll(address, () => maskRemoteCredentials(address));
+    for (const part of secretParts(address)) {
+      masked = masked.replace(new RegExp(`(?<!\\w)${escapeRegExp(part)}(?!\\w)`, 'g'), '***');
+    }
+  }
+  // The lookbehinds start a match only where a word starts, so a long line stays cheap.
+  return (
+    masked
+      // A bare `#anchor` stays: forges print documentation links in their errors.
+      .replace(/(?<![a-z\d+.:-])[a-z\d+.:-]+:\/\/[^\s'"`<>]+/gi, url =>
+        /[@?]/.test(url) ? maskRemoteCredentials(url) : url
+      )
+      // ssh names its target without a scheme: `login@host: Permission denied`.
+      .replace(/^(?!git@[^\s@]+: )\S+@(?=[^\s@]+: )/gm, '***@')
+      .replace(/(?<![^\s'"`@/])[^\s'"`@/:]+:[^\s'"`/]*@/g, '***@')
+      // `host:path?query`, as git names an SSH shorthand it could not push to.
+      .replace(/(?<![^\s'"`@])([^\s'"`@/:]+:(?!\/\/)[^\s'"`?#]*[?#])[^\s'"`]+/g, '$1***')
+  );
 }

@@ -17,6 +17,7 @@ import {
 import {
   attentionNoticeRoutesSchema,
   type AssistantDefaultsConfig,
+  githubAppConfigSchema,
   itemTrackerConfigSchema,
   platformStreamingSchema,
   retentionConfigSchema,
@@ -73,6 +74,8 @@ export const globalConfigFileSchema = z
     /** Chat routes told when a run needs attention. */
     attentionNotices: attentionNoticeRoutesSchema,
     itemTracker: itemTrackerConfigSchema,
+    /** GitHub App token scope per project. */
+    githubApp: githubAppConfigSchema,
     retention: retentionConfigSchema,
     /** Install-wide worktree defaults: only `linkFiles` is read here. */
     worktree: worktreeConfigSchema.pick({ linkFiles: true }),
@@ -87,6 +90,8 @@ export const globalConfigFileSchema = z
         runs: positiveInt,
       })
       .partial(),
+    /** Chat plugins run from a command. Each entry is checked when it is loaded, so a bad one stops only itself. */
+    chat: z.object({ plugins: z.array(z.unknown()) }).partial(),
     /** Owned by `@archon/forge` (`forgePluginConfigSchema`), validated by its host callers. */
     forge: z.unknown(),
   })

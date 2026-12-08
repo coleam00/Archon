@@ -21,7 +21,7 @@ import { CLIAdapter } from '../adapters/cli-adapter';
 import { GitHubAdapter } from '@archon/adapters';
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { installPinnedPlugin } from './plugin-install';
 
 const windows = process.platform === 'win32';
@@ -175,9 +175,10 @@ afterAll(async () => {
   if (root) await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = trackRoot(await mkdtemp(join(tmpdir(), 'archon-chat-install-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     projectDir: home,
     archonVersion: '0.11.1',
@@ -194,7 +195,7 @@ async function configure(id = 'slack', mode = 'valid'): Promise<void> {
 }
 
 async function command(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   action: string,
   id?: string
 ): Promise<{ code: number; output: string }> {

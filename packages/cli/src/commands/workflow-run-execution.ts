@@ -1,4 +1,6 @@
+import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
+import { cliUserIdOf } from '../utils/cli-user';
 import { disposeWorkflowSource } from '@archon/workflows/run-source';
 import {
   WorkflowExecutionHandoffError,
@@ -119,7 +121,7 @@ export async function executeOwnedRun(
       host,
       admission.workflow,
       workspace.workingCwd,
-      admission.cliUserId,
+      cliUserIdOf(admission.cliUser),
       options.quiet
     );
     await announceDispatch(launch);
@@ -285,7 +287,7 @@ function commonRunOptions(
   onExecutionClaimed: OnExecutionClaimed
 ): CommonRunOptions {
   const { request, admission, codebase, workspace, codebaseDefaultBranch } = launch;
-  // Container run context for the engine (Phase C): the write-back backend port +
+  // Container run context for the engine: the write-back backend port +
   // env id + policy. The executor drives suspend-on-pause and the write-back gate
   // through this. Absent for host/in-place runs.
   const container = ownedContainer(workspace);
@@ -305,7 +307,7 @@ function commonRunOptions(
         {
           baseBranch: codebaseDefaultBranch,
           createdByPlatform: 'cli',
-          createdByUserId: admission.cliUserId,
+          createdByUserId: cliUserIdOf(admission.cliUser),
         },
         request.host.deps
       )
@@ -321,6 +323,7 @@ function commonRunOptions(
     resolveChildIsolation,
     onExecutionClaimed,
     noWait: request.options.noWait,
+    ...foregroundCaller(request.detachedProcessOwner),
   };
 }
 
@@ -441,7 +444,7 @@ function submitRun(
     userMessage: request.userMessage,
     origin: {
       ...(conversation ? { conversationId: conversation.id } : {}),
-      userId: admission.cliUserId,
+      userId: cliUserIdOf(admission.cliUser),
     },
     options: opts,
   });

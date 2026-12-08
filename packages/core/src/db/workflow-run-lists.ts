@@ -7,7 +7,6 @@ import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   isAttentionQueueRow,
-  queuedRunAttention,
   TERMINAL_WORKFLOW_STATUSES,
   TOOL_CALL_ATTENTION_METADATA_KEY,
   workflowRunStatusSchema,
@@ -20,7 +19,7 @@ import type {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
-import { listActiveWorkflowNodeIds } from './workflow-events';
+import { listRunNodeActivity } from './workflow-events';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import {
   normalizeWorkflowRun,
@@ -285,9 +284,9 @@ export async function listDashboardRuns(
       ? dashboardStatuses(options.status).reduce((sum, status) => sum + counts[status], 0)
       : counts.all;
 
-    const activeByRun = await listActiveWorkflowNodeIds(listResult.rows.map(run => run.id));
+    const activityByRun = await listRunNodeActivity(listResult.rows.map(run => run.id));
     const runs = listResult.rows.map(run => {
-      const activeNodes = activeByRun.get(run.id) ?? [];
+      const activeNodes = activityByRun.get(run.id)?.active ?? [];
       const hasSingleActiveNode = activeNodes.length === 1;
       return normalizeWorkflowRun({
         ...run,
@@ -295,6 +294,7 @@ export async function listDashboardRuns(
         agents_failed: toCount(run.agents_failed),
         agents_total: toCount(run.agents_total),
         active_nodes: activeNodes,
+        queued_nodes: activityByRun.get(run.id)?.queued ?? [],
         current_step_name: hasSingleActiveNode ? (activeNodes[0] ?? null) : null,
         current_step_status: hasSingleActiveNode ? ('running' as const) : null,
         total_steps: null,
@@ -308,17 +308,6 @@ export async function listDashboardRuns(
     getLog().error({ err }, 'list_dashboard_runs_failed');
     throw new Error(`Failed to list dashboard runs: ${err.message}`);
   }
-}
-
-/** Paused runs that are attention queue items on their own (`queuedRunAttention`). */
-export function listRunsNeedingAttention(
-  query: IDatabase['query'] = pool.query
-): Promise<AttentionRead<DashboardWorkflowRun>[]> {
-  return readAttentionRows(
-    query,
-    "r.status = 'paused'",
-    run => queuedRunAttention(run) !== undefined
-  );
 }
 
 /** The rows the attention queue reads (see `IWorkflowStore.listAttentionQueueRows`). */
@@ -367,6 +356,7 @@ async function readAttentionRows(
         agents_failed: null,
         agents_total: null,
         active_nodes: [],
+        queued_nodes: [],
         current_step_name: null,
         current_step_status: null,
         total_steps: null,
@@ -516,6 +506,7 @@ export async function findAdoptingRuns(runId: string): Promise<WorkflowRun[]> {
   }
 }
 
+/** Finished runs some destination was told had paused and is still owed the finish notice for. */
 export async function listNotifiedTerminalRuns(): Promise<WorkflowRun[]> {
   const field = (alias: string, key: string): string => getDialect().jsonText(`${alias}.data`, key);
   const baseline = field('e', 'baseline');

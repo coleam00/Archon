@@ -1,7 +1,9 @@
-import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { z } from 'zod';
 import { BUNDLED_VERSION } from '@archon/paths';
-import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
+import {
+  PROVIDER_PLUGIN_PROTOCOL,
+  providerPluginDescriptorSchema,
+} from '@archon/provider-contract/plugin/wire';
 import { PI_CAPABILITIES } from './capabilities';
 import { configSchemas } from './config';
 import { PI_CREDENTIAL_SPECS, PI_PROVIDER_ENV_VARS } from './pi-vendor-map.generated';

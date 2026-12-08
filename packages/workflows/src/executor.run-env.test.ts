@@ -338,7 +338,7 @@ describe('GitHub credentials', () => {
     expect(forgeEnvs).toEqual([]);
   });
 
-  for (const [repositoryUrl, expected, repo = 'demo'] of [
+  for (const [repositoryUrl, expected] of [
     ['ssh://git@github.com/acme/demo.git', 'token'],
     ['https://x-access-token@github.com/acme/demo.git', 'token'],
     ['github.com:acme/demo', 'token'],
@@ -346,7 +346,8 @@ describe('GitHub credentials', () => {
     ['svn://github.com/acme/demo', 'token'],
     ['https://github.com/acme/demo.GIT', 'token'],
     ['https://github.com/acme//demo', 'token'],
-    ['ssh://git@github.com/acme/demo#x.git', 'token', 'demo#x'],
+    ['ssh://git@github.com/acme/demo#x.git', 'fail'],
+    ['ssh://git@github.com/acme/demo?synthetic-secret', 'fail'],
     ['https://github.com/acme/demo/tree/main', 'fail'],
     ['https://github.com/a/../acme/demo', 'fail'],
     ['git@github.com:acme', 'fail'],
@@ -357,7 +358,7 @@ describe('GitHub credentials', () => {
     ['https:///github.com/acme/demo', 'fail'],
     ['https://github。com/acme/demo', 'fail'],
     ['https://gitlab.com/acme/demo', 'inherit'],
-  ] as [string, 'token' | 'fail' | 'inherit', string?][]) {
+  ] as const) {
     it(`resolves the App token for ${repositoryUrl} as ${expected}`, async () => {
       const resolveInstallationToken = mock(async () => 'bot-token');
       const result = await startWorkflow({
@@ -382,7 +383,7 @@ describe('GitHub credentials', () => {
       }
       const envVars = dagCall()?.config.envVars;
       if (expected === 'token') {
-        expect(resolveInstallationToken).toHaveBeenCalledWith('acme', repo);
+        expect(resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
         expect(envVars).toMatchObject({ GH_TOKEN: 'bot-token', GITHUB_TOKEN: 'bot-token' });
       } else {
         expect(resolveInstallationToken).not.toHaveBeenCalled();

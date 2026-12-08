@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import { isRunOwnerAnswering, startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { probeRunOwner, startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { claimDetachedRunProcessOwner } from '../detached-run-control';
 import { spawnAdmitted } from '../spawn-admitted';
@@ -94,7 +94,7 @@ if (mode === 'relay' || mode === 'relay-approve') {
     const store = await createFileWorkflowStore({ root: join(dir, 'home', 'store') });
     while (
       (await store.getWorkflowRun(childRunId))?.status !== 'paused' ||
-      (await isRunOwnerAnswering(childRunId))
+      (await probeRunOwner(childRunId)) === 'answers'
     ) {
       await Bun.sleep(25);
     }

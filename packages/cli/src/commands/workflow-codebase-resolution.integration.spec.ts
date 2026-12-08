@@ -18,7 +18,7 @@ import type { WorkflowRunOptions } from './workflow-shared';
 import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import * as gitModule from '@archon/git';
 import { findRepoRoot } from '@archon/git';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 
 mock.module('@archon/core/services/title-generator', () => ({
@@ -133,7 +133,7 @@ test('nested repo registers independently and its worktree retains the child own
     );
     const parentRow = codebases.get();
     if (!parentRow) throw new Error('Parent repository was not registered');
-    expect(parentRow.default_cwd).toBe(await canonicalizeProjectPath(parent));
+    expect(parentRow.default_cwd).toBe(await canonicalPath(parent));
     const invocation = crypto.randomUUID();
     const launched = await captureCli(
       [
@@ -153,7 +153,7 @@ test('nested repo registers independently and its worktree retains the child own
       { ARCHON_HOME: home }
     );
     expect(launched.status, launched.output).toBe(0);
-    const childPath = await canonicalizeProjectPath(child);
+    const childPath = await canonicalPath(child);
     const childRow = codebases.all().find(row => row.default_cwd === childPath);
     expect(childRow).toBeDefined();
     if (!childRow) throw new Error('Child repository was not registered');
@@ -396,7 +396,7 @@ test('git-root folder runs in place, retains identity, and leaves nested repos i
   const child = join(folder, 'projects', 'service');
   initRepo(folder, join(root, 'platform.git'), 'platform.txt');
   initRepo(child, join(root, 'service.git'), 'service.txt');
-  const canonicalFolder = await canonicalizeProjectPath(folder);
+  const canonicalFolder = await canonicalPath(folder);
   const refs = git(folder, ['show-ref']);
   const worktrees = git(folder, ['worktree', 'list', '--porcelain']);
   const run = (cwd: string, flags: string[] = []) =>
@@ -441,7 +441,7 @@ test('git-root folder runs in place, retains identity, and leaves nested repos i
     const childProject = projects.all().find(row => row.default_cwd !== canonicalFolder);
     expect(childProject?.kind).toBe('repo');
     const childRun = runs.all().find(row => row.codebase_id === childProject?.id);
-    expect(childRun?.working_path).not.toBe(await canonicalizeProjectPath(child));
+    expect(childRun?.working_path).not.toBe(await canonicalPath(child));
     expect(db.query('SELECT id FROM remote_agent_isolation_environments').all()).toHaveLength(1);
     const count = runs.all().length;
     for (const flags of [['--folder'], ['--folder', '--detach']]) {
@@ -460,7 +460,7 @@ test('git-root folder runs in place, retains identity, and leaves nested repos i
     );
     const explicitSubdirectory = await run(subdirectory, ['--folder']);
     expect(explicitSubdirectory.status, explicitSubdirectory.output).toBe(0);
-    const canonicalSubdirectory = await canonicalizeProjectPath(subdirectory);
+    const canonicalSubdirectory = await canonicalPath(subdirectory);
     const subdirectoryProject = projects
       .all()
       .find(row => row.default_cwd === canonicalSubdirectory);
@@ -517,7 +517,7 @@ test('first detached git-root folder registration completes in place without Git
         'SELECT id, default_cwd, kind FROM remote_agent_codebases'
       )
       .get();
-    const canonicalFolder = await canonicalizeProjectPath(folder);
+    const canonicalFolder = await canonicalPath(folder);
     expect(project).toMatchObject({ kind: 'folder', default_cwd: canonicalFolder });
     expect(runs.get(receipt.runId)).toMatchObject({
       codebase_id: project?.id,
@@ -675,8 +675,8 @@ test('explicit project binds a separate clone while preserving launch source and
         .parse(JSON.parse(row.metadata));
       expect(metadata.ai_configuration.assistant).toBe('codex');
       const captured = metadata.workflow_source;
-      expect(await canonicalizeProjectPath(captured.origin)).toBe(
-        await canonicalizeProjectPath(source === 'clone-source' ? clone : registered)
+      expect(await canonicalPath(captured.origin)).toBe(
+        await canonicalPath(source === 'clone-source' ? clone : registered)
       );
       expect(
         readFileSync(join(captured.root, 'project', '.archon', 'workflows', 'binding.yaml'), 'utf8')
@@ -684,10 +684,7 @@ test('explicit project binds a separate clone while preserving launch source and
       expect(row.output_root).toBe(join(home, 'workspaces', 'acme', 'app'));
       expect(existsSync(join(row.output_root, 'logs', `${row.id}.jsonl`))).toBe(true);
       const inPlace = flags.includes('--no-worktree');
-      if (inPlace)
-        expect(await canonicalizeProjectPath(row.working_path)).toBe(
-          await canonicalizeProjectPath(clone)
-        );
+      if (inPlace) expect(await canonicalPath(row.working_path)).toBe(await canonicalPath(clone));
       else
         expect(
           git(row.working_path, ['rev-parse', '--path-format=absolute', '--git-common-dir'])

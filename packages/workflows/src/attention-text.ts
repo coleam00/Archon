@@ -5,12 +5,22 @@
  * is where an operator runs them.
  */
 import { formatAge } from '@archon/paths/duration';
-import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import type {
+  AttentionQueueItem,
+  RefusedStartQueueItem,
+  RunAttentionQueueItem,
+} from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from './deps';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
+import {
+  checkoutRelease,
+  type BindingRefusalReason,
+  type CheckoutHeld,
+} from './schemas/binding-refusal';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { StoppedRefusal } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
+import { shellWord } from './shell-word';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -79,16 +89,18 @@ function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wai
   ];
 }
 
-/** Why a start was refused before launch, by the code its stop recorded. */
-const REFUSAL_REASONS: Record<StoppedRefusal['reason'], string> = {
+/** Why a start was refused, by the code its refusal recorded. */
+const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   checkout_refused: 'the checkout could not be handed on',
   inputs_unmapped: 'an input the binding maps named nothing',
   link_refused: 'the items it links to could not be read or hold no such link',
   no_default_provider: 'no default AI provider is set',
   file_setting_missing: 'a pack file setting it reads names no file',
-  run_as_user_failed: "the binding's run-as user could not be found",
+  run_as_user_failed: "the binding's run-as user could not be found or read",
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
+  start_limit: 'it reached its start limit',
+  rejected_by_source: 'its source rejected the event',
 };
 
 /**
@@ -101,6 +113,22 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
     ...refusalFixLines(start),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
+}
+
+/**
+ * Who held the checkout a start was refused, as it stood then, and how to release it: one text
+ * for attention and `trigger inspect`.
+ */
+export function checkoutHeldText(held: CheckoutHeld): string {
+  const release = checkoutRelease(held);
+  const what = {
+    held: 'held the checkout',
+    preparation: 'had handed the checkout to a start that was being prepared',
+    capacity: `had handed the checkout to start request ${held.requestId ?? ''}, which was queued`,
+    asks: 'had left open asks that will hand the checkout to another start',
+    waits: 'had left open waits that will hand the checkout to another start',
+  }[held.waitingFor ?? 'held'];
+  return `run ${held.runId} ${what}${release === undefined ? '' : ` (${release})`}`;
 }
 
 /** What clears a refusal, for the reasons whose fix the text can name. */
@@ -132,10 +160,6 @@ function fileSettingReason(file: FileSettingRefusal): string {
 /** How a stopped item's run ended: a run that settled asks may have no outcome. */
 const ended = (workflow: string, outcome: string | null): string =>
   outcome === null ? `${workflow} ended` : `${workflow} ended as '${outcome}'`;
-
-/** A path as one shell word: quoted only when it holds a character a shell would split on. */
-const shellWord = (text: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
@@ -216,6 +240,27 @@ function failedLines(
   ];
 }
 
+/**
+ * A failed run that stopped no item, one that observes its item or one on no item: its error,
+ * why nothing else shows it, and the three ways to clear the entry. No step on an item clears it.
+ */
+export function runFailedLines({
+  failedIn: { runId, workflow },
+  failed: { error },
+  item,
+}: Extract<AttentionQueueItem, { kind: 'run_failed' }>): string[] {
+  return [
+    `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    item === undefined
+      ? 'it ran on no item, so nothing else shows this failure'
+      : 'it only observes the item, so the item did not stop',
+    `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`,
+    `or resume it: ${command(`resume ${runId}`)}, or abandon it: ${command(`abandon ${runId}`)}`,
+    `show the run: ${command(`get ${runId}`)}`,
+    ...(item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
+  ];
+}
+
 /** The two actions a stall leaves: nothing ends the turn by itself. */
 export const stallActionsLine = (runId: string): string =>
   `end the run's stalled turns, which discards their unfinished work: ${command(`end-turn ${runId}`)}; or keep waiting: the run is still running`;
@@ -246,6 +291,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return overdueWaitLines(item);
     case 'stopped':
       return stoppedItemLines(item);
+    case 'run_failed':
+      return runFailedLines(item);
     case 'refused_start':
       return refusedStartItemLines(item);
     case 'preparation_lost':
@@ -267,7 +314,7 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
 ): string[] {
-  const { receiptId, bindingId, workflow, itemKey, reason, limit, fileSetting } = item.start;
+  const { receiptId, bindingId, workflow, itemKey, limit } = item.start;
   const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
   const lines =
     limit !== undefined
@@ -275,9 +322,7 @@ function refusedStartItemLines(
           `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
           `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
         ]
-      : [
-          `${what}: ${fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting)}`,
-        ];
+      : [`${what}: ${startRefusalText(item.start)}`];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
     lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
@@ -295,11 +340,23 @@ function refusedStartItemLines(
   return lines;
 }
 
-/** A stored refusal code as text; a code a newer binary wrote is shown as it is. */
-function refusalText(reason: string): string {
-  if (reason === 'rejected_by_source') return 'its source rejected the event';
+/** Why the start was refused: the setting or the holder its refusal names, else its code. */
+function startRefusalText({
+  reason,
+  fileSetting,
+  checkoutHeld,
+}: RefusedStartQueueItem['start']): string {
+  if (fileSetting !== undefined) return fileSettingReason(fileSetting);
+  return checkoutHeld === undefined ? refusalText(reason) : checkoutHeldText(checkoutHeld);
+}
+
+/**
+ * A stored refusal code as text, for every surface that shows one (`reasonText` on a refused
+ * start). A code a newer binary wrote is shown as it is.
+ */
+export function refusalText(reason: string): string {
   return Object.hasOwn(REFUSAL_REASONS, reason)
-    ? REFUSAL_REASONS[reason as StoppedRefusal['reason']]
+    ? REFUSAL_REASONS[reason as BindingRefusalReason]
     : reason;
 }
 

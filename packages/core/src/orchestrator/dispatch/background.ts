@@ -1,4 +1,5 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import { refuseStart, type LaunchReporter } from '../../operations/workflow/launch-outcome';
 import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 // Background dispatch: run a workflow in a hidden worker conversation, bridged to the
@@ -96,8 +97,8 @@ export interface WorkflowRoutingContext {
    * worker isolation environment, and downstream workflow_run row.
    */
   readonly userId?: string;
-  /** Why the starting user's record could not be read; see `ExecutionUser`. */
-  readonly userLookupError?: Error;
+  /** The run route's launch reporter (`launch-outcome.ts`); absent on every other surface. */
+  readonly reportLaunch?: LaunchReporter;
   /**
    * Discovery source of the workflow — telemetry only (bundled workflows
    * report their real name, custom ones report "custom"). Optional; defaults
@@ -218,6 +219,7 @@ async function dispatchBackgroundWorkflowOwned(
   let preCreatedRun: PreCreatedRun;
   try {
     preCreatedRun = await preCreateRun(workflowDeps, ctx, workflow, prepared, workerConv);
+    ctx.reportLaunch?.({ started: true, runId: preCreatedRun.id });
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, workflowName: workflow.name }, 'pre_create_workflow_run_failed');
@@ -341,7 +343,6 @@ async function prepareLaunch(
     {
       codebaseId: ctx.codebaseId,
       userId: ctx.userId,
-      userLookupError: ctx.userLookupError,
       aiConfigurationRun:
         ctx.declaredContinuation && continuationInheritsEstate(ctx.declaredContinuation.stamp.mode)
           ? ctx.declaredContinuation.run
@@ -414,8 +415,9 @@ async function captureLaunchSource(
     // Reclaim before returning: this branch is the console's default dispatch path, and
     // leaving the tree behind here leaks one capture per failed dispatch.
     getLog().error({ err, workflowName: workflow.name }, 'workflow.source_capture_failed');
-    await ctx.platform.sendMessage(
-      ctx.conversationId,
+    await refuseStart(
+      { platform: ctx.platform, conversationId: ctx.conversationId, options: ctx },
+      'source_unavailable',
       `Could not capture the workflow source for **${workflow.name}**: ${err.message}. ` +
         'Nothing has been started.'
     );

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../../skills/items';
-import { decisionReason, stageAt } from './standing';
+import { decisionReason, stageAt, stateChip } from './standing';
 
 const STAGES = ['plan', 'build'].map(workflow => ({ name: `acme/flow:${workflow}`, workflow }));
 
@@ -88,7 +88,11 @@ test('an item a refused start stopped names that start, not a run that ended', (
     questions: [
       {
         kind: 'refused_start',
-        start: { workflow: 'stage-ai', reason: 'no_default_provider' },
+        start: {
+          workflow: 'stage-ai',
+          reason: 'no_default_provider',
+          reasonText: 'no default AI provider is set',
+        },
       },
     ],
   } as unknown as ItemRead;
@@ -97,5 +101,72 @@ test('an item a refused start stopped names that start, not a run that ended', (
     run => run.workflow,
     (_run, outcome) => outcome
   );
-  expect(reason).toBe('The start of stage-ai was refused (no_default_provider)');
+  expect(reason).toBe('The start of stage-ai was refused: no default AI provider is set');
+});
+
+/** Why an item stopped at its one run needs a decision, for the question attention lists. */
+function reasonFor(question: object): string {
+  const read = {
+    standing: { runId: 'r1', state: 'stopped', pack: null },
+    runs: [{ id: 'r1', workflow: 'build', pack: null, outcome: 'ready' }],
+    questions: [question],
+  } as unknown as ItemRead;
+  return decisionReason(
+    read,
+    run => run.workflow,
+    (_run, outcome) => outcome
+  );
+}
+
+test('a stop names the limit or the refusal that caused it', () => {
+  const stop = { kind: 'stopped', stoppedIn: { runId: 'r1', workflow: 'build', outcome: 'ready' } };
+  const limited = reasonFor({
+    ...stop,
+    summary: 'Two findings are open.',
+    limit: { name: 'fix', starts: 2, granted: 1, used: 3, bindingId: 'b', workflow: 'plan' },
+  });
+  for (const fact of ['plan', "'fix'", '3 of 3', 'Two findings are open.'])
+    expect(limited).toContain(fact);
+  const refused = reasonFor({
+    ...stop,
+    summary: null,
+    refused: [
+      { workflow: 'land', reason: 'run_as_user_failed' },
+      {
+        workflow: 'attend',
+        reason: 'file_setting_missing',
+        fileSetting: { setting: 'policy', path: 'docs/policy.md', origin: 'project' },
+      },
+    ],
+  });
+  for (const fact of ['land', 'run as user failed', 'attend', 'policy', 'docs/policy.md'])
+    expect(refused).toContain(fact);
+  for (const reason of [limited, refused]) expect(reason).not.toContain('nothing followed');
+});
+
+test('an item whose run no host continues says what the server says about it', () => {
+  const detail = 'the worktree it runs in was removed. Abandon it, then start it again.';
+  expect(
+    reasonFor({ kind: 'unreadable', reason: 'continuation_given_up', detail, run: { id: 'r1' } })
+  ).toContain(detail);
+});
+
+test('a queued item reads as preparing only while nothing else of it waits to start', () => {
+  const read = (facts: object) =>
+    ({
+      standing: { runId: 'r1', state: 'queued', pack: null },
+      runs: [{ id: 'r1', status: 'completed' }],
+      queued: [],
+      held: [],
+      preparing: [{ receiptId: 'receipt' }],
+      ...facts,
+    }) as unknown as ItemRead;
+  expect(stateChip(read({}))).toBe('preparing');
+  expect(stateChip(read({ preparing: [] }))).toBe('queued');
+  expect(stateChip(read({ queued: [{ requestId: 'q' }] }))).toBe('queued');
+  expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending' }] }))).toBe('queued');
+  // Its preparer is gone: the engine stands it stopped, and the card says why.
+  expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(
+    'stopped'
+  );
 });

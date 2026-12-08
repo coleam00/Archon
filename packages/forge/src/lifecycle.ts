@@ -340,7 +340,6 @@ export const reviewThreadSchema = z.object({
   line: z.number().int().nullable(),
   comments: z.array(reviewThreadCommentSchema),
 });
-export type ForgeReviewThread = z.infer<typeof reviewThreadSchema>;
 export const prThreadsSchema = z.object({ ref: prRefSchema, threads: z.array(reviewThreadSchema) });
 /** Every conversation comment on an issue or pull request, oldest first, read in full. */
 export const workItemCommentsRequestSchema = requestBase.extend({
@@ -582,7 +581,7 @@ export const workItemViewSchema = subjectRecordSchema.extend({
 const timestamp = z.iso.datetime({ offset: true });
 /**
  * When a pull request was opened, merged and closed. A merged pull request's
- * `closed_at` is whatever the forge reports: GitHub sets it, GitLab does not.
+ * `closed_at` is whatever the forge reports; a forge may leave it unset.
  */
 export const prTimestampsSchema = z.object({
   created_at: timestamp,

@@ -4,7 +4,7 @@
  * (`archon trigger list` and `trigger inspect`).
  */
 import { z } from 'zod';
-import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
+import { storedBindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { validateStartReceiptLimit } from '@archon/workflows/resource-start-store';
 import type {
   ResourceStartRequestInspection,
@@ -165,7 +165,7 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
 /** The typed refusal a rejected binding recorded; left out when it does not read. */
 function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   if (stored == null) return {};
-  const refusal = bindingRefusalSchema.safeParse(parseStoredJson(stored));
+  const refusal = storedBindingRefusalSchema.safeParse(parseStoredJson(stored));
   return refusal.success ? { refusal: refusal.data } : {};
 }
 

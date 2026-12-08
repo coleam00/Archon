@@ -1,14 +1,9 @@
 import { isAbsolute, join } from 'node:path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { WorkflowConfig } from '@archon/workflows/deps';
-import {
-  applyResolvedRunModelOverrides,
-  resolveRunModelOverrides,
-  type ResolvedAiProfile,
-  type RunModelOverrides,
-} from '@archon/workflows/model-validation';
+import type { ResolvedAiProfile, RunModelOverrides } from '@archon/workflows/model-validation';
 import { buildBaseAiProfile } from '@archon/workflows/base-ai-profile';
-import { applyRunEnvironment, userAiPrefsRefusals } from '@archon/workflows/run-preflight';
+import { applyRunEnvironment, resolveDryRunAiProfile } from '@archon/workflows/run-preflight';
 import { applyWorkflowRunConfigLayer } from '@archon/workflows/run-config';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import type {
@@ -76,13 +71,7 @@ async function buildDryRunAiProfile(
   modelOverrides: RunModelOverrides | undefined
 ): Promise<ResolvedAiProfile> {
   const base = buildBaseAiProfile(await readCliUserAiPrefs(host), fileConfig, runConfig?.layer);
-  const aiProfile = applyResolvedRunModelOverrides(
-    base,
-    resolveRunModelOverrides(host.deps.providers, base, modelOverrides)
-  );
-  const [refusal] = userAiPrefsRefusals(workflow, config, aiProfile);
-  if (refusal) throw refusal.error;
-  return aiProfile;
+  return resolveDryRunAiProfile(host.deps.providers, workflow, config, base, modelOverrides);
 }
 
 /** `workflow run --dry-run`: trace the workflow through the simulator. No run is created. */

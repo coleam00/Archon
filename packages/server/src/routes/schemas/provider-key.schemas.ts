@@ -1,6 +1,6 @@
 /**
  * Zod schemas for the per-user AI-provider credential ("AI Provider Keys")
- * endpoints — the API-key connect surface (Phase 2, PR-2).
+ * endpoints: the API-key connect surface.
  *
  * Filename carries a `provider-key` (not `credential`) stem to clear a
  * user-global Write/Edit guard hook that blocks basenames matching
@@ -118,7 +118,7 @@ export const providerKeyDeleteResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('ProviderKeyDeleteResponse');
 
-// ---- Subscription (OAuth) connect — start/poll (PR-3) ----
+// ---- Subscription (OAuth) connect: start/poll ----
 
 /**
  * POST /api/auth/providers/:provider/oauth/start response. `mode` is `manual`

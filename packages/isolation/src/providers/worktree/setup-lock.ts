@@ -3,13 +3,16 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { canonicalPath } from '@archon/paths/canonical-path';
 
 import {
   execFileAsync,
   GitFailure,
   addSafeDirectory,
   getGitCheckoutIdentity,
+  hasIndexHidingChanges,
   readWorktreeLock,
   readWorktreeRegistration,
   toRepoPath,
@@ -21,6 +24,7 @@ import { IsolationFailure, recordCleanupFailure } from '../../errors';
 import {
   GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
+  SAFE_DIRECTORY_MARKER,
   SETUP_LOCK_PREFIX,
   directoryExists,
   getLog,
@@ -58,7 +62,12 @@ export async function addLockedWorktree(
       `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`
     );
   }
-  await addSafeDirectory(toRepoPath(worktreePath));
+  // Before the add: git's post-checkout hook runs in the new checkout without GIT_DIR.
+  // Under the canonical path (`canonicalPath`), the form destroy removes it by.
+  const addedSafeDirectory = await addSafeDirectory(
+    toRepoPath(await canonicalPath(worktreePath)),
+    toRepoPath(repoPath)
+  );
   const hookExists = await postCheckoutHookExists(repoPath);
   await rollBackOnFailure(
     toRepoPath(repoPath),
@@ -74,9 +83,19 @@ export async function addLockedWorktree(
       } catch (error) {
         throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
       }
+      if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
     },
     { allowMissingIndex: !hookExists }
   );
+}
+
+/**
+ * Record in the checkout's Git directory that Archon added its global safe.directory
+ * entry, so destroying the checkout removes that entry and no other.
+ */
+export async function markSafeDirectoryGrant(worktreePath: string): Promise<void> {
+  const { gitDir } = await getGitCheckoutIdentity(worktreePath);
+  await writeFile(join(gitDir, SAFE_DIRECTORY_MARKER), '');
 }
 
 export async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
@@ -372,10 +391,14 @@ async function removeLockedCheckout(
   });
 }
 
-/** Enough for a checkout's full `status` and `ls-files` output: tens of MB at worst. */
+/** Enough for a checkout's full `status` output: tens of MB at worst. */
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Why the checkout may hold work that a forced removal would discard, or null. */
+/**
+ * Why the checkout may hold work that a forced removal would discard, or null.
+ * Stays strict about `worktree.copyFiles` copies, unlike merged cleanup: the setup
+ * being rolled back may have failed before it recorded them.
+ */
 export async function findUnsafeContent(
   worktreePath: string,
   allowMissingIndex = false
@@ -400,12 +423,9 @@ export async function findUnsafeContent(
   if (stdout.split('\0').some(isUnsafeStatusEntry)) return CHANGES_REASON;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
   // Preserve these checkouts rather than double-force past Git's remaining safeguards.
-  const { stdout: index } = await execFileAsync(
-    'git',
-    ['-C', worktreePath, 'ls-files', '-v', '--stage', '-z'],
-    { timeout: GIT_OPERATION_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
-  );
-  return index.split('\0').some(isUnsafeIndexEntry) ? INDEX_HIDDEN_CHANGES_REASON : null;
+  return (await hasIndexHidingChanges(toWorktreePath(worktreePath)))
+    ? INDEX_HIDDEN_CHANGES_REASON
+    : null;
 }
 
 const CHANGES_REASON =
@@ -425,15 +445,6 @@ async function hasCheckoutIndex(worktreePath: string): Promise<boolean> {
  */
 export function isUnsafeStatusEntry(entry: string): boolean {
   return entry.length > 0 && !entry.startsWith(' D ');
-}
-
-/**
- * Whether one `ls-files -v --stage -z` record can hide changes from a plain
- * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
- * flag (a lowercase flag letter). The mode begins after the flag and a space.
- */
-export function isUnsafeIndexEntry(entry: string): boolean {
-  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
 }
 
 async function forceRemoveWorktree(repoPath: RepoPath, worktreePath: string): Promise<void> {

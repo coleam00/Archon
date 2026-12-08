@@ -1,8 +1,9 @@
 // @archon-test-isolated
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { createServer } from 'node:http';
-import { anthropicOAuthProvider } from './anthropic-oauth';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { anthropicOAuthProvider, createAnthropicOAuthProvider } from './anthropic-oauth';
 import {
   mintOAuthApiKey,
   SubscriptionOAuthError,
@@ -27,6 +28,21 @@ function callbacks(overrides: Partial<OAuthLoginCallbacks> = {}): OAuthLoginCall
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
+
+/** A server on a port the system picked, so parallel test processes never share one. */
+async function listening(): Promise<{ server: Server; port: number }> {
+  const server = createServer();
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return { server, port: (server.address() as AddressInfo).port };
+}
+const closed = (server: Server): Promise<void> =>
+  new Promise(resolve => server.close(() => resolve()));
+/** A login whose browser callback binds a port no other process is using. */
+async function ownPortProvider() {
+  const { server, port } = await listening();
+  await closed(server);
+  return { provider: createAnthropicOAuthProvider(port), port };
+}
 
 describe('Anthropic subscription OAuth', () => {
   test('manual paste exchanges with the original PKCE/client/redirect contract', async () => {
@@ -64,17 +80,18 @@ describe('Anthropic subscription OAuth', () => {
 
   test('browser callback rejects wrong state then accepts the valid callback and releases the port', async () => {
     stub(Object.assign(async () => Response.json(token), { preconnect: realFetch.preconnect }));
+    const { provider, port } = await ownPortProvider();
     let callbackDone!: Promise<void>;
-    const creds = await anthropicOAuthProvider.login(
+    const creds = await provider.login(
       callbacks({
         onAuth: info => {
           const url = new URL(info.url);
           callbackDone = (async () => {
-            const invalid = await realFetch('http://127.0.0.1:53692/callback?code=C&state=wrong');
+            const invalid = await realFetch(`http://127.0.0.1:${port}/callback?code=C&state=wrong`);
             expect(invalid.status).toBe(400);
             await invalid.text();
             const valid = await realFetch(
-              `http://127.0.0.1:53692/callback?code=C&state=${url.searchParams.get('state')}`
+              `http://127.0.0.1:${port}/callback?code=C&state=${url.searchParams.get('state')}`
             );
             expect(valid.status).toBe(200);
             await valid.text();
@@ -85,7 +102,7 @@ describe('Anthropic subscription OAuth', () => {
     );
     await callbackDone;
     expect(creds.access).toBe('new-access');
-    await expect(anthropicOAuthProvider.login(callbacks())).resolves.toMatchObject({
+    await expect(provider.login(callbacks())).resolves.toMatchObject({
       access: 'new-access',
     });
   });
@@ -118,9 +135,10 @@ describe('Anthropic subscription OAuth', () => {
   });
 
   test('abort closes an awaiting browser callback so the next login can bind', async () => {
+    const { provider } = await ownPortProvider();
     const abort = new AbortController();
     await expect(
-      anthropicOAuthProvider.login(
+      provider.login(
         callbacks({
           signal: abort.signal,
           onAuth: () => abort.abort(),
@@ -129,19 +147,21 @@ describe('Anthropic subscription OAuth', () => {
       )
     ).rejects.toThrow('cancelled');
     stub(Object.assign(async () => Response.json(token), { preconnect: realFetch.preconnect }));
-    await expect(anthropicOAuthProvider.login(callbacks())).resolves.toMatchObject({
-      access: 'new-access',
-    });
+    const progress: string[] = [];
+    await expect(
+      provider.login(callbacks({ onProgress: message => void progress.push(message) }))
+    ).resolves.toMatchObject({ access: 'new-access' });
+    // The next login bound the port again rather than falling back to a pasted code.
+    expect(progress).toEqual([]);
   });
 
   test('an occupied callback port still allows manual browser login', async () => {
-    const server = createServer();
-    await new Promise<void>(resolve => server.listen(53692, '127.0.0.1', resolve));
+    const { server, port } = await listening();
     let authorize!: URL;
     const progress: string[] = [];
     stub(Object.assign(async () => Response.json(token), { preconnect: realFetch.preconnect }));
     try {
-      const credentials = await anthropicOAuthProvider.login(
+      const credentials = await createAnthropicOAuthProvider(port).login(
         callbacks({
           onAuth: info => {
             authorize = new URL(info.url);
@@ -155,11 +175,11 @@ describe('Anthropic subscription OAuth', () => {
       expect(progress).toEqual([
         'Anthropic callback listener unavailable. Paste the authorization code or redirect URL to complete login.',
       ]);
-      expect(authorize.searchParams.get('redirect_uri')).toBe('http://localhost:53692/callback');
+      expect(authorize.searchParams.get('redirect_uri')).toBe(`http://localhost:${port}/callback`);
       expect(credentials.access).toBe('new-access');
       expect(server.listening).toBe(true);
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      await closed(server);
     }
   });
 

@@ -39,11 +39,11 @@ import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import { type CodexBinary, resolveCodexBinaryWithSource } from './binary-resolver';
 import { BUNDLED_VERSION, createLogger } from '@archon/paths';
 import { closeOpenToolCalls } from '../shared/tool-calls';
+import { settlesWithin } from '../shared/settles-within';
 import {
   AppServerConnection,
   ConnectionClosedError,
   JsonRpcError,
-  settlesWithin,
   type Spawner,
   type ProcessGroupOwner,
 } from './app-server';

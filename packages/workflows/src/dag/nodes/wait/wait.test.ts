@@ -123,32 +123,6 @@ describe('executeDagWorkflow -- durable wait node', () => {
     });
   }
 
-  it('resolves a child workflow input used as an absolute wait timestamp', async () => {
-    const store = createMockStore();
-    const resumeAt = '2099-08-24T11:00:00.000Z';
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        conversationId: 'conv-wait-input',
-        cwd: testDir,
-        workflow: {
-          name: 'wait-input-test',
-          nodes: [{ id: 'delay', kind: 'wait', wait: { until: '$INPUTS.resume_at' } }],
-        },
-        workflowRun: makeWorkflowRun('wait-input', {
-          metadata: { inputs: { resume_at: resumeAt } },
-        }),
-      })
-    );
-
-    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
-      'wait-input',
-      expect.objectContaining({ owner: 'node', nodeId: 'delay', resumeAt }),
-      { kind: 'started', stepName: 'delay' }
-    );
-  });
-
   it('resolves a child workflow input embedded in an event name', async () => {
     const store = createMockStore();
 

@@ -26,6 +26,35 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       store = harness.store;
     });
 
+    test('a listed run names its active nodes waiting for a provider slot', async () => {
+      const run = await running(store);
+      const event = (
+        step: string,
+        event_type: 'node_started' | 'node_completed' | 'provider_slot_wait',
+        state?: 'waiting' | 'admitted'
+      ) =>
+        store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type,
+          step_name: step,
+          data:
+            state === undefined
+              ? {}
+              : { state, nodeId: step, provider: 'codex', attemptId: `${step}-a`, capacity: 1 },
+        });
+      await event('queued', 'node_started');
+      await event('queued', 'provider_slot_wait', 'waiting');
+      await event('admitted', 'node_started');
+      await event('admitted', 'provider_slot_wait', 'waiting');
+      await event('admitted', 'provider_slot_wait', 'admitted');
+      await event('ended', 'node_started');
+      await event('ended', 'provider_slot_wait', 'waiting');
+      await event('ended', 'node_completed');
+      const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
+      expect(listedRun?.active_nodes).toEqual(['queued', 'admitted']);
+      expect(listedRun?.queued_nodes).toEqual([{ node_id: 'queued', provider: 'codex' }]);
+    });
+
     test('run tree orders children and caps nearest-first ancestry', async () => {
       const root = await create(store);
       const first = await create(store, { parent_run_id: root.id });
@@ -413,14 +442,16 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           else if (status === 'failed') await store.failWorkflowRun(id, 'finished');
           else await store.cancelWorkflowRun(id);
         };
-        const resumed = await running(store);
+        // Each run its own workflow: a deleted run closes an earlier failure of its workflow
+        // (`listRunFailures`), which is not what this test is about.
+        const resumed = await running(store, { workflow_name: 'resumed' });
         await harness.backdate(resumed.id, { started_at: daysAgo(10) });
         await store.failWorkflowRun(resumed.id, 'retry');
         await store.resumeWorkflowRun(resumed.id);
         await harness.backdate(resumed.id, { active_phase_started_at: daysAgo(1) });
         await finish(resumed.id);
 
-        const oldPhase = await running(store);
+        const oldPhase = await running(store, { workflow_name: 'oldPhase' });
         await store.failWorkflowRun(oldPhase.id, 'retry');
         await store.resumeWorkflowRun(oldPhase.id);
         await harness.backdate(oldPhase.id, {
@@ -429,7 +460,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         });
         await finish(oldPhase.id);
 
-        const olderWriter = await running(store);
+        const olderWriter = await running(store, { workflow_name: 'olderWriter' });
         await store.failWorkflowRun(olderWriter.id, 'retry');
         await store.resumeWorkflowRun(olderWriter.id);
         await harness.backdate(olderWriter.id, {
@@ -438,10 +469,10 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         });
         await finish(olderWriter.id);
 
-        const oldLegacy = await running(store);
+        const oldLegacy = await running(store, { workflow_name: 'oldLegacy' });
         await harness.backdate(oldLegacy.id, { started_at: daysAgo(10) });
         await finish(oldLegacy.id);
-        const recentLegacy = await running(store);
+        const recentLegacy = await running(store, { workflow_name: 'recentLegacy' });
         await harness.backdate(recentLegacy.id, { started_at: daysAgo(1) });
         await finish(recentLegacy.id);
 

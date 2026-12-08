@@ -2,7 +2,12 @@ import type { FanOutConfig, WorkflowNode } from '../../../schemas';
 import type { FanOutOutcome } from '../../../schemas/fan-out-outcome';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
 import type { JsonValue } from '../../../output-ref';
-import { fanOutFailureMarker, fanOutJoinElement } from '../fan-out-shared';
+import {
+  fanOutFailureMarker,
+  fanOutJoinElement,
+  firstForgedFailureMarker,
+  forgedFailureMarkerError,
+} from '../fan-out-shared';
 import { getLog } from '../../log';
 import type { ChildWorkflowOutcome } from '../../child-run';
 
@@ -58,6 +63,9 @@ export function joinFanOutOutcomes(
     };
   }
 
+  const forged = refuseForgedMarker(node, 'all_done', outcomes);
+  if (forged) return forged;
+
   // join: all_done — node succeeds once all children are terminal; a failed/cancelled
   // entry is represented as a failure-marker object in the aggregate array (so a
   // collector can reconcile partial results). Never fails the node on a partial failure.
@@ -97,10 +105,34 @@ export function joinAllSuccess(
       failureKind: 'child_failed',
     };
   }
+  const forged = refuseForgedMarker(node, 'all_success', outcomes);
+  if (forged) return forged;
   // All completed → aggregate the child results in item order: a LOGICAL array
   // (#2637), serialized once for the text channel.
   return {
     status: 'completed',
     elements: outcomes.map((o, i) => childElement(o, i, parentRunId, node.id)),
+  };
+}
+
+/**
+ * Fail the node when a completed child's structured output forges the reserved failure
+ * marker. The children keep their own terminal states; only the aggregate is refused.
+ */
+function refuseForgedMarker(
+  node: WorkflowNode,
+  join: FanOutConfig['join'],
+  outcomes: readonly ChildWorkflowOutcome[]
+): FanOutJoinResult | undefined {
+  const index = firstForgedFailureMarker(outcomes);
+  if (index === -1) return undefined;
+  const runId = outcomes[index].childRunId;
+  const ref = runId ? ` (run ${runId.slice(0, 8)})` : '';
+  const error = `fan_out node '${node.id}' (join: ${join}): ${forgedFailureMarkerError(`child ${String(index)}${ref}`)}`;
+  return {
+    status: 'failed',
+    error,
+    notice: `❌ **Fan-out failed** (node \`${node.id}\`): ${error}`,
+    failureKind: 'output_contract',
   };
 }

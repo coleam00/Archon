@@ -1,4 +1,3 @@
-import { holdsWorkflowPath, workflowPathPriorityTime } from '../workflow-path-lock';
 import {
   answeredPauseContinuation,
   isAttentionQueueRow,
@@ -37,7 +36,6 @@ type TransactionReads = Pick<
   | 'getDagResumeSnapshot'
   | 'findChildRuns'
   | 'getRunAncestry'
-  | 'getActiveWorkflowRunByPath'
   | 'findWorkflowRunsByIdPrefix'
   | 'findAdoptingRuns'
   | 'listAttentionQueueRows'
@@ -226,26 +224,6 @@ export function createTransactionReads(
       }
       return ancestors;
     },
-    getActiveWorkflowRunByPath: async (path, self) =>
-      structuredClone(
-        [...runs.values()]
-          .filter(
-            run =>
-              run.working_path === path &&
-              run.id !== self?.id &&
-              !self?.excludeRunIds?.includes(run.id) &&
-              holdsWorkflowPath(run) &&
-              (!self ||
-                workflowPathPriorityTime(run) < self.startedAt ||
-                (workflowPathPriorityTime(run).getTime() === self.startedAt.getTime() &&
-                  run.id < self.id))
-          )
-          .sort(
-            (a, b) =>
-              workflowPathPriorityTime(a).getTime() - workflowPathPriorityTime(b).getTime() ||
-              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-          )[0] ?? null
-      ),
     findWorkflowRunsByIdPrefix: async (prefix, codebaseId) =>
       structuredClone(
         prefix.length > 0 && /^[0-9a-f-]+$/i.test(prefix)
@@ -265,9 +243,7 @@ export function createTransactionReads(
     listUnfinishedRuns: async () =>
       structuredClone(
         newestFirst(
-          [...runs.values()].filter(
-            run => run.parent_run_id === null && LIVE_WORKFLOW_STATUSES.includes(run.status)
-          )
+          [...runs.values()].filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
@@ -347,6 +323,7 @@ export function createTransactionReads(
           worker_platform_id: null,
           parent_platform_id: null,
           active_nodes: [],
+          queued_nodes: [],
           current_step_name: null,
           current_step_status: null,
           total_steps: null,

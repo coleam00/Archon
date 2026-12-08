@@ -246,7 +246,8 @@ async function executeProbe(
       hostSpawnFailure({ kind: 'host' }, failure),
       'sh',
       command,
-      label
+      label,
+      ctx.execWorkspace
     );
     if (spawnMessage !== undefined) throw new Error(spawnMessage);
     if (

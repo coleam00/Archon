@@ -10,6 +10,7 @@ import {
   makeSqlConformanceHarness,
   describeSqlStatusReadConformance,
 } from './workflow-store.conformance-harness';
+import { describeInstallHoldResumeConformance } from './install-hold-resume.conformance';
 import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
@@ -22,11 +23,14 @@ import { describeSqlRunDeleteConformance } from './workflow-run-delete.conforman
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
+import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { rootLogger, setLogSink } from '@archon/paths';
@@ -53,6 +57,7 @@ const makeHarness = async () => {
 describeWorkflowStoreConformance('SQLite', makeHarness);
 
 describeSqlStatusReadConformance(makeHarness);
+describeInstallHoldResumeConformance(makeHarness);
 describeRunItemListingConformance(makeHarness);
 describeItemLinkConformance(makeHarness);
 describeItemLandingConformance(makeHarness);
@@ -64,6 +69,7 @@ describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);
+describeSqlRunFailureConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);
@@ -71,6 +77,8 @@ describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
+describeSqlAdmissionOrderConformance(makeHarness);
+describeEngineResumeCheckoutConformance(makeHarness);
 
 test('open work skips a newer invalid start time before the eligible limit', async () => {
   const harness = await makeHarness();

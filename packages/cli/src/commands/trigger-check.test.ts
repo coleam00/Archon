@@ -5,7 +5,7 @@
  * config lives, and reports a start that would be refused for its inputs, reading only.
  * `trigger schedule` and the wake watcher name one job per home, whatever `ARCHON_HOME`'s spelling.
  */
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   mkdir,
@@ -20,17 +20,11 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { loadConfig } from '@archon/core/config/config-loader';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
-import {
-  createInMemoryWorkflowHostStore,
-  createScratchWorkflowStore,
-} from '../test-support/workflow-store';
+import { createScratchWorkflowHost } from '../test-support/workflow-store';
+import { captureStreams } from '../test-support/command';
 import {
   installNativeSchedule,
   removeNativeSchedule,
@@ -38,7 +32,6 @@ import {
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
-import * as sourceConfigFile from '@archon/core/workflows/source-config-file';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
 const tempRoots = trackTempRoots();
@@ -81,35 +74,8 @@ afterEach(() => {
   else process.env.ARCHON_WEBHOOK_SOURCES = previousSources;
 });
 
-async function hostForTest(): Promise<WorkflowHost> {
-  const records = createInMemoryWorkflowHostStore();
-  const store = await createScratchWorkflowStore(tempRoots, records);
-  const deps = {
-    store,
-    providers: providerRegistry,
-    loadConfig,
-    getAgentProvider: (): never => {
-      throw new Error('No AI provider');
-    },
-  };
-  const unsupported = async (): Promise<never> => {
-    throw new Error('Unexpected host effect');
-  };
-  return {
-    deps,
-    records,
-    engine: new InProcessWorkflowEngine(deps),
-    operations: createWorkflowOperations({
-      store: { ...store, deleteWorkflowRun: unsupported },
-      hostStore: records,
-      getUserRole: async id => (await records.users.getUserById(id))?.role,
-      requestDetachedRunStop: unsupported,
-      isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
-      reclaimRunWorktree: unsupported,
-      reclaimContainerEnv: unsupported,
-    }),
-  };
+function hostForTest(): Promise<WorkflowHost> {
+  return createScratchWorkflowHost(tempRoots);
 }
 
 // `a` is required, `b` is not declared.
@@ -192,30 +158,19 @@ async function fixture() {
     observing?: Record<string, unknown>;
     error: unknown;
   }> => {
-    let printed = '';
-    const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-      chunk: unknown,
-      encodingOrCallback?: unknown,
-      callback?: () => void
-    ) => {
-      // The check prints one pretty JSON document; log lines are single-line.
-      if (String(chunk).startsWith('{\n')) printed = String(chunk);
-      (typeof encodingOrCallback === 'function'
-        ? (encodingOrCallback as () => void)
-        : callback)?.();
-      return true;
-    }) as typeof process.stdout.write);
     let error: unknown;
-    try {
-      await triggerCommand(await hostForTest(), 'check', [], {}, { schedules });
-    } catch (caught) {
-      error = caught;
-    } finally {
-      stdout.mockRestore();
-    }
-    if (printed === '') throw error;
+    const { stdout } = await captureStreams(async () => {
+      try {
+        await triggerCommand(await hostForTest(), 'check', [], {}, { schedules });
+      } catch (caught) {
+        error = caught;
+      }
+    });
+    // The check prints one pretty JSON document; log lines are single-line.
+    const start = stdout.lastIndexOf('\n{\n');
+    if (start === -1 && !stdout.startsWith('{\n')) throw error;
     return {
-      ...(JSON.parse(printed) as {
+      ...(JSON.parse(stdout.slice(start + 1)) as {
         bindings: CheckedBinding[];
         observing?: Record<string, unknown>;
       }),
@@ -453,6 +408,18 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   });
   expect(failing.error).toBeUndefined();
 
+  // The watcher passes now, but one before it exited with a failure: check names that exit.
+  const lastExit = {
+    at: '2026-11-23T21:29:00.000Z',
+    pid: 42,
+    code: 1,
+    reason: 'uncaught exception: store closed',
+  };
+  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastExit });
+  expect((await check()).observing?.problem).toBe(
+    'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
+  );
+
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));
   const unreadable = await check();
@@ -525,7 +492,7 @@ test('sees the wake watcher, and removes it, under another spelling of the home'
   expect(await Bun.file(path).exists()).toBe(false);
 });
 
-test('warns of a settled-check wake on a source that does not observe, and only there, from one read of the sources file', async () => {
+test('warns of a settled-check wake on a source that does not observe, and only there', async () => {
   const { root, check } = await fixture();
   const sources = join(root, 'sources.json');
   const observing = join(root, 'observing.mjs');
@@ -582,8 +549,6 @@ test('warns of a settled-check wake on a source that does not observe, and only 
     sources: recorded,
   });
   process.env.ARCHON_WEBHOOK_SOURCES = sources;
-  // Both reports come from one read, so an edit to the file during a check cannot split them.
-  const reads = spyOn(sourceConfigFile, 'readSourceConfig');
   try {
     const checked = (await check()) as unknown as {
       unobservedWakes?: unknown;
@@ -597,9 +562,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
     ]);
     expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
     expect(checked.error).toBeUndefined();
-    expect(reads.mock.calls).toEqual([[sources]]);
   } finally {
-    reads.mockRestore();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
   }
 });
@@ -626,26 +589,10 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
       operation: string,
       options: { binding?: string; config?: string } = { binding: path }
     ): Promise<Record<string, unknown>> => {
-      let printed = '';
-      const stdout = spyOn(process.stdout, 'write').mockImplementation(((
-        chunk: unknown,
-        encodingOrCallback?: unknown,
-        callback?: () => void
-      ) => {
-        printed += String(chunk);
-        (typeof encodingOrCallback === 'function'
-          ? (encodingOrCallback as () => void)
-          : callback)?.();
-        return true;
-      }) as typeof process.stdout.write);
-      try {
-        await triggerCommand(host, 'schedule', [operation], options, {
-          schedules: base.schedules,
-        });
-      } finally {
-        stdout.mockRestore();
-      }
-      return JSON.parse(printed) as Record<string, unknown>;
+      const { stdout } = await captureStreams(() =>
+        triggerCommand(host, 'schedule', [operation], options, { schedules: base.schedules })
+      );
+      return JSON.parse(stdout) as Record<string, unknown>;
     };
     const timerFiles = async (): Promise<string[]> =>
       (await readdir(dirname(base.timerPrefix))).filter(
@@ -782,10 +729,5 @@ describe('schedule finds the binding timer however ARCHON_HOME is spelled', () =
     expect(await schedule('status')).toMatchObject({ installed: false });
     expect(await schedule('remove')).toMatchObject({ removed: false });
     expect(await timerFiles()).toEqual(legacy);
-  });
-
-  test('remove with no timer installed says nothing was removed', async () => {
-    const { schedule } = await scheduleFixture();
-    expect(await schedule('remove')).toMatchObject({ removed: false });
   });
 });

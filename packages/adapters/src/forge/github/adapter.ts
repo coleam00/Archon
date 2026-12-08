@@ -19,7 +19,7 @@ import {
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
-import { executionUserOf, type RunActor } from '@archon/core/operations/run-authorization';
+import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
@@ -113,6 +113,11 @@ export class GitHubAdapter implements IPlatformAdapter {
    */
   getAuthMode(): 'pat' | 'app' {
     return this.auth.kind;
+  }
+
+  /** The GitHub host this adapter serves: github.com, or the one `GITHUB_URL` names. */
+  getGitHubHost(): GitHubHost {
+    return this.github;
   }
 
   /**
@@ -305,7 +310,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       if (isCheckRunCompletedEvent(decoded)) await signalCheckRunWaits(decoded, this.github.host);
     } else {
       // Chat execution is asynchronous; source-plugin receipt acceptance has its own endpoint.
-      void this.handleWebhook(payload, signature, deliveryId, eventName).catch((error: unknown) => {
+      void this.handleWebhook(decoded, deliveryId, eventName).catch((error: unknown) => {
         getLog().error(
           { err: error as Error, deliveryId, eventName },
           'github.conversational_webhook_failed'
@@ -316,34 +321,13 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Handle incoming webhook event
+   * Handle a webhook event `receiveWebhook` has verified and decoded; `check_run` never
+   * reaches here.
    * @param deliveryId - GitHub's X-GitHub-Delivery GUID; dedup fallback when
    *   the payload carries no comment identity
    * @param githubEvent - GitHub's X-GitHub-Event delivery type
    */
-  async handleWebhook(
-    payload: string,
-    signature: string,
-    deliveryId?: string,
-    githubEvent?: string
-  ): Promise<void> {
-    if (!this.verifySignature(payload, signature)) {
-      getLog().error(
-        { attemptId: randomUUID(), reason: 'invalid_signature' },
-        'github.invalid_webhook_signature'
-      );
-      return;
-    }
-
-    const decoded = JSON.parse(payload) as unknown;
-    if (githubEvent === 'check_run') {
-      if (isCheckRunCompletedEvent(decoded)) {
-        await signalCheckRunWaits(decoded, this.github.host);
-      } else {
-        getLog().debug('github.check_run_ignored');
-      }
-      return;
-    }
+  async handleWebhook(decoded: unknown, deliveryId?: string, githubEvent?: string): Promise<void> {
     const event = decoded as WebhookEvent;
 
     if (!this.allowlist.allows(event.sender?.login)) {
@@ -425,7 +409,13 @@ export class GitHubAdapter implements IPlatformAdapter {
     // the comment author when present so individual reviewers get their own row.
     const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
-    this.comments.rememberActor(conversationId, executionUserOf(actor).userId);
+    this.comments.rememberActor(conversationId, actor.kind === 'user' ? actor.userId : undefined);
+    if (actor.kind === 'unresolved') {
+      // Before the project is registered or cloned and the conversation is stored.
+      const refusal = new UserLookupFailedError(actor.error);
+      await this.reportFailure(conversationId, refusal, 'github.sender_lookup_failed');
+      return;
+    }
 
     const {
       codebase,
@@ -522,7 +512,7 @@ export class GitHubAdapter implements IPlatformAdapter {
 /**
  * Resolve a GitHub login to an Archon user, creating it on first sight.
  * Resolution failure must not drop the webhook: warn-log and continue with an
- * unresolved actor, so the conversation/run rows fall back to NULL.
+ * unresolved actor, which the caller answers on the thread.
  */
 async function resolveArchonUser(login: string | undefined): Promise<RunActor> {
   if (!login) return { kind: 'unidentified' };

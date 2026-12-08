@@ -26,6 +26,15 @@ interface WorkflowChecks {
    */
   providers: CheckResult;
   allowEmptyProviderInventory: boolean;
+  /**
+   * The providers this install selects as doctor sees it: the install default and the
+   * user-scope default, every
+   * provider a tier or alias binds, and every provider a discovered workflow node resolves
+   * to. `undefined` when doctor cannot know (a workflow file did not load, the stored
+   * preferences cannot be used, or a workflow did not resolve); the caller then diagnoses
+   * every provider.
+   */
+  selectedProviders: ReadonlySet<string> | undefined;
 }
 
 const providers = (status: CheckResult['status'], message: string): CheckResult => ({
@@ -49,6 +58,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       files: files('skip', 'config did not load'),
       providers: providers('skip', 'config did not load'),
       allowEmptyProviderInventory: false,
+      selectedProviders: undefined,
     };
   }
   let discovered: Discovered;
@@ -59,6 +69,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       files: files('fail', error instanceof Error ? error.message : String(error)),
       providers: providers('skip', 'workflows were not discovered'),
       allowEmptyProviderInventory: false,
+      selectedProviders: undefined,
     };
   }
   const { workflows, errors } = discovered;
@@ -66,37 +77,51 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     errors.length > 0
       ? files('fail', errors.map(error => `${error.filename}: ${error.error}`).join('\n'))
       : files('pass', `${workflows.length} workflow(s) load`);
-  const withProviders = (check: CheckResult, allowEmptyProviderInventory = false) => ({
+  const withProviders = (
+    check: CheckResult,
+    selectedProviders: ReadonlySet<string> | undefined,
+    allowEmptyProviderInventory = false
+  ): WorkflowChecks => ({
     files: filesCheck,
     providers: check,
     allowEmptyProviderInventory,
+    selectedProviders,
   });
   const userAiPrefs = await readUserAiPrefs(readInstallUserAiPrefs);
   const problems = userAiPrefsProblems(userAiPrefs);
-  const hasDefault = config.assistant !== undefined;
-  const defaultConfigured = providers('skip', 'default provider configured');
-  if (hasDefault && problems.length === 0) return withProviders(defaultConfigured);
   let aiProfile: ResolvedAiProfile;
   try {
     aiProfile = buildBaseAiProfile(userAiPrefs, config);
   } catch (error) {
-    return withProviders(providers('fail', error instanceof Error ? error.message : String(error)));
+    return withProviders(
+      providers('fail', error instanceof Error ? error.message : String(error)),
+      undefined
+    );
   }
+  const selection = resolveSelectedProviders(config, workflows, aiProfile);
+  // A file that did not load, or a stored binding that cannot be used, may select any provider.
+  const selectedProviders =
+    selection.ok && errors.length === 0 && problems.length === 0 ? selection.providers : undefined;
   const prefsCheck = checkUserAiPrefs(config, workflows, aiProfile, problems);
   const withPrefs = (check: CheckResult, allowEmptyProviderInventory = false) =>
     withProviders(
       prefsCheck && (prefsCheck.status === 'fail' || check.status !== 'fail') ? prefsCheck : check,
+      selectedProviders,
       allowEmptyProviderInventory
     );
-  if (hasDefault) return withPrefs(defaultConfigured);
-  const selection = checkProviderSelection(config, workflows, aiProfile);
-  if (selection.check.status === 'pass' && errors.length > 0)
+  if (config.assistant !== undefined)
+    return withPrefs(providers('skip', 'default provider configured'));
+  const check = checkProviderSelection(selection);
+  if (check.status === 'pass' && errors.length > 0)
     // A file that did not load may still need a provider, so do not vouch for an empty inventory.
     return withPrefs(providers('skip', 'not every workflow file loaded; see Workflow files'));
-  return withPrefs(selection.check, selection.allowEmptyProviderInventory);
+  return withPrefs(check, selection.ok && !selection.workflowNeedsProvider);
 }
 
-/** What is wrong with the user's stored AI preferences, each with its repair. */
+/**
+ * What is wrong with the user's stored AI preferences, each with its repair. When the stored
+ * tiers or aliases are not valid, only the first of those, as a run is refused with.
+ */
 function userAiPrefsProblems(userAiPrefs: UserAiPrefsLayer | UserAiPrefsError): string[] {
   if (!(userAiPrefs instanceof UserAiPrefsError)) {
     const { unusable, unusableDefault } = userAiPrefs;
@@ -138,50 +163,63 @@ function checkUserAiPrefs(
 type MergedConfig = Awaited<ReturnType<typeof loadMergedConfig>>;
 type Discovered = Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
 
-/** Without a default provider, fails on the first workflow that needs one. */
-function checkProviderSelection(
+type ProviderSelection =
+  | { ok: true; providers: ReadonlySet<string>; workflowNeedsProvider: boolean }
+  | { ok: false; error: unknown; workflowName: string };
+
+/**
+ * The providers the profile and the discovered workflows select. A workflow node resolves its
+ * provider the way a run's preflight does; the first workflow that does not resolve stops it.
+ */
+function resolveSelectedProviders(
   config: MergedConfig,
   workflows: Discovered['workflows'],
   aiProfile: ResolvedAiProfile
-): { check: CheckResult; allowEmptyProviderInventory: boolean } {
-  const result = (
-    status: CheckResult['status'],
-    message: string,
-    allowEmptyProviderInventory = false
-  ) => ({ check: providers(status, message), allowEmptyProviderInventory });
-  try {
-    let needsProvider = false;
-    for (const { workflow } of workflows) {
-      try {
-        const scope = resolveWorkflowModelScope(
-          workflow,
-          config.assistant,
-          assistantModelDefaults(config),
-          aiProfile
-        );
-        needsProvider =
-          collectRunCredentialRequirements(providerRegistry, workflow, {
-            config,
-            aiProfile,
-            scope,
-          }).length > 0 || needsProvider;
-      } catch (error) {
-        if (error instanceof NoDefaultProviderError)
-          return result(
-            'fail',
-            `${workflow.name} needs a default provider. Run \`archon ai default <provider>\` or \`archon setup\`.`
-          );
-        throw error;
+): ProviderSelection {
+  // Both defaults count: a user-scope default rebinds tiers and aliases, but a workflow
+  // without its own provider still runs on the install default, `config.assistant`.
+  const selected = new Set<string>(
+    [
+      config.assistant,
+      aiProfile.defaultProvider,
+      ...Object.values(aiProfile.aliases).map(alias => alias.provider),
+    ].filter((id): id is string => id !== undefined)
+  );
+  let workflowNeedsProvider = false;
+  for (const { workflow } of workflows) {
+    try {
+      const scope = resolveWorkflowModelScope(
+        workflow,
+        config.assistant,
+        assistantModelDefaults(config),
+        aiProfile
+      );
+      for (const { provider } of collectRunCredentialRequirements(providerRegistry, workflow, {
+        config,
+        aiProfile,
+        scope,
+      })) {
+        selected.add(provider);
+        workflowNeedsProvider = true;
       }
+    } catch (error) {
+      return { ok: false, error, workflowName: workflow.name };
     }
-    return result(
-      'pass',
-      needsProvider
-        ? 'Workflows select their providers explicitly'
-        : 'Discovered workflows need no provider',
-      !needsProvider
-    );
-  } catch (error) {
-    return result('fail', error instanceof Error ? error.message : String(error));
   }
+  return { ok: true, providers: selected, workflowNeedsProvider };
+}
+
+/** Without a default provider, fails on the first workflow that needs one. */
+function checkProviderSelection(selection: ProviderSelection): CheckResult {
+  if (selection.ok)
+    return selection.workflowNeedsProvider
+      ? providers('pass', 'Workflows select their providers explicitly')
+      : providers('pass', 'Discovered workflows need no provider');
+  const { error, workflowName } = selection;
+  if (error instanceof NoDefaultProviderError)
+    return providers(
+      'fail',
+      `${workflowName} needs a default provider. Run \`archon ai default <provider>\` or \`archon setup\`.`
+    );
+  return providers('fail', error instanceof Error ? error.message : String(error));
 }

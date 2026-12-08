@@ -22,8 +22,12 @@ import { recordItemEnd } from '@archon/core/operations/item-ends';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { readItem } from '@archon/workflows/item-read';
-import { ItemWindowQueryError, readItemWindow } from '@archon/workflows/item-window';
+import { readItem, windowItemSchema } from '@archon/workflows/item-read';
+import {
+  ItemWindowQueryError,
+  itemWindowSchema,
+  readItemWindow,
+} from '@archon/workflows/item-window';
 import {
   ItemRulingNotFoundError,
   ItemRulingOutsideProjectError,
@@ -48,7 +52,6 @@ import {
   itemReadQuerySchema,
   itemReadResponseSchema,
   itemWindowQuerySchema,
-  itemWindowResponseSchema,
   itemRulingResponseSchema,
   itemEndRefusedResponseSchema,
   itemEndResponseSchema,
@@ -56,6 +59,12 @@ import {
   recordItemRulingBodySchema,
   withdrawItemRulingBodySchema,
 } from './schemas/workflow.schemas';
+
+/** GET /api/items/window response: a page of items, as `archon workflow items --json`. */
+// A listed item is its own component, so a client names it apart from the read of one item.
+const itemWindowResponseSchema = itemWindowSchema
+  .extend({ items: z.array(windowItemSchema.meta({ id: 'WindowItem' })) })
+  .meta({ id: 'ItemWindow' });
 
 const getItemRoute = createRoute({
   method: 'get',
@@ -78,7 +87,8 @@ const getItemWindowRoute = createRoute({
   method: 'get',
   path: '/api/items/window',
   tags: ['Workflows'],
-  summary: "A page of a project's items with a run started in a window, each read whole",
+  summary:
+    "A page of a project's items with a run started in a window, each read without usage coverage",
   request: { query: itemWindowQuerySchema },
   responses: {
     200: {

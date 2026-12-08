@@ -1,4 +1,6 @@
+import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
  * WorkflowStore adapter — bridges @archon/core DB modules to the
@@ -72,7 +74,7 @@ import type { IIsolationStore } from '@archon/isolation';
 import * as envVarDb from '../db/env-vars';
 import { getAgentProvider } from '../services/provider-admission';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
-import { loadConfig as loadMergedConfig } from '../config/config-loader';
+import { loadConfig as loadMergedConfig, loadGlobalConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
   createRunEndedStarts,
@@ -96,6 +98,7 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
+import { tokenReachFor } from '../github-auth/token-reach';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
@@ -323,6 +326,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
@@ -383,6 +387,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns,
+    listRunFailures: itemStopsDb.listRunFailures,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
@@ -432,7 +437,6 @@ export function createWorkflowStore(): IWorkflowStore {
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    getActiveWorkflowRunByPath: workflowDb.getActiveWorkflowRunByPath,
     listDueWorkflowContinuations: (now, limit = 25) =>
       workflowDb.listDueWorkflowContinuations(now, limit),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
@@ -501,7 +505,10 @@ export function initializeWorkflowGitHubAppAuth(
   if (registeredGitHubAppAuthProvider) return registeredGitHubAppAuthProvider;
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
-  const provider = createGitHubAppAuthProvider(config);
+  // Looked up on every mint in the process's loaded global config.
+  const provider = createGitHubAppAuthProvider(config, async (owner, repo) =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, owner, repo)
+  );
   registerGitHubAppAuthProvider(provider);
   return provider;
 }
@@ -583,6 +590,11 @@ export function createWorkflowDeps(
       endedCheckout,
       listItemAsks: id => store.listItemAsks(id),
     }),
+    runFailedStarts: createRunFailedStarts({
+      ...onBindings,
+      endedCheckout,
+      listItemAsks: id => store.listItemAsks(id),
+    }),
     asksCheckout: createAsksCheckout({
       ...onBindings,
       endedCheckout,
@@ -609,7 +621,7 @@ export function createWorkflowDeps(
           installCliShim: installGitHubCliShim,
         }
       : undefined,
-    // Per-user token policy (PR-C): when per-user mode is on, route a run's
+    // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.
     ...(credentialStore === 'database'

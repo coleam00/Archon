@@ -1,7 +1,7 @@
 import { type ProviderRegistry, requireProvider } from '@archon/provider-contract';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { TerminalStatusWriteError } from './terminal-status-write';
 import { prepareWorkflowRunFailure } from './workflow-run-failure';
@@ -27,6 +27,7 @@ import {
   resumeCallInput,
   resumableStore,
   capturedRun,
+  opsCwd,
 } from './engine-contract-fixtures';
 
 interface WorkflowEngineContractObservations {
@@ -42,6 +43,9 @@ export function runWorkflowEngineContractTests(
     // Registered here, in the calling test file's scope: a hook registered while this shared
     // module is first imported would clean up after one importing file only.
     const trackTempRoot = trackTempRoots();
+    beforeEach(() => {
+      trackTempRoot(opsCwd());
+    });
 
     it('submits a fresh run with constructor-bound dependencies', async () => {
       const createdRuns: Record<string, unknown>[] = [];
@@ -95,6 +99,22 @@ export function runWorkflowEngineContractTests(
       });
       expect(await admission.settled).toMatchObject({ success: true });
       expect(created).toHaveLength(1);
+    });
+
+    // An embedding app names its own users; the engine neither looks them up nor needs one.
+    it('submits for a user id it has never seen', async () => {
+      const created: Parameters<IWorkflowStore['createWorkflowRun']>[0][] = [];
+      const store = makeStore({
+        createWorkflowRun: async input => {
+          created.push(input);
+          return makeRun({ user_id: input.origin?.userId ?? null });
+        },
+      });
+      const origin = { userId: 'embedding-app-user' };
+      expect(
+        await makeEngine(makeDeps(providers, store)).submit({ ...callInput(), origin })
+      ).toMatchObject({ success: true });
+      expect(created[0]?.origin).toEqual(origin);
     });
 
     it('allows a pending pre-created row on fresh submit', async () => {
@@ -274,7 +294,7 @@ export function runWorkflowEngineContractTests(
           expect(run).toEqual(resumed);
           entered.resolve();
           await ready.promise;
-          return { cwd: '/prepared', options: { codebaseId: 'prepared-codebase' } };
+          return { cwd: opsCwd(), options: { codebaseId: 'prepared-codebase' } };
         },
       });
       await entered.promise;
@@ -282,8 +302,36 @@ export function runWorkflowEngineContractTests(
       ready.resolve();
       const admission = await pending;
       await admission.settled;
-      expect(executionCwd).toBe('/prepared');
+      expect(executionCwd).toBe(opsCwd());
       expect(executionCodebase).toBe('prepared-codebase');
+    });
+
+    it('fails the admitted run, and executes nothing, when preparation moves it to another checkout', async () => {
+      let failed: string | undefined;
+      let loaded = false;
+      const store = resumableStore({
+        resumeWorkflowRun: async () => makeRun(),
+        failWorkflowRun: async id => {
+          failed = id;
+          return { failed: true };
+        },
+      });
+      const engine = makeEngine(
+        makeDeps(providers, store, {
+          loadConfig: async () => {
+            loaded = true;
+            return defaultConfig();
+          },
+        })
+      );
+      await expect(
+        engine.resume({
+          ...resumeCallInput(),
+          run: makeRun({ status: 'failed' }),
+          prepareExecution: async () => ({ cwd: '/held-by-another-run' }),
+        })
+      ).rejects.toThrow('checkout it recorded');
+      expect([failed, loaded]).toEqual(['run-123', false]);
     });
 
     it.each(['setup', ...RESUME_FORBIDDEN_OPTIONS])(
@@ -313,7 +361,7 @@ export function runWorkflowEngineContractTests(
             run: makeRun({ status: 'paused' }),
             prepareExecution: async () => {
               if (field === 'setup') throw new Error('setup rejected');
-              return { cwd: '/prepared', options: { [field]: {} } };
+              return { cwd: opsCwd(), options: { [field]: {} } };
             },
           })
         );

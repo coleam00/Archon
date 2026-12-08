@@ -90,7 +90,8 @@ function assertPausable(run: WorkflowRun): void {
  * cannot be asked from here, is refused unchanged.
  */
 async function assertOwnerAnswers(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.isRunOwnerAnswering(run.id))) return;
+  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.probeRunOwner(run.id)) === 'answers')
+    return;
   const recorded = readExecutionOwner(run.metadata);
   const where = unreachableOwner(recorded);
   if (where !== undefined) {

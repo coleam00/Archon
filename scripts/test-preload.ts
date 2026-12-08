@@ -1,11 +1,16 @@
 // `bun test` preload for the repo root and every package with tests (enforced by
 // scripts/bun-test-command.test.ts). Bun reads bunfig.toml only from the cwd, so each
 // of them registers this file itself.
-import { afterAll } from 'bun:test';
+import { afterAll, afterEach } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { getArchonHome } from '@archon/paths/archon-paths';
+import {
+  installNetworkGuard,
+  NETWORK_GUARD_ENV,
+  takeNetworkViolations,
+} from '@archon/paths/network-guard';
 import { removeTempTree } from '@archon/paths/test-utils';
 
 // Tests never send telemetry. A test that covers telemetry re-enables it in its own
@@ -45,6 +50,36 @@ if (getArchonHome() !== testArchonHome) {
     `test preload: getArchonHome() resolves to ${getArchonHome()}, not the scratch home ${testArchonHome}`
   );
 }
+
+// Bun.spawn without `env` gives a child the environment this process started with, not
+// process.env as this preload changed it, so such a child would get the operator's home and
+// no network guard. Default it to process.env.
+for (const name of ['spawn', 'spawnSync'] as const) {
+  const real = Bun[name] as (...args: unknown[]) => unknown;
+  Object.assign(Bun, {
+    [name]: (first: unknown, options?: { env?: unknown }): unknown =>
+      Array.isArray(first)
+        ? real(first, { ...options, env: options?.env ?? process.env })
+        : real({ ...(first as object), env: (first as { env?: unknown }).env ?? process.env }),
+  });
+}
+
+// Tests reach only loopback and local sockets unless a file calls allowNetwork(); every Bun
+// child of the run, the Claude Code binary included, loads the same guard (#6995). Recorded
+// refusals are raised here because code under test may swallow its own network errors.
+process.env[NETWORK_GUARD_ENV] = 'blocked';
+// `--preload=<path>`, not two words: with a space, `bun test` in a child reads `test` as a script.
+process.env.BUN_OPTIONS = `--preload=${join(dirname(require.resolve('@archon/paths/network-guard')), 'network-guard-preload.ts')}`;
+installNetworkGuard();
+afterEach(() => {
+  const refused = takeNetworkViolations();
+  if (refused.length === 0) return;
+  throw new Error(
+    `The test tried ${String(refused.length)} network request(s) the test network guard refused:\n` +
+      refused.map(target => `  - ${target}`).join('\n') +
+      '\n\nStub the client, serve a fixture on 127.0.0.1, or call allowNetwork() from @archon/paths/test-utils.'
+  );
+});
 
 afterAll(async () => {
   await removeTempTree(testArchonHome);

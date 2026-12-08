@@ -1,6 +1,13 @@
 import { join } from 'path';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
+import { getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import type { CheckResult } from './doctor-check';
+import {
+  configuredChatPlugins,
+  configuredForgePlugins,
+  type ConfiguredPlugin,
+} from './configured-plugins';
 
 /** The config-file view `archon doctor` reports from. */
 export interface ConfigFilesReport {
@@ -56,6 +63,43 @@ export async function checkConfigFiles(
     return { label, status: 'warn', message: `valid, but ignores: ${report.ignored.join('; ')}` };
   }
   return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
+}
+
+async function checkConfiguredPlugins(
+  label: string,
+  read: () => Promise<ConfiguredPlugin[]>
+): Promise<CheckResult> {
+  let entries: ConfiguredPlugin[];
+  try {
+    entries = await read();
+  } catch (err) {
+    return { label, status: 'fail', message: (err as Error).message };
+  }
+  const problems = entries.flatMap(entry =>
+    'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
+  );
+  const named = entries.flatMap(entry =>
+    'plugin' in entry ? [`${entry.plugin} (${entry.source}, command ${entry.command})`] : []
+  );
+  const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
+  return problems.length > 0
+    ? { label, status: 'fail', message: `${problems.join('; ')}${listed}` }
+    : { label, status: 'pass', message: `valid${listed}` };
+}
+
+/** Report a `forge:` block that every use of the forge would refuse, with the same error. */
+export function checkForgeConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  return checkConfiguredPlugins('Forge config', () =>
+    configuredForgePlugins(getArchonConfigPath(getArchonHome(env)))
+  );
+}
+
+/** Report each `chat.plugins` entry the server would refuse before starting it. */
+export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  const home = getArchonHome(env);
+  return checkConfiguredPlugins('Chat config', () =>
+    configuredChatPlugins(getArchonConfigPath(home), getPluginsPath(home))
+  );
 }
 
 /**

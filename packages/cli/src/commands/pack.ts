@@ -72,8 +72,8 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine } from './pack-copies';
-import { assertEventAtLimit, assertWakeInputs } from './pack-binding-inputs';
+import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
+import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
@@ -314,9 +314,6 @@ function limitFields(
             ...(limit.reset_on === undefined
               ? {}
               : { resetOn: workflowNameFor(pack, id, limit.reset_on) }),
-            ...(limit.at_limit === undefined
-              ? {}
-              : { atLimit: workflowNameFor(pack, id, limit.at_limit) }),
           },
         }),
     ...(grants === undefined ? {} : { grants: bindingName(target, grants) }),
@@ -411,6 +408,7 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
     throw new Error(
@@ -640,7 +638,6 @@ async function generateChecked(
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
-      assertEventAtLimit(item, pack.workflows);
       if (check !== undefined && 'runEnded' in check) ended.push({ id, check });
       if (check !== undefined && 'asksSettled' in check) asks.push({ id, check });
       generated.push(item);

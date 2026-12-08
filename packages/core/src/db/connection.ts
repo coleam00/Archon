@@ -36,9 +36,7 @@ let dialect: SqlDialect | null = null;
  *
  * Exported because a caller that needs to know whether the registry EXISTS must
  * test the same path this module opens — deriving it independently means a future
- * relocation silently answers about the wrong file. `scripts/migrate-state-dir.ts`
- * is that caller: it skips a read-only lookup when the file is absent, and a stale
- * path there would send a migration to the wrong destination without erroring.
+ * relocation silently answers about the wrong file.
  */
 export function getSqliteDbPath(): string {
   return join(getArchonHome(), 'archon.db');

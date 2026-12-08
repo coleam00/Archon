@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import { validateCommand, terminateTree } from '@archon/paths/plugin-process';
 import type { PluginMetadata } from './operations';
 export const FORGE_PLUGIN_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -67,6 +68,8 @@ export async function runPluginProcess(
     env: NodeJS.ProcessEnv;
     stdin?: string;
     token?: string;
+    /** The remote address in `stdin`; its credentials are masked in stderr. */
+    remote?: string | null;
     forge?: PluginMetadata['forge'];
     timeoutMs?: number;
     maxOutputBytes?: number;
@@ -186,7 +189,10 @@ export async function runPluginProcess(
           launched,
           exitCode,
           stdout: redactToken(Buffer.concat(stdout).toString('utf8'), options.token),
-          stderr: redactToken(Buffer.concat(stderr).toString('utf8'), options.token),
+          stderr: maskRemoteCredentialsInText(
+            redactToken(Buffer.concat(stderr).toString('utf8'), options.token),
+            options.remote ? [options.remote] : []
+          ),
           timedOut,
           outputExceeded,
           ...(spawnError ? { spawnError: redactToken(spawnError, options.token) } : {}),

@@ -1,5 +1,7 @@
+import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { createLogger } from '@archon/paths';
-import { parseGitRemote } from '@archon/paths/git-remote';
+import { GH_ENTERPRISE_TOKEN_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
+import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
 import { removeArtifactFile, writeArtifactFile } from './artifact-writes';
 import {
@@ -27,28 +29,37 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * The `owner/repo` of a codebase's stored remote, which is the raw
  * `git remote get-url origin` value for locally registered repos. Returns null
- * when the host is not github.com so the caller can fall through to
- * env-inheritance.
+ * when the remote is not on the GitHub host (`github`: github.com, or the
+ * Enterprise Server `GITHUB_URL` names) so the caller can fall through to
+ * env-inheritance. The host name alone identifies the repository: an SSH remote
+ * of the same server names it too.
  *
- * Throws when the remote is on github.com but is not exactly `owner/repo`, and
+ * Throws when the remote is on the GitHub host but is not exactly `owner/repo`, and
  * when an http(s) remote cannot be read, since an HTTP client may still reach
  * github.com through it: falling through there would let nodes run on whatever
  * GitHub credential the host process holds instead of the App installation token.
  * The remote is never in the error: it can embed credentials in its userinfo.
  */
-function githubAppRepository(remote: string): { owner: string; repo: string } | null {
+function githubAppRepository(
+  remote: string,
+  github: GitHubHost
+): { owner: string; repo: string } | null {
   const parsed = parseGitRemote(remote);
   if (parsed.kind === 'unrecognized') {
     if (/^\s*https?:/i.test(remote)) throw new Error('Codebase repository URL cannot be read');
     return null;
   }
   const { host, segments } = parsed.remote;
-  if (host !== 'github.com' && host !== 'www.github.com') return null;
+  const githubName = new URL(github.webUrl).hostname;
+  if (host !== githubName && !(githubName === 'github.com' && host === 'www.github.com'))
+    return null;
   const [owner, name, ...rest] = segments;
   // The parser strips only a lowercase suffix; no GitHub repository name ends in `.GIT`.
   const repo = name?.replace(/\.git$/i, '');
-  if (!owner || !repo || rest.length > 0) {
-    throw new Error('Codebase repository URL is on github.com but names no owner/repo');
+  // `?` and `#` are literal in an SSH path, but no GitHub name holds one; the text after
+  // it may be a credential, which a lookup by that name would log.
+  if (!owner || !repo || rest.length > 0 || /[?#]/.test(owner + repo)) {
+    throw new Error('Codebase repository URL is on the GitHub host but names no owner/repo');
   }
   return { owner, repo };
 }
@@ -74,9 +85,7 @@ export async function resolveWorkflowGithubEnvironment(
   environment: WorkflowEnvironment
 ): Promise<WorkflowEnvironment> {
   const installation = await resolveAppInstallationForWorkflow(deps, codebase);
-  const bot: Record<string, string> = installation
-    ? { GH_TOKEN: installation.token, GITHUB_TOKEN: installation.token }
-    : {};
+  const bot: Record<string, string> = installation ? appTokenEnv(installation) : {};
   const { env: user, protectedKeys: userProtectedKeys } = await resolveUserGithubEnvForWorkflow(
     deps,
     userId
@@ -99,20 +108,42 @@ export async function resolveWorkflowGithubEnvironment(
   };
 }
 
+interface AppInstallation {
+  token: string;
+  repo: string;
+  remote: string;
+  app: GithubApp;
+  github: GitHubHost;
+}
+
+/**
+ * The installation token in the keys gh reads for the GitHub host: GH_TOKEN and
+ * GITHUB_TOKEN always (git's helper and most tools read them), and the Enterprise
+ * keys too on an Enterprise Server, where gh reads only those.
+ */
+function appTokenEnv({ token, github }: AppInstallation): Record<string, string> {
+  const keys = ['GH_TOKEN', 'GITHUB_TOKEN'];
+  if (ghTokenKeysForHost(new URL(github.webUrl).hostname) === GH_ENTERPRISE_TOKEN_KEYS)
+    keys.push(...GH_ENTERPRISE_TOKEN_KEYS);
+  return Object.fromEntries(keys.map(key => [key, token]));
+}
+
 async function resolveAppInstallationForWorkflow(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined
-): Promise<{ token: string; repo: string; app: GithubApp } | undefined> {
+): Promise<AppInstallation | undefined> {
   const app = deps.githubApp;
   if (!codebase || !app) return undefined;
   const record = typeof codebase === 'string' ? await deps.store.getCodebase(codebase) : codebase;
   if (!record?.repository_url) return undefined;
-  const parsed = githubAppRepository(record.repository_url);
+  const github = resolveGitHubHost();
+  const parsed = githubAppRepository(record.repository_url, github);
   if (!parsed) return undefined;
   const token = await app.resolveInstallationToken(parsed.owner, parsed.repo);
   if (!token) throw new Error('GitHub App token resolution returned no installation token');
-  getLog().debug({ owner: parsed.owner, repo: parsed.repo }, 'workflow.bot_github_token_injected');
-  return { token, repo: `${parsed.owner}/${parsed.repo}`, app };
+  const remote = maskRemoteCredentials(record.repository_url);
+  getLog().debug({ remote }, 'workflow.bot_github_token_injected');
+  return { token, repo: `${parsed.owner}/${parsed.repo}`, remote, app, github };
 }
 
 /**
@@ -126,14 +157,14 @@ async function resolveAppInstallationForWorkflow(
  * so a PATH key here would sit beside the inherited `Path`.
  */
 function resolveGithubCliShimEnv(
-  installation: { repo: string; app: GithubApp },
+  installation: AppInstallation,
   runPath: string | undefined
 ): Record<string, string> {
   const port = process.env.ARCHON_PORT;
   if (process.platform === 'win32' || !port) {
     getLog().warn(
       {
-        repo: installation.repo,
+        remote: installation.remote,
         reason: process.platform === 'win32' ? 'windows_unsupported' : 'archon_port_unset',
       },
       'workflow.gh_token_refresh_unavailable'
@@ -146,6 +177,7 @@ function resolveGithubCliShimEnv(
     PATH: basePath ? `${shimDir}${delimiter}${basePath}` : shimDir,
     ARCHON_PORT: port,
     ARCHON_GITHUB_APP_REPO: installation.repo,
+    ARCHON_GITHUB_APP_URL: installation.github.webUrl,
   };
 }
 

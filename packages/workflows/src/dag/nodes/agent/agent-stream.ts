@@ -85,6 +85,8 @@ export interface AgentPassContext {
   onStaleResume?: () => Promise<void>;
   /** The attempt's messages to a stalled session; each pass opens its own channel. */
   stallMessenger: ReturnType<typeof createStallMessenger>;
+  /** Records the attempt's waits for a provider slot (`slotWaitRecorder`). */
+  recordSlotWait: (event: ProviderAdmissionEvent) => void;
 }
 
 /**
@@ -213,7 +215,7 @@ export async function runStreamPass(
   const stallMessages = pc.stallMessenger.openPass();
   const providerEvents = createPassEventHandler(pc, state, stallMessages);
   const shouldStopStream = stopCheck(pc, state, providerEvents, stallMessages);
-  const admission = admissionWait();
+  const admission = admissionWait(pc.recordSlotWait);
   const watchdogResets = createWatchdogResetRecorder(
     pc.ctx.logDir,
     pc.ctx.workflowRun.id,
@@ -300,6 +302,7 @@ function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   }
   state.batchMessages.length = 0; // else a failed attempt's prose flushes during reask
   state.costUsd = undefined;
+  state.numTurns = undefined;
   state.passSawResult = false;
   state.awaitingSettlement = false;
   state.tokens = undefined;

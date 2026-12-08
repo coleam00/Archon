@@ -86,6 +86,7 @@ mock.module('@archon/paths', () => ({
 // --- Mock git (no real repo needed) ---
 export const detectDefaultBranch = mock(async () => 'main');
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getDefaultBranch: detectDefaultBranch,
   getDefaultRemote: mock(async () => 'origin'),
   toRepoPath: mock((p: string) => p),
@@ -341,7 +342,7 @@ nodes:
 `;
 
 /** Child that succeeds echoing its arg, but fails (exit 3) on the item "boom". Read-only,
- *  so N of these share the parent checkout without contending for the path lock. */
+ *  so N of these share the parent checkout without holding each other out. */
 export const fanChildCond = `
 name: fan-child-cond
 description: fails on the item "boom", echoes otherwise

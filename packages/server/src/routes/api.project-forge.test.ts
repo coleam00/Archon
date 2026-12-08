@@ -14,6 +14,7 @@ import type {
   RepoOverview,
 } from '@archon/forge/operations';
 import { dispatchForge } from '@archon/forge/dispatch';
+import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
   createProjectForgeReader,
   projectCredentialEnv,
@@ -360,6 +361,16 @@ describe('GET /api/codebases/{id}/forge', () => {
     expect((await undiscovered.get('archon')).body).toMatchObject({ kind: 'unresolved' });
     await undiscovered.get('archon');
     expect(undiscovered.discoveries()).toBe(2);
+  });
+
+  test('a forge config Archon refuses is shown with its file, key and reason', async () => {
+    const refusal = await hostForgeDiscovery(
+      { ARCHON_HOME: '/archon-home' },
+      { readConfig: async () => ({ hosts: { 'forge.example/git': 'github' } }) }
+    ).catch((error: unknown) => error as Error);
+    if (!(refusal instanceof Error)) throw new Error('the config was accepted');
+    const { body } = await answering({ discovery: refusal }).get('archon');
+    expect(body).toMatchObject({ kind: 'unresolved', error: { message: refusal.message } });
   });
 
   test('one read answers a project and user for a minute, and a failure is read again', async () => {

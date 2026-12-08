@@ -44,7 +44,7 @@ import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import { WorkflowEventCursorError, workflowEventCursor } from '@archon/workflows/store';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
-import { resolveRunActor } from './api-request-auth';
+import { authorizeRunAction, resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -410,7 +410,10 @@ export function registerRunAttentionRoutes(
           ...reports,
         });
       const selected = selectAttentionQueue(items, { scope, labels, order });
-      const ids = new Set(selected.map(item => heldRunOf(item)?.id));
+      // A run whose owner is gone has nothing to answer: its item is all there is to show.
+      const ids = new Set(
+        selected.flatMap(item => (item.kind === 'owner_lost' ? [] : (heldRunOf(item)?.id ?? [])))
+      );
       // A stalled run's row is running, not a pause to answer: the console shows it by its
       // lines, or as `owner_lost` once its owner is gone.
       const runs = splitAttentionRead(rows).values.filter(
@@ -512,10 +515,9 @@ export function registerRunAttentionRoutes(
   registerOpenApiRoute(labelRunAttentionRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) return apiError(c, 404, 'Workflow run not found');
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'respond');
+      const authorized = await authorizeRunAction(c, runId, 'respond', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       const body = getValidatedBody(c, labelAttentionBodySchema);
       const request = { occurrence: body.occurrence, set: body.set ?? {}, unset: body.unset ?? [] };
       try {

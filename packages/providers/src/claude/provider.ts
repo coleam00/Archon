@@ -24,10 +24,8 @@
  *   `CLAUDE_BIN_PATH` env or `assistants.claude.claudeBinaryPath` config;
  *   see ./binary-resolver.ts. In dev mode the resolver returns undefined
  *   and the SDK picks its bundled per-platform native binary (Mach-O/ELF/PE
- *   from `@anthropic-ai/claude-agent-sdk-<platform>` optional dep). Pre-0.2.x
- *   SDKs shipped `cli.js` in the package and dev mode resolved that JS file;
- *   the SDK switched to native binaries in the 0.2.x series. See
- *   `shouldPassNoEnvFile` for the implications on the `--no-env-file` flag.
+ *   from `@anthropic-ai/claude-agent-sdk-<platform>` optional dep). See
+ *   `shouldPassNoEnvFile` for the `--no-env-file` flag.
  */
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import type {
@@ -285,14 +283,9 @@ const BUN_JS_EXTENSIONS = ['.js', '.mjs', '.cjs'] as const;
  * its env autoload. For native Claude Code binaries the flag is meaningless
  * and, worse, gets handed to the binary which rejects unknown options.
  *
- * The dev-mode `cliPath === undefined` path used to imply "JS executable"
- * because the SDK shipped `cli.js` inside its package. SDK 0.2.x switched
- * to per-platform native binaries (e.g. `@anthropic-ai/claude-agent-sdk-darwin-arm64/claude`),
- * so dev mode now resolves to a native executable and the historical
- * `undefined → true` heuristic is unsafe. Only return `true` when we have
- * an explicit Bun-runnable JS path (`.js`/`.mjs`/`.cjs`) — i.e. when the
- * operator pointed Archon at a legacy Bun/Node-runnable cli script.
- * Otherwise return `false`.
+ * Dev mode (`cliPath === undefined`) resolves to the SDK's native binary, so
+ * only an explicit Bun-runnable JS path (`.js`/`.mjs`/`.cjs`) the operator
+ * pointed Archon at returns `true`.
  *
  * Safety: target-repo `.env` leaks are prevented by `stripCwdEnv()` in
  * `@archon/paths` (#1067), which deletes CWD `.env` keys from
@@ -388,23 +381,8 @@ function buildBaseClaudeOptions(
       const output = data.trim();
       if (!output) return;
       stderrLines.push(output);
-
-      const isError =
-        output.toLowerCase().includes('error') ||
-        output.toLowerCase().includes('fatal') ||
-        output.toLowerCase().includes('failed') ||
-        output.toLowerCase().includes('exception') ||
-        output.includes('at ') ||
-        output.includes('Error:');
-
-      const isInfoMessage =
-        output.includes('Spawning Claude Code') ||
-        output.includes('--output-format') ||
-        output.includes('--permission-mode');
-
-      if (isError && !isInfoMessage) {
-        getLog().error({ stderr: output }, 'subprocess_error');
-      }
+      // One fixed level: stderr is prose, and a failed turn already carries it as evidence.
+      getLog().debug({ stderr: output }, 'subprocess_stderr');
     },
   };
 }

@@ -842,80 +842,15 @@ describe('archon pack bindings: start limits', () => {
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
   });
 
-  // `fixture-escalate` takes the inputs `build` starts `fixture-build` with.
-  const atLimit = (workflow: string) =>
-    LIMITED.replace('reset_on: fixture-plan }', `reset_on: fixture-plan, at_limit: ${workflow} }`);
-  const writeEscalate = () =>
-    writeWorkflow(
-      join(cwd, '.archon', 'workflows', 'fixture'),
-      'fixture-escalate',
-      BUILD_WORKFLOW.replace('name: fixture-build', 'name: fixture-escalate')
-    );
-
-  it('writes the at-limit workflow by its installed name into the limit', async () => {
-    await writePack(atLimit('fixture-escalate'));
-    await writeEscalate();
-    await packCommand('bindings', ['fixture'], options());
-
-    const [planned] = await readRunEndedBindings(out);
-    expect(planned?.binding.limit).toMatchObject({
-      resetOn: 'fixture-plan',
-      atLimit: 'fixture-escalate',
-    });
-  });
-
-  it.each([
-    ['a workflow the pack does not provide', 'missing', "names workflow 'missing'"],
-    ["the binding's own workflow", 'fixture-build', 'would start its own workflow again'],
-    [
-      'a workflow that does not take its inputs',
-      'fixture-sweep',
-      "'fixture-sweep' declares no inputs",
-    ],
-  ])('refuses an at-limit workflow that is %s, writing nothing', async (_case, name, reason) => {
-    await writePack(atLimit(name));
-    await writeEscalate();
-    await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
-    expect(existsSync(out)).toBe(false);
-  });
-});
-
-describe('archon pack bindings: an event binding limit', () => {
-  // `opened` passes `number` from the event and `mode` as a literal.
-  const atLimit = (workflow: string) =>
-    DECLARATION.replace(
-      '    event:\n      kind: issue.lifecycle',
-      `    limit: { starts: 1, at_limit: ${workflow} }\n    event:\n      kind: issue.lifecycle`
-    );
-  const github = () => options({ repo: 'github.com/acme/widgets' });
-  const writeEscalate = () =>
-    writeWorkflow(
-      join(cwd, '.archon', 'workflows', 'fixture'),
-      'fixture-escalate',
-      'name: fixture-escalate\ndescription: d\ninputs:\n  number: { required: true }\n  mode: {}\nnodes:\n  - id: a\n    bash: echo hi\n'
-    );
-
-  it('writes an at-limit workflow that takes the binding inputs, read as generated', async () => {
-    // A repo literal reaches the check as the target resolves it, so a pack setting that
-    // allows only that host accepts it.
+  it('refuses to load a pack whose limit declares at_limit, naming the field', async () => {
     await writePack(
-      `inputs:\n  repo_host: { type: enum, values: [github.com] }\n${atLimit(
-        'fixture-escalate'
-      ).replace(
-        '      number: { event: subject.number }\n',
-        '      number: { event: subject.number }\n      repo_host: { repo: host }\n'
-      )}`
+      LIMITED.replace(
+        'reset_on: fixture-plan }',
+        'reset_on: fixture-plan, at_limit: fixture-plan }'
+      )
     );
-    await writeEscalate();
-    await packCommand('bindings', ['fixture'], github());
-    expect(existsSync(out)).toBe(true);
-  });
-
-  it('refuses an at-limit workflow that does not take its inputs, writing nothing', async () => {
-    await writePack(atLimit('fixture-build'));
-    await writeEscalate();
-    await expect(packCommand('bindings', ['fixture'], github())).rejects.toThrow(
-      "Binding 'opened' (limit.at_limit)"
+    await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(
+      `binding 'build' is invalid at 'limit': Unrecognized key: "at_limit"`
     );
     expect(existsSync(out)).toBe(false);
   });
@@ -1008,7 +943,6 @@ describe('archon pack bindings: --labellers', () => {
     ]);
     expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
     expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
-    logSpy.mockClear();
 
     await cli('--cwd', cwd, '--labellers', 'Wirasm, octo,wirasm', '--force');
 
@@ -1034,10 +968,6 @@ describe('archon pack bindings: --labellers', () => {
       { field: 'label.actor.login', in: ['Wirasm'] },
       actor,
     ]);
-    const printed: string[] = logSpy.mock.calls.flat().join('\n').split('\n');
-    expect(
-      printed.some(line => [...LABEL_BINDINGS, 'Wirasm', 'octo'].every(word => line.includes(word)))
-    ).toBe(true);
   });
 
   it('names the limited bindings in --json', async () => {
@@ -1175,9 +1105,11 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(existsSync(out)).toBe(false);
   });
 
-  it('with an installed copy too, the hint to use it drops --workflow-source, and following it works', async () => {
-    const source = await writePackFolder();
-    // The same pack installed as acme/fixture, the way `archon plugin add` leaves it.
+  /**
+   * The pack folder also installed as acme/fixture, the way `archon plugin add` leaves it,
+   * and a checkout whose discovery sees only that installed copy.
+   */
+  async function installCopy(source: string): Promise<void> {
     const pluginsDir = join(root, 'home', 'plugins');
     const id = 'acme/fixture';
     const commit = 'a'.repeat(40);
@@ -1203,6 +1135,11 @@ describe('archon pack: a pack folder as the workflow source', () => {
       join(cwd, '.archon', 'config.yaml'),
       'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
     );
+  }
+
+  it('with an installed copy too, the hint to use it drops --workflow-source, and following it works', async () => {
+    const source = await writePackFolder();
+    await installCopy(source);
 
     await packCommand('graph', ['fixture'], options({ workflowSource: source }));
     const printed = logSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
@@ -1213,6 +1150,101 @@ describe('archon pack: a pack folder as the workflow source', () => {
     const written = JSON.stringify(await readJson(await fileFor('sweep')));
     expect(written).toContain('acme/fixture:fixture-sweep');
     expect(written).not.toContain(source);
+  });
+
+  /**
+   * The fixture pack folder with a run-ended binding, which generation checks against its
+   * workflow source, so an installed-only key is refused there and not only at start.
+   */
+  async function writeRunEndedPackFolder(): Promise<string> {
+    const dir = await writePackFolder();
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'fixture',
+        description: 'd',
+        entrypoints: {
+          'fixture-plan': 'fixture-plan/fixture-plan.yaml',
+          'fixture-build': 'fixture-build/fixture-build.yaml',
+        },
+      })
+    );
+    await writeFile(join(dir, '.pack', 'pack.yaml'), RUN_ENDED_DECLARATION);
+    await writeWorkflow(dir, 'fixture-plan', PLAN_WORKFLOW);
+    await writeWorkflow(dir, 'fixture-build', BUILD_WORKFLOW);
+    return dir;
+  }
+
+  async function bindInstalledKey(workflowSource: string): Promise<string> {
+    const config = join(root, 'run.yaml');
+    await writeFile(config, 'assistants: {}\n');
+    const refused = await packCommand(
+      'bindings',
+      ['acme.fixture'],
+      options({ workflowSource, config })
+    ).then(
+      () => undefined,
+      (error: unknown) => (error as Error).message
+    );
+    if (refused === undefined) throw new Error('pack bindings did not refuse');
+    expect(existsSync(out)).toBe(false);
+    return refused;
+  }
+
+  it("names the folder's key once when the given key names only the installed copy", async () => {
+    const source = await writeRunEndedPackFolder();
+    await installCopy(source);
+
+    const refused = await bindInstalledKey(source);
+
+    // One line, in place of one refusal per binding and outcome.
+    expect(refused.split('\n')).toEqual([expect.stringContaining(`--workflow-source ${source}`)]);
+    expect(refused).toContain("'acme.fixture' names the installed copy");
+    expect(refused).toContain("name 'fixture'");
+  });
+
+  it("names the folder's key when its workflows fail to load, and keeps their load errors", async () => {
+    const source = await writeRunEndedPackFolder();
+    await installCopy(source);
+    await writeWorkflow(source, 'fixture-build', 'name: fixture-build\nnodes: [\n');
+
+    const refused = await bindInstalledKey(source);
+
+    expect(refused).toContain("name 'fixture'");
+    expect(refused).toContain('Discovery reported these load errors:\n');
+    expect(refused).toContain('fixture-build');
+    expect(refused).not.toContain("is not in the binding's workflow source");
+  });
+
+  it('keeps the per-binding refusal when the folder declares another owner than the installed key', async () => {
+    const source = await writeRunEndedPackFolder();
+    await installCopy(source);
+    const manifestFile = join(source, 'archon-plugin.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+    await writeFile(manifestFile, JSON.stringify({ ...manifest, owner: 'other' }));
+
+    const refused = await bindInstalledKey(source);
+
+    expect(refused).toContain("is not in the binding's workflow source");
+    expect(refused).not.toContain('is the folder of pack');
+  });
+
+  it('keeps the per-binding refusal when the source is not a pack folder', async () => {
+    await installCopy(await writeRunEndedPackFolder());
+    const source = join(root, 'plain-source');
+    await mkdir(join(source, '.archon'), { recursive: true });
+    await writeFile(
+      join(source, '.archon', 'config.yaml'),
+      'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
+    );
+
+    const refused = await bindInstalledKey(source);
+
+    expect(refused).toContain("Binding 'build'");
+    expect(refused).toContain("is not in the binding's workflow source");
+    expect(refused).not.toContain('is the folder of pack');
   });
 });
 

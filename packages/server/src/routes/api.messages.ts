@@ -12,9 +12,14 @@ import * as messageDb from '@archon/core/db/messages';
 import type { WebAdapter } from '../adapters/web';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
 import { DASHBOARD_STREAM } from '../adapters/web/transport';
-import { isConversationOwnershipEnforced } from '../auth';
+import { installHasDistinctUsers } from '../auth';
 import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
-import { authorizeConversation, authorizeDispatchConversation } from './api-request-auth';
+import {
+  authorizeConversation,
+  authorizeDispatchConversation,
+  authorizeWebConversation,
+} from './api-request-auth';
+import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import {
   apiError,
   getLog,
@@ -171,12 +176,10 @@ export function registerMessageRoutes(
     if (body instanceof Response) return body;
     const { message, savedFiles } = body;
 
-    // Persist user message and pass DB ID to adapter for assistant message persistence
     if (conv) {
-      const userId = actor.kind === 'user' ? actor.userId : undefined;
+      const userId = executionUserIdOf(actor);
       const refused = await persistUserMessage(c, conv, conversationId, body, userId);
       if (refused) return refused;
-      webAdapter.setConversationDbId(conversationId, conv.id);
     }
 
     // Pass savedFiles to dispatchToOrchestrator so cleanup happens inside the lock handler,
@@ -197,13 +200,13 @@ export function registerMessageRoutes(
   });
 
   // POST /api/conversations/:id/cancel - Stop the in-flight reply. Same id check and
-  // authority as sending a message: whoever may send to the chat may stop its reply.
+  // authority over the chat as sending a message. It starts nothing, so it needs no user.
   registerOpenApiRoute(cancelConversationRoute, async c => {
     const conversationId = c.req.param('id') ?? '';
     if (!/^[\w-]+$/.test(conversationId)) {
       return c.json({ error: 'Invalid conversation ID' }, 400);
     }
-    const access = await authorizeDispatchConversation(c, conversationId);
+    const access = await authorizeWebConversation(c, conversationId);
     if ('error' in access) return access.error;
     const { turnId } = getValidatedBody(c, cancelConversationBodySchema);
     return c.json({ cancelled: lockManager.cancel(conversationId, turnId) });
@@ -252,7 +255,7 @@ export function registerMessageRoutes(
     // Decided before streamSSE owns the response, so a refused caller gets a JSON
     // error rather than an open stream. A solo install skips the lookup and keeps
     // streaming ids whose row has not been written yet.
-    if (isConversationOwnershipEnforced()) {
+    if (installHasDistinctUsers()) {
       try {
         const access = await authorizeConversation(
           c,

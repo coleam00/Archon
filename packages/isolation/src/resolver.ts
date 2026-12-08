@@ -8,6 +8,7 @@ import type { WorktreeSetupExecutor } from './types';
  */
 
 import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   worktreeExists,
   toWorktreePath,
@@ -222,19 +223,16 @@ export class IsolationResolver {
     }
 
     // 2b. Folder projects run through the folder-backend seam — no worktree.
-    // The in-place backend (Phase A default) returns the REAL folder path (not
-    // the '/workspace' docker sentinel), so chat/workflows land in the actual
-    // project directory — byte-identical to the pre-seam early-return. Container
-    // selection is a Phase B config concern; the chat path stays in-place for now.
+    // The in-place backend returns the REAL folder path (not the '/workspace'
+    // docker sentinel), so chat lands in the actual project directory. The chat
+    // path always stays in-place.
     //
-    // NOTE (Phase A): only `prepared.cwd` is propagated. `prepared.execContext`
-    // is intentionally DROPPED here because the `IsolationResolution` 'none'
-    // variant carries no execution-context field, so chat/orchestrator callers
-    // (which consume this result) have no channel for it — they run host-only in
-    // Phase A. Phase B, when it wires containerized CHAT, must extend the 'none'
-    // variant with an `execContext` and thread it through the orchestrator; until
-    // then only the CLI workflow path carries execContext (from the backend it
-    // resolves directly).
+    // Only `prepared.cwd` is propagated. `prepared.execContext` is dropped here
+    // because the `IsolationResolution` 'none' variant carries no execution-context
+    // field, so chat/orchestrator callers run host-only. Containerized chat would
+    // have to extend that variant and thread it through the orchestrator; today
+    // only the CLI workflow path carries execContext (from the backend it resolves
+    // directly).
     if (request.codebase.kind === 'folder') {
       const folderCodebase = {
         id: request.codebase.id,
@@ -502,7 +500,9 @@ export class IsolationResolver {
     const prBranch = hints.prBranch;
     if (!prBranch) return null;
 
-    const adoptedPath = await findWorktreeByBranch(canonicalRepoPath, prBranch);
+    const listedPath = await findWorktreeByBranch(canonicalRepoPath, prBranch);
+    // The form the record stores (`canonicalPath`), whatever spelling Git printed it in.
+    const adoptedPath = listedPath && toWorktreePath(await canonicalPath(listedPath));
     if (adoptedPath && (await worktreeExists(adoptedPath))) {
       await this.assertWorktreeOwnership(
         adoptedPath,

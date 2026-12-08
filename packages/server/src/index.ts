@@ -27,7 +27,7 @@ if (shouldDefaultClaudeGlobalAuth(process.env)) {
   process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
 }
 
-import { getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
 import { checkAiAuth } from './boot/ai-auth-check';
@@ -38,9 +38,13 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { validationErrorHook } from './routes/openapi-defaults';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { removedAdapterNotices, retiredAdapterNotices } from '@archon/adapters/retired-adapters';
-import { loadPlatformPolicies, loadChatPlugins } from '@archon/core/platforms/chat-plugins';
+import {
+  loadChatPlugins,
+  platformPolicies,
+  type LoadedChatPlugin,
+} from '@archon/core/platforms/chat-plugins';
+import { loadConfiguredChatPlugins } from '@archon/core/platforms/configured-chat-plugins';
 import { createChatHost } from './chat-host/runtime';
-import type { InstalledChatPlugin } from './chat-host/supervisor';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
@@ -152,12 +156,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // that run's node trees, and each node's watcher ends its tree if the server dies.
   // The server never ends every tree at once, so the handle is not kept.
   recordNodeProcessTrees();
-  setPlatformPolicies(await loadPlatformPolicies(getPluginsPath(), defaultPlatformPolicies));
+  const installedChat = await loadChatPlugins(getPluginsPath());
+  const configuredChat = opts.skipPlatformAdapters
+    ? []
+    : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
+  const knownChat = [...installedChat, ...configuredChat];
+  setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
+  // Cleanup needs the installed plugins' policies even when this server hosts no chat.
+  const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');
-  const chatPlugins = opts.skipPlatformAdapters ? [] : await loadChatPlugins(getPluginsPath());
   reportDeploymentShape(chatPlugins);
 
-  // Phase 2: validate the encryption key the moment per-user provider keys are
+  // Validate the encryption key the moment per-user provider keys are
   // enabled, regardless of GitHub App configuration. TOKEN_ENCRYPTION_KEY alone
   // is the gate — a malformed key must fail boot here rather than at the first
   // PUT /api/auth/providers/* (when an operator is already wired in).
@@ -327,7 +337,7 @@ async function assertSqlStore(): Promise<void> {
  * derived from which integrations are configured, never the config values
  * themselves. loadArchonEnv() ran at module load, so process.env is final here.
  */
-function reportDeploymentShape(chatPlugins: readonly InstalledChatPlugin[]): void {
+function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
   const deploymentShape = {
     dbKind: getDatabaseType(),
     webAuthEnabled: isWebAuthEnabled(),
@@ -449,7 +459,7 @@ interface ChatHosting {
 }
 
 async function startChatHosting(
-  chatPlugins: readonly InstalledChatPlugin[],
+  chatPlugins: readonly LoadedChatPlugin[],
   config: MergedConfig,
   lockManager: ConversationLockManager,
   registry: PlatformRegistry

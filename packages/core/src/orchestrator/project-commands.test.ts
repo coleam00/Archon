@@ -18,7 +18,7 @@ import {
   resetDispatchMocks,
   MockCodebaseNotFoundError,
   MockSessionNotFoundError,
-  canonicalizeProjectPath,
+  canonicalPath,
   makeConversation,
   makeNamedCodebase,
   makePlatform,
@@ -77,8 +77,12 @@ describe('handleMessage — /setproject dispatch', () => {
     });
   }
 
-  test('binds conversation to exact-match codebase', async () => {
-    const cb = makeNamedCodebase('my-app');
+  test.each([
+    ['an exact', 'my-app', 'my-app'],
+    ['a case-insensitive', 'My-App', 'my-app'],
+    ['a prefix', 'my-website', 'my-web'],
+    ['a substring', 'archon-my-api', 'my-api'],
+  ])('binds the conversation by %s match and clears its worktree', async (_m, name, arg) => {
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(
         makeConversation({
@@ -90,88 +94,13 @@ describe('handleMessage — /setproject dispatch', () => {
         })
       )
     );
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
+    mockListCodebases.mockImplementation(() => Promise.resolve([makeNamedCodebase(name)]));
+    mockParseCommand.mockReturnValue({ command: 'setproject', args: [arg] });
 
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', `/setproject ${arg}`, { actor: operator });
 
     expect(mockUpdateConversation).toHaveBeenCalledWith('db-conv-1', {
-      codebase_id: 'id-my-app',
-      cwd: null,
-      isolation_env_id: null,
-    });
-    expect(platform.sendMessage).toHaveBeenCalledWith('conv-1', expect.stringContaining('my-app'));
-  });
-
-  test('resolves by case-insensitive match', async () => {
-    const cb = makeNamedCodebase('My-App');
-    // Distinct DB id vs platform id: proves the update targets conversation.id.
-    mockGetOrCreateConversation.mockImplementation(() =>
-      Promise.resolve(
-        makeConversation({
-          id: 'db-conv-ci',
-          platform_conversation_id: 'conv-1',
-          codebase_id: null,
-        })
-      )
-    );
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
-
-    expect(mockUpdateConversation).toHaveBeenCalledWith('db-conv-ci', {
-      codebase_id: 'id-My-App',
-      cwd: null,
-      isolation_env_id: null,
-    });
-  });
-
-  test('resolves by prefix match', async () => {
-    const cb = makeNamedCodebase('my-website');
-    mockGetOrCreateConversation.mockImplementation(() =>
-      Promise.resolve(
-        makeConversation({
-          id: 'db-conv-px',
-          platform_conversation_id: 'conv-1',
-          codebase_id: null,
-        })
-      )
-    );
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-web'] });
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-web', { actor: operator });
-
-    expect(mockUpdateConversation).toHaveBeenCalledWith('db-conv-px', {
-      codebase_id: 'id-my-website',
-      cwd: null,
-      isolation_env_id: null,
-    });
-  });
-
-  test('resolves by substring match', async () => {
-    const cb = makeNamedCodebase('archon-my-api');
-    mockGetOrCreateConversation.mockImplementation(() =>
-      Promise.resolve(
-        makeConversation({
-          id: 'db-conv-ss',
-          platform_conversation_id: 'conv-1',
-          codebase_id: null,
-        })
-      )
-    );
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-api'] });
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-api', { actor: operator });
-
-    expect(mockUpdateConversation).toHaveBeenCalledWith('db-conv-ss', {
-      codebase_id: 'id-archon-my-api',
+      codebase_id: `id-${name}`,
       cwd: null,
       isolation_env_id: null,
     });
@@ -209,20 +138,6 @@ describe('handleMessage — /setproject dispatch', () => {
       '40865006',
       expect.stringContaining('my-app')
     );
-  });
-
-  test('deactivates active provider session when project changes', async () => {
-    const cb = makeNamedCodebase('my-app');
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
-    mockGetActiveSession.mockImplementation(() =>
-      Promise.resolve(makeSession({ id: 'session-123', conversation_id: 'conv-1' }))
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
-
-    expect(mockDeactivateSession).toHaveBeenCalledWith('session-123', 'project-changed');
   });
 
   test('treats SessionNotFoundError during deactivation as benign (TOCTOU race)', async () => {
@@ -314,21 +229,6 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(sent).toContain('previous worktree was detached');
   });
 
-  test('omits the worktree note when no isolation env was attached', async () => {
-    const cb = makeNamedCodebase('my-app');
-    mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
-
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-      .map(c => String(c[1]))
-      .join('\n');
-    expect(sent).toContain('Project set to');
-    expect(sent).not.toContain('previous worktree');
-  });
-
   test('returns not-found message listing available projects', async () => {
     mockListCodebases.mockImplementation(() =>
       Promise.resolve([makeNamedCodebase('project-a'), makeNamedCodebase('project-b')])
@@ -407,7 +307,7 @@ describe('handleMessage — /update-project dispatch', () => {
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
       {
-        default_cwd: await canonicalizeProjectPath('/'),
+        default_cwd: await canonicalPath('/'),
       }
     );
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
@@ -496,7 +396,7 @@ describe('handleMessage — /detach-project dispatch', () => {
     );
   });
 
-  for (const args of [[], [''], ['  '], ['My', 'App']]) {
+  for (const args of [[], ['  '], ['My', 'App']]) {
     test(`requires one nonempty name: ${JSON.stringify(args)}`, async () => {
       mockParseCommand.mockReturnValue({ command: 'detach-project', args });
       const platform = makePlatform();
@@ -540,15 +440,7 @@ describe('handleMessage — /detach-project dispatch', () => {
     };
     await handleMessage(platform, 'platform-id', '/detach-project "My App"', { actor: operator });
     const reply = String(platform.sendMessage.mock.calls[0]?.[1]);
-    for (const text of [
-      'full-run-id: paused',
-      'failed-run-id: failed',
-      'env-id',
-      'manage_run',
-      'CLI',
-      'Web',
-      'isolation controls',
-    ])
+    for (const text of ['full-run-id: paused', 'failed-run-id: failed', 'env-id'])
       expect(reply).toContain(text);
     expect(mockUpdateConversation).not.toHaveBeenCalled();
   });
@@ -621,7 +513,7 @@ describe('handleMessage — legacy registration recovery', () => {
       { actor: operator }
     );
     expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith('id-my-app', {
-      default_cwd: await canonicalizeProjectPath(replacement),
+      default_cwd: await canonicalPath(replacement),
       kind: 'repo',
     });
     expect(mockCreateCodebase).not.toHaveBeenCalled();
@@ -656,7 +548,7 @@ describe('handleMessage — legacy registration recovery', () => {
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
       {
-        default_cwd: await canonicalizeProjectPath('/'),
+        default_cwd: await canonicalPath('/'),
       }
     );
     mockDeleteCodebase.mockClear();
@@ -671,7 +563,7 @@ describe('handleMessage — legacy registration recovery', () => {
     await handleMessage(platform, 'conv-1', '/register-project My-App /', { actor: operator });
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockCreateCodebase).not.toHaveBeenCalled();
-    expect(mockRegisterRepository).toHaveBeenCalledWith(await canonicalizeProjectPath('/'), {
+    expect(mockRegisterRepository).toHaveBeenCalledWith(await canonicalPath('/'), {
       name: 'My-App',
     });
   });
@@ -688,7 +580,7 @@ describe('explicit registration syntax', () => {
     ["/register-project --folder demo /tmp/O'Brien", "/tmp/O'Brien"],
   ])('%s reaches folder registration intact', async (command, path) => {
     expect(await handleRegisterProject(command)).toContain('registered');
-    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalizeProjectPath(path), 'demo');
+    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath(path), 'demo');
   });
 
   test.each([

@@ -2,7 +2,7 @@
  * `BuilderWorkflow` → xyflow nodes/edges. Ported from the standalone studio's
  * `deriveFlow` (canvas/deriveFlow.ts), restyled with console tokens.
  *
- * Positions are UI-only state (PR-1's data layer has none): callers pass the
+ * Positions are UI-only state (the data layer has none): callers pass the
  * saved position map and any node missing from it falls back to a dagre layout
  * computed over the whole graph, so a freshly-imported workflow lays itself out.
  */
