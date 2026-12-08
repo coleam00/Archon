@@ -1,5 +1,6 @@
 // @archon-test-isolated
-import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
+import * as agentReask from '../agent/agent-reask';
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -835,10 +836,11 @@ describe('loop node completion channels', () => {
       const prompts: string[] = [];
       mockSendQueryDag.mockImplementation(async function* (prompt) {
         prompts.push(prompt);
+        // A missing payload first, so its reask is the one that sends the notice.
         if (prompts.length === 1) {
-          yield { type: 'result', sessionId: 's1', structuredOutput: { note: 'no done key' } };
+          yield { type: 'result', sessionId: 's1', text: 'prose, no JSON' };
         } else if (prompts.length === 2) {
-          yield { type: 'result', sessionId: 's2', text: 'prose, no JSON' };
+          yield { type: 'result', sessionId: 's2', structuredOutput: { note: 'no done key' } };
         } else {
           yield { type: 'result', sessionId: 's3', structuredOutput: { done: true } };
         }
@@ -884,18 +886,16 @@ describe('loop node completion channels', () => {
 
       expect(store.completeWorkflowRun).toHaveBeenCalled();
       const invalid = validateStructuredOutput({ note: 'no done key' }, untilFieldSchema, () => {});
-      if (invalid.valid) throw new Error('Expected the first payload to miss the schema');
+      if (invalid.valid) throw new Error('Expected the second payload to miss the schema');
       expect(prompts).toEqual([
         prompts[0],
-        `${prompts[0]}\n\n${structuredOutputCorrectionBlock(invalid.errors)}`,
         `${prompts[0]}\n\n${structuredOutputCorrectionBlock(['no JSON object was found in the response'])}`,
+        `${prompts[0]}\n\n${structuredOutputCorrectionBlock(invalid.errors)}`,
       ]);
       const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
         .map((call: unknown[]) => String(call[1]))
         .filter(text => text.includes('structured output'));
-      expect(notices).toEqual([
-        "⚠️ Node `work`: structured output didn't match the schema — asking the model to correct it (up to 3 attempt(s)).",
-      ]);
+      expect(notices).toHaveLength(1);
     }
   );
 
@@ -1033,6 +1033,151 @@ describe('loop node completion channels', () => {
       expect(calls[2]!.prompt).not.toContain('--- CORRECTION ---');
     }
   );
+
+  it('retries a later iteration from a fork of the previous session, without the failed correction', async () => {
+    const calls: Array<{ prompt: string; session: string | undefined; fork: boolean | undefined }> =
+      [];
+    mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
+      calls.push({ prompt, session, fork: (options as SendQueryOptions).forkSession });
+      if (calls.length === 1) {
+        yield { type: 'result', sessionId: 'thread-1', structuredOutput: { done: false } };
+      } else if (calls.length === 2) {
+        yield { type: 'result', sessionId: 'fork-1', structuredOutput: { done: 'yes' } };
+      } else if (calls.length === 3) {
+        yield {
+          type: 'result',
+          sessionId: 'fork-1',
+          isError: true,
+          failure: { class: 'transient', evidence: 'temporary provider failure' },
+        };
+        return;
+      } else {
+        yield { type: 'result', sessionId: 'fork-2', structuredOutput: { done: true } };
+      }
+      yield { type: 'settled', reason: 'turn_complete' };
+    });
+
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: {
+          name: 'dag-loop-codex-later-retry',
+          nodes: [
+            {
+              id: 'my-loop',
+              provider: 'codex',
+              output_format: {
+                type: 'object',
+                properties: { done: { type: 'boolean' } },
+                required: ['done'],
+              },
+              kind: 'loop',
+              retry: { max_attempts: 1, delay_ms: 0 },
+              loop: {
+                fresh_context: false,
+                prompt: 'implement the plan',
+                max_iterations: 4,
+                until_field: 'done',
+              },
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('loop-codex-later-retry'),
+        workflowProvider: 'codex',
+        config: { ...minimalConfig, assistant: 'codex' },
+      })
+    );
+
+    expect(store.completeWorkflowRun).toHaveBeenCalled();
+    // Iteration 2 forks thread-1; its correction continues the fork; the retry forks
+    // thread-1 again, which the failed attempt never touched.
+    expect(calls.map(({ session, fork }) => [session, fork])).toEqual([
+      [undefined, undefined],
+      ['thread-1', true],
+      ['fork-1', false],
+      ['thread-1', true],
+    ]);
+    expect(calls[2]!.prompt).toContain('--- CORRECTION ---');
+    expect(calls[3]!.prompt).toContain('implement the plan');
+    expect(calls[3]!.prompt).not.toContain('--- CORRECTION ---');
+    const completed = persistedEvents(store).filter(row => row.event_type === 'node_completed');
+    expect(completed.map(row => row.data?.session_id)).toEqual(['fork-2']);
+  });
+
+  it('keeps the last accepted answer as the output of a loop a later iteration failed', async () => {
+    let calls = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      calls++;
+      yield {
+        type: 'result',
+        sessionId: `s${String(calls)}`,
+        structuredOutput: calls === 1 ? { done: false } : { note: 'no done key' },
+      };
+    });
+
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: {
+          name: 'dag-loop-failed-output',
+          nodes: [
+            {
+              id: 'my-loop',
+              output_format: untilFieldSchema,
+              kind: 'loop',
+              loop: { prompt: 'go', fresh_context: false, max_iterations: 3, until_field: 'done' },
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('loop-failed-output'),
+      })
+    );
+
+    expect(calls).toBe(2);
+    const failed = persistedEvents(store).find(row => row.event_type === 'node_failed');
+    expect(failed?.data?.failure_kind).toBe('schema_unmet');
+    expect(failed?.data?.node_output).toBe('{"done":false}');
+  });
+
+  it('does not retry an iteration whose failure opts out of retry', async () => {
+    const turn = spyOn(agentReask, 'runAgentTurn').mockResolvedValue({
+      kind: 'failed',
+      failure: { failureKind: 'transient', error: 'deterministically wrong', retryable: false },
+    });
+    try {
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-loop-retry-opt-out',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                retry: { max_attempts: 2, delay_ms: 0 },
+                loop: { prompt: 'go', fresh_context: false, max_iterations: 3, until: 'DONE' },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('loop-retry-opt-out'),
+        })
+      );
+      expect(turn).toHaveBeenCalledTimes(1);
+      const rows = persistedEvents(store);
+      expect(rows.some(row => row.event_type === 'node_retry_scheduled')).toBe(false);
+      expect(rows.find(row => row.event_type === 'node_failed')?.data?.failure_kind).toBe(
+        'transient'
+      );
+    } finally {
+      turn.mockRestore();
+    }
+  });
 
   it('keeps threading the loop session across a mid-loop re-ask', async () => {
     // A reask runs in a throwaway session by design. Adopting it as the loop's

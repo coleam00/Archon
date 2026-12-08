@@ -6,6 +6,7 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { sumTokenUsage } from '../../usage';
 import { rejectedArtifactPointer } from '../../node-output';
+import type { RetryableFailure } from '../../retry';
 import {
   cutOffClause,
   formatWatchdogResetDiagnostic,
@@ -23,10 +24,9 @@ import {
   type AgentPassContext,
 } from './agent-stream';
 
-/** Why a turn failed: the kind retry reads, the message the record carries, and the provider's own failure. */
-export interface TurnFailure {
+/** Why a turn failed: what retry reads (kind and opt-out), the message the record carries, and the provider's own failure. */
+export interface TurnFailure extends RetryableFailure {
   failureKind: NodeFailureKind;
-  error: string;
   providerFailure?: ProviderFailure;
 }
 
@@ -180,7 +180,7 @@ function emptyOutputFailure(
  * run exactly once.
  *
  * Returns the structured verdict, or `undefined` when there is none to give: no
- * `output_format`, an operator cutoff, or an idle timeout after a result. A stream error
+ * `output_format`, an operator cutoff, or a reply whose turn did not settle. A stream error
  * throws.
  */
 async function runUntilStructuredOutputValid(
@@ -212,7 +212,9 @@ async function runUntilStructuredOutputValid(
     }
 
     if (state.cutOff?.kind === 'operator') return undefined;
-    if (state.passSawResult && state.cutOff?.kind === 'idle_timeout') return undefined;
+    // A reply whose turn never settled was cut off, not finished: the settled check fails it,
+    // and the gate never asks a correction of a turn whose work is unconfirmed.
+    if (state.passSawResult && !state.settled) return undefined;
 
     // When output_format is set and the provider returned structured_output, use
     // it instead of the concatenated assistant text. Each provider normalizes its

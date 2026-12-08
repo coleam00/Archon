@@ -139,6 +139,9 @@ export async function runIterationAttempts(
         ...(failure.providerFailure !== undefined
           ? { providerFailure: failure.providerFailure }
           : {}),
+        // A failed iteration accepted nothing, so the node's output stays the last answer
+        // it accepted, as on exhaustion.
+        output: state.lastOutput,
         ...loopSpend(state),
         loopIterations: i,
         data: { iteration: i },
@@ -171,7 +174,8 @@ async function runIterationAttempt(
     // fails the iteration like any other attempt failure, before a provider is called.
     const prompt = attemptPrompt(run, state, i, listings);
     state.providerCalled = true;
-    verdict = await runAgentTurn(iterationTurn(run, i, iterationStart), turn, prompt, {
+    const pc = iterationTurn(run, i, iterationStart, resumeSessionId);
+    verdict = await runAgentTurn(pc, turn, prompt, {
       resumeSessionId,
       forksNamedSource: false,
     });
@@ -262,8 +266,19 @@ async function stoppedDuringStream(
  * is the loop's own: completion tags are stripped from streamed text, a batch platform gets
  * no iteration text, and a stale session that is replaced is announced, since no
  * cold-resume warning follows a loop iteration.
+ *
+ * An attempt that continues the previous iteration forks its session where the provider can,
+ * so the session it resumes is never changed by the attempt. A retry then resumes exactly what
+ * the first attempt resumed, without the failed attempt's work or correction (a same-session
+ * correction continues the attempt's own fork, never the source). A provider without forks
+ * resumes the session in place.
  */
-function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPassContext {
+function iterationTurn(
+  run: LoopRun,
+  i: number,
+  iterationStart: number,
+  resumeSessionId: string | undefined
+): AgentPassContext {
   const { ctx, node } = run;
   const abortController = new AbortController();
   return {
@@ -279,6 +294,9 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: abortController.signal,
+      ...(resumeSessionId !== undefined && run.capabilities.sessionFork === true
+        ? { forkSession: true }
+        : {}),
     },
     attemptEvents: run.attemptEvents,
     nodeContext: run.msgContext,
