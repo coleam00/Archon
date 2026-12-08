@@ -281,7 +281,7 @@ Do not call `process.exit()`. Bun exits without draining stdout, so a large resu
 
 **Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome. `retryAt` is when a `rate_limited` limit ends, when the forge reported it.
 
-A script that lets a rate-limit refusal fail the node needs no handling of its own: when the node fails and its last forge call was refused as `rate_limited` (a read, or a write whose outcome is `refused`), the run pauses until `retryAt`, or a 5 to 15 minute backoff without one, and then runs the node again. A script that catches the error and makes another forge call, or completes, is not paused. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries).
+A script that lets a rate-limit refusal fail the node needs no handling of its own: when the node fails and its last forge call was refused as `rate_limited` (a read, or a write whose outcome is `refused`), and no earlier write of that attempt applied or may have, the run pauses until `retryAt`, or a 5 to 15 minute backoff without one, and then runs the node again. A script that catches the error and makes another forge call, or completes, is not paused. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries).
 
 ```typescript
 import { ForgeError, forge } from 'archon:script';

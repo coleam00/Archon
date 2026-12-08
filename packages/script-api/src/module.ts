@@ -211,8 +211,8 @@ export class ForgeError extends Error {
  * have happened. The host validates the request and the result against the forge contract.
  *
  * When the node fails and its last forge call was refused as `rate_limited` (a read, or a
- * write whose outcome is `refused`), the run pauses until the limit ends and reruns the
- * node. A script that catches the error and makes another forge call, or completes, is
+ * write whose outcome is `refused`), and no earlier write of the attempt applied or may
+ * have, the run pauses until the limit ends and reruns the node. A script that catches the error and makes another forge call, or completes, is
  * not paused.
  */
 export function forge<Op extends keyof ForgeOperations>(

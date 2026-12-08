@@ -37,19 +37,21 @@ import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-mer
 type ForgeCaller = ReturnType<typeof callingAttemptIfAny>;
 
 /**
- * The run's audit of one forge call. A call from a node names the node (`step_name`) and
- * the attempt, so the engine can tell which attempt's forge call was refused as
- * rate-limited (`forgeLimitOfAttempt`).
+ * The run's audit of one forge call, written to the store the install selects (database or
+ * files), which is the store the run's engine reads. A call from a node names the node
+ * (`step_name`) and the attempt, so the engine can tell which attempt's forge call was
+ * refused as rate-limited (`forgeLimitOfAttempt`).
  */
 async function persistAudit(
   audit: ForgeOperationAudit,
   runId: string,
   caller: ForgeCaller
 ): Promise<void> {
-  const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await persistWorkflowEvent({
+    const host = await createCliWorkflowHost();
+    await host.deps.store.persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
       ...(caller ? { step_name: caller.nodePath } : {}),

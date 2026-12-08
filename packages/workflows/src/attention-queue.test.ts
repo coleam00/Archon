@@ -150,19 +150,6 @@ describe('a usage-limit wait', () => {
       resumeAt: '2026-10-15T14:00:00.000Z',
       source: 'provider',
     });
-    const forgeWait = {
-      owner: 'node',
-      nodeId: 'implement',
-      kind: 'quota',
-      source: 'forge',
-      pauseId: 'limit-2',
-      waitingSince: '2026-10-15T09:00:00.000Z',
-      resumeAt: '2026-10-15T14:00:00.000Z',
-    };
-    expect(queuedRunAttention({ ...run, metadata: { wait: forgeWait } })).toMatchObject({
-      kind: 'usage_limit',
-      source: 'forge',
-    });
     // The provider is the one the waiting node's latest failure record was bound to.
     const failed = (stepName: string, provider?: string) => ({
       id: `${stepName}-${provider ?? 'none'}`,
@@ -211,6 +198,31 @@ describe('a usage-limit wait', () => {
     // A failure record bound to no provider names none.
     const [unnamed] = await attentionQueueItemsForRun(source([failed('implement')]), run);
     expect(unnamed).not.toHaveProperty('provider', expect.anything());
+    // A forge rate-limit wait is projected as one, with its reset and no provider.
+    const forgeRun = {
+      ...run,
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'implement',
+          kind: 'quota',
+          source: 'forge',
+          pauseId: 'limit-2',
+          waitingSince: '2026-10-15T09:00:00.000Z',
+          resumeAt: '2026-10-15T15:00:00.000Z',
+        },
+      },
+    };
+    const [forge] = await attentionQueueItemsForRun(
+      source([failed('implement', 'claude')]),
+      forgeRun
+    );
+    expect(forge).toMatchObject({
+      kind: 'usage_limit',
+      source: 'forge',
+      resetAt: '2026-10-15T15:00:00.000Z',
+    });
+    expect(forge).not.toHaveProperty('provider', expect.anything());
   });
 });
 

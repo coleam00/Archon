@@ -1,7 +1,7 @@
 /**
  * A forge plugin whose first `pr.merge` is refused as rate-limited, with the limit ending two
- * seconds later, and whose next one merges. The file named by its first argument records that the
- * refusal was sent.
+ * seconds later, and whose next one merges. The file named by its first argument records the
+ * refusal's `retryAt`; `<that file>.merged` records when the merge that followed arrived.
  */
 import { existsSync, writeFileSync } from 'node:fs';
 
@@ -65,7 +65,8 @@ else if (input.op === 'pr.view')
     merge_commit: 'a'.repeat(40),
   });
 else if (input.op === 'pr.merge' && refusedFile !== undefined && !existsSync(refusedFile)) {
-  writeFileSync(refusedFile, 'refused');
+  const retryAt = new Date(Date.now() + 2_000).toISOString();
+  writeFileSync(refusedFile, retryAt);
   process.stdout.write(
     JSON.stringify({
       operationId: input.operationId,
@@ -74,7 +75,7 @@ else if (input.op === 'pr.merge' && refusedFile !== undefined && !existsSync(ref
         kind: 'rate_limited',
         message: 'API rate limit exceeded',
         status: 403,
-        retryAt: new Date(Date.now() + 2_000).toISOString(),
+        retryAt,
       },
       mutation: {
         op: 'pr.merge',
@@ -86,7 +87,9 @@ else if (input.op === 'pr.merge' && refusedFile !== undefined && !existsSync(ref
   );
   // A plugin's failure answer exits non-zero.
   process.exitCode = 1;
-} else
+} else {
+  if (input.op === 'pr.merge' && refusedFile !== undefined)
+    writeFileSync(`${refusedFile}.merged`, new Date().toISOString());
   answer({
     target: ref,
     outcome: 'applied',
@@ -98,3 +101,4 @@ else if (input.op === 'pr.merge' && refusedFile !== undefined && !existsSync(ref
     landed: { commit: 'a'.repeat(40), tree: 'd'.repeat(40), parents: ['c'.repeat(40)] },
     merged_at: at,
   });
+}

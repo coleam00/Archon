@@ -9,7 +9,7 @@
 import { makeDeps, makePlatform } from './child-runs/test-utils';
 import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test, type Mock } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { executeWorkflow } from './executor';
 import { discoverWorkflows } from './workflow-discovery';
 import { RATE_LIMIT_PAUSE_DELAY_MS } from './executor-shared';
-import type { WorkflowConfig } from './deps';
+import type { IWorkflowPlatform, WorkflowConfig } from './deps';
 
 let cwd: string;
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -84,7 +84,6 @@ function mergeFailed(
     mutation: { op: 'pr.merge', target: pr, outcome },
   };
 }
-const prViewOk = { operationId: 'op-ok', ok: true, result: { op: 'pr.view', value: null } };
 
 /** A store whose `integration_operation` events are the rows the stub host appended. */
 class AuditedStore extends InMemoryStore {
@@ -119,7 +118,7 @@ async function run(
   yaml: string,
   plan: Record<string, unknown[]>,
   config: Partial<WorkflowConfig> = {}
-): Promise<{ store: AuditedStore; success: boolean }> {
+): Promise<{ store: AuditedStore; success: boolean; messages: string[] }> {
   await writeFile(join(cwd, 'plan.json'), JSON.stringify(plan));
   await writeFile(join(cwd, '.archon', 'workflows', 'limited.yaml'), yaml);
   const { workflows, errors } = await discoverWorkflows(cwd, {
@@ -129,12 +128,13 @@ async function run(
   const workflow = workflows.find(found => found.workflow.name === 'limited')?.workflow;
   if (!workflow) throw new Error(`limited not discovered: ${JSON.stringify(errors)}`);
   const store = new AuditedStore(join(cwd, 'audit.jsonl'));
+  const platform = makePlatform();
   const deps = makeDeps(store);
   const loadConfig = deps.loadConfig;
   deps.loadConfig = async (...args) => ({ ...(await loadConfig(...args)), ...config });
   const result = await executeWorkflow(
     deps,
-    makePlatform(),
+    platform,
     'conv-plat',
     cwd,
     workflow,
@@ -142,7 +142,10 @@ async function run(
     { conversationId: 'conv-db' },
     { baseBranch: 'main' }
   );
-  return { store, success: result.success };
+  const messages = (platform.sendMessage as Mock<IWorkflowPlatform['sendMessage']>).mock.calls.map(
+    ([, message]) => message
+  );
+  return { store, success: result.success, messages };
 }
 
 function finalRun(store: InMemoryStore) {
@@ -162,7 +165,11 @@ nodes:
 `;
 
 test('a script node whose forge read is rate limited pauses until the reported reset', async () => {
-  const { store } = await run(scriptRead, { 'pr.view': [limited(RETRY_AT)] });
+  const { store, messages } = await run(scriptRead, { 'pr.view': [limited(RETRY_AT)] });
+  // The conversation is told it waits on the forge, and until when.
+  const notice = messages.find(message => message.includes(RETRY_AT));
+  expect(notice).toContain('forge');
+  expect(notice).not.toContain('provider');
   const paused = finalRun(store);
   expect(paused.status).toBe('paused');
   expect(paused.metadata.wait).toEqual(
@@ -231,12 +238,11 @@ nodes:
       import { forge, ForgeError } from 'archon:script';
       try { forge('pr.view', { ref: ${JSON.stringify(pr)} }); }
       catch (error) { if (!(error instanceof ForgeError) || error.retryAt !== '${RETRY_AT}') throw error; }
-      forge('pr.view', { ref: ${JSON.stringify(pr)} });
-      process.exit(3);
 `;
-  const { store } = await run(yaml, { 'pr.view': [limited(RETRY_AT), prViewOk] });
-  // Its last forge call succeeded, so the exit it chose fails the node as any failure does.
-  expect(finalRun(store).status).toBe('failed');
+  // Its only forge call was refused, and it caught that and completed: no wait.
+  const { store } = await run(yaml, { 'pr.view': [limited(RETRY_AT)] });
+  expect(finalRun(store).status).toBe('completed');
+  expect(finalRun(store).metadata.wait).toBeUndefined();
 });
 
 test('a script in a loop group pauses the run on its forge limit', async () => {

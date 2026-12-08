@@ -6,6 +6,7 @@ import {
   type PluginMetadata,
 } from './operations';
 import {
+  runForgeMutationConformance,
   runForgeOverviewConformance,
   runForgePrHeadConformance,
   runForgeReadConformance,
@@ -203,4 +204,37 @@ test('pr.head conformance reports another head, another pull request and a malfo
   expect(await headFailures({ pr: ref, revision: headSha, ref: 'pull/1/head' })).toEqual([
     'fork head: no valid head of the requested pull request',
   ]);
+});
+
+test('mutation conformance accepts a merge refused as rate-limited, with and without retryAt', async () => {
+  const merge = {
+    operationId: 'merge',
+    op: 'pr.merge',
+    ref,
+    method: 'squash',
+    conditions: { head: 'head' },
+  } as const;
+  const refusal = (retryAt?: string): ForgeResponse => ({
+    operationId: 'merge',
+    ok: false,
+    error: { kind: 'rate_limited', message: 'limited', ...(retryAt ? { retryAt } : {}) },
+    mutation: {
+      op: 'pr.merge',
+      target: ref,
+      outcome: 'refused',
+      merge: { method: 'squash', conditions: { head: 'head' } },
+    },
+  });
+  const metadata = {
+    ...overviewMetadata,
+    capabilities: ['pr.merge'],
+    mutationConditions: { 'pr.merge': ['head'] },
+  } satisfies PluginMetadata;
+  // An older plugin sends no reset time; it stays conformant.
+  for (const retryAt of ['2026-12-08T13:00:00Z', undefined])
+    expect(
+      await runForgeMutationConformance(async () => refusal(retryAt), metadata, [
+        { name: 'rate limited', request: merge, expectedOutcome: 'refused' },
+      ])
+    ).toEqual([]);
 });

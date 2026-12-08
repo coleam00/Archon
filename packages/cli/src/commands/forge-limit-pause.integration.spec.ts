@@ -2,13 +2,14 @@
 /**
  * A merge the forge refuses as rate-limited pauses the run until the limit ends, and lands
  * when the run continues: the real CLI runs a workflow whose script calls `forge('pr.merge')`,
- * the real `archon forge` host records the refusal in the run's audit with the calling node
- * attempt, and the engine reads that audit to pause the run instead of failing it. At the
- * reset the run continues by itself, runs the node again, and the merge lands on the item.
+ * the real `archon forge` host records the refusal in the run's audit, in the store the
+ * install selects, with the calling node attempt, and the engine reads that audit to pause
+ * the run instead of failing it. At the reset the run continues by itself, runs the node
+ * again, and the merge lands.
  */
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -18,16 +19,19 @@ const track = trackTempRoots();
 const cli = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
 const plugin = join(import.meta.dir, 'fixtures', 'rate-limited-merge-forge-plugin.ts');
 
-test('a merge refused by a forge rate limit pauses the run, and lands by itself at the reset', async () => {
+async function landWithLimit(store: 'sqlite' | 'files') {
   const root = track(await mkdtemp(join(tmpdir(), 'forge-limit-pause-')));
   const project = join(root, 'project');
   const home = join(root, 'home');
+  const refused = join(root, 'refused');
+  const seen = join(root, 'script-retry-at');
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
   await mkdir(home, { recursive: true });
   await writeFile(
     join(home, 'config.yaml'),
-    `forge:\n  scanPath: false\n  plugins:\n    - plugin: rate-limited-merge\n      command: ${JSON.stringify(process.execPath)}\n      args: [${JSON.stringify(plugin)}, ${JSON.stringify(join(root, 'refused'))}]\n`
+    `${store === 'files' ? 'store: files\n' : ''}forge:\n  scanPath: false\n  plugins:\n    - plugin: rate-limited-merge\n      command: ${JSON.stringify(process.execPath)}\n      args: [${JSON.stringify(plugin)}, ${JSON.stringify(refused)}]\n`
   );
+  // The script records the `retryAt` its `ForgeError` carries, as the real host answered it.
   await writeFile(
     join(project, '.archon', 'workflows', 'land.yaml'),
     `name: land
@@ -38,9 +42,15 @@ nodes:
   - id: merge
     runtime: bun
     script: |
-      import { forge } from 'archon:script';
+      import { writeFileSync } from 'node:fs';
+      import { ForgeError, forge } from 'archon:script';
       const ref = { repo: { host: 'forge.example', path: 'o/r' }, number: 7 };
-      forge('pr.merge', { ref, method: 'squash', conditions: { head: 'b'.repeat(40) } });
+      try {
+        forge('pr.merge', { ref, method: 'squash', conditions: { head: 'b'.repeat(40) } });
+      } catch (error) {
+        if (error instanceof ForgeError) writeFileSync(${JSON.stringify(seen)}, String(error.retryAt));
+        throw error;
+      }
 `
   );
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: project }).exitCode).toBe(0);
@@ -69,9 +79,26 @@ nodes:
   };
   // The CLI that started the run is its continuation host: it waits for the reset the forge
   // reported, two seconds out, then runs the refused node again, with no operator action.
-  const started = await run(['workflow', 'run', 'land', '--item', 'pr-7', '--folder']);
+  const started = await run([
+    'workflow',
+    'run',
+    'land',
+    ...(store === 'sqlite' ? ['--item', 'pr-7'] : []),
+    '--folder',
+  ]);
   expect(started.code, started.stdout + started.stderr).toBe(0);
 
+  const retryAt = await readFile(refused, 'utf8');
+  // The reset reached the script's `ForgeError` through the real host answer.
+  expect(await readFile(seen, 'utf8')).toBe(retryAt);
+  // The merge was sent again only once the limit had ended.
+  const mergedAt = await readFile(`${refused}.merged`, 'utf8');
+  expect(Date.parse(mergedAt)).toBeGreaterThanOrEqual(Date.parse(retryAt));
+  return { home, run };
+}
+
+test('a merge refused by a forge rate limit pauses the run, and lands by itself at the reset', async () => {
+  const { home, run } = await landWithLimit('sqlite');
   const db = new Database(join(home, 'archon.db'), { readonly: true });
   try {
     const events = (type: string) =>
@@ -84,10 +111,10 @@ nodes:
           step: row.step_name,
           data: JSON.parse(row.data) as Record<string, unknown>,
         }));
-    const run = db
+    const finished = db
       .query<{ status: string }, []>('SELECT status FROM remote_agent_workflow_runs')
       .get();
-    expect(run?.status).toBe('completed');
+    expect(finished?.status).toBe('completed');
     // The host recorded both calls with the node and the attempt that made each.
     const merges = events('integration_operation').filter(e => e.data.operation === 'pr.merge');
     expect(merges).toHaveLength(2);
@@ -118,4 +145,9 @@ nodes:
     change: 'https://forge.example/o/r/pull/7',
     commit: 'a'.repeat(40),
   });
+}, 120_000);
+
+test('on the file store, the audit reaches the run and the merge lands at the reset', async () => {
+  // The assertions inside prove the pause and the late merge; a file-store run has no item.
+  await landWithLimit('files');
 }, 120_000);
