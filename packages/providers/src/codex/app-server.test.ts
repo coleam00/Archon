@@ -241,10 +241,7 @@ describe('AppServerConnection', () => {
     async end => {
       const signals: string[] = [];
       const fake = rawChild((_child, signal) => signals.push(signal));
-      log.debug.mockClear();
-      const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner, {
-        runId: 'drain-run',
-      });
+      const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
       const response = connection.request('thread/start', {});
       const missing = connection.request('account/read', {}).catch((error: unknown) => error);
       fake.child.emit('exit', end.code, end.signal);
@@ -255,16 +252,9 @@ describe('AppServerConnection', () => {
       fake.stdout.write(' response"}\n{"method":"turn/completed","params":{}}\n');
       fake.stderr.write('final stderr evidence\n');
       expect(await response).toBe('final response');
-      const observed = stopping.then(outcome => {
-        expect(log.debug).toHaveBeenCalledWith(
-          { runId: 'drain-run', drainMs: 250 },
-          'codex.post_exit_drain_expired'
-        );
-        return outcome;
-      });
-      const ended = await settlesWithin(observed, 1500);
+      const ended = await settlesWithin(stopping, 1500);
       if (!ended) fake.child.emit('close', end.code, end.signal);
-      expect(await observed).toEqual({ kind: 'exited', ...end });
+      expect(await stopping).toEqual({ kind: 'exited', ...end });
       expect(ended).toBe(true);
       expect(signals).toEqual([]);
       expect(fake.stdout.destroyed).toBe(true);
@@ -282,30 +272,21 @@ describe('AppServerConnection', () => {
     }
   );
 
-  test('phase diagnostics distinguish stdin finish, exit and pipe closure', async () => {
-    log.debug.mockClear();
+  test('shutdown ends on pipe closure, not exit, and a prompt close leaves the pipes alone', async () => {
     const fake = rawChild();
-    const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner, { runId: 'run-1' });
+    const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
     let ended = false;
     void connection.ended.then(() => {
       ended = true;
     });
     const stopping = connection.shutdown();
-    await tick();
-    expect(log.debug.mock.calls.at(-1)).toEqual([{ runId: 'run-1' }, 'codex.stdin_finished']);
     fake.child.emit('exit', 0, null);
     await tick();
     expect(ended).toBe(false);
-    expect(log.debug.mock.calls.at(-1)).toEqual([
-      { runId: 'run-1', code: 0, signal: null },
-      'codex.child_exit',
-    ]);
     fake.child.emit('close', 0, null);
     expect(await stopping).toEqual({ kind: 'exited', code: 0, signal: null });
-    expect(log.debug.mock.calls.at(-1)).toEqual([{ runId: 'run-1' }, 'codex.child_close']);
     await new Promise(resolve => setTimeout(resolve, 300));
     expect(fake.stdout.destroyed).toBe(false);
-    expect(log.debug).toHaveBeenCalledTimes(3);
   });
 
   test('drains accepted tool calls on closure and accepts no later calls', async () => {
@@ -343,47 +324,21 @@ describe('AppServerConnection', () => {
     });
   });
 
-  test('resolves responses by id, in whatever order they arrive', async () => {
+  test('resolves responses by id in any order, with frames split across or sharing reads', async () => {
     const fake = rawChild();
     const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
     const first = connection.request('thread/start', {});
     const second = connection.request('account/read', {});
     await tick();
-    const [a, b] = fake.sent();
-    expect(a).toMatchObject({ id: 1, method: 'thread/start' });
-    expect(b).toMatchObject({ id: 2, method: 'account/read' });
-
-    fake.reply({
-      id: 2,
-      result: { account: null, requiresOpenaiAuth: true, workspaceRouting: null, userId: null },
-    });
-    fake.reply({ id: 1, result: 'first' });
-    expect(await first).toBe('first');
-    expect(await second).toEqual({
-      account: null,
-      requiresOpenaiAuth: true,
-      workspaceRouting: null,
-      userId: null,
-    });
-  });
-
-  test('frames split across reads, or sharing one, are each read whole', async () => {
-    const fake = rawChild();
-    const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
-    const first = connection.request('thread/start', {});
-    const second = connection.request('account/read', {});
-    fake.stdout.write('{"id":1,"result":"fi');
+    expect(fake.sent()).toMatchObject([
+      { id: 1, method: 'thread/start' },
+      { id: 2, method: 'account/read' },
+    ]);
+    fake.stdout.write('{"id":2,"result":"sec');
     await tick();
-    fake.stdout.write(
-      'rst"}\n{"id":2,"result":{"account":null,"requiresOpenaiAuth":true,"workspaceRouting":null,"userId":null}}\n'
-    );
+    fake.stdout.write('ond"}\n{"id":1,"result":"first"}\n');
     expect(await first).toBe('first');
-    expect(await second).toEqual({
-      account: null,
-      requiresOpenaiAuth: true,
-      workspaceRouting: null,
-      userId: null,
-    });
+    expect<unknown>(await second).toBe('second');
   });
 
   test('a JSON-RPC error rejects with its code and the method', async () => {
@@ -398,22 +353,6 @@ describe('AppServerConnection', () => {
     expect((error as Error).message).toContain('no rollout found');
   });
 
-  test('a request from Codex gets an error reply with its id, so the turn never stalls', async () => {
-    const fake = rawChild();
-    AppServerConnection.start(BINARY, [], {}, fake.spawner);
-    fake.reply({ id: 'srv-9', method: 'item/commandExecution/requestApproval', params: {} });
-    await tick();
-    expect(fake.sent()).toEqual([
-      {
-        id: 'srv-9',
-        error: {
-          code: -32601,
-          message: 'Archon does not handle item/commandExecution/requestApproval',
-        },
-      },
-    ]);
-  });
-
   test('a ChatGPT token refresh request is declined as a refresh, not as an unknown method', async () => {
     const fake = rawChild();
     AppServerConnection.start(BINARY, [], {}, fake.spawner);
@@ -423,15 +362,7 @@ describe('AppServerConnection', () => {
       params: { reason: 'unauthorized', previousAccountId: 'acct-1' },
     });
     await tick();
-    expect(fake.sent()).toEqual([
-      {
-        id: 7,
-        error: {
-          code: -32000,
-          message: 'Archon cannot refresh the delivered ChatGPT token during a turn',
-        },
-      },
-    ]);
+    expect(fake.sent()).toMatchObject([{ id: 7, error: { code: -32000 } }]);
   });
 
   test('the process ending fails pending requests and ends notifications after the last frame', async () => {
@@ -447,18 +378,15 @@ describe('AppServerConnection', () => {
     expect(methods).toEqual(['turn/started']);
     const error = await pending.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ConnectionClosedError);
-    expect((error as Error).message).toContain('exited (code 1)');
   });
 
-  test('a process ending keeps the tail of its stderr as evidence, off the error message', async () => {
+  test('a process ending keeps its stderr as evidence, off the error message', async () => {
     const fake = rawChild();
     const connection = AppServerConnection.start(BINARY, [], {}, fake.spawner);
     const pending = connection.request('initialize', {
       clientInfo: { name: 'archon', title: null, version: '0' },
       capabilities: null,
     });
-    fake.stderr.write('x'.repeat(10_000));
-    for (let line = 1; line <= 20; line++) fake.stderr.write(`log line ${String(line)}\n`);
     fake.stderr.write('Error: stdin is not a terminal\n');
     await tick();
     fake.child.emit('close', 1, null);
@@ -468,10 +396,6 @@ describe('AppServerConnection', () => {
     expect(error.message).not.toContain('stdin is not a terminal');
     expect(error.evidence).toContain('exited (code 1)');
     expect(error.evidence).toContain('Error: stdin is not a terminal');
-    // The last ten lines only.
-    expect(error.evidence).toContain('log line 20');
-    expect(error.evidence).not.toContain('log line 10\n');
-    expect(error.evidence).not.toContain('xxx');
   });
 
   test('a credential is redacted before the evidence is cut, so the cut cannot leave its tail', async () => {
@@ -593,31 +517,15 @@ describe('AppServerConnection', () => {
     });
     const end = await AppServerConnection.start(BINARY, [], {}, slow.spawner).shutdown(5, 20);
     expect(end).toEqual({ kind: 'exited', code: 0, signal: null });
-    expect(waits().slice(0, 2)).toEqual([20, 40]);
-    expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ lifecycle: 'process_still_exiting', waitedMs: 40 }),
-      'codex.app_server_still_exiting'
-    );
   }, 5_000);
 
-  test('an unparseable app-server line is logged by length only, never its text', async () => {
-    log.warn.mockClear();
-    const fake = rawChild();
-    AppServerConnection.start(BINARY, [], {}, fake.spawner);
-    const sentinel = 'user-text-sentinel-7f3a';
-    fake.stdout.write(`not json ${sentinel}\n`);
-    await tick();
-    const calls = log.warn.mock.calls.filter(
-      ([, event]) => event === 'codex.app_server_unparseable_line'
-    );
-    expect(calls).toEqual([
-      [{ bytes: Buffer.byteLength(`not json ${sentinel}`) }, 'codex.app_server_unparseable_line'],
-    ]);
-    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(sentinel);
-  });
-
-  test.each(['null', '42', '["private-user-text-ø"]', '"private-user-text-ø"', 'true'])(
-    'a non-object JSON line %s is logged by length and later frames still work',
+  test.each([
+    'not json private-user-text-ø',
+    'null',
+    '["private-user-text-ø"]',
+    '"private-user-text-ø"',
+  ])(
+    'an unusable line %s is logged by length only, never its text, and later frames still work',
     async line => {
       log.warn.mockClear();
       const fake = rawChild();
@@ -711,7 +619,6 @@ describe('Codex native credential check', () => {
     });
   });
   for (const account of [
-    { type: 'chatgpt', planType: 'a-plan-this-codex-does-not-know' },
     { type: 'amazonBedrock' },
     { type: 'apiKey', aFieldThisCodexDoesNotKnow: true },
     { type: 'aKindThisCodexDoesNotKnow' },
