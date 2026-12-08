@@ -1328,6 +1328,11 @@ Presence is relative to the containing object: a required child of an optional p
 | `invalidating_deps[]` | `string` | item | — |
 | `aggregate` | `boolean` | optional | — |
 | `iteration` | `number` | optional | — |
+| `nodeId` | `string` | optional | — |
+| `retry_class` | `string` | optional | — |
+| `retry_attempt` | `number` | optional | — |
+| `max_retries` | `number` | optional | — |
+| `delay_ms` | `number` | optional | — |
 | `output_type` | `string` | optional | — |
 | `status` | `string` | optional | — |
 | `maxIterations` | `number` | optional | — |

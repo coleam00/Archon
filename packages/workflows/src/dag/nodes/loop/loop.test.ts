@@ -792,9 +792,9 @@ describe('loop node execution', () => {
           }
         });
         const store = createMockStore();
-        const createEvent = store.createWorkflowEvent;
-        store.createWorkflowEvent = mock(async event => {
-          await createEvent(event);
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          await persistEvent(event);
           if (event.event_type === 'node_retry_scheduled') {
             waiting = true;
             waitRequests.push([]);
@@ -825,7 +825,7 @@ describe('loop node execution', () => {
           })
         );
         expect(calls).toBe(delays.length + 1);
-        const events = store.createWorkflowEvent.mock.calls
+        const events = store.persistWorkflowEvent.mock.calls
           .map(([event]) => event)
           .filter(event => event.event_type === 'node_retry_scheduled');
         expect(events.map(event => event.data?.delay_ms)).toEqual([...delays]);

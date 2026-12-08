@@ -26,6 +26,7 @@ import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
+import { isNodeExecutionEventType } from '../../../node-record-reader';
 
 const body = (() => {
   const parsed = dagNodeSchema.parse({ id: 'work', bash: 'echo work' });
@@ -162,6 +163,21 @@ for (const lifecycle of [
   });
 }
 
+test('a body node that retried within the iteration is restored from its completion', async () => {
+  const retry: WorkflowEventRow = {
+    ...event(lineage, { status: 'failed', error: 'transient' }),
+    event_type: 'node_retry_scheduled',
+    data: { nodeId: 'work', retry_class: 'transient', retry_attempt: 1, delay_ms: 0 },
+  };
+  const rows = [
+    event(lineage, { status: 'failed', error: 'transient' }),
+    retry,
+    event(),
+    event([...outer, { groupId: 'grp', iteration: 2 }]),
+  ];
+  expect((await restorePreviousIteration(fixture(rows).run)).get('work')?.output).toBe('first');
+});
+
 test('missing, legacy and invalid history fail instead of inventing emptiness', async () => {
   await expect(restorePreviousIteration(fixture([]).run)).rejects.toThrow(
     'completed history unavailable'
@@ -176,12 +192,7 @@ test('missing, legacy and invalid history fail instead of inventing emptiness', 
   );
 });
 
-for (const eventType of NODE_STATE_EVENT_TYPES.filter(
-  type =>
-    type !== 'node_skipped_prior_success' &&
-    type !== 'node_always_run_reset' &&
-    type !== 'node_prior_cache_invalidated'
-)) {
+for (const eventType of NODE_STATE_EVENT_TYPES.filter(isNodeExecutionEventType)) {
   for (const data of [{ node_output: 'legacy' }, { invocation: {} }]) {
     test(`${eventType} with ${'invocation' in data ? 'invalid' : 'missing'} metadata is superseded only by later target evidence`, async () => {
       const opaque = { ...event(), event_type: eventType, data };

@@ -10,6 +10,7 @@ import {
   type RunBudgetWorkUnitEvent,
 } from '../run-budget';
 import type { ProviderEvent } from '@archon/provider-contract';
+import type { NodeState } from '../schemas/node-state';
 import { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '../schemas/worktree-setup';
 import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
@@ -35,9 +36,38 @@ export const NODE_STATE_EVENT_TYPES = [
   // the cache was honored — a skipped node only writes `node_skipped_prior_success`.
   'node_prior_cache_invalidated',
   'node_always_run_reset',
+  // An attempt failed and the retry loop scheduled another. It follows the attempt's own
+  // `node_failed`, and leaves the node running: the attempt's failure is not the node's.
+  // `data` carries `nodeId`, `retry_class`, `retry_attempt`, `max_retries`, `delay_ms` and,
+  // for a loop iteration, `iteration`.
+  'node_retry_scheduled',
 ] as const;
 
 export type NodeStateEventType = (typeof NODE_STATE_EVENT_TYPES)[number];
+
+/**
+ * The state a node-state event leaves its node in. The one event-to-state rule: every
+ * node-state fold reads it, so no reader decides on its own whether a node failed.
+ */
+export function nodeStateOfEvent(eventType: NodeStateEventType): NodeState {
+  switch (eventType) {
+    case 'node_started':
+    case 'node_suspended':
+    case 'node_retry_scheduled':
+      return 'running';
+    case 'node_always_run_reset':
+    case 'node_prior_cache_invalidated':
+      return 'pending';
+    case 'node_completed':
+    case 'node_skipped_prior_success':
+      return 'completed';
+    case 'node_failed':
+      return 'failed';
+    case 'node_skipped':
+      return 'skipped';
+  }
+  return eventType satisfies never;
+}
 
 export function foldActiveNodeIds(
   active: Set<string>,
@@ -45,7 +75,7 @@ export function foldActiveNodeIds(
   eventType: NodeStateEventType
 ): void {
   if (!stepName) return;
-  if (eventType === 'node_started' || eventType === 'node_suspended') active.add(stepName);
+  if (nodeStateOfEvent(eventType) === 'running') active.add(stepName);
   else active.delete(stepName);
 }
 
@@ -120,7 +150,6 @@ export const WORKFLOW_EVENT_TYPES = [
   // Fan-out siblings that shared one checkout (#2777); one row per sibling.
   'workflow.checkout_shared',
   ...DURABLE_WORKFLOW_EVENT_TYPES,
-  'node_retry_scheduled',
   // #2817 — a node's provider attempt waited for a slot under the provider's concurrency cap,
   // then took one. `data` is `providerSlotWaitEventDataSchema`; `foldQueuedNodes` reads it.
   PROVIDER_SLOT_WAIT_EVENT_TYPE,

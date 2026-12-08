@@ -1,5 +1,9 @@
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
-import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
+import {
+  isNodeExecutionEventType,
+  nodeInvocationKey,
+  readNodeRecordEvent,
+} from '../../../node-record-reader';
 import { definedOutputPaths, type NodeOutput } from '../../../schemas';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
@@ -127,8 +131,9 @@ function selectPreviousIterationRows(
 /**
  * This group's body rows in `rows` order, each with the iteration of THIS group invocation
  * it ran in. The iteration is undefined for a row from another invocation of the group, such
- * as one under another iteration of an enclosing group. Replay markers carry no execution of
- * their own and are skipped; a row without readable lineage fails rather than being guessed.
+ * as one under another iteration of an enclosing group. Rows that carry no execution of
+ * their own (replay markers, a scheduled retry) are skipped; a row without readable lineage
+ * fails rather than being guessed.
  */
 function* ownBodyRecords(
   run: Omit<PreviousIterationRun, 'resume'>,
@@ -139,7 +144,13 @@ function* ownBodyRecords(
   const bodyPaths = new Set(run.bodyNodes.map(body => run.bodyStepNamePrefix + body.id));
   for (const row of rows) {
     const stepName = row.step_name;
-    if (!stepName || !bodyPaths.has(stepName) || skip?.(stepName) || isReplayMarker(row)) continue;
+    if (
+      !stepName ||
+      !bodyPaths.has(stepName) ||
+      skip?.(stepName) ||
+      !isNodeExecutionEventType(row.event_type)
+    )
+      continue;
     const record = readLineage(row, stepName, fail);
     yield {
       row,
@@ -147,14 +158,6 @@ function* ownBodyRecords(
       iteration: ownIteration(run, record.metadata.invocation.loopPath),
     };
   }
-}
-
-function isReplayMarker(row: WorkflowEventRow): boolean {
-  return (
-    row.event_type === 'node_skipped_prior_success' ||
-    row.event_type === 'node_always_run_reset' ||
-    row.event_type === 'node_prior_cache_invalidated'
-  );
 }
 
 function readLineage(

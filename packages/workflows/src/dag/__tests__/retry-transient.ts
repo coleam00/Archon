@@ -9,6 +9,8 @@ import { executeDagWorkflow } from '../../dag-executor';
 import type { IWorkflowStore } from '../../store';
 import { nodeInvocationKey, readNodeRecordEvent } from '../../node-record-reader';
 import { RATE_LIMIT_MAX_RETRIES } from '../../executor-shared';
+import { foldDagResumeSnapshot } from '../../dag-resume-snapshot';
+import { buildRunNodeStates } from '../../terminal-record';
 import {
   createMockDeps,
   createMockPlatform,
@@ -515,6 +517,96 @@ export function registerTransientTests() {
       }
     );
 
+    it('a cancel during the retry backoff leaves the node unresolved, not failed', async () => {
+      const execSpy = spyOnNodeExec().mockImplementation(async () => ({ stdout: '', stderr: '' }));
+      try {
+        mockSendQueryDag.mockImplementation(async function* () {
+          yield {
+            type: 'result',
+            isError: true,
+            errors: ['upstream reset'],
+            failure: { class: 'transient', evidence: 'upstream reset' },
+          };
+        });
+        let status: WorkflowRun['status'] = 'running';
+        const store = createMockStore();
+        store.getWorkflowRunStatus.mockImplementation(async () => status);
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          await persistEvent(event);
+          if (event.event_type === 'node_retry_scheduled') status = 'cancelled';
+        });
+        const run = makeWorkflowRun('cancel-in-backoff');
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd: testDir,
+            workflowRun: run,
+            workflow: {
+              name: 'cancel-in-backoff',
+              nodes: [
+                { id: 'my-node', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
+              ],
+            },
+          })
+        );
+        const rows = store.persistWorkflowEvent.mock.calls
+          .map(([event]) => event)
+          .filter(event => event.step_name === 'my-node');
+        expect(rows.map(row => row.event_type)).toEqual([
+          'node_started',
+          'node_failed',
+          'node_retry_scheduled',
+        ]);
+        const snapshot = await foldDagResumeSnapshot(rows, run.id);
+        expect(snapshot.failedNodes.has('my-node')).toBe(false);
+        expect(snapshot.unresolvedNodeStarts.has('my-node')).toBe(true);
+        expect(buildRunNodeStates(run, rows)).toEqual([{ node_id: 'my-node', state: 'running' }]);
+      } finally {
+        execSpy.mockRestore();
+      }
+    });
+
+    it('a retry schedule that cannot be stored stops the node before another attempt', async () => {
+      const execSpy = spyOnNodeExec().mockImplementation(async () => ({ stdout: '', stderr: '' }));
+      try {
+        let calls = 0;
+        mockSendQueryDag.mockImplementation(async function* () {
+          calls++;
+          yield {
+            type: 'result',
+            isError: true,
+            errors: ['upstream reset'],
+            failure: { class: 'transient', evidence: 'upstream reset' },
+          };
+        });
+        const store = createMockStore();
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          if (event.event_type === 'node_retry_scheduled') throw new Error('disk full');
+          await persistEvent(event);
+        });
+        await expect(
+          executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              cwd: testDir,
+              workflowRun: makeWorkflowRun('retry-write-fails'),
+              workflow: {
+                name: 'retry-write-fails',
+                nodes: [
+                  { id: 'my-node', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
+                ],
+              },
+            })
+          )
+        ).rejects.toThrow('Could not persist node_retry_scheduled');
+        expect(calls).toBe(1);
+      } finally {
+        execSpy.mockRestore();
+      }
+    });
+
     it.each(['cancelled', 'failed', 'completed', null, 'paused'] as const)(
       'capacity waits respect run status %s before another provider attempt',
       async stopStatus => {
@@ -557,9 +649,9 @@ export function registerTransientTests() {
             });
             const store = createMockStore();
             store.getWorkflowRunStatus.mockImplementation(async () => status);
-            const createEvent = store.createWorkflowEvent;
-            store.createWorkflowEvent = mock(async event => {
-              await createEvent(event);
+            const persistEvent = store.persistWorkflowEvent;
+            store.persistWorkflowEvent = mock(async event => {
+              await persistEvent(event);
               if (event.event_type === 'node_retry_scheduled') waiting = true;
             });
             const node: DagNode = isLoop

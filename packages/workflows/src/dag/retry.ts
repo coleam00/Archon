@@ -169,7 +169,7 @@ export async function runNodeRetryLoop(
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
-  store: Pick<WorkflowDeps['store'], 'createWorkflowEvent' | 'getWorkflowRunStatus'>,
+  store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>,
   stepName: string,
   retryConfig: { maxRetries: number; delayMs: number; onError: RetryOnError },
   run: () => Promise<NodeExecutionResult>,
@@ -253,7 +253,9 @@ export async function runNodeRetryLoop(
       { workflowId: workflowRun.id, nodeName: node.id }
     );
 
-    await store.createWorkflowEvent({
+    // Durable: the folds read this row as the node still running, so a schedule that
+    // was acted on must not be missing from the record.
+    await persistNodeEvent(store, {
       workflow_run_id: workflowRun.id,
       event_type: 'node_retry_scheduled',
       step_name: stepName,
@@ -308,7 +310,7 @@ export async function runDeterministicNodeWithRetry(
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
-  store: Pick<WorkflowDeps['store'], 'createWorkflowEvent' | 'getWorkflowRunStatus'>,
+  store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>,
   stepName: string,
   run: () => Promise<NodeExecutionResult>,
   iteration?: number

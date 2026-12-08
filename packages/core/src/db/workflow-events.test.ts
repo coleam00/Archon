@@ -1204,6 +1204,7 @@ describe('workflow-events', () => {
           node_skipped_prior_success: { cached: true, active: false },
           node_prior_cache_invalidated: { cached: false, active: false },
           node_always_run_reset: { cached: false, active: false },
+          node_retry_scheduled: { cached: false, active: true },
         } satisfies Record<NodeStateEventType, { cached: boolean; active: boolean }>;
         const rows = [
           {

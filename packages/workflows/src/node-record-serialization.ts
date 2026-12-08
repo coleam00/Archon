@@ -76,6 +76,13 @@ export const serializedNodeDataSchema = z.object({
   invalidating_deps: z.array(z.string()).optional(),
   aggregate: z.boolean().optional(),
   iteration: z.number().optional(),
+  /** `node_retry_scheduled`: the authored node id, the retry class, the one-based retry
+   * attempt, the effective retry budget and the backoff before the next attempt. */
+  nodeId: z.string().optional(),
+  retry_class: z.string().optional(),
+  retry_attempt: z.number().optional(),
+  max_retries: z.number().optional(),
+  delay_ms: z.number().optional(),
   output_type: z.string().optional(),
   status: z.string().optional(),
   maxIterations: z.number().optional(),
@@ -114,7 +121,8 @@ export interface SerializedNodeEvent {
     | (typeof NODE_EXECUTION_EVENT_TYPES)[keyof typeof NODE_EXECUTION_EVENT_TYPES]
     | 'node_skipped_prior_success'
     | 'node_always_run_reset'
-    | 'node_prior_cache_invalidated';
+    | 'node_prior_cache_invalidated'
+    | 'node_retry_scheduled';
   data: SerializedNodeData;
 }
 

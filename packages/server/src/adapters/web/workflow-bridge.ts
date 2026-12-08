@@ -255,6 +255,8 @@ type RowNodeStatus = 'running' | 'completed' | 'failed' | 'skipped';
 const ROW_NODE_STATUS: Partial<Record<string, RowNodeStatus>> = {
   node_started: 'running',
   node_suspended: 'running',
+  // An attempt failed and another is scheduled: the node runs on.
+  node_retry_scheduled: 'running',
   loop_iteration_started: 'running',
   node_completed: 'completed',
   loop_iteration_completed: 'completed',

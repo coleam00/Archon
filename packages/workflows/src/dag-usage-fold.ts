@@ -4,6 +4,7 @@ import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
   readDeferredNodeUsageEvent,
   readNodeRecordEvent,
+  readNodeRowData,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
 import {
@@ -175,37 +176,13 @@ export function foldDagUsage(rows: readonly DagUsageEventRow[], runId: string): 
     } else if (NODE_STATE_EVENT_TYPES.some(type => type === row.event_type)) {
       // The resume snapshot skips a node row whose data is not JSON, with a warning, and
       // keeps the rows after it. This entry point does the same.
-      if (dataIsNotJson(runId, usageRow)) continue;
-      const record = readNodeRecordEvent({
-        workflow_run_id: runId,
-        ...usageRow,
-        data: usageRow.data,
-      });
+      const data = readNodeRowData(runId, usageRow);
+      if (data === undefined) continue;
+      const record = readNodeRecordEvent({ workflow_run_id: runId, ...usageRow, data });
       if (record !== undefined) foldDagUsageRecord(fold, usageRow, record);
     }
   }
   return fold;
-}
-
-function dataIsNotJson(runId: string, row: DagUsageRow): boolean {
-  if (typeof row.data !== 'string') return false;
-  try {
-    JSON.parse(row.data);
-    return false;
-  } catch (parseErr) {
-    // A JSON.parse error message quotes the rejected input, which may hold user text, so the
-    // warning carries the error's name and the data's length, never the error or the data.
-    getLog().warn(
-      {
-        errorName: (parseErr as Error).name,
-        dataLength: row.data.length,
-        runId,
-        stepName: row.step_name,
-      },
-      'db.workflow_dag_node_output_parse_failed'
-    );
-    return true;
-  }
 }
 
 export interface UsageContribution {

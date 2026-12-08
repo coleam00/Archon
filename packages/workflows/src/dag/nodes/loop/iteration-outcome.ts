@@ -9,6 +9,7 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { rejectedArtifactPointer } from '../../node-output';
 import { waitForNodeRetry } from '../../run-control';
+import { persistNodeEvent } from '../../../node-event-write';
 import {
   failLoopNode,
   logIterationEventError,
@@ -118,7 +119,7 @@ async function tryIterationRetry(
     `⚠️ Loop \`${node.id}\` iteration ${String(i)} failed with ${iterationRetryKind(retryClass)} (attempt ${String(retry.attempt + 1)}/${String(maxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...`,
     run.msgContext
   );
-  await ctx.deps.store.createWorkflowEvent({
+  await persistNodeEvent(ctx.deps.store, {
     workflow_run_id: ctx.workflowRun.id,
     event_type: 'node_retry_scheduled',
     step_name: run.stepName,
