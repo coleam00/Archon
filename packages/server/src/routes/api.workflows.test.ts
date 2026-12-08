@@ -1386,6 +1386,14 @@ describe('DELETE /api/workflows/:name', () => {
       files[`${brokenDir}/b.yaml`] = 'name: b\nnodes: []\n';
     }
     for (const file of twinFiles) files[file] = twin;
+    // Two other packs and a loose file declare `dup`, so discovery lists none of them.
+    for (const file of [
+      '.archon/workflows/q-pack/dup-q/dup-q.yaml',
+      '.archon/workflows/r-pack/dup-r/dup-r.yaml',
+      `${nestedCopy}/dup-file.yaml`,
+    ]) {
+      files[file] = 'name: dup\ndescription: Dup\nnodes:\n  - id: run\n    bash: echo dup\n';
+    }
     await withProject(files, async (dir, app) => {
       const errorSpy = spyOn(getLog(), 'error');
       try {
@@ -1436,6 +1444,7 @@ describe('DELETE /api/workflows/:name', () => {
       }
       await expect(access(join(dir, '.archon/workflows/twin.yaml'))).rejects.toThrow();
       for (const file of twinFiles) expect(await readFile(join(dir, file), 'utf-8')).toBe(twin);
+      expect((await app.request(`/api/workflows/dup?cwd=${dir}`)).status).toBe(500);
       const deleted = await app.request(`/api/workflows/one?cwd=${dir}`, { method: 'DELETE' });
       expect(deleted.status).toBe(500);
       expect(await readFile(join(dir, packFile), 'utf-8')).toBe(content);
@@ -1468,8 +1477,8 @@ describe('DELETE /api/workflows/:name', () => {
     const packagedFile = `${workflows}/q-pack/x/x.yaml`;
     const copyFile = `${nestedCopy}/x-copy/x-copy.yaml`;
     // With no manifest of its own, the nested copy's folder is also a grouping folder, and
-    // discovery lists its loose files by the names they declare: `loose` in `loose-file.yaml`
-    // and `sibling` in `loose-file.yml`.
+    // discovery lists its loose files by the names they declare: `loose` in `loose-file.yaml`,
+    // beside another pack's malformed `loose` folder, and `sibling` in `loose-file.yml`.
     const looseFile = `${nestedCopy}/loose-file.yaml`;
     const siblingFile = `${nestedCopy}/loose-file.yml`;
     await withProject(
@@ -1487,6 +1496,8 @@ describe('DELETE /api/workflows/:name', () => {
         [copyFile]: workflow('x'),
         [looseFile]: workflow('loose'),
         [siblingFile]: workflow('sibling'),
+        [`${workflows}/q-pack/loose/a.yaml`]: workflow('a'),
+        [`${workflows}/q-pack/loose/b.yaml`]: workflow('b'),
       },
       async (dir, app) => {
         expect((await app.request(`/api/workflows/other?cwd=${dir}`)).status).toBe(200);

@@ -243,10 +243,19 @@ async function findBesideTwoCopies(
   // A name under the nested copy's folder reaches its files through the flat lookup.
   // Lowercased, as pack names are: a case-insensitive disk opens that folder under any spelling.
   if (name.toLowerCase().startsWith(`${pack}/`)) throw twoCopies;
-  const found =
-    (await findWorkflowAt(workflowsRoot, name, pack)) ??
-    (await findLooseInNestedCopy(workflowsRoot, pack, name));
+  // Another pack's malformed folder answers only if no loose file does: discovery lists the
+  // loose file and reports the folder.
+  let folderError: PackagedWorkflowFolderError | undefined;
+  let found: RawWorkflowFile | null = null;
+  try {
+    found = await findWorkflowAt(workflowsRoot, name, pack);
+  } catch (error) {
+    if (!(error instanceof PackagedWorkflowFolderError)) throw error;
+    folderError = error;
+  }
+  found ??= await findLooseInNestedCopy(workflowsRoot, pack, name);
   if (found !== null) return found;
+  if (folderError !== undefined) throw folderError;
   const matches: PackagedMatches = { files: [], folderErrors: [] };
   await collectPackMatches(pack, projectRoot, name, matches);
   await collectPackMatches(pack, join(workflowsRoot, pack), name, matches);
