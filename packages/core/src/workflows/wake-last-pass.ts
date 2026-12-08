@@ -77,8 +77,9 @@ export const wakeLastPassSchema = z.object({
    * The latest run of writes of this record this watcher could not make: `since` is the
    * first failed write of that run, `at` the last, `error` the filesystem's message. A
    * failed write never fails the pass, so the record that is written next carries it, and it
-   * is kept for the watcher's life like `lastFailure`: the record shows the gap, and that
-   * failures in it went unrecorded. Absent from a record an older binary wrote.
+   * is kept for the watcher's life as history: the record shows the gap, and that failures in
+   * it went unrecorded. A record that holds it was written, so the gap is over: readers do not
+   * count it as a current problem. Absent from a record an older binary wrote.
    */
   lastRecordFailure: z
     .object({ since: z.string(), at: z.string(), path: z.string(), error: z.string() })
