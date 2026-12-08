@@ -106,9 +106,9 @@ export function lastPassRecorder(
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
   let lastRecordFailure: WakeLastPass['lastRecordFailure'];
-  // The error (its code, or its message without one) of the run of failed writes going on
-  // now, the one last logged; undefined once a write succeeds, so a recurrence logs again.
-  let failingWith: string | undefined;
+  // The errors (each its code, or its message without one) logged in the run of failed writes
+  // going on now, each once; emptied when a write succeeds, so a recurrence logs again.
+  const logged = new Set<string>();
   // The exit of an earlier watcher, kept: this watcher's records replace the file whole.
   const lastExit =
     job === undefined
@@ -121,21 +121,21 @@ export function lastPassRecorder(
   const attempt = async (path: string, pass: WakeLastPass): Promise<void> => {
     try {
       await write(path, lastRecordFailure ? { ...pass, lastRecordFailure } : pass);
-      failingWith = undefined;
+      logged.clear();
     } catch (error) {
       const at = new Date().toISOString();
       const code = (error as NodeJS.ErrnoException).code;
       // Node's filesystem message names the code, the call and the path, and nothing else.
       const text = error instanceof Error ? error.message : String(error);
       lastRecordFailure = {
-        since: failingWith !== undefined && lastRecordFailure ? lastRecordFailure.since : at,
+        since: logged.size > 0 && lastRecordFailure ? lastRecordFailure.since : at,
         at,
         path,
         error: text,
       };
       const key = code ?? text;
-      if (key !== failingWith) warn({ path, code, error: text });
-      failingWith = key;
+      if (!logged.has(key)) warn({ path, code, error: text });
+      logged.add(key);
     }
   };
   // The watch's loops record concurrently, and every write goes through one temporary

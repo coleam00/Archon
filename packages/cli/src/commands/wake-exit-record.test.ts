@@ -123,6 +123,22 @@ test('a record that cannot be written never fails the pass, is logged once per e
   expect(warned).toHaveLength(2);
 });
 
+test('an outage whose error alternates logs each distinct error once', async () => {
+  const root = fresh();
+  const codes = ['ENOSPC', 'EACCES', 'ENOSPC'];
+  const warned: RecordWriteFailure[] = [];
+  const record = lastPassRecorder(
+    followed(root, join(root, 'job.last-pass.json')),
+    async path => {
+      const code = codes.shift() ?? 'ENOSPC';
+      throw Object.assign(new Error(`${code}: write failed, open '${path}'`), { code });
+    },
+    failure => warned.push(failure)
+  );
+  for (let pass = 0; pass < 3; pass += 1) await record('wake', true, []);
+  expect(warned.map(failure => failure.code)).toEqual(['ENOSPC', 'EACCES']);
+});
+
 test('the next watcher keeps the exit of the one before it', async () => {
   const root = fresh();
   const lastPass = join(root, 'kept.last-pass.json');
