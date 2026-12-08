@@ -471,6 +471,9 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     );
     if (exit === 'completion error')
       expect(groupFailure?.data?.error).toContain("cannot resolve '$skipped.output'");
+    // A stop before or after the body keeps the last accepted iteration's output.
+    if (exit === 'post-body cancel' || exit === 'between-iteration cancel')
+      expect(groupFailure?.data?.node_output).toBe('Paid work.');
     expect(groupFailure?.data?.cost_usd).toBe(0.05 * calls);
     expect(groupFailure?.data?.spend).toMatchObject({
       costUsd: { source: 'provider', value: 0.05 * calls },

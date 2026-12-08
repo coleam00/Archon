@@ -3,7 +3,7 @@ import { describeUnmetCompletion, detectCompletionSignal } from '../executor-sha
 import { ParentStatusReadError } from '../parent-status-read';
 import { safeSendMessage } from '../platform-messages';
 import type { ApprovalContext, LoopGroupNode, LoopNode } from '../schemas';
-import type { LoopCompletionChannel } from '../schemas/loop';
+import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
 import type { WorkflowRunStatus } from '../schemas/run-status';
 import { getLog } from './log';
 import { sendPauseNotice } from './pause';
@@ -142,45 +142,64 @@ export type CompletionResult<F> =
   | { kind: 'failed'; failure: F };
 
 /**
- * Evaluate every declared completion channel for one iteration. Field checks precede
- * signals for gate attribution; bash runs last so a cheaper completed channel can
- * suppress its potentially side-effecting subprocess (it then reports not completed).
- * An undeclared channel is not evaluated: an undefined `until` must never reach
- * detectCompletionSignal, whose regexes would be built from the empty string and match
- * anything (#2563).
+ * The schema's completion channels in evaluation order. Field checks precede signals for
+ * gate attribution; bash runs last (the schema lists it after `until`) so a cheaper
+ * completed channel can suppress its potentially side-effecting subprocess.
+ */
+const EVALUATION_ORDER = [
+  ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field === 'until_field'),
+  ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field !== 'until_field'),
+];
+
+/**
+ * Evaluate every declared completion channel for one iteration. A skipped `until_bash`
+ * reports not completed. An undeclared channel is not evaluated: an undefined `until`
+ * must never reach detectCompletionSignal, whose regexes would be built from the empty
+ * string and match anything (#2563). `until_field` is declared on `loop` alone.
  */
 export async function checkLoopCompletion<F>(
-  control: { until?: string; until_bash?: string; until_field?: string },
+  control: Partial<Record<LoopCompletionChannel, string>>,
   probe: CompletionProbe<F>
 ): Promise<CompletionResult<F>> {
   const checks: LoopCompletionCheck[] = [];
-  const { until, until_bash, until_field } = control;
-  if (until_field !== undefined) {
-    const { payload } = probe;
-    checks.push({
-      channel: 'until_field',
-      field: until_field,
-      completed:
-        payload !== null &&
-        typeof payload === 'object' &&
-        (payload as Record<string, unknown>)[until_field] === true,
-    });
-  }
-  if (until !== undefined) {
-    checks.push({
-      channel: 'until',
-      signal: until,
-      completed: probe.outputs.some(output => detectCompletionSignal(output, until)),
-    });
-  }
-  if (until_bash !== undefined) {
-    let completed = false;
-    if (!checks.some(check => check.completed)) {
-      const bash = await probe.runUntilBash(until_bash);
-      if (typeof bash !== 'boolean') return { kind: 'failed', failure: bash.failed };
-      completed = bash;
+  for (const { field: channel } of EVALUATION_ORDER) {
+    const declared = control[channel];
+    if (declared === undefined) continue;
+    switch (channel) {
+      case 'until_field': {
+        const { payload } = probe;
+        checks.push({
+          channel,
+          field: declared,
+          completed:
+            payload !== null &&
+            typeof payload === 'object' &&
+            (payload as Record<string, unknown>)[declared] === true,
+        });
+        break;
+      }
+      case 'until':
+        checks.push({
+          channel,
+          signal: declared,
+          completed: probe.outputs.some(output => detectCompletionSignal(output, declared)),
+        });
+        break;
+      case 'until_bash': {
+        let completed = false;
+        if (!checks.some(check => check.completed)) {
+          const bash = await probe.runUntilBash(declared);
+          if (typeof bash !== 'boolean') return { kind: 'failed', failure: bash.failed };
+          completed = bash;
+        }
+        checks.push({ channel, completed });
+        break;
+      }
+      default: {
+        const unhandled: never = channel;
+        return unhandled;
+      }
     }
-    checks.push({ channel: 'until_bash', completed });
   }
   return { kind: 'checked', checks };
 }
