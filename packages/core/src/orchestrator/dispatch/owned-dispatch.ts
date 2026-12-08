@@ -94,10 +94,13 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     codebase_id: codebase.id,
   });
 
-  if (!willContinueExistingRun && platform.capabilities.defaultWorkflowDispatch === 'background') {
+  // A fresh run (one not continuing an existing run) carries the capture taken above.
+  const { freshCaptured } = executable;
+  if (freshCaptured && platform.capabilities.defaultWorkflowDispatch === 'background') {
     // Background dispatch: adapter-default workflows with no resumable run.
     // This is the console's default path, so it is exactly where a console-supplied
-    // input map must not be dropped.
+    // input map must not be dropped. The worker executes the capture the gates above
+    // judged; it does not take its own.
     await dispatchBackgroundWorkflow(
       {
         platform,
@@ -118,7 +121,8 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         declaredContinuation,
         adoptionLane,
       },
-      workflow
+      freshCaptured,
+      scope.owner
     );
     return;
   }
@@ -133,7 +137,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         })
       : resolvedInputs;
 
-  // The background path decides its landing on the definition it captures itself.
+  // The background path decides its landing itself, before it publishes its run.
   const landing = willContinueExistingRun
     ? undefined
     : await prepareDispatchLanding({

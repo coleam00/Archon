@@ -237,7 +237,6 @@
       "@archon/workflows/run-resume",
       "@archon/workflows/run-source",
       "@archon/workflows/utils/tool-formatter",
-      "@archon/workflows/workflow-discovery",
       "fs"
     ],
     "packages/core/src/orchestrator/manage-run-tool.test.ts": ["@archon/paths"],

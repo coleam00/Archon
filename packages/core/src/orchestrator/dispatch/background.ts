@@ -22,7 +22,6 @@ import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import {
-  withCapturedSource,
   type CapturedSourceOwner,
   type PreparedWorkflowSource,
 } from '@archon/workflows/run-source';
@@ -50,7 +49,7 @@ import { startRunLiveOwner } from '../../services/run-live-owner';
 import { validateAndResolveIsolation } from './isolation-resolver';
 import { runInBackground, type BackgroundRun, type WorkerCheckout } from './background-run';
 import { prepareDispatchLanding, type DispatchLanding } from './landing';
-import { captureFreshSource, freshCaptureSite } from './source';
+import type { CapturedSource } from './scope';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -148,43 +147,29 @@ interface LaunchEstate {
 }
 
 /**
- * Dispatch a workflow in the background, owning any capture it takes.
- *
- * Same owner as the CLI and chat. This path previously reclaimed with a manual dispose in
- * one catch, which covered that one branch and nothing else — three shapes for one
- * invariant is how the busiest surface ended up with none.
- */
-export async function dispatchBackgroundWorkflow(
-  ctx: WorkflowRoutingContext,
-  workflow: ResolvedWorkflow,
-  isolationContext?: IsolationContext
-): Promise<void> {
-  await withCapturedSource(owner =>
-    dispatchBackgroundWorkflowOwned(owner, ctx, workflow, isolationContext)
-  );
-}
-
-/**
  * Dispatch a workflow to run in a background worker conversation.
  * Creates a hidden worker conversation, sets up event bridging from worker to parent,
  * and fires-and-forgets the workflow execution.
+ *
+ * `captured` is the source the caller froze and judged, with the definition re-resolved
+ * from it; the run executes exactly that. `owner` already holds it and reclaims it unless
+ * the run adopts it, which happens before this returns.
  */
-async function dispatchBackgroundWorkflowOwned(
-  owner: CapturedSourceOwner,
+export async function dispatchBackgroundWorkflow(
   ctx: WorkflowRoutingContext,
-  requestedWorkflow: ResolvedWorkflow,
+  captured: CapturedSource,
+  owner: CapturedSourceOwner,
   isolationContext?: IsolationContext
 ): Promise<void> {
   const workflowDeps = createWorkflowDeps();
   const engine = new InProcessWorkflowEngine(workflowDeps);
-  const estate = await resolveLaunchEstate(ctx, requestedWorkflow);
-  const prepare = (preflightCwd: string): Promise<PreparedLaunch | undefined> =>
-    prepareLaunch(owner, ctx, requestedWorkflow, estate.codebase, workflowDeps, preflightCwd);
+  const estate = await resolveLaunchEstate(ctx, captured.workflow);
+  const prepare = (preflightCwd: string): Promise<PreparedLaunch> =>
+    prepareLaunch(ctx, captured, estate.codebase, workflowDeps, preflightCwd);
   const prepared =
     ctx.adoptionLane?.kind === 'checkout-branch'
       ? await withBranchLaunchSource(ctx.cwd, ctx.adoptionLane.taskBranch.branch, prepare)
       : await prepare(estate.adoptedEnvironment?.working_path ?? ctx.cwd);
-  if (!prepared) return;
   const { workflow, preparedAiConfiguration } = prepared;
   // Decided on the definition this path captured and the checkout it runs in, before the
   // run is published, so the run executes what the landing check judged.
@@ -305,29 +290,14 @@ async function resolveLaunchEstate(
   return { codebase, adoptedEnvironment };
 }
 
-/**
- * Capture the run's source and prepare its AI configuration; `undefined` when the
- * capture failed and the user was told nothing started.
- */
+/** Prepare the AI configuration, credentials and forge access a captured run launches with. */
 async function prepareLaunch(
-  owner: CapturedSourceOwner,
   ctx: WorkflowRoutingContext,
-  requestedWorkflow: ResolvedWorkflow,
+  { workflow, preparedSource }: CapturedSource,
   codebase: Codebase | null,
   workflowDeps: WorkflowDeps,
   preflightCwd: string
-): Promise<PreparedLaunch | undefined> {
-  const site = freshCaptureSite(ctx.adoptionLane, preflightCwd, codebase?.default_cwd);
-  const captured = await captureFreshSource(
-    owner,
-    site.cwd,
-    requestedWorkflow,
-    { platform: ctx.platform, conversationId: ctx.conversationId, options: ctx },
-    site.sourceRoot
-  );
-  if (!captured) return undefined;
-  const { workflow, preparedSource } = captured;
-
+): Promise<PreparedLaunch> {
   // A fresh run reads repo config from the project's registered checkout, not from a
   // worktree the parent conversation holds, so uncommitted and gitignored config apply.
   // Adoption stays on its declared estate.

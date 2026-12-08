@@ -94,12 +94,16 @@ async function captureFreshRunSource(
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
     return branch && { ...branch, adoptedEnvironment };
   }
-  const site = freshCaptureSite(
-    lane,
-    adoptedEnvironment?.working_path ?? runCwd,
-    scope.codebase.default_cwd
+  const captureCwd =
+    adoptedEnvironment?.working_path ??
+    (lane?.kind === 'fresh-worktree' ? scope.codebase.default_cwd : runCwd);
+  const freshCaptured = await captureFreshSource(
+    owner,
+    captureCwd,
+    workflow,
+    scope,
+    lane?.kind === 'reuse-worktree' ? captureCwd : undefined
   );
-  const freshCaptured = await captureFreshSource(owner, site.cwd, workflow, scope, site.sourceRoot);
   if (!freshCaptured) return undefined; // capture failed, message already sent
   await recordAdoptedWorktree(scope, adoptedEnvironment);
   return {
@@ -138,34 +142,6 @@ async function recordAdoptedWorktree(
   await recordWorktreeAdoption(sqlIsolation, adoptedEnvironment, codebase.default_cwd);
 }
 
-/**
- * Where a fresh run's source is captured from; foreground and background dispatch both
- * ask here, so the same launch freezes the same files on either path. `laneCwd` is where
- * the lane executes: an adopted worktree, a branch snapshot, or the run directory.
- *
- * A lane that executes a declared checkout (an adopted worktree, a branch snapshot)
- * captures exactly that checkout. A fresh-worktree adoption reads the project's
- * registered checkout and any other launch its lane directory; both leave
- * `resolveWorkflowSourceRoot` to find the canonical repository behind a worktree.
- */
-export function freshCaptureSite(
-  lane: AdoptionLane | undefined,
-  laneCwd: string,
-  projectCwd: string | undefined
-): { cwd: string; sourceRoot: string | undefined } {
-  switch (lane?.kind) {
-    case 'reuse-worktree':
-    case 'checkout-branch':
-      return { cwd: laneCwd, sourceRoot: laneCwd };
-    case 'fresh-worktree':
-      // Adoption requires a registered project, so `projectCwd` is present here; only a
-      // projectless launch, which cannot adopt, passes none.
-      return { cwd: projectCwd ?? laneCwd, sourceRoot: undefined };
-    default:
-      return { cwd: laneCwd, sourceRoot: undefined };
-  }
-}
-
 /** A checkout-branch lane captures a read-only snapshot of its branch before isolation exists. */
 async function captureFromTaskBranch(
   scope: DispatchScope,
@@ -176,14 +152,7 @@ async function captureFromTaskBranch(
   const { owner, codebase } = scope;
   let captured: Omit<ExecutableSource, 'adoptedEnvironment'> | undefined;
   await withBranchLaunchSource(codebase.default_cwd, lane.taskBranch.branch, async snapshot => {
-    const site = freshCaptureSite(lane, snapshot, codebase.default_cwd);
-    const freshCaptured = await captureFreshSource(
-      owner,
-      site.cwd,
-      requested,
-      scope,
-      site.sourceRoot
-    );
+    const freshCaptured = await captureFreshSource(owner, snapshot, requested, scope, snapshot);
     if (!freshCaptured) return;
     captured = {
       workflow: freshCaptured.workflow,
