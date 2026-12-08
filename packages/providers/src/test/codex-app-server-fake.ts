@@ -55,11 +55,8 @@ export interface FakeTurnScript {
   /** `requiresOpenaiAuth` in the default `account/read` answer (default true). */
   requiresOpenaiAuth?: boolean;
   accountResponse?: unknown;
-  /**
-   * `authMethod` in the `getAuthStatus` answer: the login Codex holds in its store. The
-   * default `'chatgpt'` is a stored login, so an `account: null` script drives the refresh
-   * path; `null` is a Codex with no login at all.
-   */
+  /** The stored login `getAuthStatus` reports; `null` is none. The default `'chatgpt'` lets
+   * an `account: null` script drive the refresh path. */
   authMethod?: AuthMode | null;
   /** Replaces the whole `getAuthStatus` answer. */
   authStatusResponse?: unknown;
@@ -256,6 +253,12 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
       if (turn.deferAccountRead) turn.deferAccountRead(answer);
       else answer();
     };
+    const readAuthStatus = (id: number): void => {
+      const authMethod = turn.authMethod === undefined ? 'chatgpt' : turn.authMethod;
+      const requiresOpenaiAuth = turn.requiresOpenaiAuth ?? true;
+      const answer: GetAuthStatusResponse = { authMethod, authToken: null, requiresOpenaiAuth };
+      send({ id, result: 'authStatusResponse' in turn ? turn.authStatusResponse : answer });
+    };
     const loginAccount = (id: number, params: unknown): void => {
       const login = params as LoginAccountParams;
       // The real binary's answer (codex-cli 0.162) to external tokens without the capability.
@@ -313,17 +316,7 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           readAccount(id);
           break;
         case 'getAuthStatus':
-          send({
-            id,
-            result:
-              'authStatusResponse' in turn
-                ? turn.authStatusResponse
-                : ({
-                    authMethod: turn.authMethod === undefined ? 'chatgpt' : turn.authMethod,
-                    authToken: null,
-                    requiresOpenaiAuth: turn.requiresOpenaiAuth ?? true,
-                  } satisfies GetAuthStatusResponse),
-          });
+          readAuthStatus(id);
           break;
         case 'account/login/start':
           loginAccount(id, params);
