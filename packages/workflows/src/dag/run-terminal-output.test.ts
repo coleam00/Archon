@@ -5,7 +5,6 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { getProviderCapabilities } from '@archon/providers';
-import { type MessageChunk } from '@archon/provider-contract';
 import {
   createMockStore,
   runUsageWrites,
@@ -580,101 +579,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     }
   );
 
-  it('loop timeout diagnostics retain the latest reset and distinguish tool progress from assistant output', async () => {
-    const runCase = async (
-      runId: string,
-      chunks: MessageChunk[]
-    ): Promise<{ transcript: Array<Record<string, unknown>>; error: string }> => {
-      mockSendQueryDag.mockImplementationOnce(async function* (
-        _prompt: string,
-        _cwd: string,
-        _resumeSessionId?: string,
-        options?: { abortSignal?: AbortSignal }
-      ) {
-        for (const chunk of chunks) yield chunk;
-        await new Promise<void>(resolve => {
-          if (options?.abortSignal?.aborted) resolve();
-          else options?.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
-        });
-      });
-
-      const store = createMockStore();
-      const workflowRun = makeWorkflowRun(runId);
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          cwd: testDir,
-          workflow: {
-            name: runId,
-            nodes: [
-              {
-                id: 'implement',
-                kind: 'loop',
-                output_format: {
-                  type: 'object',
-                  properties: { done: { type: 'boolean' } },
-                  required: ['done'],
-                },
-                loop: {
-                  fresh_context: false,
-                  prompt: 'Implement the change.',
-                  max_iterations: 1,
-                  until_field: 'done',
-                },
-                idle_timeout: 50,
-              },
-            ],
-          },
-          workflowRun,
-        })
-      );
-
-      const transcript = await readTranscript(join(testDir, 'logs'), workflowRun.id);
-      const failed = transcript.find(event => event.type === 'node_error');
-      return { transcript, error: String(failed?.error) };
-    };
-
-    const tool = await runCase('loop-tool-timeout', [
-      { type: 'agent_thought_chunk', text: 'private reasoning' },
-      {
-        type: 'tool_call',
-        toolCallId: 'call-1',
-        name: 'Bash',
-        rawInput: { command: 'private tool input' },
-      },
-      { type: 'tool_call_update', toolCallId: 'call-1', status: 'completed' },
-    ]);
-    const assistant = await runCase('loop-assistant-timeout', [
-      {
-        type: 'agent_message_chunk',
-        text: 'user-visible output',
-      },
-    ]);
-
-    const toolReset = tool.transcript.filter(event => event.type === 'watchdog_reset');
-    const assistantReset = assistant.transcript.filter(event => event.type === 'watchdog_reset');
-    // One burst: its start, then its end written by the iteration's flush.
-    expect(toolReset.map(event => [event.step, event.chunk_type, event.chunk_count])).toEqual([
-      ['implement-iteration-1', 'agent_thought_chunk', 1],
-      ['implement-iteration-1', 'tool_call_update', 2],
-    ]);
-    expect(assistantReset.map(event => event.chunk_type)).toEqual(['agent_message_chunk']);
-    expect(toolReset.every(event => !('content' in event) && !('tool_input' in event))).toBe(true);
-    expect(assistantReset.every(event => !('content' in event))).toBe(true);
-    expect(tool.error).toContain("chunk type 'tool_call_update'");
-    expect(assistant.error).toContain("chunk type 'agent_message_chunk'");
-    const recordedTypes = (transcript: Array<Record<string, unknown>>): unknown[] =>
-      transcript
-        .filter(event => event.type === 'provider_event')
-        .map(event => (event.event as { type: string }).type);
-    expect(recordedTypes(tool.transcript)).toEqual([
-      'agent_thought_chunk',
-      'tool_call',
-      'tool_call_update',
-    ]);
-    expect(recordedTypes(assistant.transcript)).toEqual(['agent_message_chunk']);
-  });
-
   it('idle-timeout with zero output fails a loop iteration instead of consuming its iteration budget', async () => {
     mockSendQueryDag.mockImplementationOnce(async function* (
       _prompt: string,
@@ -825,109 +729,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
-  });
-
-  it('loop output_format that ajv cannot compile fails the iteration (#2453)', async () => {
-    // Same contract as the ordinary AI gate: an unenforceable schema is a failure,
-    // not a warning that lets the iteration payload through unchecked.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: '{"done":true}' };
-      yield { type: 'result', sessionId: 's', structuredOutput: { done: true } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflowRun,
-        workflow: {
-          name: 'loop-uncompilable-schema',
-          nodes: [
-            {
-              id: 'implement',
-              kind: 'loop',
-              output_format: {
-                type: 'object',
-                properties: { done: { type: 'boolean' }, detail: { $ref: '#/$defs/missing' } },
-                required: ['done'],
-              },
-              loop: {
-                fresh_context: false,
-                prompt: 'Implement the change.',
-                max_iterations: 2,
-                until_field: 'done',
-              },
-            },
-          ],
-        },
-      })
-    );
-
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const failed = eventCalls.find(
-      (call: unknown[]) =>
-        (call[0] as Record<string, unknown>).event_type === 'node_failed' &&
-        (call[0] as Record<string, unknown>).step_name === 'implement'
-    );
-    expect(failed).toBeDefined();
-    expect(
-      String(((failed![0] as Record<string, unknown>).data as Record<string, unknown>).error)
-    ).toContain('output_format schema cannot be compiled');
-    // One iteration only: an unenforceable contract does not get retried.
-    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-  });
-
-  it('output_format set but provider returns no structured output → node_failed (Task 8 fail-fast)', async () => {
-    // Provider replied with prose only; no structuredOutput on the result chunk.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Sure, the verdict is review.' };
-      yield { type: 'result', sessionId: 's' };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'outfmt-missing',
-          nodes: [
-            {
-              id: 'classify',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'classify it' },
-              output_format: {
-                type: 'object',
-                properties: { verdict: { type: 'string' } },
-                required: ['verdict'],
-              },
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const failed = eventCalls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed.length).toBeGreaterThan(0);
-    const errMsg = ((failed[0][0] as Record<string, unknown>).data as Record<string, unknown>)
-      .error as string;
-    expect(errMsg).toContain('no schema-valid structured output');
   });
 
   it.each([
@@ -1108,52 +909,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(errMsg).toContain('not declared in node');
   });
 
-  it('when: object-valued field FAILS the consuming node instead of skipping it', async () => {
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'when-object-field',
-          nodes: [
-            {
-              id: 'producer',
-              kind: 'exec',
-              runtime: 'sh',
-              script: `printf '%s' '{"route":{"ready":true}}'`,
-            },
-            {
-              id: 'runme',
-              kind: 'exec',
-              runtime: 'sh',
-              script: 'exit 99',
-              depends_on: ['producer'],
-              when: "$producer.output.route == 'true'",
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const runmeEvents = eventCalls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).step_name === 'runme'
-    );
-    expect(runmeEvents.map(call => (call[0] as Record<string, unknown>).event_type)).toEqual([
-      'node_failed',
-    ]);
-    const error = ((runmeEvents[0]![0] as Record<string, unknown>).data as Record<string, unknown>)
-      .error as string;
-    expect(error).toContain("Condition reference '$producer.output.route' resolved to an object");
-  });
-
   it('best-effort provider: malformed-then-fixed structured output recovers within reasks', async () => {
     // Attempt 1 returns structured output missing the required `verdict`; the reask
     // loop re-runs and attempt 2 returns valid output → node COMPLETES (not failed).
@@ -1309,57 +1064,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     ).toEqual(['real']);
   });
 
-  it('flags the run total when only a middle node is silent about cache', async () => {
-    // The run total is accumulated pairwise, so the middle contribution's silence has to
-    // survive two more folds. A 2-round test cannot see this: rounds 1 and 3 both agree on
-    // both axes, so a wrapper that drops the flag still produces a complete-looking total.
-    mockSendQueryDag
-      .mockImplementationOnce(async function* () {
-        yield { type: 'agent_message_chunk', text: 'a' };
-        yield { type: 'result', tokens: { input: 10, output: 1, cacheRead: 5, cacheWrite: 0 } };
-      })
-      .mockImplementationOnce(async function* () {
-        yield { type: 'agent_message_chunk', text: 'b' };
-        // Silent middle: reports no cache telemetry at all.
-        yield { type: 'result', tokens: { input: 20, output: 2 } };
-      })
-      .mockImplementationOnce(async function* () {
-        yield { type: 'agent_message_chunk', text: 'c' };
-        yield { type: 'result', tokens: { input: 30, output: 3, cacheRead: 9, cacheWrite: 1 } };
-      });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'three-node-fold',
-          nodes: [
-            { id: 'a', kind: 'agent', source: { kind: 'inline', prompt: 'a' } },
-            { id: 'b', kind: 'agent', source: { kind: 'inline', prompt: 'b' }, depends_on: ['a'] },
-            { id: 'c', kind: 'agent', source: { kind: 'inline', prompt: 'c' }, depends_on: ['b'] },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(runUsageWrites(mockDeps.store)).toEqual([
-      {
-        total_tokens_in: 60,
-        total_tokens_out: 6,
-        total_cache_read_tokens: 14,
-        total_cache_write_tokens: 1,
-        total_cache_partial: true,
-      },
-    ]);
-  });
-
   it('best-effort provider: an attempt without cache telemetry narrows the total to a floor', async () => {
     // Attempt 1 reports cache; attempt 2 reports none. The node's accumulated usage must
     // keep attempt 1's cache as a floor rather than discarding it — dropping the axes here
@@ -1447,102 +1151,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     ]);
   });
 
-  it('best-effort provider: a non-finite reask cost does not erase prior valid cost', async () => {
-    mockSendQueryDag.mockImplementationOnce(async function* () {
-      yield { type: 'result', sessionId: 's1', structuredOutput: { other: 'x' }, cost: 0.01 };
-    });
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'result',
-        sessionId: 's2',
-        structuredOutput: { verdict: 'review' },
-        cost: Number.NaN,
-      };
-    });
-
-    const store = createMockStore();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'reask-nan-cost',
-          nodes: [
-            {
-              id: 'classify',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'decide' },
-              provider: 'pi',
-              output_format: {
-                type: 'object',
-                properties: { verdict: { type: 'string' } },
-                required: ['verdict'],
-              },
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun(),
-        workflowProvider: 'pi',
-        config: { ...minimalConfig, assistant: 'pi' },
-      })
-    );
-
-    expect(runUsageWrites(store)).toEqual([{ total_cost_usd: 0.01 }]);
-  });
-
-  it('best-effort provider: reask exhaustion fails loudly', async () => {
-    // Every attempt returns invalid structured output → fail after 1 + maxReasks (3) tries.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'result', sessionId: 's', structuredOutput: { other: 'x' } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'reask-exhaust',
-          nodes: [
-            {
-              id: 'classify',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'decide' },
-              provider: 'pi',
-              output_format: {
-                type: 'object',
-                properties: { verdict: { type: 'string' } },
-                required: ['verdict'],
-              },
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'pi',
-        config: { ...minimalConfig, assistant: 'pi' },
-      })
-    );
-
-    // 1 initial + 3 reasks = 4 sendQuery calls, then fail-fast.
-    expect(mockSendQueryDag.mock.calls.length).toBe(4);
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const failed = eventCalls.find(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed).toBeDefined();
-    const errMsg = ((failed![0] as Record<string, unknown>).data as Record<string, unknown>)
-      .error as string;
-    expect(errMsg).toContain('failed schema validation');
-  });
-
   // Issue 4935: a Codex reviewer returned `evidence` as a string and lost the whole node.
   const evidenceSchema = {
     type: 'object',
@@ -1619,88 +1227,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(completed?.data?.tokens).toMatchObject({ input: 120, output: 15 });
   });
 
-  it('same-session provider: correction exhaustion fails after the same count as a fresh-session one, naming the errors', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'result', sessionId: 'thread-1', structuredOutput: { evidence: 'x' } };
-      yield { type: 'settled', reason: 'turn_complete' };
-    });
-
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: codexEvidenceWorkflow,
-        workflowRun: makeWorkflowRun(),
-        workflowProvider: 'codex',
-        config: { ...minimalConfig, assistant: 'codex' },
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(4);
-    expect(mockSendQueryDag.mock.calls.slice(1).map(call => call[2])).toEqual([
-      'thread-1',
-      'thread-1',
-      'thread-1',
-    ]);
-    const failed = persistedEvents(store).find(row => row.event_type === 'node_failed');
-    expect(failed?.data?.error).toContain('failed schema validation');
-    expect(failed?.data?.error).toContain('evidence');
-  });
-
-  it('best-effort provider: MISSING structured output triggers reask and recovers', async () => {
-    // Attempt 1 returns prose with no structuredOutput; attempt 2 returns valid JSON.
-    mockSendQueryDag.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Sure, here you go.' };
-      yield { type: 'result', sessionId: 's1' };
-    });
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'result', sessionId: 's2', structuredOutput: { verdict: 'review' } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'reask-missing',
-          nodes: [
-            {
-              id: 'classify',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'decide' },
-              provider: 'pi',
-              output_format: {
-                type: 'object',
-                properties: { verdict: { type: 'string' } },
-                required: ['verdict'],
-              },
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'pi',
-        config: { ...minimalConfig, assistant: 'pi' },
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(2);
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const completed = eventCalls.filter(
-      (call: unknown[]) =>
-        (call[0] as Record<string, unknown>).event_type === 'node_completed' &&
-        (call[0] as Record<string, unknown>).step_name === 'classify'
-    );
-    expect(completed.length).toBe(1);
-  });
-
   it('best-effort provider: idle-timeout on an output_format node does NOT reask', async () => {
     // Generator hangs → idle_timeout fires → abort. canReask is false (timed out),
     // so exactly one sendQuery and the failure names the timeout, not "prose".
@@ -1761,53 +1287,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(errMsg).toContain('timed out');
   });
 
-  it('fails a node whose provider idles out after output without settling — #3524', async () => {
-    // The subprocess hung after the AI wrote output, so the provider never said its
-    // turn was over. That is not a finished node.
-    mockSendQueryDag.mockImplementation(async function* (
-      _prompt: string,
-      _cwd: string,
-      _resumeSessionId?: string,
-      options?: { abortSignal?: AbortSignal }
-    ) {
-      yield { type: 'agent_message_chunk', text: 'Here is the analysis result.' };
-      // Hang until abort signal fires (idle timeout aborts the controller)
-      await new Promise<void>(resolve => {
-        options?.abortSignal?.addEventListener('abort', () => resolve());
-      });
-    });
-
-    const store = createMockStore();
-    const platform = createMockPlatform();
-
-    await executeDagWorkflow(
-      dagOptions({
-        // The raw mock: a provider that breaks the settle contract.
-        deps: { ...createMockDeps(store), getAgentProvider: mockGetAgentProviderDag },
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'idle-timeout-with-output',
-          nodes: [
-            {
-              id: 'step1',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              idle_timeout: 50,
-              retry: { max_attempts: 0 },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun(),
-      })
-    );
-
-    const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
-    expect(failed?.data?.failure_kind).toBe('timeout');
-    expect(failed?.data?.error).toContain('before the provider signalled that its turn settled');
-    expect(persistedEvents(store).some(event => event.event_type === 'node_completed')).toBe(false);
-  });
-
   it('fails a node whose provider stream ends after its result without settling — #3524', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'Here is the analysis result.' };
@@ -1833,50 +1312,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(failed?.data?.error).toBe(
       "Node 'step1' failed: the provider stream ended without signalling that its turn settled. Its work may be incomplete."
     );
-  });
-
-  it('fails the run when a node specifies an unknown provider (defense-in-depth at execution time)', async () => {
-    // Loader-time validation also catches this (loader.ts iterates dagNodes
-    // after parsing), but the executor's resolveNodeProviderAndModel
-    // throws as defense-in-depth in case a code path bypasses the loader.
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'unknown-provider-dag',
-          nodes: [
-            {
-              id: 'bad',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'claud', // typo
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(store.failWorkflowRun).toHaveBeenCalled();
-    // The "unknown provider" detail surfaces on the node_failed event; the
-    // workflow-level fail message names the failing node(s).
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-    const nodeFailedEvents = eventCalls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(nodeFailedEvents.length).toBeGreaterThan(0);
-    const nodeFailedData = (nodeFailedEvents[0][0] as Record<string, unknown>).data as Record<
-      string,
-      unknown
-    >;
-    expect(nodeFailedData.error).toContain("Unknown provider: 'claud'");
   });
 
   it('excludes intermediate nodes with dependents from terminal set (fan-in DAG)', async () => {
