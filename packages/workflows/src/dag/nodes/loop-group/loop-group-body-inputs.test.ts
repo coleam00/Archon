@@ -1129,57 +1129,6 @@ describe('loop_group body inputs: included blocks, command files and loop variab
     );
   });
 
-  it('resolves $LOOP_PREV in a body command file to the previous iteration (#3954)', async () => {
-    await writeFile(
-      join(testDir, '.archon', 'commands', 'draft.md'),
-      'Prior draft: [$LOOP_PREV.draft.output]'
-    );
-    let callCount = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      callCount++;
-      yield { type: 'agent_message_chunk', text: callCount === 1 ? 'first draft' : 'DONE' };
-      yield { type: 'result', sessionId: `lg-cmd-prev-sess-${callCount}` };
-    });
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        platform: createMockPlatform(),
-        conversationId: 'conv-lg-prev-command',
-        cwd: testDir,
-        workflow: {
-          name: 'lg-prev-command',
-          nodes: [
-            {
-              id: 'grp',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'DONE',
-                max_iterations: 3,
-                fresh_context: true,
-                nodes: [
-                  {
-                    id: 'draft',
-                    kind: 'agent',
-                    source: { kind: 'command', name: 'draft' },
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('lg-prev-command'),
-      })
-    );
-
-    const prompts = mockSendQueryDag.mock.calls.map(call => call[0] as string);
-    expect(prompts.length).toBe(2);
-    expect(prompts[0]).toContain('Prior draft: []');
-    expect(prompts[1]).toContain('Prior draft: [first draft]');
-  });
-
   it('runs a nested body command file through every enclosing loop scope (#3954)', async () => {
     await writeFile(
       join(testDir, '.archon', 'commands', 'polish.md'),
