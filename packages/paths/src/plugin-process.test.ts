@@ -7,7 +7,12 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { DEFAULT_TEST_TIMEOUT_MS, trackTempRoots } from './test-utils';
 import { getLogLevel, setLogLevel, setLogSink } from './logger';
-import { confirmProcessGroupsGone, inspectProcessGroups, terminateTree } from './plugin-process';
+import {
+  confirmProcessGroupsGone,
+  inspectProcessGroups,
+  stopOwnedGroup,
+  terminateTree,
+} from './plugin-process';
 
 describe('inspectProcessGroups', () => {
   test('selects matching numeric groups', async () => {
@@ -130,6 +135,16 @@ describe.skipIf(process.platform === 'win32')('terminateTree POSIX', () => {
     );
     expect(result).toBe(code === 'EIO' ? error : 'resolved');
     expect(list).not.toHaveBeenCalled();
+  });
+
+  test('stopOwnedGroup signals only a group whose leader has not been seen to exit', async () => {
+    kill.mockImplementation(() => true);
+    await stopOwnedGroup({ pid: 12, exitCode: 0, signalCode: null });
+    await stopOwnedGroup({ pid: 12, exitCode: null, signalCode: 'SIGTERM' });
+    await stopOwnedGroup({ exitCode: null, signalCode: null });
+    expect(kill).not.toHaveBeenCalled();
+    await stopOwnedGroup({ pid: 12, exitCode: null, signalCode: null });
+    expect(kill.mock.calls).toEqual([[-12, 'SIGKILL']]);
   });
 });
 
