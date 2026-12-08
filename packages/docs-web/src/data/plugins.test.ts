@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { discoverPlugins } from './plugins';
-import { commit, fixtureResponse } from '../../tests/github-fixture.mjs';
+import { commit, fixtureResponse, searchItems } from '../../tests/github-fixture.mjs';
 
 function fixture() {
   const requests: string[] = [];
@@ -33,6 +33,8 @@ test('topic search includes tagged forks and lists root and nested plugins at a 
   ]);
   expect(plugins[0]).toMatchObject({
     archived: true,
+    stars: 3,
+    pushedAt: '2024-02-01T00:00:00Z',
     latestTag: 'v1.0.0',
     manifest: { kind: 'forge' },
   });
@@ -46,6 +48,9 @@ test('topic search includes tagged forks and lists root and nested plugins at a 
     installCommand: 'archon plugin add test-author/test-pack/packs/second',
     sourceUrl: `https://github.com/test-author/test-pack/tree/${commit}/packs/second`,
   });
+  // Plugins in one repository carry that repository's signals.
+  for (const plugin of plugins.slice(1, 3))
+    expect(plugin).toMatchObject({ stars: 42, pushedAt: '2026-11-30T12:00:00Z' });
   expect(requests.some(url => url.includes('git/trees/' + commit))).toBe(true);
   expect(
     messages.some(
@@ -132,6 +137,27 @@ for (const condition of ['incomplete search', 'search limit', 'truncated tree', 
   });
 }
 
+for (const [field, value] of [
+  ['stargazers_count', undefined],
+  ['stargazers_count', null],
+  ['pushed_at', undefined],
+  ['pushed_at', null],
+] as const) {
+  test(`a search item with ${field} ${value === null ? 'null' : 'missing'} fails the build`, async () => {
+    await expect(
+      discoverPlugins({
+        log: () => {},
+        fetch: async url => {
+          if (!url.includes('/search/')) return Response.json(fixtureResponse(url));
+          const { [field]: _, ...item } = searchItems['test-author/test-pack'];
+          const items = [value === null ? { ...item, [field]: null } : item];
+          return Response.json({ total_count: 1, incomplete_results: false, items });
+        },
+      })
+    ).rejects.toThrow(field);
+  });
+}
+
 test('search paginates beyond the first hundred repositories', async () => {
   const denied = Array.from({ length: 100 }, (_, i) => `publisher/repo-${i}`);
   const requests: string[] = [];
@@ -142,8 +168,8 @@ test('search paginates beyond the first hundred repositories', async () => {
       requests.push(url);
       if (url.includes('/search/')) {
         const items = url.endsWith('page=1')
-          ? denied.map(full_name => ({ full_name, archived: false, default_branch: 'main' }))
-          : [{ full_name: 'test-author/test-pack', archived: false, default_branch: 'main' }];
+          ? denied.map(full_name => ({ ...searchItems['test-author/test-pack'], full_name }))
+          : [searchItems['test-author/test-pack']];
         return Response.json({ total_count: 101, incomplete_results: false, items });
       }
       return Response.json(fixtureResponse(url));

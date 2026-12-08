@@ -13,6 +13,18 @@ const forge = {
   executable: 'archon-forge-example',
 };
 export const commit = 'a'.repeat(40);
+// Search items with distinct repository signals, so order by stars or push is observable.
+export const searchItems = Object.fromEntries(
+  [
+    ['test-author/test-pack', false, 42, '2026-11-30T12:00:00Z'],
+    ['test-author/untagged-pack', false, 0, '2025-06-15T08:30:00Z'],
+    ['test-author/invalid-pack', false, 7, '2026-01-01T00:00:00Z'],
+    ['test-author/archived-forge', true, 3, '2024-02-01T00:00:00Z'],
+  ].map(([full_name, archived, stargazers_count, pushed_at]) => [
+    full_name,
+    { full_name, default_branch: 'main', archived, stargazers_count, pushed_at },
+  ])
+);
 export function fixtureResponse(url) {
   const { pathname, searchParams } = new URL(url);
   if (pathname === '/search/repositories') {
@@ -22,10 +34,10 @@ export function fixtureResponse(url) {
       total_count: 4,
       incomplete_results: false,
       items: [
-        { full_name: 'test-author/test-pack', default_branch: 'main', archived: false, fork: true },
-        { full_name: 'test-author/untagged-pack', default_branch: 'main', archived: false },
-        { full_name: 'test-author/invalid-pack', default_branch: 'main', archived: false },
-        { full_name: 'test-author/archived-forge', default_branch: 'main', archived: true },
+        { ...searchItems['test-author/test-pack'], fork: true },
+        searchItems['test-author/untagged-pack'],
+        searchItems['test-author/invalid-pack'],
+        searchItems['test-author/archived-forge'],
       ],
     };
   }

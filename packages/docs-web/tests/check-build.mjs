@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { commit } from './github-fixture.mjs';
+import { commit, searchItems } from './github-fixture.mjs';
 const root = new URL('../dist/plugins/', import.meta.url);
 const index = readFileSync(new URL('index.html', root), 'utf8');
 for (const id of [
@@ -10,7 +10,12 @@ for (const id of [
   'test-author/untagged-pack',
 ]) {
   const page = readFileSync(new URL(`${id}/index.html`, root), 'utf8');
+  const { stargazers_count, pushed_at } = searchItems[id.split('/').slice(0, 2).join('/')];
+  assert.ok(index.includes(`data-id="${id}" data-stars="${stargazers_count}"`));
   for (const html of [index, page]) {
+    // Astro adds scoped style classes to these elements, so match tags with any attributes.
+    assert.match(html, new RegExp(`Repository stars</dt><dd[^>]*>${stargazers_count}</dd>`));
+    assert.match(html, new RegExp(`<time datetime="${pushed_at}"[^>]*>${pushed_at.slice(0, 10)}</time>`));
     assert.ok(html.includes(`archon plugin add ${id}`));
     assert.ok(html.includes(commit));
     assert.ok(html.includes(id.endsWith('/untagged-pack') ? 'No tags published' : 'v1.0.0'));

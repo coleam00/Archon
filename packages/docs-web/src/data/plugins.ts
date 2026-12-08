@@ -11,6 +11,10 @@ const repositorySchema = z.object({
   full_name: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
   default_branch: z.string().min(1),
   archived: z.boolean(),
+  // Repository signals shown in the catalog. Required: a response without them fails the
+  // build rather than publishing a guessed value.
+  stargazers_count: z.number().int().nonnegative(),
+  pushed_at: z.iso.datetime(),
 });
 const searchSchema = z.object({
   total_count: z.number(),
@@ -32,6 +36,10 @@ export interface ListedPlugin {
   manifest: PluginManifest;
   commit: string;
   archived: boolean;
+  /** GitHub stars of the plugin's repository, shared by every plugin in it. */
+  stars: number;
+  /** Last push to the plugin's repository, as the ISO timestamp GitHub sent. */
+  pushedAt: string;
   latestTag: string | null;
   sourceUrl: string;
   readmeUrl: string;
@@ -141,6 +149,8 @@ export async function discoverPlugins({
         manifest,
         commit,
         archived: repository.archived,
+        stars: repository.stargazers_count,
+        pushedAt: repository.pushed_at,
         latestTag: tags[0]?.name ?? null,
         sourceUrl,
         readmeUrl: readme
