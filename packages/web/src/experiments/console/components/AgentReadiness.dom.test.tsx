@@ -21,6 +21,8 @@ const codexNotChecked: AgentCredentials = {
 
 let unmount: (() => Promise<void>) | undefined;
 let checks: string[];
+/** When set, the credential check request fails with this status. */
+let checkFailure: number | undefined;
 
 const reads: Record<string, () => unknown> = {
   '/api/config': () => ({
@@ -49,6 +51,9 @@ globalThis.fetch = Object.assign(
     const path = String(input);
     if (init?.method === 'POST' && path === '/api/providers/codex/credential-check') {
       checks.push(path);
+      if (checkFailure !== undefined) {
+        return Response.json({ error: 'check request failed' }, { status: checkFailure });
+      }
       return Response.json({ state: 'usable', source: 'native' });
     }
     const read = reads[path];
@@ -66,6 +71,7 @@ function clearCache(): void {
 
 beforeEach(() => {
   checks = [];
+  checkFailure = undefined;
   clearCache();
 });
 afterEach(async () => {
@@ -98,6 +104,30 @@ test("Check on a not-checked agent runs that agent's own check and shows the ans
 
   expect(checks).toEqual(['/api/providers/codex/credential-check']);
   expect(container.textContent).toContain('usable');
+});
+
+test('a Check that fails does not leave the previous answer on screen', async () => {
+  const container = await open(
+    <AgentCredentialCard
+      agent={codexNotChecked}
+      connections={[]}
+      connectEnabled={false}
+      piModelCounts={new Map()}
+    />
+  );
+  const press = async (): Promise<void> => {
+    const button = [...container.querySelectorAll('button')].find(b => b.textContent === 'Check');
+    if (!button) throw new Error('No Check button');
+    await act(async () => button.click());
+    await settle();
+  };
+  await press();
+  expect(container.textContent).toContain('usable');
+
+  checkFailure = 500;
+  await press();
+  expect(checks).toHaveLength(2);
+  expect(container.textContent).not.toContain('usable');
 });
 
 test.each([

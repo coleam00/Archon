@@ -111,6 +111,8 @@ export function AgentCredentialCard({
   const checkNativeLogin = async (): Promise<void> => {
     setChecking(true);
     setMessage(null);
+    // A new check replaces the last answer; a failed one must not leave it on screen.
+    setVerdict(null);
     try {
       const status = await skill.checkAgentCredential(agent.id);
       if (cancelledRef.current) return;
