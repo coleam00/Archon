@@ -91,18 +91,7 @@ export async function runAgentTurn(
       session.forksNamedSource
     );
   } catch (error) {
-    const err = error as Error;
-    if (!cancelled(pc, state)) getLog().error({ err, ...turnLog(pc) }, 'dag_node_failed');
-    structured = {
-      kind: 'failed',
-      failure: {
-        failureKind: err instanceof NodeFailure ? err.kind : 'unknown',
-        error: err.message,
-        ...(err instanceof NodeFailure && err.providerFailure !== undefined
-          ? { providerFailure: err.providerFailure }
-          : {}),
-      },
-    };
+    structured = thrownTurn(pc, state, error as Error);
   }
   // A cancellation wins over whatever the abort caused: a cancelled structured turn would
   // otherwise report a schema miss, since an aborted turn is never reasked.
@@ -114,21 +103,43 @@ export async function runAgentTurn(
     return failedTurn('cancelled', 'Cancelled by user');
   }
   if (structured !== undefined && structured.kind !== 'accepted') return structured;
-  const unfinished = unsettledFailure(pc, state) ?? emptyOutputFailure(pc, state);
-  if (unfinished !== undefined) return unfinished;
-  // Artifact pointers are validated before any completion is recorded, so a result naming
-  // a file it may not address fails the turn instead of handing a downstream consumer a
-  // location the engine never checked (#2453).
-  if (structured?.structured !== undefined) {
-    const badPointer = await rejectedArtifactPointer(
-      pc.ctx.workflowRun,
-      structured.structured.payload
-    );
-    if (badPointer !== null) {
-      return rejectedTurn('output_contract', `${turnSubject(pc)}: ${badPointer}.`);
-    }
-  }
-  return structured ?? { kind: 'accepted' };
+  return (
+    unsettledFailure(pc, state) ??
+    emptyOutputFailure(pc, state) ??
+    (await rejectedArtifactPointerTurn(pc, state)) ??
+    structured ?? { kind: 'accepted' }
+  );
+}
+
+/** A stream error, as a failed turn carrying the failure kind and provider failure it was thrown with. */
+function thrownTurn(pc: AgentPassContext, state: AgentAttemptState, err: Error): FailedTurn {
+  if (!cancelled(pc, state)) getLog().error({ err, ...turnLog(pc) }, 'dag_node_failed');
+  if (!(err instanceof NodeFailure)) return failedTurn('unknown', err.message);
+  return {
+    kind: 'failed',
+    failure: {
+      failureKind: err.kind,
+      error: err.message,
+      ...(err.providerFailure !== undefined ? { providerFailure: err.providerFailure } : {}),
+    },
+  };
+}
+
+/**
+ * Artifact pointers in any structured payload the turn returned, with or without
+ * `output_format`, are validated before a completion is recorded, so a result naming a file it
+ * may not address fails the turn instead of handing a downstream consumer a location the
+ * engine never checked (#2453).
+ */
+async function rejectedArtifactPointerTurn(
+  pc: AgentPassContext,
+  state: AgentAttemptState
+): Promise<RejectedTurn | undefined> {
+  if (state.structuredOutput === undefined) return undefined;
+  const badPointer = await rejectedArtifactPointer(pc.ctx.workflowRun, state.structuredOutput);
+  return badPointer === null
+    ? undefined
+    : rejectedTurn('output_contract', `${turnSubject(pc)}: ${badPointer}.`);
 }
 
 /** Cancelled by the run, not cut off by an idle timeout or an operator's end-turn request. */
@@ -222,38 +233,50 @@ async function runUntilStructuredOutputValid(
       foldPassUsage(pc.node.id, state, total);
     }
 
-    // The gate judges only an answer: a settled turn that carried a reply (prose or a
-    // payload). Every other ending is left to the settled and empty checks, which fail it as
-    // unfinished or empty, never as a schema miss, and no correction is asked of it. The one
-    // exception is an idle timeout before any result, which the gate reports as the missing
-    // payload, a `timeout` that retries.
-    const answered =
-      state.settled && (state.outputText.trim() !== '' || state.structuredOutput !== undefined);
-    const timedOutBeforeResult = state.cutOff?.kind === 'idle_timeout' && !state.passSawResult;
-    if (!answered && !timedOutBeforeResult) return undefined;
-
-    // When output_format is set and the provider returned structured_output, use
-    // it instead of the concatenated assistant text. Each provider normalizes its
-    // own structured output onto the result chunk — no provider branching here.
-    if (!pc.queryOptions.outputFormat) return undefined;
+    if (!gateJudgesPass(pc, state)) return undefined;
 
     const gate = acceptStructuredOutput(pc, state);
     if (gate.kind === 'valid') {
       return { kind: 'accepted', structured: { payload: gate.payload, text: gate.text } };
     }
     if (gate.kind === 'rejected') return gate;
-    // Don't reask after an idle-timeout/abort — those are genuine failures, not
-    // validation misses; they fall through to a cause-specific failure.
-    const canReask =
-      reaskAttempt < maxReasks &&
-      !state.cutOff &&
-      !pc.abortController.signal.aborted &&
-      hasSessionToCorrect(pc, state, forksNamedSource);
-    if (!canReask) return { kind: 'rejected', failure: structuredOutputFailure(pc, state, gate) };
+    if (reaskAttempt >= maxReasks || !canReask(pc, state, forksNamedSource)) {
+      return { kind: 'rejected', failure: structuredOutputFailure(pc, state, gate) };
+    }
     reaskAttempt++;
     reaskPrompt = correctionPrompt(pc, finalPrompt, gate.errors, forksNamedSource);
     await emitReask(pc, reaskAttempt, maxReasks);
   }
+}
+
+/**
+ * Whether the schema gate judges this pass. It judges only an answer: a settled turn that
+ * carried a reply (prose or a payload), on a node that declared `output_format`. Every other
+ * ending is left to the settled and empty checks, which fail it as unfinished or empty, never
+ * as a schema miss, and no correction is asked of it. The one exception is an idle timeout
+ * before any result, which the gate reports as the missing payload, a `timeout` that retries.
+ */
+function gateJudgesPass(pc: AgentPassContext, state: AgentAttemptState): boolean {
+  if (!pc.queryOptions.outputFormat) return false;
+  const answered =
+    state.settled && (state.outputText.trim() !== '' || state.structuredOutput !== undefined);
+  return answered || (state.cutOff?.kind === 'idle_timeout' && !state.passSawResult);
+}
+
+/**
+ * Whether a miss may be asked again. Not after an idle timeout or an abort: those are genuine
+ * failures, not validation misses, and they fall through to a cause-specific failure.
+ */
+function canReask(
+  pc: AgentPassContext,
+  state: AgentAttemptState,
+  forksNamedSource: boolean
+): boolean {
+  return (
+    !state.cutOff &&
+    !pc.abortController.signal.aborted &&
+    hasSessionToCorrect(pc, state, forksNamedSource)
+  );
 }
 
 /** A correction continues the rejected pass's thread: same-session providers, outside a named fork. */

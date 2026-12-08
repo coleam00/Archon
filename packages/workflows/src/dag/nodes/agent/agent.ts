@@ -26,7 +26,7 @@ import { bindAgentNode, type AgentBinding } from './agent-binding';
 import { loadAgentPrompt } from './agent-prompt';
 import { createAttemptState, type AgentAttemptState, type AgentPassContext } from './agent-stream';
 import { createStallMessenger } from '../../../stall-message';
-import { runAgentTurn, type TurnVerdict } from './agent-reask';
+import { runAgentTurn, type TurnFailure, type TurnVerdict } from './agent-reask';
 import { createScriptTools } from './script-tools';
 
 export async function executeAgentNode(
@@ -184,18 +184,18 @@ export async function executeAgentNode(
   // A missing MCP config is the likely cause of whatever failed after the provider was called.
   const withMcpDiagnostic = (error: string): string =>
     nodeMcp.kind === 'missing' ? `${error}\n${nodeMcp.diagnostic}` : error;
+  // A cancelled turn keeps the prose it streamed before the stop.
+  const failTurn = (failure: TurnFailure): Promise<NodeExecutionResult> =>
+    failure.failureKind === 'cancelled'
+      ? failAgentNode(failure.error, 'cancelled', { output: state.outputText })
+      : failAgentNode(withMcpDiagnostic(failure.error), failure.failureKind, {
+          providerFailure: failure.providerFailure,
+        });
   const verdict = await runAgentTurn(pc, state, prompt.prompt, {
     resumeSessionId: session.resumeSessionId,
     forksNamedSource: session.resumeIntent === 'source-fork',
   });
-  if (verdict.kind !== 'accepted') {
-    const { failure } = verdict;
-    return failAgentNode(
-      failure.failureKind === 'cancelled' ? failure.error : withMcpDiagnostic(failure.error),
-      failure.failureKind,
-      { providerFailure: failure.providerFailure }
-    );
-  }
+  if (verdict.kind !== 'accepted') return failTurn(verdict.failure);
   let result: NodeExecutionResult & { state: 'completed' };
   try {
     result = await completeTurn(pc, state, verdict, session);
@@ -345,7 +345,9 @@ async function completeTurn(
     sessionId: state.sessionId,
     costUsd: state.costUsd,
     ...(state.tokens !== undefined ? { tokens: state.tokens } : {}),
-    ...(verdict.structured !== undefined ? { structuredOutput: verdict.structured.payload } : {}),
+    // Any payload the provider returned, not only an `output_format` one, is transported
+    // downstream; with `output_format` it is the validated payload.
+    ...(state.structuredOutput !== undefined ? { structuredOutput: state.structuredOutput } : {}),
     ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
     ...(state.resumed !== undefined ? { resumed: state.resumed } : {}),
   };
