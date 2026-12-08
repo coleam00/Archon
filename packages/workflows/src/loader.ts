@@ -171,7 +171,9 @@ function parseWorkflowDocument(
 
   // The HTTP routes address a workflow by this rule, so a name they would refuse does not
   // load. The error carries the name so `workflow run <name>` finds it instead of "not found".
-  if (!isValidWorkflowName(header.name)) {
+  // An installed pack's workflow is addressed as `owner/pack:<manifest key>`, which the
+  // manifest schema keeps valid; its `name:` only names it inside the pack.
+  if (pack?.pack.source !== 'installed' && !isValidWorkflowName(header.name)) {
     getLog().debug({ filename }, 'workflow_invalid_name');
     return {
       workflow: null,
