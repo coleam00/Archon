@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { getArchonEnvNames, getPluginsPath, loadArchonEnv } from './env-loader';
+import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
 
 /**
@@ -22,10 +23,10 @@ const repoDir = join(tmpRoot, 'repo');
 // anything a developer might have in their real shell env.
 const TEST_KEYS = ['TEST_EL_HOME_ONLY', 'TEST_EL_REPO_ONLY', 'TEST_EL_OVERLAP', 'TEST_EL_OTHER'];
 
-let originalArchonHome: string | undefined;
-// The repo-scope refusal tests write these; a pre-fix loader would apply them.
-const REDIRECT_KEYS = ['PATH', 'HOME', 'USERPROFILE', 'ARCHON_DOCKER', 'WORKSPACE_PATH'] as const;
-let originalRedirects: Partial<Record<(typeof REDIRECT_KEYS)[number], string>>;
+// The keys a repo `.archon/.env` may not set. The refusal tests write each one, and a
+// loader that applied it would leak it into later tests, so all are saved and restored.
+const REFUSED_KEYS = [...ARCHON_HOME_INPUT_KEYS, 'PATH'] as const;
+let originalRefused: Partial<Record<(typeof REFUSED_KEYS)[number], string>>;
 let originalArchonVerboseBoot: string | undefined;
 let originalLogLevel: string | undefined;
 let stderrSpy: ReturnType<typeof spyOn>;
@@ -35,10 +36,9 @@ beforeEach(() => {
   mkdirSync(archonHomeDir, { recursive: true });
   mkdirSync(join(repoDir, '.archon'), { recursive: true });
 
-  originalArchonHome = process.env.ARCHON_HOME;
+  originalRefused = {};
+  for (const key of REFUSED_KEYS) originalRefused[key] = process.env[key];
   process.env.ARCHON_HOME = archonHomeDir;
-  originalRedirects = {};
-  for (const key of REDIRECT_KEYS) originalRedirects[key] = process.env[key];
 
   // Clear verbose-boot toggles so each test starts suppressed and can opt in explicitly.
   originalArchonVerboseBoot = process.env.ARCHON_VERBOSE_BOOT;
@@ -71,10 +71,8 @@ afterEach(() => {
   stderrSpy.mockRestore();
   rmSync(tmpRoot, { recursive: true, force: true });
 
-  if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
-  else process.env.ARCHON_HOME = originalArchonHome;
-  for (const key of REDIRECT_KEYS) {
-    const value = originalRedirects[key];
+  for (const key of REFUSED_KEYS) {
+    const value = originalRefused[key];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -215,14 +213,7 @@ describe('loadArchonEnv', () => {
     }
   });
 
-  for (const key of [
-    'ARCHON_HOME',
-    'PATH',
-    'HOME',
-    'USERPROFILE',
-    'ARCHON_DOCKER',
-    'WORKSPACE_PATH',
-  ]) {
+  for (const key of REFUSED_KEYS) {
     it(`refuses a repo .archon/.env that sets ${key}, naming the file and the key`, () => {
       const repoEnv = join(repoDir, '.archon', '.env');
       writeFileSync(repoEnv, `TEST_EL_REPO_ONLY=from-repo\n${key}=${join(tmpRoot, 'elsewhere')}\n`);

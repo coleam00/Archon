@@ -12,7 +12,14 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
-import { registerGitCredentialRoute } from './git-credential-route';
+import {
+  type GitCredentialRun,
+  publishEngineGitCredential,
+  registerGitCredentialRoute,
+} from './git-credential-route';
+import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
+import { getCodebase } from '@archon/core/db/codebases';
+import { githubAppProject } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -67,7 +74,11 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('webhook_sources_registered');
   }
   if (adapters.github?.getAuthMode() === 'app') {
-    registerGitCredentialRoute(app, adapters.github);
+    registerGitCredentialRoute(
+      app,
+      { github: adapters.github, readRun: readGitCredentialRun },
+      publishEngineGitCredential()
+    );
   }
 
   // Serve web UI static files in production
@@ -124,4 +135,25 @@ function mountWebAuth(app: OpenAPIHono): void {
       'web_auth.signup_disabled_no_allowlist'
     );
   }
+}
+
+/** A run as the git credential endpoint checks it: its status, metadata and GitHub project. */
+async function readGitCredentialRun(runId: string): Promise<GitCredentialRun | null> {
+  const run = await getWorkflowRun(runId);
+  if (!run) return null;
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  let project: GitCredentialRun['project'] = null;
+  if (codebase) {
+    try {
+      project = githubAppProject(codebase);
+    } catch (err) {
+      // The remote is on the GitHub host but names no owner/repo, so the run has no project
+      // to reach. The error never carries the remote, which may embed a credential.
+      getLog().warn(
+        { err, runId, codebaseId: codebase.id },
+        'internal.git_credential_project_unreadable'
+      );
+    }
+  }
+  return { status: run.status, metadata: run.metadata, project };
 }

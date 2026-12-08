@@ -15,6 +15,7 @@ import {
 import type { AttentionOption } from '../../schemas/wait-node';
 import { hasAuthoredStub, stubFor, type DryRunContext } from '../context';
 import { completedOutput, type DryRunStubValue } from '../stubs';
+import { nodeTypeName } from '../../node-type-name';
 
 export function simulateWait(
   node: WaitNode,
@@ -42,7 +43,7 @@ export function simulateWait(
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: 'wait',
+      nodeType: nodeTypeName(node),
       state: 'stubbed',
       reason: 'answered by stub',
       resolvedText,
@@ -55,7 +56,7 @@ export function simulateWait(
   outputs.set(node.id, { state: 'pending', output: '' });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: 'wait',
+    nodeType: nodeTypeName(node),
     state: 'paused',
     reason: 'durable wait',
     ...(resolvedText !== undefined ? { resolvedText } : {}),

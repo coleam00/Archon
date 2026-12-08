@@ -191,8 +191,6 @@ function AskRow({
       ref={scrollToWhenLinked}
       className="relative overflow-hidden rounded-console-12 border border-border bg-surface"
     >
-      {/* The open row's marker is a filled bar, not a border colour: the console theme sets
-          every border's colour (`theme.css`, `.console-root *`) over Tailwind's utilities. */}
       {open ? (
         <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-accent-bright" />
       ) : null}

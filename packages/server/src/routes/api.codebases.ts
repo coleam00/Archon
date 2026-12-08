@@ -5,11 +5,6 @@ import {
   inspectProjectBaseBranch,
   ProjectRegistrationError,
 } from '@archon/core';
-import {
-  ActiveContainerEnvironmentsError,
-  ActiveWorktreeEnvironmentsError,
-  WorktreeRegistrationChangedError,
-} from '@archon/core/db/codebase-delete-error';
 import { assertAbsoluteDefaultCwd } from '@archon/core/db/codebase-path';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as envVarDb from '@archon/core/db/env-vars';
@@ -17,11 +12,8 @@ import { listItemPacks } from '@archon/core/db/items';
 import * as isolationEnvDb from '@archon/core/db/isolation-environments';
 import {
   deleteProject,
-  ProjectCheckoutsHeldError,
-  ProjectCloneHoldsOtherCheckoutsError,
-  ProjectClonePathUnreadableError,
-  ProjectWorkspaceRetainedError,
-  ProjectWorktreeCleanupError,
+  projectRemovalRefusalOf,
+  type ProjectRemovalRefusal,
 } from '@archon/core/operations/project-delete';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
 import {
@@ -181,6 +173,22 @@ const deleteCodebaseRoute = createRoute({
     500: jsonError('Server error'),
   },
 });
+
+/**
+ * HTTP's status for each removal refusal; chat shows only the message. 409: the request
+ * conflicts with the project's current state and a retry can succeed. 500: a worktree or
+ * the managed clone could not be removed from disk.
+ */
+const PROJECT_REMOVAL_REFUSAL_STATUS = {
+  checkouts_held: 409,
+  clone_holds_other_checkouts: 409,
+  clone_path_unreadable: 409,
+  active_containers: 409,
+  active_worktrees: 409,
+  registration_changed: 409,
+  worktree_cleanup_failed: 500,
+  workspace_retained: 500,
+} as const satisfies Record<ProjectRemovalRefusal['kind'], 409 | 500>;
 
 const listEnvVarsRoute = createRoute({
   method: 'get',
@@ -427,24 +435,9 @@ export function registerCodebaseRoutes(
       await deleteProject(codebase, { force: force === 'true' });
       return c.json({ success: true });
     } catch (error) {
-      if (
-        error instanceof ProjectCheckoutsHeldError ||
-        error instanceof ProjectCloneHoldsOtherCheckoutsError ||
-        error instanceof ProjectClonePathUnreadableError ||
-        error instanceof ProjectClonePathUnreadableError ||
-        error instanceof ProjectCloneHoldsOtherCheckoutsError ||
-        error instanceof ActiveContainerEnvironmentsError ||
-        error instanceof ActiveWorktreeEnvironmentsError ||
-        error instanceof WorktreeRegistrationChangedError
-      ) {
-        return apiError(c, 409, error.message);
-      }
-      if (
-        error instanceof ProjectWorktreeCleanupError ||
-        error instanceof ProjectWorkspaceRetainedError
-      ) {
-        return apiError(c, 500, error.message);
-      }
+      const refusal = projectRemovalRefusalOf(error);
+      if (refusal)
+        return apiError(c, PROJECT_REMOVAL_REFUSAL_STATUS[refusal.kind], refusal.message);
       getLog().error({ err: error }, 'delete_codebase_failed');
       return apiError(c, 500, 'Failed to delete codebase');
     }

@@ -300,9 +300,10 @@ archon isolation cleanup [days] (default: 7)
    sweep them; otherwise it judges each environment as below.
 2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch
    equivalence, requiring coverage of both the branch ref and worktree HEAD, then the
-   branch-name PR and the PRs associated with each tip (step 3). An open PR among them
-   produces `open-pr`, and a failed lookup `pr-unavailable`, before Git integration or
-   any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
+   PR evidence from `readBranchPrEvidence`, which `archon complete` also uses: the
+   branch-name PR (an open one when there is one, else the newest) and the PRs associated
+   with each tip (step 3). An open PR among them produces `open-pr`, and a failed lookup
+   `pr-unavailable`, before Git integration or any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
    removal only if its head covers every existing local tip: worktree HEAD and
    recorded branch ref (`isRevCoveredBy`). With neither tip left, its state suffices.
 3. `getPrsForCommit` discovers candidates from HEAD and then the branch tip, querying

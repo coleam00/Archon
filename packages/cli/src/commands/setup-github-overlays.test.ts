@@ -4,6 +4,7 @@ import { join, dirname } from 'path';
 
 import {
   GITHUB_APP_CREDENTIAL_KEYS,
+  GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
 } from '@archon/core/utils/github-auth-mode';
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
@@ -296,7 +297,7 @@ describe('GitHub setup wizard', () => {
           ...parseDotenv(readFileSync(homePath, 'utf8')),
           ...parseDotenv(readFileSync(projectPath, 'utf8')),
         };
-        expect(selectGitHubAuthMode(effective)).toEqual({ kind: 'pat' });
+        expect(selectGitHubAuthMode(effective).kind).toBe('pat');
         expect(loadGitHubAppConfig(effective)).toBeNull();
         expect(effective.GITHUB_TOKEN).toBe(fixture.pat);
         expect(effective.CUSTOM_KEY).toBe('keep');
@@ -327,7 +328,7 @@ describe('GitHub setup wizard', () => {
         expect(readdirSync(dirname(fixture.target))).toEqual(['.env']);
       } else {
         const effective = { ...fixture.inheritedEnv, ...fixture.read() };
-        expect(selectGitHubAuthMode(effective)).toEqual({ kind: 'app' });
+        expect(selectGitHubAuthMode(effective).kind).toBe('app');
         expect(loadGitHubAppConfig(effective)).toMatchObject({
           appId: '123',
           privateKey: fixture.privateKey,
@@ -336,11 +337,14 @@ describe('GitHub setup wizard', () => {
     }
   );
 
-  it('rejects inherited PAT beside a proposed App before writing', async () => {
-    fixture.inheritedEnv = { GITHUB_TOKEN: fixture.pat };
-    expect(await fixture.run()).toBe(1);
-    expect(existsSync(fixture.target)).toBe(false);
-  });
+  it.each([...GITHUB_PAT_KEYS])(
+    'rejects inherited %s beside a proposed App before writing',
+    async key => {
+      fixture.inheritedEnv = { [key]: fixture.pat };
+      expect(await fixture.run()).toBe(1);
+      expect(existsSync(fixture.target)).toBe(false);
+    }
+  );
 
   // A checkout whose `.env` holds a token hands it to the test process from the repository
   // root, where Bun loads that file; the tests above must not read it as an inherited PAT.

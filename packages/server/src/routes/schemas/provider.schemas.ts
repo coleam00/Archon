@@ -3,7 +3,7 @@
  */
 import { z } from '@hono/zod-openapi';
 import { EFFORT_LADDER } from '@archon/provider-contract';
-import { providerCapabilitiesSchema } from '@archon/provider-contract';
+import { credentialStatusSchema, providerCapabilitiesSchema } from '@archon/provider-contract';
 
 /** A single provider info entry (API-safe projection of ProviderRegistration). */
 export const providerInfoSchema = z
@@ -44,3 +44,19 @@ export const piModelListResponseSchema = z
     models: z.array(piModelInfoSchema),
   })
   .openapi('PiModelListResponse');
+
+/** Path param for the agent-keyed provider routes. */
+export const providerIdParamsSchema = z.object({ id: z.string() });
+
+/**
+ * Response for POST /api/providers/{id}/credential-check: the provider's own answer.
+ * Rebuilt from the contract's shapes for the same `.openapi` reason as `capabilities`.
+ */
+export const credentialCheckResponseSchema = z
+  .discriminatedUnion(
+    'state',
+    credentialStatusSchema.options.map(option => z.object(option.shape)) as [
+      ...typeof credentialStatusSchema.options,
+    ]
+  )
+  .openapi('CredentialStatus');

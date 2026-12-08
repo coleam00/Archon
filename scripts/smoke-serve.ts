@@ -61,7 +61,6 @@ try {
       WEB_AUTH_ENABLED: 'false',
       PORT: '',
       LOG_LEVEL: 'info',
-      CLAUDE_USE_GLOBAL_AUTH: 'true',
       ARCHON_TELEMETRY_DISABLED: '1',
     },
     stdin: 'ignore',

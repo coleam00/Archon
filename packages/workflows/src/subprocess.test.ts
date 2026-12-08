@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
 import * as processTools from '@archon/paths/plugin-process';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   buildSubprocessDockerArgs,
@@ -263,15 +265,19 @@ posixOnly('a node whose root exited stays endable while its job holds the output
   }
 });
 
-function lifelineWatches(pgid: number): boolean {
-  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'args=']);
+/** Whether a keeper still holds the group `pgid`: its argv0 and the group it holds. */
+function keeperHolds(pgid: number): boolean {
+  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'pgid=,args=']);
   return ps.stdout
     .toString()
     .split('\n')
-    .some(args => args.trim().endsWith(`archon-node-lifeline ${String(pgid)}`));
+    .some(line => {
+      const [group] = line.trim().split(/\s+/);
+      return Number(group) === pgid && line.includes('archon-keeper');
+    });
 }
 
-posixOnly('a node that completes disarms its owner-death watcher', async () => {
+posixOnly('a node that completes releases its tree and leaves its job running', async () => {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-tree-')));
   const pidFile = join(dir, 'pid');
   const jobFile = join(dir, 'job');
@@ -290,12 +296,12 @@ posixOnly('a node that completes disarms its owner-death watcher', async () => {
     );
     const root = Number(readFileSync(pidFile, 'utf8'));
     job = Number(readFileSync(jobFile, 'utf8'));
-    expect(lifelineWatches(root)).toBe(true);
+    expect(keeperHolds(root)).toBe(true);
 
     writeFileSync(release, '');
     await node;
 
-    await waitUntil('the watcher to exit', () => !lifelineWatches(root));
+    await waitUntil('the keeper to exit', () => !keeperHolds(root));
     expect(processExists(job)).toBe(true);
   } finally {
     trees.release();
@@ -404,7 +410,7 @@ test('owned process groups are rejected before container execution', async () =>
 });
 
 test.skipIf(process.platform === 'win32')(
-  'the setup lifeline works when project PATH contains no external utilities',
+  'an owned setup command works when project PATH contains no external utilities',
   async () => {
     const result = await runSubprocess(
       { kind: 'host' },
@@ -473,6 +479,36 @@ posixOnly('an owned group keeps output of exactly the limit whole', async () => 
   );
   expect(result.stdout).toBe('x'.repeat(TEST_OUTPUT_LIMIT));
 });
+
+posixOnly(
+  'evidence masks a token Archon registered, with no per-run credential values',
+  async () => {
+    // No `ghs_` prefix and an empty env: only the process-wide registration can mask it.
+    const token = 'registered-installation-token-4711';
+    registerSecret(token);
+    const logDir = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-registered-'))), 'logs');
+    const failure = (await runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      ['-c', `printf 'auth failed with %s' '${token}' >&2; exit 1`],
+      {
+        cwd: import.meta.dir,
+        timeout: 5000,
+        env: {},
+        retention: { logDir, workflowRunId: 'run-1', nodeId: 'node-1', label: 'bash' },
+      }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+
+    expect(failure.stderr).toBe('auth failed with [REDACTED]');
+    expect(failure.message.includes(token)).toBe(false);
+    const retained = readdirSync(logDir, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+      .join('\n');
+    expect(retained).toContain('auth failed with [REDACTED]');
+    expect(retained.includes(token)).toBe(false);
+  }
+);
 
 posixOnly('evidence keeps no GitHub App token a command obtained after it started', async () => {
   // Stands in for the App-mode gh shim: the token is minted inside the child, so it is
@@ -634,11 +670,11 @@ describe('subprocess input delivery', () => {
           'docker',
           [
             'exec',
-            '-w',
-            '/workspace',
             ...(input !== undefined ? ['-i'] : []),
             '-u',
             '1000',
+            '-w',
+            '/workspace',
             '-e',
             'KEEP=yes',
             'payload-container',
@@ -687,8 +723,9 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
       cwd: '/tmp/ops-client',
       env: { ARTIFACTS_DIR: '/a', ANTHROPIC_API_KEY: 'sk', BASE_BRANCH: 'main' },
     });
-    expect(args.slice(0, 2)).toEqual(['exec', '-w']);
-    expect(args[2]).toBe('/tmp/ops-client');
+    const wIdx = args.indexOf('-w');
+    expect(wIdx).toBeGreaterThan(-1);
+    expect(args[wIdx + 1]).toBe('/tmp/ops-client');
     // Every managed var is delivered as an explicit -e flag.
     expect(args).toContain('-e');
     expect(args).toContain('ARTIFACTS_DIR=/a');
@@ -736,5 +773,53 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
     expect(joined).not.toContain('HOME=/evil');
     expect(joined).not.toContain('PWD=/x');
     expect(joined).toContain('KEEP=1'); // non-denylisted keys still forwarded
+  });
+
+  it('emits exec, -i for stdin, -u and -w, then the container env args, then the command', () => {
+    const args = buildSubprocessDockerArgs({ ...CTX, execUser: 'runner' }, 'bash', ['-c', 'true'], {
+      cwd: '/w',
+      env: { KEEP: '1' },
+      input: '',
+    });
+    expect(args).toEqual([
+      'exec',
+      '-i',
+      '-u',
+      'runner',
+      '-w',
+      '/w',
+      '-e',
+      'KEEP=1',
+      'cid-9',
+      'bash',
+      '-c',
+      'true',
+    ]);
+    // Without stdin, no -i.
+    expect(buildSubprocessDockerArgs(CTX, 'bash', [], { cwd: '/w', env: {} }).slice(0, 4)).toEqual([
+      'exec',
+      '-w',
+      '/w',
+      'cid-9',
+    ]);
+  });
+
+  it('forwards exactly the env args of the shared docker exec prefix', () => {
+    // Every way the env filter treats a key: kept, denylisted, undefined, empty, `=` in a value.
+    const env = {
+      KEEP: '1',
+      PATH: '/host/bin',
+      HOME: '/Users/x',
+      PWD: '/p',
+      OLDPWD: '/o',
+      SHLVL: '8',
+      UNSET: undefined,
+      EMPTY: '',
+      EQ: 'a=b',
+    };
+    const args = buildSubprocessDockerArgs(CTX, 'bash', [], { cwd: '/w', env });
+    const shared = dockerExecPrefix(CTX, { interactive: false, env });
+    expect(shared).toContain('KEEP=1');
+    expect(args.slice(args.indexOf('-e'), args.indexOf('cid-9'))).toEqual(shared.slice(1, -1));
   });
 });

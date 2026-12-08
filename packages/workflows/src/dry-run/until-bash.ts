@@ -232,7 +232,7 @@ async function executeProbe(
       env,
       timeout,
       maxBuffer: NODE_OUTPUT_MAX_BYTES,
-      // Windows has no POSIX lifeline; retain its existing whole-tree timeout mode.
+      // Windows has no keeper to end leftovers at exit; keep its whole-tree timeout mode.
       node:
         process.platform === 'win32' ? { recorder: undefined, endTreeOnTimeout: true } : undefined,
     });

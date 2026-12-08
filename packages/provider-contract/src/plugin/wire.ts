@@ -165,8 +165,10 @@ export const resolveCredentialModelRequestSchema = checkCredentialRequestSchema
   });
 export const resolveCredentialModelResponseSchema = z.object({ model: z.string().optional() });
 
-export const diagnoseRequestSchema = z.object({
-  assistantConfig: configSchema.optional(),
+/** `model` is the model the host resolved for this provider, when it has one. */
+export const diagnoseRequestSchema = checkCredentialRequestSchema.pick({
+  model: true,
+  assistantConfig: true,
 });
 export const listModelsRequestSchema = z.object({});
 
