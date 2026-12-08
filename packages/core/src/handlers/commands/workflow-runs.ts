@@ -1,5 +1,5 @@
 import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
-import { findProjectRunsByReference } from '../../workflows/run-id';
+import { resolveProjectRun } from '../../workflows/run-id';
 import {
   displayedRunOutcome,
   isContainerRun,
@@ -58,15 +58,9 @@ export async function createResumeRequest(
  */
 export async function resolveChatRunId(arg: string, conversation: Conversation): Promise<string> {
   if (!conversation.codebase_id) return arg;
-  const matches = await findProjectRunsByReference(workflowDb, arg, conversation.codebase_id);
-  if (matches.length > 1) {
-    throw new Error(
-      `Run id '${arg}' matches more than one run in this project. Use more characters or the full id.`
-    );
-  }
-  const run = matches[0];
-  if (!run) throw new Error(`Workflow run not found in this project: ${arg}`);
-  return run.id;
+  const resolution = await resolveProjectRun(workflowDb, arg, conversation.codebase_id);
+  if (resolution.kind !== 'found') throw new Error(resolution.message);
+  return resolution.run.id;
 }
 
 export async function getActiveChatWorkflowRun(conversation: Conversation) {

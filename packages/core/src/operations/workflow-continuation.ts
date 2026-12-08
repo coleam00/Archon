@@ -5,11 +5,7 @@ import {
   type ContinuationMetadata,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import {
-  findProjectRunsByReference,
-  isFullRunId,
-  uniqueRunReferenceMatch,
-} from '../workflows/run-id';
+import { isFullRunId, resolveProjectRun } from '../workflows/run-id';
 
 export class WorkflowContinuationError extends Error {}
 
@@ -41,7 +37,7 @@ export async function resolveRunContinuation({
   const reference = adoptRunId ?? supersedesRunId;
   if (reference === undefined) return undefined;
   const mode = adoptRunId !== undefined ? CONTINUATION_MODES.adopt : CONTINUATION_MODES.supersede;
-  const run = await resolveRunReference(store, reference, codebaseId, restrictToProject);
+  const run = await resolveRunReference(store, reference, mode, codebaseId, restrictToProject);
   if (!run) {
     throw new WorkflowContinuationError(`Cannot ${mode}: no workflow run '${reference}' exists.`);
   }
@@ -59,29 +55,20 @@ export async function resolveRunContinuation({
 async function resolveRunReference(
   store: ContinuationStore,
   reference: string,
+  mode: ContinuationMetadata['mode'],
   codebaseId: string | null | undefined,
   restrictToProject: boolean
 ): Promise<WorkflowRun | null> {
+  // An unrestricted full id is read across projects; everything else resolves in one.
   if (isFullRunId(reference) && !restrictToProject) return store.getWorkflowRun(reference);
   if (!codebaseId) {
     throw new WorkflowContinuationError(
       `Cannot resolve run id prefix '${reference}' without a selected project. Select a project for the conversation.`
     );
   }
-  const matches = await findProjectRunsByReference(store, reference, codebaseId);
-  if (restrictToProject) {
-    const run = uniqueRunReferenceMatch(matches, reference);
-    if (!run) {
-      throw new WorkflowContinuationError(
-        `Run id '${reference}' does not identify exactly one run in the selected project.`
-      );
-    }
-    return run;
+  const resolution = await resolveProjectRun(store, reference, codebaseId);
+  if (resolution.kind !== 'found') {
+    throw new WorkflowContinuationError(`Cannot ${mode}: ${resolution.message}`);
   }
-  if (matches.length > 1) {
-    throw new WorkflowContinuationError(
-      `Run id '${reference}' matches more than one run in this project:\n${matches.map(match => `  ${match.id}`).join('\n')}\nUse more characters or the full id.`
-    );
-  }
-  return matches[0] ?? null;
+  return resolution.run;
 }

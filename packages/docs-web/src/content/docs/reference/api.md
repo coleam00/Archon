@@ -420,8 +420,8 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
 `supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
 selected project; a prefix without a selected project is refused. Full IDs select the exact run
 without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
-non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
-list candidate IDs. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
+non-terminal targets return HTTP 400 before uploads, history writes or queuing. An ambiguous
+prefix asks for more characters or the full ID. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
 before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
 releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
 this repository's, or one whose workflow disables worktrees (only a folder project adopts in

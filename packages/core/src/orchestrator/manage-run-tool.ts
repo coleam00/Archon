@@ -1,5 +1,5 @@
 import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
-import { findProjectRunsByReference } from '../workflows/run-id';
+import { resolveProjectRun } from '../workflows/run-id';
 import type { RunActor } from '../operations/run-authorization';
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
@@ -778,19 +778,12 @@ async function signalGateResolved(
  * Resolve a run id — the short prefix shown in listings OR a full id — to a run
  * in THIS chat's project. The lookup is scoped to `codebaseId` in the query, so
  * an agent in project A can never read or mutate project B's runs: a foreign id
- * simply resolves to nothing. Returns the run, or a user-facing string on miss
- * or ambiguous prefix.
+ * simply resolves to nothing. Returns the run, or `resolveProjectRun`'s refusal on a
+ * miss or an ambiguous prefix.
  */
 async function getScopedRun(runId: string, ctx: ManageRunContext): Promise<WorkflowRun | string> {
-  const matches = await findProjectRunsByReference(ctx.operations, runId, ctx.codebaseId);
-  if (matches.length > 1) {
-    return `manage_run: id '${runId}' matches more than one run — use more characters or the full id.`;
-  }
-  const [run] = matches;
-  if (run === undefined) {
-    return `manage_run: no run found for id '${runId}' in this project.`;
-  }
-  return run;
+  const resolution = await resolveProjectRun(ctx.operations, runId, ctx.codebaseId);
+  return resolution.kind === 'found' ? resolution.run : `manage_run: ${resolution.message}`;
 }
 
 function cancelCleanupWarnings(warnings: readonly string[] = []): string {

@@ -70,7 +70,7 @@ describe('continuation resolution', () => {
         restrictToProject: true,
         supersedesRunId: fullId,
       })
-    ).rejects.toThrow('selected project');
+    ).rejects.toThrow(`Cannot supersede: No workflow run '${fullId}' in this project.`);
     expect(args.store.getWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -79,7 +79,7 @@ describe('continuation resolution', () => {
     args.store.findWorkflowRunsByIdPrefix.mockResolvedValue([makeRun({ id: fullId + 'extra' })]);
     await expect(
       resolveRunContinuation({ ...args, restrictToProject: true, supersedesRunId: fullId })
-    ).rejects.toThrow('selected project');
+    ).rejects.toThrow(`Cannot supersede: No workflow run '${fullId}' in this project.`);
   });
 
   test('undashed UUID query falls back to dashed project lookup', async () => {
@@ -103,7 +103,7 @@ describe('continuation resolution', () => {
     }
   );
 
-  test('unknown and ambiguous references retain the reference and candidates', async () => {
+  test('unknown and ambiguous references are refused naming the reference', async () => {
     const args = fixture();
     await expect(resolveRunContinuation({ ...args, supersedesRunId: 'unknown' })).rejects.toThrow(
       "'unknown'"
@@ -113,7 +113,7 @@ describe('continuation resolution', () => {
       makeRun({ id: 'second-id' }),
     ]);
     await expect(resolveRunContinuation({ ...args, supersedesRunId: '123' })).rejects.toThrow(
-      `${fullId}\n  second-id`
+      "Cannot supersede: Run id '123' matches more than one run in this project."
     );
   });
 

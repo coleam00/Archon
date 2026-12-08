@@ -50,6 +50,7 @@ import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as RunLiveOwnerModule from '../../services/run-live-owner';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { WorkflowSourceIntegrityError } from '@archon/workflows/workflow-source';
 import type { ResolvedWorkflow, WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import {
@@ -413,6 +414,8 @@ mock.module('@archon/workflows/run-source', () => ({
     file_count: source.manifest.file_count,
     byte_count: source.manifest.byte_count,
   }),
+  // Linked by resolve-run-workflow, which the shared capture in ./source imports.
+  WorkflowSourceIntegrityError,
   // Bun merges module mocks: stub each capture export to avoid real I/O.
   prepareWorkflowSource: mockPrepareWorkflowSource,
   disposeWorkflowSource: mock(() => Promise.resolve()),
@@ -764,6 +767,35 @@ describe('dispatchBackgroundWorkflow', () => {
           refusal: {
             kind: 'source_unavailable',
             message: expect.stringContaining('capture failed'),
+          },
+        },
+      ],
+    ]);
+  });
+
+  test('a workflow missing from the capture is refused as a foreground launch refuses it', async () => {
+    const reportLaunch = mock<LaunchReporter>(() => {});
+    const prepared = await mockPrepareWorkflowSource(
+      {} as Parameters<typeof WorkflowRunSource.prepareWorkflowSource>[0],
+      { sourceRoot: '/origin' }
+    );
+    mockPrepareWorkflowSource.mockResolvedValueOnce({
+      ...prepared,
+      manifest: { ...prepared.manifest, scopes: ['project'] },
+    });
+    const workflow = makeWorkflow({ worktree: { enabled: false } });
+
+    await dispatchBackgroundWorkflow(makeRoutingCtx({ reportLaunch }), workflow);
+    await flushBackgroundExecution();
+
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    expect(reportLaunch.mock.calls).toEqual([
+      [
+        {
+          started: false,
+          refusal: {
+            kind: 'source_unavailable',
+            message: `Could not read workflow **${workflow.name}** from this run's captured source. Nothing has been started.`,
           },
         },
       ],

@@ -336,7 +336,9 @@ describe('manage_run — reads', () => {
   test('get with no match in the project says so', async () => {
     mockFindByPrefix.mockResolvedValue([]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
-    expect(await tool.handler({ action: 'get', runId: 'r1abcdef' })).toContain('no run found');
+    expect(await tool.handler({ action: 'get', runId: 'r1abcdef' })).toBe(
+      "manage_run: No workflow run 'r1abcdef' in this project."
+    );
   });
 
   test('get with an ambiguous prefix asks for more characters', async () => {

@@ -155,7 +155,7 @@ describe('CommandHandler', () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.message).toContain('Workflow run not found');
+      expect(result.message).toContain(`No workflow run '${id}' in this project.`);
       expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenLastCalledWith(id, 'cb-1');
       expect(mockGetWorkflowRun).not.toHaveBeenCalled();
       expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
@@ -434,7 +434,7 @@ describe('CommandHandler', () => {
         const result = await handleCommand(conversation, '/workflow get run-other', operator);
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain('Workflow run not found');
+        expect(result.message).toContain("No workflow run 'run-other' in this project.");
         expect(mockGetWorkflowRun).not.toHaveBeenCalled();
       });
 

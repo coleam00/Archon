@@ -1043,11 +1043,7 @@ describe('POST /api/workflows/:name/run', () => {
       if (matches[0]?.status === 'running') {
         expect(error).toBe("Cannot supersede run 'live-run': it is still running.");
       }
-      for (const id of matches.length > 1
-        ? matches.map(row => row.id)
-        : [matches[0]?.id ?? 'prefix']) {
-        expect(error).toContain(id);
-      }
+      expect(error).toContain(matches.length > 1 ? "'prefix'" : (matches[0]?.id ?? 'prefix'));
     }
     expect(mockAddMessage).not.toHaveBeenCalled();
     expect(mockHandleMessage).not.toHaveBeenCalled();

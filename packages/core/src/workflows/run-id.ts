@@ -1,7 +1,39 @@
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
-export async function findProjectRunsByReference(
+/** A run reference resolved within one project, or why it does not name exactly one run. */
+export type ProjectRunResolution =
+  | { kind: 'found'; run: WorkflowRun }
+  | { kind: 'none' | 'ambiguous'; message: string };
+
+/**
+ * Resolve a run reference (a short id prefix or a full id) to one run in a project.
+ * Every surface that takes a run reference resolves it here, so a reference names the
+ * same run, and a miss reads the same, in chat, `manage_run`, a continuation and the CLI.
+ * Each surface wraps `message` in its own envelope and adds no wording of its own.
+ */
+export async function resolveProjectRun(
+  store: Pick<IWorkflowStore, 'findWorkflowRunsByIdPrefix'>,
+  reference: string,
+  codebaseId: string
+): Promise<ProjectRunResolution> {
+  const matches = await findProjectRunsByReference(store, reference, codebaseId);
+  if (matches.length > 1) {
+    // The store returns at most two rows, so the candidates are not listed.
+    return {
+      kind: 'ambiguous',
+      message: `Run id '${reference}' matches more than one run in this project. Use more characters or the full id.`,
+    };
+  }
+  const [run] = matches;
+  // A full id names exactly one run: never let it resolve to a different one.
+  if (run && (!isFullRunId(reference) || normalizeRunId(run.id) === normalizeRunId(reference))) {
+    return { kind: 'found', run };
+  }
+  return { kind: 'none', message: `No workflow run '${reference}' in this project.` };
+}
+
+async function findProjectRunsByReference(
   store: Pick<IWorkflowStore, 'findWorkflowRunsByIdPrefix'>,
   reference: string,
   codebaseId: string
@@ -16,23 +48,12 @@ export async function findProjectRunsByReference(
   return matches;
 }
 
+function normalizeRunId(id: string): string {
+  return id.replaceAll('-', '').toLowerCase();
+}
+
 export function isFullRunId(reference: string): boolean {
   return /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i.test(
     reference
   );
-}
-
-export function uniqueRunReferenceMatch(
-  matches: readonly WorkflowRun[],
-  reference: string
-): WorkflowRun | null {
-  const run = matches.length === 1 ? matches[0] : undefined;
-  if (
-    !run ||
-    (isFullRunId(reference) &&
-      run.id.replaceAll('-', '').toLowerCase() !== reference.replaceAll('-', '').toLowerCase())
-  ) {
-    return null;
-  }
-  return run;
 }
