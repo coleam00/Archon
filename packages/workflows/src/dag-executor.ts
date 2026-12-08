@@ -45,7 +45,12 @@ import { providerConflictKey, workflowProviderConflict } from './node-model-reso
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError } from './dag/node-source';
-import { type RunInputs, type RunLayersContext } from './dag/run-context';
+import {
+  type RunInputs,
+  type RunLayersContext,
+  type WorkflowLevelOptions,
+} from './dag/run-context';
+import { runModelStart } from './dag/provider-resolution';
 import { assertRunCapabilities } from './dag/capability-preflight';
 import { runLayers } from './dag/run-layers';
 import { OperatorPauseBoundary } from './dag/operator-pause-boundary';
@@ -135,8 +140,6 @@ export async function executeDagWorkflow(
   } = options;
   const dagStartTime = Date.now();
 
-  await preflightRun(options, execContext);
-
   const restored = restoreRunState(
     deps.store,
     workflow,
@@ -144,6 +147,8 @@ export async function executeDagWorkflow(
     priorCompletedNodes,
     priorNodeSessions
   );
+
+  await preflightRun(options, execContext, restored);
 
   getLog().info(
     {
@@ -461,18 +466,38 @@ async function runEnded(
   return status !== null && isTerminalRunStatus(status);
 }
 
+/** The workflow-level options every node of the run falls back to. */
+function runWorkflowLevelOptions(
+  workflow: ExecuteDagWorkflowOptions['workflow'],
+  aiProfile: ExecuteDagWorkflowOptions['aiProfile']
+): WorkflowLevelOptions {
+  const workflowRef = selectModelRef(workflow.model, aiProfile);
+  return {
+    effort: workflow.effort,
+    fallbackModel: workflow.fallbackModel,
+    betas: workflow.betas,
+    sandbox: workflow.sandbox,
+    webSearchMode: workflow.webSearchMode,
+    workflowTier: workflowRef && isTierName(workflowRef) ? workflowRef : undefined,
+  };
+}
+
 /** Refuses a run no node could work in, then announces a container run. */
 async function preflightRun(
   options: ExecuteDagWorkflowOptions,
-  execContext: ExecutionContext
+  execContext: ExecutionContext,
+  restored: RestoredRunState
 ): Promise<void> {
   const { deps, platform, conversationId, workflow, workflowRun, priorCompletedNodes } = options;
   assertRunCapabilities(
     deps.providers,
     workflow,
-    options.workflowProvider,
-    options.aiProfile,
-    execContext
+    runModelStart({
+      ...options,
+      workflowLevelOptions: runWorkflowLevelOptions(workflow, options.aiProfile),
+    }),
+    execContext,
+    restored
   );
   if (execContext.kind !== 'container') return;
   await announceContainerRun(
@@ -562,8 +587,6 @@ async function createRunContext(
   } = options;
   const { nodeOutputs, persistScope, itemScope, forkableSessionNodeIds, nodeSessionHandles } =
     restored;
-  const workflowRef = selectModelRef(workflow.model, aiProfile);
-  const workflowTier = workflowRef && isTierName(workflowRef) ? workflowRef : undefined;
   // A budget always seeds from the run's own rows, never from `priorUsage`: a re-driven
   // run can arrive without prior usage, and a reset ledger would replay spent work.
   const resumeSnapshot =
@@ -603,14 +626,7 @@ async function createRunContext(
     config,
     workflowProvider,
     workflowModel,
-    workflowLevelOptions: {
-      effort: workflow.effort,
-      fallbackModel: workflow.fallbackModel,
-      betas: workflow.betas,
-      sandbox: workflow.sandbox,
-      webSearchMode: workflow.webSearchMode,
-      workflowTier,
-    },
+    workflowLevelOptions: runWorkflowLevelOptions(workflow, aiProfile),
     aiProfile,
     workflowPreset,
     artifactsDir,

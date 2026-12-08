@@ -8,7 +8,7 @@ export async function groupUntilBash(
   untilBash: string,
   iteration: number,
   check: { references: TemplateSources; loopUserInput: string; loopPrevOutput: string }
-): Promise<boolean | LoopGroupBodyResult> {
+): Promise<boolean | { failed: LoopGroupBodyResult }> {
   const outcome = await runUntilBash(run.ctx, run.node, {
     script: untilBash,
     iteration,
@@ -17,11 +17,13 @@ export async function groupUntilBash(
   });
   if (outcome.kind !== 'cancelled') return outcome.kind === 'completed';
   return {
-    state: 'failed',
-    output: '',
-    error: outcome.message,
-    failureKind: 'cancelled',
-    ...run.progress.usage,
-    loopIterations: run.progress.lastStartedIteration,
+    failed: {
+      state: 'failed',
+      output: '',
+      error: outcome.message,
+      failureKind: 'cancelled',
+      ...run.progress.usage,
+      loopIterations: run.progress.lastStartedIteration,
+    },
   };
 }

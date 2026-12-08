@@ -102,6 +102,45 @@ describe('buildCustomProviderModelsPath integration with the real pi-coding-agen
     expect(configuredHeaders).toEqual({ 'X-Project': 'project-123' });
   });
 
+  // Pi parses the per-call file again, so every literal Archon writes must read back as
+  // itself through Pi's own resolver.
+  test.each([
+    ['a key containing $', '${MYGW_API_KEY}', { MYGW_API_KEY: 'k3y$Secret' }, 'k3y$Secret'],
+    ['a key containing $$', '${MYGW_API_KEY}', { MYGW_API_KEY: 'a$$b' }, 'a$$b'],
+    ['an escaped $ beside a reference', 'p$$-${MYGW_API_KEY}', { MYGW_API_KEY: 'k' }, 'p$-k'],
+    [
+      'a key starting with !',
+      '${MYGW_API_KEY}',
+      { MYGW_API_KEY: '!not-a-command' },
+      '!not-a-command',
+    ],
+  ])(
+    '%s reads back through Pi as the value Archon resolved',
+    async (_label, apiKey, env, expected) => {
+      makeUserModelsDir({
+        mygw: {
+          baseUrl: 'https://gateway.example/v1',
+          api: 'openai-completions',
+          apiKey,
+          models: [{ id: 'demo' }],
+        },
+      });
+      const perCallPath = buildCustomProviderModelsPath({
+        provider: 'mygw',
+        env,
+        protectedEnvKeys: [],
+      });
+      const runtime = await ModelRuntime.create({
+        modelsPath: perCallPath,
+        authPath: undefined,
+        refreshOnCreate: false,
+      });
+      const model = runtime.getModel('mygw', 'demo');
+      const resolution = await runtime.getAuth(model!);
+      expect(resolution?.auth.apiKey).toBe(expected);
+    }
+  );
+
   test('a protected ${VAR} becomes a placeholder no env resolves, even with the var set in the host shell', async () => {
     // Round-2 regression: a CI runner with GH_TOKEN set in the host shell
     // leaked the shell's GitHub PAT into the per-call file via Pi's
