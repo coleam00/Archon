@@ -488,9 +488,12 @@ async function preflightRun(
   execContext: ExecutionContext
 ): Promise<void> {
   const { deps, platform, conversationId, workflow, workflowRun, priorCompletedNodes } = options;
+  // Only the nodes this pass dispatches are judged. A node an earlier pass completed is
+  // reused, not run again: its session keeps the provider it ran on, which dispatch
+  // checks, while today's config may resolve the node to another provider.
   assertRunCapabilities(
     deps.providers,
-    workflow,
+    { ...workflow, nodes: workflow.nodes.filter(node => !priorCompletedNodes?.has(node.id)) },
     runModelStart({
       ...options,
       workflowLevelOptions: runWorkflowLevelOptions(workflow, options.aiProfile),

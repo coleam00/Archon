@@ -12,7 +12,10 @@ import {
   mockGetAgentProviderDag,
   mockSendQueryDag,
   minimalConfig,
+  createMockStore,
+  type MockWorkflowStore,
 } from '../../../test-utils';
+import type { ExecuteDagWorkflowOptions } from '../../../../dag-executor';
 import { buildAiProfile } from '../../../../model-validation';
 import { namedResumeProblem } from '../../../../schemas';
 import { executeDagWorkflow } from '../../../../dag-executor';
@@ -453,9 +456,13 @@ export function registerProviderThreadingTests() {
         getType: () => 'claude',
         getCapabilities: mockClaudeCapabilities,
       }));
-      mockSendQueryDag.mockImplementation(async function* (prompt) {
+      mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, resumeSessionId) {
         yield { type: 'agent_message_chunk', text: `done ${prompt}` };
-        yield { type: 'result', sessionId: `session-${prompt}` };
+        yield {
+          type: 'result',
+          sessionId: `session-${prompt}`,
+          ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+        };
       });
     });
 
@@ -463,22 +470,29 @@ export function registerProviderThreadingTests() {
       await removeTempTree(testDir);
     });
 
-    /** Run `a` then `b`, which resumes `a`, under an install whose `large` tier names `largeProvider`. */
-    function runPair(
+    /**
+     * Run `a` then `b`, which resumes `a`, under an install whose `large` tier names
+     * `largeProvider`, and return the run's store.
+     */
+    async function runPair(
       a: Partial<DagNode>,
       b: Partial<DagNode>,
       largeProvider: string,
-      config = minimalConfig
-    ): Promise<unknown> {
+      extra: Pick<
+        ExecuteDagWorkflowOptions,
+        'config' | 'priorCompletedNodes' | 'priorNodeSessions'
+      > = { config: minimalConfig }
+    ): Promise<MockWorkflowStore> {
       const largeModel = largeProvider === 'codex' ? 'gpt-5.1' : 'sonnet';
-      return executeDagWorkflow(
+      const store = createMockStore();
+      await executeDagWorkflow(
         dagOptions({
-          deps: createMockDeps(),
+          deps: createMockDeps(store),
           cwd: testDir,
-          config,
           aiProfile: buildAiProfile('claude', {
             repoTiers: { large: { provider: largeProvider, model: largeModel } },
           }),
+          ...extra,
           workflow: {
             name: 'resume-pair',
             nodes: [
@@ -496,12 +510,18 @@ export function registerProviderThreadingTests() {
           workflowRun: makeWorkflowRun('resume-pair-run'),
         })
       );
+      return store;
     }
 
-    /** The session each provider call resumed, by prompt. */
-    function resumedSessions(): Record<string, string | undefined> {
+    /** Each provider call by prompt: the session it resumed, and whether it forked it. */
+    function providerCalls(): Record<string, { resumed?: string; fork?: boolean }> {
       return Object.fromEntries(
-        mockSendQueryDag.mock.calls.map(([prompt, , resumeSessionId]) => [prompt, resumeSessionId])
+        mockSendQueryDag.mock.calls.map(([prompt, , resumeSessionId, options]) => [
+          prompt,
+          resumeSessionId === undefined
+            ? {}
+            : { resumed: resumeSessionId, fork: options?.forkSession },
+        ])
       );
     }
 
@@ -513,18 +533,43 @@ export function registerProviderThreadingTests() {
     });
 
     it('runs a declared mismatch the tier resolves to one provider, and the consumer forks the source', async () => {
-      await runPair({ provider: 'codex', model: 'large' }, { provider: 'claude' }, 'claude');
+      const store = await runPair(
+        { provider: 'codex', model: 'large' },
+        { provider: 'claude' },
+        'claude'
+      );
 
-      expect(resumedSessions()).toEqual({ a: undefined, b: 'session-a' });
+      expect(providerCalls()).toEqual({ a: {}, b: { resumed: 'session-a', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
     });
 
     it("runs a pair an assistant's default model resolves to one provider", async () => {
-      await runPair({ provider: 'codex' }, {}, 'claude', {
-        ...minimalConfig,
-        assistants: { claude: {}, codex: { model: 'large' } },
+      const store = await runPair({ provider: 'codex' }, {}, 'claude', {
+        config: { ...minimalConfig, assistants: { claude: {}, codex: { model: 'large' } } },
       });
 
-      expect(resumedSessions()).toEqual({ a: undefined, b: 'session-a' });
+      expect(providerCalls()).toEqual({ a: {}, b: { resumed: 'session-a', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    it('continues a run whose completed source ran on the consumer provider, though config now moves it', async () => {
+      const store = await runPair({ model: 'large' }, {}, 'codex', {
+        config: minimalConfig,
+        priorCompletedNodes: new Map([['a', { output: 'prior output' }]]),
+        priorNodeSessions: [
+          {
+            workflow_run_id: 'resume-pair-run',
+            node_id: 'a',
+            provider: 'claude',
+            provider_session_id: 'session-a-prior',
+            created_at: '2026-12-08T00:00:00Z',
+            updated_at: '2026-12-08T00:00:00Z',
+          },
+        ],
+      });
+
+      expect(providerCalls()).toEqual({ b: { resumed: 'session-a-prior', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
     });
   });
 }
