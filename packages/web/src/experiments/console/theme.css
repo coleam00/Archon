@@ -134,6 +134,14 @@
   border-radius: var(--radius-sm);
 }
 
+/* The workflow builder's React Flow canvas draws its handles, control buttons and drag
+   selection in the console's border colour, through the library's own theme variables. */
+.console-root .react-flow {
+  --xy-handle-border-color: var(--border);
+  --xy-controls-button-border-color: var(--border);
+  --xy-selection-border: 1px dotted var(--border);
+}
+
 /* Brand utilities — restricted to console scope.
    .brand-text  → paints text with the duotone gradient (logo/wordmark)
    .brand-bar   → solid gradient fill (CTAs, accent strips)
