@@ -346,7 +346,8 @@ archon isolation cleanup [days] (default: 7)
    registration. Every removal goes through the checkout lease (`withCheckoutRemoval`), which
    reads the checkout's holders again once its claim is committed, with the settlement's
    release of a failed run: a run, a start handed the checkout, or open asks or waits that
-   will hand it on, including one that appeared after `checkRemoval`, keeps the checkout.
+   will hand it on, including one that appeared after `checkRemoval`, keeps the checkout,
+   and the sweep reports it as skipped.
    From the claim on, every start onto the checkout is refused by one predicate
    (`claimCheckoutReleased`), read in the transaction that moves the run: a pending run's
    claim, a failed or paused run's resume, and a cancelled fan-out child's recovery. Each
