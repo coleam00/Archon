@@ -389,8 +389,9 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
         {
           started: false,
           refusal: {
-            kind: 'gate_refused',
+            kind: 'missing_inputs',
             message: expect.stringContaining("requires input 'issue'"),
+            inputs: ['issue'],
           },
         },
       ],
