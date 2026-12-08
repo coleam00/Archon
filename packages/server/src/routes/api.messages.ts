@@ -12,7 +12,7 @@ import * as messageDb from '@archon/core/db/messages';
 import type { WebAdapter } from '../adapters/web';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
 import { DASHBOARD_STREAM } from '../adapters/web/transport';
-import { isConversationOwnershipEnforced } from '../auth';
+import { installHasDistinctUsers } from '../auth';
 import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
 import {
   authorizeConversation,
@@ -255,7 +255,7 @@ export function registerMessageRoutes(
     // Decided before streamSSE owns the response, so a refused caller gets a JSON
     // error rather than an open stream. A solo install skips the lookup and keeps
     // streaming ids whose row has not been written yet.
-    if (isConversationOwnershipEnforced()) {
+    if (installHasDistinctUsers()) {
       try {
         const access = await authorizeConversation(
           c,

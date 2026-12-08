@@ -24,7 +24,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { endTurnRequestSchema } from '@archon/workflows/end-turn-request';
 import { WorkflowRunDeleteRefusedError, checkedResumeCursor } from '@archon/workflows/store';
-import { isConversationOwnershipEnforced } from '../auth';
+import { installHasDistinctUsers } from '../auth';
 import {
   resumeWorkflowRunFromServer,
   workflowResumeTargetForRun,
@@ -492,7 +492,7 @@ export function registerRunCleanupRoutes(
       // A scope key is a conversation's internal id. Under enforcement it is
       // authorized like any other conversation route, and the all-scopes reset, which reaches every user's
       // conversations at once, is not offered.
-      if (isConversationOwnershipEnforced()) {
+      if (installHasDistinctUsers()) {
         if (scope === undefined) {
           return apiError(
             c,

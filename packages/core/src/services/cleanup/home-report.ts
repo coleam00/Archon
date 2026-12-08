@@ -25,6 +25,7 @@ import {
   projectKeyForStorageRoot,
 } from '@archon/paths/archon-paths';
 import { pathBytes } from '@archon/paths/path-bytes';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { loadRetentionDays } from '../../config/retention-config';
 import type { ArchonStoreKind } from '@archon/paths';
 import {
@@ -142,10 +143,6 @@ function emptyCategories(): Record<HomeCategory, CategoryBytes> {
     worktrees: empty(),
     other: empty(),
   };
-}
-
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 function describeError(error: unknown): string {
@@ -394,7 +391,7 @@ async function measureProject(
     names = await readdir(root);
   } catch (error) {
     // A root the pass or event rows name may have no directory: nothing is on disk for it.
-    if (isNotFound(error)) return { total: 0, categories, outside };
+    if (isMissingPathError(error)) return { total: 0, categories, outside };
     failed.push({ path: root, error: `not measured: ${describeError(error)}` });
     return undefined;
   }

@@ -18,6 +18,8 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRunStatus } from './schemas/run-status';
 import type { IncludeCommandContent } from './compiled-command';
 import { includeCommandContent } from './workflow-discovery/command-scan';
+import type { RunModelStart } from './dag/capability-preflight';
+import type { ResolvedAiProfile } from './model-validation';
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -308,3 +310,22 @@ export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
     },
   ],
 ];
+
+/** A run's model start where only the workflow-level provider, and optionally a profile, is set. */
+export function runStart(
+  provider: string | undefined,
+  aiProfile?: ResolvedAiProfile
+): RunModelStart {
+  return {
+    scope: {
+      provider,
+      providerOrigin: 'workflow',
+      model: undefined,
+      preset: undefined,
+      tier: undefined,
+      effort: undefined,
+    },
+    assistantModels: {},
+    aiProfile,
+  };
+}

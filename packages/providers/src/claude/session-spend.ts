@@ -59,6 +59,28 @@ export function spendSince(baseline: SpendBaseline, cumulative: SessionSpend): Q
   return { costUsd: costUsd >= 0 ? costUsd : undefined, tokens };
 }
 
+/**
+ * The baseline after a result that reported totals. Its token totals always become the
+ * token baseline, since this result's token share was reported. Its cost becomes the cost
+ * baseline only when valid (`costUsd` defined): an invalid total is never subtracted from,
+ * so the next valid total is measured from the last valid one.
+ */
+export function advanceBaseline(
+  baseline: SpendBaseline,
+  costUsd: number | undefined,
+  modelUsage: Record<string, ModelUsage>
+): SpendBaseline {
+  const cost =
+    costUsd ??
+    (baseline.kind === 'known'
+      ? baseline.spend.costUsd
+      : baseline.kind === 'fresh'
+        ? 0
+        : undefined);
+  // An unknown baseline with no valid cost stays unknown: its tokens are already unknown.
+  return cost === undefined ? baseline : { kind: 'known', spend: { costUsd: cost, modelUsage } };
+}
+
 function tokensSince(
   baseline: SpendBaseline,
   cumulative: Record<string, ModelUsage>

@@ -192,8 +192,9 @@ describe('skillInstallCommand', () => {
 });
 
 describe('skill CLI verbs', () => {
-  for (const verb of ['add', 'install']) {
-    it(`${verb} rejects extra paths without replacing existing skill files`, async () => {
+  it.each([false, true])(
+    'add rejects extra paths without replacing existing skill files (json: %p)',
+    async json => {
       const root = mkdtempSync(join(tmpdir(), 'archon-skill-cli-arity-'));
       const target = join(root, 'target');
       const extra = join(root, 'extra');
@@ -205,7 +206,15 @@ describe('skill CLI verbs', () => {
           writeFileSync(join(skillRoot, 'custom.md'), 'Keep this file');
         }
         const child = Bun.spawn(
-          [process.execPath, join(import.meta.dir, '../cli.ts'), 'skill', verb, target, extra],
+          [
+            process.execPath,
+            join(import.meta.dir, '../cli.ts'),
+            'skill',
+            'add',
+            target,
+            extra,
+            ...(json ? ['--json'] : []),
+          ],
           {
             cwd: root,
             env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1', ARCHON_HOME: root },
@@ -219,8 +228,13 @@ describe('skill CLI verbs', () => {
           child.exited,
         ]);
         expect(code).toBe(1);
-        expect(err.trim()).toBe('Usage: archon skill add [path]');
-        expect(out).toBe('');
+        if (json) {
+          expect(err).toBe('');
+          expect(JSON.parse(out)).toEqual({ ok: false, error: expect.any(String) });
+        } else {
+          expect(err.trim()).toBe('Usage: archon skill add [path]');
+          expect(out).toBe('');
+        }
         for (const destination of ['.claude', '.agents']) {
           const skillRoot = join(target, destination, 'skills', 'archon-cli');
           expect(readFileSync(join(skillRoot, 'SKILL.md'), 'utf8')).toBe(
@@ -232,8 +246,8 @@ describe('skill CLI verbs', () => {
       } finally {
         await removeTempTree(root);
       }
-    });
-  }
+    }
+  );
 
   it('rejects an unknown verb without replacing existing skill files', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-skill-cli-reject-'));
@@ -244,7 +258,7 @@ describe('skill CLI verbs', () => {
         writeFileSync(join(skillRoot, 'SKILL.md'), 'User-owned skill content');
       }
       const child = Bun.spawn(
-        [process.execPath, join(import.meta.dir, '../cli.ts'), 'skill', 'bogus', root],
+        [process.execPath, join(import.meta.dir, '../cli.ts'), 'skill', 'install', root],
         {
           cwd: root,
           env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1', ARCHON_HOME: root },
@@ -258,7 +272,7 @@ describe('skill CLI verbs', () => {
         child.exited,
       ]);
       expect(code).toBe(1);
-      expect(err).toContain('Unknown skill subcommand: bogus');
+      expect(err).toContain('Unknown skill subcommand: install');
       expect(err.split('\n')).toContain('Available: add');
       expect(out).not.toContain('Adding Archon skill');
       for (const destination of ['.claude', '.agents']) {
@@ -271,21 +285,18 @@ describe('skill CLI verbs', () => {
     }
   });
 
-  it('add and the deprecated alias write the bundled files, with one alias warning', async () => {
+  it('add writes the bundled files, into cwd or an explicit path', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-skill-cli-'));
     try {
-      for (const [verb, explicitPath] of [
-        ['add', false],
-        ['install', true],
-      ] as const) {
-        const target = join(root, verb);
+      for (const explicitPath of [false, true]) {
+        const target = join(root, explicitPath ? 'explicit' : 'cwd');
         mkdirSync(target);
         const child = Bun.spawn(
           [
             process.execPath,
             join(import.meta.dir, '../cli.ts'),
             'skill',
-            verb,
+            'add',
             ...(explicitPath ? [target] : []),
           ],
           {
@@ -302,9 +313,7 @@ describe('skill CLI verbs', () => {
         ]);
         expect(code).toBe(0);
         expect(out).toContain('Restart Claude Code or Codex');
-        const warning =
-          'Warning: archon skill install is deprecated. Use archon skill add instead.';
-        expect(err.split(warning).length - 1).toBe(verb === 'install' ? 1 : 0);
+        expect(err).toBe('');
         for (const destination of ['.claude', '.agents']) {
           for (const [file, content] of Object.entries(BUNDLED_SKILL_FILES)) {
             expect(readFileSync(join(target, destination, 'skills/archon-cli', file), 'utf8')).toBe(

@@ -185,10 +185,7 @@ export function AddProjectDialog({
         onMouseDown={e => {
           e.stopPropagation();
         }}
-        className="relative w-full max-w-130 overflow-hidden rounded-2xl border bg-surface-elevated p-5.5 text-text-primary shadow-[0_30px_80px_-24px_rgba(0,0,0,0.8)]"
-        // Inline because the console scope's wildcard border-color rule
-        // repaints Tailwind border utilities (see theme.css).
-        style={{ borderColor: 'var(--border-bright)' }}
+        className="relative w-full max-w-130 overflow-hidden rounded-2xl border border-border-bright bg-surface-elevated p-5.5 text-text-primary shadow-[0_30px_80px_-24px_rgba(0,0,0,0.8)]"
       >
         {/* Brand gradient top accent */}
         <span aria-hidden className="brand-bar absolute left-0 right-0 top-0 h-0.5 opacity-90" />

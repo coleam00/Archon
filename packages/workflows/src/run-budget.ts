@@ -9,6 +9,7 @@
  * The ledger is rebuilt from the run's own durable rows on every pass
  * (`foldDagResumeSnapshot`), so a resumed run continues from the same totals.
  */
+import { reportedCostUsd } from '@archon/provider-contract';
 import type { WorkflowRunBudget } from './schemas/workflow';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
 
@@ -69,11 +70,10 @@ export function attemptSpend(
       ? { kind: 'known', usd: 0 }
       : { kind: 'unavailable', reason: cost.reason };
   }
-  if (!Number.isFinite(cost.value) || cost.value < 0) {
-    return { kind: 'unavailable', reason: 'invalid' };
-  }
+  const usd = reportedCostUsd(cost.value);
+  if (usd === undefined) return { kind: 'unavailable', reason: 'invalid' };
   if (cost.partial === true) return { kind: 'unavailable', reason: 'partial' };
-  return { kind: 'known', usd: cost.value };
+  return { kind: 'known', usd };
 }
 
 /** Folds one finished `agent` attempt's spend into `usage`. */

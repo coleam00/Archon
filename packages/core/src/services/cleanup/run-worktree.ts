@@ -185,7 +185,10 @@ async function reclaimOwnedWorktree(
         },
       },
     });
-    if (!result.worktreeRemoved || !result.directoryClean) refuse('filesystem removal incomplete');
+    if (!result.worktreeRemoved || !result.directoryClean) {
+      // The provider's warnings say what was left on disk and that it needs inspection.
+      refuse(['filesystem removal incomplete', ...result.warnings].join('; '));
+    }
     const warnings = [...result.warnings];
     const unused = unusedBranch(run, env);
     let branchDeleted = false;

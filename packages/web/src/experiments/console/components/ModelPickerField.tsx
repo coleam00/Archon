@@ -40,7 +40,7 @@ interface ModelPickerFieldProps {
   ariaLabel?: string;
   /** Sizing classes for the field wrapper (e.g. 'min-w-40 flex-1'). */
   className?: string;
-  /** Agents matrix (K.providerConnections) — undefined means no readiness data (solo/401). */
+  /** Agents matrix (K.providerConnections) — undefined means no readiness data (401 or error). */
   agents?: AgentCredentials[];
   /** Pi catalog (K.piModels) — best-effort, undefined/[] means no Pi suggestions. */
   piModels?: PiModelInfo[];

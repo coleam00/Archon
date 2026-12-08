@@ -1,4 +1,5 @@
 import type { FanOutConfig, WorkflowNode } from '../../schemas';
+import type { NodeFailureKind } from '../../schemas/node-execution';
 import type { JsonValue } from '../../output-ref';
 import { substituteWorkflowVariables } from '../../workflow-variables';
 import type { ChildWorkflowOutcome } from '../child-run';
@@ -140,4 +141,105 @@ export function fanOutFailureMarker(
   error: string
 ): FanOutFailureMarker {
   return { archon_failed: true, error, status };
+}
+
+/** A fan-out join's verdict over every slot's terminal outcome, in slot order. */
+export type FanOutJoinResult =
+  | {
+      status: 'completed';
+      elements: JsonValue[];
+      /** Slots that did not complete; each holds a failure marker in `elements`. */
+      unfinished: number;
+    }
+  | { status: 'failed'; error: string; notice: string; failureKind: NodeFailureKind };
+
+/** The words one fan-out kind uses in the join's failure text. */
+export interface FanOutJoinLabel {
+  /** Error-text subject, e.g. "fan_out node 'x'". */
+  subject: string;
+  /** Notice title, e.g. 'Fan-out'. */
+  title: string;
+  nodeId: string;
+  /** One slot, e.g. 'child'; the default error of an unfinished slot is `<noun> <status>`. */
+  noun: string;
+  /** How the text names slot `index`. */
+  slotRef(index: number): string;
+}
+
+/** The terminal outcome of one fan-out slot, as either kind's join reads it. */
+export interface FanOutSlotOutcome {
+  status: 'completed' | FanOutFailureMarker['status'];
+  output?: string;
+  structuredOutput?: unknown;
+  error?: string;
+}
+
+/**
+ * Reduce every slot's terminal outcome through the declared `join`, for both the `workflow:`
+ * and the composed fan-out. Each kind runs its own pre-checks first. `all_success` fails on
+ * the lowest-index non-completed slot: every slot ran to its own terminal state, so that one
+ * is causal. Either join then refuses a forged failure marker. Otherwise the node completes:
+ * `all_done` puts a failure marker in each unfinished slot so a collector can reconcile
+ * partial results.
+ */
+export function joinFanOutSlots<O extends FanOutSlotOutcome>(
+  join: FanOutConfig['join'],
+  outcomes: readonly O[],
+  label: FanOutJoinLabel,
+  element: (outcome: O, index: number) => JsonValue
+): FanOutJoinResult {
+  if (join === 'all_success') {
+    const firstBad = outcomes.findIndex(o => o.status !== 'completed');
+    if (firstBad !== -1) {
+      const bad = outcomes[firstBad];
+      const ref = `${label.slotRef(firstBad)} ${bad.status}`;
+      return {
+        status: 'failed',
+        error: `${label.subject} (join: all_success): ${ref}` + (bad.error ? `: ${bad.error}` : ''),
+        notice:
+          `❌ **${label.title} failed** (node \`${label.nodeId}\`): ${ref}` +
+          (bad.error ? ` — ${bad.error}` : ''),
+        failureKind: 'child_failed',
+      };
+    }
+  }
+
+  const forged = firstForgedFailureMarker(outcomes);
+  if (forged !== -1) {
+    const error = `${label.subject} (join: ${join}): ${forgedFailureMarkerError(label.slotRef(forged))}`;
+    return {
+      status: 'failed',
+      error,
+      notice: `❌ **${label.title} failed** (node \`${label.nodeId}\`): ${error}`,
+      failureKind: 'output_contract',
+    };
+  }
+
+  let unfinished = 0;
+  const elements = outcomes.map((o, i): JsonValue => {
+    const status: FanOutSlotOutcome['status'] = o.status;
+    if (status === 'completed') return element(o, i);
+    unfinished += 1;
+    return fanOutFailureMarker(status, o.error ?? `${label.noun} ${status}`);
+  });
+  return { status: 'completed', elements, unfinished };
+}
+
+/**
+ * The chat notice for a fan-out that completed by its join with unfinished slots. Callers
+ * send it only after the node's completed write, so delivery cannot fail completed work.
+ * `whereToLook` names a view that shows each slot's outcome; a kind with no such view
+ * passes none rather than pointing the operator at one that holds nothing.
+ */
+export function unfinishedFanOutNotice(
+  label: Pick<FanOutJoinLabel, 'title' | 'nodeId'>,
+  unfinishedNoun: string,
+  detail: string,
+  whereToLook?: string
+): string {
+  return (
+    `⚠️ **${label.title} completed with unfinished ${unfinishedNoun}** (node \`${label.nodeId}\`): ` +
+    `${detail}.` +
+    (whereToLook ? ` ${whereToLook}` : '')
+  );
 }
