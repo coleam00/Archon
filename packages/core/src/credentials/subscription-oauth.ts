@@ -25,8 +25,22 @@ export interface SubscriptionOAuthCredentials extends OAuthCredentials {
   refresh: string;
   expires: number;
 }
+/**
+ * A minted token must stay valid at least this long: Codex receives only the
+ * access token and cannot refresh it once a turn has started.
+ */
+export const OAUTH_MIN_VALIDITY_MS = 5 * 60 * 1000;
+
 export interface OAuthProviderInterface {
   readonly usesCallbackServer?: boolean;
+  /**
+   * What the provider writes as `expires`, which is a stored format and does
+   * not change: `'early'` is {@link OAUTH_MIN_VALIDITY_MS} before the real
+   * expiry (Pi's format for Anthropic and Copilot), so the mint refreshes at
+   * it; `'actual'` is the real expiry (Pi's format for OpenAI), so the mint
+   * refreshes {@link OAUTH_MIN_VALIDITY_MS} before it.
+   */
+  readonly storedExpiry: 'early' | 'actual';
   login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthCredentials>;
   refreshToken(
     credentials: OAuthCredentials,
@@ -78,7 +92,9 @@ export async function oauthResponse(
     throw new SubscriptionOAuthError(`${operation} request failed.`);
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    // Discarding the unread body is cleanup: a stream that fails to cancel must
+    // not replace the status, which is the evidence callers classify on.
+    await response.body?.cancel().catch(() => undefined);
     throw new SubscriptionOAuthError(
       `${operation} failed (HTTP ${response.status}).`,
       response.status,
@@ -120,11 +136,18 @@ export function credentialString(credentials: OAuthCredentials, field: string): 
 }
 
 /**
- * Parse a pasted authorization input: full redirect URL, bare code, `code#state`,
- * or a `code=...&state=...` query fragment. Mirrors Pi's `parseAuthorizationInput`
- * leniency so every manual-code login accepts the same pastes.
+ * The authorization code in a pasted input: full redirect URL, bare code,
+ * `code#state`, or a `code=...&state=...` query fragment (Pi's leniency). A
+ * pasted state must equal `expectedState`; a paste without one is accepted.
  */
-export function parseAuthorizationInput(input: string): { code?: string; state?: string } {
+export function authorizationCodeFromPaste(input: string, expectedState: string): string {
+  const { code, state } = parseAuthorizationInput(input);
+  if (state && state !== expectedState) throw new SubscriptionOAuthError('OAuth state mismatch.');
+  if (!code) throw new SubscriptionOAuthError('Missing authorization code.');
+  return code;
+}
+
+function parseAuthorizationInput(input: string): { code?: string; state?: string } {
   const value = input.trim();
   if (!value) return {};
   try {
@@ -150,13 +173,6 @@ export function parseAuthorizationInput(input: string): { code?: string; state?:
   return { code: value };
 }
 
-/**
- * A minted token must stay valid at least this long: Codex receives only the
- * access token and cannot refresh it once a turn has started. Pi applies the
- * same read-time window over each vendor's stored `expires`.
- */
-const OAUTH_MIN_VALIDITY_MS = 5 * 60 * 1000;
-
 export async function mintOAuthApiKey(
   provider: OAuthProviderInterface,
   credentials: OAuthCredentials,
@@ -165,10 +181,12 @@ export async function mintOAuthApiKey(
   if (typeof credentials.expires !== 'number' || !Number.isFinite(credentials.expires)) {
     throw new SubscriptionOAuthError('Stored subscription credential has no valid expiry.');
   }
+  const refreshAt =
+    provider.storedExpiry === 'early'
+      ? credentials.expires
+      : credentials.expires - OAUTH_MIN_VALIDITY_MS;
   const current =
-    Date.now() + OAUTH_MIN_VALIDITY_MS >= credentials.expires
-      ? await provider.refreshToken(credentials, { signal })
-      : credentials;
+    Date.now() >= refreshAt ? await provider.refreshToken(credentials, { signal }) : credentials;
   // A credential with no access token is unusable, not a failed check; null
   // tells the key store so.
   const access = current.access;

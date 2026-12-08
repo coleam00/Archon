@@ -28,7 +28,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { OAuthCredentials } from './delivery';
 import {
   credentialString,
-  parseAuthorizationInput,
+  authorizationCodeFromPaste,
   subscriptionTokenRequest,
   SubscriptionOAuthError,
   type OAuthProviderInterface,
@@ -175,6 +175,7 @@ async function tokenRequest(
 }
 
 export const openaiOAuthProvider: OAuthProviderInterface = {
+  storedExpiry: 'actual',
   async login(callbacks) {
     callbacks.signal?.throwIfAborted();
     const flow = createAuthorizeFlow();
@@ -182,14 +183,11 @@ export const openaiOAuthProvider: OAuthProviderInterface = {
       url: flow.url,
       instructions: 'Authorize in your browser, then paste the final redirect URL or the code.',
     });
-    const parsed = parseAuthorizationInput(await callbacks.onManualCodeInput());
-    if (parsed.state && parsed.state !== flow.state)
-      throw new SubscriptionOAuthError('OAuth state mismatch.');
-    if (!parsed.code) throw new SubscriptionOAuthError('Missing authorization code.');
+    const code = authorizationCodeFromPaste(await callbacks.onManualCodeInput(), flow.state);
     return tokenRequest(
       {
         grant_type: 'authorization_code',
-        code: parsed.code,
+        code,
         code_verifier: flow.verifier,
         redirect_uri: OPENAI_REDIRECT_URI,
       },

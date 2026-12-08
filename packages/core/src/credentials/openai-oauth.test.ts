@@ -1,7 +1,14 @@
 // @archon-test-isolated
-import { describe, test, expect, afterEach } from 'bun:test';
+import { describe, test, expect, afterEach, mock, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { openaiOAuthProvider } from './openai-oauth';
+import { createMockLogger } from '../test/mocks/logger';
+
+// Anything this flow logs lands here, so a test can prove no token is in it.
+const paths = await import('@archon/paths');
+const mockLogger = createMockLogger();
+mock.module('@archon/paths', () => ({ ...paths, createLogger: () => mockLogger }));
+
+const { openaiOAuthProvider } = await import('./openai-oauth');
 import {
   mintOAuthApiKey,
   SubscriptionTokenError,
@@ -22,7 +29,7 @@ const ACCESS_WITHOUT_ACCOUNT = fakeJwt({ sub: 'nobody' });
 
 // fetch stub — restored after each test (no mock.module; global only).
 const realFetch = globalThis.fetch;
-let lastRequest: { url: string; body: URLSearchParams } | undefined;
+let lastRequest: { url: string; method?: string; body: URLSearchParams } | undefined;
 function installFetch(
   implementation: (
     ...args: Parameters<typeof globalThis.fetch>
@@ -35,6 +42,7 @@ function stubTokenEndpoint(status: number, json: unknown): void {
   installFetch(async (input, init) => {
     lastRequest = {
       url: String(input),
+      method: init?.method,
       body: new URLSearchParams(String(init?.body)),
     };
     return new Response(JSON.stringify(json), { status });
@@ -92,6 +100,7 @@ describe('openaiOAuthProvider.login', () => {
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(url.searchParams.get('id_token_add_organizations')).toBe('true');
     expect(lastRequest!.url).toBe('https://auth.openai.com/oauth/token');
+    expect(lastRequest!.method).toBe('POST');
     expect(lastRequest!.body.get('grant_type')).toBe('authorization_code');
     expect(lastRequest!.body.get('code')).toBe('CODE');
     expect(lastRequest!.body.get('redirect_uri')).toBe('http://localhost:1455/auth/callback');
@@ -139,6 +148,29 @@ describe('openaiOAuthProvider.login', () => {
     stubTokenEndpoint(200, { ...EXCHANGE_RESPONSE, access_token: ACCESS_WITHOUT_ACCOUNT });
     await expect(login()).rejects.toThrow(/account id/);
   });
+});
+
+test('a login and a refresh write no token to the log or the console', async () => {
+  const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+    spyOn(console, method).mockImplementation(() => undefined)
+  );
+  try {
+    stubTokenEndpoint(200, EXCHANGE_RESPONSE);
+    const { result } = await login();
+    stubTokenEndpoint(200, { ...EXCHANGE_RESPONSE, refresh_token: 'rt-2', id_token: 'idt-2' });
+    await openaiOAuthProvider.refreshToken(result);
+    const output = JSON.stringify([
+      ...(['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const).flatMap(
+        level => mockLogger[level].mock.calls
+      ),
+      ...consoleSpies.flatMap(spy => spy.mock.calls),
+    ]);
+    for (const secret of [ACCESS_WITH_ACCOUNT, 'rt-1', 'rt-2', 'idt-1', 'idt-2']) {
+      expect(output).not.toContain(secret);
+    }
+  } finally {
+    for (const spy of consoleSpies) spy.mockRestore();
+  }
 });
 
 describe('openaiOAuthProvider.refreshToken', () => {
@@ -211,6 +243,7 @@ describe('a blob written by the current release', () => {
     const out = await mint(blob(4 * 60_000));
     const after = Date.now();
     expect(lastRequest!.url).toBe('https://auth.openai.com/oauth/token');
+    expect(lastRequest!.method).toBe('POST');
     expect(Object.fromEntries(lastRequest!.body)).toEqual({
       grant_type: 'refresh_token',
       client_id: 'app_EMoamEEZ73f0CkXaXp7hrann',

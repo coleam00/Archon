@@ -18,6 +18,7 @@ mock.module('../db/connection', () => ({
 }));
 
 import type { OAuthLoginCallbacks as Callbacks } from './subscription-oauth';
+import { decryptToken, getEncryptionKey } from '../utils/token-crypto';
 let loginImpl: (cb: Callbacks) => Promise<Record<string, unknown>>;
 const anthropic = {
   usesCallbackServer: true,
@@ -55,8 +56,11 @@ describe('oauth-bridge', () => {
     mockLogger.warn.mockClear();
   });
 
-  test('unknown / non-subscription provider → throws', async () => {
+  test("unknown / non-subscription provider → throws before touching the user's session", async () => {
+    exchangeImpl = async () => ({ access: 'a', refresh: 'r', expires: 1, id_token: 'idt' });
+    const active = await startOAuth('u1', 'openai');
     await expect(startOAuth('u1', 'openrouter')).rejects.toThrow(/does not support subscription/);
+    expect(pollOAuth(active.sessionId, 'u1').status).toBe('pending');
   });
 
   test('manual flow: start returns url, poll(code) unblocks login → connected', async () => {
@@ -466,6 +470,17 @@ describe('oauth-bridge', () => {
     await tick();
     expect(pasted).toBe('AUTHCODE');
     expect(pollOAuth(start.sessionId, 'u1').status).toBe('connected');
+    // The stored blob is the provider's credential, field for field: Codex
+    // delivery and an older binary's refresh need id_token and accountId.
+    const insert = mockQuery.mock.calls.find(call => String(call[0]).includes('INSERT'));
+    const params = insert?.[1] as unknown[] | undefined;
+    expect(JSON.parse(decryptToken(String(params?.[4]), getEncryptionKey()))).toEqual({
+      access: 'at',
+      refresh: 'rt',
+      expires: 9,
+      accountId: 'acct-1',
+      id_token: 'idt',
+    });
   });
 
   test("legacy 'codex' id runs the openai flow (gate lifted, #1924)", async () => {

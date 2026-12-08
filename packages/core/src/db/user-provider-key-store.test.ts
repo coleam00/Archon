@@ -522,15 +522,21 @@ describe('user-provider-key-store', () => {
         new SubscriptionTokenError('request failed: fetch failed'),
         'check_failed',
       ],
-    ])('a refresh failure from %s is reported, never thrown', async (_label, error, state) => {
-      mockMintSubscription.mockRejectedValueOnce(error);
-      mockQuery.mockResolvedValueOnce(createQueryResult([openaiOauthRow()]));
-      expect(await getDecryptedProviderCredential('user-1', 'openai')).toEqual({
-        state,
-        source: 'archon',
-        evidence: error.message,
-      } as never);
-    });
+    ])(
+      'a refresh failure from %s is reported, never thrown, and the row is kept',
+      async (_label, error, state) => {
+        mockQuery.mockClear();
+        mockMintSubscription.mockRejectedValueOnce(error);
+        mockQuery.mockResolvedValueOnce(createQueryResult([openaiOauthRow()]));
+        expect(await getDecryptedProviderCredential('user-1', 'openai')).toEqual({
+          state,
+          source: 'archon',
+          evidence: error.message,
+        } as never);
+        // Only the read ran: nothing deleted or rewrote the stored credential.
+        expect(mockQuery).toHaveBeenCalledTimes(1);
+      }
+    );
   });
 
   describe('getStoredCredentialStatus', () => {

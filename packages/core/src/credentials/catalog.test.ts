@@ -56,6 +56,13 @@ describe('credentials/catalog', () => {
       expect(provider?.refreshToken).toBeFunction();
     }
   });
+  test('only registered vendors have a subscription provider, never an inherited name', () => {
+    for (const name of ['openrouter', 'constructor', 'toString', '__proto__']) {
+      expect(subscriptionOAuthProviderFor(name), name).toBeUndefined();
+    }
+    expect(subscriptionOAuthProviderFor('codex')).toBe(subscriptionOAuthProviderFor('openai'));
+  });
+
   test('union catalog merges vendors across agents with agent attribution', () => {
     const catalog = getVendorCatalog();
     // anthropic is consumed by both Claude Code and Pi.
