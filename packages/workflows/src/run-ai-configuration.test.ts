@@ -39,7 +39,14 @@ test('snapshot is an owned credential-free JSON record accepted by every provide
   const profile = buildAiProfile('claude', {
     repoAliases: { '@custom': { provider: 'claude', model: 'opus' } },
   });
-  const snapshot = createRunAiConfigurationSnapshot(providerRegistry, current, profile, {});
+  // The writer records only declared fields, whatever its caller holds.
+  const large = { provider: 'claude', model: 'opus', undeclared: 'value' };
+  const snapshot = createRunAiConfigurationSnapshot(providerRegistry, current, profile, {
+    tiers: { large },
+  });
+  expect(snapshot.modelOverrides).toEqual({
+    tiers: { large: { provider: 'claude', model: 'opus' } },
+  });
   const restored = readRunAiConfigurationSnapshot(
     providerRegistry,
     JSON.parse(JSON.stringify({ ai_configuration: snapshot }))
@@ -61,28 +68,34 @@ test('snapshot is an owned credential-free JSON record accepted by every provide
 
 test('absence is legacy; malformed and unsupported snapshots fail without disclosing payloads', () => {
   expect(readRunAiConfigurationSnapshot(providerRegistry, {})).toBeUndefined();
-  for (const value of [undefined, null, { version: 2, credential: 'secret' }]) {
-    expect(() =>
-      readRunAiConfigurationSnapshot(providerRegistry, { ai_configuration: value })
-    ).toThrow('Invalid recorded run AI configuration.');
-  }
   const snapshot = createRunAiConfigurationSnapshot(
     providerRegistry,
     config(),
     buildAiProfile('claude'),
     {}
   );
-  for (const defaults of [
-    { env: { API_KEY: 'secret' } },
-    { maxConcurrent: 3 },
-    { apiKey: 'secret' },
-  ]) {
+  // A complete record of another version, so only the version refuses it.
+  for (const value of [undefined, null, { ...snapshot, version: 2, credential: 'secret' }]) {
+    expect(() =>
+      readRunAiConfigurationSnapshot(providerRegistry, { ai_configuration: value })
+    ).toThrow('Invalid recorded run AI configuration.');
+  }
+  // Settings Pi declares but refuses for a run stay refused; a key Pi does not declare is dropped.
+  for (const defaults of [{ env: { API_KEY: 'secret' } }, { maxConcurrent: 3 }]) {
     expect(() =>
       readRunAiConfigurationSnapshot(providerRegistry, {
         ai_configuration: { ...snapshot, assistants: { ...snapshot.assistants, pi: defaults } },
       })
     ).toThrow('invalid provider defaults');
   }
+  expect(
+    readRunAiConfigurationSnapshot(providerRegistry, {
+      ai_configuration: {
+        ...snapshot,
+        assistants: { ...snapshot.assistants, pi: { model: 'openai/gpt', apiKey: 'secret' } },
+      },
+    })?.assistants.pi
+  ).toEqual({ model: 'openai/gpt' });
 });
 
 test('saved AI omissions remain omissions while native and process settings refresh', () => {

@@ -134,6 +134,13 @@ For snapshots that validate install settings before excluding them, use
 `snapshotConfigSchema(portableFields, localFields)` from `@archon/provider-contract`.
 It generates a strict input schema and marks the local fields `writeOnly: true`;
 newer hosts validate those fields before omitting them from the snapshot output.
+When a run is resumed or adopted, the host reads the defaults it recorded with the
+`run` schema, but first drops the keys an object with an explicit
+`additionalProperties: false` does not declare, at any depth outside `$ref`, `allOf`,
+`anyOf` and `oneOf`. Adding a field to such an object therefore does not break an older
+host reading a run a newer one recorded. Everything else is read by the `run` rules as
+recorded: an open object keeps its keys, and a field added inside a composed or
+referenced object that forbids unknown keys still fails an older host.
 
 JSON Schema does not encode Zod string transforms. Use
 `normalizedConfigString(stringSchema, 'trim')` to trim a config string or

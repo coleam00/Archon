@@ -29,9 +29,9 @@ function hostError(
 }
 
 function declaredMessage(
-  schemas: Record<ProviderConfigScope, z.ZodType>,
+  schemas: Record<'install' | 'run' | 'snapshot', z.ZodType>,
   raw: Record<string, unknown>,
-  scope: ProviderConfigScope
+  scope: 'install' | 'run' | 'snapshot'
 ): string {
   const parsed = schemas[scope].safeParse(raw);
   if (parsed.success) throw new Error('the provider schema accepted the config');
@@ -77,6 +77,166 @@ describe('the host reports the message a provider schema declares', () => {
       expect(error.fieldPath).toBe(fieldPath);
       expect(error.message).not.toContain(secret);
     }
+  });
+});
+
+describe('a recorded run reads its defaults by the run rules, dropping undeclared keys', () => {
+  const registration = (descriptor: ProviderPluginDescriptor) =>
+    descriptorRegistration(JSON.parse(JSON.stringify(descriptor)), () => {
+      throw new Error('not started');
+    });
+
+  test('an undeclared key is dropped at the root and in nested objects, and refused for a run', () => {
+    const claudeConfig = registration(claude).parseConfig(
+      { model: 'sonnet', extra: 1 },
+      'recorded'
+    );
+    expect(claudeConfig).toEqual({ model: 'sonnet' });
+    const piConfig = registration(pi).parseConfig(
+      { model: 'openai/gpt', nodes: { x: { interactive: false, extra: 1 } } },
+      'recorded'
+    );
+    expect(piConfig).toEqual({ model: 'openai/gpt', nodes: { x: { interactive: false } } });
+    expect(hostError(claude, { model: 'sonnet', extra: 1 }, 'run').fieldPath).toBe('extra');
+  });
+
+  test('a declared value is still refused with its declared message', () => {
+    expect(hostError(claude, { model: '  ', extra: 1 }, 'recorded')).toEqual({
+      fieldPath: 'model',
+      message: declaredMessage(claudeSchemas, { model: '  ' }, 'run'),
+    });
+  });
+
+  // A hand-written run schema: a normalized model, a closed nested object, an open nested
+  // object (named fields, additionalProperties omitted), and a choice between strict objects.
+  const strictObject = (key: string) => ({
+    type: 'object',
+    properties: { [key]: { type: 'string' } },
+    required: [key],
+    additionalProperties: false,
+  });
+  const run = {
+    type: 'object',
+    properties: {
+      model: { type: 'string', minLength: 3, 'x-archon-normalize': 'trim' },
+      limits: {
+        type: 'object',
+        properties: { tokens: { type: 'number' } },
+        additionalProperties: false,
+      },
+      settings: { type: 'object', properties: { flag: { type: 'boolean' } } },
+      mode: { anyOf: [strictObject('fast'), strictObject('slow')] },
+    },
+    additionalProperties: false,
+  };
+  const handWritten = registration({
+    ...claude,
+    config: { install: run, run, snapshot: run },
+  });
+
+  test('a key a closed object does not declare is dropped at every depth', () => {
+    expect(
+      handWritten.parseConfig(
+        { model: 'abc', limits: { tokens: 1, newer: 1 }, mode: { slow: 'yes' }, newer: 1 },
+        'recorded'
+      )
+    ).toEqual({ model: 'abc', limits: { tokens: 1 }, mode: { slow: 'yes' } });
+  });
+
+  test('an open object reads back as written, keeping keys it does not name', () => {
+    const written = handWritten.parseConfig(
+      { model: 'abc', settings: { flag: true, custom: 'keep' } },
+      'snapshot'
+    );
+    expect(written).toEqual({ model: 'abc', settings: { flag: true, custom: 'keep' } });
+    const recorded = handWritten.parseConfig(JSON.parse(JSON.stringify(written)), 'recorded');
+    expect(recorded).toEqual(written);
+    expect(handWritten.parseConfig(recorded, 'run')).toEqual(written);
+  });
+
+  test('a recorded value is returned as recorded, so a run parse reads it as before', () => {
+    const recorded = handWritten.parseConfig({ model: ' x ' }, 'recorded');
+    expect(recorded).toEqual({ model: ' x ' });
+    expect(handWritten.parseConfig(recorded, 'run')).toEqual({ model: 'x' });
+  });
+
+  // Composed shapes, where which keys are declared depends on which rule applies.
+  const strictMode = (key: string, required: boolean) => ({
+    type: 'object',
+    properties: { [key]: { type: 'string' } },
+    ...(required ? { required: [key] } : {}),
+    additionalProperties: false,
+  });
+  const withMode = (mode: ProviderPluginDescriptor['configSchema']) => ({
+    type: 'object',
+    properties: { mode },
+    additionalProperties: false,
+  });
+  const choice = (keyword: 'anyOf' | 'oneOf', slowRequired: boolean) =>
+    withMode({ [keyword]: [strictMode('fast', false), strictMode('slow', slowRequired)] });
+  const payloadChoice = (keyword: 'anyOf' | 'oneOf') =>
+    withMode({
+      [keyword]: [
+        {
+          type: 'object',
+          properties: {
+            kind: { const: 'fast' },
+            payload: {
+              type: 'object',
+              properties: { a: { type: 'string' } },
+              additionalProperties: false,
+            },
+          },
+          required: ['kind'],
+          additionalProperties: false,
+        },
+        {
+          type: 'object',
+          properties: { kind: { const: 'slow' }, payload: { type: 'object' } },
+          required: ['kind'],
+          additionalProperties: false,
+        },
+      ],
+    });
+  const slowPayload = { kind: 'slow', payload: { custom: 'keep' } };
+  const outcome = (read: () => unknown) => {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof InvalidProviderRunConfigError)) throw error;
+      return 'refused';
+    }
+  };
+  test.each([
+    ['anyOf, later strict branch requiring the key', choice('anyOf', true), { slow: 'yes' }],
+    ['oneOf, later strict branch requiring the key', choice('oneOf', true), { slow: 'yes' }],
+    ['anyOf, later strict branch with it optional', choice('anyOf', false), { slow: 'yes' }],
+    ['oneOf, later strict branch with it optional', choice('oneOf', false), { slow: 'yes' }],
+    ['anyOf, open payload beside a strict one', payloadChoice('anyOf'), slowPayload],
+    ['oneOf, open payload beside a strict one', payloadChoice('oneOf'), slowPayload],
+    [
+      'allOf, a member that adds a required key',
+      withMode({
+        allOf: [
+          { type: 'object', properties: { fast: { type: 'string' } }, required: ['fast'] },
+          { type: 'object', properties: { slow: { type: 'string' } }, required: ['slow'] },
+        ],
+      }),
+      { fast: 'a', slow: 'b' },
+    ],
+  ])('a recorded %s reads as the run rules read it', (_label, run, mode) => {
+    const provider = registration({ ...claude, config: { install: run, run, snapshot: run } });
+    const written = provider.parseConfig({ mode }, 'snapshot');
+    expect(written).toEqual({ mode });
+    const stored = JSON.parse(JSON.stringify(written));
+    // Clean, and with a newer key in the plain object around the composition: as written.
+    expect(provider.parseConfig(stored, 'recorded')).toEqual(written);
+    expect(provider.parseConfig({ ...stored, newer: 1 }, 'recorded')).toEqual(written);
+    // A newer key inside the composition is not judged here: the run rules accept or refuse it.
+    const inside = { mode: { ...stored.mode, newer: 1 } };
+    expect(outcome(() => provider.parseConfig(inside, 'recorded'))).toEqual(
+      outcome(() => provider.parseConfig(inside, 'run'))
+    );
   });
 });
 

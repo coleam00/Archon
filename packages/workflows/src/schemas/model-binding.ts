@@ -45,19 +45,31 @@ export const modelAliasPresetSchema = z.preprocess(
   rejectRetiredThinking,
   modelAliasPresetObjectSchema
 );
+const runModelAliasPresetObjectSchema = modelAliasPresetObjectSchema.extend({
+  model: z.string().trim().min(1),
+});
+/** A run's tier or alias binding as an operator gives it: an unknown key is refused. */
 const runModelAliasPresetSchema = z.preprocess(
   rejectRetiredThinking,
-  modelAliasPresetObjectSchema.extend({ model: z.string().trim().min(1) }).strict()
+  runModelAliasPresetObjectSchema.strict()
+);
+/**
+ * The same binding as a run records it. Another binary may read the record back, so a key
+ * this one does not know is dropped, not refused.
+ */
+const recordedRunModelAliasPresetSchema = z.preprocess(
+  rejectRetiredThinking,
+  runModelAliasPresetObjectSchema
 );
 
 export type ModelAliasPreset = z.infer<typeof modelAliasPresetSchema>;
 export type RawAliasEntry = z.infer<typeof modelAliasPresetSchema>;
 
 export const rawAliasesConfigSchema = z.record(z.string(), modelAliasPresetSchema);
-export const runAliasesConfigSchema = z.record(
-  z.string().refine(name => name.startsWith('@'), 'run alias names must start with @'),
-  runModelAliasPresetSchema
-);
+const runAliasNameSchema = z
+  .string()
+  .refine(name => name.startsWith('@'), 'run alias names must start with @');
+export const runAliasesConfigSchema = z.record(runAliasNameSchema, runModelAliasPresetSchema);
 export const rawTiersConfigSchema = z.partialRecord(tierNameSchema, modelAliasPresetSchema);
 export const runTiersConfigSchema = z.partialRecord(tierNameSchema, runModelAliasPresetSchema);
 
@@ -79,9 +91,24 @@ export const runModelOverridesSchema = z.object({
 });
 export type RunModelOverrides = z.infer<typeof runModelOverridesSchema>;
 
+/** Recorded tier bindings: a tier this binary does not know is dropped, a known one checked. */
+const recordedRunTiersSchema = z.preprocess(
+  tiers =>
+    tiers !== null && typeof tiers === 'object' && !Array.isArray(tiers)
+      ? Object.fromEntries(
+          Object.entries(tiers).filter(([name]) => tierNameSchema.safeParse(name).success)
+        )
+      : tiers,
+  z.partialRecord(tierNameSchema, recordedRunModelAliasPresetSchema)
+);
+
+/**
+ * The run-scoped bindings a run records with it. Like the record, they tolerate what a newer
+ * binary may add: an unknown key in a binding or here, or a tier name, is dropped.
+ */
 export const resolvedRunModelOverridesSchema = z.object({
-  tiers: runTiersConfigSchema.optional(),
-  aliases: runAliasesConfigSchema.optional(),
+  tiers: recordedRunTiersSchema.optional(),
+  aliases: z.record(runAliasNameSchema, recordedRunModelAliasPresetSchema).optional(),
 });
 
 export type ResolvedRunModelOverrides = z.infer<typeof resolvedRunModelOverridesSchema>;
