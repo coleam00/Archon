@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import {
   forgeAuditResponse,
   forgeOperationAuditSchema,
+  type BodyStored,
   type ForgeResponse,
   type ForgeSubjectRef,
 } from '@archon/forge';
@@ -95,6 +96,7 @@ function fakeForge(
   const calls: Upsert[] = [];
   const checks: string[] = [];
   let failNext: Extract<ForgeResponse, { ok: false }> | undefined;
+  let stored: BodyStored | undefined;
   const forge: ItemTrackerForge = {
     check: async ({ host }) => {
       checks.push(host);
@@ -105,7 +107,7 @@ function fakeForge(
       if (failNext) {
         const failure = { ...failNext, operationId: request.operationId };
         failNext = undefined;
-        return failure;
+        return { response: failure };
       }
       const key = commentKey(request.subject, request.marker);
       const existing = comments.get(key);
@@ -115,24 +117,27 @@ function fakeForge(
         existing.body = request.body;
       } else comments.set(key, { body: request.body, posts: 1, edits: 0 });
       return {
-        operationId: request.operationId,
-        ok: true,
-        result: {
-          op: 'workitem.comment.upsert',
-          value: {
-            target: request.subject.ref,
-            outcome: 'applied',
-            changed,
-            workitem: {
-              ...request.subject,
-              url: `https://github.com/acme/widgets/issues/${String(request.subject.ref.number)}`,
-              state: 'open',
-            },
-            comment: {
-              ref: request.subject.ref,
-              id: key,
-              url: 'https://github.com/acme/widgets/issues/7#issuecomment-1',
-              bodyDigest: 'digest',
+        ...(stored ? { bodyStored: stored } : {}),
+        response: {
+          operationId: request.operationId,
+          ok: true,
+          result: {
+            op: 'workitem.comment.upsert',
+            value: {
+              target: request.subject.ref,
+              outcome: 'applied',
+              changed,
+              workitem: {
+                ...request.subject,
+                url: `https://github.com/acme/widgets/issues/${String(request.subject.ref.number)}`,
+                state: 'open',
+              },
+              comment: {
+                ref: request.subject.ref,
+                id: key,
+                url: 'https://github.com/acme/widgets/issues/7#issuecomment-1',
+                bodyDigest: 'digest',
+              },
             },
           },
         },
@@ -146,6 +151,10 @@ function fakeForge(
     checks,
     fail(response: Extract<ForgeResponse, { ok: false }>): void {
       failNext = response;
+    },
+    /** Answer every later write with the host's verdict on how its body was stored. */
+    storeAs(verdict: BodyStored): void {
+      stored = verdict;
     },
     status(number = 7): { body: string; posts: number; edits: number } | undefined {
       return comments.get(commentKey({ kind: 'issue', ref: { repo, number } }, ITEM_STATUS_MARKER));
@@ -617,6 +626,45 @@ test('a forge write that throws is logged without its text', async () => {
   }
   expect(lines.some(line => line.includes('item_tracker.dispatch_failed'))).toBe(true);
   expect(lines.join('\n')).not.toContain('s3cret');
+});
+
+test('a comment the forge stored differently is reported and logged as such, without its body', async () => {
+  const fake = fakeForge();
+  fake.storeAs('differently');
+  const tracker = await activeTracker(fake.forge);
+  await startRun('issue-7', 'plan');
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
+  let report: Awaited<ReturnType<typeof tracker.scan>>;
+  try {
+    report = await tracker.scan();
+  } finally {
+    setLogSink(undefined);
+  }
+  expect(report).toMatchObject([
+    {
+      outcome: 'scanned',
+      posted: [{ item: 'issue-7', marker: ITEM_STATUS_MARKER, bodyStored: 'differently' }],
+    },
+  ]);
+  const written = lines
+    .map(line => JSON.parse(line) as Record<string, unknown>)
+    .filter(entry => entry.msg === 'item_tracker.comment_written');
+  expect(written).toHaveLength(1);
+  expect(written[0]?.bodyStored).toBe('differently');
+  // No logged value, decoded, holds a line of the posted body (the marker line aside).
+  const body = fake.status()?.body ?? '';
+  const fragments = body.split('\n').filter(line => line.trim() && line !== ITEM_STATUS_MARKER);
+  expect(fragments.length).toBeGreaterThan(0);
+  const values = (value: unknown): string[] =>
+    typeof value === 'string'
+      ? [value]
+      : value && typeof value === 'object'
+        ? Object.values(value).flatMap(values)
+        : [];
+  const logged = values(written[0]);
+  for (const fragment of fragments)
+    expect(logged.some(value => value.includes(fragment))).toBe(false);
 });
 
 test('a pass that fails after posting reports what it posted', async () => {

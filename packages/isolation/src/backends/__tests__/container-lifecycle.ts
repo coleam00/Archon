@@ -706,7 +706,7 @@ export function registerResumeTests() {
 
 export function registerFinalizeTests() {
   describe('ContainerBackend.finalize / applyChanges / discardChanges', () => {
-    test('finalize requires approval only for a non-empty overlay', async () => {
+    test('finalize requires approval when the overlay lists a change or a skip', async () => {
       const store = fakeStore();
       seedContainerRow(store);
       const empty = fakeDocker(() => ({ stdout: '', stderr: '' }));
@@ -720,12 +720,22 @@ export function registerFinalizeTests() {
       const changedResult = await backendChanged.finalize('env-c');
       expect(changedResult.requiresApproval).toBe(true);
       expect(changedResult.changeSummary?.added).toEqual(['new.md']);
+
+      // A skip-only overlay still pauses, so the approver sees what will not land.
+      const skipped = fakeDocker(() => ({ stdout: 'S\tdocs/new.md\tescaping-file\0', stderr: '' }));
+      const backendSkipped = new ContainerBackend({ store, config: CONFIG, dockerRunner: skipped });
+      const skippedResult = await backendSkipped.finalize('env-c');
+      expect(skippedResult.requiresApproval).toBe(true);
+      expect(skippedResult.changeSummary?.totalCount).toBe(0);
+      expect(skippedResult.changeSummary?.skipped).toEqual([
+        { path: 'docs/new.md', reason: 'escaping-file' },
+      ]);
     });
 
     test('applyChanges returns the written + deleted counts', async () => {
       const store = fakeStore();
       seedContainerRow(store);
-      const docker = fakeDocker(() => ({ stdout: 'W\ta.txt\0D\tb.txt\0', stderr: '' }));
+      const docker = fakeDocker(() => ({ stdout: 'A\ta.txt\0D\tb.txt\0', stderr: '' }));
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       const summary = await backend.applyChanges('env-c');
       expect(summary.filesApplied).toBe(1);

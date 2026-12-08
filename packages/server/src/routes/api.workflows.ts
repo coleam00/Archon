@@ -6,12 +6,9 @@ import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
 import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
-import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
-  getCommandFolderSearchPaths,
   getBundledWorkflowsPath,
-  getHomeCommandsPath,
   getHomeWorkflowsPath,
   isPathInside,
   getArchonHome,
@@ -31,7 +28,6 @@ import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
-import { BUNDLED_COMMANDS } from '@archon/workflows/defaults';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -54,7 +50,6 @@ import {
   getWorkflowResponseSchema,
   saveWorkflowBodySchema,
   deleteWorkflowResponseSchema,
-  commandListResponseSchema,
   workflowSourceSchema,
 } from './schemas/workflow.schemas';
 
@@ -164,21 +159,6 @@ const deleteWorkflowRoute = createRoute({
   },
 });
 
-const getCommandsRoute = createRoute({
-  method: 'get',
-  path: '/api/commands',
-  tags: ['Commands'],
-  summary: 'List available command names for the workflow node palette',
-  request: { query: cwdQuerySchema },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: commandListResponseSchema } },
-      description: 'OK',
-    },
-    400: jsonError('Bad request'),
-    500: jsonError('Server error'),
-  },
-});
 const INVALID_CWD = 'Invalid cwd: must match a registered codebase path';
 
 /**
@@ -494,43 +474,6 @@ async function deleteWorkflowFiles(
   return c.json({ deleted: true, name });
 }
 
-/** Command names in `dirPath`; a folder that does not exist yet has none. */
-async function listCommandNames(dirPath: string): Promise<string[]> {
-  try {
-    return (await findCommandFiles(dirPath)).map(file => file.commandName);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw err;
-  }
-}
-
-/** Every command name with the source that defines it: bundled < global < project. */
-async function collectCommandSources(
-  workingDir: string | undefined
-): Promise<Map<string, WorkflowSource>> {
-  const commandMap = new Map<string, WorkflowSource>();
-  for (const name of Object.keys(BUNDLED_COMMANDS)) commandMap.set(name, 'bundled');
-
-  try {
-    for (const name of await listCommandNames(getHomeCommandsPath())) {
-      commandMap.set(name, 'global');
-    }
-  } catch (err) {
-    getLog().error({ err }, 'commands.list_home_failed');
-  }
-
-  if (!workingDir) return commandMap;
-  for (const folder of getCommandFolderSearchPaths()) {
-    const dirPath = join(workingDir, folder);
-    try {
-      for (const name of await listCommandNames(dirPath)) commandMap.set(name, 'project');
-    } catch (err) {
-      getLog().error({ err, dirPath }, 'commands.list_project_failed');
-    }
-  }
-  return commandMap;
-}
-
 export function registerWorkflowListRoute(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -678,21 +621,6 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
     } catch (err) {
       getLog().error({ err, name }, 'workflow.delete_failed');
       return apiError(c, 500, 'Failed to delete workflow');
-    }
-  });
-
-  // GET /api/commands - List available command names for the workflow node palette
-  registerOpenApiRoute(getCommandsRoute, async c => {
-    try {
-      const workingDir = await resolveWorkingDir(c.req.query('cwd'));
-      if (!workingDir.valid) return apiError(c, 400, INVALID_CWD);
-      const commandMap = await collectCommandSources(workingDir.path);
-      const commands = Array.from(commandMap.entries()).map(([name, source]) => ({ name, source }));
-      return c.json({ commands });
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      getLog().error({ err }, 'commands.list_failed');
-      return apiError(c, 500, 'Failed to list commands');
     }
   });
 }

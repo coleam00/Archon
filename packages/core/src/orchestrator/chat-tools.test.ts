@@ -79,16 +79,68 @@ describe('invoke_workflow', () => {
     expect(launches).toEqual([]);
   });
 
-  test('a repo name matches its owner/name project, and the prompt is kept verbatim', async () => {
+  test('the exact name queues the launch, and the prompt is kept verbatim', async () => {
     const { tool, launches } = build();
     const prompt = 'Fix the "login" bug in C:\\Users\\me';
-    const out = await tool.handler({ workflow: 'archon-ship', project: 'My-App', prompt });
+    const out = await tool.handler({ workflow: 'archon-ship', project: 'owner/my-app', prompt });
     expect(out).toContain('Queued archon-ship on owner/my-app');
     expect(launches).toHaveLength(1);
     expect(launches[0]?.entry.workflow.name).toBe('archon-ship');
     expect(launches[0]?.codebase.name).toBe('owner/my-app');
     expect(launches[0]?.prompt).toBe(prompt);
     expect(launches[0]?.inputs).toEqual({});
+  });
+});
+
+describe('invoke_workflow project references', () => {
+  const workflows = [makeTestWorkflowWithSource({ name: 'archon-ship' })];
+
+  function build(codebases: readonly Codebase[]): {
+    tool: ReturnType<typeof buildInvokeWorkflowTool>;
+    launches: ChatLaunch[];
+  } {
+    const launches: ChatLaunch[] = [];
+    const tool = buildInvokeWorkflowTool({
+      workflows,
+      listCodebases: () => Promise.resolve(codebases),
+      onLaunch: launch => {
+        launches.push(launch);
+        return null;
+      },
+    });
+    return { tool, launches };
+  }
+  const acmeWeb = makeCodebase('acme/web');
+  const webTools = makeCodebase('web-tools');
+
+  test.each(['web', 'ACME/WEB', ' acme/web '])(
+    '%s matches no project and nothing is queued',
+    async project => {
+      const { tool, launches } = build([acmeWeb, webTools]);
+      const out = await tool.handler({ workflow: 'archon-ship', project, prompt: 'go' });
+      expect(out).toStartWith(`No registered project matches "${project}"`);
+      expect(launches).toEqual([]);
+    }
+  );
+
+  test.each([
+    ['acme/web', 'id-acme/web'],
+    ['web-tools', 'id-web-tools'],
+    ['id-web-tools', 'id-web-tools'],
+  ])('%s queues on its own project', async (project, id) => {
+    const { tool, launches } = build([acmeWeb, webTools]);
+    await tool.handler({ workflow: 'archon-ship', project, prompt: 'go' });
+    expect(launches.map(launch => launch.codebase.id)).toEqual([id]);
+  });
+
+  test('a shared name is refused with both candidates and nothing is queued', async () => {
+    const twin = { ...makeCodebase('acme/web'), id: 'id-twin', default_cwd: '/repos/twin' };
+    const { tool, launches } = build([acmeWeb, twin]);
+    const out = await tool.handler({ workflow: 'archon-ship', project: 'acme/web', prompt: 'go' });
+    expect(out).toContain('id-acme/web (/repos/acme/web)');
+    expect(out).toContain('id-twin (/repos/twin)');
+    expect(out).toContain('Nothing was launched');
+    expect(launches).toEqual([]);
   });
 });
 
@@ -113,7 +165,7 @@ describe('invoke_workflow declared inputs', () => {
     });
     return { tool, launches };
   }
-  const call = { workflow: 'release', project: 'my-app', prompt: 'Cut the release' };
+  const call = { workflow: 'release', project: 'owner/my-app', prompt: 'Cut the release' };
 
   test('a missing required input is named with its description and nothing is queued', async () => {
     const { tool, launches } = build();

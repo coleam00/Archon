@@ -13,6 +13,7 @@ import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/c
 import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
@@ -280,10 +281,14 @@ class MockWebAdapter implements IWorkflowPlatform {
   }
 }
 
+const startedPollers: MockDashboardEventPoller[] = [];
 class MockDashboardEventPoller {
-  async start(): Promise<void> {}
+  async start(): Promise<void> {
+    startedPollers.push(this);
+  }
   stop(): void {}
 }
+const localWakes: Array<{ poller: unknown; emitter: unknown }> = [];
 
 class MockPgNotifyListener {
   constructor(..._args: unknown[]) {}
@@ -299,6 +304,10 @@ mock.module('./adapters/web/workflow-bridge', () => ({
 }));
 mock.module('./adapters/web/dashboard-event-poller', () => ({
   DashboardEventPoller: MockDashboardEventPoller,
+  wakeOnLocalEvents: (poller: unknown, emitter: unknown) => {
+    localWakes.push({ poller, emitter });
+    return () => undefined;
+  },
 }));
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,
@@ -307,7 +316,10 @@ const mockServeWebUi = mock(
   (_app: unknown, _webDistPath: string, _basePath?: string): void => undefined
 );
 mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
-mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
+mock.module('./routes/openapi-defaults', () => ({
+  formatValidationIssues: (): string => '',
+  validationErrorHook: (): void => undefined,
+}));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
   warmPackDiscovery: mockWarmPackDiscovery,
@@ -767,6 +779,22 @@ describe('server platform composition', () => {
       delete process.env.GITHUB_APP_ID;
       delete process.env.GITHUB_APP_PRIVATE_KEY;
       delete process.env.WEBHOOK_SECRET;
+    }
+  });
+
+  test("server startup wakes the dashboard poller it starts on this process's workflow events", async () => {
+    const serveSpy = stubServe(12345);
+    startedPollers.length = 0;
+    localWakes.length = 0;
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true });
+      expect(startedPollers).toHaveLength(1);
+      expect(localWakes).toEqual([
+        { poller: startedPollers[0], emitter: getWorkflowEventEmitter() },
+      ]);
+    } finally {
+      serveSpy.mockRestore();
     }
   });
 

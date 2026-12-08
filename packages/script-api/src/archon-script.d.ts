@@ -1285,6 +1285,7 @@ declare module 'archon:script' {
           readonly url: string;
           readonly bodyDigest: string;
         };
+        readonly markerDigest?: string;
       };
     };
     'workitem.comment.upsert': {
@@ -1354,6 +1355,7 @@ declare module 'archon:script' {
           readonly url: string;
           readonly bodyDigest: string;
         };
+        readonly markerDigest?: string;
       };
     };
     'workitem.create': {
@@ -3070,6 +3072,8 @@ declare module 'archon:script' {
         readonly outcomeUnknown?: ReadonlyArray<string>;
       };
       readonly checkout: string | null;
+      readonly restart: 'record' | 'binding';
+      readonly resumable: boolean;
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4056,6 +4060,8 @@ declare module 'archon:script' {
           readonly outcomeUnknown?: ReadonlyArray<string>;
         };
         readonly checkout: string | null;
+        readonly restart: 'record' | 'binding';
+        readonly resumable: boolean;
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;

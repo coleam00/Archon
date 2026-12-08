@@ -4,7 +4,7 @@ import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
-import { mkdir, mkdtemp, writeFile, symlink as fsSymlink } from 'fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -115,14 +115,6 @@ mock.module('@archon/workflows/command-validation', () => {
     WORKFLOW_NAME_RULE: 'mock workflow name rule',
   };
 });
-mock.module('@archon/workflows/defaults', () => ({
-  BUNDLED_COMMANDS: {
-    'archon-review': '# archon-review command',
-  },
-  isBinaryBuild: mock(() => false),
-}));
-
-// @archon/core/utils/commands is NOT mocked: the commands tests read real temp folders.
 
 mock.module('@archon/core/db/conversations', () => ({}));
 mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
@@ -529,7 +521,6 @@ describe('cwd validation', () => {
         sendJson('PUT', { definition: { name: 'my-workflow', description: 'test', nodes: [] } }),
       ],
       ['/api/workflows/some-workflow?cwd=/etc/secrets', { method: 'DELETE' }],
-      ['/api/commands?cwd=/etc/secrets', undefined],
     ] as const) {
       expect((await app.request(path, init)).status).toBe(400);
     }
@@ -557,62 +548,4 @@ describe('cwd validation', () => {
       expect(response.status).toBe(400);
     }
   });
-});
-
-describe('GET /api/commands', () => {
-  test('orders project commands by name and keeps project precedence on a collision', async () => {
-    // Created in reverse-alphabetical order. `archon-review` also exists as a
-    // bundled command, so it exercises precedence as well as ordering.
-    const files = Object.fromEntries(
-      ['zz-order', 'mm-order', 'archon-review', 'aa-order'].map(name => [
-        `.archon/commands/${name}.md`,
-        `# ${name}`,
-      ])
-    );
-    await withProject(files, async (dir, app) => {
-      type Commands = { commands: Array<{ name: string; source: string }> };
-      const url = `/api/commands?cwd=${encodeURIComponent(dir)}`;
-      const first = (await (await app.request(url)).json()) as Commands;
-      const second = (await (await app.request(url)).json()) as Commands;
-      expect(second.commands).toEqual(first.commands);
-
-      const projectOnly = first.commands.filter(c => c.name.endsWith('-order')).map(c => c.name);
-      expect(projectOnly).toEqual(['aa-order', 'mm-order', 'zz-order']);
-
-      // The project copy wins the name AND keeps the bundled entry's position:
-      // precedence changes the source, never the order. Asserting only that the
-      // entry exists with source 'project' would stay green if the merge
-      // re-sorted the response, which is the regression this pins.
-      mockListCodebases.mockImplementationOnce(async () => []);
-      const bundledOnly = (await (await app.request('/api/commands')).json()) as Commands;
-      const bundledIndex = bundledOnly.commands.findIndex(c => c.name === 'archon-review');
-      expect(bundledOnly.commands[bundledIndex]).toEqual({
-        name: 'archon-review',
-        source: 'bundled',
-      });
-      expect(first.commands[bundledIndex]).toEqual({ name: 'archon-review', source: 'project' });
-    });
-  });
-
-  test.skipIf(process.platform === 'win32')(
-    'includes symlinked project command with source:project',
-    async () => {
-      const source = await mkdtemp(join(tmpdir(), 'archon-api-commands-source-'));
-      try {
-        await writeFile(join(source, 'linked.md'), '# Linked command');
-        await withProject({}, async (dir, app) => {
-          await mkdir(join(dir, '.archon', 'commands'), { recursive: true });
-          await fsSymlink(join(source, 'linked.md'), join(dir, '.archon', 'commands', 'linked.md'));
-          const response = await app.request(`/api/commands?cwd=${encodeURIComponent(dir)}`);
-          expect(response.status).toBe(200);
-          expect(
-            ((await response.json()) as { commands: Array<{ name: string; source: string }> })
-              .commands
-          ).toContainEqual({ name: 'linked', source: 'project' });
-        });
-      } finally {
-        await removeTempTree(source);
-      }
-    }
-  );
 });
