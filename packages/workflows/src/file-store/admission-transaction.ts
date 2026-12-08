@@ -37,14 +37,13 @@ import {
   heldCheckouts,
   type ReusableCheckout,
   resourceResumeBlocker,
-  resourceStartBlocker,
-  startBlocker,
   type QueuedStart,
   type ResourceBlocker,
   type StartBlocker,
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
+import { decideStart, storedBlocker } from '../start-admission';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -386,11 +385,15 @@ export function createAdmissionTransaction(
     const previous = await request(intent.launch.run.id);
     if (previous) return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
-    const blocker = resourceStartBlocker(
-      await occupancy(intent.resource, launch),
-      launch,
-      intent.hostId,
-      null
+    const blocker = storedBlocker(
+      decideStart({
+        resource: {
+          slot: await occupancy(intent.resource, launch),
+          launch,
+          hostId: intent.hostId,
+          itemId: null,
+        },
+      })
     );
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     const row: Request = {
@@ -427,15 +430,18 @@ export function createAdmissionTransaction(
     const run = await readSnapshot(root, id);
     if (run?.status !== 'pending')
       throw new Error(`Run '${id}' is ${run?.status ?? 'missing'}, not pending`);
-    const blocker = startBlocker(
-      {
-        ...(await occupancy(resourceName, launch, true)),
-        capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+    // This store has no install hold, items or run limit: only the resource decides.
+    const blocker = decideStart({
+      resource: {
+        slot: {
+          ...(await occupancy(resourceName, launch, true)),
+          capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+        },
+        launch,
+        hostId: DIRECT_START_HOST_ID,
+        itemId: null,
       },
-      launch,
-      DIRECT_START_HOST_ID,
-      null
-    );
+    });
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {

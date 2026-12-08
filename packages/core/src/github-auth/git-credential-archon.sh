@@ -1,8 +1,10 @@
 #!/bin/sh
 # Git credential helper for the Archon GitHub App.
 #
-# Called by git when authenticating against github.com on a worktree where
-# this helper is configured via `git config credential.helper`.
+# Called by git when authenticating against the GitHub host (github.com, or the
+# GitHub Enterprise Server GITHUB_URL names) on a worktree where Archon registered
+# this helper for that host. The server decides whether it answers for the
+# protocol and host git asks about; this script only forwards them.
 #
 # Protocol (https://git-scm.com/docs/gitcredentials):
 #   stdin (helper get):
@@ -15,7 +17,7 @@
 #     password=<fresh installation token>
 #
 # Talks to Archon over loopback only; the endpoint is documented as requiring
-# 127.0.0.1 binding. On any fall-through (non-github host, malformed path,
+# 127.0.0.1 binding. On any fall-through (malformed request, refused host,
 # server unreachable, empty response) the script exits 0 with no stdout AND
 # a one-line stderr diagnostic so git falls through to the next helper /
 # surfaces a clear failure to an unattended workflow without losing the
@@ -24,20 +26,32 @@
 action="$1"
 [ "$action" = "get" ] || exit 0
 
+protocol=""
 host=""
 path=""
 while IFS='=' read -r key value; do
   [ -z "$key" ] && break
   case "$key" in
+    protocol) protocol="$value" ;;
     host) host="$value" ;;
     path) path="$value" ;;
   esac
 done
 
-if [ "$host" != "github.com" ]; then
-  printf 'git-credential-archon: ignoring non-github host\n' >&2
-  exit 0
-fi
+# Interpolated into JSON below, so only scheme and host[:port] characters pass.
+case "$protocol" in
+  http|https) ;;
+  *)
+    printf 'git-credential-archon: ignoring non-http protocol\n' >&2
+    exit 0
+    ;;
+esac
+case "$host" in
+  ''|*[!a-zA-Z0-9.:-]*)
+    printf 'git-credential-archon: malformed host\n' >&2
+    exit 0
+    ;;
+esac
 
 # GitHub names contain no JSON metacharacters, so interpolation preserves the literal path.
 # The server owns the owner/repo shape check; a path it rejects gets no token.
@@ -70,7 +84,7 @@ url="http://127.0.0.1:$port/internal/git-credential"
 # Bound curl's wait without forwarding server or transport text into diagnostics.
 resp=$(curl -fsS --connect-timeout 2 --max-time 5 -X POST \
   -H 'Content-Type: application/json' \
-  -d "{\"host\":\"$host\",\"path\":\"$path\"}" "$url" 2>/dev/null)
+  -d "{\"protocol\":\"$protocol\",\"host\":\"$host\",\"path\":\"$path\"}" "$url" 2>/dev/null)
 curl_status=$?
 if [ "$curl_status" -ne 0 ]; then
   printf 'git-credential-archon: curl to %s failed (exit %d)\n' \

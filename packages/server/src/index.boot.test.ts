@@ -10,6 +10,7 @@ import {
 } from '@archon/core/platforms/registry';
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { IGitHubAppAuthProvider, GitHubAuth } from '@archon/core';
+import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
@@ -219,6 +220,9 @@ class MockGitHubAdapter {
   }
   getAuthMode(): GitHubAuth['kind'] {
     return this.auth.kind;
+  }
+  getGitHubHost(): GitHubHost {
+    return GITHUB_COM_HOST;
   }
   async getInstallationToken(owner: string, repo: string): Promise<string> {
     if (this.auth.kind !== 'app') throw new Error('Expected App mode');

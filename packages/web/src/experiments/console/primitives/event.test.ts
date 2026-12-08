@@ -3,6 +3,7 @@ import {
   toRunEvent,
   countTerminalNodes,
   foldNodeRuns,
+  slotWaitText,
   type CostScope,
   type RunEvent,
   type RunNodeState,
@@ -352,6 +353,32 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
   });
 });
 
+describe('toRunEvent — provider slot wait (#2817)', () => {
+  test('reads a slot wait as its state, provider and cap, and words it for the log', () => {
+    const slot = { nodeId: 'review', provider: 'codex', attemptId: 'a1', capacity: 2 };
+    const read = (state: string): RunEvent =>
+      toRunEvent(
+        raw({ event_type: 'provider_slot_wait', step_name: 'review', data: { ...slot, state } })
+      );
+    const waiting = read('waiting');
+    expect(waiting).toMatchObject({ kind: 'slot_wait', state: 'waiting', provider: 'codex' });
+    if (waiting.kind !== 'slot_wait') throw new Error('unreachable');
+    expect(slotWaitText(waiting)).toBe('Waiting for a codex slot (cap 2)');
+    const admitted = read('admitted');
+    if (admitted.kind !== 'slot_wait') throw new Error('unreachable');
+    expect(slotWaitText(admitted)).toBe('Took a codex slot');
+    // A state this console does not know stays visible as it was written.
+    expect(read('released').kind).toBe('system');
+    const worded = toRunEvent(
+      raw({
+        event_type: 'provider_slot_wait',
+        data: { ...slot, state: 'released', message: 'slot released' },
+      })
+    );
+    expect(worded.kind).toBe('system');
+  });
+});
+
 describe('toRunEvent — workflow lifecycle', () => {
   test('workflow_completed → a system event with a label', () => {
     const e = toRunEvent(raw({ event_type: 'workflow_completed', data: { name: 'deploy' } }));
@@ -439,6 +466,36 @@ describe('foldNodeRuns', () => {
 
   test('no events → no runs', () => {
     expect(foldNodeRuns([], [state('plan', 'pending')])).toEqual([]);
+  });
+
+  test('a running node waiting for a provider slot names it, until it takes one or starts again', () => {
+    const wait = (stateName: string, minute: string) =>
+      node('review', 'provider_slot_wait', {
+        created_at: at(minute),
+        data: {
+          state: stateName,
+          nodeId: 'review',
+          provider: 'codex',
+          attemptId: 'a',
+          capacity: 1,
+        },
+      });
+    const started = node('review', 'node_started', { created_at: at('0') });
+    const slotWait = (events: RunEvent[], nodeState: RunNodeState['state'] = 'running') =>
+      foldNodeRuns(events, [state('review', nodeState)])[0]?.slotWait;
+    expect(slotWait([started])).toBeNull();
+    expect(slotWait([started, wait('waiting', '1')])).toBe('codex');
+    expect(slotWait([started, wait('waiting', '1'), wait('admitted', '2')])).toBeNull();
+    // A retry starts the node again; the earlier attempt's wait does not carry over.
+    const retried = [
+      started,
+      wait('waiting', '1'),
+      node('review', 'node_failed', { created_at: at('2'), data: { error: 'x' } }),
+      node('review', 'node_started', { created_at: at('3') }),
+    ];
+    expect(slotWait(retried)).toBeNull();
+    // Only a running node is waiting; an ended one keeps its own state.
+    expect(slotWait([started, wait('waiting', '1')], 'failed')).toBeNull();
   });
 
   test('a failed node carries its error; a node that failed and then completed does not', () => {

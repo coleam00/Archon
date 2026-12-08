@@ -10,6 +10,7 @@ import type { RunCounts } from '../skills/runs';
 import { statusDotClass, runStatusLabel, runTone } from '../lib/run-status';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
+import { nodeLabel } from '../lib/run-view';
 
 interface FeedData {
   runs: Run[];
@@ -171,7 +172,8 @@ function DockCard({ run }: { run: Run }): ReactElement {
             <>
               <span aria-hidden>·</span>
               <span className="truncate">
-                {activeNodes.length === 1 ? 'node' : 'nodes'}: {activeNodes.join(', ')}
+                {activeNodes.length === 1 ? 'node' : 'nodes'}:{' '}
+                {activeNodes.map(nodeId => nodeLabel(run, nodeId)).join(', ')}
               </span>
             </>
           ) : null}

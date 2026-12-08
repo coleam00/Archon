@@ -75,12 +75,6 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
   };
 }
 
-export async function listGlobalCounts(): Promise<RunCounts> {
-  // Counts without any codebase filter — used by top chrome pill.
-  const res = await requestJson('/api/dashboard/runs', 'get', { query: { limit: '1' } });
-  return normalizeCounts(res.counts);
-}
-
 export async function getRun(
   id: string
 ): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {

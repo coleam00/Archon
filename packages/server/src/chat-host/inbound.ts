@@ -329,6 +329,7 @@ function refusesResumeAction(refusal: ResumeRefusal): boolean {
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
     case 'run_files_retired':
     case 'outcome_unknown':
       return false;

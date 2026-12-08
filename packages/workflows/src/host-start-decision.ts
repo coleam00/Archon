@@ -3,15 +3,14 @@
  * from it, a new start of the host is ordered behind it, and the run-limit report reads its
  * reasons from it, so what is reported waiting is what the next drain holds.
  */
-import { checkoutHolder } from './checkout-keys';
 import { itemHoldKey } from './item-hold';
 import {
   checkoutKeys,
-  queuedItemHolder,
   validQueuedStarts,
   type QueuedStart,
   type ResourceSlotOccupancy,
 } from './resource-start-store';
+import { decideStart } from './start-admission';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
@@ -23,19 +22,19 @@ export type HostStartVerdict = { start: QueuedStart; resource: string } & (
   | { verdict: 'held'; by: 'run-limit' | 'resource' }
 );
 
-/** One resource as the walk leaves it: its admitted starts count and hold their checkouts. */
+/** One resource as the walk leaves it: its admitted starts hold a unit and their checkouts. */
 interface SlotState {
   slot: ResourceSlotOccupancy;
-  free: number;
+  holders: { id: string }[];
   held: Map<string, string>;
   foreign: Map<string, string>;
 }
 
 /**
  * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids by queue
- * position) across every resource it queues on, and decide each as a drain would. An
- * admitted start takes a unit of its resource's capacity, one of the run limit's `room`
- * (`Infinity` without a limit), its item, and its checkout: on its own resource, and as a
+ * position) across every resource it queues on, and decide each as a drain would
+ * (`decideStart`). An admitted start takes a unit of its resource's capacity, one of the run
+ * limit's `room` (`Infinity` without a limit), its item, and its checkout: on its own resource, and as a
  * foreign holder on every other, as the stores read an admitted run's row afterwards. A start
  * whose checkout or item a live run or an earlier admit holds keeps its place and is passed
  * over. A start that is not a valid queued start of the host on one of `slots` is left out,
@@ -56,7 +55,7 @@ export function decideHostStarts(input: {
   for (const [resource, slot] of input.slots) {
     const state = {
       slot,
-      free: slot.capacity - slot.holders.length - slot.waiters.length,
+      holders: [...slot.holders],
       held: new Map(slot.heldCheckouts),
       foreign: new Map(slot.foreignHeldCheckouts),
     };
@@ -66,39 +65,50 @@ export function decideHostStarts(input: {
       if (start.hostId === input.hostId)
         queued.set(start.id, { entry: { start, resource }, state });
   }
-  let room = input.room;
+  let admitted = 0;
   const verdicts: HostStartVerdict[] = [];
   for (const id of input.order) {
     const found = queued.get(id);
     if (found === undefined) continue;
     const { entry, state } = found;
-    if (resourceHolds(state, heldItems, entry.start)) {
-      verdicts.push({ ...entry, verdict: 'held', by: 'resource' });
+    // The room as a limit of that many more starts, of which the walk took `admitted`.
+    const by = heldBy(state, heldItems, entry.start, { limit: input.room, live: admitted });
+    if (by) {
+      verdicts.push({ ...entry, verdict: 'held', by });
       continue;
     }
-    if (room <= 0) {
-      verdicts.push({ ...entry, verdict: 'held', by: 'run-limit' });
-      continue;
-    }
-    room -= 1;
+    admitted += 1;
     admit(states, heldItems, entry);
     verdicts.push({ ...entry, verdict: 'admit' });
   }
   return verdicts;
 }
 
-/** Whether the start's resource keeps it: no capacity left, or its checkout or item is held. */
-function resourceHolds(
+/** What holds a queued start (`decideStart`) as the walk has left its resource and the items. */
+function heldBy(
   state: SlotState,
   heldItems: ReadonlyMap<string, string>,
-  start: QueuedStart
-): boolean {
-  if (state.free <= 0) return true;
-  const slot = { ...state.slot, heldCheckouts: state.held, foreignHeldCheckouts: state.foreign };
-  return (
-    checkoutHolder(slot, start.launch) !== undefined ||
-    queuedItemHolder(heldItems, start) !== undefined
-  );
+  start: QueuedStart,
+  runLimit: { limit: number; live: number }
+): 'run-limit' | 'resource' | null {
+  const blocker = decideStart({
+    resource: {
+      slot: {
+        ...state.slot,
+        holders: state.holders,
+        heldCheckouts: state.held,
+        foreignHeldCheckouts: state.foreign,
+        heldItems,
+      },
+      launch: start.launch,
+      hostId: start.hostId,
+      itemId: start.itemId,
+      queued: true,
+    },
+    runLimit,
+  });
+  if (!blocker) return null;
+  return blocker.holds === 'run-limit' ? 'run-limit' : 'resource';
 }
 
 /**
@@ -119,7 +129,7 @@ function admit(
     );
     const held = name === resource ? state.held : state.foreign;
     for (const key of keys) if (!held.has(key)) held.set(key, start.id);
-    if (name === resource) state.free -= 1;
+    if (name === resource) state.holders.push({ id: start.id });
   }
   if (start.itemId !== null)
     heldItems.set(itemHoldKey(start.launch.run.workflow_name, start.itemId), start.id);
@@ -129,7 +139,7 @@ function admit(
  * The queued requests a drain by `hostId` admits now on one resource, with no run limit, in
  * order: `decideHostStarts` for that resource alone. A request of another host is passed
  * over: it waits only for its own host's drain and blocks no other host (see
- * `resourceStartBlocker`).
+ * `decideStart`).
  */
 export function drainableStarts(slot: ResourceSlotOccupancy, hostId: string): QueuedStart[] {
   return decideHostStarts({

@@ -42,6 +42,7 @@ function recordedOwnerRun(id: string, owner: { host: string; pid: number }) {
     status: 'running' as const,
     started_at: new Date(),
     active_nodes: [],
+    queued_nodes: [],
     metadata: {
       [EXECUTION_OWNER_METADATA_KEY]: { ...owner, ...(uid === undefined ? {} : { uid }) },
     },
@@ -191,6 +192,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: ['implement'],
+          queued_nodes: [],
           metadata: {
             tool_call_attention: [
               {
@@ -238,6 +240,7 @@ describe('workflowStatusCommand', () => {
           status: 'paused',
           started_at: new Date(),
           active_nodes: [],
+          queued_nodes: [],
           metadata: {
             wait: {
               owner: 'node',
@@ -424,6 +427,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: [],
+          queued_nodes: [],
         },
       ])
     );
@@ -458,6 +462,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: [],
+          queued_nodes: [],
         },
       ])
     );
@@ -494,6 +499,7 @@ describe('workflowStatusCommand', () => {
           status: 'paused',
           started_at: new Date(),
           active_nodes: [],
+          queued_nodes: [],
           metadata: {
             approval: {
               nodeId: 'sub',
@@ -521,6 +527,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: [],
+          queued_nodes: [],
           item_key: 'acme/web#7',
         },
       ])
@@ -546,6 +553,7 @@ describe('workflowStatusCommand', () => {
             status: 'running',
             started_at: new Date('2026-10-23T11:55:00Z'),
             active_nodes: ['parallel-a', 'parallel-b'],
+            queued_nodes: [],
           },
         ])
       );
@@ -613,6 +621,7 @@ describe('workflowStatusCommand', () => {
       status: 'running',
       started_at: new Date(),
       active_nodes: [],
+      queued_nodes: [],
     };
     const host = createTestWorkflowHost();
     host.deps.store.getWorkflowRun = async id =>
@@ -647,6 +656,7 @@ describe('workflowStatusCommand', () => {
           outcome: 'succeeded',
           started_at: new Date(),
           active_nodes: ['parallel-a', 'parallel-b'],
+          queued_nodes: [],
         },
       ])
     );
@@ -667,6 +677,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: ['parallel-a', 'parallel-b'],
+          queued_nodes: [],
         },
       ])
     );
@@ -691,6 +702,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(Date.now() - 30 * 1000),
           active_nodes: ['plan'],
+          queued_nodes: [],
         },
       ])
     );
@@ -741,6 +753,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(Date.now() - 30 * 1000),
           active_nodes: ['implement'],
+          queued_nodes: [],
         },
       ])
     );
@@ -789,6 +802,7 @@ describe('workflowStatusCommand', () => {
           status: 'failed',
           started_at: new Date('2026-10-22T10:00:00.000Z'),
           active_nodes: [],
+          queued_nodes: [],
         },
       ])
     );
@@ -836,6 +850,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(Date.now() - 5 * 1000),
           active_nodes: [],
+          queued_nodes: [],
         },
       ])
     );
@@ -862,6 +877,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: ['beta'],
+          queued_nodes: [],
         },
       ])
     );
@@ -929,6 +945,7 @@ describe('workflowStatusCommand', () => {
           status: 'running',
           started_at: new Date(),
           active_nodes: ['beta'],
+          queued_nodes: [],
         },
       ])
     );
@@ -963,6 +980,7 @@ describe('workflowStatusCommand', () => {
             status: 'running',
             started_at: new Date(),
             active_nodes: ['alpha'],
+            queued_nodes: [],
           },
           {
             id: 'run-unavailable',
@@ -971,6 +989,7 @@ describe('workflowStatusCommand', () => {
             status: 'running',
             started_at: new Date(),
             active_nodes: ['beta'],
+            queued_nodes: [],
           },
         ])
       );

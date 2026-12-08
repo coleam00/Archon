@@ -574,7 +574,7 @@ describe('project storage collisions', () => {
         await gitCheckout(target, _url);
         return { ok: true, value: undefined };
       });
-      const safe = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safe = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       try {
         const result = await cloneRepository(store, url);
         expect(result.codebaseId).toBe(project.id);
@@ -1081,7 +1081,7 @@ describe('project storage collisions', () => {
         await mkdir(join(path, '.git'), { recursive: true });
         return { ok: true, value: undefined };
       });
-      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       let insertionError: unknown;
       const racingStore = {
         ...codebases,
@@ -1140,7 +1140,7 @@ describe('project storage collisions', () => {
         await gitCheckout(path, url);
         return { ok: true, value: undefined };
       });
-      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       let ownerId: string | undefined;
       const racingStore = {
         ...codebases,

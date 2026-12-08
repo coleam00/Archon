@@ -68,6 +68,12 @@ export interface Run {
    */
   waitingToStart?: boolean;
   /**
+   * What a run waiting to start records it waits for (`metadata.start_wait`). Null for a run
+   * that is not pending, as a cancelled or failed start may keep the record, and for a pending
+   * one that has recorded none; absent for a run this client assembled.
+   */
+  startWait?: components['schemas']['StartWait'] | null;
+  /**
    * What the server observes about a running run's execution owner. Null or absent when it
    * makes no claim: the run is not running, or the payload carries no observation.
    */
@@ -92,6 +98,8 @@ export interface Run {
   /** The inputs the run was invoked with, by name; a re-run restores these. */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
+  /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
+  queuedNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['queued_nodes']>;
   toolCallAttention?: NonNullable<WorkflowRunMetadata['tool_call_attention']>;
   /**
    * Pending human gate. Null once the gate is resolved (see gateResolved).
@@ -198,6 +206,7 @@ type RawWorkflowRun = Pick<
       | 'item_title'
       | 'platform_type'
       | 'active_nodes'
+      | 'queued_nodes'
       | 'worker_platform_id'
       | 'owner_observation'
       | 'progress'
@@ -329,6 +338,11 @@ function readCurrentPause(raw: RawWorkflowRun): Pick<Run, 'approval' | 'wait' | 
   };
 }
 
+/** The run's queued nodes; a run from a server that predates them has none. */
+function readQueuedNodes(raw: RawWorkflowRun): Run['queuedNodes'] {
+  return raw.queued_nodes ?? [];
+}
+
 export function toRun(raw: RawWorkflowRun): Run {
   const activeNodes = Array.isArray(raw.active_nodes)
     ? raw.active_nodes.filter(nodeId => typeof nodeId === 'string' && nodeId.length > 0)
@@ -344,6 +358,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     waitingToStart: raw.status === 'pending',
+    startWait: readStartWait(raw),
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,
@@ -358,11 +373,17 @@ export function toRun(raw: RawWorkflowRun): Run {
     userMessage: raw.user_message ?? '',
     suppliedInputs: raw.supplied_inputs ?? {},
     activeNodes,
+    queuedNodes: readQueuedNodes(raw),
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     ...readCurrentPause(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+/** What a pending run records it waits for; a cancelled or failed start may keep the record. */
+function readStartWait(raw: Pick<RawWorkflowRun, 'status' | 'metadata'>): Run['startWait'] {
+  return raw.status === 'pending' ? (raw.metadata?.start_wait ?? null) : null;
 }
 
 function readCancelledByNode(meta: WorkflowRunMetadata | undefined): Run['cancelledByNode'] {

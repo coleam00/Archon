@@ -208,6 +208,7 @@ export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: str
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
       return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
     case 'not_resumable':
     case 'awaiting_answer':

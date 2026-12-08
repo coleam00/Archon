@@ -5,6 +5,7 @@
 
 import { chmod, readdir, readFile, rm } from 'fs/promises';
 import { join } from 'path';
+import { canonicalPath } from '@archon/paths/canonical-path';
 
 import {
   execFileAsync,
@@ -12,6 +13,7 @@ import {
   hasUncommittedChangesStrict,
   isWorktreeRegistered,
   readUncommittedWork,
+  removeSafeDirectory,
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
@@ -29,6 +31,7 @@ import {
   CREATION_MARKER,
   GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
+  SAFE_DIRECTORY_MARKER,
   directoryExists,
   getGitCommandAnchors,
   getLog,
@@ -65,8 +68,9 @@ export async function destroyWorktree(
 
   // Filesystem presence is distinct from a valid Git checkout: replacements must be retained.
   const present = await pathExists(worktreePath);
+  let addedSafeDirectory = false;
   if (present) {
-    await verifyOwnedCheckout(worktreePath, options);
+    addedSafeDirectory = await verifyOwnedCheckout(worktreePath, options);
   } else {
     getLog().debug({ worktreePath }, 'worktree_path_already_removed');
     result.worktreeRemoved = true; // Already gone counts as removed
@@ -90,6 +94,7 @@ export async function destroyWorktree(
   await pruneWorktrees(repoPath);
   if (result.worktreeRemoved) await confirmUnregistered(repoPath, worktreePath, result);
   if (!result.worktreeRemoved || !result.directoryClean) return result;
+  if (addedSafeDirectory) await dropSafeDirectory(worktreePath, result.warnings);
 
   // Delete associated branch if provided (best-effort cleanup)
   if (options.branchName) {
@@ -122,7 +127,7 @@ async function releaseGuarded(
   }
   const repoPath = options.canonicalRepoPath;
   const path = toWorktreePath(worktreePath);
-  await verifyCreation(path, repoPath, guardedRemoval.creationId);
+  const addedSafeDirectory = await verifyCreation(path, repoPath, guardedRemoval.creationId);
   // `lock` fails on an already locked worktree, so an operator's lock or an
   // unfinished setup refuses release. Adoption refuses this lock, so no new
   // run can pick the checkout up while beforeRemove checks for claimants.
@@ -154,43 +159,77 @@ async function releaseGuarded(
   } catch (error) {
     await finishFailedRelease(repoPath, path, error);
   }
+  const directoryClean = !(await directoryExists(worktreePath));
+  const warnings: string[] = [];
+  if (directoryClean && addedSafeDirectory) await dropSafeDirectory(worktreePath, warnings);
   return {
     worktreeRemoved: true,
-    directoryClean: !(await directoryExists(worktreePath)),
+    directoryClean,
     branchDeleted: null,
     remoteBranchDeleted: null,
-    warnings: [],
+    warnings,
   };
 }
 
-/** A present checkout is removed only with its repository and creation proof. */
+/**
+ * Remove the global safe.directory entry Archon added for a checkout that is now
+ * gone. Creation added it under the checkout's canonical path (`canonicalPath`),
+ * which a removed path keeps, so the entry is found from any spelling of it. The
+ * checkout is already removed, so a failure is reported, not thrown.
+ */
+async function dropSafeDirectory(worktreePath: string, warnings: string[]): Promise<void> {
+  let entry = worktreePath;
+  try {
+    entry = await canonicalPath(worktreePath);
+    await removeSafeDirectory(toRepoPath(entry));
+  } catch (error) {
+    warnings.push(
+      `Removed the worktree at ${worktreePath} but not the safe.directory entry Archon added for it ` +
+        `(${(error as Error).message}); remove it with ` +
+        `\`git config --global --fixed-value --unset-all safe.directory "${entry}"\``
+    );
+  }
+}
+
+/**
+ * A present checkout is removed only with its repository and creation proof.
+ * Returns whether Archon added the checkout's global safe.directory entry.
+ */
 async function verifyOwnedCheckout(
   worktreePath: string,
   options: WorktreeDestroyOptions | undefined
-): Promise<void> {
+): Promise<boolean> {
   if (!options?.canonicalRepoPath || !options.creationId) {
     throw new Error(
       `Cannot verify worktree ownership at ${worktreePath}: canonical repository and creation proof are required; retained for operator inspection`
     );
   }
-  await verifyCreation(toWorktreePath(worktreePath), options.canonicalRepoPath, options.creationId);
+  const addedSafeDirectory = await verifyCreation(
+    toWorktreePath(worktreePath),
+    options.canonicalRepoPath,
+    options.creationId
+  );
   if (!(await isWorktreeRegistered(options.canonicalRepoPath, worktreePath))) {
     throw new Error(
       `Cannot verify worktree ownership at ${worktreePath}: not registered with the expected repository`
     );
   }
+  return addedSafeDirectory;
 }
 
+/** Prove Archon created the checkout; returns whether it also added its safe.directory entry. */
 async function verifyCreation(
   path: WorktreePath,
   repo: RepoPath,
   creationId: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     await verifyWorktreeOwnership(path, repo);
     const identity = await getGitCheckoutIdentity(path);
     const marker = await readFile(join(identity.gitDir, CREATION_MARKER), 'utf8');
     if (marker !== creationId) throw new Error('Worktree creation identity changed');
+    // Read now: removing the checkout removes its Git directory and this marker with it.
+    return await pathExists(join(identity.gitDir, SAFE_DIRECTORY_MARKER));
   } catch (error) {
     throw new IsolationFailure(
       'ownership_unverified',

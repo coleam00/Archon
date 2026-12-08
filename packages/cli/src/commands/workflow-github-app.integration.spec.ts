@@ -407,7 +407,9 @@ await import(${JSON.stringify(CLI_ENTRY)});
       name: 'fixture',
       default_cwd: project,
       kind: options.git ? 'repo' : 'folder',
-      repository_url: options.repositoryUrl ?? 'https://github.com/fixture-owner/fixture-repo.git',
+      // On the host GITHUB_URL names: only its repositories get the App's token.
+      repository_url:
+        options.repositoryUrl ?? `${github.url.origin}/fixture-owner/fixture-repo.git`,
     });
     f.codebaseId = codebase.id;
     f.triggerUserId = (await users.findOrCreateUserByPlatformIdentity('cli', 'trigger-fixture')).id;
