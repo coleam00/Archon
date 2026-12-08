@@ -17,11 +17,18 @@ describe("Archon's own git in an App-mode server", () => {
   function host(): { env: NodeJS.ProcessEnv; stored: string } {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-home-')));
     const stored = join(home, 'stored');
+    // Forward slashes: a backslash in a quoted git config value is an escape.
     writeFileSync(
       join(home, '.gitconfig'),
-      `[credential]\n\thelper = "!f() { test \\"$1\\" = store && cat > '${stored}'; exit 0; }; f"\n`
+      `[credential]\n\thelper = "!f() { test \\"$1\\" = store && cat > '${stored.replaceAll('\\', '/')}'; exit 0; }; f"\n`
+    );
+    // The test's own environment, so git starts on Windows (it needs SystemRoot and the
+    // like), without any git config the runner passes through the environment.
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))
     );
     const env: NodeJS.ProcessEnv = {
+      ...inherited,
       PATH: process.env.PATH,
       HOME: home,
       USERPROFILE: home,
