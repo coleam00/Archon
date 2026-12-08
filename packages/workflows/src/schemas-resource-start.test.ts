@@ -225,10 +225,11 @@ describe('persisted records a newer binary may have written', () => {
       execution: { cwd: '/project', conversationId: 'conversation', isolation },
     });
     expect(preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place' })).success).toBe(true);
-    expect(
-      preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', branch: 'feature' }))
-        .success
-    ).toBe(false);
+    for (const worktreeOnly of [{ branch: 'feature' }, { landing: 'feat/order' }])
+      expect(
+        preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', ...worktreeOnly }))
+          .success
+      ).toBe(false);
   });
 });
 
@@ -276,6 +277,41 @@ describe('item mapping', () => {
     expect(linked.error?.issues.map(issue => issue.message)).toEqual([
       "A linked start is on a holder item, so it cannot read the item's answers; read them in the started stage",
     ]);
+  });
+
+  test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const file = (on: unknown) =>
+      triggerConfigSchema.safeParse({
+        version: 1,
+        sourceInstanceId: 'source',
+        binding: {
+          bindingId: 'b',
+          bindingRevision: null,
+          hostId: 'h',
+          runAsUserId: 'u',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+        },
+        on,
+      });
+    const inputs = {
+      plan: { input: 'plan' },
+      issue: { item: 'key' },
+      decided: { item: 'answers' },
+    };
+    const runFailed = { workflowName: 'build', inputs, checkout: 'ended-run' };
+    expect(file({ runFailed }).success).toBe(true);
+    // A failed run has no result to read.
+    expect(
+      file({ runFailed: { workflowName: 'build', inputs: { plan: { result: '/p' } } } }).success
+    ).toBe(false);
+    expect(
+      file({ runFailed, runEnded: { workflowName: 'build', outcome: 'done' } }).error?.issues.map(
+        issue => issue.message
+      )
+    ).toEqual(['on has exactly one of runEnded, runFailed or asksSettled']);
   });
 
   test('a trigger file reads a linked entry only beside linked.items', async () => {

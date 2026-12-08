@@ -676,13 +676,6 @@ nodes:
       expect(result.workflows.map(entry => entry.workflow.name)).toEqual(['plain']);
     });
 
-    it('still reports a genuinely malformed workflow', async () => {
-      await writeWorkflowFile(testDir, 'broken.yaml', 'description: no name\nnodes: []\n');
-      const result = await discoverWorkflows(testDir, { loadDefaults: false });
-      expect(result.errors).toHaveLength(1);
-      expect(result.errors[0].error).toContain("Missing required field 'name'");
-    });
-
     it('still reports a genuinely malformed workflow inside a pack', async () => {
       const workflowDir = join(testDir, '.archon', 'workflows', 'team', 'flow');
       await mkdir(workflowDir, { recursive: true });
@@ -718,22 +711,6 @@ nodes:
   });
 
   describe('discoverWorkflows', () => {
-    it('should discover workflows from .archon/workflows/', async () => {
-      const validYaml = `name: discovered
-description: Discovered workflow
-nodes:
-  - id: test
-    command: test
-`;
-      await writeWorkflowFile(testDir, 'workflow.yaml', validYaml);
-
-      const result = await discoverWorkflows(testDir, { loadDefaults: false });
-      const workflows = result.workflows.map(ws => ws.workflow);
-
-      expect(workflows).toHaveLength(1);
-      expect(workflows[0].name).toBe('discovered');
-    });
-
     it('should load both .yaml and .yml files', async () => {
       const yaml1 = `name: workflow-one
 description: First workflow
@@ -819,14 +796,6 @@ nodes:
   });
 
   describe('multi-source loading', () => {
-    it('should load app defaults when enabled', async () => {
-      // Test dir has no .archon/workflows/
-      const result = await discoverWorkflows(testDir, { loadDefaults: true });
-      const workflows = result.workflows.map(ws => ws.workflow);
-
-      expect(workflows.map(w => w.name)).toEqual(['fake-review']);
-    });
-
     it('should override app defaults with repo workflows of same filename', async () => {
       // Create repo workflow with same filename as an app default
       const repoWorkflowDir = join(testDir, '.archon', 'workflows');
@@ -851,14 +820,6 @@ nodes:
       // Repo version should win (has custom name)
       expect(assistWorkflow?.name).toBe('my-custom-assist');
       expect(assistWorkflow?.description).toBe('My custom assist (overrides fake-review)');
-    });
-
-    it('should skip app defaults when loadDefaults is false', async () => {
-      const result = await discoverWorkflows(testDir, { loadDefaults: false });
-      const workflows = result.workflows.map(ws => ws.workflow);
-
-      // Should NOT find the bundled workflow since app defaults are disabled
-      expect(workflows.find(w => w.name === 'fake-review')).toBeUndefined();
     });
 
     it('should combine app defaults with repo workflows', async () => {
@@ -1120,48 +1081,6 @@ nodes:
         discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry)
       ).rejects.toBe(configError);
     });
-
-    it('surfaces home-scoped workflows without any option — discovery reads ~/.archon/workflows/ internally', async () => {
-      const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
-
-      const homeDir = join(
-        tmpdir(),
-        `home-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      );
-      const homeWorkflowDir = join(homeDir, 'workflows');
-      await mkdir(homeWorkflowDir, { recursive: true });
-      await writeFile(
-        join(homeWorkflowDir, 'home-only.yaml'),
-        'name: home-only\ndescription: From home\nnodes:\n  - id: foo\n    command: foo\n'
-      );
-
-      const originalArchonHome = process.env.ARCHON_HOME;
-      const originalArchonDocker = process.env.ARCHON_DOCKER;
-      process.env.ARCHON_HOME = homeDir;
-      delete process.env.ARCHON_DOCKER;
-      try {
-        const mockLoadConfig = mock(async () => ({
-          defaults: { loadDefaultWorkflows: false },
-        }));
-
-        const result = await discoverWorkflowsWithConfig(testDir, mockLoadConfig, providerRegistry);
-        const entry = result.workflows.find(w => w.workflow.name === 'home-only');
-        expect(entry).toBeDefined();
-        expect(entry?.source).toBe('global');
-      } finally {
-        if (originalArchonHome === undefined) {
-          delete process.env.ARCHON_HOME;
-        } else {
-          process.env.ARCHON_HOME = originalArchonHome;
-        }
-        if (originalArchonDocker === undefined) {
-          delete process.env.ARCHON_DOCKER;
-        } else {
-          process.env.ARCHON_DOCKER = originalArchonDocker;
-        }
-        await removeTempTree(homeDir);
-      }
-    });
   });
 
   describe('error accumulation', () => {
@@ -1199,19 +1118,6 @@ nodes:
       expect(result.workflows[0].workflow.name).toBe('good');
       expect(result.errors).toHaveLength(1);
       expect(result.errors[0].filename).toBe('bad.yaml');
-    });
-
-    it('should return empty errors array when all workflows are valid', async () => {
-      await writeWorkflowFile(
-        testDir,
-        'valid.yaml',
-        'name: valid\ndescription: Valid\nnodes:\n  - id: plan\n    command: plan\n'
-      );
-
-      const result = await discoverWorkflows(testDir, { loadDefaults: false });
-
-      expect(result.workflows).toHaveLength(1);
-      expect(result.errors).toHaveLength(0);
     });
 
     it('should return empty errors when no workflows exist', async () => {

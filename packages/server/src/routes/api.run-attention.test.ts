@@ -1,5 +1,6 @@
 import {
   mockGetWorkflowRun,
+  mockObserveRunOwner,
   mockListAttentionQueueRows,
   mockListWorkflowEvents,
   mockGetConversationById,
@@ -25,8 +26,10 @@ import {
   MOCK_RUNNING_RUN,
   makeDashboardWorkflowRun,
   makeApp,
+  TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect, mock, spyOn } from 'bun:test';
+import * as unfinishedRuns from '@archon/core/db/unfinished-runs';
 import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -107,6 +110,98 @@ describe('the attention queue over HTTP', () => {
   const other = attentionRun('run-other', { ci: 'other' });
   const pr = attentionRun('run-pr', { ci: 'pr' });
 
+  test('a stalled run is an item with its text, and no paused row to answer', async () => {
+    const stalled: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-stalled',
+      metadata: {
+        tool_call_attention: [
+          {
+            streamId: 'stream',
+            nodeId: 'inspect',
+            provider: 'codex',
+            toolCallId: 'call-1',
+            name: 'shell',
+            title: 'find / -name zod',
+            startedAt: '2026-12-07T02:30:00.000Z',
+            lastProgressAt: '2026-12-07T02:36:00.000Z',
+            raisedAt: '2026-12-07T03:06:00.000Z',
+            thresholdMs: 1_800_000,
+          },
+        ],
+      },
+    };
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(stalled),
+    ]);
+    const { app } = makeApp();
+    const list = await app.request('/api/runs/attention');
+    const body = runsNeedingAttentionResponseSchema.parse(await list.json());
+    expect(body.items).toMatchObject([
+      { kind: 'stalled', run: { id: 'run-stalled', node: 'inspect' }, calls: [{ name: 'shell' }] },
+    ]);
+    expect(body.runs).toEqual([]);
+    expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
+      'archon workflow end-turn run-stalled'
+    );
+    const withdraw = await app.request('/api/attention/withdraw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: body.items[0]?.ref }),
+    });
+    expect(withdraw.status).toBe(400);
+
+    // A process that died mid-call leaves the stall: only its `owner_lost` item shows the run.
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(stalled),
+    ]);
+    const unfinished = spyOn(unfinishedRuns, 'listUnfinishedRuns').mockResolvedValue([stalled]);
+    mockObserveRunOwner.mockImplementationOnce(async () => 'unreachable');
+    try {
+      const gone = runsNeedingAttentionResponseSchema.parse(
+        await (await makeApp().app.request('/api/runs/attention')).json()
+      );
+      expect(gone.items.map(item => item.kind)).toEqual(['owner_lost']);
+      expect(gone.runs).toEqual([]);
+    } finally {
+      unfinished.mockRestore();
+    }
+  });
+
+  test('a paused parent whose owner is gone is one item, with no row to answer beside it', async () => {
+    const parent: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-parent',
+      status: 'paused',
+      metadata: {
+        approval: { nodeId: 'parts', message: '', type: 'fan_out', childRunIds: ['run-child'] },
+      },
+    };
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(parent),
+    ]);
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === 'run-child'
+        ? // Finished: a parent paused on an unfinished sub-run is not listed, the sub-run is.
+          { ...MOCK_RUNNING_RUN, id, parent_run_id: parent.id, status: 'completed' }
+        : id === parent.id
+          ? parent
+          : null
+    );
+    const unfinished = spyOn(unfinishedRuns, 'listUnfinishedRuns').mockResolvedValue([parent]);
+    mockObserveRunOwner.mockImplementationOnce(async () => 'unreachable');
+    try {
+      const body = runsNeedingAttentionResponseSchema.parse(
+        await (await makeApp().app.request('/api/runs/attention')).json()
+      );
+      expect(body.items).toMatchObject([{ kind: 'owner_lost', run: { id: 'run-parent' } }]);
+      expect(body.runs).toEqual([]);
+    } finally {
+      unfinished.mockRestore();
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
+  });
+
   test('lists typed items with the console rows, filtered by label, and counts by label', async () => {
     mockListAttentionQueueRows.mockImplementation(async () => [
       makeDashboardWorkflowRun(other),
@@ -132,7 +227,7 @@ describe('the attention queue over HTTP', () => {
           id: 'run-other',
           occurrence: 'pause-run-other',
           fanOut: null,
-          context: { workingPath: '/tmp/worktrees/feature', branch: 'fix/ci' },
+          context: { workingPath: TEST_WORKTREE, branch: 'fix/ci' },
         },
       });
 
@@ -648,9 +743,13 @@ const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
 const mockListStoppedItemRuns = mock<
   typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
 >(async () => []);
+const mockListFailedObserverRuns = mock<
+  typeof import('@archon/core/db/item-stops')['listFailedObserverRuns']
+>(async () => []);
 mock.module('@archon/core/db/item-stops', () => ({
   ...realItemStops,
   listStoppedItemRuns: mockListStoppedItemRuns,
+  listFailedObserverRuns: mockListFailedObserverRuns,
 }));
 
 describe('stopped items over HTTP', () => {
@@ -691,6 +790,30 @@ describe('stopped items over HTTP', () => {
     status: 'completed',
     completed_outcome: 'waiting',
     metadata: { item_stopped: { summary: null } },
+  });
+
+  test('lists a failed observing run with the lines the console draws it from', async () => {
+    const observing = onItem('run-observing', 'inspect', {
+      status: 'failed',
+      metadata: { error: 'refused', observes_item: true, observer_failed: true },
+    });
+    mockListFailedObserverRuns.mockImplementation(async () => [observing]);
+    mockListAttentionQueueRows.mockImplementation(async () => []);
+    try {
+      const response = await makeApp().app.request('/api/runs/attention');
+      const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
+      expect(items).toMatchObject([
+        {
+          kind: 'observer_failed',
+          failedIn: { runId: 'run-observing' },
+          failed: { error: 'refused' },
+        },
+      ]);
+      expect(lines['observer-failed:run-observing']).toContain('inspect failed: refused');
+    } finally {
+      mockListFailedObserverRuns.mockImplementation(async () => []);
+      mockListAttentionQueueRows.mockReset();
+    }
   });
 
   test('lists each stop with the lines the CLI prints for it, its next step included', async () => {
@@ -982,6 +1105,9 @@ test('a linked refused start keeps the run that caused it in the body and its li
     const [refused] = items;
     if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
     expect(refused.start.causedBy).toEqual({ runId: 'run-member', workflow: 'stage-a' });
+    // The code stays the contract; its words come with it, so no reader needs the code list.
+    expect(refused.start.reason).toBe('no_default_provider');
+    expect(refused.start.reasonText).toBe('no default AI provider is set');
     expect(lines[refused.ref]).toContainEqual(
       expect.stringContaining('caused by run run-member (stage-a) on another item')
     );

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { UserAiPrefsError } from '../base-ai-profile';
 import { effortLevelSchema, rejectRetiredThinking } from './effort';
 
 export const TIER_NAMES = ['small', 'medium', 'large'] as const;
@@ -90,7 +91,20 @@ export const resolvedAiProfileSchema = z.object({
   aliases: rawAliasesConfigSchema,
 });
 
-export type ResolvedAiProfile = z.infer<typeof resolvedAiProfileSchema>;
+export type ResolvedAiProfile = z.infer<typeof resolvedAiProfileSchema> & {
+  /**
+   * Set when the user's preferences could not be used. `aliases` then holds only bindings
+   * above the user's, and looking up any other name throws this. In memory only: the
+   * schema drops it when a profile is recorded.
+   */
+  readonly userPrefsError?: UserAiPrefsError;
+  /**
+   * The names the user's preferences bind to something that cannot be used; looking one up
+   * throws its error. In memory only, as above, so a recorded profile keeps a tier or alias
+   * binding itself. A tier left to an unusable default has no binding in `aliases`.
+   */
+  readonly unusableUserBindings?: Readonly<Record<string, UserAiPrefsError>>;
+};
 
 export const runModelBindingsMetadataSchema = z.object({
   overrides: resolvedRunModelOverridesSchema,

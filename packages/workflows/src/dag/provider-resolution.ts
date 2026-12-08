@@ -573,7 +573,7 @@ function buildNodeConfig(
   workflowLevelOptions: ProviderResolutionContext['workflowLevelOptions'],
   caps: ProviderCapabilities,
   declaredEffort: EffortLevel | undefined,
-  { agents, fallbackModel }: NodeAiFields
+  { agents }: NodeAiFields
 ): NodeConfig {
   return {
     nodeId: node.id,
@@ -600,9 +600,6 @@ function buildNodeConfig(
     effort: caps.effortControl ? declaredEffort : undefined,
     sandbox: node.sandbox ?? workflowLevelOptions.sandbox,
     betas: node.betas ?? workflowLevelOptions.betas,
-    output_format: node.output_format,
-    maxBudgetUsd: node.maxBudgetUsd,
-    fallbackModel,
     settingSources: node.settingSources,
   };
 }
@@ -636,9 +633,8 @@ async function warnIgnoredFields(
  * `assistants.<provider>.modelReasoningEffort` from config.yaml never enters nodeConfig,
  * so it stays the fallback.
  *
- * Providers clamp a rung their SDK lacks (`ultra` → `max` on Claude/Pi), and this reports the declared rung rather than the clamped one — consistent
- * across providers, and no longer able to name a field the provider ignored, which was
- * the #2395 failure mode.
+ * Providers clamp a rung their SDK lacks (`ultra` → `max` on Claude/Pi); this reports the
+ * declared rung rather than the clamped one, consistently across providers (#2395).
  */
 function reportedEffort(
   nodeConfig: NodeConfig,

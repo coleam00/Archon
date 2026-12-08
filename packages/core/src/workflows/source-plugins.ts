@@ -12,6 +12,7 @@ import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-sta
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { createLogger } from '@archon/paths';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { configProblems, declaredReads } from './declared-reads';
 import {
   type BundledSourcePlugins,
@@ -585,28 +586,28 @@ export function createItemWaitObserver(input: {
         throw error;
       }
     };
+    const unnamed = (subject: string, remote: string): Error =>
+      new Error(`No open wait ${subject} of '${maskRemoteCredentials(remote)}'`);
     const guarded: SourceForgeReader = {
       commitChecks: async request => {
         const key = JSON.stringify(['commit', request.remote, request.revision]);
         if (!commits.has(JSON.stringify([request.remote, request.revision])))
-          throw new Error(`No open wait names commit '${request.revision}' of '${request.remote}'`);
+          throw unnamed(`names commit '${request.revision}'`, request.remote);
         return call(key, () => forge.commitChecks(request));
       },
       prReviews: async request => {
         const key = JSON.stringify(['pr', request.remote, String(request.number)]);
         if (!namesPullRequest(request.remote, request.number))
-          throw new Error(
-            `No open wait is on pull request ${String(request.number)} of '${request.remote}'`
-          );
+          throw unnamed(`is on pull request ${String(request.number)}`, request.remote);
         return call(key, () => forge.prReviews(request));
       },
       prChecks: async request => {
         const { remote, number, revision } = request;
         const key = JSON.stringify(['pr-checks', remote, String(number), revision]);
         if (!namesPullRequest(remote, number))
-          throw new Error(`No open wait is on pull request ${String(number)} of '${remote}'`);
+          throw unnamed(`is on pull request ${String(number)}`, remote);
         if (!commits.has(JSON.stringify([remote, revision])))
-          throw new Error(`No open wait names commit '${revision}' of '${remote}'`);
+          throw unnamed(`names commit '${revision}'`, remote);
         return call(key, () => forge.prChecks(request));
       },
       issuesWithLabel: async request => {

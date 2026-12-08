@@ -25,7 +25,7 @@ import {
   type RepoRef,
 } from '@archon/forge';
 import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
-import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { ForgeConfigError, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
 import { listItemRulings } from '@archon/core/db/item-rulings';
@@ -104,6 +104,8 @@ export type TrackerState = 'active' | 'misconfigured';
 export interface TrackerProblem {
   errorKind: string;
   unsupported?: string[];
+  /** Why Archon refuses the forge config, when that is the problem. */
+  message?: string;
 }
 
 /** One comment a pass wrote, by the item's key and the comment's marker. */
@@ -205,7 +207,13 @@ export class ItemTracker {
       check = await this.forge.check({ host: repo.data.host, operations: [UPSERT_OPERATION] });
     } catch (err) {
       this.log.error({ err, project: project.project }, 'item_tracker.check_failed');
-      return { problem: { errorKind: 'check_failed' } };
+      // Only a config refusal is known to hold no secret or forge text; the log has any other cause.
+      return {
+        problem: {
+          errorKind: 'check_failed',
+          ...(err instanceof ForgeConfigError ? { message: err.message } : {}),
+        },
+      };
     }
     if (check.ok) return { repo: repo.data };
     return {

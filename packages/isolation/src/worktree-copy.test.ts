@@ -3,38 +3,9 @@ import * as fs from 'fs/promises';
 import type { Stats } from 'fs';
 import { join } from 'path';
 
-import {
-  parseCopyFileEntry,
-  copyWorktreeFile,
-  copyWorktreeFiles,
-  isPathWithinRoot,
-} from '@archon/isolation';
+import { copyWorktreeFile, copyWorktreeFiles, isPathWithinRoot } from '@archon/isolation';
 
 describe('worktree-copy', () => {
-  describe('parseCopyFileEntry', () => {
-    test('parses simple filename', () => {
-      const result = parseCopyFileEntry('.env');
-      expect(result).toEqual({ source: '.env', destination: '.env' });
-    });
-
-    test('trims whitespace', () => {
-      const result = parseCopyFileEntry('  .env  ');
-      expect(result).toEqual({ source: '.env', destination: '.env' });
-    });
-
-    test('treats arrow literally (no rename syntax)', () => {
-      const result = parseCopyFileEntry('file-with->arrow.txt');
-      expect(result).toEqual({
-        source: 'file-with->arrow.txt',
-        destination: 'file-with->arrow.txt',
-      });
-    });
-
-    test('throws on empty string', () => {
-      expect(() => parseCopyFileEntry('')).toThrow('Copy entry cannot be empty');
-    });
-  });
-
   describe('isPathWithinRoot', () => {
     // Unix-style paths
     test('returns true for simple file in root', () => {
@@ -310,26 +281,6 @@ describe('worktree-copy', () => {
       expect(result).toHaveLength(2);
       expect(copyFileSpy).toHaveBeenCalledTimes(1);
       expect(cpSpy).toHaveBeenCalledTimes(1);
-    });
-
-    // Parse error handling
-    test('continues processing after invalid config entry', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
-
-      const result = await copyWorktreeFiles('/repo', '/worktree', [
-        '', // Invalid - empty
-        '.env', // Valid
-        '   ', // Invalid - whitespace only
-        '.vscode/settings.json', // Valid
-      ]);
-
-      // Should have only the 2 valid entries
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({ source: '.env', destination: '.env' });
-      expect(result[1]).toEqual({
-        source: '.vscode/settings.json',
-        destination: '.vscode/settings.json',
-      });
     });
 
     test('skips entries with path traversal', async () => {

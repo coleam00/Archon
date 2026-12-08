@@ -57,6 +57,13 @@ export const RELEASE_LOCK_REASON = 'archon: worktree release in progress';
 export const CREATION_MARKER = 'archon-creation-id';
 
 /**
+ * File in a created worktree's Git directory, present when Archon added the
+ * worktree's global safe.directory entry. Destroying the worktree removes that
+ * entry, and only that one: an entry the operator or another tool added stays.
+ */
+export const SAFE_DIRECTORY_MARKER = 'archon-safe-directory';
+
+/**
  * Ceiling for a single git subprocess in worktree operations (create/fetch/checkout/remove/branch-delete).
  * Generous enough for repos with heavy post-checkout hooks (lint/install) while still catching genuine
  * hangs (e.g. credential prompts in non-TTY, stalled network fetches). See #1119, #1029.

@@ -12,6 +12,9 @@ import {
 import type { ProviderEvent } from '@archon/provider-contract';
 import { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '../schemas/worktree-setup';
+import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
+
+export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
 export const NODE_LIFECYCLE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
@@ -46,6 +49,46 @@ export function foldActiveNodeIds(
   else active.delete(stepName);
 }
 
+/** A node that is active and waiting for a provider slot, by `foldQueuedNodes`. */
+export interface QueuedNode {
+  node_id: string;
+  provider: string;
+}
+
+/**
+ * Fold one event into `queued` (step to provider): a `provider_slot_wait` that is `waiting`
+ * queues its step, and its `admitted`, or any lifecycle event of the step, unqueues it. Read
+ * with the active set from `foldActiveNodeIds`, so a wait left by an ended node never counts.
+ */
+export function foldQueuedNodes(
+  queued: Map<string, string>,
+  stepName: string | null,
+  eventType: string,
+  data: unknown
+): void {
+  if (!stepName) return;
+  if (eventType !== PROVIDER_SLOT_WAIT_EVENT_TYPE) {
+    if ((NODE_LIFECYCLE_EVENT_TYPES as readonly string[]).includes(eventType))
+      queued.delete(stepName);
+    return;
+  }
+  // A state a newer binary added is not one this build can place; it leaves the step as it was.
+  const wait = providerSlotWaitEventDataSchema.safeParse(data);
+  if (!wait.success) return;
+  if (wait.data.state === 'waiting') queued.set(stepName, wait.data.provider);
+  else queued.delete(stepName);
+}
+
+/** The active steps of `queued`, as a run listing carries them. */
+export function queuedNodesOf(
+  queued: ReadonlyMap<string, string>,
+  active: ReadonlySet<string>
+): QueuedNode[] {
+  return [...queued]
+    .filter(([step]) => active.has(step))
+    .map(([node_id, provider]) => ({ node_id, provider }));
+}
+
 export const DURABLE_WORKFLOW_EVENT_TYPES = [
   ...NODE_STATE_EVENT_TYPES,
   ...WORKTREE_SETUP_EVENT_TYPES,
@@ -78,6 +121,9 @@ export const WORKFLOW_EVENT_TYPES = [
   'workflow.checkout_shared',
   ...DURABLE_WORKFLOW_EVENT_TYPES,
   'node_retry_scheduled',
+  // #2817 — a node's provider attempt waited for a slot under the provider's concurrency cap,
+  // then took one. `data` is `providerSlotWaitEventDataSchema`; `foldQueuedNodes` reads it.
+  PROVIDER_SLOT_WAIT_EVENT_TYPE,
   // One per call of a tool an agent node declares under `tools:`. A record of the call,
   // not node state: resume does not read it.
   'script_tool_call',

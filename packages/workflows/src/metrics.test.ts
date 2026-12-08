@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, test } from 'bun:test';
-import { makeRun } from './engine-contract-fixtures';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { makeRun, opsCwd } from './engine-contract-fixtures';
+
+// `makeRun` gives each run a real checkout; this file removes it.
+afterAll(() => removeTempTree(opsCwd()));
 import { readTerminalEvents } from './metrics-steps';
 import {
   MetricsByModelNodeError,
@@ -82,6 +86,7 @@ function listed(run: WorkflowRun): DashboardWorkflowRun {
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
+    queued_nodes: [],
     current_step_name: null,
     total_steps: null,
     current_step_status: null,

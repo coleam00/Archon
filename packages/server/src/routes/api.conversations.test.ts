@@ -95,6 +95,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunForAttention: mock(async () => null),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
 }));
@@ -303,9 +304,7 @@ describe('PATCH /api/conversations/:id', () => {
 });
 
 describe('POST /api/conversations', () => {
-  const mockWebAdapter = {
-    setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
-  } as unknown as WebAdapter;
+  const mockWebAdapter = {} as unknown as WebAdapter;
 
   test('creates conversation and returns auto-generated conversationId', async () => {
     const app = new OpenAPIHono();
@@ -358,7 +357,6 @@ describe('POST /api/conversations with message (atomic create+send)', () => {
   } as unknown as ConversationLockManager;
 
   const mockWebAdapter = {
-    setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
     emitLockEvent: mock((_convId: string, _locked: boolean) => {}),
     emitSSE: mock(async (_convId: string, _data: string) => {}),
   } as unknown as WebAdapter;
@@ -449,9 +447,7 @@ describe('POST /api/conversations with message (atomic create+send)', () => {
   });
 
   test('still works without message (backward compatible)', async () => {
-    const simpleWebAdapter = {
-      setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
-    } as unknown as WebAdapter;
+    const simpleWebAdapter = {} as unknown as WebAdapter;
 
     const app = new OpenAPIHono({ defaultHook: validationErrorHook });
     registerApiRoutes(app, simpleWebAdapter, {} as ConversationLockManager);

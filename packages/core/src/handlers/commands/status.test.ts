@@ -60,7 +60,8 @@ describe('CommandHandler', () => {
       test.each([
         ['https://user:secret@gitlab.example/org/repo.git?token=secret#secret', 'gitlab.example'],
         ['https://user:secret@github.com/org/repo?token=secret', 'github.com'],
-        ['ssh://secret@gitlab.example:2222/org/repo.git', 'gitlab.example:2222'],
+        ['ssh://secret@gitlab.example:2222/org/repo.git', 'gitlab.example'],
+        ['https://me@secret.example:secret@github.com/org/repo', 'github.com'],
         ['secret@github.com:org/repo.git', 'github.com'],
         ['/local/repo', 'local repository'],
         ['https://gitlab.example/org/path-secret/repo.git', 'gitlab.example'],
@@ -68,6 +69,7 @@ describe('CommandHandler', () => {
         ['secret@gitlab.example:org/path-secret/repo.git', 'gitlab.example'],
         ['file:///local/path-secret/repo', 'local repository'],
         ['invalid-secret', 'repository identity unavailable'],
+        ['git@github.com?token=secret:org/repo', 'repository identity unavailable'],
       ])('shows a credential-free repository identity for %s', async (remote, identity) => {
         mockGetCodebase.mockResolvedValue(makeCodebase({ repository_url: remote }));
         mockListCodebases.mockResolvedValueOnce([makeCodebase({ repository_url: remote })]);

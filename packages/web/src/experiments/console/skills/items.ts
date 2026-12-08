@@ -1,8 +1,11 @@
 import type { components } from '@/lib/api.generated';
 import { requestJson } from '../lib/http';
 
-/** An item as the engine reads it; `standing` says where it is and whether it is open. */
-export type ItemRead = components['schemas']['ItemRead'];
+/**
+ * An item as the window lists it; `standing` says where it is and whether it is open. A read of
+ * one item (`getItem`) has the same fields and more.
+ */
+export type ItemRead = components['schemas']['WindowItem'];
 export type PackGraph = components['schemas']['PackGraph'];
 
 export type ItemState = ItemRead['standing']['state'];

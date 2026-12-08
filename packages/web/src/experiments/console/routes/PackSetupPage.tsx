@@ -116,8 +116,9 @@ function ProviderCheck(): ReactElement | null {
 }
 
 /**
- * When the wake watcher last read, and what it reported failing, in the record's own facts.
- * A record that exists but does not read (`lastPassUnreadable`) says so, not "never".
+ * When the wake watcher last read, what it reported failing, and the last time a watcher
+ * process died, in the record's own facts. A record that exists but does not read
+ * (`lastPassUnreadable`) says so, not "never".
  */
 export function watcherLine(
   observing: Pick<Observing, 'lastPass' | 'lastPassUnreadable'>,
@@ -127,13 +128,22 @@ export function watcherLine(
   if (lastPassUnreadable !== null)
     return `The wake watcher's last-pass record could not be read: ${lastPassUnreadable}`;
   if (lastPass === null) return 'The wake watcher has never recorded a pass on this install.';
+  const { lastExit } = lastPass;
+  const exit =
+    lastExit === undefined
+      ? ''
+      : ` A watcher (pid ${String(lastExit.pid)}) exited with code ${String(lastExit.code)} ${relativeTime(lastExit.at, now)}: ${lastExit.reason}`;
+  return `${passLine(lastPass, now)}${exit}`;
+}
+
+function passLine(lastPass: NonNullable<Observing['lastPass']>, now: number): string {
   const read = `The wake watcher last read ${relativeTime(lastPass.at, now)}`;
   const failed = Object.values(lastPass.parts).flatMap(part =>
     part === undefined || part.ok ? [] : part.errors
   );
-  if (!lastPass.ok) return `${read}, and that pass failed: ${failed.join('; ')}`;
+  if (!lastPass.ok) return `${read}, and that pass failed: ${failed.join('; ')}.`;
   if (lastPass.lastFailure === undefined) return `${read}.`;
-  return `${read}. It failed a pass ${relativeTime(lastPass.lastFailure.at, now)}: ${lastPass.lastFailure.errors.join('; ')}`;
+  return `${read}. It failed a pass ${relativeTime(lastPass.lastFailure.at, now)}: ${lastPass.lastFailure.errors.join('; ')}.`;
 }
 
 /**

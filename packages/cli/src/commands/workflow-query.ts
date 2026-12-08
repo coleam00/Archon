@@ -1,3 +1,4 @@
+import { formatAge } from '@archon/paths/duration';
 import {
   listedRunThroughput,
   printModelThroughput,
@@ -14,7 +15,10 @@ import { itemReadLines } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { servedHosts } from '../utils/install-hosts';
-import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
+import {
+  activeNodeLabels,
+  type DashboardWorkflowRun,
+} from '@archon/workflows/schemas/workflow-run-listing';
 import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
 import { heldStartLine, readHeldStarts } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
@@ -30,7 +34,7 @@ import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { formatAge, getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -473,7 +477,7 @@ async function listRecentRuns(
   for (const run of result.runs) {
     printListedRunThroughput(run.id, report?.runs);
     const activeNodes =
-      run.active_nodes.length > 0 ? ` · active node(s): ${run.active_nodes.join(', ')}` : '';
+      run.active_nodes.length > 0 ? ` · active node(s): ${activeNodeLabels(run).join(', ')}` : '';
     console.log(
       `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
     );

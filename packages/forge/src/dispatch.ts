@@ -25,7 +25,7 @@ import {
   type PluginDiscovery,
   type SourcePlugin,
 } from './discovery';
-import { normalizeHost, type ForgePluginConfig } from './plugin-config';
+import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { runPluginProcess, type PluginProcessResult } from './plugin-process';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
@@ -151,6 +151,7 @@ function retainHostClaim(response: ForgeResponse, host: string, claim: string): 
 }
 
 function discoveryFailure(error: unknown): ForgeError {
+  if (error instanceof ForgeConfigError) return { kind: 'process_failed', message: error.message };
   return error instanceof PluginDiscoveryError
     ? { kind: error.kind, message: error.message }
     : { kind: 'process_failed', message: 'forge plugin discovery failed' };
@@ -697,6 +698,7 @@ async function runOperation(
     forge: plugin.metadata.forge,
     stdin: JSON.stringify(request),
     token,
+    remote: request.op === 'resolve' ? request.remote : null,
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,

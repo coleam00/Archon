@@ -335,7 +335,7 @@ A key that resolves is only usable; only a model request proves the vendor accep
 
 The `small`, `medium` and `large` tiers map to a provider and model. Only `claude` and `codex` have built-in tier defaults; every other provider must configure each tier it uses. Set tiers and `@alias` references in the console's **Model Tiers** and **Model Aliases** sections, with `archon ai tier set` and `archon ai alias set`, or in the `tiers:` and `aliases:` blocks described in [Configuration](/reference/configuration/). These need no encryption key.
 
-When you are signed in to the web UI, those sections and **Defaults** have a **This install / Just me** toggle. Just-me settings are stored in Archon's database and win over the install config for runs and chats you start. The CLI equivalent is `--scope user`:
+When you are signed in to the web UI, those sections and **Defaults** have a **This install / Just me** toggle. Just-me settings are stored in Archon's database and apply only to runs and chats you start. Your tiers and aliases win over the install config. Your default covers chat and, when it is `claude` or `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant; other providers have no built-in tiers. It never supplies a workflow node's provider directly: when the node, its workflow and the run's `--config` give none, the node uses the install or repo default. The CLI equivalent is `--scope user`:
 
 ```bash
 archon ai tier set large claude opus --scope user
@@ -343,6 +343,8 @@ archon ai default pi openrouter/minimax/minimax-m2 --scope user   # pin your cha
 ```
 
 Chat picks its provider from your personal default, then the conversation's recorded assistant, then the install default. Its model is your personal pin when the pin's provider matches, then the configured `large` tier (yours, then repo, then global), then `assistants.<provider>.model` when no `large` tier is configured, then the built-in default. If chat asks for `large` and only another tier is configured, Archon uses the nearest one and says which. Workflow nodes ignore the chat pin; `model: large` always means the tier.
+
+When your just-me settings cannot be read, or a stored one is not valid, Archon refuses the run, dry run, validation or chat message that needs them and names the command that fixes them. It does not continue on the install config. See [`ai`](/reference/cli/#ai).
 
 For a single run, `archon workflow run --model <name>=<spec>` or the console's **Start a new run** card rebinds named tiers or aliases without touching shared config. See [`workflow run`](/reference/cli/#workflow-run-name-message).
 

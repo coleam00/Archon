@@ -31,7 +31,9 @@ const run: WorkflowRun = {
   item_id: null,
 };
 const close = mock(async () => {});
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
 mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: async () => ({ close }),
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));

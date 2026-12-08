@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { activeWorkflowPathHolderCondition, liveRunCondition } from './workflow-run-reads';
+import { liveRunCondition } from './workflow-run-reads';
+import { readReusableCheckouts } from './reusable-checkouts';
+import { holdsCheckout } from '@archon/workflows/checkout-rule';
 import {
   capacityWaiters,
   recordedResourceCapacity,
   heldCheckouts,
-  type ReusableCheckout,
   type ResourceSlotOccupancy,
   type QueuedStart,
 } from '@archon/workflows/resource-start-store';
@@ -14,6 +15,7 @@ import {
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
+import { decideStart, type RunLimitFact } from '@archon/workflows/start-admission';
 import { itemHolder, itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
 import { InstallHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
 import { toHydratedTimestamp } from './timestamps';
@@ -176,14 +178,17 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
  * limit: a start cancelled while it waits learns that from the claim.
  *
  * This owns how a claim takes the admission lock, and so which decision is made under it. A
- * hand start with no item, on an install with no run limit, is decided by the hold alone: it
- * holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
+ * hand start of a `mutates_checkout: false` workflow with no item, on an install with no run
+ * limit, is decided by the hold alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
  * other, and the hold's writers take it exclusive, so none commits after the hold. Every other
- * claim decides under the exclusive lock, as every other admission point does.
+ * claim decides under the exclusive lock, as every other admission point does. A run that
+ * `mutatesCheckout` is also decided by the checkout rule (`claimCheckout`), so it always takes
+ * the lock exclusive.
  */
 export async function claimAdmissionRefusal(
   query: TransactionQuery,
-  runId: string
+  runId: string,
+  mutatesCheckout: boolean
 ): Promise<InstallHeldError | WorkflowItemHeldError | RunLimitError | undefined> {
   const run = (
     await query<{ item_id: string | null }>(
@@ -194,7 +199,7 @@ export async function claimAdmissionRefusal(
     )
   ).rows[0];
   if (run !== undefined) {
-    if (run.item_id === null && (await shareAdmissionWithoutLimit(query)))
+    if (!mutatesCheckout && run.item_id === null && (await shareAdmissionWithoutLimit(query)))
       return holdRefusal(query);
     await lockAdmission(query);
     const held = await holdRefusal(query);
@@ -298,27 +303,44 @@ export async function readRunLimit(
 }
 
 /**
- * The one rule for whether run `runId` may execute now under the run limit: it passes while
- * its tree already counts (`countedTrees`), since it executes inside its tree's place, and
- * otherwise needs `live < limit`. Every admission point asks it: a hand start's claim or
- * resource admission, a sub-run's creation (asked for its parent), every resume and a
- * cancelled sub-run's recovery. An admitted root, any sub-run of a counted tree, and a paused
- * root therefore pass; a hand start, a failed tree's resume, and a sub-run created or recovered
- * after its whole tree ended need room. The caller asks only for a run it is about to make
- * execute or create. Takes `lockAdmission` only when a
- * limit is set, so an install without one decides claims and resumes as it did before.
+ * The run limit as run `runId` meets it (`decideStart`): absent while its tree already counts
+ * (`countedTrees`), since it executes inside its tree's place, and when no limit is set. An
+ * admitted root, any sub-run of a counted tree, and a paused root therefore pass; a hand start,
+ * a failed tree's resume, and a sub-run created or recovered after its whole tree ended need
+ * room. Without a `runId`, the fact for a new start, which no tree holds yet. Takes
+ * `lockAdmission` only when a limit is set, so an install without one decides claims and
+ * resumes as it did before. A config that cannot be read is carried, not thrown.
+ */
+export async function runLimitFact(
+  query: TransactionQuery,
+  runId?: string
+): Promise<RunLimitFact | undefined> {
+  let limit: number | undefined;
+  try {
+    limit = await loadRunLimit();
+  } catch (error) {
+    return { unreadable: error };
+  }
+  if (limit === undefined) return undefined;
+  await lockAdmission(query);
+  const trees = await countedTrees(query);
+  const root = runId === undefined ? undefined : await treeRoot(query, runId);
+  if (root !== undefined && trees.includes(root)) return undefined;
+  return { limit, live: trees.length, oldest: trees[0] };
+}
+
+/**
+ * Whether the run limit refuses run `runId` now (`runLimitFact`). Every admission point that
+ * does not yet decide through `decideStart` asks it: a hand start's claim, a sub-run's creation
+ * (asked for its parent), every resume and a cancelled sub-run's recovery. The caller asks only
+ * for a run it is about to make execute or create.
  */
 export async function runLimitRefusal(
   query: TransactionQuery,
   runId: string
 ): Promise<RunLimitError | undefined> {
-  const limit = await loadRunLimit();
-  if (limit === undefined) return undefined;
-  await lockAdmission(query);
-  const trees = await countedTrees(query);
-  const root = await treeRoot(query, runId);
-  if (root !== undefined && trees.includes(root)) return undefined;
-  return trees.length >= limit ? new RunLimitError({ limit, live: trees.length }) : undefined;
+  const held = decideStart({ runLimit: await runLimitFact(query, runId) });
+  return held?.holds === 'run-limit' ? new RunLimitError(held.runLimit) : undefined;
 }
 
 /**
@@ -548,7 +570,7 @@ export async function removeResourceSlotHolder(
 /**
  * Whether admitting the pending run now would certainly find its slot full, read without a
  * transaction (`ResourceStartStore.pendingRunSlotFull`). Live holders that fill the capacity
- * block every admission `resourceStartBlocker` decides, whatever else the slot holds.
+ * block every admission `decideStart` decides, whatever else the slot holds.
  *
  * Waiting hand starts are not queued among themselves: the first check after a slot frees takes
  * it. A release counts once it commits, wherever it runs, so a check that overlaps it can find
@@ -575,13 +597,13 @@ export async function pendingRunSlotFull(input: {
  * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
  * hold, the items with priority, and the queued start requests in queue order
  * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race
- * their admission.
+ * their admission. The checkouts of `sharers` are left out: the start works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
   resource: string,
   capacity: number,
-  options: { readOnly?: boolean } = {}
+  options: { readOnly?: boolean; sharers?: ReadonlySet<string> } = {}
 ): Promise<ResourceSlotOccupancy> {
   const holders = await liveResourceSlotHolders(query, resource, options);
   const holding = new Set(holders.filter(holder => holder.kind === 'run').map(holder => holder.id));
@@ -593,23 +615,16 @@ export async function resourceStartOccupancy(
     launch: unknown;
     resource_key: string | null;
     foreign_membership: boolean | number;
-    holds_path: boolean | number;
   }>(
-    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key, w.holds_path,
+    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key,
        EXISTS (
          SELECT 1 FROM remote_agent_resource_slot_holders h
           WHERE h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
             AND h.resource_key <> $1
        ) AS foreign_membership
-       FROM (
-         SELECT *, ${activeWorkflowPathHolderCondition()} AS holds_path FROM remote_agent_workflow_runs
-       ) w
+       FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
       WHERE ${liveRunCondition('w')}
-        AND (q.resource_key = $1 OR w.holds_path OR EXISTS (
-          SELECT 1 FROM remote_agent_resource_slot_holders h
-           WHERE h.resource_key = $1 AND h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
-        ))
       ORDER BY w.started_at, w.id`,
     [resource]
   );
@@ -634,13 +649,17 @@ export async function resourceStartOccupancy(
       launch: parseLaunch(row.launch),
     };
   });
-  const reusable = await query<ReusableCheckout>(
-    `SELECT codebase_id AS "codebaseId", workflow_id AS branch, working_path AS "workingPath"
-       FROM remote_agent_isolation_environments WHERE status = 'active' AND workflow_type = 'task'`
-  );
+  const reusable = await readReusableCheckouts(query);
   let unknownForeignCheckoutHolder: string | undefined;
   const foreign = live.rows
-    .filter(row => !isLocal(row) && row.holds_path)
+    .filter(
+      row =>
+        !isLocal(row) &&
+        holdsCheckout({
+          status: row.status,
+          admitted: row.resource_key !== null || Boolean(row.foreign_membership),
+        })
+    )
     .map(row => {
       const run = { id: String(row.id), working_path: row.working_path };
       if (row.launch === null) {
@@ -664,6 +683,7 @@ export async function resourceStartOccupancy(
         return run;
       }
     });
+  const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
   for (const row of queued.rows) {
@@ -681,13 +701,13 @@ export async function resourceStartOccupancy(
   }
   return {
     capacity,
-    reusableCheckouts: reusable.rows,
+    reusableCheckouts: reusable,
     holders,
     waiters: capacityWaiters(liveRuns.filter(run => !holding.has(run.id))),
     queue,
     queueError,
-    heldCheckouts: heldCheckouts(liveRuns, reusable.rows),
-    foreignHeldCheckouts: heldCheckouts(foreign, reusable.rows),
+    heldCheckouts: heldCheckouts(liveRuns.filter(keepsOut), reusable),
+    foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
     unknownForeignCheckoutHolder,
     heldItems: itemHolders(await liveItemRuns(query)),
     priorityItems: await readPriorityItems(query),

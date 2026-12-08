@@ -39,7 +39,7 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * `state`, the first that holds:
  * - `stopped`, when attention lists work on the item that nothing moves (`nothingMovesIt`):
  *   its owner is provably gone, or the continuation host gave up on it; `runId` names that
- *   run, when the question names one.
+ *   run, when the question names one of the item's own.
  * - `running`: a run of the item is running.
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
@@ -113,11 +113,16 @@ export function itemStanding(facts: {
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
   // A stop, a refused start and work nothing moves take no answer: they need a decision, so they
-  // do not make the item wait. Every other question is one the item waits on.
+  // do not make the item wait. Every other question, but for the two kinds below, is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
-  const asked = facts.questions.some(question => !needsDecision(question));
+  // A stalled run is still running, and a failed run that observes the item is no step of it:
+  // neither says anything about where the item stands.
+  const asked = facts.questions.some(
+    question =>
+      question.kind !== 'stalled' && question.kind !== 'observer_failed' && !needsDecision(question)
+  );
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
   // A start refused before launch; one refused at its start limit is not: the limit is the
@@ -146,8 +151,10 @@ export function itemStanding(facts: {
   })();
   // A failed item stands at the run its stop names, which may be an observing run, or one a
   // later run followed when its outcome is unknown.
-  // An item whose owner is gone stands at the run attention names, when one does.
-  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lost?.run?.id;
+  // An item whose owner is gone stands at the run attention names, when that is one of the
+  // item's own; a sub-run is not, and its item stays where its steps have it.
+  const lostRun = runs.find(run => run.id === lost?.run?.id);
+  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lostRun?.id;
   const standingAt = namedId === undefined ? at : runs.find(run => run.id === namedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;

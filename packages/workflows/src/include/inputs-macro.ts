@@ -23,11 +23,8 @@ import { IncludeExpansionError } from './expansion-error';
  * `$node.output` reference; it deliberately remains unresolved for the executor's existing
  * runtime substitution pass.
  *
- * This walks the same field set as rewriteNodeOutputRefs. It was deliberately a SUPERSET
- * until #1764 — it added systemPrompt and agents.*, which took include inputs but had no
- * runtime substitution pass — and that asymmetry is exactly what made a workflow using
- * `$INPUTS.<name>` in a `systemPrompt:` resolve when composed and stay literal standalone
- * (#2476). Those fields are ordinary runtime surfaces now, so the two sets agree.
+ * This walks the same field set as rewriteNodeOutputRefs: a field one walks and the other
+ * skips resolves differently composed and standalone (#2476).
  *
  * The asymmetry in FAILURE MODE remains, and is why a missed surface matters more here:
  *

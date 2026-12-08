@@ -2,10 +2,12 @@ const attentionBodies = {
   gate: 'Waiting for your decision',
   attention: 'Needs attention',
   terminal: 'Run finished',
+  stalled: ({ nodeId, tools }) => `No progress at ${nodeId}: ${tools.join(', ')} still open`,
 };
 
 self.addEventListener('push', event => {
-  const { runId, workflowName, kind } = event.data.json();
+  const payload = event.data.json();
+  const { runId, workflowName, kind } = payload;
   if (
     typeof runId !== 'string' ||
     typeof workflowName !== 'string' ||
@@ -13,9 +15,10 @@ self.addEventListener('push', event => {
   ) {
     throw new Error('Invalid attention push');
   }
+  const body = attentionBodies[kind];
   event.waitUntil(
     self.registration.showNotification(workflowName, {
-      body: attentionBodies[kind],
+      body: typeof body === 'function' ? body(payload) : body,
       tag: runId,
       data: { runId },
     })

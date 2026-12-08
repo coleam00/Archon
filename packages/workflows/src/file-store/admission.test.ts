@@ -669,7 +669,6 @@ async function corruptRequest(
 for (const corruption of ['launch', 'json', 'missing'] as const) {
   for (const status of [
     'pending',
-    'expired-pending',
     'running',
     'paused',
     'completed',
@@ -686,8 +685,9 @@ for (const corruption of ['launch', 'json', 'missing'] as const) {
       const active = status === 'pending' || status === 'running' || status === 'paused';
       await commitModule.commit(root, [id], async runs => {
         const run = runs.get(id)!;
-        run.status = status === 'expired-pending' ? 'pending' : status;
-        run.started_at = new Date(Date.now() - (status === 'expired-pending' ? 600_000 : 0));
+        run.status = status;
+        // Age never releases a hold.
+        run.started_at = new Date(Date.now() - 600_000);
         run.working_path = '/test';
         return { result: undefined, changes: { runs: [{ run }] } };
       });

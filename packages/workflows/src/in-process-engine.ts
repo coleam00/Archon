@@ -1,3 +1,4 @@
+import { resolveCheckoutPath } from './checkout-path';
 import type { ExecuteWorkflowOptions } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
@@ -24,7 +25,12 @@ import type { WorkflowDeps } from './deps';
 import type { WorkflowExecutionResult } from './schemas';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { resolveRunExecutionMode } from './container-context';
-import { executionClaim } from './store';
+import {
+  assertResumeCheckoutExists,
+  checkoutUse,
+  executionClaim,
+  movedCheckoutRefusal,
+} from './store';
 
 function rejectOptions(
   options: ExecuteWorkflowOptions | undefined,
@@ -65,6 +71,9 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
 
   async resume(input: WorkflowResumeInput): Promise<WorkflowResumeAdmission> {
     rejectOptions(input.options, RESUME_FORBIDDEN_OPTIONS, 'resume');
+    // Every surface resumes through here, so a run whose checkout is gone is refused once,
+    // before anything claims it.
+    assertResumeCheckoutExists(input.run);
     const continuation = await resolveContinuationWorkflow(this.deps, input.run, input.cwd);
     let workflow = continuation?.workflow;
     if (!workflow) {
@@ -80,13 +89,26 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
       workflow = input.legacyWorkflow;
     }
-    const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor);
+    const at = await resolveCheckoutPath(this.deps.store, input.cwd, input.run.working_path);
+    const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor, {
+      ...checkoutUse(workflow),
+      workingPath: at.path,
+      spellings: at.spellings,
+    });
 
     let context: Pick<WorkflowResumeInput, 'cwd' | 'options'> = input;
     if (input.prepareExecution) {
       try {
         context = await input.prepareExecution(structuredClone(hydrated.preCreatedRun));
         rejectOptions(context.options, RESUME_FORBIDDEN_OPTIONS, 'resume');
+        const { preCreatedRun } = hydrated;
+        const prepared = await resolveCheckoutPath(
+          this.deps.store,
+          context.cwd,
+          preCreatedRun.working_path
+        );
+        const moved = movedCheckoutRefusal(preCreatedRun, prepared.path, prepared);
+        if (moved) throw moved;
         resolveRunExecutionMode(
           context.options?.execContext,
           context.options?.container,

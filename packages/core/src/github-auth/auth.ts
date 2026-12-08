@@ -7,9 +7,10 @@
  *      id — doesn't lock us into the stale id for the full hour). An expired
  *      entry still serves as fallback when the re-lookup fails with a 5xx or
  *      network error.
- *   2. tokenCache:   `installationId → CachedInstallationToken` (1h GitHub TTL,
- *      we refresh 5min before expiry on access). Used for clone credentials
- *      and the /internal/git-credential endpoint.
+ *   2. tokenCache:   `installationId → repository set → CachedInstallationToken`
+ *      (1h GitHub TTL, we refresh 5min before expiry on access). Used for run
+ *      tokens, clone credentials and the /internal/git-credential endpoint.
+ *      Keyed by installation first so a 401 evicts every set at once.
  *   3. octokitCache: `installationId → Octokit` (memoisation, no TTL). Each
  *      Octokit holds its OWN private `createAppAuth` token state, opaque to
  *      us. THIS is the load-bearing reason invalidateToken / invalidateRepo
@@ -31,11 +32,19 @@
 import { Octokit } from '@octokit/rest';
 import { createAppAuth } from '@octokit/auth-app';
 import { createLogger } from '@archon/paths';
-import type { GitHubAppConfig, IGitHubAppAuthProvider, CachedInstallationToken } from './types';
+import type {
+  GitHubAppConfig,
+  IGitHubAppAuthProvider,
+  CachedInstallationToken,
+  TokenReachResolver,
+} from './types';
 import { AppNotInstalledError, AppPrivateKeyError } from './errors';
 
 /** Refresh the cached token if it will expire within this window (ms). */
 const REFRESH_BUFFER_MS = 5 * 60 * 1000;
+
+/** The token cache's key for a token covering the whole installation. */
+const INSTALLATION_SCOPE = '*';
 
 /** owner/repo → installationId TTL. App install/uninstall is rare; 1h is plenty. */
 const LOOKUP_CACHE_TTL_MS = 60 * 60 * 1000;
@@ -85,7 +94,10 @@ function lookupKey(owner: string, repo: string): string {
   return `${owner.toLowerCase()}/${repo.toLowerCase()}`;
 }
 
-export function createGitHubAppAuthProvider(config: GitHubAppConfig): IGitHubAppAuthProvider {
+export function createGitHubAppAuthProvider(
+  config: GitHubAppConfig,
+  tokenReach: TokenReachResolver
+): IGitHubAppAuthProvider {
   if (!config.appId.trim()) {
     throw new AppPrivateKeyError(
       'createGitHubAppAuthProvider: appId is empty. Set GITHUB_APP_ID to the numeric App ID.'
@@ -105,7 +117,7 @@ export function createGitHubAppAuthProvider(config: GitHubAppConfig): IGitHubApp
     auth: { appId: config.appId, privateKey: config.privateKey },
   });
 
-  const tokenCache = new Map<number, CachedInstallationToken>();
+  const tokenCache = new Map<number, Map<string, CachedInstallationToken>>();
   const lookupCache = new Map<string, RepoLookup>();
   const octokitCache = new Map<number, Octokit>();
 
@@ -154,29 +166,47 @@ export function createGitHubAppAuthProvider(config: GitHubAppConfig): IGitHubApp
     return config.defaultInstallationId ?? lookupInstallationId(owner, repo);
   }
 
-  async function getInstallationTokenById(installationId: number): Promise<string> {
-    const cached = tokenCache.get(installationId);
+  /**
+   * Mint (or serve from cache) a token for `installationId`, limited to `repositories` by
+   * name, or covering the whole installation when they are absent. GitHub refuses a
+   * request for a repository outside the installation instead of narrowing it.
+   */
+  async function mintInstallationToken(
+    installationId: number,
+    repositories: readonly string[] | undefined
+  ): Promise<string> {
+    const scopeKey = repositories ? repositories.join(',') : INSTALLATION_SCOPE;
+    let byScope = tokenCache.get(installationId);
+    const cached = byScope?.get(scopeKey);
     if (cached && Date.now() + REFRESH_BUFFER_MS < cached.expiresAtMs) {
       return cached.token;
     }
-    getLog().debug({ installationId }, 'github_auth.token_resolve_started');
+    getLog().debug({ installationId, repositories }, 'github_auth.token_resolve_started');
     try {
       const res = await withTransientRetry(() =>
         appOctokit.request('POST /app/installations/{installation_id}/access_tokens', {
           installation_id: installationId,
+          ...(repositories ? { repositories: [...repositories] } : {}),
         })
       );
       const token = res.data.token;
       const expiresAtMs = new Date(res.data.expires_at).getTime();
-      tokenCache.set(installationId, { token, expiresAtMs });
-      getLog().info({ installationId, expiresAtMs }, 'github_auth.token_resolve_completed');
+      if (!byScope) {
+        byScope = new Map();
+        tokenCache.set(installationId, byScope);
+      }
+      byScope.set(scopeKey, { token, expiresAtMs });
+      getLog().info(
+        { installationId, repositories, expiresAtMs },
+        'github_auth.token_resolve_completed'
+      );
       return token;
     } catch (err) {
       // Surface the installationId in logs — without this the upstream
       // handler only sees "401 from Octokit" with no link back to which
       // installation died.
       getLog().error(
-        { err, installationId, status: (err as { status?: number }).status },
+        { err, installationId, repositories, status: (err as { status?: number }).status },
         'github_auth.token_resolve_failed'
       );
       throw err;
@@ -185,7 +215,24 @@ export function createGitHubAppAuthProvider(config: GitHubAppConfig): IGitHubApp
 
   async function getInstallationToken(owner: string, repo: string): Promise<string> {
     const installationId = await lookupInstallationId(owner, repo);
-    return getInstallationTokenById(installationId);
+    const reach = await tokenReach(owner, repo);
+    // An App has one installation per account, so `owner/*` for this repository's owner is
+    // this whole installation; for another owner it is another installation's token.
+    const ownOwner = owner.toLowerCase();
+    if (reach.some(entry => entry.kind === 'owner' && entry.owner.toLowerCase() === ownOwner))
+      return mintInstallationToken(installationId, undefined);
+    // The token request names repositories without an owner, which the installation's
+    // account supplies. A listed repository in another installation has its own token.
+    const names = new Map([[repo.toLowerCase(), repo]]);
+    for (const other of reach) {
+      if (other.kind !== 'repository') continue;
+      if ((await lookupInstallationId(other.owner, other.repo)) === installationId)
+        names.set(other.repo.toLowerCase(), other.repo);
+    }
+    return mintInstallationToken(
+      installationId,
+      [...names.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, name]) => name)
+    );
   }
 
   async function getOctokitForInstallation(owner: string, repo: string): Promise<Octokit> {
@@ -264,7 +311,6 @@ export function createGitHubAppAuthProvider(config: GitHubAppConfig): IGitHubApp
   return {
     slug: config.slug,
     getInstallationToken,
-    getInstallationTokenById,
     getOctokitForInstallation,
     resolveInstallationId,
     primeInstallationLookup,

@@ -1,7 +1,9 @@
+import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
 import { findProjectRunsByReference } from '../workflows/run-id';
 import type { RunActor } from '../operations/run-authorization';
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
+import { stallActionsLine } from '@archon/workflows/attention-text';
 import {
   attentionChoiceSummary,
   attentionLabels,
@@ -311,7 +313,7 @@ async function handleList(ctx: ManageRunContext): Promise<string> {
 
   const lines = runs.map(r => {
     const activeNodes =
-      r.active_nodes.length > 0 ? ` · active node(s): ${r.active_nodes.join(', ')}` : '';
+      r.active_nodes.length > 0 ? ` · active node(s): ${activeNodeLabels(r).join(', ')}` : '';
     const outcome = displayedRunOutcome(r);
     return `- ${r.id.slice(0, 8)} · ${r.workflow_name} · ${r.status}${outcome !== null ? ` · authored outcome: ${outcome}` : ''}${activeNodes}`;
   });
@@ -359,7 +361,7 @@ function formatRunAttention(run: WorkflowRun): string[] {
       parts.push(
         `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${Math.floor(call.elapsedMs / 1000)}s; no progress ${Math.floor(call.stalledForMs / 1000)}s)`
       );
-    parts.push(`inspect with archon workflow logs ${run.id}, or explicitly cancel`);
+    parts.push(`inspect with archon workflow logs ${run.id}`, stallActionsLine(run.id));
   }
   if (attention?.kind === 'attention') {
     parts.push(`needs attention: ${attention.message.slice(0, 300)}`);

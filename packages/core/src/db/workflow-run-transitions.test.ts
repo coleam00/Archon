@@ -224,6 +224,11 @@ describe('workflow run transitions', () => {
   });
 
   describe('failWorkflowRun', () => {
+    // The locked row, read first: it says whether the run observes its item.
+    beforeEach(() => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
+    });
+
     test('marks workflow run as failed with error', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockTerminalSnapshot('failed');
@@ -240,7 +245,7 @@ describe('workflow run transitions', () => {
         expect.stringContaining('completed_at = NOW()'),
         expect.any(Array)
       );
-      const [eventQuery, eventParams] = mockQuery.mock.calls[3] as [string, unknown[]];
+      const [eventQuery, eventParams] = mockQuery.mock.calls[4] as [string, unknown[]];
       expect(eventQuery).toContain('INSERT INTO remote_agent_workflow_events');
       expect(eventParams[2]).toBe('workflow_failed');
       expect(JSON.parse(eventParams[5] as string)).toMatchObject({
@@ -264,7 +269,7 @@ describe('workflow run transitions', () => {
         signal: 'SIGINT',
       });
 
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(JSON.parse(params[1] as string)).toEqual({
         error: 'Process terminated (SIGINT)',
         stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
@@ -274,7 +279,7 @@ describe('workflow run transitions', () => {
       expect(query).toContain("metadata - 'scheduled_resume' - 'stop_reason'");
       // The terminal event's bare `exit_reason` string is a shipped persisted value the
       // telemetry reader parses; the row's structured copy does not replace it.
-      const [eventQuery, eventParams] = mockQuery.mock.calls[3] as [string, unknown[]];
+      const [eventQuery, eventParams] = mockQuery.mock.calls[4] as [string, unknown[]];
       expect(eventQuery).toContain('INSERT INTO remote_agent_workflow_events');
       expect(eventParams[2]).toBe('workflow_failed');
       expect(JSON.parse(eventParams[5] as string)).toMatchObject({
@@ -288,7 +293,7 @@ describe('workflow run transitions', () => {
 
       await failWorkflowRun('workflow-run-123', 'Bash node failed');
 
-      const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(JSON.parse(params[1] as string)).toEqual({ error: 'Bash node failed' });
     });
 
@@ -298,7 +303,7 @@ describe('workflow run transitions', () => {
       await expect(failWorkflowRun('workflow-run-123', 'some error')).rejects.toThrow(
         'not found or not in pending/running state'
       );
-      expect(mockQuery).toHaveBeenCalledTimes(2);
+      expect(mockQuery).toHaveBeenCalledTimes(3);
     });
 
     test('preserves a status lookup failure after a lost update', async () => {
@@ -494,6 +499,7 @@ describe('workflow run transitions', () => {
     });
 
     test("merges the node and its reason into the run's metadata when a cancel node wins", async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockTerminalSnapshot('cancelled');
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
@@ -504,7 +510,9 @@ describe('workflow run transitions', () => {
         cancel_reason: 'halt_node',
       });
 
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [lockedRead] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(lockedRead).toContain('SELECT status, metadata FROM remote_agent_workflow_runs');
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain('metadata = ');
       expect(query).toContain('status NOT IN ($2, $3)');
       expect(params).toEqual([

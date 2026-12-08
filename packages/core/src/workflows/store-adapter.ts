@@ -1,4 +1,6 @@
+import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
  * WorkflowStore adapter — bridges @archon/core DB modules to the
@@ -72,7 +74,7 @@ import type { IIsolationStore } from '@archon/isolation';
 import * as envVarDb from '../db/env-vars';
 import { getAgentProvider } from '../services/provider-admission';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
-import { loadConfig as loadMergedConfig } from '../config/config-loader';
+import { loadConfig as loadMergedConfig, loadGlobalConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
   createRunEndedStarts,
@@ -96,6 +98,7 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
+import { tokenReachFor } from '../github-auth/token-reach';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
@@ -140,7 +143,7 @@ async function requiredCredentialRows(
   });
 }
 
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 
 // Compile-time assertion: MergedConfig must remain a structural subtype of WorkflowConfig.
@@ -323,6 +326,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
@@ -383,6 +387,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns,
+    listFailedObserverRuns: itemStopsDb.listFailedObserverRuns,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
@@ -432,7 +437,6 @@ export function createWorkflowStore(): IWorkflowStore {
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    getActiveWorkflowRunByPath: workflowDb.getActiveWorkflowRunByPath,
     listDueWorkflowContinuations: (now, limit = 25) =>
       workflowDb.listDueWorkflowContinuations(now, limit),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
@@ -501,7 +505,10 @@ export function initializeWorkflowGitHubAppAuth(
   if (registeredGitHubAppAuthProvider) return registeredGitHubAppAuthProvider;
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
-  const provider = createGitHubAppAuthProvider(config);
+  // Looked up on every mint in the process's loaded global config.
+  const provider = createGitHubAppAuthProvider(config, async (owner, repo) =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, owner, repo)
+  );
   registerGitHubAppAuthProvider(provider);
   return provider;
 }
@@ -579,6 +586,11 @@ export function createWorkflowDeps(
     store,
     credentialStore,
     runEndedStarts: createRunEndedStarts({
+      ...onBindings,
+      endedCheckout,
+      listItemAsks: id => store.listItemAsks(id),
+    }),
+    runFailedStarts: createRunFailedStarts({
       ...onBindings,
       endedCheckout,
       listItemAsks: id => store.listItemAsks(id),
@@ -690,20 +702,7 @@ export function createWorkflowDeps(
             }
             return { env, files, protectedValues: [...protectedValues] };
           },
-          // Per-user AI prefs (Phase 3): personal tiers/aliases/default-provider,
-          // folded into buildAiProfile as the highest-precedence layer. Non-throwing —
-          // a DB failure means the run falls back to install-wide config.
-          getUserAiPrefs: async (userId: string): Promise<UserAiPrefs> => {
-            try {
-              return await getUserAiPrefs(userId);
-            } catch (err) {
-              getLog().warn(
-                { err: err as Error, userId },
-                'workflow_deps.user_ai_prefs_resolve_failed'
-              );
-              return {};
-            }
-          },
+          getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
         { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),

@@ -2,7 +2,10 @@ import type { WorkflowRun } from './schemas/workflow-run';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from './schemas/pause-cause';
 import { CHANGE_SIZE_METADATA_KEY, type ChangeSize } from './schemas/change-size';
+import { observerFailedMetadata } from './schemas/item-role';
 import type { RunExitReason, RunStopSignal } from './schemas/run-terminal-reason';
+import type { SourceReceiptAcceptance } from './schemas/resource-start';
+import type { NodeFailureKind } from './schemas/node-execution';
 import { DETACHED_LAUNCH_METADATA_KEY, claimedFailureStatuses, executionClaim } from './store';
 
 export interface WorkflowRunFailureOptions {
@@ -22,6 +25,24 @@ export interface WorkflowRunFailureOptions {
   pausedUnderClaim?: true;
   /** The item run's change size at the clean commit its checkout ended on (#6261). */
   changeSize?: ChangeSize | null;
+  /**
+   * The starts this failure causes (run-failed bindings), accepted in the same transaction and
+   * only when this call wins, as `completeWorkflowRun` accepts its `startReceipts`. A store
+   * without items refuses a non-empty list.
+   */
+  startReceipts?: readonly SourceReceiptAcceptance[];
+}
+
+/** What `IWorkflowStore.failWorkflowRun` answers. */
+export interface WorkflowRunFailure {
+  failed: boolean;
+  /**
+   * When this call failed the run: the recorded kind of the node it failed at, from the
+   * terminal record written in the same transaction. Absent when no node failure caused it.
+   */
+  failureKind?: NodeFailureKind;
+  /** When this call failed the run: the `startReceipts` it wrote, not those that replayed. */
+  startReceipts?: SourceReceiptAcceptance[];
 }
 
 export function prepareWorkflowRunFailure(
@@ -57,6 +78,7 @@ export function prepareWorkflowRunFailure(
   // Replaces any size an earlier pass left; undefined drops the key when the run is written.
   run.metadata[CHANGE_SIZE_METADATA_KEY] = options?.changeSize;
   run.metadata.error = error;
+  Object.assign(run.metadata, observerFailedMetadata(run.metadata));
   if (options?.exitReason)
     run.metadata.stop_reason = {
       reason: options.exitReason,

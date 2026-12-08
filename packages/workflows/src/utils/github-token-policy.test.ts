@@ -31,6 +31,23 @@ describe('resolveGithubTokenOverrides', () => {
     });
   });
 
+  test("on an Enterprise Server, a connected user's token goes to the Enterprise keys and that host's helper", () => {
+    const env = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {
+      GITHUB_URL: 'https://github.example.com:8443',
+    } as NodeJS.ProcessEnv);
+    expect(env).toMatchObject({
+      GH_TOKEN: 'ghu_user',
+      GH_ENTERPRISE_TOKEN: 'ghu_user',
+      GITHUB_ENTERPRISE_TOKEN: 'ghu_user',
+      COPILOT_GITHUB_TOKEN: '',
+    });
+    expect(env.GIT_CONFIG_PARAMETERS).toStartWith(
+      "'credential.https://github.example.com:8443.helper=' " +
+        "'credential.https://github.example.com:8443.helper=!f() {"
+    );
+    expect(env.GIT_CONFIG_PARAMETERS).not.toContain('https://github.com');
+  });
+
   test("gives a connected user's git a github.com helper after an inherited scrub, without the token", () => {
     const env = resolveGithubTokenOverrides(true, 'user-1', 'ghu_user', {
       GIT_CONFIG_PARAMETERS: "'core.autocrlf=false' 'credential.helper='",

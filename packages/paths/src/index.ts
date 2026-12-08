@@ -26,7 +26,6 @@ export {
 } from './home-paths';
 // Project and codebase paths
 export {
-  canonicalizeProjectPath,
   parseOwnerRepo,
   toSafeNameSegment,
   resolveRepoProjectIdentity,

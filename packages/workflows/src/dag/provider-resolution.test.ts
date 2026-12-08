@@ -971,6 +971,48 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
     expect(completeCalls.length).toBeGreaterThan(0);
   });
 
+  it('sends the spend limit, fallback model and output schema once, on the request', async () => {
+    const mockDeps = createMockDeps();
+    const output_format = {
+      type: 'object',
+      properties: { ok: { type: 'boolean' } },
+      required: ['ok'],
+      additionalProperties: false,
+    };
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform: createMockPlatform(),
+        cwd: testDir,
+        workflow: {
+          name: 'request-fields-test',
+          nodes: [
+            {
+              id: 'step1',
+              kind: 'agent',
+              source: { kind: 'command', name: 'my-cmd' },
+              maxBudgetUsd: 2.5,
+              fallbackModel: 'claude-haiku-4-5',
+              output_format,
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun(),
+      })
+    );
+
+    const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
+    expect(optionsArg.maxBudgetUsd).toBe(2.5);
+    expect(optionsArg.fallbackModel).toBe('claude-haiku-4-5');
+    expect(optionsArg.outputFormat).toEqual({ type: 'json_schema', schema: output_format });
+    // NodeConfig has an index signature, so only this catches a second copy.
+    const nodeConfig = optionsArg.nodeConfig as Record<string, unknown>;
+    expect(nodeConfig).not.toHaveProperty('maxBudgetUsd');
+    expect(nodeConfig).not.toHaveProperty('fallbackModel');
+    expect(nodeConfig).not.toHaveProperty('output_format');
+  });
+
   it('forwards workflow-level effort to node when no per-node override', async () => {
     const mockDeps = createMockDeps();
     const platform = createMockPlatform();

@@ -18,15 +18,22 @@ export class CliTestScope {
     return this.start(command, cwd, env, input).result;
   }
 
-  /** `run`, keeping the child so a test can signal it before it settles. */
+  /** `run`, keeping the child and what it printed so far, so a test can act before it settles. */
   start(command: string[], cwd: string, env: NodeJS.ProcessEnv, input = '') {
     if (this.closed) throw new Error('CLI test scope is closed');
     const child = Bun.spawn(command, { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
-    const settled = Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
+    let printed = '';
+    const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
+      const decoder = new TextDecoder();
+      let text = '';
+      for await (const bytes of stream) {
+        const chunk = decoder.decode(bytes, { stream: true });
+        text += chunk;
+        printed += chunk;
+      }
+      return text;
+    };
+    const settled = Promise.all([read(child.stdout), read(child.stderr), child.exited]);
     this.children.set(child, settled);
     child.stdin.write(input);
     child.stdin.end();
@@ -34,7 +41,7 @@ export class CliTestScope {
       if (this.closed) throw new Error('CLI test scope is closed');
       return { output, error, code };
     });
-    return { child, result };
+    return { child, result, printed: () => printed };
   }
 
   async close(): Promise<void> {

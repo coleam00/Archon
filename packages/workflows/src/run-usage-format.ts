@@ -86,14 +86,14 @@ function joinLabels(labels: readonly string[]): string {
 }
 
 /** One line per distinct gap about a run rather than a node, after the node lines. */
-function runGapLines(coverage: UsageCoverage): string[] {
+function runGapLines(coverage: UsageCoverage, of: 'run' | 'item'): string[] {
   const groups = new Map<string, { child: boolean; metrics: string[]; reason: UsageGapReason }>();
   for (const metric of USAGE_METRICS) {
     for (const gap of coverage[metric].gaps) {
       if (gap.path !== undefined) continue;
       const key = JSON.stringify([gap.runId ?? '', gap.reason]);
       const group = groups.get(key) ?? {
-        child: gap.runId !== undefined,
+        child: of === 'run' && gap.runId !== undefined,
         metrics: [],
         reason: gap.reason,
       };
@@ -113,8 +113,9 @@ function runGapLines(coverage: UsageCoverage): string[] {
  * One line when every applicable metric is complete, and nothing when no AI node ran.
  * Otherwise each metric carries its state and counts, and one short line follows per gap.
  * No run, invocation or attempt id appears: the JSON report has them where they exist.
+ * A run's report names its child runs' gaps; an item's sum names only runs of the item itself.
  */
-export function formatUsageReport(report: RunUsageReport): string[] {
+export function formatUsageReport(report: RunUsageReport, of: 'run' | 'item' = 'run'): string[] {
   const coverage = report.coverage;
   const applicable = USAGE_METRICS.filter(metric => coverage[metric].state !== 'not_applicable');
   if (applicable.length === 0) return [];
@@ -132,5 +133,5 @@ export function formatUsageReport(report: RunUsageReport): string[] {
     if (state === 'not_applicable') return `${amounts[index]} (no AI nodes)`;
     return `${amounts[index]} (${state}; ${nodeCountText(coverage[metric])} recorded)`;
   });
-  return [`  Usage: ${parts.join(', ')}.`, ...nodeGapLines(coverage), ...runGapLines(coverage)];
+  return [`  Usage: ${parts.join(', ')}.`, ...nodeGapLines(coverage), ...runGapLines(coverage, of)];
 }

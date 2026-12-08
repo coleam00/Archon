@@ -242,7 +242,8 @@ async function recordBashFailure(
     hostSpawnFailure(ctx.execContext, err),
     'sh',
     bashPath,
-    label
+    label,
+    ctx.cwd
   );
   const errorMsg = bashFailureMessage(
     err,

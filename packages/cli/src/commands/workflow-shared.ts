@@ -252,23 +252,6 @@ export async function resolveRunDestination(
   return { kind: 'headless', correlationId: options.conversationId ?? generateConversationId() };
 }
 
-/**
- * Format age of a run from started_at to now.
- */
-export function formatAge(startedAt: Date | string): string {
-  const date = new Date(startedAt);
-  if (Number.isNaN(date.getTime())) return 'unknown';
-  const ms = Date.now() - date.getTime();
-  const secs = Math.floor(ms / 1000);
-  if (secs < 60) return `${secs}s`;
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ${mins % 60}m`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h`;
-}
-
 export async function resolveRunTranscriptPath(
   host: WorkflowHost,
   run: WorkflowRun
@@ -340,7 +323,9 @@ export function cliResumeRefusalError(
   switch (refusal.kind) {
     case 'resource_busy':
     case 'item_held':
+    case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
       text = subject(' now');
       break;
     case 'live_owner':
@@ -353,6 +338,8 @@ export function cliResumeRefusalError(
     case 'already_continuing':
     case 'run_files_retired':
     case 'checkout_released':
+    case 'checkout_missing':
+    case 'outcome_unknown':
       text = subject('');
       break;
     default: {
@@ -374,7 +361,12 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
  */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
   const refusal = resumeRefusalOf(error);
-  const restartCommand = refusal?.kind === 'not_resumable' ? refusal.restartCommand : undefined;
+  const restartCommand =
+    refusal?.kind === 'not_resumable' ||
+    refusal?.kind === 'checkout_released' ||
+    refusal?.kind === 'checkout_missing'
+      ? refusal.restartCommand
+      : undefined;
   return {
     ok: false,
     runId,

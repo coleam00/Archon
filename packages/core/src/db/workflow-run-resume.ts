@@ -9,6 +9,7 @@ import { toHydratedTimestamp } from './timestamps';
 import {
   RunFilesRetiredError,
   assertRunFilesNotRetired,
+  isTerminalRunStatus,
   runFilesRetiredMessage,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -21,24 +22,35 @@ import {
 import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
+  currentExecutionOwner,
   FAN_OUT_CANCEL_REASONS,
+  InstallHeldError,
   WorkflowNotResumableError,
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
   RunLimitError,
+  ResumeCheckoutHeldError,
   ResumeCheckoutReleasedError,
+  ResumeOutcomeUnknownError,
+  movedCheckoutRefusal,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
   type PauseCursor,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
+import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import { claimCheckout } from './checkout-claim';
 import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
   heldItemRefusal,
+  lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
+  readInstallHold,
   removeResourceSlotHolder,
   resourceStartOccupancy,
   runLimitRefusal,
@@ -94,15 +106,20 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
+type PriorRunRow = Pick<
+  WorkflowRunRow,
+  'status' | 'metadata' | 'files_retired_at' | 'working_path'
+> & {
   resource_key?: string | null;
   item_id?: string | null;
+  parent_run_id?: string | null;
 };
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
+    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.working_path,
+            w.parent_run_id
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -129,12 +146,12 @@ function priorMatchesCursor(
   );
 }
 
-/** Whether the run's stored records, read in the claim's transaction, hold a live unknown outcome. */
-async function holdsUnknownOutcome(
+/** The live unknown outcomes the run's stored records hold, read in the claim's transaction. */
+async function liveUnknownOutcomesOf(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow
-): Promise<boolean> {
+): Promise<string[]> {
   const { rows } = await query<{ event_type: string; step_name: string | null; data: unknown }>(
     runEventsSql('event_type, step_name, data', 1, UNKNOWN_OUTCOME_EVENT_TYPES.length),
     [id, ...UNKNOWN_OUTCOME_EVENT_TYPES]
@@ -143,11 +160,9 @@ async function holdsUnknownOutcome(
     ...row,
     data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
   }));
-  return (
-    liveUnknownOutcomes(
-      { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
-      events
-    ).length > 0
+  return liveUnknownOutcomes(
+    { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
+    events
   );
 }
 
@@ -190,8 +205,7 @@ async function claimResourceSlot(
 }
 
 /**
- * Advance path priority on resume without changing run creation time. Otherwise an
- * old resumer would sort ahead of a current holder and bypass checkout exclusion.
+ * Start a new active phase without changing the run's creation time: listings order by it.
  *
  * Compare-and-swap guard: flip to 'running' only if the row is STILL resumable. A
  * failed or paused run is. A 'running' run is only with an `ownerless` cursor, and only
@@ -221,7 +235,8 @@ async function casResumeRun(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow,
-  cursor: ResumeClaimCursor | undefined
+  cursor: ResumeClaimCursor | undefined,
+  workingPath: string | null = null
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
   const { metadataPatch, events } = resumeTransition({
@@ -230,14 +245,14 @@ async function casResumeRun(
     metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
   });
 
-  const params: unknown[] = [id, JSON.stringify(metadataPatch)];
+  const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
   let resumable = "status IN ('failed', 'paused')";
   if (cursor?.kind === 'ownerless') {
     const claim = dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY);
     if (cursor.executionClaim === null) resumable = `status = 'running' AND ${claim} IS NULL`;
     else {
       params.push(cursor.executionClaim);
-      resumable = `status = 'running' AND ${claim} = $3`;
+      resumable = `status = 'running' AND ${claim} = $4`;
     }
     resumable += ` AND (
          NOT EXISTS (
@@ -260,6 +275,7 @@ async function casResumeRun(
          completed_at = NULL,
          active_phase_started_at = ${dialect.now()},
          last_activity_at = ${dialect.now()},
+         working_path = COALESCE(working_path, CAST($3 AS TEXT)),
          metadata = ${dialect.jsonMerge('metadata', 2)}
      WHERE id = $1
        AND ${resumable}`,
@@ -277,17 +293,57 @@ async function casResumeRun(
   return normalizeWorkflowRun(row);
 }
 
+/**
+ * Whether a run in `status` can be resumed. One that ended another way gets no refusal about its
+ * checkout: the resume's write matches nothing, and it is reported as not resumable.
+ */
+const canResume = (status: WorkflowRun['status']): boolean =>
+  status === 'failed' || !isTerminalRunStatus(status);
+
+/**
+ * Why the run cannot continue at its checkout or, with none recorded, at `use.workingPath`; else
+ * why the install hold keeps it from starting its work again.
+ */
+async function resumeRefusalBeforeAdmission(
+  query: TransactionQuery,
+  id: string,
+  prior: PriorRunRow,
+  use: CheckoutUse
+): Promise<Error | undefined> {
+  const { workingPath } = use;
+  const moved = movedCheckoutRefusal({ id, working_path: prior.working_path }, workingPath, use);
+  if (moved && canResume(workflowRunStatusSchema.parse(prior.status))) return moved;
+  return (await runCheckoutReleased(query, id, workingPath)) ?? installHoldRefusal(query, prior);
+}
+
+/**
+ * The install hold's refusal of a failed top-level run's resume: the hold means nothing new
+ * starts, and a failed run starts its work again. A paused or running run never gave up its
+ * place, and a child belongs to a parent that already runs, so neither is held. Read under
+ * `lockAdmission`, which `archon hold set` takes, so no failed run resumes after it returns.
+ */
+async function installHoldRefusal(
+  query: TransactionQuery,
+  prior: PriorRunRow
+): Promise<InstallHeldError | undefined> {
+  if (prior.status !== 'failed' || prior.parent_run_id != null) return undefined;
+  await lockAdmission(query);
+  const hold = await readInstallHold(query);
+  return hold ? new InstallHeldError(hold) : undefined;
+}
+
 export async function resumeWorkflowRun(
   id: string,
-  cursor?: ResumeClaimCursor
-): Promise<WorkflowRun> {
+  cursor?: ResumeClaimCursor,
+  use: CheckoutUse = {}
+): Promise<CheckoutClaimedRun> {
   requireOwnerlessLease(id, cursor);
   let updateResult:
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
-    | { released: ResumeCheckoutReleasedError }
-    | { admitted: WorkflowRun };
+    | { refused: Error }
+    | { admitted: CheckoutClaimedRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
       const prior = await lockPriorRun(query, id);
@@ -301,26 +357,32 @@ export async function resumeWorkflowRun(
       });
       if (retired) return { retired };
       if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
+      const status = workflowRunStatusSchema.parse(prior.status);
       // An automatic claim never continues a run holding a live unknown outcome.
-      if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
-        return { rowCount: 0 };
+      const unknown = isAutomaticClaim(cursor) ? await liveUnknownOutcomesOf(query, id, prior) : [];
+      if (unknown.length > 0)
+        return { refused: new ResumeOutcomeUnknownError(id, status, unknown) };
       // Refused before any write, so the run keeps its status.
-      const released = await runCheckoutReleased(query, id);
-      if (released) return { released };
+      const refused = await resumeRefusalBeforeAdmission(query, id, prior, use);
+      if (refused) return { refused };
       // A paused or running run still holds its item; a failed one gave it up.
-      const held =
+      const itemHeld =
         prior.status === 'failed' && prior.item_id != null
           ? await heldItemRefusal(query, id, ['failed'])
           : undefined;
-      if (held) return { busy: held };
+      if (itemHeld) return { busy: itemHeld };
       // A resume needs room unless its tree still counts (`runLimitRefusal`): a failed tree's
       // does. Checked before the slot is taken, so a refusal leaves nothing behind.
       const full = await runLimitRefusal(query, id);
       if (full) return { busy: full };
+      // After what clears by itself, as in the claim.
+      const { heldBy, ...checkout } = await claimCheckout(query, id, status, use);
+      if (heldBy && canResume(status))
+        return { refused: new ResumeCheckoutHeldError(id, status, heldBy.runId) };
       const busy = await claimResourceSlot(query, id, prior, cursor);
       if (busy) return { busy };
-      const admitted = await casResumeRun(query, id, prior, cursor);
-      return admitted ? { admitted } : { rowCount: 0 };
+      const admitted = await casResumeRun(query, id, prior, cursor, use.workingPath);
+      return admitted ? { admitted: { ...admitted, ...checkout } } : { rowCount: 0 };
     });
   } catch (error) {
     const err = error as Error;
@@ -329,7 +391,7 @@ export async function resumeWorkflowRun(
   }
   if ('busy' in updateResult) throw updateResult.busy;
   if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
-  if ('released' in updateResult) throw updateResult.released;
+  if ('refused' in updateResult) throw updateResult.refused;
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -367,7 +429,10 @@ export async function readCheckoutRefusal(
   return checkoutRefusal((sql, params) => pool.query(sql, params), id);
 }
 
-export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun> {
+export async function recoverCancelledFanOutRun(
+  id: string,
+  use?: CheckoutUse
+): Promise<CheckoutClaimedRun> {
   const dialect = getDialect();
   const cancelledReason = dialect.jsonText('metadata', CANCELLED_REASON_METADATA_KEY);
   const metadataWithoutCancelledReason = dialect.jsonRemove(
@@ -402,6 +467,7 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
           JSON.stringify({
             [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
             [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
+            [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
           }),
           ...FAN_OUT_CANCEL_REASONS,
         ]
@@ -415,6 +481,9 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
         if (row) assertRunFilesNotRetired(normalizeWorkflowRun(row));
         throw new Error(`Workflow run is not an engine-cancelled fan-out child (id: ${id})`);
       }
+      // After the write, which proves the run can be recovered; a refusal rolls it back.
+      const { heldBy, ...checkout } = await claimCheckout(query, id, 'cancelled', use);
+      if (heldBy) throw new ResumeCheckoutHeldError(id, 'cancelled', heldBy.runId);
       await query(
         `DELETE FROM remote_agent_workflow_events
          WHERE workflow_run_id = $1
@@ -429,13 +498,14 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
       );
       const row = recovered.rows[0];
       if (!row) throw new Error(`Workflow run not found after fan-out recovery (id: ${id})`);
-      return normalizeWorkflowRun(row);
+      return { ...normalizeWorkflowRun(row), ...checkout };
     });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Workflow run ')) throw error;
     if (
       error instanceof RunLimitError ||
       error instanceof RunFilesRetiredError ||
+      error instanceof ResumeCheckoutHeldError ||
       error instanceof ResumeCheckoutReleasedError
     )
       throw error;

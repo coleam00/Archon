@@ -1,4 +1,5 @@
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { reusableCheckouts } from '@archon/workflows/checkout-keys';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import {
   CHECKOUT_HANDOFF_METADATA_KEY,
@@ -53,7 +54,7 @@ import { createWorkflowOperations } from '../operations/workflow-operations';
 import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
-import { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../services/run-live-owner';
+import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
 
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
@@ -357,13 +358,7 @@ export async function createFileWorkflowHost(
       getCodebase: id => records.codebases.getCodebase(id),
       resourceCapacity: async resource => (await loadResourceCapacities()).get(resource),
       listReusableCheckouts: async () =>
-        (await environments())
-          .filter(row => row.status === 'active' && row.workflow_type === 'task')
-          .map(row => ({
-            codebaseId: row.codebase_id,
-            branch: row.workflow_id,
-            workingPath: row.working_path,
-          })),
+        reusableCheckouts((await environments()).filter(row => row.status === 'active')),
       isCheckoutReleased: async (run, path) => {
         const matching = (await environments()).filter(
           row =>
@@ -402,7 +397,7 @@ export async function createFileWorkflowHost(
       getUserRole: async () => undefined,
       requestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: async (run, isolation) =>
         (await import('../services/cleanup/run-worktree')).reclaimRunWorktree(
           run,

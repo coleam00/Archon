@@ -55,12 +55,18 @@ export {
   countCommitsNotReachedBy,
   hasUncommittedChanges,
   hasUncommittedChangesStrict,
+  hasIndexHidingChanges,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,
   isRevCoveredBy,
   getLastCommitDate,
 } from './branch';
+export {
+  readUncommittedWork,
+  recordUntrackedCopies,
+} from './copy-record';
+export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';
 export type { GitHubHost } from './github-host';
@@ -75,8 +81,8 @@ export {
   cloneRepository,
   validateCloneUrl,
   syncRepository,
-  addSafeDirectory,
 } from './repo';
+export { addSafeDirectory, removeSafeDirectory } from './safe-directory';
 export type { CloneCredentials, CloneRepositoryOptions } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 

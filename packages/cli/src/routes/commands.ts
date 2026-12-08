@@ -5,9 +5,11 @@
  */
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
+import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 
 export async function runScript({
   subcommand,
@@ -85,6 +87,7 @@ export async function runPlugin({
   return await pluginCommand(subcommand, positionals.slice(2), {
     // The trusted plugins directory forge and workflow-pack discovery read, so repo
     // env cannot redirect where an install lands.
+    configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: await getArchonVersion(),
     projectDir: cwd,
@@ -499,7 +502,8 @@ export async function runValidate({
         json,
         forgeTrustedEnv,
         cwd,
-        source
+        source,
+        await readInstallUserAiPrefs()
       );
     }
 

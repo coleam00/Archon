@@ -1,14 +1,15 @@
 import type { ConversationLockManager } from '@archon/core';
 import type { AttentionNoticeRoute } from '@archon/core/config';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
-import { ChatSupervisor, type ChatPluginState, type InstalledChatPlugin } from './supervisor';
+import type { LoadedChatPlugin } from '@archon/core/platforms/chat-plugins';
+import { ChatSupervisor, type ChatPluginState } from './supervisor';
 import { ChatAttentionDestination } from './attention-destination';
 import { ChatPluginPlatform } from './platform';
 import { readChatAllowlist, registerChatInbound } from './inbound';
 import { subscribeChatRunEvents } from './run-events';
 
 export function createChatHost(
-  installed: readonly InstalledChatPlugin[],
+  plugins: readonly LoadedChatPlugin[],
   streaming: Readonly<Record<string, 'stream' | 'batch'>>,
   locks: ConversationLockManager,
   platforms: Map<string, IWorkflowPlatform>,
@@ -24,7 +25,7 @@ export function createChatHost(
 } {
   const supervisors = new Map<string, ChatSupervisor>();
   const states = new Map<string, ChatPluginState>();
-  for (const plugin of installed) {
+  for (const plugin of plugins) {
     const { descriptor } = plugin;
     const healthName = `Chat: ${descriptor.id}`;
     let listed: string | undefined;
@@ -36,7 +37,7 @@ export function createChatHost(
       },
       state => {
         states.set(descriptor.id, state);
-        // While the host runs, health lists each installed plugin with its state; live is the bare name.
+        // While the host runs, health lists each plugin with its state; live is the bare name.
         if (listed !== undefined) activePlatforms.splice(activePlatforms.indexOf(listed), 1);
         listed =
           state === 'stopped'
@@ -64,7 +65,7 @@ export function createChatHost(
   return {
     attentionDestinations,
     start(): void {
-      unsubscribe ??= installed.length
+      unsubscribe ??= plugins.length
         ? subscribeChatRunEvents(supervisors, platforms)
         : (): void => undefined;
       for (const supervisor of supervisors.values()) supervisor.start();

@@ -45,6 +45,9 @@
       "src/branch.test.ts"
     ],
     [
+      "src/copy-record.test.ts"
+    ],
+    [
       "src/git-failures.integration.test.ts"
     ],
     [

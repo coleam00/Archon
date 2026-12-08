@@ -359,7 +359,7 @@ nodes:
       required: [landed, message]
 `;
 
-// A read-only check, which takes no path lock: it marks that it is judging, then waits
+// A read-only check, which skips the checkout rule: it marks that it is judging, then waits
 // for another process to commit in its checkout.
 export const CHECK = `name: check
 description: Check the change without writing to it.

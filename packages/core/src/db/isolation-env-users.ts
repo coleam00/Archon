@@ -8,7 +8,18 @@
  * the start it hands the checkout to, and admission turns a queued request into a pending
  * run. Separate reads, in any order, can miss one of those moves and see a held checkout
  * as free.
+ *
+ * Two policies read who holds a checkout. Removal (readCheckoutHolders) takes the checkout
+ * away, so a failed run that could still resume, a promised start and open asks all hold it.
+ * A start (readStartHolders) only keeps two runs from working there at once, so just the
+ * admitted runs that have not ended hold it: counting a failed run would stop `--branch` from
+ * reusing its worktree.
  */
+import type { CheckoutPath } from '@archon/workflows/checkout-keys';
+import type { StoredCheckoutPath } from '@archon/workflows/store';
+import { checkoutHolderIds } from '@archon/workflows/checkout-rule';
+import { readableLaunch } from './unreadable-queue';
+import { readReusableCheckouts } from './reusable-checkouts';
 import {
   resourceStartRequestStatusSchema,
   startBindingPreparationStatusSchema,
@@ -28,6 +39,8 @@ import {
   type WaitingHandoff,
 } from '@archon/isolation/types';
 import { getDatabaseType, getDialect, pool } from './connection';
+import type { TransactionQuery } from './resource-slots';
+import { liveRunCondition } from './workflow-run-reads';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
 /**
@@ -174,14 +187,78 @@ function liveRunOwnerSql(
     excludeRunId === undefined
       ? ''
       : `AND ${postgres ? 'r.id::text' : 'r.id'} <> $${String(params.push(excludeRunId))}`;
-  return `SELECT r.id, r.status
-     FROM remote_agent_workflow_runs r
-     WHERE r.id ${inRunIds('SELECT id FROM claimants')}
+  return `${claimantRunsSql('r.id, r.status')}
        AND r.status NOT IN (${unclaimable})
        ${releaseFilter}
        ${exclusion}
      ORDER BY r.started_at DESC, r.id
      LIMIT 1`;
+}
+
+/** SELECT of the `claimants` runs, as `r`, for a policy to append which of them hold. */
+function claimantRunsSql(columns: string, join = ''): string {
+  return `SELECT ${columns}
+     FROM remote_agent_workflow_runs r ${join}
+     WHERE r.id ${inRunIds('SELECT id FROM claimants')}`;
+}
+
+/**
+ * The start policy's statement: every live run, oldest first. `checkoutHolderIds` picks those at
+ * a path, because SQL cannot tell that two spellings name one checkout (`pathCheckout`). The
+ * launch is read only of a run that records no path yet: it says where that run will work.
+ */
+export const startHoldersSql = (): string => `SELECT r.id, r.status, r.working_path,
+            CASE WHEN r.working_path IS NULL THEN q.launch END AS launch, q.id AS request_id
+       FROM remote_agent_workflow_runs r
+       LEFT JOIN remote_agent_resource_start_requests q ON q.id = r.id AND q.status = 'admitted'
+      WHERE ${liveRunCondition('r')}
+      ORDER BY r.started_at, r.id`;
+
+/**
+ * The runs that hold the checkout `at` against a start (`checkoutHolderIds`), oldest first.
+ * Read under `lockAdmission`, in the transaction that moves the starting run.
+ */
+export async function readStartHolders(
+  query: TransactionQuery,
+  at: CheckoutPath
+): Promise<string[]> {
+  const { rows } = await query<{
+    id: string;
+    status: string;
+    working_path: string | null;
+    launch: unknown;
+    request_id: string | null;
+  }>(startHoldersSql());
+  const candidates = rows.map(row => ({
+    id: String(row.id),
+    status: readWorkflowRunStatus(String(row.id), row.status),
+    working_path: row.working_path,
+    admitted: row.request_id !== null,
+    launch: (row.launch !== null && readableLaunch(row.launch)) || undefined,
+  }));
+  const reusable = candidates.some(run => run.launch) ? await readReusableCheckouts(query) : [];
+  return checkoutHolderIds(at, candidates, reusable);
+}
+
+/**
+ * The checkout paths held for live work (`ICheckoutPathStore`), read without a lock: each live
+ * run's recorded path, else its admitted launch's directory, and each active worktree record.
+ */
+export async function listCheckoutPaths(): Promise<StoredCheckoutPath[]> {
+  const runs = await pool.query<{ working_path: string | null; launch: unknown }>(
+    startHoldersSql()
+  );
+  const worktrees = await pool.query<{ working_path: string }>(
+    "SELECT DISTINCT working_path FROM remote_agent_isolation_environments WHERE status = 'active'"
+  );
+  const paths = new Map(worktrees.rows.map(row => [row.working_path, true]));
+  for (const row of runs.rows) {
+    const path =
+      row.working_path ??
+      ((row.launch !== null && readableLaunch(row.launch)) || undefined)?.execution.cwd;
+    if (path !== undefined && !paths.has(path)) paths.set(path, false);
+  }
+  return [...paths].map(([path, worktree]) => ({ path, worktree }));
 }
 
 const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([
@@ -294,11 +371,12 @@ export function checkoutHoldersQuery(
  */
 export async function readCheckoutHolders(
   envId: string,
-  options: HolderReadOptions & { handoffOnly?: boolean } = {}
+  options: HolderReadOptions & { handoffOnly?: boolean } = {},
+  query: TransactionQuery = (sql, params) => pool.query(sql, params)
 ): Promise<CheckoutHolders> {
   const { release, handoffOnly = false } = options;
   const { sql, params } = checkoutHoldersQuery(envId, options);
-  const result = await pool.query<{
+  const result = await query<{
     owner_id: string | null;
     owner_status: string | null;
     released_id: string | null;

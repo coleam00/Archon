@@ -11,10 +11,6 @@ import { join, relative } from 'node:path';
 import * as git from '@archon/git';
 import type { IsolationRequest, PRIsolationRequest } from '../types';
 
-export const mockWarn = mock<(...args: unknown[]) => void>(() => undefined);
-export const adoptionWarnings = (): unknown[][] =>
-  mockWarn.mock.calls.filter(([, event]) => event === 'worktree_adopted');
-
 // Fixed test home — path assertions use this constant; no duplication of production isDocker() logic.
 export const TEST_ARCHON_HOME = '/test/.archon';
 
@@ -31,7 +27,7 @@ mock.module('@archon/paths', () => ({
   createLogger: () => ({
     fatal: () => undefined,
     error: () => undefined,
-    warn: mockWarn,
+    warn: () => undefined,
     info: () => undefined,
     debug: () => undefined,
     trace: () => undefined,
@@ -97,6 +93,16 @@ export const errno = (code: string, message = code): NodeJS.ErrnoException =>
 /** The argument lists of every git command run so far. */
 export const gitCalls = (): string[][] => execSpy.mock.calls.map(([, args]) => args);
 export const ranGit = (token: string): boolean => gitCalls().some(args => args.includes(token));
+/**
+ * Whether a git call with `token` named `path` or a directory holding it, so concurrent
+ * creates of different worktrees do not see each other's checkout.
+ */
+export const ranGitOn = (token: string, path: string): boolean =>
+  gitCalls().some(
+    args =>
+      args.includes(token) &&
+      args.some(arg => path === arg || path.startsWith(`${arg}/`) || path.startsWith(`${arg}\\`))
+  );
 
 export const syncResult = (
   branch = 'main',
@@ -145,13 +151,14 @@ export const holdSetupLockFromAdd = (): void => {
   });
 };
 
-// Worktree paths are absent until this test's `worktree add` and gone again after its `remove`.
+// A worktree path is absent until its own `worktree add` and gone again after its `remove`.
 const defaultAccess = async (path: unknown): Promise<void> => {
-  const normalizedPath = typeof path === 'string' ? path.replace(/\\/g, '/') : '';
+  const target = typeof path === 'string' ? path : '';
+  const normalizedPath = target.replace(/\\/g, '/');
   if (
     normalizedPath.endsWith('.gitmodules') ||
     ((normalizedPath.includes('/worktrees/') || normalizedPath.includes('/.worktrees/')) &&
-      (!ranGit('add') || ranGit('remove')))
+      (!ranGitOn('add', target) || ranGitOn('remove', target)))
   ) {
     throw errno('ENOENT');
   }
@@ -159,7 +166,6 @@ const defaultAccess = async (path: unknown): Promise<void> => {
 
 export function resetWorktreeMocks(): void {
   for (const fn of [
-    mockWarn,
     mockAccess,
     mockLstat,
     mockReadFile,
@@ -192,7 +198,7 @@ export function resetWorktreeMocks(): void {
   mockReadFile.mockRejectedValue(errno('ENOENT'));
   mockRm.mockResolvedValue(undefined);
 
-  addSafeDirectorySpy.mockResolvedValue(undefined);
+  addSafeDirectorySpy.mockResolvedValue(false);
   execSpy.mockImplementation(async (_cmd, args) => ({
     stdout: forkHeadPresent(args) ? `${FORK_HEAD.commit}\n` : '',
     stderr: '',

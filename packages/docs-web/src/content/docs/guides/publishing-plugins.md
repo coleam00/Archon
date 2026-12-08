@@ -64,7 +64,7 @@ Git tags are versions. For workflow packs, an untagged install resolves the defa
 archon plugin add acme/tools/packs/review-kit@v1.0.0
 ```
 
-A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
+To build a forge plugin, start with [Write a forge plugin](/contributing/writing-a-forge-plugin/). A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
 
 ```json
 {
@@ -77,6 +77,30 @@ A forge plugin declares an executable instead of workflow entrypoints. The worke
 ```
 
 Publish a GitHub release with `<executable>-<os>-<arch>` assets (`.exe` on Windows), and `checksums.txt` in `sha256sum` format covering the asset names. Supported platform names are `linux`, `darwin`, and `windows`; architectures are `x64` and `arm64`. Build assets for the platforms you support. An untagged forge install uses the latest GitHub release. A tag without the required platform asset cannot install on that platform. Checksums detect damaged downloads; they do not establish publisher trust.
+
+### Build and release an executable
+
+These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
+
+Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`. `archon plugin add` reads `archon-plugin.json` from the tagged commit, so build and release that same commit.
+
+Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux. This builds the Linux x64 one:
+
+```sh
+bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
+```
+
+For another platform, change both the `--target` and the end of the file name: `bun-darwin-arm64` builds `archon-forge-example-darwin-arm64`, and `bun-windows-x64` builds `archon-forge-example-windows-x64.exe`.
+
+The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
+
+Collect the executables in `dist/`, write the checksums and create the release from the commit you built:
+
+```sh
+(cd dist && sha256sum archon-* > checksums.txt)
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
+```
 
 ## Provider plugins
 
@@ -151,6 +175,8 @@ Remove provider plugins before downgrading to a release without provider-plugin 
 
 ## Chat plugins
 
+To build a chat plugin, start with [Write a chat plugin](/contributing/writing-a-chat-plugin/). To run one without a release, add it to [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command).
+
 Slack is the worked example: its manifest is
 [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and its source is
 [`packages/chat-slack`](https://github.com/coleam00/Archon/tree/dev/packages/chat-slack).
@@ -179,8 +205,8 @@ off, and outside Docker a set `SLACK_BOT_TOKEN` makes startup log the install co
 Docker images provision their shipped Slack release offline when `SLACK_BOT_TOKEN` is
 configured; upgrading needs no manual plugin installation.
 
-The plugin declares `attentionNotices`. A route's `destination` is a channel id the bot
-has joined, or `channel:thread_ts` to post inside an existing thread. Each notice offers
+The plugin declares `attentionNotices` and `stallNotices`. A route's `destination` is a channel id the bot
+has joined, or `channel:thread_ts` to post inside an existing thread. Each pause notice offers
 the gate's decisions or the wait's form as controls: a button per decision or option, a
 menu and Submit for a multi-select, and an answer modal for a message wait or a reply to an
 interactive loop, which needs Interactivity enabled in the Slack app. A wait without a
@@ -296,6 +322,10 @@ carries it back. Answer an `attention` notice with the `answer` run action, nami
 answers existed; continue it with the `resume` run action. The host refuses an answer to an
 occurrence that is no longer open, so a stale button reports the run's current state instead
 of answering a later pause.
+
+A plugin that also declares `stallNotices` receives a `stalled` notice for a running run whose
+open tool calls report no progress: its `nodeId`, `quietSince` and the `tools` by name. It takes
+no answer and gets no follow-up. A plugin without the capability is never sent one.
 
 A run action that records an answer or a decision reports whether the run continued
 (`resumed`). When it did not because the resume was refused, the result carries

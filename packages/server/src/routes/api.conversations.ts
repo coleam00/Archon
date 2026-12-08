@@ -1,16 +1,15 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
-import type { RunActor } from '@archon/core';
+import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { ConversationNotFoundError, generateTitleForUser, resolveTitleRequest } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
-import type { WebAdapter } from '../adapters/web';
 import type { OrchestratorDispatch } from './api-message-dispatch';
 import {
   authorizeConversation,
   requireConversationVisibility,
-  resolveRunActor,
+  resolveStartActor,
   resolveWebUserId,
 } from './api-request-auth';
 import {
@@ -135,10 +134,7 @@ const deleteConversationRoute = createRoute({
 
 export function registerConversationRoutes(
   app: OpenAPIHono,
-  {
-    webAdapter,
-    dispatchToOrchestrator,
-  }: { webAdapter: WebAdapter; dispatchToOrchestrator: OrchestratorDispatch }
+  { dispatchToOrchestrator }: { dispatchToOrchestrator: OrchestratorDispatch }
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -149,8 +145,8 @@ export function registerConversationRoutes(
       const codebaseId = c.req.query('codebaseId') ?? undefined;
       const visibility = await requireConversationVisibility(c);
       if ('error' in visibility) return visibility.error;
-      // `mine=true` narrows every platform to the caller. Off enforcement it is
-      // best-effort: it applies only when an identity happens to resolve.
+      // `mine=true` narrows every platform to the caller. Off enforcement an
+      // anonymous request lists everyone's.
       let userId: string | undefined;
       if (c.req.query('mine') === 'true') {
         userId = visibility.kind === 'owner' ? visibility.userId : await resolveWebUserId(c);
@@ -188,13 +184,10 @@ export function registerConversationRoutes(
       const { codebaseId, message } = getValidatedBody(c, createConversationBodySchema);
       const visibility = await requireConversationVisibility(c);
       if ('error' in visibility) return visibility.error;
-      // Under enforcement the strictly resolved caller owns the row; a second,
-      // soft resolution could fail and leave it ownerless.
-      const actor: RunActor =
-        visibility.kind === 'owner'
-          ? { kind: 'user', userId: visibility.userId }
-          : await resolveRunActor(c);
-      const userId = actor.kind === 'user' ? actor.userId : undefined;
+      const starter = await resolveStartActor(c, visibility);
+      if ('error' in starter) return starter.error;
+      const { actor } = starter;
+      const userId = executionUserIdOf(actor);
 
       // Validate codebase exists if provided
       if (codebaseId) {
@@ -213,7 +206,6 @@ export function registerConversationRoutes(
         undefined,
         userId
       );
-      webAdapter.setConversationDbId(conversation.platform_conversation_id, conversation.id);
 
       // If message provided, dispatch it atomically (avoids ghost "Untitled" conversations)
       if (message) {
@@ -235,13 +227,15 @@ export function registerConversationRoutes(
         // active account (e.g. ChatGPT-plan accounts, #1855). Both calls never throw.
         if (!message.startsWith('/')) {
           void resolveTitleRequest(conversation.ai_assistant_type, userId).then(titleRequest =>
-            generateTitleForUser(
-              conversation.id,
-              message,
-              titleRequest,
-              getArchonWorkspacesPath(),
-              userId
-            )
+            titleRequest
+              ? generateTitleForUser(
+                  conversation.id,
+                  message,
+                  titleRequest,
+                  getArchonWorkspacesPath(),
+                  userId
+                )
+              : undefined
           );
         }
 

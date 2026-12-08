@@ -61,6 +61,14 @@ interface IsolationRequestBase {
   canonicalRepoPath: RepoPath;
 
   /**
+   * Where the run this worktree is for reads its project `.archon/config.yaml`, when that
+   * is not `canonicalRepoPath`: the capture of definitions read from the base branch. The
+   * `worktree` settings come from here, so setup runs the config the run records rather
+   * than whatever the operator's checkout last pulled.
+   */
+  configRoot?: string;
+
+  /**
    * Preferred base branch for new worktrees when repo config does not override
    * it (`worktree.baseBranch` still wins).
    *
@@ -296,6 +304,12 @@ export interface WorktreeDestroyOptions extends DestroyOptions {
    * the lock may pass this — for anyone else, a lock means "not yours".
    */
   removeLocked?: boolean;
+  /**
+   * Untouched `worktree.copyFiles` copies recorded at creation may go with the checkout.
+   * Only a caller that has ruled out an open PR (merged cleanup) passes this. Unlike
+   * `force`, the provider still reads the checkout and refuses any other work.
+   */
+  removeUntouchedCopies?: boolean;
   /** Expected repository; required for present-checkout removal and absent-path branch cleanup. */
   canonicalRepoPath?: RepoPath;
   /** Delete the remote branch (best-effort, e.g., after PR merge) */

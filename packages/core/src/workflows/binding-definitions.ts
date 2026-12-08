@@ -10,7 +10,7 @@ import {
   type PreparedWorkflowSource,
 } from '@archon/workflows/run-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import {
   readWorkflowSourceState,
   type WorkflowItem,
@@ -21,23 +21,25 @@ import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
 import {
   bindingDefinitionsPlan,
   baseRefName,
-  DefinitionSourceError,
+  readBindingDefinitions,
   resolveDefinitionsBase,
-  startsPinnedInPlace,
   withLayeredDefinitions,
 } from './definition-source';
 import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
 
-/** Capture a binding's definitions by the rule in `bindingDefinitionsPlan`. */
+/**
+ * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
+ * landing branch when it could be read; the launch records that branch (`landingLane`).
+ */
 export async function captureBindingDefinitions(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   cwd: string,
   codebase: Codebase,
   item: WorkflowItem | null
-): Promise<PreparedWorkflowSource> {
+): Promise<CapturedRead & { landing: string | undefined }> {
   // The remote is read as the binding's run-as user, not as the process that fires it: a
   // node whose own run is scrubbed can start work for a connected user, and an unconnected
   // run-as user gets the scrub, so nothing reaches the host login. Resolved only when a
@@ -45,45 +47,68 @@ export async function captureBindingDefinitions(
   let remoteEnv: Promise<NodeJS.ProcessEnv> | undefined;
   const runAsEnv = () => (remoteEnv ??= remoteReadEnv(host.deps, codebase, intent.runAsUserId));
   const landing = item ? await preparedLanding(host, codebase, item, runAsEnv) : undefined;
+  return { ...(await captureSource(host, intent, cwd, codebase, landing, runAsEnv)), landing };
+}
+
+/** A capture, with the workflows discovered in it. */
+interface CapturedRead {
+  source: PreparedWorkflowSource;
+  discovered: WorkflowLoadResult;
+}
+
+async function captureSource(
+  host: WorkflowHost,
+  intent: ResourceStartBindingIntent,
+  cwd: string,
+  codebase: Codebase,
+  landing: string | undefined,
+  runAsEnv: () => Promise<NodeJS.ProcessEnv>
+): Promise<CapturedRead> {
+  const read = async (
+    options: Parameters<typeof prepareWorkflowSource>[1]
+  ): Promise<CapturedRead> => {
+    const source = await prepareWorkflowSource(host.deps, options);
+    try {
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      return {
+        source,
+        discovered: await discoverWorkflowsWithConfig(
+          cwd,
+          host.deps.loadConfig,
+          host.deps.providers,
+          source.roots
+        ),
+      };
+    } catch (error) {
+      await disposeWorkflowSource({ captureRoot: source.anchor.root });
+      throw error;
+    }
+  };
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
   if (plan.kind === 'directory')
-    return prepareWorkflowSource(host.deps, {
-      sourceRoot: plan.root,
-      definitions: plan.definitions,
-    });
+    return read({ sourceRoot: plan.root, definitions: plan.definitions });
   const input = { ...plan.input, remoteEnv: await runAsEnv() };
-  try {
-    return await withLayeredDefinitions(input, composed =>
-      prepareWorkflowSource(host.deps, {
-        sourceRoot: composed.root,
-        origin: cwd,
-        includeProjectConfig: true,
-        definitions: composed.definitions,
-      })
-    );
-  } catch (error) {
-    // An in-place workflow reads its checkout as it is, so it never needs the base.
-    if (!(error instanceof DefinitionSourceError)) throw error;
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    if (
-      !startsPinnedInPlace(
-        intent.launch,
-        await discoverWorkflowsWithConfig(cwd, host.deps.loadConfig, host.deps.providers)
-      )
-    )
-      throw error;
-    return prepareWorkflowSource(host.deps, {
-      sourceRoot: cwd,
-      definitions: { from: 'checkout', checkout: cwd },
-    });
-  }
+  return readBindingDefinitions(
+    intent.launch,
+    () =>
+      withLayeredDefinitions(input, composed =>
+        read({
+          sourceRoot: composed.root,
+          origin: cwd,
+          includeProjectConfig: true,
+          definitions: composed.definitions,
+        })
+      ),
+    () => read({ sourceRoot: cwd, definitions: { from: 'checkout', checkout: cwd } }),
+    ({ source }) => disposeWorkflowSource({ captureRoot: source.anchor.root })
+  );
 }
 
 /**
- * The item's landing branch, for the base its definitions are read from. A branch that
- * cannot be used is refused when the run starts (`landingLane`), on the run with its
- * reason, so here it only leaves the base to the binding. The lane is not chosen yet, so
- * the in-place refusal is left to the start too.
+ * The item's landing branch, for the base its definitions are read from and for the launch
+ * to record. A branch that cannot be used is refused when the run starts (`landingLane`),
+ * on the run with its reason, so here it only leaves the base to the binding. The lane is
+ * not chosen yet, so the in-place refusal is left to the start too.
  */
 async function preparedLanding(
   host: WorkflowHost,
@@ -98,37 +123,6 @@ async function preparedLanding(
     if (error instanceof LandingBranchRefusedError) return undefined;
     throw error;
   }
-}
-
-/**
- * The checkout's own copy of a workflow the base pins in place must run in place too:
- * its isolation is decided from this copy, and a worktree run must not read checkout-only
- * definitions. A copy that does not pin itself in place refuses the start.
- */
-export function refuseWorktreeAfterInPlace(workflow: ResolvedWorkflow): ResolvedWorkflow {
-  if (workflow.worktree?.enabled === false) return workflow;
-  throw new Error(
-    `Workflow '${workflow.name}' runs in place on the base branch, but the checkout's copy does ` +
-      'not; its start is refused. Bring the checkout up to date with the base branch, or name ' +
-      'a source with launch.discoveryCwd.'
-  );
-}
-
-/**
- * An in-place run's checkout is its one commit, so a start planned on the base branch
- * whose workflow runs in place reads its definitions there instead.
- */
-export async function recaptureInPlace(
-  host: WorkflowHost,
-  layered: PreparedWorkflowSource,
-  cwd: string
-): Promise<PreparedWorkflowSource> {
-  const source = await prepareWorkflowSource(host.deps, {
-    sourceRoot: cwd,
-    definitions: { from: 'checkout', checkout: cwd },
-  });
-  await disposeWorkflowSource({ captureRoot: layered.anchor.root });
-  return source;
 }
 
 /**

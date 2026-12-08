@@ -41,6 +41,8 @@ interface NodeDividerProps {
   showDetail?: boolean;
   /** The run is paused at this node; its engine state is still `running`. */
   waiting?: boolean;
+  /** The provider whose slot the running node waits for (`NodeRun.slotWait`). */
+  slotWait?: string | null;
 }
 
 type FanOutOutcome = NonNullable<NodeRun['fanOutOutcome']>;
@@ -226,6 +228,13 @@ function ResultChips({ value }: { value: unknown }): ReactElement | null {
  *
  * The id targets a scrollIntoView from the graph panel.
  */
+/** The row's state: a paused run's wait, a wait for a provider slot, or the engine's state. */
+function statusLabel(status: NodeRun['status'], waiting: boolean, slotWait: string | null): string {
+  if (waiting) return 'waiting';
+  if (slotWait !== null) return `waiting for a ${slotWait} slot`;
+  return STATUS_LABEL[status];
+}
+
 export function NodeDivider({
   nodeId,
   nodeName,
@@ -248,6 +257,7 @@ export function NodeDivider({
   failureKind,
   showDetail = false,
   waiting = false,
+  slotWait = null,
 }: NodeDividerProps): ReactElement {
   const { runStartedAt } = useStreamContext();
   const displayed = formatRelativeToBaseline(timestamp, runStartedAt);
@@ -304,7 +314,7 @@ export function NodeDivider({
         <span
           className={`font-mono text-console-12 ${waiting ? 'text-warning' : STATUS_COLOR[status]}`}
         >
-          {waiting ? 'waiting' : STATUS_LABEL[status]}
+          {statusLabel(status, waiting, slotWait)}
           {dur}
           {cost}
           {turns}

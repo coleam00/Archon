@@ -53,7 +53,8 @@ import { failRunOnUnknownOutcome } from './dag/unknown-outcome';
 import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
-import { failRun, finishRun, skipIfStatusChanged } from './dag/run-terminal';
+import { failRun } from './dag/fail-run';
+import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
@@ -190,13 +191,9 @@ export async function executeDagWorkflow(
   /**
    * Persist what this run spent, whatever becomes of it (#2469).
    *
-   * Usage used to be written in exactly one place — the metadata argument of
-   * `completeWorkflowRun` below — which tied the record to a single outcome. A run
-   * that burned tokens and then failed, was cancelled out of band, or paused at a
-   * gate recorded no spend at all, and since `childOutcomeFromRun` reads cost and
-   * tokens straight off the child's row, a fan-out aggregate silently became Σ of
-   * *completed* children. With `all_done` the default join, that made partial failure
-   * — the ordinary case — under-report with no warning.
+   * A run that spends and then fails, is cancelled out of band, or pauses at a gate
+   * still records its spend, and `childOutcomeFromRun` reads it off the child's row, so
+   * a fan-out aggregate counts failed children too.
    *
    * Every disposition below (container pause, external cancel/pause, the two failure
    * branches, the write-back gate, completion) is reached from the
@@ -268,7 +265,8 @@ export async function executeDagWorkflow(
       workflow.name,
       failMsg,
       'budget_refused',
-      'dag.run_budget_refused_fail'
+      'dag.run_budget_refused_fail',
+      { failedWorkflow: workflow }
     );
   };
 
@@ -502,7 +500,7 @@ function warnedAtWorkflowLevel(
 }
 
 /**
- * The run's `returns:` node to observe. A run that takes no path lock marks its checkout
+ * The run's `returns:` node to observe. A run that skips the checkout rule marks its checkout
  * as its first pass begins, so completion can show nothing moved HEAD while it judged.
  */
 async function returnsCheckout(
