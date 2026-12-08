@@ -161,10 +161,10 @@ describe('POST /api/workflows/:name/run', () => {
         expect(await response.json()).toEqual({
           error:
             kind === 'too many'
-              ? 'Maximum 5 files per message'
+              ? 'files: Too big: expected array to have <=5 items'
               : kind === 'too large'
                 ? 'File "large.txt" exceeds the 10 MB size limit'
-                : 'files must contain only file parts',
+                : 'files.0: must be a file part',
         });
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(mockAddMessage).not.toHaveBeenCalled();
@@ -225,6 +225,9 @@ describe('POST /api/workflows/:name/run', () => {
     expect(config.not).toEqual({ required: ['assistant', 'defaultAssistant'] });
     expect(json.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
     expect(form.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
+    for (const schema of [json, form]) {
+      expect(resolve(schema.properties?.configPath)).toMatchObject({ type: 'string', not: {} });
+    }
     for (const field of ['adopt_run_id', 'supersedes_run_id']) {
       expect(resolve(json.properties?.[field]).minLength).toBe(1);
       expect(resolve(form.properties?.[field]).minLength).toBe(1);
@@ -735,7 +738,9 @@ describe('POST /api/workflows/:name/run', () => {
         });
         expect(response.status).toBe(400);
         expect(response.headers.get('Content-Type')).toContain('application/json');
-        expect(await response.json()).toEqual({ error: 'Request body must be a JSON object' });
+        expect(await response.json()).toEqual({
+          error: expect.stringContaining('Invalid input: expected object'),
+        });
         expect(mockFindConversationByPlatformId).not.toHaveBeenCalled();
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(mockAddMessage).not.toHaveBeenCalled();
@@ -787,8 +792,14 @@ describe('POST /api/workflows/:name/run', () => {
     );
   });
 
-  // `{}` means "take every declared default", so it carries no map, as no `inputs` does.
-  test.each([{}, { inputs: {} }])('omits workflowInputs for %j', async extra => {
+  // `{}` means "take every declared default", so it carries no map, as no `inputs` does. The
+  // same holds for null and for empty model binding maps.
+  test.each([
+    {},
+    { inputs: {} },
+    { inputs: null, tiers: {}, aliases: null },
+    { tiers: null, aliases: {} },
+  ])('omits workflowInputs and workflowModelOverrides for %j', async extra => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
     mockHandleMessage.mockImplementationOnce(startsRun);
 
@@ -800,7 +811,60 @@ describe('POST /api/workflows/:name/run', () => {
     });
     expect(response.status).toBe(200);
     expect(mockHandleMessage.mock.calls[0]?.[3]).not.toHaveProperty('workflowInputs');
+    expect(mockHandleMessage.mock.calls[0]?.[3]).not.toHaveProperty('workflowModelOverrides');
   });
+
+  // The published schemas are the route's only body rules: for each transport the route
+  // refuses exactly the bodies the schemas refuse, so a rule added to a schema is enforced.
+  const launchBodies: [string, Record<string, unknown>, 200 | 400][] = [
+    ['a bare start', {}, 200],
+    ['empty and null maps', { inputs: {}, tiers: null, aliases: {} }, 200],
+    ['model bindings', { tiers: { large: 'pi/x' }, aliases: { '@p': 'pi/x' } }, 200],
+    ['adopt and supersede together', { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' }, 400],
+    ['a blank tier spec', { tiers: { large: '  ' } }, 400],
+    ['an empty alias spec', { aliases: { '@p': '' } }, 400],
+    ['an unknown tier', { tiers: { tiny: 'pi/x' } }, 400],
+    ['an alias without @', { aliases: { p: 'pi/x' } }, 400],
+    ['a non-string input', { inputs: { diff: 5 } }, 400],
+    ['configPath', { configPath: '/etc/passwd' }, 400],
+    ['an empty conversationId', { conversationId: '' }, 400],
+  ];
+  test.each(['json', 'multipart'] as const)(
+    'refuses a %s body exactly when the published schema does',
+    async transport => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      const { app } = makeApp();
+      for (const [label, extra, status] of launchBodies) {
+        const body = { conversationId: 'web-test-abc', message: 'Go', ...extra };
+        const fields = Object.fromEntries(
+          Object.entries(body).map(([key, value]) => [
+            key,
+            typeof value === 'string' ? value : JSON.stringify(value),
+          ])
+        );
+        const accepted =
+          workflowRunLaunchJsonSchema.safeParse(body).success &&
+          (transport === 'json' || workflowRunLaunchMultipartSchema.safeParse(fields).success);
+        expect({ label, accepted }).toEqual({ label, accepted: status === 200 });
+        const form = new FormData();
+        for (const [key, value] of Object.entries(fields)) form.set(key, value);
+        const response = await app.request(
+          '/api/workflows/deploy/run',
+          transport === 'json'
+            ? {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+              }
+            : { method: 'POST', body: form }
+        );
+        expect({ label, status: response.status }).toEqual({ label, status });
+      }
+      expect(mockHandleMessage).toHaveBeenCalledTimes(
+        launchBodies.filter(([, , status]) => status === 200).length
+      );
+    }
+  );
 
   test('returns 400 when `inputs` is not an object of strings', async () => {
     const { app } = makeApp();
@@ -812,10 +876,8 @@ describe('POST /api/workflows/:name/run', () => {
       });
       expect(response.status).toBe(400);
       const body = (await response.json()) as { error: string };
-      expect(body.error).toBe(
-        typeof inputs === 'object' && !Array.isArray(inputs)
-          ? "inputs value for 'diff' must be a string"
-          : 'inputs must be an object mapping input names to strings'
+      expect(body.error).toStartWith(
+        typeof inputs === 'object' && !Array.isArray(inputs) ? 'inputs.diff: ' : 'inputs: '
       );
     }
     expect(mockHandleMessage).not.toHaveBeenCalled();
@@ -834,7 +896,7 @@ describe('POST /api/workflows/:name/run', () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: 'inputs must be a JSON-encoded object of string values',
+      error: 'inputs must be JSON-encoded',
     });
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
@@ -931,9 +993,9 @@ describe('POST /api/workflows/:name/run', () => {
   }
 
   test.each([
-    [{ docsPath: 'handbook' }, "Unknown run config key 'docsPath'"],
-    [{ docs: { unexpected: true } }, "Unknown run config key 'docs.unexpected'"],
-    [{ env: { TOKEN: 7 } }, "Invalid run config at 'envVars.TOKEN'"],
+    [{ docsPath: 'handbook' }, 'config: Unrecognized key: "docsPath"'],
+    [{ docs: { unexpected: true } }, 'config.docs: Unrecognized key: "unexpected"'],
+    [{ env: { TOKEN: 7 } }, 'config.env.TOKEN: Invalid input'],
   ])('raw config schema and parser refuse %j', async (config, error) => {
     expect(workflowRunLaunchConfigSchema.safeParse(config).success).toBe(false);
     const { app } = makeApp();
@@ -963,8 +1025,8 @@ describe('POST /api/workflows/:name/run', () => {
     const { app } = makeApp();
     const invalidConfigs = [
       [{ configPath: '/etc/passwd' }, 'configPath is not supported'],
-      [{ config: null }, "Invalid run config at 'document'"],
-      [{ config: { paths: { worktrees: '/tmp/other' } } }, "Unknown run config key 'paths'"],
+      [{ config: null }, 'config: Invalid input: expected object, received null'],
+      [{ config: { paths: { worktrees: '/tmp/other' } } }, 'config: Unrecognized key: "paths"'],
       [
         { config: { assistant: 'pi', defaultAssistant: 'pi' } },
         "Run config cannot set both 'assistant' and 'defaultAssistant'; use one spelling.",
@@ -1052,11 +1114,14 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockAddMessage).not.toHaveBeenCalled();
     expect(mockHandleMessage).not.toHaveBeenCalled();
     for (const [extra, error] of [
-      [{ adopt_run_id: '' }, 'adopt_run_id must be a non-empty run id'],
-      [{ supersedes_run_id: 7 }, 'supersedes_run_id must be a non-empty run id'],
+      [{ adopt_run_id: '' }, 'adopt_run_id: Too small: expected string to have >=1 characters'],
+      [
+        { supersedes_run_id: 7 },
+        'supersedes_run_id: Invalid input: expected string, received number',
+      ],
       [
         { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' },
-        'adopt_run_id and supersedes_run_id are mutually exclusive',
+        'supersedes_run_id: adopt_run_id and supersedes_run_id are mutually exclusive',
       ],
     ] as const) {
       const response = await run(extra);
