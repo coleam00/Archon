@@ -76,13 +76,20 @@ async function copyCheckout(
   }
   await cp(sourceIndex, destIndex);
   await git(dest, ['checkout-index', '-a', '-f', '-u']);
-  // The working tree as Git reports it dirty: the guard's own list. What the index put at
-  // a path is removed first, since the dirty entry may be another kind (a link for a file).
+  // The working tree as Git reports it dirty: the guard's own list, in the order Git lists it. What
+  // the index put at a path is removed first, since the dirty entry may be another kind (a
+  // link for a file).
   for (const [path, entry] of source) {
     const target = join(dest, path);
     await rm(target, { recursive: true, force: true });
-    if (entry.content.kind !== 'missing') {
-      await mkdir(dirname(target), { recursive: true });
+    if (entry.content.kind === 'missing') continue;
+    await mkdir(dirname(target), { recursive: true });
+    // A tracked file now a directory: its untracked files are entries of their own and
+    // its ignored ones are linked below, so only the directory is made here. A nested
+    // repository, which Git lists as one `dir/` entry, is copied whole.
+    if (!path.endsWith('/') && (await lstat(entry.absolute)).isDirectory()) {
+      await mkdir(target, { recursive: true });
+    } else {
       await cp(entry.absolute, target, { recursive: true, verbatimSymlinks: true });
     }
   }

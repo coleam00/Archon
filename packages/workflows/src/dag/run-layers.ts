@@ -97,11 +97,17 @@ async function runLayer(
   // legitimate write would be blamed on the guarded node: such a mixed layer runs
   // sequentially. A layer of guarded nodes only runs concurrently, each node on the host
   // in its own copy of the checkout (#7041); a container run's writes land in the
-  // container, which the host-side guard never reads, so it keeps one checkout.
+  // container, which the host-side guard never reads, so it keeps one checkout. So does a
+  // layer where a node resumes a named session: providers find a session by the
+  // directory it was recorded in, so in a copy the resume would fail.
   const guardedCount = layer.filter(isCheckoutGuarded).length;
   const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
-  const copiesCheckout = guardedCount >= 2 && !serializeLayer && ctx.execContext.kind === 'host';
+  const copiesCheckout =
+    guardedCount >= 2 &&
+    !serializeLayer &&
+    ctx.execContext.kind === 'host' &&
+    !layer.some(node => isNodeContextResume(node.context));
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.
   const phases = ctx.interactionAdmission

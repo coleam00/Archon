@@ -706,12 +706,65 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     }
   });
 
+  it('a layer where a guarded node resumes a named session keeps one shared checkout', async () => {
+    await initRepo(testDir);
+    // Providers find a session by the directory it was recorded in.
+    const cwds = new Map<string, string>();
+    let sessions = 0;
+    mockSendQueryDag.mockImplementation(async function* (prompt: string, cwd: string, session) {
+      cwds.set(prompt, cwd);
+      yield { type: 'agent_message_chunk', text: prompt };
+      yield { type: 'result', sessionId: `S${++sessions}`, ...(session ? { resumed: true } : {}) };
+    });
+    const agent = (id: string, extra: Partial<AgentNode> = {}): AgentNode => ({
+      id,
+      kind: 'agent',
+      source: { kind: 'inline', prompt: id },
+      ...extra,
+    });
+    const deps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-mc',
+        workflowRun: makeWorkflowRun('mc-run-id'),
+        cwd: testDir,
+        workflow: {
+          name: 'guarded-resume',
+          nodes: [
+            agent('source'),
+            agent('resumer', {
+              depends_on: ['source'],
+              context: { resume: 'source' },
+              mutates_checkout: false,
+            }),
+            agent('reader', { depends_on: ['source'], mutates_checkout: false }),
+          ],
+        },
+      })
+    );
+    expect(nodeFailedError(deps, 'resumer')).toBeUndefined();
+    expect(nodeFailedError(deps, 'reader')).toBeUndefined();
+    expect(cwds.get('resumer')).toBe(testDir);
+    expect(cwds.get('reader')).toBe(testDir);
+  });
+
   it("a copied node sees the checkout's index, working tree and ignored files", async () => {
-    await writeFile(join(testDir, '.gitignore'), 'node_modules/\nartifacts/\nstate/\nlogs/\n');
+    await writeFile(
+      join(testDir, '.gitignore'),
+      'node_modules/\nartifacts/\nstate/\nlogs/\n*.log\n'
+    );
     await writeFile(join(testDir, 'staged.txt'), 'one\n');
     await writeFile(join(testDir, 'deleted.txt'), 'gone\n');
     await writeFile(join(testDir, 'kind.txt'), 'file\n');
+    await writeFile(join(testDir, 'became-dir'), 'file\n');
     await initRepo(testDir);
+    // A tracked file now a directory holding an untracked and an ignored file.
+    await rm(join(testDir, 'became-dir'));
+    await mkdir(join(testDir, 'became-dir'));
+    await writeFile(join(testDir, 'became-dir', 'new.txt'), 'new\n');
+    await writeFile(join(testDir, 'became-dir', 'out.log'), 'log\n');
     // An index split into a shared part beside it, as `core.splitIndex` keeps it.
     await git.execFileAsync('git', ['update-index', '--split-index'], { cwd: testDir });
     // A tracked file the working tree now has as a link.
