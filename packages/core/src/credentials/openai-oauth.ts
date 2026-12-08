@@ -24,10 +24,11 @@
  * redirect URL / code back through the bridge's poll instead.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { CHATGPT_OAUTH_CLIENT_ID } from '@archon/providers/codex/credential-env';
 import type { OAuthCredentials } from './delivery';
 
-/** The Codex CLI's public OAuth client id (PKCE — no secret involved). */
-const OPENAI_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
+/** The Codex CLI's public OAuth client id (PKCE — no secret involved); Pi refreshes with it too. */
+const OPENAI_CLIENT_ID = CHATGPT_OAUTH_CLIENT_ID;
 const OPENAI_AUTHORIZE_URL = 'https://auth.openai.com/oauth/authorize';
 const OPENAI_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 const OPENAI_SCOPE = 'openid profile email offline_access';

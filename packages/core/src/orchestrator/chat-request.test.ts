@@ -155,6 +155,20 @@ describe('chat turn credential delivery', () => {
     expect(loggedText()).not.toContain('sub-refresh');
   });
 
+  test("a Pi chat with no model configured is refused, never run on Pi's own default model", async () => {
+    // Pi alone would fall back to its settings default, which no credential was chosen for.
+    // Chat names Pi's model through its tier, and a tier without one refuses the turn.
+    mockRequireUserAiPrefs.mockImplementation(async () => ({ defaultProvider: 'pi' }));
+    mockStoredProviderCredentials.mockResolvedValue([
+      {
+        provider: 'openai',
+        cred: { kind: 'oauth', oauthApiKey: 'sub-access', rawCreds: { access: 'sub-access' } },
+      },
+    ]);
+    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    expect(mockSendQuery).not.toHaveBeenCalled();
+  });
+
   test('a Pi turn on a Copilot subscription gets its refreshable OAuth entry, not a token in env', async () => {
     onPi('github-copilot/gpt-5');
     mockStoredProviderCredentials.mockResolvedValue([
@@ -178,7 +192,7 @@ describe('chat turn credential delivery', () => {
     ]);
   });
 
-  test('a Pi turn with a delivered subscription persists no credential', async () => {
+  test("a Pi turn's preparation writes no delivered credential to disk", async () => {
     onPi('openai-codex/gpt-5.5');
     mockStoredProviderCredentials.mockResolvedValue([
       {

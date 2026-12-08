@@ -5,7 +5,7 @@
  * local stub in place of the backend; everything else is the real Pi SDK.
  */
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -87,7 +87,7 @@ afterAll(async () => {
 });
 
 test.skipIf(process.platform === 'win32')(
-  "Pi authenticates with the delivered credential, and its Bash tool's environment holds none of it",
+  'Pi authenticates with the delivered credential, and neither its Bash tool nor its transcript holds it',
   async () => {
     const provider = new ProcessAgentProvider(
       descriptor,
@@ -113,6 +113,15 @@ test.skipIf(process.platform === 'win32')(
     expect(toolOutput).toContain('BOUNDARY_MARKER=env-ran');
     expect(toolOutput).not.toContain(SENTINEL);
     expect(JSON.stringify(chunks)).not.toContain(SENTINEL);
+    // Pi's own session transcript records the turn, Bash's output included, and holds
+    // nothing of the credential.
+    const transcripts = readdirSync(join(agentDir, 'sessions'), { recursive: true })
+      .map(String)
+      .filter(path => path.endsWith('.jsonl'));
+    expect(transcripts).toHaveLength(1);
+    const transcript = readFileSync(join(agentDir, 'sessions', transcripts[0] ?? ''), 'utf8');
+    expect(transcript).toContain('BOUNDARY_MARKER=env-ran');
+    expect(transcript).not.toContain(SENTINEL);
   },
   60_000
 );

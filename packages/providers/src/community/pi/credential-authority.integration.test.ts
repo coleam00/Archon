@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Credential } from '@earendil-works/pi-ai';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { CHATGPT_OAUTH_CLIENT_ID } from '../../codex/credential-env';
 import { createPiModelRuntime, deliveredCredentialStore, piAuthEnv } from './auth';
 import { createRequestModelRuntime } from './request-auth';
 
@@ -167,8 +168,8 @@ test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow 
     expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('refreshed-1'));
     expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('refreshed-2'));
     expect(refreshes.map(body => [body.get('client_id'), body.get('refresh_token')])).toEqual([
-      ['app_EMoamEEZ73f0CkXaXp7hrann', 'stored-refresh'],
-      ['app_EMoamEEZ73f0CkXaXp7hrann', 'rotated-refresh-1'],
+      [CHATGPT_OAUTH_CLIENT_ID, 'stored-refresh'],
+      [CHATGPT_OAUTH_CLIENT_ID, 'rotated-refresh-1'],
     ]);
     expect(await readdir(root)).not.toContain('auth.json');
   } finally {

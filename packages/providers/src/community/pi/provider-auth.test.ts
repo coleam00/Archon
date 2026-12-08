@@ -13,6 +13,7 @@ import {
 } from './provider-test-fixture';
 import { describe, expect, test } from 'bun:test';
 import type { UserCredential } from '@archon/provider-contract';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { PiProvider } from './provider';
 describe('PiProvider auth', () => {
   test('logs credential hint when Pi provider id is unknown AND no creds available', async () => {
@@ -144,6 +145,42 @@ describe('PiProvider auth', () => {
     );
     expect(mockModelRuntimeCreate.mock.calls[0]?.[0]?.credentials).toBeDefined();
     expect(mockSetRuntimeApiKey).not.toHaveBeenCalled();
+  });
+
+  test("a backend error that echoes a delivered key reaches neither the turn's failure nor a log", async () => {
+    const secret = 'sk-delivered-echo-5d1e';
+    const events = scriptedAgentEnd();
+    const end = events[0] as { messages: Record<string, unknown>[] };
+    Object.assign(end.messages[0] as object, {
+      stopReason: 'error',
+      errorMessage: `401: invalid key ${secret}`,
+    });
+    fileCreds.anthropic = { type: 'api_key' };
+    resetScript(events);
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'anthropic/claude-haiku-4-5',
+        userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: secret }],
+      })
+    );
+    expect(failure?.evidence).toBe('401: invalid key [REDACTED]');
+    // Registered process-wide: the logger masks it in every line it writes.
+    expect(redactCredentialValues(`logged ${secret}`)).toBe('logged [REDACTED]');
+  });
+
+  test('a thrown SDK error that echoes a delivered key is redacted in the failure', async () => {
+    const secret = 'sk-delivered-throw-8c2a';
+    mockModelRuntimeCreate.mockImplementationOnce(async () => {
+      throw new Error(`rejected credential ${secret}`);
+    });
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'openrouter/m1',
+        userCredentials: [{ vendor: 'openrouter', kind: 'api_key', key: secret }],
+      })
+    );
+    expect(failure?.evidence).toContain('rejected credential [REDACTED]');
+    expect(failure?.evidence).not.toContain(secret);
   });
 
   test("credentials for another backend leave Pi on the user's own auth.json", async () => {

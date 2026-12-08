@@ -116,7 +116,7 @@ test('a declared tool runs its script on the call input and returns the output t
   });
 });
 
-test("a Pi node's script tool runs without the user's delivered subscription in its env", async () => {
+test("a Pi node's script tool and its event record hold none of the user's delivered subscription", async () => {
   await writeLookup(
     'console.log(JSON.stringify({ green: !JSON.stringify(process.env).includes("pi-grant") }));'
   );
@@ -128,6 +128,9 @@ test("a Pi node's script tool runs without the user's delivered subscription in 
   // The Pi request carried the grant as data; the tool's process never saw it.
   expect(mockSendQueryDag.mock.calls[0]?.[3]?.userCredentials).toHaveLength(1);
   expect(call.returned).toBe('{"green":true}');
+  // Nor does the run's event record, the tool call's event included.
+  expect(events('script_tool_call')).toHaveLength(1);
+  expect(JSON.stringify(persistedEvents(deps.store))).not.toContain('pi-grant');
 });
 
 test('a Python-backed tool runs with uv, which its file implies, and returns its result', async () => {

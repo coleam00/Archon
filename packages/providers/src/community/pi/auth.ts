@@ -9,6 +9,7 @@
 import {
   collectCredentialValues,
   redactCredentialValues,
+  registerSecret,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
 import {
@@ -178,7 +179,8 @@ export async function resolvePiTurnAuth(
  * process.env over assistant config env (a turn copies config env into process.env only
  * where a key is unset). It supplies the env key that overrides a stored credential and
  * the values a models.json `${VAR}` reference is substituted with. `credentialValues`
- * lists the values to redact from Pi's errors. `delivered` holds the user's connected
+ * lists the env values to redact from Pi's errors; delivered secrets are registered
+ * process-wide instead (`registerSecret`), so the redaction covers them too. `delivered` holds the user's connected
  * credentials from the request (`userCredentials`), never from env: Pi receives no user
  * credential as env, so neither Pi nor its tools can read one there.
  */
@@ -239,12 +241,12 @@ export function piAuthEnv(
   for (const [key, value] of Object.entries(requestEnv ?? {})) {
     if (value) credentialEnv[key] = value;
   }
+  // Registered for the life of the process, so every log line and every redacted error or
+  // failure evidence masks a delivered secret that Pi or a backend echoes.
+  for (const value of userCredentialSecretValues(userCredentials ?? [])) registerSecret(value);
   return {
     credentialEnv,
-    credentialValues: [
-      ...collectCredentialValues(credentialEnv, protectedEnvKeys),
-      ...userCredentialSecretValues(userCredentials ?? []),
-    ],
+    credentialValues: collectCredentialValues(credentialEnv, protectedEnvKeys),
     protectedEnvKeys,
     delivered: deliveredPiCredentials(userCredentials),
   };

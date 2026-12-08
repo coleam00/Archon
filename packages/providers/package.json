@@ -16,6 +16,7 @@
     "./codex/config": "./src/codex/config.ts",
     "./codex/binary-resolver": "./src/codex/binary-resolver.ts",
     "./codex/setup-env": "./src/codex/setup-env.ts",
+    "./codex/credential-env": "./src/codex/credential-env.ts",
     "./mcp/config": "./src/mcp/config.ts",
     "./community/pi": "./src/community/pi/index.ts",
     "./errors": "./src/errors.ts",
