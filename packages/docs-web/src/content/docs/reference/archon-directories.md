@@ -129,7 +129,7 @@ layout below. Existing projects keep their names and storage.
   workflow sources, artifacts, logs and worktrees take, and what retention would free.
 - `workspaces/<project>/state/` - `$STATE_DIR`. Cross-run workflow state, shared by every
   workflow in the project. Survives worktree teardown; never visible to git.
-- `worktrees/` - Worktrees older versions created here. Archon no longer creates any; `archon home` reports their size
+- `worktrees/` - Worktrees older versions created here. Archon no longer creates any; `archon home status` reports their size
 - `plugins/` - Everything `archon plugin add` and `archon provider add` write.
   Plugin executables such as `archon-provider-codex` (`.exe` on Windows) sit at the top,
   each plugin's receipt is `installed/<owner>/<repo>[/<path>]/receipt.json`, and

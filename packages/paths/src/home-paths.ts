@@ -190,9 +190,10 @@ export function getFileStoreRoot(): string {
 
 /**
  * Get `<ARCHON_HOME>/worktrees`, where older versions put worktrees. Nothing
- * creates worktrees here now: every repo's worktrees are workspace-scoped (see
- * `getWorktreeBase` in `@archon/git`). Kept so the home report can measure what
- * older versions left here and the startup log can name it.
+ * creates worktrees here now: `getWorktreeBase` in `@archon/git` puts them under
+ * the project's workspace by default, or under the repo when a repo-local path
+ * is configured. Kept so the home report can measure what older versions left
+ * here and the startup log can name it.
  */
 export function getArchonWorktreesPath(): string {
   return join(getArchonHome(), 'worktrees');
