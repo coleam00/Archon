@@ -1457,23 +1457,40 @@ describe('result', () => {
     expect(results[2]).toMatchObject({ cost: expect.closeTo(0.1, 10) });
   });
 
-  test('an invalid cumulative cost is no cost and not a baseline for the next result', async () => {
-    sdkYields(
-      ...[-0.5, 0.1].map(cost => ({
-        type: 'result',
-        session_id: 'invalid-total',
-        total_cost_usd: cost,
-      }))
-    );
-    const results = (await chunksOf('test', '/workspace')).filter(chunk => chunk.type === 'result');
-    expect(results).toHaveLength(2);
-    expect(results[0]).not.toHaveProperty('cost');
-    expect(results[1]).toMatchObject({ cost: 0.1 });
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      { sessionIdPreview: 'invalid-', baseline: 'fresh' },
-      'claude.query_cost_unknown'
-    );
-  });
+  test.each([-0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'an invalid cumulative cost %p is no cost and no cost baseline, but advances tokens',
+    async invalid => {
+      sdkYields(
+        ...[
+          [invalid, 10],
+          [0.1, 15],
+        ].map(([cost, input]) => ({
+          type: 'result',
+          session_id: 'invalid-total',
+          total_cost_usd: cost,
+          modelUsage: {
+            main: {
+              inputTokens: input,
+              outputTokens: 1,
+              cacheReadInputTokens: 0,
+              cacheCreationInputTokens: 0,
+            },
+          },
+        }))
+      );
+      const results = (await chunksOf('test', '/workspace')).filter(
+        chunk => chunk.type === 'result'
+      );
+      expect(results).toHaveLength(2);
+      expect(results[0]).not.toHaveProperty('cost');
+      expect(results[0]).toMatchObject({ tokens: { input: 10, output: 1 } });
+      expect(results[1]).toMatchObject({ cost: 0.1, tokens: { input: 5, output: 0 } });
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        { sessionIdPreview: 'invalid-', baseline: 'fresh' },
+        'claude.query_cost_unknown'
+      );
+    }
+  );
 
   test('yields result with structuredOutput when SDK result has structured_output', async () => {
     const chunks = await streamOf({
