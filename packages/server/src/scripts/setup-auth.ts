@@ -21,8 +21,9 @@ interface AuthJson {
   last_refresh: string;
 }
 
-function setupAuth(): void {
-  const { idToken, accessToken, refreshToken, accountId } = readCodexSetupEnv(process.env);
+/** Write `<home>/.codex/auth.json` and `config.toml` from the Codex setup variables in `env`. */
+export function setupAuth(env: Record<string, string | undefined>, home: string): void {
+  const { idToken, accessToken, refreshToken, accountId } = readCodexSetupEnv(env);
 
   // No ARCHON_CODEX_* env vars provided: warn if a persisted auth.json already
   // exists on the volume (may be stale), otherwise skip with "unavailable".
@@ -30,7 +31,7 @@ function setupAuth(): void {
     // /home/appuser is now persisted across restarts in Docker, so a stale
     // auth.json from a previous run with creds is not automatically wiped.
     // Surface this so operators don't end up with Codex silently using old/revoked tokens.
-    const persistedAuthPath = path.join(os.homedir(), '.codex', 'auth.json');
+    const persistedAuthPath = path.join(home, '.codex', 'auth.json');
     if (fs.existsSync(persistedAuthPath)) {
       console.warn(
         `⚠️  ARCHON_CODEX_* env vars not set, but persisted ${persistedAuthPath} exists from a previous run`
@@ -63,7 +64,7 @@ function setupAuth(): void {
   };
 
   // Determine Codex home directory
-  const codexHome = path.join(os.homedir(), '.codex');
+  const codexHome = path.join(home, '.codex');
   const authPath = path.join(codexHome, 'auth.json');
 
   // Create directory if it doesn't exist
@@ -108,5 +109,4 @@ network_access = true
   console.log('✅ Codex authentication and configuration complete');
 }
 
-// Run the setup
-setupAuth();
+if (import.meta.main) setupAuth(process.env, os.homedir());

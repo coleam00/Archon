@@ -14,6 +14,15 @@ describe('checkAiAuth', () => {
     expect(checkAiAuth(NO_CLAUDE, '/env').exit).toBe(true);
   });
 
+  test('the ARCHON_CODEX_* setup pair alone boots Codex', () => {
+    const check = checkAiAuth(
+      { ...NO_CLAUDE, ARCHON_CODEX_ID_TOKEN: 'id', ARCHON_CODEX_ACCESS_TOKEN: 'access' },
+      '/env'
+    );
+    expect(check.exit).toBe(false);
+    expect(check.events.map(e => e.msg)).not.toContain('codex_credentials_missing');
+  });
+
   test('logged fields carry env names, never values', () => {
     const secret = 'id-token-secret-value';
     const { events } = checkAiAuth({ ...NO_CLAUDE, ARCHON_CODEX_ID_TOKEN: secret }, '/env');
