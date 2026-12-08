@@ -198,6 +198,12 @@ export interface WorkflowRunOptions {
    * it a later hand-off would select the restart's throwaway worktree.
    */
   checkoutHandoff?: CheckoutHandoffRunMetadata;
+  /**
+   * @internal The full id of the run a nameless `--supersedes` restart starts again from its
+   * record. A detached launch hands its child only this id, and the child derives the rest
+   * from the same record (see `runRestart`).
+   */
+  restartOf?: string;
 }
 
 export type RunDestination =

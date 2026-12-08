@@ -546,12 +546,27 @@ test('without a workflow name, a copy hand-off restarts on a fresh worktree at i
   });
 });
 
+test('without a workflow name, --supersedes --detach starts the same run from its record', async () => {
+  const result = await restart({ inputs: { note: 'x' } }, { detach: true });
+  expect(result.exitCode, result.output).toBe(0);
+  const call = result.run.mock.calls[0];
+  expect(call?.slice(1, 4)).toEqual(['/launch', '@probe', 'the message']);
+  expect(call?.[4]).toMatchObject({
+    detach: true,
+    restartOf: failedRun({}).id,
+    supersedesRunId: failedRun({}).id,
+    recordedInputs: { note: 'x' },
+  });
+});
+
 test.each([
   ['input', ['note=other']],
-  ['detach', true],
-])('without a workflow name, --supersedes refuses --%s', async (flag, value) => {
-  const result = await restart({}, { [flag]: value });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain(`--${flag}`);
-  expect(result.run).not.toHaveBeenCalled();
+  ['workflow-source', '/elsewhere'],
+])('without a workflow name, --supersedes refuses --%s, detached or not', async (flag, value) => {
+  for (const detach of [false, true]) {
+    const result = await restart({}, { [flag]: value, detach });
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain(`--${flag}`);
+    expect(result.run).not.toHaveBeenCalled();
+  }
 });

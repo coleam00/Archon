@@ -250,10 +250,6 @@ async function restartFlagConflict(values: Record<string, unknown>): Promise<str
       `  Name the workflow to pass --${supplied}.`
     );
   }
-  // The detached child rebuilds its command from this argv, which names no workflow.
-  if (values.detach) {
-    return 'Error: --detach needs the workflow name; the nameless --supersedes form runs in the foreground.';
-  }
   return worktreeFlagConflict(values);
 }
 
@@ -331,6 +327,8 @@ async function applyRestartLane(
  * record describes it, with its workflow, message, inputs, definitions source and lane
  * (see `restartOfRun`). This is the line `workflow resume` prints for a run that failed
  * before its checkout was prepared; it holds only the run id, so it pastes into any shell.
+ * With `--detach` the launcher hands its child only the run id (`restartOf`), and the child
+ * re-enters this function, so both forms start the run from the same record.
  */
 async function runRestart(route: WorkflowRoute): Promise<number> {
   const { host, values, json } = route;
@@ -345,8 +343,8 @@ async function runRestart(route: WorkflowRoute): Promise<number> {
     const sourceConflict = workflowSourceConflict(values);
     if (sourceConflict) return await fail(json, sourceConflict);
     if (!(await isPathDirectory(restart.workflowSource))) {
-      return await fail(
-        json,
+      return await refuseRunStartup(
+        route,
         `Error: run ${failed.id} read its workflow from ${restart.workflowSource}, which is no longer a directory.`
       );
     }
@@ -358,6 +356,7 @@ async function runRestart(route: WorkflowRoute): Promise<number> {
     undefined
   );
   options.recordedInputs = restart.inputs;
+  options.restartOf = failed.id;
   await applyRestartLane(host, options, restart, failed);
   await route.commands.workflowRunCommand(
     host,

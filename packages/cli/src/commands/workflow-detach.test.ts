@@ -304,6 +304,92 @@ describe('workflowRunCommand — detach', () => {
     expect(spawnCmd).not.toContain('--workflow-source');
   });
 
+  // A nameless --supersedes restart: the child re-enters that form and derives the source
+  // and lane from the run's record, which refuses them as flags.
+  it.each([
+    { lane: 'adopt', handoff: undefined },
+    { lane: 'supersede', handoff: 'copy' },
+  ] as const)(
+    'hands a detached restart ($lane) its child only the full run id',
+    async ({ lane, handoff }) => {
+      const restartOf = '0b1ee8da-1111-2222-3333-444455556666';
+      const laneRunId = '1c2ff9eb-1111-2222-3333-444455556666';
+      const checkoutHandoff = handoff && {
+        runId: laneRunId,
+        branch: 'archon/task-landed',
+        commit: 'a'.repeat(40),
+        lane: handoff,
+      };
+      const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+      const codebaseDb = await import('@archon/core/db/codebases');
+      const workflowDb = await import('@archon/core/db/workflows');
+      const { resolveWorkflowAdoption } = await import('@archon/core/operations/workflow-adoption');
+      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValue({
+        workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' }, 'project')],
+        errors: [],
+      });
+      (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: 'cb-1',
+        name: 'test/folder',
+        default_cwd: '/test/path',
+        kind: 'folder',
+      });
+      // A supersede reads its run twice: for the item's run config, then as the lane.
+      const findByPrefix = workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>;
+      findByPrefix.mockResolvedValue([makeContinuationRun({ id: laneRunId })]);
+      (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
+        adoptedRun: { id: laneRunId, status: 'completed', working_path: '/test/worktree' },
+        lane: {
+          kind: 'reuse-worktree',
+          environment: { id: 'env-detached', working_path: '/test/worktree' },
+        },
+      });
+
+      const child = createDetachedChildFixture();
+      const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
+      const savedArgv = process.argv;
+      process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', '--supersedes', '0b1e', '--detach'];
+
+      let spawnCmd: string[] = [];
+      try {
+        const commandPromise = workflowRunCommand(
+          createTestWorkflowHost(),
+          '/test/path',
+          'assist',
+          'the message',
+          {
+            detach: true,
+            restartOf,
+            discoveryCwd: '/recorded/source',
+            ...(lane === 'adopt'
+              ? { adoptRunId: '1c2ff9eb' }
+              : { supersedesRunId: '1c2ff9eb', checkoutHandoff }),
+          }
+        );
+        await finishStartupWindow(commandPromise, spawnSpy);
+        spawnCmd = firstDetachedSpawnOptions(spawnSpy).cmd.slice();
+      } finally {
+        process.argv = savedArgv;
+        spawnSpy.mockRestore();
+        findByPrefix.mockResolvedValue([]);
+      }
+
+      expect(spawnCmd[spawnCmd.lastIndexOf('--supersedes') + 1]).toBe(restartOf);
+      expect(spawnCmd).not.toContain('--adopt');
+      expect(spawnCmd).not.toContain('--workflow-source');
+      expect(spawnCmd).not.toContain('assist');
+      expect(spawnCmd).not.toContain(laneRunId);
+      expect(mockCreateWorkflowRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          adopted_from_run_id: laneRunId,
+          metadata: expect.objectContaining(
+            checkoutHandoff ? { checkout_handoff: checkoutHandoff } : {}
+          ),
+        })
+      );
+    }
+  );
+
   it('refuses a worktree-disabled adoption before forking the detached child', async () => {
     // Real timers: without the refusal this path spawns and waits out the startup window,
     // so the assertions below must be reachable rather than parked on an unadvanced fake timer.

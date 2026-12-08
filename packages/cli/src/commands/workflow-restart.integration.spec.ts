@@ -185,13 +185,33 @@ async function startProbe(
   return started;
 }
 
+/** Run a command line through `sh -c` in the repo, with this checkout's CLI as `archon`. */
+function pasteIntoSh({ root, repo, archonHome }: ReturnType<typeof setUp>, line: string) {
+  const bin = join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'archon'), `#!/bin/sh\nexec '${process.execPath}' '${CLI_PATH}' "$@"\n`);
+  chmodSync(join(bin, 'archon'), 0o755);
+  return Bun.spawnSync(['sh', '-c', line], {
+    cwd: repo,
+    env: {
+      ...process.env,
+      ...OPERATOR_ENV,
+      DATABASE_URL: '',
+      ARCHON_HOME: archonHome,
+      ARCHON_TELEMETRY_DISABLED: '1',
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+    },
+    stdin: 'ignore',
+  });
+}
+
 const restartLine = /with: (archon workflow run --supersedes \S+)$/m;
 
 test.skipIf(process.platform === 'win32')(
   'the line resume prints for a run with no checkout starts it again from its record, pasted into sh',
   async () => {
     const setup = setUp();
-    const { root, repo, source, archonHome, rows } = setup;
+    const { repo, source, archonHome, rows } = setup;
     const started = await startProbe(setup);
     failBeforeCheckout(archonHome, started.id);
 
@@ -200,25 +220,7 @@ test.skipIf(process.platform === 'win32')(
     const line = restartLine.exec(resume.output)?.[1];
     expect(line).toBe(`archon workflow run --supersedes ${started.id}`);
 
-    const bin = join(root, 'bin');
-    mkdirSync(bin);
-    writeFileSync(
-      join(bin, 'archon'),
-      `#!/bin/sh\nexec '${process.execPath}' '${CLI_PATH}' "$@"\n`
-    );
-    chmodSync(join(bin, 'archon'), 0o755);
-    const restarted = Bun.spawnSync(['sh', '-c', line ?? ''], {
-      cwd: repo,
-      env: {
-        ...process.env,
-        ...OPERATOR_ENV,
-        DATABASE_URL: '',
-        ARCHON_HOME: archonHome,
-        ARCHON_TELEMETRY_DISABLED: '1',
-        PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
-      },
-      stdin: 'ignore',
-    });
+    const restarted = pasteIntoSh(setup, line ?? '');
     expect(restarted.exitCode, restarted.stderr.toString() + restarted.stdout.toString()).toBe(0);
 
     const next = rows().find(row => row.id !== started.id);
@@ -238,6 +240,54 @@ test.skipIf(process.platform === 'win32')(
     // The restart got the checkout the first start skipped: a worktree of its own.
     expect(next?.working_path).not.toBe(repo);
     expect(next?.working_path).toBeString();
+  },
+  60_000
+);
+
+test.skipIf(process.platform === 'win32')(
+  'the same line with --detach starts the run from its record in the background',
+  async () => {
+    const setup = setUp();
+    const { repo, source, archonHome, rows } = setup;
+    const started = await startProbe(setup);
+    failBeforeCheckout(archonHome, started.id);
+
+    const launched = pasteIntoSh(
+      setup,
+      `archon workflow run --supersedes ${started.id} --detach --json`
+    );
+    const stdout = launched.stdout.toString();
+    expect(launched.exitCode, launched.stderr.toString() + stdout).toBe(0);
+    const ack = JSON.parse(stdout) as {
+      ok?: boolean;
+      runId?: string;
+    };
+    expect(ack.ok).toBe(true);
+    expect(ack.runId).toBeString();
+
+    // The detached child runs on after the ack; it ends once the probe pauses at its node.
+    let next: Row | undefined;
+    for (let attempt = 0; attempt < 300; attempt++) {
+      next = rows().find(row => row.id === ack.runId);
+      if (next?.status === 'paused') break;
+      await Bun.sleep(100);
+    }
+    expect(next).toMatchObject({
+      workflow_name: '@restart-probe',
+      status: 'paused',
+      adopted_from_run_id: started.id,
+    });
+    const metadata = JSON.parse(next?.metadata ?? '{}') as {
+      inputs?: Record<string, unknown>;
+      continuation?: unknown;
+      workflow_source?: { definitions?: unknown };
+    };
+    expect(metadata.inputs?.note).toBe(NOTE);
+    expect(metadata.continuation).toEqual({ mode: 'supersede' });
+    expect(metadata.workflow_source?.definitions).toEqual({ from: 'source', root: source });
+
+    const abandon = await archon(archonHome, repo, ['abandon', ack.runId ?? '']);
+    expect(abandon.status, abandon.output).toBe(0);
   },
   60_000
 );
