@@ -76,6 +76,10 @@ describe('forgeLimitOfAttempt', () => {
 
   test('a last call this binary cannot read is no limit', async () => {
     expect(await limitOf([row('a2', 'pr.future-write', failed('rate_limited'))])).toBeUndefined();
+    // An earlier limited call does not stand in for a last one that does not parse.
+    expect(
+      await limitOf([row('a2', 'pr.view', failed('rate_limited')), row('a2', 'pr.view', 'garbled')])
+    ).toBeUndefined();
   });
 
   test("only the attempt's last forge call counts", async () => {

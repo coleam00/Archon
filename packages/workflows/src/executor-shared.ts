@@ -134,11 +134,13 @@ export function rootFailures(
  * fan-out itself) reports for its failed descendants; the provider-limit wait reads only
  * the aggregate's. Callers pass the {@link rootFailures} of a scope, or the fan-out's sibling
  * instances. A lone failure is the aggregate's, unchanged. Several are reported only when
- * every one is a provider or forge limit, so the wait never pauses a run beside an unrelated
- * root failure that each continuation would repeat. Among limits, a usage limit without a
- * reported reset wins because the run cannot wait on it; otherwise the latest deadline
- * wins. The pass-owned resolver preserves that sample for enclosing aggregates and the
- * final wait.
+ * every one is a limit of the same source, so the wait never pauses a run beside an
+ * unrelated root failure that each continuation would repeat. Provider and forge limits
+ * together report nothing, as before forge limits paused runs: the forge-limit wait is
+ * admitted only after its audit check (`usageLimitWait`), which a provider deadline winning
+ * here would skip. Among limits, a usage limit without a reported reset wins because the
+ * run cannot wait on it; otherwise the latest deadline wins. The pass-owned resolver
+ * preserves that sample for enclosing aggregates and the final wait.
  */
 export function aggregateFailureLimit(
   failures: readonly FailureLimitFields[],
@@ -153,6 +155,7 @@ export function aggregateFailureLimit(
     if (limit === undefined) return {};
     limits.push({ limit, resumeAt: limitDeadline(limit, now) });
   }
+  if (new Set(limits.map(({ limit }) => limit.source)).size > 1) return {};
   const chosen =
     limits.find(limit => limit.resumeAt === undefined) ??
     limits.reduce((latest, limit) =>

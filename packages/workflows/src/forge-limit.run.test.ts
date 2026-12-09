@@ -6,10 +6,11 @@
  * the calling attempt it reads from `ARCHON_NODE_EXECUTION`. The store serves those rows as
  * the run's `integration_operation` events.
  */
-import { makeDeps, makePlatform } from './child-runs/test-utils';
+import { makeDeps, makePlatform, makeProvider } from './child-runs/test-utils';
+import { settlingProvider } from './test-settling-provider';
 import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
-import { afterEach, beforeEach, expect, test, type Mock } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, test, type Mock } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { executeWorkflow } from './executor';
 import { discoverWorkflows } from './workflow-discovery';
 import { RATE_LIMIT_PAUSE_DELAY_MS } from './executor-shared';
-import type { IWorkflowPlatform, WorkflowConfig } from './deps';
+import type { IWorkflowPlatform, WorkflowConfig, WorkflowDeps } from './deps';
 
 let cwd: string;
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -117,7 +118,8 @@ class AuditedStore extends InMemoryStore {
 async function run(
   yaml: string,
   plan: Record<string, unknown[]>,
-  config: Partial<WorkflowConfig> = {}
+  config: Partial<WorkflowConfig> = {},
+  agentResult?: Record<string, unknown>
 ): Promise<{ store: AuditedStore; success: boolean; messages: string[] }> {
   await writeFile(join(cwd, 'plan.json'), JSON.stringify(plan));
   await writeFile(join(cwd, '.archon', 'workflows', 'limited.yaml'), yaml);
@@ -132,6 +134,15 @@ async function run(
   const deps = makeDeps(store);
   const loadConfig = deps.loadConfig;
   deps.loadConfig = async (...args) => ({ ...(await loadConfig(...args)), ...config });
+  if (agentResult)
+    deps.getAgentProvider = mock(() =>
+      settlingProvider({
+        ...makeProvider(),
+        sendQuery: function* () {
+          yield agentResult;
+        },
+      })
+    ) as unknown as WorkflowDeps['getAgentProvider'];
   const result = await executeWorkflow(
     deps,
     platform,
@@ -292,8 +303,75 @@ test.each([
     // The reply was sent once, and nothing will send it again.
     const audit = await readFile(join(cwd, 'audit.jsonl'), 'utf8');
     expect(audit.match(/"operation":"pr\.thread\.reply"/g)).toHaveLength(1);
+    expect(audit.match(/"operation":"pr\.merge"/g)).toHaveLength(1);
   }
 );
+
+// A provider reset later than the forge's: the deadline the wait would pick is the provider's.
+const providerLimited = {
+  type: 'result',
+  isError: true,
+  failure: {
+    class: 'quota_exhausted',
+    evidence: 'session limit',
+    resetAt: '2099-06-01T00:00:00.000Z',
+  },
+};
+
+test.each([
+  [
+    'beside an earlier write in the loop round',
+    `  - id: group
+    loop_group:
+      max_iterations: 2
+      until: 'false'
+      nodes:
+        - id: answer
+          bash: ${reply}
+        - id: land
+          depends_on: [answer]
+          bash: ${merge}
+        - id: think
+          prompt: think
+`,
+  ],
+  [
+    'in a loop round with no earlier write',
+    `  - id: group
+    loop_group:
+      max_iterations: 2
+      until: 'false'
+      nodes:
+        - id: land
+          bash: ${merge}
+        - id: think
+          prompt: think
+`,
+  ],
+  [
+    'at the top level with no earlier write',
+    `  - id: land
+    bash: ${merge}
+  - id: think
+    prompt: think
+`,
+  ],
+])('a forge limit and a provider limit failing together fail the run %s', async (_label, nodes) => {
+  const yaml = `name: limited\ndescription: a forge and a provider limit\nnodes:\n${nodes}`;
+  const { store } = await run(
+    yaml,
+    { 'pr.thread.reply': [replied], 'pr.merge': [mergeFailed('refused')] },
+    {},
+    providerLimited
+  );
+  // As before forge limits paused runs: no wait, so no wake sends anything again.
+  const failed = finalRun(store);
+  expect(failed.status).toBe('failed');
+  expect(failed.metadata.wait).toBeUndefined();
+  const audit = await readFile(join(cwd, 'audit.jsonl'), 'utf8');
+  expect(audit.match(/"operation":"pr\.merge"/g)).toHaveLength(1);
+  expect((audit.match(/"operation":"pr\.thread\.reply"/g) ?? []).length).toBeLessThanOrEqual(1);
+});
 
 test('autoResumeOnQuotaReset: false fails the run on a forge limit', async () => {
   const { store } = await run(

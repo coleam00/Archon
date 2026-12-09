@@ -4,7 +4,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { WorkflowUsageLimitWaitContext } from '../schemas';
-import { rootFailures, nodeLimitOf, type NodeLimit } from '../executor-shared';
+import {
+  aggregateFailureLimit,
+  rootFailures,
+  nodeLimitOf,
+  type NodeLimit,
+} from '../executor-shared';
 import { forgeWriteRecorded } from '../forge-limit';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
@@ -12,19 +17,19 @@ import { statusAfterPauseFailure } from './pause';
 import type { RunTerminalContext } from './run-terminal';
 
 /**
- * The wait a failed pass takes instead of failing, when every failed node with no failure
- * upstream of it ({@link rootFailures}) hit a limit ({@link nodeLimitOf}): a provider usage
- * limit whose reset the provider reported, a provider rate limit that outlasted its
- * retries, or a forge call refused as rate-limited (deadline for the last two: the reported
- * reset when still ahead, else a jittered backoff). The run cannot progress before the
- * last of those deadlines, so it waits for it if it is still ahead. An expired usage reset
- * does not prevent waiting for another node's later deadline: continuation retries both
- * failed nodes. Any other failure, a usage limit without a reported reset, no deadline
- * still ahead, `autoResumeOnQuotaReset: false`, or a container run (the continuation host
- * does not continue one) leaves the run to fail. A wait that a forge limit holds also fails
- * the run when the run recorded a forge write that applied or may have
- * ({@link forgeWriteRecorded}), since the wake could send it again. Only typed facts say a
- * limit is hit; the error text never does.
+ * The wait a failed pass takes instead of failing, when its failed nodes with no failure
+ * upstream of them ({@link rootFailures}) are limits that {@link aggregateFailureLimit}, the
+ * rule an aggregate node applies to its own failures, reports as one: all of one source
+ * (provider or forge), with no other failure beside them. The run cannot progress before the
+ * last of their deadlines (a usage limit's reported reset; a provider or forge rate limit's
+ * reported reset when still ahead, else a jittered backoff), so it waits for it if it is
+ * still ahead. An expired usage reset does not prevent waiting for another node's later
+ * deadline: continuation retries both failed nodes. Any other failure, a pass mixing
+ * provider and forge limits, a usage limit without a reported reset, no deadline still
+ * ahead, `autoResumeOnQuotaReset: false`, or a container run (the continuation host does not
+ * continue one) leaves the run to fail. A forge-limit wait also fails the run when the run
+ * recorded a forge write that applied or may have ({@link forgeWriteRecorded}), since the
+ * wake could send it again. Only typed facts say a limit is hit; the error text never does.
  */
 async function usageLimitWait(
   ctx: RunTerminalContext
@@ -48,33 +53,35 @@ async function usageLimitWait(
     return undefined;
   };
   const now = Date.now();
-  let latest: { nodeId: string; resumeAt: number; limit: NodeLimit } | undefined;
-  let forgeLimited = false;
-  for (const { nodeId, output } of rootFailures(ctx.workflow.nodes, ctx.nodeOutputs)) {
-    const limit = nodeLimitOf(output);
-    if (limit === undefined) return undefined;
-    forgeLimited ||= limit.source === 'forge';
-    const resumeAt = ctx.limitDeadline(limit, now);
-    if (resumeAt === undefined) return skip(nodeId, 'reset_unavailable');
-    if (latest === undefined || resumeAt > latest.resumeAt) latest = { nodeId, resumeAt, limit };
-  }
-  if (latest === undefined) return undefined;
-  if (config.workflows?.autoResumeOnQuotaReset === false) return skip(latest.nodeId, 'disabled');
-  if (latest.resumeAt <= now) return skip(latest.nodeId, 'reset_passed');
-  if (execContext.kind === 'container') return skip(latest.nodeId, 'container_unsupported');
-  if (forgeLimited && (await forgeWriteRecorded(deps.store, workflowRun.id)))
-    return skip(latest.nodeId, 'forge_write_would_repeat');
+  // The same rule an aggregate node applies to its own failures picks the limit.
+  const roots = rootFailures(ctx.workflow.nodes, ctx.nodeOutputs);
+  const limit = nodeLimitOf(
+    aggregateFailureLimit(
+      roots.map(root => root.output),
+      now,
+      ctx.limitDeadline
+    )
+  );
+  const nodeId = roots.find(root => nodeLimitOf(root.output)?.failure === limit?.failure)?.nodeId;
+  if (limit === undefined || nodeId === undefined) return undefined;
+  const resumeAt = ctx.limitDeadline(limit, now);
+  if (resumeAt === undefined) return skip(nodeId, 'reset_unavailable');
+  if (config.workflows?.autoResumeOnQuotaReset === false) return skip(nodeId, 'disabled');
+  if (resumeAt <= now) return skip(nodeId, 'reset_passed');
+  if (execContext.kind === 'container') return skip(nodeId, 'container_unsupported');
+  if (limit.source === 'forge' && (await forgeWriteRecorded(deps.store, workflowRun.id)))
+    return skip(nodeId, 'forge_write_would_repeat');
   return {
     wait: {
       owner: 'node',
-      nodeId: latest.nodeId,
+      nodeId,
       kind: 'quota',
-      source: latest.limit.source,
+      source: limit.source,
       pauseId: randomUUID(),
       waitingSince: new Date(now).toISOString(),
-      resumeAt: new Date(latest.resumeAt).toISOString(),
+      resumeAt: new Date(resumeAt).toISOString(),
     },
-    limit: latest.limit,
+    limit,
   };
 }
 

@@ -546,11 +546,13 @@ describe('aggregateFailureLimit', () => {
     expect(aggregate([provider(later), provider(unwaitable)]).providerFailure).toBe(unwaitable);
   });
 
-  it('weighs a forge limit by its reported reset beside provider limits', () => {
+  it('reports the latest forge reset among forge limits, and nothing for forge and provider limits together', () => {
     const forgeLimit = { operation: 'pr.merge', operationId: 'o', retryAt: '2026-10-16T14:00:00Z' };
-    expect(aggregate([provider(later), { forgeLimit }]).forgeLimit).toBe(forgeLimit);
-    const unwaitable = { class: 'quota_exhausted' as const, evidence: 'session limit' };
-    expect(aggregate([{ forgeLimit }, provider(unwaitable)])).toEqual(provider(unwaitable));
+    const sooner = { operation: 'pr.view', operationId: 'p', retryAt: '2026-10-16T12:30:00Z' };
+    expect(aggregate([{ forgeLimit: sooner }, { forgeLimit }]).forgeLimit).toBe(forgeLimit);
+    // Whichever deadline is later: a provider deadline must not stand in for a forge limit.
+    expect(aggregate([provider(later), { forgeLimit }])).toEqual({});
+    expect(aggregate([{ forgeLimit: sooner }, provider(later)])).toEqual({});
   });
 
   it('ranks a resetless rate limit by its backoff, so an expired usage limit beside it still waits', () => {
