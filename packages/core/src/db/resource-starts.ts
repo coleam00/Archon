@@ -44,14 +44,13 @@ import {
   lockResourceSlot,
   lockResourceSlotForAdmission,
   readInstallHold,
-  runLimitFact,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
 import { drainAdmits } from './run-room';
-import { newStartRunLimitFact } from './start-facts';
+import { newStartRunLimitFact, runLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
 import { promisedBranch } from './promised-checkout';
 import {
@@ -76,7 +75,7 @@ export {
 } from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { InstallHeldError, RunLimitError } from '@archon/workflows/store';
 
 /** Start requests are the run holder's durable FIFO waiters for a resource slot. */
@@ -244,7 +243,7 @@ export async function admitPendingRun(input: {
     const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
     const held = decideStart({
       // A child belongs to a parent that already runs: the hold keeps it out of no slot, as the
-      // claim lets it through (`claimAdmissionRefusal`).
+      // claim lets it through (`decideClaim`).
       hold: topLevel ? await readInstallHold(query) : null,
       resource: {
         slot: await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
@@ -443,7 +442,7 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
     role: launchRunsStep(row.launch),
     resource: row.resource_key,
     hostId: row.host_id,
-    queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
+    queuedAt: toIsoTimestamp(row.created_at),
     // Postgres returns COUNT(*) as a string.
     ahead: Number(row.ahead),
     blockedBy:

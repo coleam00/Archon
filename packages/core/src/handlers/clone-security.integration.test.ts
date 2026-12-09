@@ -77,7 +77,6 @@ mock.module('../db/codebases', () => ({
   findCodebaseByRepoUrl: mock(async () => null),
   findCodebaseByDefaultCwd: mock(async () => null),
   listCodebaseClaims: mock(async () => []),
-  findCodebaseByName: mock(async () => null),
   updateCodebase: mock(async () => undefined),
 }));
 

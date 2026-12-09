@@ -6,7 +6,7 @@ import { githubPolicy } from './policy';
 import { Octokit } from '@octokit/rest';
 import { randomUUID } from 'crypto';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
-import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
+import type { IPlatformAdapter, MessageMetadata, TokenProject } from '@archon/core';
 import {
   ConversationNotFoundError,
   handleMessage,
@@ -121,15 +121,18 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Resolve a fresh installation token for the (owner, repo). App mode only —
-   * throws in PAT mode so the server's internal endpoint surface fails fast if
-   * mis-registered.
+   * Resolve a token for `requested` within `project`'s token reach (see
+   * `IGitHubAppAuthProvider.getProjectToken`). App mode only — throws in PAT mode so the
+   * server's internal endpoint surface fails fast if mis-registered.
    */
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
+  async getProjectToken(
+    project: TokenProject,
+    requested: { owner: string; repo: string }
+  ): Promise<string> {
     if (this.auth.kind !== 'app') {
-      throw new Error('getInstallationToken is only available in App mode');
+      throw new Error('getProjectToken is only available in App mode');
     }
-    return this.auth.provider.getInstallationToken(owner, repo);
+    return this.auth.provider.getProjectToken(project, requested);
   }
 
   /**
@@ -310,7 +313,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       if (isCheckRunCompletedEvent(decoded)) await signalCheckRunWaits(decoded, this.github.host);
     } else {
       // Chat execution is asynchronous; source-plugin receipt acceptance has its own endpoint.
-      void this.handleWebhook(payload, signature, deliveryId, eventName).catch((error: unknown) => {
+      void this.handleWebhook(decoded, deliveryId, eventName).catch((error: unknown) => {
         getLog().error(
           { err: error as Error, deliveryId, eventName },
           'github.conversational_webhook_failed'
@@ -321,34 +324,13 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Handle incoming webhook event
+   * Handle a webhook event `receiveWebhook` has verified and decoded; `check_run` never
+   * reaches here.
    * @param deliveryId - GitHub's X-GitHub-Delivery GUID; dedup fallback when
    *   the payload carries no comment identity
    * @param githubEvent - GitHub's X-GitHub-Event delivery type
    */
-  async handleWebhook(
-    payload: string,
-    signature: string,
-    deliveryId?: string,
-    githubEvent?: string
-  ): Promise<void> {
-    if (!this.verifySignature(payload, signature)) {
-      getLog().error(
-        { attemptId: randomUUID(), reason: 'invalid_signature' },
-        'github.invalid_webhook_signature'
-      );
-      return;
-    }
-
-    const decoded = JSON.parse(payload) as unknown;
-    if (githubEvent === 'check_run') {
-      if (isCheckRunCompletedEvent(decoded)) {
-        await signalCheckRunWaits(decoded, this.github.host);
-      } else {
-        getLog().debug('github.check_run_ignored');
-      }
-      return;
-    }
+  async handleWebhook(decoded: unknown, deliveryId?: string, githubEvent?: string): Promise<void> {
     const event = decoded as WebhookEvent;
 
     if (!this.allowlist.allows(event.sender?.login)) {
@@ -461,7 +443,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
+    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,

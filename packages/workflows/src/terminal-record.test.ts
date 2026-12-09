@@ -1010,3 +1010,62 @@ describe('why a run that ended needs a look', () => {
     expect(terminalReason(null)).toEqual([]);
   });
 });
+
+describe('a scheduled retry', () => {
+  const retry = (step: string) =>
+    // A field this build does not know, as a newer writer may add: the row still reads.
+    node('node_retry_scheduled', step, {
+      nodeId: step,
+      retry_class: 'transient',
+      retry_attempt: 1,
+      written_by_newer_archon: { reason: 'x' },
+    });
+  const attempt = (step: string, loopPath: Frame[] = []) => [
+    invocation('node_started', step, loopPath),
+    invocation('node_failed', step, loopPath, { error: 'reset', failure_kind: 'transient' }),
+  ];
+
+  it('leaves a node whose attempt failed running, and a failed last attempt failed', () => {
+    const between = [...attempt('build'), retry('build')];
+    expect(buildRunNodeStates(run, between).find(n => n.node_id === 'build')).toEqual({
+      node_id: 'build',
+      state: 'running',
+    });
+    expect(fold({ run, events: between }).first_failed_node).toBeNull();
+
+    const exhausted = [...between, ...attempt('build')];
+    expect(buildRunNodeStates(run, exhausted).find(n => n.node_id === 'build')).toEqual({
+      node_id: 'build',
+      state: 'failed',
+      error: 'reset',
+      failure_kind: 'transient',
+    });
+    expect(fold({ run, events: exhausted }).first_failed_node).toBe('build');
+  });
+
+  it("folds a loop body node's retry onto the invocation that failed", () => {
+    const path = [{ groupId: 'group', iteration: 1 }];
+    const events = [...attempt('group.check', path), retry('group.check')];
+    expect(buildLoopRounds(loopRun, events)[0]?.nodes[0]).toMatchObject({
+      node_id: 'group.check',
+      state: 'running',
+    });
+    expect(buildNodeOutcomes(loopRun, events).nodes).toEqual([
+      { node_id: 'group', state: 'pending' },
+      { node_id: 'group.check', state: 'running', loop_group_path: path },
+    ]);
+  });
+});
+
+describe('a node row whose data is not JSON', () => {
+  it('folds by its type alone', () => {
+    const events = [
+      node('node_completed', 'build', { node_output: 'ok' }),
+      { event_type: 'node_failed', step_name: 'build', data: '{not json' },
+    ];
+    expect(buildRunNodeStates(run, events).find(n => n.node_id === 'build')).toEqual({
+      node_id: 'build',
+      state: 'failed',
+    });
+  });
+});

@@ -16,6 +16,7 @@ import { notOriginAnchor } from './workflow-origin-anchor';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { WorkflowStatusReadError, readWorkflowRunStatus } from './workflow-run-status';
+import { sqlInList } from './sql-in-list';
 
 export async function getWorkflowRun(id: string): Promise<WorkflowRun | null> {
   try {
@@ -43,10 +44,10 @@ export async function getWorkflowRunsByIds(ids: readonly string[]): Promise<Work
   try {
     for (let start = 0; start < unique.length; start += RUN_ID_CHUNK) {
       const chunk = unique.slice(start, start + RUN_ID_CHUNK);
-      const placeholders = chunk.map((_, index) => `$${String(index + 1)}`).join(', ');
+      const params: unknown[] = [];
       const result = await pool.query<WorkflowRunRow>(
-        `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id IN (${placeholders})`,
-        chunk
+        `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id IN (${sqlInList(params, chunk)})`,
+        params
       );
       runs.push(...result.rows.map(row => normalizeWorkflowRun(row)));
     }
@@ -70,7 +71,8 @@ export async function getWorkflowRunItemIds(ids: readonly string[]): Promise<str
   const items = new Set<string>();
   for (let start = 0; start < unique.length; start += RUN_ID_CHUNK) {
     const chunk = unique.slice(start, start + RUN_ID_CHUNK);
-    const placeholders = chunk.map((_, index) => `$${String(index + 1)}`).join(', ');
+    const params: unknown[] = [];
+    const placeholders = sqlInList(params, chunk);
     const result = await pool.query<{ item_id: string }>(
       `WITH RECURSIVE up(id, parent_run_id, item_id) AS (
          SELECT id, parent_run_id, item_id FROM remote_agent_workflow_runs
@@ -79,7 +81,7 @@ export async function getWorkflowRunItemIds(ids: readonly string[]): Promise<str
          SELECT p.id, p.parent_run_id, p.item_id FROM remote_agent_workflow_runs p
            JOIN up u ON p.id = u.parent_run_id)
        SELECT DISTINCT item_id FROM up WHERE parent_run_id IS NULL AND item_id IS NOT NULL`,
-      chunk
+      params
     );
     for (const row of result.rows) items.add(String(row.item_id));
   }
@@ -138,8 +140,8 @@ export async function getRunIdsByIsolationEnvId(envId: string): Promise<string[]
 
 /**
  * Find runs in a codebase whose id starts with `idPrefix` (e.g. the 8-char
- * short id shown in listings). Returns up to two matches so callers can detect
- * an ambiguous prefix. Scoped to `codebaseId` in the query, so it never crosses
+ * short id shown in listings), newest first. Returns every match, so a caller
+ * can name the runs an ambiguous prefix matches and say how many. Scoped to `codebaseId` in the query, so it never crosses
  * projects. Run ids are UUIDs, so `idPrefix` is rejected unless it's within the
  * UUID charset — that keeps it out of LIKE-wildcard territory (`%` / `_`).
  */
@@ -150,7 +152,7 @@ export async function findWorkflowRunsByIdPrefix(
   if (idPrefix.length === 0 || !/^[0-9a-fA-F-]+$/.test(idPrefix)) return [];
   try {
     const result = await pool.query<WorkflowRunRow>(
-      'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE codebase_id = $1 AND CAST(id AS TEXT) LIKE $2 LIMIT 2',
+      'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE codebase_id = $1 AND CAST(id AS TEXT) LIKE $2 ORDER BY started_at DESC',
       [codebaseId, `${idPrefix.toLowerCase()}%`]
     );
     return result.rows.map(normalizeWorkflowRun);

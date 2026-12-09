@@ -355,27 +355,35 @@ export function assertInvocationFlags(options: WorkflowRunOptions): void {
  * Flag combinations a real run refuses. Defensive — cli.ts checks these for UX, but
  * workflowRunCommand is the authoritative boundary for programmatic callers.
  */
+/**
+ * The first refusal among the worktree flags `workflow run` cannot combine. The route asks
+ * before it resolves the project, so a refused run registers nothing.
+ */
+export function worktreeFlagRefusal(
+  options: Pick<WorkflowRunOptions, 'branchName' | 'fromBranch' | 'baseBranch' | 'noWorktree'>
+): string | undefined {
+  if (!options.noWorktree) return undefined;
+  if (options.branchName !== undefined)
+    return (
+      '--branch and --no-worktree are mutually exclusive.\n' +
+      '  --branch creates an isolated worktree (safe).\n' +
+      '  --no-worktree runs directly in your repo (no isolation).\n' +
+      'Use one or the other.'
+    );
+  if (options.fromBranch !== undefined)
+    return (
+      '--from/--from-branch has no effect with --no-worktree.\n' +
+      'Remove --from or drop --no-worktree.'
+    );
+  if (options.baseBranch !== undefined)
+    return '--base has no effect with --no-worktree.\nRemove --base or drop --no-worktree.';
+  return undefined;
+}
+
 export function assertExecutionFlags(options: WorkflowRunOptions): void {
   if (options.item !== undefined) assertItemKey(options.item);
-  if (options.branchName !== undefined && options.noWorktree) {
-    throw new Error(
-      '--branch and --no-worktree are mutually exclusive.\n' +
-        '  --branch creates an isolated worktree (safe).\n' +
-        '  --no-worktree runs directly in your repo (no isolation).\n' +
-        'Use one or the other.'
-    );
-  }
-  if (options.noWorktree && options.fromBranch !== undefined) {
-    throw new Error(
-      '--from/--from-branch has no effect with --no-worktree.\n' +
-        'Remove --from or drop --no-worktree.'
-    );
-  }
-  if (options.noWorktree && options.baseBranch !== undefined) {
-    throw new Error(
-      '--base has no effect with --no-worktree.\n' + 'Remove --base or drop --no-worktree.'
-    );
-  }
+  const worktreeRefusal = worktreeFlagRefusal(options);
+  if (worktreeRefusal !== undefined) throw new Error(worktreeRefusal);
   assertContinuationFlags(options);
 }
 

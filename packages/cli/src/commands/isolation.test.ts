@@ -17,13 +17,13 @@ import type * as CleanupService from '@archon/core/services/cleanup-service';
 import type * as CleanupContainers from '@archon/core/services/cleanup/containers';
 import type * as RemoveEnvironment from '@archon/core/services/cleanup/remove-environment';
 import type * as CleanupRunLock from '@archon/core/services/cleanup/run-lock';
+import type * as MergeVerdict from '@archon/core/services/cleanup/merge-verdict';
 import type * as EnvUsers from '@archon/core/db/isolation-env-users';
-import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
+import type { CheckoutHolder } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type * as Git from '@archon/git';
 import type * as Isolation from '@archon/isolation';
 import { toBranchName, GitFailure } from '@archon/git';
-import { WorktreeRegistrationChangedError, readWorktreeCreationId } from '@archon/isolation';
 import {
   isolationCompleteCommand,
   isolationCleanupCommand,
@@ -73,24 +73,14 @@ mock.module('@archon/core/db/codebases', () => ({ getCodebase: mockGetCodebase }
 const mockFindStaleEnvironments = mock<typeof IsolationDb.findStaleEnvironments>(() =>
   Promise.resolve([])
 );
-/** Observes the registration a removal claim retires. */
-const mockMarkDestroyed = mock((_observed: IsolationEnvironmentRow) => Promise.resolve());
-
-const mockWithCheckoutRemoval = mock<typeof IsolationDb.withCheckoutRemoval>(
-  async (observed, _lease, remove) => ({
-    kind: 'claimed',
-    result: await remove(() => mockMarkDestroyed(observed)),
-  })
-);
-
 mock.module('@archon/core/db/isolation-environments', () => ({
   findActiveByWorkflow: mock(() => Promise.resolve(null)),
   listActive: mockListActive,
   listByCodebaseWithAge: mock(() => Promise.resolve([])),
   findStaleEnvironments: mockFindStaleEnvironments,
+  withCheckoutRemoval: mock(),
   create: mock(() => Promise.resolve({ id: 'iso-123' })),
   updateStatus: mock(() => Promise.resolve()),
-  withCheckoutRemoval: mockWithCheckoutRemoval,
 }));
 
 const mockLoadRepoConfig = mock<typeof Core.loadRepoConfig>(() => Promise.resolve({}));
@@ -100,7 +90,12 @@ mock.module('@archon/core', () => ({
 }));
 
 const mockRemoveEnvironment = mock<typeof RemoveEnvironment.removeEnvironment>(() =>
-  Promise.resolve({ worktreeRemoved: true, branchDeleted: true, warnings: [] })
+  Promise.resolve({
+    outcome: { kind: 'removed' },
+    worktreeRemoved: true,
+    branchDeleted: true,
+    warnings: [],
+  })
 );
 const mockCleanupContainerEnvironments = mock<typeof CleanupService.cleanupContainerEnvironments>(
   () => Promise.resolve({ removed: [], skipped: [], errors: [] })
@@ -126,8 +121,16 @@ function liveRunBlocker(runStatus: WorkflowRunStatus): CheckoutHolder {
   };
 }
 
-const mockGetCleanupRunLock = mock<typeof CleanupRunLock.getCleanupRunLock>(() =>
-  Promise.resolve({ kind: 'free', release: { kind: 'stale', staleDays: 7 } })
+/** The one reader a sweep builds; every removal check in the sweep must read through it. */
+const sweepTipsReader: CleanupRunLock.RemoteTipsReader = async () => [];
+const freeRemoval: CleanupRunLock.RemovalCheck = {
+  blocker: null,
+  released: null,
+  release: { kind: 'stale', staleDays: 7 },
+  removeUntouchedCopies: false,
+};
+const mockCheckRemoval = mock<typeof CleanupRunLock.checkRemoval>(() =>
+  Promise.resolve(freeRemoval)
 );
 
 mock.module('@archon/core/services/cleanup-service', () => ({
@@ -140,17 +143,39 @@ mock.module('@archon/core/services/cleanup/containers', () => ({
 }));
 mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   removeEnvironment: mockRemoveEnvironment,
-  incompleteRemovalReason: mock(),
+}));
+const mockReadLocalTips = mock<typeof MergeVerdict.readLocalTips>(async () => ({
+  refExists: true,
+  hasWorktree: true,
+}));
+const NO_OPEN_PR: MergeVerdict.BranchPrEvidence = {
+  state: 'NO_OPEN',
+  branchPr: { state: 'NONE' },
+  candidates: [],
+  hasUnknownCommit: false,
+};
+const mockReadBranchPrEvidence = mock<typeof MergeVerdict.readBranchPrEvidence>(
+  async () => NO_OPEN_PR
+);
+mock.module('@archon/core/services/cleanup/merge-verdict', () => ({
+  readLocalTips: mockReadLocalTips,
+  readBranchPrEvidence: mockReadBranchPrEvidence,
+  resolveRepoGitContext: mock(),
+  resolveMergeRemote: mock(),
+  judgeBranchForRemoval: mock(),
+  skipReasonFor: mock(),
+  NO_MERGE_REMOTE_REASON: 'no merge remote',
+  NoMergeRemoteError: class NoMergeRemoteError extends Error {},
 }));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
-  sweepRemoteTips: mock(() => async () => []),
+  sweepRemoteTips: mock(() => sweepTipsReader),
   checkOnRemoteRemoval: mock(),
-  getCleanupRunLock: mockGetCleanupRunLock,
+  getCleanupRunLock: mock(),
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
   readLiveRemoteTips: mock(),
-  checkRemoval: mock(),
+  checkRemoval: mockCheckRemoval,
 }));
 
 const mockListEnvironments = mock<typeof IsolationOperations.listEnvironments>(() =>
@@ -196,9 +221,9 @@ const mockWorktreeExists = mock<typeof Git.worktreeExists>(() => Promise.resolve
 const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>(() =>
   Promise.resolve(false)
 );
-// Default: gh returns empty PR array and git reports no unpushed commits.
-const mockExecFileAsync = mock<typeof Git.execFileAsync>((cmd: string) =>
-  Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' })
+// Default: git reports no unpushed commits.
+const mockExecFileAsync = mock<typeof Git.execFileAsync>(() =>
+  Promise.resolve({ stdout: '', stderr: '' })
 );
 
 const mockGetUniqueCommitCount = mock<typeof Git.getUniqueCommitCount>(() => Promise.resolve(0));
@@ -221,16 +246,6 @@ mock.module('@archon/git', () => ({
   isPatchEquivalent: mockIsPatchEquivalent,
 }));
 
-const mockDestroyWorktree = mock<ReturnType<typeof Isolation.getIsolationProvider>['destroy']>(() =>
-  Promise.resolve({
-    worktreeRemoved: true,
-    branchDeleted: true,
-    remoteBranchDeleted: null,
-    directoryClean: true,
-    warnings: [],
-  })
-);
-
 const {
   generatedTaskBranch,
   validateWorktreeConfig,
@@ -251,17 +266,13 @@ mock.module('@archon/isolation', () => ({
   })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  dockerCli: mock(async () => ({ stdout: '', stderr: '' })),
   releaseRunVerificationImages: mock(async () => undefined),
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,
   ENVIRONMENT_STATUSES,
   WORKTREE_REMOVAL_OWNER,
   WorktreeRemovalInProgressError,
-  readWorktreeCreationId,
-  getIsolationProvider: mock(() => ({
-    destroy: mockDestroyWorktree,
-  })),
+  getIsolationProvider: mock(),
 }));
 
 type ActiveEnvironment = Isolation.IsolationEnvironmentRow & {
@@ -376,10 +387,9 @@ describe('isolationCompleteCommand', () => {
     mockReadCheckoutHolders.mockReset();
     mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
     mockExecFileAsync.mockReset();
-    // Default: gh returns empty PR array and git reports no unpushed commits.
-    mockExecFileAsync.mockImplementation((cmd: string) =>
-      Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' })
-    );
+    // Default: git reports no unpushed commits.
+    mockExecFileAsync.mockImplementation(() => Promise.resolve({ stdout: '', stderr: '' }));
+    mockReadBranchPrEvidence.mockReset().mockResolvedValue(NO_OPEN_PR);
     mockLoadRepoConfig.mockReset();
     mockLoadRepoConfig.mockResolvedValue({});
     mockGetUniqueCommitCount.mockReset();
@@ -401,6 +411,7 @@ describe('isolationCompleteCommand', () => {
       .mockRejectedValueOnce(new Error('database unavailable'))
       .mockResolvedValueOnce([mockEnv]);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -454,6 +465,7 @@ describe('isolationCompleteCommand', () => {
     const { codebase_default_cwd, codebase_name, ...row } = hydrated;
     mockListActive.mockResolvedValueOnce([row]);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -485,8 +497,7 @@ describe('isolationCompleteCommand', () => {
       mockListActive.mockResolvedValueOnce([mockEnv]);
       mockGetUniqueCommitCount.mockResolvedValueOnce(2);
       mockIsPatchEquivalent.mockResolvedValue(true);
-      mockExecFileAsync.mockImplementation(async (cmd, args) => {
-        if (cmd === 'gh') return { stdout: '[]', stderr: '' };
+      mockExecFileAsync.mockImplementation(async (_cmd, args) => {
         if (args.includes('log')) throw new GitFailure('timeout', `timeout at /repo/${phrase}`);
         throw Object.assign(new Error('missing ref'), { code: 1 });
       });
@@ -507,8 +518,7 @@ describe('isolationCompleteCommand', () => {
       mockListActive.mockResolvedValueOnce([mockEnv]);
       mockGetUniqueCommitCount.mockResolvedValueOnce(1);
       mockIsPatchEquivalent.mockResolvedValue(true);
-      mockExecFileAsync.mockImplementation(async (cmd, args) => {
-        if (cmd === 'gh') return { stdout: '[]', stderr: '' };
+      mockExecFileAsync.mockImplementation(async (_cmd, args) => {
         if (args.includes('log')) return { stdout: '', stderr: '' };
         if (code !== 0) throw Object.assign(new Error('ref probe failed'), { code });
         return { stdout: '', stderr: '' };
@@ -535,8 +545,7 @@ describe('isolationCompleteCommand', () => {
     mockListActive.mockResolvedValue([mockEnv]);
     mockGetUniqueCommitCount.mockResolvedValue(0);
     mockIsPatchEquivalent.mockResolvedValue(true);
-    mockExecFileAsync.mockImplementation(async (cmd, args) => {
-      if (cmd === 'gh') return { stdout: '[]', stderr: '' };
+    mockExecFileAsync.mockImplementation(async (_cmd, args) => {
       if (args.includes('log')) throw logError;
       throw Object.assign(new Error('missing ref'), { code: 1 });
     });
@@ -553,6 +562,7 @@ describe('isolationCompleteCommand', () => {
     expect(mockIsPatchEquivalent).not.toHaveBeenCalled();
 
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -574,7 +584,12 @@ describe('isolationCompleteCommand', () => {
       started.resolve();
       await removalHeld.promise;
       firstRemoved = true;
-      return { worktreeRemoved: true, branchDeleted: true, warnings: [] };
+      return {
+        outcome: { kind: 'removed' },
+        worktreeRemoved: true,
+        branchDeleted: true,
+        warnings: [],
+      };
     });
 
     const completion = isolationCompleteCommand(['first', 'last'], {}).then(
@@ -593,31 +608,38 @@ describe('isolationCompleteCommand', () => {
     expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ 1 commit(s) unique to this branch');
   });
 
-  it('checks open PRs in the selected repository rather than the process cwd', async () => {
+  it('asks the PR evidence about the selected repository and its worktree', async () => {
     mockListActive.mockResolvedValueOnce([mockEnv]);
-    expect(process.cwd()).not.toBe(mockEnv.codebase_default_cwd);
-    mockExecFileAsync.mockImplementation(async (cmd, _args, options) => ({
-      stdout:
-        cmd === 'gh'
-          ? JSON.stringify(
-              options?.cwd === mockEnv.codebase_default_cwd
-                ? [{ number: 42, title: 'target repository PR' }]
-                : []
-            )
-          : '',
-      stderr: '',
-    }));
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
+      worktreeRemoved: true,
+      branchDeleted: true,
+      warnings: [],
+    });
 
-    await expect(isolationCompleteCommand(['feature-branch'], {})).rejects.toThrow(
-      'Failed to complete'
+    await isolationCompleteCommand(['feature-branch'], {});
+
+    expect(mockReadLocalTips).toHaveBeenCalledWith(
+      mockEnv.codebase_default_cwd,
+      'feature-branch',
+      mockEnv.working_path
     );
-
-    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
-    expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ open PR #42 — "target repository PR"');
+    expect(mockReadBranchPrEvidence).toHaveBeenCalledWith(
+      {
+        repoPath: mockEnv.codebase_default_cwd,
+        branchName: 'feature-branch',
+        remote: 'origin',
+        worktreePath: mockEnv.working_path,
+      },
+      { refExists: true, hasWorktree: true }
+    );
+    // NO_OPEN is also what a non-GitHub remote reports, and it lets completion proceed.
+    expect(mockRemoveEnvironment).toHaveBeenCalled();
   });
 
   it('completes a branch when env is found and all checks pass', async () => {
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -644,6 +666,7 @@ describe('isolationCompleteCommand', () => {
   it('does not query status for an absent checkout', async () => {
     mockWorktreeExists.mockResolvedValueOnce(false);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -710,39 +733,33 @@ describe('isolationCompleteCommand', () => {
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('database is locked'));
   });
 
-  it('blocks when there is an open PR on the branch', async () => {
-    mockExecFileAsync.mockImplementation((cmd: string) => {
-      if (cmd === 'gh') {
-        return Promise.resolve({
-          stdout: JSON.stringify([{ number: 140, title: 'fix: add metrics session_id' }]),
-          stderr: '',
-        });
-      }
-      // git log: empty (no unmerged/unpushed)
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
+  it('blocks on an open PR on the configured remote', async () => {
+    mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'upstream' } });
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'OPEN' });
 
     await expect(
       isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
     ).rejects.toThrow('Failed to complete');
 
+    expect(mockReadBranchPrEvidence).toHaveBeenCalledWith(
+      expect.objectContaining({ remote: 'upstream' }),
+      expect.anything()
+    );
     expect(mockRemoveEnvironment).not.toHaveBeenCalled();
     expect(consoleErrorSpy).toHaveBeenCalledWith(
-      '    ✗ open PR #140 — "fix: add metrics session_id"'
+      '    ✗ open PR on upstream for feature-branch or containing its commits'
     );
   });
 
   it('uses the configured remote for the completion commit checks', async () => {
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
     });
     mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'upstream' } });
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.includes('upstream/feature-branch..feature-branch')) {
         return Promise.resolve({ stdout: '', stderr: '' });
       }
@@ -773,9 +790,6 @@ describe('isolationCompleteCommand', () => {
 
   it('blocks when there are unpushed commits', async () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         return Promise.resolve({ stdout: 'abc1234 wip: unpushed commit\n', stderr: '' });
       }
@@ -796,6 +810,7 @@ describe('isolationCompleteCommand', () => {
       Promise.resolve(baseRef === 'origin/dev')
     );
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -803,9 +818,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -826,9 +838,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -852,9 +861,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.includes('origin/feature-branch..feature-branch')) {
         return Promise.reject(new Error('fatal: could not read Username for https://github.com'));
       }
@@ -877,9 +883,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -902,6 +905,7 @@ describe('isolationCompleteCommand', () => {
     // without --force.
     mockGetUniqueCommitCount.mockResolvedValueOnce(0);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -909,9 +913,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -931,9 +932,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -951,56 +949,81 @@ describe('isolationCompleteCommand', () => {
     );
   });
 
-  it.each(['unavailable', 'malformed', 'failed'])(
-    'warns on a %s PR check and continues without force',
-    async failure => {
-      const later = makeEnvironment({ id: 'env-later', branch_name: 'later' });
-      mockListActive
-        .mockResolvedValueOnce([makeEnvironment(), later])
-        .mockResolvedValueOnce([later]);
-      mockRemoveEnvironment.mockResolvedValue({
-        worktreeRemoved: true,
-        branchDeleted: true,
-        warnings: [],
-      });
-      let checks = 0;
-      mockExecFileAsync.mockImplementation((cmd: string) => {
-        if (cmd === 'gh' && checks++ === 0) {
-          if (failure === 'malformed') return Promise.resolve({ stdout: '{', stderr: '' });
-          return Promise.reject(
-            new Error(failure === 'unavailable' ? 'spawn gh ENOENT' : 'authentication failed')
-          );
-        }
-        return Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' });
-      });
+  it('refuses when the PR lookup cannot run and still completes later branches', async () => {
+    const later = makeEnvironment({ id: 'env-later', branch_name: 'later' });
+    mockListActive.mockResolvedValueOnce([makeEnvironment(), later]).mockResolvedValueOnce([later]);
+    mockRemoveEnvironment.mockResolvedValue({
+      outcome: { kind: 'removed' },
+      worktreeRemoved: true,
+      branchDeleted: true,
+      warnings: [],
+    });
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
 
-      await isolationCompleteCommand(['feature-branch', 'later'], {
-        force: false,
-        deleteRemote: true,
-      });
+    await expect(
+      isolationCompleteCommand(['feature-branch', 'later'], { force: false, deleteRemote: true })
+    ).rejects.toThrow('Failed to complete');
 
-      expect(mockRemoveEnvironment).toHaveBeenCalledTimes(2);
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('skipping open PR check')
-      );
-    }
-  );
-
-  it('keeps dirty-worktree and commit checks when the PR query fails', async () => {
-    mockHasUncommittedChanges.mockResolvedValue(true);
-    mockGetUniqueCommitCount.mockResolvedValue(2);
-    mockExecFileAsync.mockImplementation((cmd: string) =>
-      cmd === 'gh'
-        ? Promise.reject(new Error('spawn gh ENOENT'))
-        : Promise.resolve({ stdout: '', stderr: '' })
+    expect(consoleErrorSpy).toHaveBeenCalledWith('  Blocked: feature-branch');
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '    ✗ could not check for open PRs on origin — refusing to delete unverified'
     );
+    expect(mockRemoveEnvironment).toHaveBeenCalledTimes(1);
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'env-later' }),
+      expect.anything()
+    );
+  });
+
+  it('refuses when the PR check throws', async () => {
+    mockReadBranchPrEvidence.mockRejectedValueOnce(new Error('rev-parse failed'));
+
+    await expect(
+      isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
+    ).rejects.toThrow('Failed to complete');
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '    ✗ could not check for open PRs on origin (rev-parse failed) — refusing to delete unverified'
+    );
+  });
+
+  it('runs every check, in order, when each one blocks', async () => {
+    mockHasUncommittedChanges.mockResolvedValue(true);
+    mockReadCheckoutHolders.mockResolvedValueOnce({
+      holder: liveRunBlocker('failed'),
+      releasedRun: null,
+    });
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
+    mockGetUniqueCommitCount.mockResolvedValue(2);
     await expect(isolationCompleteCommand(['feature-branch'], { force: false })).rejects.toThrow(
       'Failed to complete'
     );
-    expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining('skipping open PR check'));
-    expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ uncommitted changes in worktree');
-    expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ 2 commit(s) unique to this branch');
+    const order = [
+      mockHasUncommittedChanges,
+      mockReadCheckoutHolders,
+      mockReadBranchPrEvidence,
+      mockGetUniqueCommitCount,
+    ].map(check => check.mock.invocationCallOrder[0]);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    const blockers = consoleErrorSpy.mock.calls.filter((call: unknown[]) =>
+      String(call[0]).startsWith('    ✗ ')
+    );
+    expect(blockers).toHaveLength(4);
     expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+  });
+
+  it('refuses on unique commits when the repo config cannot load', async () => {
+    mockLoadRepoConfig.mockRejectedValueOnce(new Error('invalid config.yaml'));
+
+    await expect(
+      isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
+    ).rejects.toThrow('Failed to complete');
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '    ✗ could not determine unique commits (invalid config.yaml) — refusing to delete unverified'
+    );
   });
 
   it('proceeds despite all checks when --force is set', async () => {
@@ -1012,6 +1035,7 @@ describe('isolationCompleteCommand', () => {
       releasedRun: null,
     });
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -1036,38 +1060,35 @@ describe('isolationCompleteCommand', () => {
     ).rejects.toThrow('Failed to complete');
   });
 
-  it('counts as failed when removeEnvironment returns skippedReason (ghost worktree)', async () => {
-    const env = makeEnvironment({ branch_name: 'ghost-branch' });
-    mockListActive.mockResolvedValueOnce([env]);
-    mockRemoveEnvironment.mockResolvedValueOnce({
-      worktreeRemoved: false,
-      branchDeleted: false,
-      skippedReason: 'has uncommitted changes',
-      warnings: [],
-    });
+  it.each([
+    { outcome: { kind: 'refused', reason: 'has uncommitted changes' } as const, hint: true },
+    {
+      outcome: { kind: 'held', reason: 'run run-live is running; checkout kept' } as const,
+      hint: false,
+    },
+  ])(
+    'reports a kept checkout as Blocked and counts it failed ($outcome.kind)',
+    async ({ outcome, hint }) => {
+      const env = makeEnvironment({ branch_name: 'kept-branch' });
+      mockListActive.mockResolvedValueOnce([env]);
+      mockRemoveEnvironment.mockResolvedValueOnce({
+        outcome,
+        worktreeRemoved: false,
+        branchDeleted: false,
+        warnings: [],
+      });
 
-    await expect(
-      isolationCompleteCommand(['ghost-branch'], { force: true, deleteRemote: true })
-    ).rejects.toThrow('Failed to complete');
-  });
-
-  it('counts as failed when removeEnvironment returns partial (worktree not removed, branch deleted)', async () => {
-    const env = makeEnvironment({ branch_name: 'partial-branch' });
-    mockListActive.mockResolvedValueOnce([env]);
-    mockRemoveEnvironment.mockResolvedValueOnce({
-      worktreeRemoved: false,
-      branchDeleted: true,
-      warnings: ['Some warning'],
-      skippedReason: undefined,
-    });
-
-    await expect(
-      isolationCompleteCommand(['partial-branch'], { force: true, deleteRemote: true })
-    ).rejects.toThrow('Failed to complete');
-  });
+      await expect(
+        isolationCompleteCommand(['kept-branch'], { force: false, deleteRemote: true })
+      ).rejects.toThrow('Failed to complete');
+      expect(consoleErrorSpy).toHaveBeenCalledWith(`  Blocked: kept-branch — ${outcome.reason}`);
+      expect(consoleErrorSpy.mock.calls.flat().includes('    Use --force to override.')).toBe(hint);
+    }
+  );
 
   it('surfaces warnings from removeEnvironment result', async () => {
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: false,
       warnings: ["Cannot delete branch 'feature-branch': checked out elsewhere"],
@@ -1243,27 +1264,23 @@ describe('isolationCleanupMergedCommand', () => {
 describe('isolationCleanupCommand', () => {
   let consoleLogSpy: ReturnType<typeof spyOn>;
   let consoleErrorSpy: ReturnType<typeof spyOn>;
+  const output = (): string =>
+    [...consoleLogSpy.mock.calls, ...consoleErrorSpy.mock.calls].flat().join('\n');
 
   beforeEach(() => {
     consoleLogSpy = spyOn(console, 'log').mockImplementation(() => {});
     consoleErrorSpy = spyOn(console, 'error').mockImplementation(() => {});
     mockFindStaleEnvironments.mockReset();
     mockFindStaleEnvironments.mockResolvedValue([]);
-    mockGetCleanupRunLock.mockReset();
-    mockGetCleanupRunLock.mockResolvedValue({
-      kind: 'free',
-      release: { kind: 'stale', staleDays: 7 },
-    });
-    mockReadCheckoutHolders.mockReset();
-    mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
-    mockDestroyWorktree.mockReset().mockResolvedValue({
+    mockCheckRemoval.mockReset();
+    mockCheckRemoval.mockResolvedValue(freeRemoval);
+    mockRemoveEnvironment.mockReset();
+    mockRemoveEnvironment.mockResolvedValue({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
-      directoryClean: true,
       branchDeleted: true,
-      remoteBranchDeleted: null,
       warnings: [],
     });
-    mockMarkDestroyed.mockReset();
   });
 
   afterEach(() => {
@@ -1279,24 +1296,27 @@ describe('isolationCleanupCommand', () => {
   });
 
   it.each([false, true])(
-    'runs container cleanup without worktree destruction (stale container: %s)',
+    'runs container cleanup without worktree removal (stale container: %s)',
     async hasContainer => {
       mockFindStaleEnvironments.mockResolvedValueOnce(
         hasContainer ? [{ ...mockEnv, provider: 'container' }] : []
       );
       mockCleanupContainerEnvironments.mockClear();
       await isolationCleanupCommand(0);
-      expect(mockDestroyWorktree).not.toHaveBeenCalled();
-      expect(mockMarkDestroyed).not.toHaveBeenCalled();
+      expect(mockRemoveEnvironment).not.toHaveBeenCalled();
       expect(mockCleanupContainerEnvironments).toHaveBeenCalledWith(0);
     }
   );
 
   it('continues worktree and container cleanup after a failed removal', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv, { ...mockEnv, id: 'later' }]);
-    mockDestroyWorktree.mockRejectedValueOnce(new Error('removal failed'));
+    mockRemoveEnvironment.mockRejectedValueOnce(new Error('removal failed'));
     expect(await cleanupRoute()).toBe(1);
-    expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'later' }));
+    expect(mockRemoveEnvironment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'later' }),
+      expect.anything()
+    );
+    expect(output()).toContain('Status: Failed - removal failed');
     expect(mockCleanupContainerEnvironments).toHaveBeenCalled();
   });
 
@@ -1309,175 +1329,138 @@ describe('isolationCleanupCommand', () => {
     expect(await cleanupRoute()).toBe(failed ? 1 : 0);
   });
 
-  it('refuses a changed stale registration before destruction', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockWithCheckoutRemoval.mockRejectedValueOnce(new WorktreeRegistrationChangedError(mockEnv.id));
-    expect(await cleanupRoute()).toBe(1);
-    expect(mockWithCheckoutRemoval).toHaveBeenLastCalledWith(
-      mockEnv,
-      { release: { kind: 'stale', staleDays: 7 } },
-      expect.any(Function)
-    );
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('changed during cleanup'));
-  });
-
-  it('rejects before reconciliation or destruction when the initial list rejects a legacy path', async () => {
+  it('rejects before reconciliation or removal when the initial list rejects a legacy path', async () => {
     const { InvalidCodebaseDefaultCwdError } = await import('@archon/core/db/codebases');
     mockListEnvironments.mockRejectedValueOnce(
       new InvalidCodebaseDefaultCwdError('legacy', 'projects/repo')
     );
     await expect(isolationCleanupCommand()).rejects.toThrow('/register-project "legacy"');
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
-    expect(consoleLogSpy.mock.calls.flat().join(' ')).not.toContain('Status: Cleaned');
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(output()).not.toContain('Status: Cleaned');
   });
 
-  // A record written before worktree_branch_created was persisted has no key.
-  it.each([
-    { branchCreated: true, branchName: 'stale-branch' },
-    { branchCreated: false, branchName: undefined },
-    { branchCreated: 'absent', branchName: undefined },
-  ])(
-    'destroys a stale environment with no live owning run (branch created: $branchCreated)',
-    async ({ branchCreated, branchName }) => {
-      mockFindStaleEnvironments.mockResolvedValueOnce([
-        {
-          ...mockEnv,
-          id: 'env-stale-1',
-          branch_name: 'stale-branch',
-          metadata:
-            branchCreated === 'absent'
-              ? mockEnv.metadata
-              : { ...mockEnv.metadata, worktree_branch_created: branchCreated },
-        },
-      ]);
-
-      await isolationCleanupCommand(7);
-
-      expect(mockDestroyWorktree).toHaveBeenCalledWith('/test/worktree', {
-        branchName,
-        canonicalRepoPath: '/test/repo',
-        creationId: 'checkout-proof',
-      });
-      expect(mockMarkDestroyed).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'env-stale-1' })
-      );
-      expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Cleaned');
-    }
-  );
-
-  it('reports a stale branch deletion warning after retiring the registration', async () => {
+  it('decides removal against the same stale window it swept with and passes the release on', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    const warning = "Cannot delete branch 'feature-branch': checked out elsewhere";
-    mockDestroyWorktree.mockResolvedValueOnce({
-      worktreeRemoved: true,
-      directoryClean: true,
-      branchDeleted: false,
-      remoteBranchDeleted: null,
-      warnings: [warning],
+
+    expect(await cleanupRoute()).toBe(0);
+
+    expect(mockCheckRemoval).toHaveBeenCalledWith(mockEnv, '/test/repo', {
+      kind: 'stale',
+      remoteTips: expect.any(Function),
+      staleDays: 7,
     });
-    await isolationCleanupCommand(7);
-    expect(mockMarkDestroyed).toHaveBeenCalledWith(mockEnv);
-    expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining(warning));
+    const [settlement] = mockCheckRemoval.mock.calls.map(call => call[2]);
+    expect(settlement?.kind === 'stale' && settlement.remoteTips).toBe(sweepTipsReader);
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(mockEnv, {
+      release: { kind: 'stale', staleDays: 7 },
+    });
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Cleaned');
+    expect(output()).toContain('1 cleaned, 0 skipped, 0 failed');
   });
 
-  it.each(['refusal', 'partial'])(
-    'reports %s without marking the stale environment destroyed',
-    async mode => {
-      mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-      if (mode === 'refusal')
-        mockDestroyWorktree.mockRejectedValueOnce(new Error('ownership changed'));
-      else
-        mockDestroyWorktree.mockResolvedValueOnce({
-          worktreeRemoved: true,
-          directoryClean: false,
-          branchDeleted: null,
-          remoteBranchDeleted: null,
-          warnings: ['Retained directory'],
-        });
-      expect(await cleanupRoute()).toBe(1);
-      expect(mockMarkDestroyed).not.toHaveBeenCalled();
-      expect(consoleErrorSpy.mock.calls.flat().join(' ')).toContain(
-        mode === 'refusal' ? 'ownership changed' : 'Retained directory'
-      );
-      expect(consoleLogSpy.mock.calls.flat().join(' ')).not.toContain('Status: Cleaned');
-    }
-  );
-
-  it('reports a registration recreated during cleanup as failed, not cleaned', async () => {
+  it('skips a stale worktree with uncommitted work and exits 0', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockMarkDestroyed.mockRejectedValueOnce(new WorktreeRegistrationChangedError(mockEnv.id));
-    await isolationCleanupCommand(7);
-    expect(mockMarkDestroyed).toHaveBeenCalledWith(mockEnv);
-    expect(consoleErrorSpy.mock.calls.flat().join(' ')).toContain('changed during cleanup');
-  });
-
-  it('skips a stale environment owned by a live run without destroying it', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([
-      { ...mockEnv, id: 'env-stale-2', branch_name: 'stale-branch' },
-    ]);
-    mockGetCleanupRunLock.mockResolvedValueOnce({
-      kind: 'locked',
-      blocker: liveRunBlocker('paused'),
+    mockCheckRemoval.mockResolvedValueOnce({
+      blocker: { reason: 'uncommitted_changes', display: 'has uncommitted changes' },
     });
 
     expect(await cleanupRoute()).toBe(0);
 
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Skipped — has uncommitted changes');
+    expect(output()).toContain('0 cleaned, 1 skipped, 0 failed');
   });
 
-  it('judges the run lock against the same stale window it swept with', async () => {
+  it('skips a worktree whose edits appeared after the check and exits 0', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-
-    await isolationCleanupCommand(3);
-
-    expect(mockGetCleanupRunLock).toHaveBeenCalledWith(mockEnv, '/test/repo', {
-      kind: 'stale',
-      remoteTips: expect.any(Function),
-      staleDays: 3,
-    });
-  });
-
-  it('destroys a stale environment whose failed run was released and names the run', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockGetCleanupRunLock.mockResolvedValueOnce({
-      kind: 'released',
-      release: { kind: 'stale', staleDays: 7 },
-      runId: 'run-failed-1',
-      reason: 'stale',
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: [],
     });
 
-    await isolationCleanupCommand(7);
+    expect(await cleanupRoute()).toBe(0);
 
-    expect(mockDestroyWorktree).toHaveBeenCalled();
-    expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining('run-fail released'));
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Skipped — has uncommitted changes');
+    expect(output()).toContain('0 cleaned, 1 skipped, 0 failed');
   });
 
-  it('keeps a released failed run whose commits are on no remote', async () => {
-    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockGetCleanupRunLock.mockResolvedValueOnce({
-      kind: 'unpushed',
-      runId: 'run-failed-1',
-      commits: 2,
+  it.each([
+    liveRunBlocker('paused'),
+    {
+      reason: 'unpushed_commits' as const,
       display: 'failed run run-fail has 2 unpushed commit(s)',
+      runId: 'run-failed-1',
+    },
+  ])('skips a stale environment the run lock keeps ($reason)', async blocker => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockCheckRemoval.mockResolvedValueOnce({ blocker });
+
+    expect(await cleanupRoute()).toBe(0);
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleLogSpy).toHaveBeenCalledWith(`  Status: Skipped — ${blocker.display}`);
+  });
+
+  it('removes a stale environment whose failed run was released and names the run', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockCheckRemoval.mockResolvedValueOnce({
+      ...freeRemoval,
+      released: { runId: 'run-failed-1', reason: 'stale' },
     });
 
     await isolationCleanupCommand(7);
 
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(mockMarkDestroyed).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(mockEnv, {
+      release: { kind: 'stale', staleDays: 7 },
+    });
+    expect(consoleLogSpy).toHaveBeenCalledWith(
+      '  Status: Cleaned (failed run run-fail released: stale)'
+    );
   });
 
-  it('keeps the environment and reports a failure when the lock check throws', async () => {
+  it('prints removal warnings', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
-    mockGetCleanupRunLock.mockRejectedValueOnce(new Error('rev-list failed'));
+    const warning = "Cannot delete branch 'feature-branch': checked out elsewhere";
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
+      worktreeRemoved: true,
+      branchDeleted: false,
+      warnings: [warning],
+    });
 
     await isolationCleanupCommand(7);
 
-    expect(mockDestroyWorktree).not.toHaveBeenCalled();
-    expect(consoleErrorSpy.mock.calls.flat().join(' ')).toContain('rev-list failed');
+    expect(consoleLogSpy).toHaveBeenCalledWith(`  Warning: ${warning}`);
+    expect(consoleLogSpy).toHaveBeenCalledWith('  Status: Cleaned');
+  });
+
+  it('reports an incomplete removal as failed', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: {
+        kind: 'incomplete',
+        reason: 'filesystem removal incomplete; environment remains active',
+      },
+      worktreeRemoved: false,
+      branchDeleted: false,
+      warnings: ['Retained directory'],
+    });
+
+    expect(await cleanupRoute()).toBe(1);
+
+    expect(output()).toContain('Status: Failed - filesystem removal incomplete');
+    expect(output()).not.toContain('Status: Cleaned');
+  });
+
+  it('keeps the environment and reports a failure when the removal check throws', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
+    mockCheckRemoval.mockRejectedValueOnce(new Error('rev-list failed'));
+
+    expect(await cleanupRoute()).toBe(1);
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(output()).toContain('Status: Failed - rev-list failed');
   });
 });

@@ -53,9 +53,6 @@ export function resolveModelReasoningEffort(
     getLog().warn({ effort: declared }, 'codex.effort_unrecognized');
     return configured;
   }
-  if (clamped !== declared) {
-    getLog().debug({ declared, applied: clamped }, 'codex.effort_clamped');
-  }
   return clamped;
 }
 
@@ -266,8 +263,8 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
 }
 
 /**
- * Fold the request's systemPrompt into the user prompt, separated by the
- * same `---` delimiter augmentPromptForJsonSchema uses. See issue #1837.
+ * Fold the request's systemPrompt into the user prompt, separated by a `---`
+ * delimiter. See issue #1837.
  *
  * A systemPrompt wins over `appendSystemPrompt`. Codex cannot extend its
  * own system prompt, so appended instructions are folded in the same way.

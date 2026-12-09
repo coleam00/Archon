@@ -50,6 +50,7 @@ Archon refuses to start with **both** modes configured. Pick one set of env vars
 | ---------------- | ------------ | ------------------------------------------------- |
 | Actions          | Read & Write | Observing GitHub Actions workflow runs and rerunning failed CI |
 | Checks           | Read         | Waking workflow CI waits when a check concludes   |
+| Commit statuses  | Read         | Reading CI states that report as commit statuses |
 | Contents         | Read & Write | Cloning, reading repo metadata, pushing branches, and merging pull requests |
 | Workflows        | Read & Write | Required only when runs create or change files under `.github/workflows/` |
 | Issues           | Read & Write | `createComment` + `listComments`                  |
@@ -70,7 +71,7 @@ Subscribe to:
 - Pull request
 - Issues (used for `closed` cleanup)
 
-Existing installations must accept the added Checks permission before check-run wake-ups work. If a check-run webhook is unavailable, delivery still progresses after the wait's five-minute deadline and probes CI again.
+Existing installations must accept the added Checks and Commit statuses permissions. Without Commit statuses, GitHub answers 403 when Archon reads a pull request's commit statuses, so Archon cannot read the pull request's CI and a delivery that needs it fails. Without Checks, check-run wake-ups do not arrive. If a check-run webhook is unavailable, delivery still progresses after the wait's five-minute deadline and probes CI again.
 
 ## Step 4: Generate a private key
 
@@ -118,9 +119,12 @@ githubApp:
   tokenRepositories:
     acme/factory: [acme/widgets, acme/docs]  # runs of acme/factory may also reach these
     acme/tools: [acme/*, partner/api]        # every acme repository the App can reach, and partner/api
+    _folder/services: [acme/api, acme/web]   # runs of the folder project "services" reach only these
 ```
 
-Each key is a repository project's `owner/repo`, as `archon project list` shows it. Its value lists other repositories as `owner/repo`, or `owner/*` for every repository the App's installation on that owner can reach. `acme/*` in the entry of an `acme` project gives its tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key that is not `owner/repo`, or an entry that is not `owner/repo` or `owner/*`, stops the config load. Folder projects cannot be listed yet.
+Each key is a repository project's `owner/repo`, as `archon project list` shows it, or a folder project's `_folder/<slug>`, where the slug is the name of the project's directory under `~/.archon/workspaces/_folder/`. Its value lists other repositories as `owner/repo`, or `owner/*` for every repository the App's installation on that owner can reach. `acme/*` in the entry of an `acme` project gives its tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key that is not `owner/repo` or `_folder/<slug>`, or an entry that is not `owner/repo` or `owner/*`, stops the config load.
+
+A folder project has no repository of its own, so its list is all its runs reach, and a folder project without an entry gets no GitHub credential. A run of a folder project with an entry gets no `GH_TOKEN`, and its git reaches GitHub only through Archon, for the listed repositories. As for every run, its environment clears your own keychain login and `gh auth git-credential` for GitHub URLs and adds Archon's helper (see [Long-running workflow `git push`](#long-running-workflow-git-push)); the folder's git config is unchanged. Archon gives the run's `gh` no token. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) keeps the user's identity instead.
 
 A listed repository may belong to another owner, and so to another installation. The run's `GH_TOKEN` covers the listed repositories of the project's own owner. Git reaches the others through the credential helper, which asks for each repository by its path and gets a token for that repository's installation. `gh` has no such route: a `gh` call against another owner's repository fails until it is given a token. If the App is not installed on a listed repository of the project's own owner, the project's token fails and the run stops before any node executes.
 
@@ -136,7 +140,7 @@ Archon normalises the literal `\n` sequence in `.env`-quoted values into real ne
 
 ### Unset the PAT
 
-Archon refuses to start if both modes are configured. Remove `GITHUB_TOKEN` from your env when switching to App mode.
+Archon refuses to start if both modes are configured: App credentials next to `GH_TOKEN` or `GITHUB_TOKEN` is a conflict, and the error names the variable it found. Remove both token variables from your env when switching to App mode. A run's own token (in a node's env, or handed to a detached executor) is the run's identity and does not count.
 
 ## Step 7: Restart Archon and verify
 
@@ -193,7 +197,11 @@ A 401 from any installation Octokit evicts the cached token and the call is retr
 
 ### Long-running workflow `git push`
 
-Workflows that span >1h need a fresh token to push from the cloned worktree. In App mode, Archon installs a git credential helper after cloning and refreshes it whenever it sets up an existing repository, including webhook handling and adding a codebase by URL: the worktree's `.git/config` points git's credential requests for the GitHub host (github.com, or the Enterprise Server `GITHUB_URL` names) at `~/.archon/bin/git-credential-archon`, which talks back to Archon's internal endpoint for a fresh installation token on each operation. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) does not use this helper; it pushes with the user's token. The endpoint answers only for that host, over its scheme and port. Git skips credential helpers when a remote URL carries credentials, so the same setup removes any token embedded in the repository's remote URLs on that host, such as one left by an older PAT-mode clone. The helper reads the server's port from `ARCHON_PORT`, which Archon sets for the processes it launches. A `git` command run from an independent shell on the Archon host gets no credential unless it exports `ARCHON_PORT` with the server's port.
+Workflows that span >1h need a fresh token to push from the cloned worktree. In App mode, Archon installs a git credential helper after cloning and refreshes it whenever it sets up an existing repository, including webhook handling and adding a codebase by URL: the worktree's `.git/config` points git's credential requests for the GitHub host (github.com, or the Enterprise Server `GITHUB_URL` names) at `~/.archon/bin/git-credential-archon`, which talks back to Archon's internal endpoint for a fresh installation token on each operation. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) does not use this helper; it pushes with the user's token. The endpoint answers only for that host, over its scheme and port. Git skips credential helpers when a remote URL carries credentials, so the same setup removes any token embedded in the repository's remote URLs on that host, such as one left by an older PAT-mode clone. The helper reads the server's port from `ARCHON_PORT`, which Archon sets for the processes it launches. The endpoint answers only a process that presents an Archon git credential; see [Who the endpoint answers](#who-the-endpoint-answers). A `git` command from your own shell in a managed clone gets no token from Archon, and the helper says so on stderr.
+
+A run's git, and the git an App-mode server runs itself in a clone where Archon registered its helper (sync, cleanup, repository setup), use Archon's helper and no other for the GitHub host. After a push, git offers the credential it used to every helper in its list so that each can store it, and Apple's git lists the macOS keychain in its system config. So each run's environment, and each fetch or push of Archon's own in such a clone, sets `GIT_CONFIG_PARAMETERS` (which applies to those commands only) to clear the inherited helpers for GitHub URLs, such as the keychain and `gh auth git-credential`, before adding Archon's. No installation token is stored by those helpers. When Archon's helper gets no token for such a command, it says why on stderr and stops git there, so git asks no askpass program (such as an editor's) or terminal either. When Archon's helper cannot answer, as in a CLI run without `ARCHON_PORT`, a repository project's run falls back to its own start-time `GH_TOKEN`, never to your keychain or `gh` login; a folder project's run has no such fallback. Nothing is written to disk, and helpers for other hosts keep working. A checkout without Archon's helper keeps using your own credentials. A run of a connected user under per-user GitHub identity clears them the same way and stores nothing.
+
+Archon registers its helper only in repositories it sets up itself: clones it makes, and existing repositories it sets up for webhook handling or when a codebase is added by URL. It leaves the git config of a clone you made by hand to you, so `git` from your own shell there uses your own login or an SSH remote. The git that `archon workflow run` does in such a clone before the run starts gets its credential from the engine; a CLI run's credential is tracked in issue 7289.
 
 The helper is embedded in compiled binaries. Each setup replaces an outdated managed script and registers the helper and GitHub path forwarding in the repository's local Git config. Existing repositories are refreshed on their next setup, not swept at server startup. If helper installation or registration fails, repository setup stops before URL registration, sync, or workflow dispatch; a later setup retries registration and repairs partial config.
 
@@ -207,7 +215,21 @@ A run's `GH_TOKEN` and `GITHUB_TOKEN` hold the installation token resolved when 
 - **`gh` called by a Codex agent.** Codex's shell snapshot restores a fixed `PATH`, so its shell never finds the shim. Archon does not change that Codex setting. Bash, script and loop nodes, and Claude and Pi agents, use the shim.
 - **Windows.** The shim is a POSIX shell script, so a run on Windows logs the same warning and keeps the start-time token.
 
-Run output redacts the start-time token only. A token the shim fetches later lives in the `gh` process's environment, so it is not redacted if a step prints it, for example with `gh auth token`.
+Archon's logs and the output it keeps as a run's evidence mask every installation token: the server registers each token it mints, and a token the shim fetched for a run another process hosts is recognized by its `ghs_` prefix. A node's output value is passed on whole and kept whole in the run's record, so a step that prints a token, for example with `gh auth token`, hands it to the nodes that read that output and stores it with the run.
+
+### Who the endpoint answers
+
+The helper and the `gh` shim send the process's `ARCHON_GIT_CREDENTIAL`, and the endpoint refuses a request without a valid one:
+
+- **A run** gets its own credential each time it starts or resumes. The run's metadata keeps only its hash (`git_credential_sha256`). The run's nodes can reach only the repositories of the run's project: a repository project's own repository and the ones `tokenRepositories` lists for it, a folder project's listed ones only, read at each request, so narrowing the list takes effect at once. The credential stops working when the run ends, and a resume replaces the earlier attempt's. Run output redacts it.
+- **Archon's own git**, such as worktree sync, cleanup and repository setup, uses a credential the server makes in memory at each start. It reaches the requested repository's own project. Chat turns inherit it for now; a credential bound to the conversation is tracked in issue 7115.
+- **Any other process**, such as your own shell in a managed clone, gets nothing. The helper says so on stderr and falls through to the next credential helper. To push or call `gh` from your own shell there, use your own login (`gh auth login`) or an SSH remote.
+
+A refusal answers `403` and logs `internal.git_credential_refused` with the reason, the run id and the repository, never the credential.
+
+A run started by an older Archon has no stored hash, so it gets no token until it is resumed. To update without that gap, set the [install hold](/guides/workflow-triggers/#hold-all-new-starts-on-an-install), let running runs finish, update, then lift the hold.
+
+This binds a token request to the run that makes it. It is not isolation: agents run as the same operating-system user as the server, and that user can read another process's environment, so a hostile process on the host could present another run's credential. Only [container isolation](/guides/container-isolation/) separates processes.
 
 ### Internal endpoint security — REQUIRED
 
@@ -294,10 +316,9 @@ If the external POST probe returns anything other than `404` or `403` from the p
 
 1. Register the App and install on your orgs (Steps 1–5 above).
 2. Add `GITHUB_APP_*` env vars (Step 6). In Docker, put them in the container environment (the compose `.env`), not `/.archon/.env`; see [GitHub CLI authentication](/deployment/docker/#github-credentials).
-3. **Remove** `GITHUB_TOKEN` from your env (or comment it out). Archon refuses to start if both are set.
-4. **Remove** `GH_TOKEN` if you set it to the same PAT. Archon starts with it set, but the GitHub CLI in the container keeps using the old PAT.
-5. Restart Archon.
-6. Webhook URLs configured per-repo against the PAT-mode setup can stay or be removed — the App's single webhook URL covers everything once it's installed. New repos auto-join via App installation. While both webhooks are active, a comment delivered by each is deduplicated at ingest, so the bot still responds once.
+3. **Remove** `GH_TOKEN` and `GITHUB_TOKEN` from your env (or comment them out). Archon refuses to start if either is set next to App credentials.
+4. Restart Archon.
+5. Webhook URLs configured per-repo against the PAT-mode setup can stay or be removed — the App's single webhook URL covers everything once it's installed. New repos auto-join via App installation. While both webhooks are active, a comment delivered by each is deduplicated at ingest, so the bot still responds once.
 
 In App mode, adding a private GitHub codebase by URL and inspecting its base branch use the repository's installation token; no PAT is needed. The clone keeps a credential-free remote URL and receives the credential helper before registration completes. If the App is not installed, Archon reports installation guidance. Adding an already-registered URL refreshes the helper without cloning again when the checkout exists. A missing Archon-managed checkout is cloned again at its registered path. A missing operator-owned checkout must be restored or repaired with `/update-project`.
 
@@ -336,7 +357,7 @@ A webhook-secret mismatch causes `github.signature_mismatch` / `github.signature
 
 ### Bot comments still appear under your personal account
 
-- You're still in PAT mode. Check `process.env.GITHUB_TOKEN` is unset and `GITHUB_APP_ID` is set; restart.
+- You're still in PAT mode. Check `GH_TOKEN` and `GITHUB_TOKEN` are unset and `GITHUB_APP_ID` is set; restart.
 
 ### Server refused to start: `github_app.internal_endpoint_public_bind_rejected`
 

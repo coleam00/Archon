@@ -36,9 +36,7 @@ import {
   type ResourceCapacityOverride,
   heldCheckouts,
   type ReusableCheckout,
-  resourceResumeBlocker,
   type QueuedStart,
-  type ResourceBlocker,
   type StartBlocker,
   type ResourceSlotOccupancy,
   compareCodeUnits,
@@ -96,8 +94,11 @@ export interface AdmissionTransaction {
   binding(input: BindingIdentity): Promise<Binding | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
-  /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
-  resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /**
+   * Decide a resume (`decideStart`) on its checkout's holder, if any, and an admitted failed or
+   * paused run's slot, taking the slot when nothing holds it. A running run keeps its own.
+   */
+  resume(run: WorkflowRun, checkoutHolder: string | undefined): Promise<StartBlocker | null>;
   /** Remove the run holder of an admitted run; whether one was removed. */
   release(id: string): Promise<boolean>;
 }
@@ -511,12 +512,15 @@ export function createAdmissionTransaction(
       (await slot(row.resource)).holders.some(h => h.kind === 'run' && h.id === id)
     );
   }
-  async function resume(run: WorkflowRun): Promise<ResourceBlocker | null> {
+  async function resume(
+    run: WorkflowRun,
+    checkoutHolder: string | undefined
+  ): Promise<StartBlocker | null> {
     const row = await request(run.id);
     if (row?.status !== 'admitted') {
       if (await hasSlotMembership(run.id))
         throw new Error(`Run '${run.id}' has slot membership but no matching admitted request`);
-      return null;
+      return decideStart({ checkoutHolder });
     }
     if (row.id !== run.id || row.launch.run.id !== run.id)
       throw new Error(`Admitted resource request '${run.id}' does not identify the resumed run`);
@@ -526,17 +530,21 @@ export function createAdmissionTransaction(
     // A `running` run resumed with an `ownerless` cursor still holds the slot it was
     // admitted to; it keeps that slot and takes no other. Without it, the run is refused.
     if (run.status === 'running') {
-      if (resource.holders.some(h => h.kind === 'run' && h.id === run.id)) return null;
+      if (resource.holders.some(h => h.kind === 'run' && h.id === run.id))
+        return decideStart({ checkoutHolder });
       throw new WorkflowNotResumableError(run.id, run.status);
     }
     if (run.status !== 'failed' && run.status !== 'paused')
       throw new WorkflowNotResumableError(run.id, run.status);
     if (!resource.admitted.includes(run.id)) resource.admitted.push(run.id);
-    const blocker = resourceResumeBlocker(await occupancy(row.resource, row.launch), {
-      ...run,
-      status: run.status,
+    const held = decideStart({
+      checkoutHolder,
+      resume: {
+        slot: await occupancy(row.resource, row.launch),
+        run: { ...run, status: run.status },
+      },
     });
-    if (blocker) return blocker;
+    if (held) return held;
     if (!resource.holders.some(h => h.kind === 'run' && h.id === run.id))
       resource.holders.push({ kind: 'run', id: run.id });
     return null;

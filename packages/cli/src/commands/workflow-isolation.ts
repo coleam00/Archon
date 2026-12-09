@@ -52,7 +52,7 @@ import {
 const DEFAULT_RUNNER_IMAGE = 'archon-runner:latest';
 
 /**
- * The container backend config from the merged `container` config, with Phase B defaults
+ * The container backend config from the merged `container` config, with its defaults
  * (bridge network, 4 GiB memory, 512 pids). The config file schema has already refused a
  * `network` other than `bridge`/`none` (no `docker run --network host`) and a count that
  * is not a positive integer.

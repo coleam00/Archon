@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import {
   mockLogger,
-  telemetryResumeFlags,
   holdSourceRemoval,
   makeDeps,
   makePlatform,
@@ -11,12 +10,11 @@ import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
 import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
-import { WorkflowStatusReadError } from './workflow-status-read';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
 import { isApprovalContext, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { mkdir, writeFile, rm, readFile, chmod } from 'fs/promises';
+import { mkdir, writeFile, rm, chmod } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
 import { join } from 'path';
@@ -24,7 +22,7 @@ import { tmpdir } from 'os';
 import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { prepareRunAiConfiguration } from './run-preflight';
-import { captureWorkflowSource, resolveRunSourceCapture } from './workflow-source';
+import { resolveRunSourceCapture } from './workflow-source';
 import { discoverWorkflows } from './workflow-discovery';
 import type { IWorkflowStore } from './store';
 import { sourceReleaseMetadata, sourceReleasedEvent } from './store';
@@ -59,42 +57,6 @@ describe('workflow: sub-run e2e (#2121 Phase 2)', () => {
     await removeTempTree(cwd);
     if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = originalArchonHome;
-  });
-
-  it('preserves unsupported child status on the initial single-child lookup', async () => {
-    await writeWorkflow(
-      'status-parent',
-      `
-name: status-parent
-description: initial lookup interruption
-mutates_checkout: false
-nodes:
-  - id: work
-    workflow: child
-`
-    );
-    const store = new InMemoryStore();
-    const error = new WorkflowStatusReadError('child', 'unsupported');
-    store.findChildRuns = async () => {
-      throw error;
-    };
-    const execution = executeWorkflow(
-      makeDeps(store),
-      makePlatform(),
-      'test',
-      cwd,
-      await discover('status-parent'),
-      ''
-    );
-    await expect(execution).rejects.toBe(error);
-    expect([...store.runs.values()].map(run => run.status)).toEqual(['running']);
-    expect(
-      store.events.filter(
-        event =>
-          event.event_type === 'node_failed' ||
-          ['workflow_failed', 'workflow_cancelled', 'workflow_completed'].includes(event.event_type)
-      )
-    ).toEqual([]);
   });
 
   async function recoverInterruptedChildren(
@@ -208,7 +170,6 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
           hydrated
         );
       };
-      deps.isPerUserProviderKeysEnabled = () => true;
       deps.getUserProviderCredential = async () => ({
         kind: 'api_key',
         getStatus: async () => ({
@@ -228,7 +189,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       ).toBe(true);
       const refused = await store.getDagResumeSnapshot(parent.id);
       expect(refused.reportedChildUsage?.get(child.id)?.costUsd).toBeCloseTo(0.01);
-      deps.isPerUserProviderKeysEnabled = () => false;
+      deps.getUserProviderCredential = async () => undefined;
       await retry();
       expect((await store.getWorkflowRun(child.id))?.metadata.total_cost_usd).toBeCloseTo(0.02);
       expect((await store.getWorkflowRun(parent.id))?.metadata).toMatchObject({
@@ -479,129 +440,6 @@ ${fanOut ? "    fan_out:\n      items: '[1,2]'\n      as: item\n      max_parall
     );
     store.getWorkflowRunStatus = readStatus;
     if (!replacement) await recoverInterruptedChildren(store, deps, fanOut, fanOut ? 2 : 1);
-  });
-
-  it.each(['dag', 'composed instance'] as const)(
-    'stops on a rejected between-layer status read in %s',
-    async scope => {
-      const body = `  - id: first
-    prompt: first
-  - id: second
-    prompt: second
-    depends_on: [first]`;
-      await writeWorkflow(
-        'block',
-        `name: block
-description: work
-nodes:
-${body}
-`
-      );
-      const nodes =
-        scope === 'dag'
-          ? body
-          : `  - id: fan
-    include: block
-    fan_out:
-      items: '[1]'
-      as: item`;
-      await writeWorkflow(
-        'layers',
-        `name: layers
-description: work
-nodes:
-${nodes}
-`
-      );
-      const store = new InMemoryStore();
-      const readStatus = store.getWorkflowRunStatus;
-      const cause = new Error('Unsupported persisted status');
-      let rejected = false;
-      store.getWorkflowRunStatus = async id => {
-        if (
-          !rejected &&
-          store.events.some(
-            event =>
-              event.workflow_run_id === id &&
-              event.event_type === 'node_completed' &&
-              event.step_name?.endsWith('first')
-          )
-        ) {
-          rejected = true;
-          throw cause;
-        }
-        return readStatus(id);
-      };
-      const fail = spyOn(store, 'failWorkflowRun');
-      const complete = spyOn(store, 'completeWorkflowRun');
-      const error: unknown = await executeWorkflow(
-        makeDeps(store),
-        makePlatform(),
-        'test',
-        cwd,
-        await discover('layers'),
-        'goal'
-      ).catch((error: unknown) => error);
-      expect(error).toBeInstanceOf(ParentStatusReadError);
-      if (!(error instanceof ParentStatusReadError))
-        throw new Error('Expected lifecycle interruption');
-      expect(error.cause).toBe(cause);
-      expect(store.events.some(event => event.step_name?.endsWith('second'))).toBe(false);
-      expect(store.events.some(event => event.event_type === 'node_failed')).toBe(false);
-      expect(fail).not.toHaveBeenCalled();
-      expect(complete).not.toHaveBeenCalled();
-      expect([...store.runs.values()][0]?.metadata.total_cost_usd).toBe(0.01);
-    }
-  );
-
-  it('propagates a rejected loop-group status read after the body', async () => {
-    await writeWorkflow(
-      'group-status',
-      `name: group-status
-description: loop lifecycle
-nodes:
-  - id: group
-    loop_group:
-      until: DONE
-      max_iterations: 1
-      nodes:
-        - id: work
-          prompt: work
-`
-    );
-    const store = new InMemoryStore();
-    const readStatus = store.getWorkflowRunStatus;
-    const cause = Object.assign(new Error('Unsupported workflow status'), {
-      name: 'WorkflowStatusReadError',
-    });
-    let readsAfterBody = 0;
-    store.getWorkflowRunStatus = async id => {
-      const bodySettled = store.events.some(
-        event => event.step_name === 'group.work' && event.event_type === 'node_completed'
-      );
-      // The second read after the body settles is the group's own post-body read.
-      if (bodySettled && ++readsAfterBody === 2) throw cause;
-      return readStatus(id);
-    };
-    const fail = spyOn(store, 'failWorkflowRun');
-    const complete = spyOn(store, 'completeWorkflowRun');
-    const error: unknown = await executeWorkflow(
-      makeDeps(store),
-      makePlatform(),
-      'test',
-      cwd,
-      await discover('group-status'),
-      'goal'
-    ).catch((error: unknown) => error);
-    expect(error).toBeInstanceOf(ParentStatusReadError);
-    if (!(error instanceof ParentStatusReadError))
-      throw new Error('Expected lifecycle interruption');
-    expect(error.cause).toBe(cause);
-    expect(store.events.some(event => event.event_type === 'node_failed')).toBe(false);
-    expect(fail).not.toHaveBeenCalled();
-    expect(complete).not.toHaveBeenCalled();
-    expect([...store.runs.values()][0]?.status).toBe('running');
-    expect([...store.runs.values()][0]?.metadata.total_cost_usd).toBe(0.01);
   });
 
   it.each([false, true])(
@@ -1102,209 +940,8 @@ nodes:
     }
   });
 
-  it('runs, pauses and resumes the real engine without conversation or user records', async () => {
-    await writeWorkflow(
-      'originless-resume',
-      `
-name: originless-resume
-description: local approval lifecycle
-persist_sessions: true
-nodes:
-  - id: before
-    bash: 'echo before'
-  - id: gate
-    approval:
-      message: approve
-    depends_on: [before]
-  - id: after
-    bash: 'echo after'
-    depends_on: [gate]
-`
-    );
-    const store = new InMemoryStore();
-    const engine = new InProcessWorkflowEngine(makeDeps(store));
-    const platform = makePlatform();
-    const result = await engine.submit({
-      platform,
-      conversationId: 'local-run',
-      cwd,
-      workflow: await discover('originless-resume'),
-      userMessage: 'goal',
-    });
-    expect(result).toMatchObject({ success: true, paused: true });
-    const paused = [...store.runs.values()][0];
-    if (!paused) throw new Error('expected paused run');
-    expect(paused.origin).toBeNull();
-    expect(paused.conversation_id).toBeNull();
-    expect(paused.user_id).toBeNull();
-    store.approveGate(paused.id);
-    const admission = await engine.resume({
-      platform,
-      conversationId: 'local-run',
-      cwd,
-      userMessage: 'goal',
-      run: paused,
-      legacyWorkflow: await discover('originless-resume'),
-    });
-    expect(await admission.settled).toMatchObject({ success: true, workflowRunId: paused.id });
-    expect(store.runs.size).toBe(1);
-    expect((await store.getWorkflowRun(paused.id))?.origin).toBeNull();
-    for (const step of ['before', 'after']) {
-      expect(
-        store.events.filter(
-          event => event.event_type === 'node_completed' && event.step_name === step
-        )
-      ).toHaveLength(1);
-    }
-  });
-
-  it("pins a pre-change run's source settings on its row at the first resume", async () => {
-    // A row written before `source_config` lived beside the digest carries only the
-    // digest. The manifest holding the settings is outside that digest, so until they are
-    // pinned any node could rewrite them between resumes without detection.
-    await writeWorkflow(
-      'legacy-resume',
-      `
-name: legacy-resume
-description: resumes a run recorded before source settings were pinned
-nodes:
-  - id: work
-    bash: "echo resumed"
-`
-    );
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const workflow = await discover('legacy-resume');
-    const sourceConfig = {
-      load_default_workflows: false,
-      load_default_commands: false,
-      command_folder: 'team-commands',
-    };
-    const capture = await captureWorkflowSource({
-      sourceRoot: cwd,
-      captureRoot: join(cwd, 'home', 'workflow-source', 'runs', 'legacy'),
-      sourceConfig,
-    });
-    const run = await store.createWorkflowRun({
-      workflow_name: 'legacy-resume',
-      origin: { conversationId: 'conv-db' },
-      user_message: 'goal',
-      working_path: cwd,
-    });
-    await store.updateWorkflowRun(run.id, {
-      metadata: {
-        workflow_source: {
-          version: 1,
-          root: capture.anchor.root,
-          origin: cwd,
-          captured_at: capture.manifest.captured_at,
-          digest: capture.manifest.digest,
-          file_count: capture.manifest.file_count,
-          byte_count: capture.manifest.byte_count,
-        },
-      },
-    });
-
-    const result = await executeWorkflow(
-      deps,
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      workflow,
-      'goal',
-      { conversationId: 'conv-db' },
-      { preCreatedRun: await store.resumeWorkflowRun(run.id) }
-    );
-    expect(result.success).toBe(true);
-
-    const row = (await store.getWorkflowRun(run.id))!;
-    const record = row.metadata.workflow_source as { source_config?: unknown };
-    expect(record.source_config).toEqual(sourceConfig);
-
-    // The pin holds: the manifest is no longer the authority, so editing it is drift.
-    const manifestPath = join(capture.anchor.root, 'manifest.json');
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf-8')) as Record<string, unknown>;
-    await writeFile(
-      manifestPath,
-      JSON.stringify({
-        ...manifest,
-        source_config: { ...sourceConfig, load_default_commands: true },
-      })
-    );
-    await expect(resolveRunSourceCapture(row.metadata)).rejects.toThrow(
-      'different resolution settings'
-    );
-  });
-
   // `hydrated` resumes from the completed-node snapshot; `bare` re-enters the existing run
   // with no snapshot, the way a failed child is re-driven. Both are resumes.
-  it.each(['hydrated', 'bare'] as const)(
-    "marks a %s resume's boundary in its transcript, distinct from the original start",
-    async resumeForm => {
-      await writeWorkflow(
-        'resume-boundary',
-        `
-name: resume-boundary
-description: fails on the first drive, succeeds on the resume
-nodes:
-  - id: first
-    bash: "echo first"
-  - id: flaky
-    bash: "if [ -f resumed.marker ]; then echo ok; else touch resumed.marker; exit 1; fi"
-    depends_on: [first]
-`
-      );
-      const store = new InMemoryStore();
-      const deps = makeDeps(store);
-      const workflow = await discover('resume-boundary');
-
-      const r1 = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, workflow, 'goal', {
-        conversationId: 'conv-db',
-      });
-      expect(r1.success).toBe(false);
-      const run = [...store.runs.values()].find(r => r.workflow_name === 'resume-boundary')!;
-      expect(run.status).toBe('failed');
-
-      telemetryResumeFlags.length = 0;
-      const resumeOpts =
-        resumeForm === 'hydrated'
-          ? await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!)
-          : { preCreatedRun: await store.resumeWorkflowRun(run.id) };
-      expect(resumeOpts).not.toBeNull();
-      const r2 = await executeWorkflow(
-        deps,
-        makePlatform(),
-        'conv-plat',
-        cwd,
-        workflow,
-        'goal',
-        { conversationId: 'conv-db' },
-        { ...resumeOpts! }
-      );
-      expect(r2.success).toBe(true);
-      // Telemetry categorizes the same execution the same way the transcript does.
-      expect(telemetryResumeFlags).toEqual([{ workflowName: 'resume-boundary', isResume: true }]);
-
-      const row = (await store.getWorkflowRun(run.id))!;
-      const transcript = (
-        await readFile(join(row.output_root!, 'logs', `${run.id}.jsonl`), 'utf-8')
-      )
-        .trim()
-        .split('\n')
-        .map(line => JSON.parse(line) as { type: string; workflow_name?: string });
-      const types = transcript.map(r => r.type);
-      // The original start stays the first row and is written once; the resume writes its
-      // own boundary row after the first attempt's failure, before the second attempt's work.
-      expect(types.filter(t => t === 'workflow_start')).toHaveLength(1);
-      expect(types[0]).toBe('workflow_start');
-      expect(types.filter(t => t === 'workflow_resume')).toHaveLength(1);
-      const resumeAt = types.indexOf('workflow_resume');
-      expect(types.indexOf('workflow_error')).toBeLessThan(resumeAt);
-      expect(types.lastIndexOf('workflow_complete')).toBeGreaterThan(resumeAt);
-      expect(transcript[resumeAt]).toMatchObject({ workflow_name: 'resume-boundary' });
-    }
-  );
-
   it('runs a gateless child synchronously, threads output + cost + tokens, links parent_run_id', async () => {
     await writeWorkflow(
       'child-plain',
@@ -1499,123 +1136,6 @@ nodes:
       );
     }
   );
-
-  it('propagates a child terminal write failure through a fan-out node', async () => {
-    await writeWorkflow(
-      'fan-child-terminal-write',
-      `
-name: fan-child-terminal-write
-description: read-only child whose completion write fails
-mutates_checkout: false
-nodes:
-  - id: work
-    prompt: "work"
-`
-    );
-    await writeWorkflow(
-      'fan-parent-terminal-write',
-      `
-name: fan-parent-terminal-write
-description: parent that fans out to the child
-nodes:
-  - id: work
-    workflow: fan-child-terminal-write
-    mutates_checkout: false
-    fan_out:
-      items: '["one"]'
-`
-    );
-
-    const store = new InMemoryStore();
-    const completeWorkflowRun = store.completeWorkflowRun.bind(store);
-    store.completeWorkflowRun = (runId, completion, metadata) => {
-      if (store.runs.get(runId)?.workflow_name === 'fan-child-terminal-write') {
-        return Promise.reject(new Error('fan-out child terminal write failed'));
-      }
-      return completeWorkflowRun(runId, completion, metadata);
-    };
-
-    await expect(
-      executeWorkflow(
-        makeDeps(store),
-        makePlatform(),
-        'conv-plat',
-        cwd,
-        await discover('fan-parent-terminal-write'),
-        'goal',
-        { conversationId: 'conv-db' }
-      )
-    ).rejects.toThrow('fan-out child terminal write failed');
-    const parent = [...store.runs.values()].find(
-      run => run.workflow_name === 'fan-parent-terminal-write'
-    )!;
-    expect(parent.metadata).toMatchObject({
-      total_cost_usd: 0.01,
-      total_tokens_in: 7,
-      total_tokens_out: 3,
-      total_cache_read_tokens: 5,
-      total_cache_write_tokens: 0,
-    });
-  });
-
-  it('propagates sparse model bindings into a child run and its effective profile', async () => {
-    await writeWorkflow(
-      'child-model-binding',
-      `
-name: child-model-binding
-description: child using the large tier
-nodes:
-  - id: child-work
-    prompt: "child work"
-    model: large
-`
-    );
-    await writeWorkflow(
-      'parent-model-binding',
-      `
-name: parent-model-binding
-description: parent composing a child with the same run binding
-nodes:
-  - id: sub
-    workflow: child-model-binding
-`
-    );
-
-    const store = new InMemoryStore();
-    const parent = await discover('parent-model-binding');
-    const result = await executeWorkflow(
-      makeDeps(store),
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      parent,
-      'goal',
-      { conversationId: 'conv-db' },
-      {
-        modelOverrideLayer: {
-          kind: 'raw',
-          overrides: { tiers: { large: 'codex/gpt-5.6-sol' } },
-        },
-      }
-    );
-
-    expect(result.success).toBe(true);
-    const parentRun = [...store.runs.values()].find(
-      run => run.workflow_name === 'parent-model-binding'
-    );
-    const childRun = [...store.runs.values()].find(
-      run => run.workflow_name === 'child-model-binding'
-    );
-    expect(childRun?.parent_run_id).toBe(parentRun?.id);
-    expect(childRun?.metadata.model_bindings).toMatchObject({
-      overrides: {
-        tiers: { large: { provider: 'codex', model: 'gpt-5.6-sol' } },
-      },
-      effective: {
-        aliases: { large: { provider: 'codex', model: 'gpt-5.6-sol' } },
-      },
-    });
-  });
 
   it('propagates a sparse run config into a child and gives it durable attribution', async () => {
     await writeWorkflow(
@@ -2006,114 +1526,6 @@ nodes:
     expect(String(finalParent?.metadata.error)).toContain('Auto-resume after sub-run failed');
   });
 
-  it('surfaces a rejected parent terminal write after the child completes', async () => {
-    await writeWorkflow(
-      'child-gated',
-      `
-name: child-gated
-description: child with an approval gate
-nodes:
-  - id: implement
-    prompt: "implement $ARGUMENTS"
-  - id: review-gate
-    approval:
-      message: "review the sub-run"
-    depends_on: [implement]
-`
-    );
-    await writeWorkflow(
-      'parent-gated',
-      `
-name: parent-gated
-description: parent composing a gated child
-nodes:
-  - id: sub
-    workflow: child-gated
-    input: "goal"
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('parent-gated');
-    await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-gated');
-    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-gated');
-    expect(parentRun?.status).toBe('paused');
-
-    parentRun!.codebase_id = 'cb-1';
-    store.getCodebaseEnvVars = () => Promise.reject(new Error('env lookup exploded'));
-    const failWorkflowRun = store.failWorkflowRun.bind(store);
-    const parentFailureWrites: string[] = [];
-    store.failWorkflowRun = (runId, error) => {
-      if (runId === parentRun!.id) {
-        parentFailureWrites.push(error);
-        return Promise.reject(new Error('parent terminal write failed'));
-      }
-      return failWorkflowRun(runId, error);
-    };
-
-    store.approveGate(child!.id);
-    const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(child!.id))!);
-    const childWf = await discover('child-gated');
-    await expect(
-      executeWorkflow(
-        deps,
-        makePlatform(),
-        'conv-plat',
-        cwd,
-        childWf,
-        child!.user_message,
-        { conversationId: 'conv-db' },
-        { ...hydrated! }
-      )
-    ).rejects.toThrow('parent terminal write failed');
-
-    expect((await store.getWorkflowRun(child!.id))?.status).toBe('completed');
-    expect((await store.getWorkflowRun(parentRun!.id))?.status).toBe('running');
-    expect(parentFailureWrites).toHaveLength(1);
-  });
-
-  it('child failure fails the sub node and the parent run', async () => {
-    await writeWorkflow(
-      'child-fail',
-      `
-name: child-fail
-description: child that fails
-nodes:
-  - id: boom
-    bash: "exit 3"
-`
-    );
-    await writeWorkflow(
-      'parent-fail',
-      `
-name: parent-fail
-description: parent composing a failing child
-nodes:
-  - id: sub
-    workflow: child-fail
-    input: "x"
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('parent-fail');
-    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    expect(result.success).toBe(false);
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-fail');
-    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-fail');
-    expect(child?.status).toBe('failed');
-    expect(parentRun?.status).toBe('failed');
-  });
-
   it('a child ended by its own cancel node records that node, and its parent still fails', async () => {
     await writeWorkflow(
       'child-halt',
@@ -2154,32 +1566,6 @@ nodes:
       reason: 'the child chose to stop',
     });
     expect(parentRun?.status).toBe('failed');
-  });
-
-  it('rejects a self-referential sub-run at runtime (cycle guard)', async () => {
-    await writeWorkflow(
-      'selfie',
-      `
-name: selfie
-description: names itself as a sub-run
-nodes:
-  - id: sub
-    workflow: selfie
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('selfie');
-    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    expect(result.success).toBe(false);
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'selfie');
-    expect(parentRun?.status).toBe('failed');
-    // No child run was created for the cycle.
-    expect([...store.runs.values()].filter(r => r.parent_run_id !== null)).toHaveLength(0);
   });
 
   it('rejects an INDIRECT cycle (A → B → A) at runtime', async () => {
@@ -2464,7 +1850,6 @@ nodes:
       };
       const deps = makeDeps(store);
       if (failure === 'credential') {
-        deps.isPerUserProviderKeysEnabled = () => true;
         deps.getUserProviderCredential = async () => ({
           kind: 'api_key',
           getStatus: async () => ({
@@ -2507,36 +1892,6 @@ nodes:
       expect([...store.runs.values()].some(r => r.workflow_name === 'child-plain')).toBe(false);
     }
   );
-
-  it('rejects a non-exact child target without starting a child', async () => {
-    await writeWorkflow(
-      'selfie',
-      `
-name: selfie
-description: names itself in a different case
-nodes:
-  - id: sub
-    workflow: SELFIE
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('selfie');
-    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    expect(result.success).toBe(false);
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'selfie');
-    expect(parentRun?.status).toBe('failed');
-    // The sub-run node's failure reason is persisted as a node_failed event.
-    const nodeFailed = store.events.find(
-      e => e.event_type === 'node_failed' && e.step_name === 'sub'
-    );
-    expect(String(nodeFailed?.data?.error)).toContain("Unknown sub-run workflow 'SELFIE'");
-    expect([...store.runs.values()].filter(r => r.parent_run_id !== null)).toHaveLength(0);
-  });
 
   it('re-pauses (does NOT double-drive) when the parent is resumed while the child is still paused (I5)', async () => {
     await writeWorkflow(

@@ -12,7 +12,7 @@ import { WorkflowPicker } from './WorkflowPicker';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { HttpError } from '../lib/http';
+import { startFailure } from '../lib/start-refusal';
 import { orderWithRecommended } from '../lib/recommended';
 import { collectSuppliedInputs } from '../lib/workflow-inputs';
 import { takeRerun } from '../lib/rerun';
@@ -126,6 +126,13 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   // submitted against another's declaration, whichever path changes the workflow.
   const [inputDraft, setInputDraft] = useState<InputDraft>(NO_INPUTS);
   const inputValues = inputDraft.workflow === workflowName ? inputDraft.values : {};
+  // The required inputs the engine's last refusal named (`missing_inputs`), for the workflow
+  // it judged, so the card marks those fields. The card checks nothing itself.
+  const [missing, setMissing] = useState<{ workflow: string; names: readonly string[] }>({
+    workflow: '',
+    names: [],
+  });
+  const missingNames = missing.workflow === workflowName ? missing.names : [];
 
   // Picking another workflow discards what was filled for the previous one; confirming
   // the selected one keeps it. A handler, not an effect on `workflowName`: that would
@@ -275,6 +282,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       return;
     }
     setError(null);
+    setMissing({ workflow: '', names: [] });
     setSubmitting(true);
     const suppliedInputs = collectSuppliedInputs(declaredInputs, inputValues);
     const collectedModelOverrides = collectRunModelOverrides(modelOverrideRows);
@@ -307,15 +315,9 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
       setMode('collapsed');
       invalidate('runs');
     } catch (err: unknown) {
-      setError(
-        err instanceof HttpError
-          ? (err.serverError && [err.serverError, err.serverDetail].filter(Boolean).join(': ')) ||
-              err.bodySnippet ||
-              err.message
-          : err instanceof Error
-            ? err.message
-            : 'Failed to start run.'
-      );
+      const failure = startFailure(err);
+      setMissing({ workflow: workflowName, names: failure.missing });
+      setError(failure.message);
     } finally {
       setSubmitting(false);
     }
@@ -327,6 +329,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     setInputDraft(NO_INPUTS);
     setDraftTarget(current => ({ ...current, adoptRunId: null }));
     setModelOverrideRows([]);
+    setMissing({ workflow: '', names: [] });
     setError(null);
   };
 
@@ -612,12 +615,22 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
                       workflow: workflowName,
                       values: { ...inputValues, [declared.name]: value },
                     });
+                    setMissing(current => ({
+                      ...current,
+                      names: current.names.filter(name => name !== declared.name),
+                    }));
                     if (error !== null) setError(null);
                   }}
                   placeholder={declared.default ?? (declared.required ? 'required' : 'optional')}
                   disabled={submitting}
-                  className="mt-1 w-full rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-console-12 text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50"
+                  aria-invalid={missingNames.includes(declared.name) || undefined}
+                  className={`mt-1 w-full rounded-md border border-border ${missingNames.includes(declared.name) ? 'ring-1 ring-error' : ''} bg-surface px-2.5 py-1.5 font-mono text-console-12 text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50`}
                 />
+                {missingNames.includes(declared.name) ? (
+                  <span className="mt-0.5 block font-mono text-console-11 text-error">
+                    Needed to start this run.
+                  </span>
+                ) : null}
               </label>
             ))}
           </div>

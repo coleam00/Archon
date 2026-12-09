@@ -16,6 +16,7 @@ import { type MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { chatPluginDescriptorSchema } from '@archon/chat-contract/descriptor';
 import { releaseAsset } from '@archon/paths/release-asset';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
+import { isRecord } from '@archon/paths/record';
 
 export function maintainedProviderPluginId(id: (typeof MAINTAINED_PROVIDER_IDS)[number]): string {
   return `${FIRST_PARTY_PLUGIN_REPO}/plugins/provider-${id}`;
@@ -214,10 +215,6 @@ function unknownKeys(
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export type ChatManifest = z.infer<typeof chatManifestSchema>;
 export type ProviderManifest = z.infer<typeof providerManifestSchema>;
 export type ForgeManifest = z.infer<typeof forgeManifestSchema>;
@@ -325,4 +322,16 @@ export function describeIssues(error: z.ZodError): string {
  */
 export function pluginReleaseAsset(executable: string, bunTarget: string): string {
   return releaseAsset(executable, bunTarget);
+}
+
+/**
+ * The file a plugin's executable is installed as on `platform`:
+ * `<executable>.exe` on Windows, `<executable>` elsewhere. Installers write
+ * it and loaders require a receipt to own exactly it.
+ */
+export function pluginExecutableFile(
+  manifest: { executable: string },
+  platform: NodeJS.Platform
+): string {
+  return platform === 'win32' ? `${manifest.executable}.exe` : manifest.executable;
 }

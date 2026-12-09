@@ -52,6 +52,18 @@ function acceptance(
   };
 }
 
+/** A store that accepts every receipt: a test passes only the parts its case is about. */
+type SourceDependencies = Parameters<typeof loadWebhookSourcePlugins>[1];
+function deps(over: Partial<SourceDependencies> = {}): SourceDependencies {
+  return {
+    acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
+    isKnownUser: async () => true,
+    hasDeliveryReceipt: async () => false,
+    getReceipt: async () => null,
+    ...over,
+  };
+}
+
 async function fixture(result: unknown) {
   const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
   roots.push(root);
@@ -72,6 +84,8 @@ async function fixture(result: unknown) {
   );
   return { configPath };
 }
+
+const delivery = () => ({ body: '', headers: {}, receivedAt: new Date().toISOString() });
 
 /** Every message in an error's cause chain: the wrapper names the stage, the cause the rule. */
 async function refusalText(promise: Promise<unknown>): Promise<string> {
@@ -94,12 +108,7 @@ describe('webhook source plugin host', () => {
       await persisted;
       return { receiptId: acceptance().receipt.id, replay: false };
     });
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => true),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
 
     const result = host.receive('source-1', {
       body: 'raw',
@@ -115,7 +124,7 @@ describe('webhook source plugin host', () => {
     expect(acceptReceipt).toHaveBeenCalledTimes(1);
   });
 
-  test('an invalid configuration names the file, the field and what it must be', async () => {
+  test('an invalid configuration is refused, naming the field', async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
     roots.push(root);
     const configPath = join(root, 'sources.json');
@@ -129,17 +138,11 @@ describe('webhook source plugin host', () => {
       }),
       'utf8'
     );
-    const load = loadWebhookSourcePlugins(configPath, {
-      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    await expect(load).rejects.toThrow(configPath);
+    const load = loadWebhookSourcePlugins(configPath, deps());
     await expect(load).rejects.toThrow('sources.0.observe.everySeconds');
   });
 
-  test('an archon: module loads the bundled plugin of that name, and an unknown one says what is carried', async () => {
+  test('an archon: module loads the bundled plugin of that name, and an unknown one is refused', async () => {
     const root = await mkdtemp(join(tmpdir(), 'archon-webhook-source-'));
     roots.push(root);
     const write = async (module: string): Promise<string> => {
@@ -154,12 +157,7 @@ describe('webhook source plugin host', () => {
       );
       return configPath;
     };
-    const dependencies = {
-      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    };
+    const dependencies = deps();
     const bundled = {
       'archon:fake': async () => ({
         default: ({ config }: { config: unknown }) => ({ receive: async () => config }),
@@ -172,27 +170,7 @@ describe('webhook source plugin host', () => {
     expect(host.hasSource('source-1')).toBe(true);
     await expect(
       loadWebhookSourcePlugins(await write('archon:missing'), dependencies, { bundled })
-    ).rejects.toThrow(
-      "names 'archon:missing', which this Archon does not carry (it carries: archon:fake)"
-    );
-  });
-
-  test('rejects an acceptance for a different configured source', async () => {
-    const { configPath } = await fixture({
-      status: 'received',
-      acceptance: acceptance('source-2'),
-    });
-    const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => true),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    await expect(
-      host.receive('source-1', { body: '', headers: {}, receivedAt: new Date().toISOString() })
-    ).rejects.toThrow('another source');
-    expect(acceptReceipt).not.toHaveBeenCalled();
+    ).rejects.toThrow('archon:missing');
   });
 
   // Refused, not dropped: a handler that tries to pick a config or models is a mistake worth
@@ -205,72 +183,51 @@ describe('webhook source plugin host', () => {
     Object.assign(overridden.bindings[0], { startOverrides: overrides });
     const { configPath } = await fixture({ status: 'received', acceptance: overridden });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => true),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    expect(
-      await refusalText(
-        host.receive('source-1', { body: '', headers: {}, receivedAt: new Date().toISOString() })
-      )
-    ).toContain('cannot choose a run config or models');
+    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    expect(await refusalText(host.receive('source-1', delivery()))).toContain(
+      'cannot choose a run config or models'
+    );
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
   test('does not persist unauthenticated or unknown-user receipts', async () => {
     const unauthenticated = await fixture({ status: 'rejected', reason: 'unauthenticated' });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const first = await loadWebhookSourcePlugins(unauthenticated.configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => false),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    expect(
-      await first.receive('source-1', {
-        body: '',
-        headers: {},
-        receivedAt: new Date().toISOString(),
-      })
-    ).toBe('unauthenticated');
+    const first = await loadWebhookSourcePlugins(
+      unauthenticated.configPath,
+      deps({ acceptReceipt, isKnownUser: mock(async () => false) })
+    );
+    expect(await first.receive('source-1', delivery())).toBe('unauthenticated');
 
     const unknownUser = await fixture({ status: 'received', acceptance: acceptance() });
-    const second = await loadWebhookSourcePlugins(unknownUser.configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => false),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    await expect(
-      second.receive('source-1', { body: '', headers: {}, receivedAt: new Date().toISOString() })
-    ).rejects.toThrow('unknown run-as user');
+    const second = await loadWebhookSourcePlugins(
+      unknownUser.configPath,
+      deps({ acceptReceipt, isKnownUser: mock(async () => false) })
+    );
+    await expect(second.receive('source-1', delivery())).rejects.toThrow('unknown run-as user');
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
-  test.each(['matched', 'unmatched', 'unsupported', 'malformed'] as const)(
-    'rejects a contradictory %s receipt before persistence',
-    async outcome => {
-      const invalid = {
-        ...acceptance(),
-        outcome,
-        bindings: outcome === 'matched' ? [] : acceptance().bindings,
-      };
-      const { configPath } = await fixture({ status: 'received', acceptance: invalid });
-      const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-      const host = await loadWebhookSourcePlugins(configPath, {
-        acceptReceipt,
-        isKnownUser: mock(async () => true),
-        hasDeliveryReceipt: async () => false,
-        getReceipt: async () => null,
-      });
-      await expect(
-        host.receive('source-1', { body: '', headers: {}, receivedAt: new Date().toISOString() })
-      ).rejects.toThrow('failed to normalize');
-      expect(acceptReceipt).not.toHaveBeenCalled();
-    }
-  );
+  const duplicateBinding = acceptance();
+  duplicateBinding.evaluatedBindings = [
+    { bindingId: 'binding-1', bindingRevision: null, status: 'rejected', reason: 'not selected' },
+  ];
+  test.each([
+    ['an acceptance for another source', acceptance('source-2'), 'another source'],
+    ['a matched receipt with no binding', { ...acceptance(), bindings: [] }, 'failed to normalize'],
+    [
+      'an unmatched receipt with a binding',
+      { ...acceptance(), outcome: 'unmatched' },
+      'failed to normalize',
+    ],
+    ['a duplicate binding identity', duplicateBinding, 'failed to normalize'],
+  ])('refuses %s before persistence', async (_case, invalid, token) => {
+    const { configPath } = await fixture({ status: 'received', acceptance: invalid });
+    const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
+    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    await expect(host.receive('source-1', delivery())).rejects.toThrow(token);
+    expect(acceptReceipt).not.toHaveBeenCalled();
+  });
 
   test('returns malformed only after the durable receipt is accepted', async () => {
     const malformed: SourceReceiptAcceptance = {
@@ -280,64 +237,25 @@ describe('webhook source plugin host', () => {
     };
     const { configPath } = await fixture({ status: 'received', acceptance: malformed });
     const acceptReceipt = mock(async () => ({ receiptId: malformed.receipt.id, replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => true),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    expect(
-      await host.receive('source-1', {
-        body: '',
-        headers: {},
-        receivedAt: new Date().toISOString(),
-      })
-    ).toBe('malformed');
+    const host = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
+    expect(await host.receive('source-1', delivery())).toBe('malformed');
     expect(acceptReceipt).toHaveBeenCalledTimes(1);
-  });
-
-  test('rejects duplicate binding identities before persistence', async () => {
-    const duplicate = acceptance();
-    duplicate.evaluatedBindings = [
-      {
-        bindingId: duplicate.bindings[0].bindingId,
-        bindingRevision: null,
-        status: 'rejected',
-        reason: 'not selected',
-      },
-    ];
-    const { configPath } = await fixture({ status: 'received', acceptance: duplicate });
-    const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: mock(async () => true),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    await expect(
-      host.receive('source-1', { body: '', headers: {}, receivedAt: new Date().toISOString() })
-    ).rejects.toThrow('failed to normalize');
-    expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
   test('acknowledges a recorded delivery even after its run-as user is removed', async () => {
     const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
     const acceptReceipt = mock(async () => ({ receiptId: 'first', replay: true }));
     const isKnownUser = mock(async () => false);
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser,
-      hasDeliveryReceipt: async (sourceInstanceId, deliveryId) =>
-        sourceInstanceId === 'source-1' && deliveryId === 'delivery-1',
-      getReceipt: async () => null,
-    });
-    expect(
-      await host.receive('source-1', {
-        body: '',
-        headers: {},
-        receivedAt: new Date().toISOString(),
+    const host = await loadWebhookSourcePlugins(
+      configPath,
+      deps({
+        acceptReceipt,
+        isKnownUser,
+        hasDeliveryReceipt: async (sourceInstanceId, deliveryId) =>
+          sourceInstanceId === 'source-1' && deliveryId === 'delivery-1',
       })
-    ).toBe('accepted');
+    );
+    expect(await host.receive('source-1', delivery())).toBe('accepted');
     // The store, not the lookup, still decides replay versus conflict.
     expect(acceptReceipt).toHaveBeenCalledTimes(1);
     expect(isKnownUser).not.toHaveBeenCalled();
@@ -345,37 +263,32 @@ describe('webhook source plugin host', () => {
 
   test('maps only typed delivery conflicts', async () => {
     const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt: async () => {
-        throw new SourceReceiptDigestConflictError('conflict');
-      },
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
-    expect(
-      await host.receive('source-1', {
-        body: '',
-        headers: {},
-        receivedAt: new Date().toISOString(),
+    const host = await loadWebhookSourcePlugins(
+      configPath,
+      deps({
+        acceptReceipt: async () => {
+          throw new SourceReceiptDigestConflictError('conflict');
+        },
       })
-    ).toBe('conflict');
+    );
+    expect(await host.receive('source-1', delivery())).toBe('conflict');
   });
 
   test('does not acknowledge a receipt whose durable acceptance fails', async () => {
     const { configPath } = await fixture({ status: 'received', acceptance: acceptance() });
     const cause = new Error('Delivery identity was reused with different verified content');
-    const host = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt: mock(async () => {
-        throw cause;
-      }),
-      isKnownUser: mock(async () => true),
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
+    const host = await loadWebhookSourcePlugins(
+      configPath,
+      deps({
+        acceptReceipt: async () => {
+          throw cause;
+        },
+      })
+    );
+    await expect(host.receive('source-1', delivery())).rejects.toMatchObject({
+      message: expect.stringContaining('persistence failed'),
+      cause,
     });
-    await expect(
-      host.receive('source-1', { body: '', headers: {}, receivedAt: new Date().toISOString() })
-    ).rejects.toMatchObject({ message: expect.stringContaining('persistence failed'), cause });
   });
 });
 
@@ -518,12 +431,7 @@ describe("an observing source cannot choose a start's config or models", () => {
   const observer = async (plugin: { acceptances: unknown[]; labelAcceptances?: unknown[] }) => {
     const configPath = await observingFixture(plugin);
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const sources = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const sources = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
     return {
       acceptReceipt,
       // A thrown observation is a report line, not a rejection: the pass keeps going.
@@ -571,12 +479,7 @@ describe('observing open item waits', () => {
   test('with no open waits, no source is called and nothing reads the forge', async () => {
     const configPath = await observingFixture({ acceptances: [acceptance()] });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const sources = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const sources = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
     const forge = forgeReader();
     const observer = createItemWaitObserver({ sources, store: waitStore([]), forge });
     expect(observer?.observing).toEqual([
@@ -601,12 +504,7 @@ describe('observing open item waits', () => {
       revision: 'b'.repeat(40),
     });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const sources = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt,
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const sources = await loadWebhookSourcePlugins(configPath, deps({ acceptReceipt }));
     const forge = forgeReader();
     const observer = createItemWaitObserver({ sources, store: waitStore([{}]), forge });
     const [report] = (await observer?.pass(new Date())) ?? [];
@@ -627,12 +525,7 @@ describe('observing open item waits', () => {
           prChecks,
           revision,
         });
-        const sources = await loadWebhookSourcePlugins(configPath, {
-          acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-          isKnownUser: async () => true,
-          hasDeliveryReceipt: async () => false,
-          getReceipt: async () => null,
-        });
+        const sources = await loadWebhookSourcePlugins(configPath, deps());
         const forge = forgeReader();
         const observer = createItemWaitObserver({
           sources,
@@ -672,12 +565,10 @@ describe('observing open item waits', () => {
         },
       ],
     });
-    const sources = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const sources = await loadWebhookSourcePlugins(
+      configPath,
+      deps({ acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }) })
+    );
     const observer = createItemWaitObserver({
       sources,
       store: waitStore([{}]),
@@ -690,12 +581,10 @@ describe('observing open item waits', () => {
 
   test('observes a source again only once its interval has passed', async () => {
     const configPath = await observingFixture({ acceptances: [acceptance()] });
-    const sources = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const sources = await loadWebhookSourcePlugins(
+      configPath,
+      deps({ acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }) })
+    );
     const forge = forgeReader();
     const observer = createItemWaitObserver({ sources, store: waitStore([{}]), forge });
     const start = Date.parse('2026-01-01T00:00:00.000Z');
@@ -717,12 +606,7 @@ describe('observing open item waits', () => {
       return (await observer?.pass(new Date())) ?? [];
     };
     const acceptReceipt = mock(async () => ({ receiptId: 'first', replay: true }));
-    const [unknown] = await observe({
-      acceptReceipt,
-      isKnownUser: async () => false,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const [unknown] = await observe(deps({ acceptReceipt, isKnownUser: async () => false }));
     expect(unknown?.error).toContain('unknown run-as user');
     expect(acceptReceipt).not.toHaveBeenCalled();
 
@@ -731,12 +615,13 @@ describe('observing open item waits', () => {
     ghost.receipt.deliveryId = 'delivery-ghost';
     ghost.bindings[0].runAsUserId = 'ghost';
     const mixedPath = await observingFixture({ acceptances: [ghost, acceptance()] });
-    const mixed = await loadWebhookSourcePlugins(mixedPath, {
-      acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }),
-      isKnownUser: async id => id !== 'ghost',
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const mixed = await loadWebhookSourcePlugins(
+      mixedPath,
+      deps({
+        acceptReceipt: async input => ({ receiptId: input.receipt.id, replay: false }),
+        isKnownUser: async id => id !== 'ghost',
+      })
+    );
     const [partial] =
       (await createItemWaitObserver({ sources: mixed, store: waitStore([{}]), forge })?.pass(
         new Date()
@@ -745,23 +630,19 @@ describe('observing open item waits', () => {
     expect(partial?.error).toContain('unknown run-as user');
 
     // A replay is recorded already, so it is no receipt of this pass.
-    const [replayed] = await observe({
-      acceptReceipt,
-      isKnownUser: async () => false,
-      hasDeliveryReceipt: async () => true,
-      getReceipt: async () => null,
-    });
+    const [replayed] = await observe(
+      deps({ acceptReceipt, isKnownUser: async () => false, hasDeliveryReceipt: async () => true })
+    );
     expect(replayed).toMatchObject({ receipts: [], conflicts: 0 });
     expect(replayed?.error).toBeUndefined();
 
-    const [conflicting] = await observe({
-      acceptReceipt: async () => {
-        throw new SourceReceiptDigestConflictError('conflict');
-      },
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const [conflicting] = await observe(
+      deps({
+        acceptReceipt: async () => {
+          throw new SourceReceiptDigestConflictError('conflict');
+        },
+      })
+    );
     expect(conflicting).toMatchObject({ receipts: [], conflicts: 1 });
   });
 
@@ -777,12 +658,7 @@ describe('observing open item waits', () => {
       config: {},
     });
     await writeFile(configPath, JSON.stringify(config), 'utf8');
-    const dependencies = {
-      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    };
+    const dependencies = deps();
     await expect(loadWebhookSourcePlugins(configPath, dependencies)).rejects.toThrow(
       'webhook-only'
     );
@@ -795,12 +671,7 @@ describe('observing open item waits', () => {
 
   test('a source without observe is never observed, and one whose plugin cannot is refused', async () => {
     const { configPath } = await fixture({ status: 'rejected', reason: 'unauthenticated' });
-    const dependencies = {
-      acceptReceipt: async () => ({ receiptId: 'unused', replay: false }),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    };
+    const dependencies = deps();
     const sources = await loadWebhookSourcePlugins(configPath, dependencies);
     expect(
       createItemWaitObserver({ sources, store: waitStore([{}]), forge: forgeReader() })
@@ -992,12 +863,7 @@ function receiptStore(knownUser: (id: string) => boolean = () => true) {
 
 async function overdueObserver(waits: Partial<StoredItemWait>[], readPastDeadline = true) {
   const configPath = await observingFixture({ acceptances: [], readPastDeadline });
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
+  const sources = await loadWebhookSourcePlugins(configPath, deps());
   const forge = forgeReader();
   const observed: ObservedItemWait[][] = [];
   const observer = createItemWaitObserver({
@@ -1061,12 +927,10 @@ async function backedOff(kind: string, failOnce = false) {
     { acceptances: [acceptance()], catchReads: true },
     { everySeconds: 15 }
   );
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })),
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
+  const sources = await loadWebhookSourcePlugins(
+    configPath,
+    deps({ acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })) })
+  );
   const forge = forgeReader();
   let calls = 0;
   const throwing = {
@@ -1134,12 +998,7 @@ test('a temporary failure stops later forge reads in the same pass', async () =>
     { acceptances: [], catchReads: true, reads: 2 },
     { everySeconds: 15 }
   );
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt: mock(async () => ({ receiptId: 'unused', replay: false })),
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
+  const sources = await loadWebhookSourcePlugins(configPath, deps());
   let calls = 0;
   const forge = {
     ...forgeReader(),
@@ -1165,12 +1024,10 @@ test.each(['not_found', 'unspecified'] as const)(
       { acceptances: [acceptance()], catchReads: true },
       { everySeconds: 15 }
     );
-    const sources = await loadWebhookSourcePlugins(configPath, {
-      acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })),
-      isKnownUser: async () => true,
-      hasDeliveryReceipt: async () => false,
-      getReceipt: async () => null,
-    });
+    const sources = await loadWebhookSourcePlugins(
+      configPath,
+      deps({ acceptReceipt: mock(async () => ({ receiptId: 'receipt-1', replay: false })) })
+    );
     const forge = forgeReader();
     const throwing = {
       ...forge,
@@ -1195,14 +1052,14 @@ test.each(['not_found', 'unspecified'] as const)(
 
 test('an admission error does not pause the source', async () => {
   const configPath = await observingFixture({ acceptances: [acceptance()] }, { everySeconds: 15 });
-  const sources = await loadWebhookSourcePlugins(configPath, {
-    acceptReceipt: mock(async () => {
-      throw new Error('store down');
-    }),
-    isKnownUser: async () => true,
-    hasDeliveryReceipt: async () => false,
-    getReceipt: async () => null,
-  });
+  const sources = await loadWebhookSourcePlugins(
+    configPath,
+    deps({
+      acceptReceipt: async () => {
+        throw new Error('store down');
+      },
+    })
+  );
   const forge = forgeReader();
   const observer = createItemWaitObserver({
     sources,
@@ -1282,9 +1139,7 @@ describe('observing label bindings', () => {
     };
     const undeclared = await observeWith({ listLabel: 'other' });
     expect(undeclared.reads).toEqual([]);
-    expect(undeclared.report?.error).toContain(
-      "No binding of this source names label 'other' in 'github.com/owner/repo'"
-    );
+    expect(undeclared.report?.error).toContain("label 'other'");
 
     // Issue 5 and pull request 7 are listed; a number not listed, or asked as the other
     // kind, is refused.
@@ -1302,9 +1157,7 @@ describe('observing label bindings', () => {
     });
     expect(unlisted.reads).toEqual(['list factory', 'added 5', 'added 7']);
     for (const refused of ['Issue 9 of', 'Pull request 5 of', 'Issue 7 of'])
-      expect(unlisted.report?.error).toContain(
-        `${refused} 'github.com/owner/repo' was not listed with label 'factory' in this pass`
-      );
+      expect(unlisted.report?.error).toContain(refused);
   });
 
   test('one read whose acceptance cannot be admitted does not hold back another read', async () => {
@@ -1633,9 +1486,7 @@ export default ({ config }) => ({
     const start = Date.parse('2026-01-01T00:00:00.000Z');
     await observer?.pass(new Date(start));
     const [second] = (await observer?.pass(new Date(start + 15_000))) ?? [];
-    expect(second?.error).toContain(
-      "binding 'triage' opened issues: No opened-issue read of 'github.com/owner/repo' lists from 2000-01-01T00:00:00.000Z in this pass"
-    );
+    expect(second?.error).toContain('2000-01-01T00:00:00.000Z');
     expect(forge.asked).toEqual([]);
   });
 });

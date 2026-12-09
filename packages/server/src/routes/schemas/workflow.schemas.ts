@@ -12,9 +12,6 @@ import {
   terminalRecordSchema,
 } from '@archon/workflows/schemas/terminal-record';
 import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@archon/workflows/schemas/provider-event';
-/**
- * Zod schemas for workflow API endpoints.
- */
 import { z } from '@hono/zod-openapi';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
@@ -78,34 +75,6 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
 
-/** A workflow entry in the list response, including its source. */
-export const workflowListEntrySchema = z
-  .object({
-    workflow: workflowDefinitionSchema,
-    source: workflowSourceSchema,
-    /**
-     * Non-fatal warnings raised while parsing this workflow's YAML — today, keys
-     * the engine silently drops (#2213). The workflow still loads and runs;
-     * these tell the author what was ignored. Omitted when there are none.
-     */
-    parseWarnings: z.array(z.string()).optional(),
-  })
-  .openapi('WorkflowListEntry');
-
-/** GET /api/workflows response. */
-export const workflowListResponseSchema = z
-  .object({
-    workflows: z.array(workflowListEntrySchema),
-    /**
-     * Repo-owner-curated workflow names from `.archon/config.yaml`
-     * `recommendedWorkflows`, filtered to names present in `workflows` and
-     * preserved in declared order. Empty when no project context or no key.
-     */
-    recommended: z.array(z.string()),
-    errors: z.array(workflowLoadErrorSchema).optional(),
-  })
-  .openapi('WorkflowListResponse');
-
 /** GET /api/workflows/:name response. */
 export const getWorkflowResponseSchema = z
   .object({
@@ -162,19 +131,6 @@ export const validateWorkflowResponseSchema = z
 export const deleteWorkflowResponseSchema = z
   .object({ deleted: z.boolean(), name: z.string() })
   .openapi('DeleteWorkflowResponse');
-
-/** A single command entry returned by GET /api/commands. */
-export const commandEntrySchema = z
-  .object({
-    name: z.string(),
-    source: workflowSourceSchema,
-  })
-  .openapi('CommandEntry');
-
-/** GET /api/commands response. */
-export const commandListResponseSchema = z
-  .object({ commands: z.array(commandEntrySchema) })
-  .openapi('CommandListResponse');
 
 // =========================================================================
 // Workflow run schemas
@@ -358,7 +314,7 @@ export const workflowRunDetailSchema = z
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
-          "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",
+          "The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round.",
       }),
       loop_rounds: z.array(loopRoundSchema).optional().openapi({
         description:
@@ -513,7 +469,8 @@ export const resetWorkflowNodeSessionsResponseSchema = z
   })
   .openapi('ResetWorkflowNodeSessionsResponse');
 
-export const runProgressSchema = engineRunProgressSchema.openapi('RunProgress', {
+export const runProgressSchema = engineRunProgressSchema.meta({
+  id: 'RunProgress',
   description:
     'What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch.',
 });
@@ -565,8 +522,9 @@ export const attentionStreamQuerySchema = attentionQueueQuerySchema
  * One GET /api/runs/attention/stream event's data: the `--watch --json` line, with what
  * it asks of its reader in `needs`.
  */
-export const attentionStreamLineResponseSchema =
-  classifiedAttentionStreamLineSchema.openapi('AttentionStreamLine');
+export const attentionStreamLineResponseSchema = classifiedAttentionStreamLineSchema.meta({
+  id: 'AttentionStreamLine',
+});
 
 /**
  * GET /api/runs/attention list response. `items` is the queue; `runs` holds the paused runs that
@@ -748,23 +706,6 @@ export const labelAttentionResponseSchema = z
     labels: attentionLabelsSchema,
   })
   .openapi('LabelAttentionResponse');
-
-/** GET /api/dashboard/runs response. */
-export const dashboardRunsResponseSchema = z
-  .object({
-    runs: z.array(dashboardWorkflowRunSchema),
-    total: z.number(),
-    counts: z.object({
-      all: z.number(),
-      running: z.number(),
-      completed: z.number(),
-      failed: z.number(),
-      cancelled: z.number(),
-      pending: z.number(),
-      paused: z.number(),
-    }),
-  })
-  .openapi('DashboardRunsResponse');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z

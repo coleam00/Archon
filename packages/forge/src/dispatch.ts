@@ -33,7 +33,7 @@ export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';
-import { matchesForgeOperationResponse, mismatchedResultField } from './response-match';
+import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
 export interface ForgeDispatchResult {
@@ -791,6 +791,7 @@ function finish(
     result: forgeAuditResponse(response),
     retries,
     durationMs: Math.max(0, performance.now() - started),
+    bodyStored: storedBody(request, response),
   });
   return { response, plugin, audit };
 }

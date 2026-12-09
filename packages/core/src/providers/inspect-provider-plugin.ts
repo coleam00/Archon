@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { Readable, Writable } from 'node:stream';
-import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
+import { Readable } from 'node:stream';
+import { stdinKeptOpen, stopOwnedGroup, validateCommand } from '@archon/paths/plugin-process';
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import {
   connectProvider,
@@ -17,13 +17,8 @@ export async function inspectProviderPlugin(executable: string): Promise<Provide
     env: buildProviderSubprocessEnv({}),
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const pid = child.pid;
-  let exited = false;
   const closed = new Promise<void>(resolve => {
-    child.once('close', () => {
-      exited = true;
-      resolve();
-    });
+    child.once('close', () => resolve());
   });
   child.on('error', () => undefined);
   child.stdin.on('error', () => undefined);
@@ -37,7 +32,7 @@ export async function inspectProviderPlugin(executable: string): Promise<Provide
     const connection = await Promise.race([
       connectProvider({
         readable: Readable.toWeb(child.stdout),
-        writable: Writable.toWeb(child.stdin),
+        writable: stdinKeptOpen(child.stdin),
       }),
       timeout,
     ]);
@@ -49,7 +44,7 @@ export async function inspectProviderPlugin(executable: string): Promise<Provide
   } finally {
     clearTimeout(timer);
     try {
-      if (pid !== undefined && (!exited || process.platform !== 'win32')) await terminateTree(pid);
+      await stopOwnedGroup(child);
     } finally {
       child.stdin.destroy();
       child.stdout.destroy();

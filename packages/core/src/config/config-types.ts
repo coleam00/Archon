@@ -94,10 +94,16 @@ export const itemTrackerConfigSchema = z.object({
 });
 export type ItemTrackerConfig = z.infer<typeof itemTrackerConfigSchema>;
 
-/** A GitHub repository as `owner/repo`, in the characters GitHub allows in each part. */
-const githubRepositorySchema = z
+/**
+ * A project a token reach is configured for: a repository project as `owner/repo`, in the
+ * characters GitHub allows in each part, or a folder project as `_folder/<slug>`, its
+ * storage key (the lowercase slug of its name).
+ */
+const tokenProjectKeySchema = z
   .string()
-  .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, { error: 'must be owner/repo' });
+  .regex(/^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+|_folder\/[a-z0-9._-]+)$/, {
+    error: 'must be owner/repo or _folder/<slug>',
+  });
 
 /** A listed repository, or `owner/*` for every repository the owner's installation reaches. */
 const githubReachEntrySchema = z
@@ -105,15 +111,17 @@ const githubReachEntrySchema = z
   .regex(/^[A-Za-z0-9-]+\/([A-Za-z0-9._-]+|\*)$/, { error: 'must be owner/repo or owner/*' });
 
 /**
- * GitHub App settings. `tokenRepositories` maps a repository project, by its `owner/repo`,
- * to the other repositories its installation tokens may reach; `owner/*` names every
- * repository that owner's installation can reach. A project without an entry gets tokens
- * for its own repository only. Global-only, so a repository cannot widen its own credential.
+ * GitHub App settings. `tokenRepositories` maps a project to the repositories its
+ * installation tokens may reach; `owner/*` names every repository that owner's installation
+ * can reach. A repository project, keyed `owner/repo`, always reaches its own repository and
+ * without an entry only that. A folder project, keyed `_folder/<slug>`, has no repository of
+ * its own: its list is all it reaches, and without an entry it gets nothing. Global-only, so a
+ * repository cannot widen its own credential.
  */
 export const githubAppConfigSchema = z
   .object({
     tokenRepositories: z
-      .record(githubRepositorySchema, z.array(githubReachEntrySchema))
+      .record(tokenProjectKeySchema, z.array(githubReachEntrySchema))
       .superRefine((entries, ctx) => {
         // GitHub names are case-insensitive, so two spellings would be one project.
         const seen = new Set<string>();
@@ -177,7 +185,7 @@ export type { RawAliasesConfig, RawTiersConfig };
  *
  * Community providers should NOT be added here — they live behind the
  * generic `[string]` index. Adding a new community provider must not
- * require a core-package type change; that's the whole point of Phase 2.
+ * require a core-package type change.
  */
 export type AssistantDefaultsConfig = ProviderDefaultsMap & {
   claude?: ClaudeProviderDefaults;

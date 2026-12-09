@@ -6,6 +6,7 @@ import {
   chatReceiptSchema,
   isBinaryReceipt,
   isChatReceipt,
+  pluginExecutableFile,
   type ChatReceipt,
   type PluginReceipt,
 } from '@archon/plugin-manifest';
@@ -57,7 +58,7 @@ export async function provisionImageSlack(
         `${ref.id} is installed with a different kind or platform; remove it before provisioning Slack`
       );
     }
-    const executable = `${bundle.manifest.executable}${process.platform === 'win32' ? '.exe' : ''}`;
+    const executable = pluginExecutableFile(bundle.manifest, process.platform);
     const file = bundle.files[0];
     if (bundle.files.length !== 1 || file?.path !== executable) {
       throw new Error('Image Slack receipt must own exactly its executable');
@@ -88,7 +89,7 @@ async function verifyRetainedSlack(
   receipts: PluginReceipt[],
   pluginsDir: string
 ): Promise<void> {
-  const executable = `${existing.manifest.executable}${process.platform === 'win32' ? '.exe' : ''}`;
+  const executable = pluginExecutableFile(existing.manifest, process.platform);
   const file = existing.files.find(entry => entry.path === executable);
   if (!file) throw new Error(`Slack receipt ${existing.id} does not own its executable`);
   const otherOwner = receipts.find(

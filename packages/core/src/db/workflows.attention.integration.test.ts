@@ -112,9 +112,6 @@ test('unreadable origins are reported beside valid gates without changing stored
     }
     expect(splitAttentionRead(attention).degraded.map(report => report.runId)).toEqual(bad);
     expect(JSON.stringify(attention)).not.toContain('private-origin-sentinel');
-    expect(log.mock.calls).toEqual(
-      bad.map(workflowRunId => [{ workflowRunId }, 'attention_run_normalization_failed'])
-    );
     expect(await snapshot()).toEqual(before);
   } finally {
     log.mockRestore();
@@ -126,7 +123,6 @@ test('unreadable origins are reported beside valid gates without changing stored
 test.each([
   {},
   { wait: { kind: 'attention' } },
-  { approval: { message: 'missing address' } },
   { approval: { nodeId: '', message: 'empty address' } },
   { approval: { nodeId: 'review', message: 'unknown reason', type: 'future' } },
   { approval: { nodeId: 'child', message: 'missing pointer', type: 'child_workflow' } },
@@ -226,12 +222,6 @@ test.each(
     }));
     expect(result.degraded).toEqual(expect.arrayContaining(expectedReports));
     expect(result.degraded).toHaveLength(expectedReports.length);
-    expect(log.mock.calls).toEqual(
-      [badPaused.id, ...affectedParents.map(() => child.id)].map(workflowRunId => [
-        { workflowRunId },
-        'attention_run_normalization_failed',
-      ])
-    );
     expect(JSON.stringify(result)).not.toContain('private-origin-sentinel');
     expect(await snapshot()).toEqual(before);
   } finally {

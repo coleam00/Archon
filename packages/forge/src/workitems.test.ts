@@ -59,9 +59,8 @@ test('create proof distinguishes fresh content from recovery without exposing au
   const result = response(create.op, repo, facts);
   expect(matches(create, result)).toBe(true);
   for (const changed of [
-    { titleDigest: 'wrong' },
-    { bodyDigest: 'wrong' },
-    { markerDigest: 'wrong' },
+    { titleDigest: contentDigest('wrong') },
+    { markerDigest: contentDigest('wrong') },
     { workitem: { ...item, ref: { ...ref, repo: { ...repo, path: 'other/repo' } } } },
     { workitem: { ...item, state: 'closed' } },
   ]) {
@@ -75,8 +74,8 @@ test('create proof distinguishes fresh content from recovery without exposing au
         repo,
         {
           ...facts,
-          titleDigest: 'edited',
-          bodyDigest: 'edited',
+          titleDigest: contentDigest('edited'),
+          bodyDigest: contentDigest('edited'),
           workitem: { ...item, state: 'closed' },
         },
         false
@@ -84,7 +83,10 @@ test('create proof distinguishes fresh content from recovery without exposing au
     )
   ).toBe(true);
   expect(
-    matches(create, response(create.op, repo, { ...facts, markerDigest: 'wrong' }, false))
+    matches(
+      create,
+      response(create.op, repo, { ...facts, markerDigest: contentDigest('wrong') }, false)
+    )
   ).toBe(false);
   const audit = JSON.stringify(forgeAuditResponse(result));
   expect(audit).not.toContain(create.title);
@@ -138,13 +140,20 @@ test('label ensure proof permits existing metadata but verifies newly authored m
   expect(
     matches(
       request,
-      response(request.op, repo, { label: { ...label, descriptionDigest: 'different' } })
+      response(request.op, repo, {
+        label: { ...label, descriptionDigest: contentDigest('different') },
+      })
     )
   ).toBe(false);
   expect(
     matches(
       request,
-      response(request.op, repo, { label: { ...label, descriptionDigest: 'different' } }, false)
+      response(
+        request.op,
+        repo,
+        { label: { ...label, descriptionDigest: contentDigest('different') } },
+        false
+      )
     )
   ).toBe(true);
   expect(

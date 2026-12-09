@@ -1,12 +1,19 @@
 // @archon-test-isolated
 /**
- * Stale cleanup against a real Git worktree and SQLite, with a failed run resumed after
- * cleanup read its eligibility and before it set its removal claim. Cleanup must keep the
- * checkout and leave the resumed run running.
+ * Stale cleanup against a real Git worktree and SQLite. A checkout with uncommitted edits
+ * is a protected skip. A failed run resumed after cleanup read its eligibility and before
+ * it set its removal claim keeps the checkout and stays running.
  */
 import { expect, mock, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -99,6 +106,29 @@ function readState(home: string): { runStatus?: string; envStatus?: string } {
     db.close();
   }
 }
+
+test('a stale checkout with uncommitted edits is skipped and the command succeeds', async () => {
+  const { repo, home } = fixture();
+  await captureWorkflowCommand(home, host =>
+    workflowRunCommand(host, repo, 'fail', '', { branchName: 'edited-branch' })
+  );
+  const { workingPath } = ageEverything(home);
+  const edited = join(workingPath, '.archon', 'config.yaml');
+  writeFileSync(edited, 'edited\n');
+
+  const cleanup = await captureCommand({ ARCHON_HOME: home }, async () => {
+    const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
+    const { defaultPlatformPolicies } = await import('@archon/adapters/platform-policies');
+    setPlatformPolicies(defaultPlatformPolicies);
+    return isolationCleanupCommand(1);
+  });
+
+  expect(cleanup.status).toBe(0);
+  expect(cleanup.stdout).toContain('Status: Skipped — has uncommitted changes');
+  expect(cleanup.stdout).toContain('Cleanup complete: 0 cleaned, 1 skipped, 0 failed');
+  expect(readFileSync(edited, 'utf8')).toBe('edited\n');
+  expect(readState(home).envStatus).toBe('active');
+}, 30_000);
 
 test('a failed run resumed after the stale read and before the claim keeps its checkout', async () => {
   const { repo, home } = fixture();

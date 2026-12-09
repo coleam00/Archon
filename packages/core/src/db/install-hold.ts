@@ -2,7 +2,7 @@
  * The install hold (`archon hold set|lift`): one row, present while no new run may be
  * admitted. Setting or lifting it takes `lockAdmission`. Every admission point reads it in
  * its own transaction under the same lock: exclusive, except for a hand start's claim that
- * only the hold decides (no item and no run limit, `claimAdmissionRefusal`), which takes it
+ * only the hold decides (no item and no run limit, `decideClaim`), which takes it
  * shared so those claims do not queue behind each other. Either way an admission and a hold
  * are ordered: none commits after the hold is set, and a start the hold turned back is pending
  * again before the lift commits.
@@ -19,7 +19,7 @@ import { INSTALL_HOLD_ID, lockAdmission, readInstallHold } from './resource-slot
 import { readRunLimitWaiting } from './run-room';
 import { parseStoredJson } from './stored-intent';
 import { storedWorkflowName } from './resource-starts';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { storedStartCause } from './item-step';
 import { parseProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
@@ -145,7 +145,7 @@ export async function listPreparingBindings(): Promise<PreparingBinding[]> {
       workflow: intent?.workflow ?? null,
       cwd: intent?.cwd ?? null,
       itemKey: row.item_key ?? row.receipt_item_key,
-      claimedAt: toHydratedTimestamp(row.updated_at).toISOString(),
+      claimedAt: toIsoTimestamp(row.updated_at),
     };
   });
 }
@@ -245,8 +245,7 @@ export async function listHeldStarts(): Promise<HeldStart[]> {
         workflow: intent?.workflow ?? null,
         cwd: intent?.cwd ?? null,
         itemKey: row.item_key ?? row.receipt_item_key,
-        receivedAt:
-          row.received_at instanceof Date ? row.received_at.toISOString() : row.received_at,
+        receivedAt: toIsoTimestamp(row.received_at),
       };
     }),
     ...queued.rows.map(
@@ -256,7 +255,7 @@ export async function listHeldStarts(): Promise<HeldStart[]> {
         hostId: row.host_id,
         resource: row.resource_key,
         workflow: storedWorkflowName(row.launch),
-        queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
+        queuedAt: toIsoTimestamp(row.created_at),
       })
     ),
   ];

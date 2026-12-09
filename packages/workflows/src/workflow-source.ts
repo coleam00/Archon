@@ -64,6 +64,7 @@ export {
 export {
   installedPackKey,
   installedWorkflowName,
+  isPublishedAs,
   listInstalledPacks,
   packDirectory,
   packagedWorkflowDirectory,

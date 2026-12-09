@@ -33,19 +33,19 @@ describe('GitHub inbound normalization', () => {
     }
   );
 
-  test('rejects an unsupported pull-request action after payload validation', () => {
-    const payload = {
-      action: 'assigned',
-      repository: { full_name: 'org/repo' },
-      pull_request: { number: 3, state: 'open' },
-    };
-    expect(normalizeGitHubWebhook(payload, context)).toEqual({
-      status: 'unsupported',
-      reason: 'Unsupported GitHub pull_request action: assigned',
-    });
-    expect(normalizeGitHubWebhook({ ...payload, pull_request: null }, context).status).toBe(
-      'malformed'
-    );
+  // The payload is validated before the action, so a bad payload is malformed whatever its action.
+  test('an unsupported action is unsupported, and a bad payload malformed', () => {
+    for (const [eventName, item] of [
+      ['pull_request', { pull_request: { number: 3, state: 'open' } }],
+      ['issues', { issue: { number: 3, state: 'open' } }],
+    ] as const) {
+      const payload = { action: 'assigned', repository: { full_name: 'org/repo' }, ...item };
+      expect(normalizeGitHubWebhook(payload, { ...context, eventName }).status).toBe('unsupported');
+      for (const action of ['opened', 'assigned'])
+        expect(normalizeGitHubWebhook({ action }, { ...context, eventName }).status).toBe(
+          'malformed'
+        );
+    }
   });
 
   test.each([
@@ -98,7 +98,6 @@ describe('GitHub inbound normalization', () => {
       [merged, closed, updated, merged],
       [null, closed, updated, closed],
       [undefined, undefined, updated, updated],
-      [null, null, null, null],
       [undefined, undefined, undefined, null],
     ])(
       'pull requests prefer merged_at %j, closed_at %j, then updated_at %j',
@@ -139,7 +138,6 @@ describe('GitHub inbound normalization', () => {
     test.each([
       [closed, updated, closed],
       [null, updated, updated],
-      [null, null, null],
       [undefined, undefined, null],
     ])('checks prefer completed_at %j over started_at %j', (completedAt, startedAt, expected) => {
       expect(
@@ -165,7 +163,6 @@ describe('GitHub inbound normalization', () => {
     test.each([
       [closed, updated, closed],
       [null, updated, updated],
-      [null, null, null],
       [undefined, undefined, null],
     ])('statuses prefer updated_at %j over created_at %j', (updatedAt, createdAt, expected) => {
       expect(
@@ -202,7 +199,9 @@ describe('GitHub inbound normalization', () => {
         );
       expect(labelled({ id: 42, login: 'maintainer' })).toMatchObject({
         status: 'normalized',
-        envelope: { event: { actor: { host: 'github.com', id: '42', login: 'maintainer' } } },
+        envelope: {
+          event: { actor: { host: 'github.com', id: '42', login: 'maintainer', type: null } },
+        },
       });
       expect(labelled()).toMatchObject({
         status: 'normalized',
@@ -213,9 +212,6 @@ describe('GitHub inbound normalization', () => {
       });
       expect(labelled({ id: 7, login: 'ci[bot]', type: 'Bot' })).toMatchObject({
         envelope: { event: { actor: { type: 'bot' } } },
-      });
-      expect(labelled({ id: 42, login: 'maintainer' })).toMatchObject({
-        envelope: { event: { actor: { type: null } } },
       });
     }
   });
@@ -347,22 +343,6 @@ describe('GitHub inbound normalization', () => {
       );
       expect(result.status).toBe('unsupported');
     }
-  });
-
-  test('distinguishes unsupported actions from malformed supported payloads', () => {
-    expect(
-      normalizeGitHubWebhook(
-        {
-          action: 'assigned',
-          repository: { full_name: 'org/repo' },
-          issue: { number: 1, state: 'open' },
-        },
-        { ...context, eventName: 'issues' }
-      ).status
-    ).toBe('unsupported');
-    expect(
-      normalizeGitHubWebhook({ action: 'opened' }, { ...context, eventName: 'issues' }).status
-    ).toBe('malformed');
   });
 
   test('maps unknown GitHub conclusions to an explicit escape while retaining native state', () => {

@@ -3,11 +3,7 @@
  * run destination, run-id resolution and the CLI's refusal spelling.
  */
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
-import {
-  findProjectRunsByReference,
-  isFullRunId,
-  uniqueRunReferenceMatch,
-} from '@archon/core/workflows/run-id';
+import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
 import type { Conversation } from '@archon/core/schemas/conversation';
@@ -23,6 +19,7 @@ import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { CheckoutHandoffRunMetadata } from '@archon/workflows/schemas/resource-start';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
   ContinuedItemProjectError,
@@ -152,9 +149,10 @@ export interface WorkflowRunOptions {
    * The inputs recorded on the run `--supersedes` names, when the start names that run's
    * workflow (or names none). The start begins from them:
    * `--input` and `--input-file` each replace the one input they name, and add one the
-   * record lacks. The route reads them with `recordedLaunchInputs`.
+   * record lacks. They are the record's logical values (`readSubrunMetadata`), so a
+   * recorded number or boolean stays one; a flag's value is text.
    */
-  recordedInputs?: Readonly<Record<string, string>>;
+  recordedInputs?: Readonly<Record<string, JsonValue>>;
   /** Raw repeatable `--model name=spec` mappings; parsed once at the invocation gate. */
   modelAssignments?: string[];
   /** Local YAML file supplying a sparse configuration layer for this run. */
@@ -419,9 +417,9 @@ function prefixOutsideProject(runId: string, onPrefixMiss: PrefixMiss): string {
 
 /**
  * Resolve a run-id argument that may be the 8-char short id printed by
- * `workflow runs` into the full run id. Mirrors the chat `manage_run` tool's
- * prefix resolution (getScopedRun): the lookup is scoped to the cwd's
- * codebase, a unique match resolves, and an ambiguous prefix errors.
+ * `workflow runs` into the full run id, through `resolveProjectRun` as every other
+ * surface does: the lookup is scoped to the cwd's codebase, a unique match resolves,
+ * and an ambiguous prefix errors.
  *
  * --chat-project-id requires a unique project-scoped match for every ID.
  * Without that explicit scope, full UUIDs skip resolution entirely: exact lookup
@@ -460,20 +458,10 @@ export async function resolveRunIdArg(
       ? undefined
       : (await findCodebaseForCheckoutPath(cwd, host.records.codebases))?.id);
   if (!resolvedCodebaseId) return prefixOutsideProject(runId, onPrefixMiss);
-  const matches = await findProjectRunsByReference(host.deps.store, runId, resolvedCodebaseId);
-  if (matches.length > 1) {
-    const candidates = matches.map(match => `  ${match.id}`).join('\n');
-    throw new Error(
-      `Run id '${runId}' matches more than one run in this project:\n${candidates}\nUse more characters or the full id.`
-    );
-  }
-  if (matches.length === 0) {
-    if (requirePrefixMatch) {
-      throw new Error(`No workflow run matches prefix '${runId}' in this project.`);
-    }
-    return runId;
-  }
-  return matches[0].id;
+  const resolution = await resolveProjectRun(host.deps.store, runId, resolvedCodebaseId);
+  if (resolution.kind === 'found') return resolution.run.id;
+  if (resolution.kind === 'none' && !requirePrefixMatch) return runId;
+  throw new Error(resolution.message);
 }
 
 async function resolveProjectScopedRunId(
@@ -482,12 +470,9 @@ async function resolveProjectScopedRunId(
   codebaseId: string
 ): Promise<string> {
   if (!codebaseId) throw new Error(`--chat-project-id must name a registered project.`);
-  const matches = await findProjectRunsByReference(host.deps.store, runId, codebaseId);
-  const run = uniqueRunReferenceMatch(matches, runId);
-  if (!run) {
-    throw new Error(`Run id '${runId}' does not identify exactly one run in the selected project.`);
-  }
-  return run.id;
+  const resolution = await resolveProjectRun(host.deps.store, runId, codebaseId);
+  if (resolution.kind !== 'found') throw new Error(resolution.message);
+  return resolution.run.id;
 }
 
 export async function resolveDiscoveryCwdForCodebase(

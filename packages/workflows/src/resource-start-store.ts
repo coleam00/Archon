@@ -360,7 +360,7 @@ export function capacityWaiters(
   return waiters.sort(compareCapacityWaiters);
 }
 
-function compareCapacityWaiters(a: CapacityWaiter, b: CapacityWaiter): number {
+export function compareCapacityWaiters(a: CapacityWaiter, b: CapacityWaiter): number {
   return compareCodeUnits(a.since, b.since) || compareCodeUnits(a.id, b.id);
 }
 
@@ -454,41 +454,6 @@ export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
       checkoutHolder(slot, start.launch) === undefined &&
       queuedItemHolder(slot.heldItems, start) === undefined
   );
-}
-
-/**
- * What keeps an admitted failed or paused run from resuming now.
- *
- * A paused run that still holds its slot keeps it. A paused run that gave its slot back
- * never lost its admission, so it waits only for holders and for waiters refused before
- * it, never for queued new starts. A failed run's claim ended, so its resume is a new
- * decision and must not pass any promised work: a waiter the slot cannot also fit, or a
- * queued request that could run.
- */
-export function resourceResumeBlocker(
-  slot: ResourceSlotOccupancy,
-  run: Pick<WorkflowRun, 'id' | 'metadata'> & { status: 'failed' | 'paused' }
-): ResourceBlocker | null {
-  if (slot.queueError) throw slot.queueError;
-  const others = slot.holders.filter(holder => holder.id !== run.id);
-  if (others[0] && others.length >= slot.capacity) return { kind: 'run', id: others[0].id };
-  if (others.length < slot.holders.length) return null;
-  if (run.status === 'paused') {
-    const own = readCapacityWait(run.metadata);
-    const ahead = slot.waiters.filter(
-      waiter =>
-        waiter.id !== run.id &&
-        (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
-    );
-    return ahead[0] && others.length + ahead.length >= slot.capacity
-      ? { kind: 'run', id: ahead[0].id }
-      : null;
-  }
-  const waiter = slot.waiters[0];
-  if (waiter && others.length + slot.waiters.length >= slot.capacity)
-    return { kind: 'run', id: waiter.id };
-  const queued = runnableQueue(slot)[0];
-  return queued ? { kind: 'request', id: queued.id } : null;
 }
 
 /**

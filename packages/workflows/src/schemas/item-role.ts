@@ -6,6 +6,7 @@
  * run yet carries the role its prepared launch records, or none before preparation (`ItemStart`).
  */
 import type { StartCause } from './resource-start';
+import { readRunStopReason } from './run-metadata';
 import { z } from 'zod';
 
 /**
@@ -44,28 +45,53 @@ export function observesItemRecorded(metadata: unknown): boolean {
 }
 
 /**
- * Set on a run that observes its item in the write that marks it failed, so attention tells
- * someone (`failedObserverItems`): its failure stops no item, so no stop shows it. A resume
- * removes it, and so does deleting the later run that closed it. A run that failed before this
- * key existed has none and is never listed.
+ * Set in the write that marks a top-level run failed when its failure stops no item: a run
+ * that observes its item, or one on no item. Attention lists the run by it (`runFailedItems`),
+ * since no stop shows it. A step's failure stops its item and is listed as that stop; a child
+ * run's failure is its parent's. A resume removes the key, and the deletion of a later run that
+ * closed the failure sets it to `false`, so the failure stays closed. A run that failed before
+ * this key existed has none and is not listed, unless it failed at launch (`runFailureListed`).
  */
-export const OBSERVER_FAILED_METADATA_KEY = 'observer_failed';
+export const RUN_FAILED_METADATA_KEY = 'run_failed';
 
-/** What a failing run's write adds to its metadata: the fact above, or nothing for a step. */
-export function observerFailedMetadata(metadata: unknown): {
-  [OBSERVER_FAILED_METADATA_KEY]?: true;
-} {
-  return observesItemRecorded(metadata) ? { [OBSERVER_FAILED_METADATA_KEY]: true } : {};
+/** What a failing run's write adds to its metadata: the fact above, or nothing. */
+export function runFailedMetadata(run: {
+  item_id: string | null;
+  parent_run_id: string | null;
+  metadata: unknown;
+}): { [RUN_FAILED_METADATA_KEY]?: true } {
+  const stopsNoItem = run.item_id === null || observesItemRecorded(run.metadata);
+  return run.parent_run_id === null && stopsNoItem ? { [RUN_FAILED_METADATA_KEY]: true } : {};
 }
 
-/** Whether run metadata records a failure of an observing run (`observerFailedMetadata`). */
-export function observerFailedRecorded(metadata: Record<string, unknown>): boolean {
-  return metadata[OBSERVER_FAILED_METADATA_KEY] === true;
+/**
+ * Whether a failed top-level run's metadata lists it as a run failure (`listRunFailures`): the
+ * key above is `true`, or the run failed at launch (`launch_failed`) and no deleted later run
+ * closed it. A launch failure ran no node, so whatever its role on the item no stop shows it,
+ * and only its own restart, resume or abandon closes it, not another stage on the item. It is
+ * read from its stop reason, so one written before this rule is listed too.
+ */
+export function runFailureListed(metadata: Record<string, unknown>): boolean {
+  const recorded = metadata[RUN_FAILED_METADATA_KEY];
+  return (
+    recorded === true ||
+    (recorded === undefined && readRunStopReason(metadata)?.reason === 'launch_failed')
+  );
 }
 
 /** The role a prepared launch records; an unprepared start is outside this schema. */
 export const queuedItemRoleSchema = z.enum(['step', 'observer']);
 export type QueuedItemRole = z.infer<typeof queuedItemRoleSchema>;
+
+/**
+ * Whether a start with no run yet moves its item on: a step, or an unprepared start, whose
+ * role is not recorded yet. An observer does not, as a run that observes the item does not.
+ * The one reader of that for where an item stands (`itemStanding`) and for whether a start
+ * holds back its item's stop (`listStoppedItemRuns` in the store adapter).
+ */
+export function startMovesItem(start: { readonly role: QueuedItemRole | 'unprepared' }): boolean {
+  return start.role !== 'observer';
+}
 
 /**
  * A start on an item that has no run yet, with what caused it and what its run will be. The

@@ -77,7 +77,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     };
 
     prepare();
-    expect(await workflowStartRefusal(start)).toContain("requires input 'diff'");
+    expect(await workflowStartRefusal(start)).toEqual({
+      kind: 'missing_inputs',
+      message: expect.stringContaining("requires input 'diff'"),
+      inputs: ['diff'],
+    });
 
     prepare();
     mockListResumableRunsByParentConversation.mockReturnValueOnce(
@@ -149,7 +153,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       });
 
       if (worktreeEnabled) expect(refusal).toBeUndefined();
-      else expect(refusal).toContain('disables worktrees');
+      else
+        expect(refusal).toEqual({
+          kind: 'continuation_refused',
+          message: expect.stringContaining('disables worktrees'),
+        });
       expect(mockResolveWorkflowAdoption).toHaveBeenCalledWith(
         expect.objectContaining({ adoptedRunId: 'run-to-adopt', codebaseId: makeCodebase().id })
       );
@@ -184,7 +192,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         actor: operator,
       });
 
-      expect(refusal).toBe('Cannot adopt /wt/adopted: not this repository.');
+      expect(refusal).toEqual({
+        kind: 'continuation_refused',
+        message: 'Cannot adopt /wt/adopted: not this repository.',
+      });
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
       expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
     } finally {
@@ -222,7 +233,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         actor: operator,
       });
 
-      expect(refusal).toContain('disables worktrees');
+      expect(refusal?.message).toContain('disables worktrees');
       expect(ownership).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
       expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
@@ -273,8 +284,9 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         actor: operator,
       });
 
-      expect(refusal).toContain(`Cannot ${mode} run 'declared-target'`);
-      for (const run of runs) expect(refusal).toContain(run.id);
+      expect(refusal?.kind).toBe('continuation_refused');
+      expect(refusal?.message).toContain(`Cannot ${mode} run 'declared-target'`);
+      for (const run of runs) expect(refusal?.message).toContain(run.id);
       expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
       expect(mockHydrateResumableRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();

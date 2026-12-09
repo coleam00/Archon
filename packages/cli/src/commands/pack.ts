@@ -53,6 +53,7 @@ import {
   type PackBindingInput,
   type PackEventBinding,
   type PackBindingKind,
+  runEndedOutcomes,
 } from '@archon/workflows/schemas/pack-bindings';
 import {
   type PackCopy,
@@ -62,7 +63,11 @@ import {
   packWorkflowName,
   packWorkflows,
 } from '@archon/workflows/pack-graph';
-import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
+import {
+  packBindingScope,
+  packBindingWorkflowMissing,
+  runEndedBindingProblem,
+} from '@archon/workflows/pack-binding-rule';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
 import { writeJsonLine } from '../utils/stdout';
@@ -72,7 +77,7 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine } from './pack-copies';
+import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
@@ -171,9 +176,9 @@ function onFiles(
       };
     });
   }
-  const { workflow, outcome, checkout, linked } = kinded.binding.run_ended;
+  const { workflow, checkout, linked } = kinded.binding.run_ended;
   const workflowName = workflowNameFor(pack, id, workflow);
-  return (typeof outcome === 'string' ? [outcome] : outcome).map(value => {
+  return runEndedOutcomes(kinded.binding.run_ended).map(value => {
     const runEnded = {
       workflowName,
       outcome: value,
@@ -408,6 +413,7 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
     throw new Error(
@@ -556,9 +562,7 @@ async function assertRunEndedChecks(
     })
   );
   const problems = ended.flatMap(({ id, check }, index) =>
-    found[index].map(
-      problem => `  Binding '${id}' (outcome '${check.runEnded.outcome}'): ${problem}`
-    )
+    found[index].map(problem => `  ${runEndedBindingProblem(id, check.runEnded.outcome, problem)}`)
   );
   if (problems.length > 0)
     throw new Error(

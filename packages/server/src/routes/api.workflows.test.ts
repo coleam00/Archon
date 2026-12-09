@@ -4,17 +4,22 @@ import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
-import { access, mkdir, mkdtemp, readFile, writeFile, symlink as fsSymlink } from 'fs/promises';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 import * as archonPaths from '@archon/paths';
 import * as packLayout from '@archon/workflows/pack-layout';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { validationErrorHook } from './openapi-defaults';
-import { makeTestWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import {
+  makeTestComposedWorkflow,
+  makeTestWorkflow,
+  makeTestWorkflowWithSource,
+} from '@archon/workflows/test-utils';
 import { parseYaml } from '@archon/workflows/loader';
 import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
+import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
 import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
 
 /** Test app factory: includes defaultHook to format validation errors as { error: string }. */
@@ -114,6 +119,7 @@ mock.module('@archon/workflows/command-validation', () => {
       if (segments.length > 2) return false;
       return segments.every(isValidCommandName);
     }),
+    WORKFLOW_NAME_RULE: 'mock workflow name rule',
   };
 });
 mock.module('@archon/workflows/defaults', () => ({
@@ -128,7 +134,7 @@ mock.module('@archon/workflows/defaults', () => ({
   isBinaryBuild: mock(() => false),
 }));
 
-// Note: @archon/core/defaults/bundled-defaults and @archon/core/utils/commands are NOT mocked.
+// Note: @archon/core/defaults/bundled-defaults is NOT mocked.
 // The real implementations are used. isBinaryBuild() returns false in Bun test environment, and
 // the filesystem paths used by the routes point to non-existent directories, so access/readFile/unlink
 // calls naturally fail with ENOENT without needing to mock fs/promises (which would leak globally).
@@ -271,6 +277,55 @@ describe('GET /api/workflows', () => {
     expect(body.workflows[0].workflow.model).toBe('gpt-5.6-sol');
     // The declared values are layered over the expanded definition, they do not replace it.
     expect(Array.isArray(body.workflows[0].workflow.nodes)).toBe(true);
+  });
+
+  test("serves each node's closed kind and leaves ids and edges as they are", async () => {
+    const body = makeTestWorkflow({ name: 'body', nodes: [{ id: 'leaf', bash: 'true' }] });
+    const deliver = makeTestWorkflow({
+      name: 'deliver',
+      nodes: [
+        { id: 'sh', bash: 'echo []' },
+        { id: 'gate', approval: { message: 'ok?' }, depends_on: ['sh'] },
+        { id: 'child', workflow: 'other', depends_on: ['gate'] },
+        {
+          id: 'rounds',
+          loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
+        },
+        {
+          id: 'fan',
+          include: 'body',
+          depends_on: ['sh'],
+          fan_out: { items: '$sh.output', as: 'x' },
+        },
+        { id: 'stop', cancel: 'done', depends_on: ['child'] },
+      ],
+    });
+    mockDiscoverWorkflows.mockImplementationOnce(async () => ({
+      workflows: [
+        { workflow: makeTestComposedWorkflow([body, deliver], 'deliver'), source: 'project' },
+      ],
+      errors: [],
+    }));
+
+    const response = await makeApp().request('/api/workflows');
+    // The response schema accepts what the route sends, shell steps included at every depth.
+    const list = workflowListResponseSchema.parse(await response.json());
+    const nodes = list.workflows[0]?.workflow.nodes ?? [];
+
+    expect(nodes.map(({ id, kind, depends_on }) => ({ id, kind, depends_on }))).toEqual([
+      { id: 'sh', kind: 'bash', depends_on: undefined },
+      { id: 'gate', kind: 'approval', depends_on: ['sh'] },
+      { id: 'child', kind: 'workflow', depends_on: ['gate'] },
+      { id: 'rounds', kind: 'loop_group', depends_on: undefined },
+      { id: 'fan', kind: 'compose_fan_out', depends_on: ['sh'] },
+      { id: 'stop', kind: 'cancel', depends_on: ['child'] },
+    ]);
+    // The rest of a node is served as before: a shell step keeps its normalized fields.
+    expect(nodes[0]).toMatchObject({ script: 'echo []', runtime: 'sh' });
+    // A loop group's body nodes carry their closed kind too.
+    expect(nodes[3]?.loop_group?.nodes).toEqual([
+      expect.objectContaining({ id: 'b', kind: 'bash', script: 'true', runtime: 'sh' }),
+    ]);
   });
 
   test('discovers with a null cwd when no codebase is registered, so bundled and home workflows surface', async () => {
@@ -740,6 +795,36 @@ describe('GET /api/workflows/:name', () => {
           expect(await response.json()).toMatchObject({
             source: 'project',
             authored: { description: 'project version' },
+          });
+        });
+      }
+    );
+  });
+
+  // The loader refuses `v1..2` but names it, so the project file is not `review` and the
+  // home workflow discovery lists under that name is the one GET returns.
+  test('a project file refused under another declared name does not hide the home workflow', async () => {
+    await withProject(
+      {
+        '.archon/workflows/review.yaml': 'name: "v1..2"\ndescription: Refused\nnodes: []\n',
+        'home/workflows/review.yaml': 'name: review\ndescription: Home review\nnodes: []\n',
+      },
+      async (dir, app) => {
+        await withHome(join(dir, 'home'), async () => {
+          mockParseWorkflow.mockReturnValueOnce({
+            workflow: null,
+            error: {
+              filename: 'review.yaml',
+              workflowName: 'v1..2',
+              error: "Invalid workflow name 'v1..2'",
+              errorType: 'validation_error',
+            },
+          });
+          const response = await app.request(`/api/workflows/review?cwd=${dir}`);
+          expect(response.status).toBe(200);
+          expect(await response.json()).toMatchObject({
+            source: 'global',
+            authored: { description: 'Home review' },
           });
         });
       }
@@ -1483,7 +1568,6 @@ describe('cwd validation', () => {
         sendJson('PUT', { definition: { name: 'my-workflow', description: 'test', nodes: [] } }),
       ],
       ['/api/workflows/some-workflow?cwd=/etc/secrets', { method: 'DELETE' }],
-      ['/api/commands?cwd=/etc/secrets', undefined],
     ] as const) {
       expect((await app.request(path, init)).status).toBe(400);
     }
@@ -1511,62 +1595,4 @@ describe('cwd validation', () => {
       expect(response.status).toBe(400);
     }
   });
-});
-
-describe('GET /api/commands', () => {
-  test('orders project commands by name and keeps project precedence on a collision', async () => {
-    // Created in reverse-alphabetical order. `archon-review` also exists as a
-    // bundled command, so it exercises precedence as well as ordering.
-    const files = Object.fromEntries(
-      ['zz-order', 'mm-order', 'archon-review', 'aa-order'].map(name => [
-        `.archon/commands/${name}.md`,
-        `# ${name}`,
-      ])
-    );
-    await withProject(files, async (dir, app) => {
-      type Commands = { commands: Array<{ name: string; source: string }> };
-      const url = `/api/commands?cwd=${encodeURIComponent(dir)}`;
-      const first = (await (await app.request(url)).json()) as Commands;
-      const second = (await (await app.request(url)).json()) as Commands;
-      expect(second.commands).toEqual(first.commands);
-
-      const projectOnly = first.commands.filter(c => c.name.endsWith('-order')).map(c => c.name);
-      expect(projectOnly).toEqual(['aa-order', 'mm-order', 'zz-order']);
-
-      // The project copy wins the name AND keeps the bundled entry's position:
-      // precedence changes the source, never the order. Asserting only that the
-      // entry exists with source 'project' would stay green if the merge
-      // re-sorted the response, which is the regression this pins.
-      mockListCodebases.mockImplementationOnce(async () => []);
-      const bundledOnly = (await (await app.request('/api/commands')).json()) as Commands;
-      const bundledIndex = bundledOnly.commands.findIndex(c => c.name === 'archon-review');
-      expect(bundledOnly.commands[bundledIndex]).toEqual({
-        name: 'archon-review',
-        source: 'bundled',
-      });
-      expect(first.commands[bundledIndex]).toEqual({ name: 'archon-review', source: 'project' });
-    });
-  });
-
-  test.skipIf(process.platform === 'win32')(
-    'includes symlinked project command with source:project',
-    async () => {
-      const source = await mkdtemp(join(tmpdir(), 'archon-api-commands-source-'));
-      try {
-        await writeFile(join(source, 'linked.md'), '# Linked command');
-        await withProject({}, async (dir, app) => {
-          await mkdir(join(dir, '.archon', 'commands'), { recursive: true });
-          await fsSymlink(join(source, 'linked.md'), join(dir, '.archon', 'commands', 'linked.md'));
-          const response = await app.request(`/api/commands?cwd=${encodeURIComponent(dir)}`);
-          expect(response.status).toBe(200);
-          expect(
-            ((await response.json()) as { commands: Array<{ name: string; source: string }> })
-              .commands
-          ).toContainEqual({ name: 'linked', source: 'project' });
-        });
-      } finally {
-        await removeTempTree(source);
-      }
-    }
-  );
 });

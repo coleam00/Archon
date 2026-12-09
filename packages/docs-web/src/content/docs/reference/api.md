@@ -52,13 +52,9 @@ The GitHub connection routes require a resolved Web identity. The device login r
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Basic health check |
-| GET | `/api/health` | API-level health check |
+| GET | `/api/health` | Server health and concurrency |
 
 ```bash
-curl http://localhost:3090/health
-# {"status":"ok"}
-
 curl http://localhost:3090/api/health
 # {"status":"ok","adapter":"...","concurrency":{...},"runningWorkflows":0}
 ```
@@ -292,7 +288,7 @@ When `cwd` is omitted, Archon returns bundled default workflows and any from `~/
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
-- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
+- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `approval`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
 - `recommended[]` — repo-owner-curated workflow names from `.archon/config.yaml`, filtered to discovered names and kept in declared order. Empty when there is no project context.
 - `errors[]` — YAML parsing failures encountered during discovery. Unlike `parseWarnings`, these workflows did **not** load.
 
@@ -420,15 +416,16 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
 `supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
 selected project; a prefix without a selected project is refused. Full IDs select the exact run
 without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
-non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
-list candidate IDs. An adoption admission refuses also returns HTTP 400 before uploads, history
-writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
+non-terminal targets return HTTP 400 before uploads, history writes or queuing. An ambiguous
+prefix's error names up to five matching run IDs, newest first, and counts the rest. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
+before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
 releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
 this repository's, or one whose workflow disables worktrees (only a folder project adopts in
 place). Execution then judges an adoption again on the definition its lane executes, and answers
 a refusal there as a [launch outcome](#launch-outcome). Targets are checked again when execution begins, since their status can change while queued.
 If the conversation holds a run of the same workflow it would continue, or several it would
-list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
+list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
+writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
 runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
 retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
@@ -451,12 +448,14 @@ A refused start answers with the refusal, which the conversation also shows:
 ```json
 {
   "error": "Workflow review-block requires input 'diff'.",
-  "refusal": { "kind": "gate_refused" }
+  "refusal": { "kind": "missing_inputs", "inputs": ["diff"] }
 }
 ```
 
-`refusal.kind` names the reason and decides the status. **400**: `no_project`,
-`workflow_unavailable`, `gate_refused` (inputs or `requires:`), `access_refused` (provider
+`refusal.kind` names the reason and decides the status. The route's own check before the
+dispatch answers the same way. **400**: `no_project`, `workflow_unavailable`, `missing_inputs`
+(required inputs with no value; `refusal.inputs` names them, so a form can mark its fields),
+`gate_refused` (an undeclared input or an unmet `requires:`), `access_refused` (provider
 credentials or forge access). **409**: `continuation_refused` (the run it would continue, adopt
 or supersede cannot be taken) and `resume_offered` (a failed run of the workflow in the
 conversation is offered for resume, abandon or a fresh start). **500**: `source_unavailable`
@@ -503,7 +502,7 @@ curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
   -F 'tiers={"large":"openai/gpt-5.6"}'
 ```
 
-Tier keys are `small`, `medium`, and `large`; alias keys start with `@`. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
+Tier keys are `small`, `medium`, and `large`; an alias key is `@` followed by a name, and a tier name or `@` alone is refused with a 400. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
 
 **Loading inline config for one run.** Optional `config` content uses the same sparse runtime keys as a CLI run config file. JSON sends it as an object; multipart sends the object JSON-encoded in one form field. Explicit `tiers` and `aliases` fields are the final model layer and replace only matching names from `config`.
 
@@ -617,26 +616,12 @@ when a provider usage limit resets or a rate limit's wait ends (its reported res
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
 only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
-and its text is in `lines`. An `observer_failed` item is a failed run that only observes its
-item (`failedIn`, `failed`, `checkout`); its text is in `lines` too. Outside answerers can submit an
+and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
+one that only observes its item, one on no item or one that failed at launch (`failedIn`,
+`failed`, `checkout`, `restart`, `resumable`, and `item` when it has one; `restart` is `binding`
+for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
+false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
-
----
-
-## Commands
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/commands` | List available command names |
-
-```bash
-curl http://localhost:3090/api/commands
-```
-
-Query parameters:
-- `cwd` (optional) -- Working directory for project-specific commands
-
-Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 
 ---
 
@@ -661,10 +646,7 @@ error does not include those details.
 
 Each run includes `active_nodes`, ordered by unresolved `node_started` event order, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
 failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
-nodes remain separate entries. The compatibility fields `current_step_name` and
-`current_step_status` are populated only when exactly one node is active, and are `null` for zero
-or multiple active nodes. `total_steps` is `null`; observed lifecycle events do not define the
-workflow's total node count. This state describes node lifecycle, not process-owner liveness.
+nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
@@ -672,6 +654,13 @@ has titled it (`archon workflow title` sets it). The key is opaque: nothing deri
 a link from it, and the title is served as it was recorded. A `workflow:` child run records no
 item of its own, so both fields are `null` on it even though it works on its root run's item;
 read them from the root run.
+
+Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
+started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
+`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
+gone. It is `null` for a run no binding started, and is read for display only: the console
+shows it where the message would be when the run has none. The `runs` of
+`GET /api/runs/attention` do not carry it.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
 `GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
@@ -798,10 +787,11 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
 | GET | `/api/providers/pi/models` | Pi's model catalog (cost/reasoning metadata; best-effort, `[]` on failure) |
 | GET | `/api/providers` | List registered AI providers |
+| POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
-These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which always require an identity.
+These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which require an identity except for the solo read of `GET /api/auth/providers`.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
@@ -853,7 +843,7 @@ curl -X PATCH http://localhost:3090/api/auth/me/ai-prefs/tiers \
 
 `problems` lists each stored preference a run would be refused for, such as a tier whose provider is not installed. Each has a `part` (`tiers`, `aliases` or `default`), the sentence `archon doctor` prints as `problem`, and a `name` when one tier or alias is at fault. Setting the named entry or the default to an installed provider, or removing it, clears the problem. Without a `name`, any write to that part clears it and removes the entries that are not valid. Only the GET returns the field, and it is absent when everything can be used. AI Settings shows the same list.
 
-All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` prefix, not a reserved tier keyword), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
+All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` followed by a name, not a reserved tier keyword; `@` alone is refused, except that `"@": null` unsets one saved before that rule, here and on `PATCH /api/config/aliases`), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
 
 A write to tiers or aliases also removes stored entries of that kind that cannot be read as a provider and model. The response then has a `dropped` field:
 
@@ -873,7 +863,7 @@ The field is absent when nothing was removed.
 
 ## AI Provider Credentials
 
-Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session) — `GET /api/auth/providers` returns `401` without one. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
+Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session). `GET /api/auth/providers` returns `401` without one when distinct users reach the install (Better Auth or `ARCHON_WEB_AUTH_HEADER`); on a solo install it answers with install-level status instead: `enabled: false`, no `connections`, and the `agents` matrix from env and ambient credentials. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -895,7 +885,7 @@ curl http://localhost:3090/api/auth/providers \
 Returns `{ enabled, connections: [{ provider, kind, label }], available, subscriptionAvailable, agents }`:
 - `available` -- every **vendor** id you can connect an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
 - `subscriptionAvailable` -- the subset that supports subscription (OAuth) login: **`anthropic`**, **`openai`**, and **`github-copilot`**. (The ChatGPT/Codex subscription runs an Archon-owned PKCE flow -- see [#1924](https://github.com/coleam00/Archon/issues/1924).)
-- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static'|'dynamic', ready, credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`. `connectionConsumed` says whether the agent uses the `connected` credential's kind (a connected `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed connection, install env, or detected ambient chain, and `ready` is true when any credential is `usable`. `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection so readiness renders on solo installs too. An agent with `catalog:'dynamic'` resolves its own credentials and lists none here.
+- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connectionConsumed` says whether the agent uses the `connected` credential's kind (a connected `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed connection, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection so readiness renders on solo installs too. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
 
 ### Connect an API Key
 

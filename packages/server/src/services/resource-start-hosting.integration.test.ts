@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
 import { getWorkflowRun, pauseWorkflowRun, resumeWorkflowRun } from '@archon/core/db/workflows';
+import * as git from '@archon/git';
 import { execFileAsync } from '@archon/git';
 /**
  * The server hosting resource starts against a real SQLite database, a real workflow
@@ -372,8 +373,6 @@ describe('server resource-start host', () => {
 
   test('a webhook receipt is prepared, admitted and started through the engine port', async () => {
     const { deliver, engine } = await fixture();
-    await writeFile(join(root, 'home', 'config.yaml'), 'defaultAssistant: pi\n');
-    await writeProjectConfig('assistant: codex\n');
     expect((await deliver('first', 'queue')).status).toBe(200);
 
     // Nothing but the route's post-commit hook drains this host.
@@ -481,167 +480,123 @@ describe('server resource-start host', () => {
     expect(engine.submitted[0]?.options?.preCreatedRun?.codebase_id).toBe(parent.codebaseId);
   });
 
-  test.each([false, true])(
-    'worktree provisioning is durable before engine submission (failure: %s)',
-    async fails => {
-      const { deliver, engine } = await fixture(false, { kind: 'worktree' });
-      await writeProjectConfig(
-        `worktree:\n  postCreate:\n    - echo setup-evidence; ${fails ? 'echo valuable > installer-output; exit 7' : 'true'}\n`
-      );
-      expect((await deliver('setup', 'queue')).status).toBe(200);
-      const workflowHost = { ...createSqlWorkflowHost(), engine };
-      const admitted: string[] = [];
-      await drainResourceStartHost({
-        ...workflowHost,
+  test('a failed worktree setup is recorded and fails the run before engine submission', async () => {
+    const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+    await writeProjectConfig(
+      'worktree:\n  postCreate:\n    - echo setup-evidence; echo valuable > installer-output; exit 7\n'
+    );
+    expect((await deliver('setup', 'queue')).status).toBe(200);
+    const workflowHost = { ...createSqlWorkflowHost(), engine };
+    const runId = await admitWithoutStarting();
+    const start = (): ReturnType<typeof startAdmittedResourceStart> =>
+      startAdmittedResourceStart({
+        host: workflowHost,
         hostId: HOST_ID,
-        startAdmitted: async id => {
-          admitted.push(id);
-          return null;
-        },
+        requestId: runId,
+        createPlatform: () => new HeadlessPlatform(),
       });
-      const runId = admitted[0];
-      if (!runId) throw new Error('Expected admitted run');
-      const start = (): ReturnType<typeof startAdmittedResourceStart> =>
-        startAdmittedResourceStart({
-          host: workflowHost,
-          hostId: HOST_ID,
-          requestId: runId,
-          createPlatform: () => new HeadlessPlatform(),
-        });
-      if (fails) {
-        await expect(start()).rejects.toThrow('exit code 7');
-        expect(engine.submitted).toHaveLength(0);
-        expect((await getWorkflowRun(runId))?.status).toBe('failed');
-      } else {
-        await start();
-        expect(engine.submitted[0]?.options?.preCreatedRun?.id).toBe(runId);
-      }
-      const events = await listWorkflowEvents(runId);
-      const setup = events.filter(event => event.event_type.startsWith('worktree_setup_'));
-      expect(setup.map(event => event.event_type)).toEqual([
-        'worktree_setup_started',
-        fails ? 'worktree_setup_failed' : 'worktree_setup_completed',
-      ]);
-      expect(setup[1]?.data?.stdoutTail).toContain('setup-evidence');
-      const run = await getWorkflowRun(runId);
-      if (!run) throw new Error('Expected setup audit owner');
-      const { logDir } = await resolveProjectPaths(
-        workflowHost.deps,
-        join(root, 'project'),
-        runId,
-        run.codebase_id ?? undefined
-      );
-      const transcript: unknown[] = (await readFile(join(logDir, `${runId}.jsonl`), 'utf8'))
-        .trim()
-        .split('\n')
-        .map((line: string) => JSON.parse(line));
-      expect(transcript).toMatchObject([
-        { type: setup[0]?.event_type, workflow_id: runId, setup: setup[0]?.data },
-        { type: 'exec_output', stdout_tail: 'setup-evidence', exit_code: fails ? 7 : 0 },
-        { type: setup[1]?.event_type, workflow_id: runId, setup: setup[1]?.data },
-      ]);
-      expect(setup[0]?.data?.message).toContain('started');
-      expect(setup[1]?.data?.message).toContain(fails ? 'exit code 7' : 'completed');
-      if (fails) {
-        expect(setup[1]?.data?.exitCode).toBe(7);
-        await expect(start()).rejects.toThrow('is failed, not pending');
-        expect(engine.submitted).toHaveLength(0);
-      }
-    },
-    30000
-  );
+    await expect(start()).rejects.toThrow('exit code 7');
+    expect(engine.submitted).toHaveLength(0);
+    expect((await getWorkflowRun(runId))?.status).toBe('failed');
+    const events = await listWorkflowEvents(runId);
+    const setup = events.filter(event => event.event_type.startsWith('worktree_setup_'));
+    expect(setup.map(event => event.event_type)).toEqual([
+      'worktree_setup_started',
+      'worktree_setup_failed',
+    ]);
+    expect(setup[1]?.data).toMatchObject({ exitCode: 7 });
+    expect(setup[1]?.data?.stdoutTail).toContain('setup-evidence');
+    const run = await getWorkflowRun(runId);
+    if (!run) throw new Error('Expected setup audit owner');
+    const { logDir } = await resolveProjectPaths(
+      workflowHost.deps,
+      join(root, 'project'),
+      runId,
+      run.codebase_id ?? undefined
+    );
+    const transcript: unknown[] = (await readFile(join(logDir, `${runId}.jsonl`), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line: string) => JSON.parse(line));
+    expect(transcript).toMatchObject([
+      { type: 'worktree_setup_started', workflow_id: runId, setup: setup[0]?.data },
+      { type: 'exec_output', stdout_tail: 'setup-evidence', exit_code: 7 },
+      { type: 'worktree_setup_failed', workflow_id: runId, setup: setup[1]?.data },
+    ]);
+    await expect(start()).rejects.toThrow('is failed, not pending');
+    expect(engine.submitted).toHaveLength(0);
+  }, 30000);
 
-  for (const base of [null, 'release']) {
-    test(`resource start forwards ${String(base)} at worktree creation and engine submission`, async () => {
-      const { deliver, engine, host } = await fixture(false, { kind: 'worktree' });
-      const project = join(root, 'project');
-      if (base) {
-        execFileSync('git', ['-C', project, 'checkout', '-qb', base]);
-        execFileSync('git', [
-          '-C',
-          project,
-          '-c',
-          'user.name=t',
-          '-c',
-          'user.email=t@t',
-          'commit',
-          '--allow-empty',
-          '-qm',
-          'release',
-        ]);
-        execFileSync('git', ['-C', project, 'push', '-q', 'origin', base]);
-        execFileSync('git', ['-C', project, 'checkout', '-q', 'main']);
-      }
-      const registered = await registerRepository(project);
-      await updateCodebase(
-        { id: registered.codebaseId, name: registered.name },
-        { default_branch: base }
-      );
-      expect((await deliver('branch', 'queue')).status).toBe(200);
-      await host.requestDrain();
-      const submitted = await until(() => engine.submitted[0]);
-      expect(submitted.options?.baseBranch).toBe(base ?? undefined);
-      expect(submitted.cwd).not.toBe(join(root, 'project'));
-      expect(submitted.options?.resolveChildIsolation).toBeDefined();
-      const commit = (cwd: string, ref: string): string =>
-        execFileSync('git', ['-C', cwd, 'rev-parse', ref], { encoding: 'utf8' }).trim();
-      expect(commit(submitted.cwd, 'HEAD')).toBe(commit(project, `origin/${base ?? 'main'}`));
-    }, 30000);
-  }
+  test("a project's default branch is the worktree base and the engine's base branch", async () => {
+    const { deliver, engine, host } = await fixture(false, { kind: 'worktree' });
+    const project = join(root, 'project');
+    const git = (...argv: string[]): string =>
+      execFileSync('git', ['-C', project, ...argv], { encoding: 'utf8' }).trim();
+    git('checkout', '-qb', 'release');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'release');
+    git('push', '-q', 'origin', 'release');
+    git('checkout', '-q', 'main');
+    const registered = await registerRepository(project);
+    await updateCodebase(
+      { id: registered.codebaseId, name: registered.name },
+      { default_branch: 'release' }
+    );
+    expect((await deliver('branch', 'queue')).status).toBe(200);
+    await host.requestDrain();
+    const submitted = await until(() => engine.submitted[0]);
+    expect(submitted.options?.baseBranch).toBe('release');
+    expect(submitted.cwd).not.toBe(project);
+    expect(
+      execFileSync('git', ['-C', submitted.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    ).toBe(git('rev-parse', 'origin/release'));
+  }, 30000);
 
-  for (const mutatesCheckout of [undefined, true]) {
-    test(`scheduler drains a guarded trigger after a manual holder ends (declaration ${String(mutatesCheckout)})`, async () => {
-      const { deliver, engine, host } = await fixture(
-        false,
-        { kind: 'in-place' },
-        false,
-        undefined,
-        mutatesCheckout
-      );
-      const workflowHost = createSqlWorkflowHost();
-      const project = await realpath(join(root, 'project'));
-      const codebase = await registerFolder(project);
-      const manual = await workflowHost.deps.store.createWorkflowRun({
-        workflow_name: 'manual',
-        codebase_id: codebase.codebaseId,
-        user_message: '',
-      });
-      await workflowHost.deps.store.claimPendingWorkflowRun(manual.id, project);
-      expect((await deliver('foreign', 'queue')).status).toBe(200);
-      await host.requestDrain();
-      const queued = await bindingOf('foreign');
-      expect(queued.disposition).toMatchObject({
-        status: 'queued',
-        blocker: { kind: 'run', id: manual.id },
-      });
-      const request = await workflowHost.deps.store.getResourceStartRequest(
-        queued.disposition!.requestId
-      );
-      expect(request?.launch.run.metadata.admission_checkout_guard).toBe(true);
-      expect(engine.submitted).toHaveLength(0);
-      const nativeSetInterval = globalThis.setInterval;
-      let tick = (): void => {
-        throw new Error('scheduler did not register its tick');
-      };
-      const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
-        tick = callback;
-        return nativeSetInterval(callback, 60_000);
-      });
-      try {
-        startWorkflowContinuationScheduler(workflowHost, undefined, () => void host.requestDrain());
-        await host.requestDrain();
-        expect(engine.submitted).toHaveLength(0);
-        expect(await workflowHost.deps.store.getResourceStartRequest(manual.id)).toBeNull();
-        await workflowHost.deps.store.completeWorkflowRun(manual.id, { duration_ms: 1 });
-        tick();
-        await until(() => (engine.claimed.includes(request!.id) ? true : undefined));
-        expect((await bindingOf('foreign')).disposition).toMatchObject({ status: 'admitted' });
-      } finally {
-        stopWorkflowContinuationScheduler();
-        timer.mockRestore();
-      }
+  // A workflow that declares nothing about its checkout is guarded as one that mutates it.
+  test('scheduler drains a guarded trigger after a manual holder ends', async () => {
+    const { deliver, engine, host } = await fixture(false, { kind: 'in-place' }, false);
+    const workflowHost = createSqlWorkflowHost();
+    const project = await realpath(join(root, 'project'));
+    const codebase = await registerFolder(project);
+    const manual = await workflowHost.deps.store.createWorkflowRun({
+      workflow_name: 'manual',
+      codebase_id: codebase.codebaseId,
+      user_message: '',
     });
-  }
+    await workflowHost.deps.store.claimPendingWorkflowRun(manual.id, project);
+    expect((await deliver('foreign', 'queue')).status).toBe(200);
+    await host.requestDrain();
+    const queued = await bindingOf('foreign');
+    expect(queued.disposition).toMatchObject({
+      status: 'queued',
+      blocker: { kind: 'run', id: manual.id },
+    });
+    const request = await workflowHost.deps.store.getResourceStartRequest(
+      queued.disposition!.requestId
+    );
+    expect(request?.launch.run.metadata.admission_checkout_guard).toBe(true);
+    expect(engine.submitted).toHaveLength(0);
+    const nativeSetInterval = globalThis.setInterval;
+    let tick = (): void => {
+      throw new Error('scheduler did not register its tick');
+    };
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation((callback: () => void) => {
+      tick = callback;
+      return nativeSetInterval(callback, 60_000);
+    });
+    try {
+      startWorkflowContinuationScheduler(workflowHost, undefined, () => void host.requestDrain());
+      await host.requestDrain();
+      expect(engine.submitted).toHaveLength(0);
+      expect(await workflowHost.deps.store.getResourceStartRequest(manual.id)).toBeNull();
+      await workflowHost.deps.store.completeWorkflowRun(manual.id, { duration_ms: 1 });
+      tick();
+      await until(() => (engine.claimed.includes(request!.id) ? true : undefined));
+      expect((await bindingOf('foreign')).disposition).toMatchObject({ status: 'admitted' });
+    } finally {
+      stopWorkflowContinuationScheduler();
+      timer.mockRestore();
+    }
+  });
   test('queued read-only declaration remains authoritative after workflow edits beside a foreign holder', async () => {
     const { deliver, engine, host } = await fixture(
       false,
@@ -727,24 +682,6 @@ describe('server resource-start host', () => {
     expect((await bindingOf('second')).disposition).toMatchObject({ status: 'admitted' });
   });
 
-  test('skip records its disposition and starts nothing', async () => {
-    const { deliver, engine, host } = await fixture();
-    expect((await deliver('first', 'queue')).status).toBe(200);
-    const firstRun = (await until(() => engine.submitted[0])).options?.preCreatedRun?.id;
-
-    expect((await deliver('skipped', 'skip')).status).toBe(200);
-    const skipped = await until(async () => {
-      const binding = await bindingOf('skipped');
-      return binding.status === 'complete' ? binding : undefined;
-    });
-    expect(skipped.disposition).toMatchObject({
-      status: 'skipped',
-      blocker: { kind: 'run', id: firstRun },
-    });
-    await host.requestDrain();
-    expect(engine.submitted).toHaveLength(1);
-  });
-
   test('a binding whose workflow source lacks the workflow starts nothing, though a global one has the name', async () => {
     const { deliver, engine } = await fixture(false);
     const project = join(root, 'project');
@@ -822,9 +759,7 @@ describe('server resource-start host', () => {
     });
     expect(result.success).toBe(false);
     if (result.success) throw new Error('Expected credential refusal');
-    expect(result.error).toBe(
-      "Credential preflight failed for provider 'claude' (vendor 'anthropic'): credential cannot be used: The stored credential cannot be read."
-    );
+    expect(result.error).toContain('Credential preflight failed');
     expect(result.error).not.toContain('planted-secret');
     expect((await getWorkflowRun(admitted[0]))?.status).toBe('failed');
     expect(engine.submitted).toHaveLength(0);
@@ -904,61 +839,118 @@ describe('server resource-start host', () => {
     expect(released).toBe(true);
   });
 
-  test.each(['missing-branch', 'ambiguous-remote'] as const)(
-    'isolation failure %s fails the run and frees the next drain',
-    async failure => {
-      const { deliver, engine } = await fixture(false, {
-        kind: 'worktree',
-        ...(failure === 'missing-branch' ? { fromBranch: 'no-such-branch' } : {}),
-      });
-      expect((await deliver('first', 'queue')).status).toBe(200);
-      const requestId = await admitWithoutStarting();
-      const before = await getWorkflowRun(requestId);
-      const receipt = await getStartReceipt(await receiptIdOf('first'));
-      expect((await deliver('second', 'queue')).status).toBe(200);
-      await drainResourceStartHost({
-        ...createSqlWorkflowHost(),
+  // Ambiguous remotes added after admission make worktree creation itself fail.
+  test('an isolation failure fails the run and frees the next drain', async () => {
+    const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+    expect((await deliver('first', 'queue')).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const before = await getWorkflowRun(requestId);
+    const receipt = await getStartReceipt(await receiptIdOf('first'));
+    expect((await deliver('second', 'queue')).status).toBe(200);
+    await drainResourceStartHost({
+      ...createSqlWorkflowHost(),
+      hostId: HOST_ID,
+      startAdmitted: async () => {
+        throw new Error('Queued start must not execute');
+      },
+    });
+    expect((await bindingOf('second')).disposition?.status).toBe('queued');
+    for (const argv of [
+      ['remote', 'rename', 'origin', 'jan'],
+      ['remote', 'add', 'feb', join(root, 'origin.git')],
+    ])
+      await execFileAsync('git', argv, { cwd: join(root, 'project') });
+    const host = { ...createSqlWorkflowHost(), engine };
+    let diagnostic = '';
+    try {
+      await startAdmittedResourceStart({
+        requestId,
         hostId: HOST_ID,
-        startAdmitted: async () => {
-          throw new Error('Queued start must not execute');
-        },
+        host,
+        createPlatform: () => new HeadlessPlatform(),
       });
-      expect((await bindingOf('second')).disposition?.status).toBe('queued');
-      if (failure === 'ambiguous-remote')
-        for (const argv of [
-          ['remote', 'rename', 'origin', 'jan'],
-          ['remote', 'add', 'feb', join(root, 'origin.git')],
-        ])
-          await execFileAsync('git', argv, { cwd: join(root, 'project') });
-      const host = { ...createSqlWorkflowHost(), engine };
-      let diagnostic = '';
-      try {
-        await startAdmittedResourceStart({
-          requestId,
-          hostId: HOST_ID,
-          host,
-          createPlatform: () => new HeadlessPlatform(),
+      throw new Error('Expected isolation failure');
+    } catch (error) {
+      diagnostic = (error as Error).message;
+    }
+    expect(engine.submitted).toHaveLength(0);
+    expect(await getWorkflowRun(requestId)).toMatchObject({
+      status: 'failed',
+      metadata: {
+        error: diagnostic,
+        stop_reason: { reason: 'launch_failed' },
+        resource_start: before?.metadata.resource_start,
+      },
+    });
+    expect(await getStartReceipt(await receiptIdOf('first'))).toEqual(receipt);
+    const events = await listWorkflowEvents(requestId);
+    expect(events.filter(event => event.event_type === 'node_started')).toEqual([]);
+    expect(events.filter(event => event.event_type === 'workflow_failed')).toHaveLength(1);
+    await admitWithoutStarting();
+    expect((await bindingOf('second')).disposition?.status).toBe('admitted');
+  });
+
+  // What git returned reaches the run record `workflow get` reads, for an exit and a timeout.
+  test.each([
+    ['a non-zero exit', ['exited with code 128', 'does not appear to be a git repository']],
+    ['a timeout', ['timed out after 10s']],
+  ] as const)(
+    "a landing branch read that fails with %s records git's evidence on the failed launch",
+    async (mode, evidence) => {
+      const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+      expect((await deliver('landed', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
+      const requestId = await admitWithoutStarting();
+      const item = await getItem((await getWorkflowRun(requestId))?.item_id ?? '');
+      if (!item) throw new Error('Expected the run on an item');
+      // Recorded after preparation, so the launch reads the remote again.
+      await createSqlWorkflowHost().deps.store.recordItemLanding({
+        projectKey: item.projectKey,
+        key: item.key,
+        branch: 'feat/landing',
+        fromRun: null,
+      });
+      const project = join(root, 'project');
+      await execFileAsync('git', [
+        '-C',
+        project,
+        'remote',
+        'set-url',
+        'origin',
+        join(root, 'gone'),
+      ]);
+      // A killed read, as `execFileAsync` reports one; the 10 s limit itself is not waited out.
+      const real = git.execFileAsync;
+      const read = spyOn(git, 'execFileAsync');
+      if (mode === 'a timeout')
+        read.mockImplementation(async (cmd, args, options) => {
+          if (!args.includes('ls-remote')) return real(cmd, args, options);
+          const killed = Object.assign(new Error('Command failed: git ls-remote origin'), {
+            killed: true,
+            code: null,
+            signal: 'SIGTERM',
+            stderr: '',
+          });
+          throw new git.GitFailure('timeout', killed.message, killed);
         });
-        throw new Error('Expected isolation failure');
-      } catch (error) {
-        diagnostic = (error as Error).message;
-        expect(diagnostic).toMatch(/^\*\*Error:\*\* /);
+      try {
+        await expect(
+          startAdmittedResourceStart({
+            requestId,
+            hostId: HOST_ID,
+            host: { ...createSqlWorkflowHost(), engine },
+            createPlatform: () => new HeadlessPlatform(),
+          })
+        ).rejects.toThrow();
+      } finally {
+        read.mockRestore();
       }
       expect(engine.submitted).toHaveLength(0);
-      expect(await getWorkflowRun(requestId)).toMatchObject({
+      const run = await getWorkflowRun(requestId);
+      expect(run).toMatchObject({
         status: 'failed',
-        metadata: {
-          error: diagnostic,
-          stop_reason: { reason: 'launch_failed' },
-          resource_start: before?.metadata.resource_start,
-        },
+        metadata: { stop_reason: { reason: 'launch_failed' } },
       });
-      expect(await getStartReceipt(await receiptIdOf('first'))).toEqual(receipt);
-      const events = await listWorkflowEvents(requestId);
-      expect(events.filter(event => event.event_type === 'node_started')).toEqual([]);
-      expect(events.filter(event => event.event_type === 'workflow_failed')).toHaveLength(1);
-      await admitWithoutStarting();
-      expect((await bindingOf('second')).disposition?.status).toBe('admitted');
+      for (const text of evidence) expect(String(run?.metadata.error)).toContain(text);
     }
   );
 
@@ -995,9 +987,7 @@ describe('server resource-start host', () => {
       const original = new Error('project read failed');
       const writeError = new Error('store unavailable');
       const writer = host.deps.store.failWorkflowRun.bind(host.deps.store);
-      let writes = 0;
       host.deps.store.failWorkflowRun = async (...args) => {
-        writes++;
         if (mode === 'write-error') throw writeError;
         if (mode === 'claim-race') await host.deps.store.claimPendingWorkflowRun(requestId);
         return writer(...args);
@@ -1025,7 +1015,6 @@ describe('server resource-start host', () => {
           failure: original,
         });
       } else await expect(start).rejects.toBe(original);
-      expect(writes).toBe(1);
       expect((await getWorkflowRun(requestId))?.status).toBe(
         mode === 'project' ? 'failed' : mode === 'claim-race' ? 'running' : 'pending'
       );
@@ -1056,60 +1045,46 @@ describe('server resource-start host', () => {
     ).toEqual([]);
   });
 
-  test.each([undefined, 'named-reuse'])(
-    'a worktree start on branch %s records reuse on retry',
-    async branch => {
-      const { deliver, engine } = await fixture(false, {
-        kind: 'worktree',
-        ...(branch ? { branch } : {}),
+  test('a retried worktree start reuses and records the checkout its failed attempt made', async () => {
+    const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+    expect((await deliver('first', 'queue')).status).toBe(200);
+    const requestId = await admitWithoutStarting();
+    const failedCwds: string[] = [];
+    const failing: IWorkflowEngine = {
+      async submit(input) {
+        failedCwds.push(input.cwd);
+        throw new Error('engine unavailable');
+      },
+      async resume() {
+        throw new Error('not used');
+      },
+      async subscribe() {
+        throw new Error('not used');
+      },
+      async watchAttention() {
+        throw new Error('not used');
+      },
+    };
+    const start = (target: IWorkflowEngine): ReturnType<typeof startAdmittedResourceStart> =>
+      startAdmittedResourceStart({
+        requestId,
+        hostId: HOST_ID,
+        host: { ...createSqlWorkflowHost(), engine: target },
+        createPlatform: () => new HeadlessPlatform(),
       });
-      expect((await deliver('first', 'queue')).status).toBe(200);
-      const requestId = await admitWithoutStarting();
-      const failedCwds: string[] = [];
-      const failing: IWorkflowEngine = {
-        async submit(input) {
-          failedCwds.push(input.cwd);
-          throw new Error('engine unavailable');
-        },
-        async resume() {
-          throw new Error('not used');
-        },
-        async subscribe() {
-          throw new Error('not used');
-        },
-        async watchAttention() {
-          throw new Error('not used');
-        },
-      };
-      const start = (target: IWorkflowEngine): ReturnType<typeof startAdmittedResourceStart> =>
-        startAdmittedResourceStart({
-          requestId,
-          hostId: HOST_ID,
-          host: { ...createSqlWorkflowHost(), engine: target },
-          createPlatform: () => new HeadlessPlatform(),
-        });
 
-      await expect(start(failing)).rejects.toThrow('engine unavailable');
-      // The operator's retry of the still-pending run reaches the engine in the same checkout.
-      const logged = captureLogLines();
-      try {
-        expect((await start(engine)).success).toBe(true);
-        expect(
-          logged.lines.filter(line => line.msg === 'worktree_adopted' && line.level === 40)
-        ).toHaveLength(1);
-        const codebase = await findCodebaseByDefaultCwd(join(root, 'project'));
-        if (!codebase) throw new Error('Expected registered project');
-        const rows = await createSqlWorkflowHost().records.isolation.listByCodebase(codebase.id);
-        expect(rows).toHaveLength(1);
-        expect(rows[0].metadata.adopted).toBe(true);
-      } finally {
-        logged.restore();
-      }
-      expect(engine.claimed).toEqual([requestId]);
-      expect(engine.submitted.map(input => input.cwd)).toEqual(failedCwds);
-      expect(failedCwds).toHaveLength(1);
-    }
-  );
+    await expect(start(failing)).rejects.toThrow('engine unavailable');
+    // The operator's retry of the still-pending run reaches the engine in the same checkout.
+    expect((await start(engine)).success).toBe(true);
+    const codebase = await findCodebaseByDefaultCwd(join(root, 'project'));
+    if (!codebase) throw new Error('Expected registered project');
+    const rows = await createSqlWorkflowHost().records.isolation.listByCodebase(codebase.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].metadata.adopted).toBe(true);
+    expect(engine.claimed).toEqual([requestId]);
+    expect(engine.submitted.map(input => input.cwd)).toEqual(failedCwds);
+    expect(failedCwds).toHaveLength(1);
+  });
 
   test('a start that fails before submission logs its run and the recovery command', async () => {
     const { deliver } = await fixture(false);

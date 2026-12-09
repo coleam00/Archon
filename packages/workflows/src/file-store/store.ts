@@ -2,6 +2,7 @@ import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
 import { createAdmissionTransaction, type AdmissionTransaction } from './admission-transaction';
 import { claimCheckout, listCheckoutPaths, type CheckoutClaim } from './checkout-claim';
+import { decideStart } from '../start-admission';
 import {
   type ReusableCheckout,
   type ResourceCapacityOverride,
@@ -24,6 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '../store';
+import { readResourceStartOrigin, startCause } from '../schemas/resource-start';
 import {
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
@@ -101,15 +103,6 @@ export async function createFileWorkflowStore(
     ...run: [run: WorkflowRun, use?: CheckoutUse]
   ): Promise<CheckoutClaim> =>
     claimCheckout(root, admission, options.listReusableCheckouts ?? (async () => []), ...run);
-  async function resumeCheckout(
-    admission: AdmissionTransaction,
-    run: WorkflowRun,
-    use: CheckoutUse | undefined
-  ): Promise<Pick<CheckoutClaimedRun, 'checkoutShared'>> {
-    const { heldBy, ...claimed } = await checkoutOf(admission, run, use);
-    if (heldBy) throw new ResumeCheckoutHeldError(run.id, run.status, heldBy.runId);
-    return claimed;
-  }
   async function eventsFor(ids: readonly string[]): Promise<WorkflowEventRow[]> {
     const states = await Promise.all(ids.map(id => readRunState(root, id)));
     return states.flatMap(state => state?.events ?? []);
@@ -281,7 +274,7 @@ export async function createFileWorkflowStore(
         if (!run) return null;
         // A still-pending run refused by its own state: the claimant that tried fails it with
         // the reason. Any other run is the view's compare-and-set to refuse.
-        let checkoutShared: boolean | undefined;
+        let checkout: Pick<CheckoutClaimedRun, 'checkoutShared'> = {};
         if (run.status === 'pending') {
           const moved = movedCheckoutRefusal(run, path, use);
           if (moved) throw moved;
@@ -289,18 +282,17 @@ export async function createFileWorkflowStore(
             throw new PendingClaimRefusedError(id, 'checkout_released');
           if (!(await admission.canClaim(id)))
             throw new PendingClaimRefusedError(id, 'admission_revoked');
-          const checkout = await checkoutOf(admission, run, { ...use, workingPath: path });
-          if (checkout.heldBy)
-            throw new CheckoutHeldError(
-              id,
-              checkout.heldBy.runId,
-              checkout.heldBy.path,
-              checkout.heldBy.heldByCaller
-            );
-          ({ checkoutShared } = checkout);
+          // This store has no install hold, items or run limit: the checkout decides.
+          const { heldBy, ...claimed } = await checkoutOf(admission, run, {
+            ...use,
+            workingPath: path,
+          });
+          if (heldBy && decideStart({ checkoutHolder: heldBy.runId }))
+            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+          checkout = claimed;
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
-        return claimed && { ...claimed, checkoutShared };
+        return claimed && { ...claimed, ...checkout };
       }),
     updateWorkflowRun: (id, updates) => write([id], view => view.updateWorkflowRun(id, updates)),
     updateWorkflowRunMetadataIfRunning: (id, metadata) =>
@@ -318,10 +310,16 @@ export async function createFileWorkflowStore(
         const path = use?.workingPath;
         const refusal = movedCheckoutRefusal(run, path, use) ?? (await checkoutRefusal(run, path));
         if (refusal) throw refusal;
-        const { checkoutShared } = await resumeCheckout(admission, run, use);
-        const blocker = await admission.resume(run);
-        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor, use)), checkoutShared };
-        const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
+        const { heldBy, ...checkout } = await checkoutOf(admission, run, use);
+        const blocker = await admission.resume(run, heldBy?.runId);
+        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor, use)), ...checkout };
+        if (blocker.holds === 'checkout')
+          throw new ResumeCheckoutHeldError(run.id, run.status, blocker.id);
+        const busy = new WorkflowResourceBusyError(
+          id,
+          { kind: blocker.kind, id: blocker.id },
+          resumeRefusal(run, cursor)
+        );
         if (busy.refusal !== 'waiting') throw busy;
         view.recordCapacityWait(id);
         return busy;
@@ -349,7 +347,11 @@ export async function createFileWorkflowStore(
         if (released) throw released;
         // First, so a run that cannot be recovered says so; a refusal commits nothing.
         const recovered = await view.recoverCancelledFanOutRun(id);
-        return { ...recovered, ...(run ? await resumeCheckout(admission, run, use) : {}) };
+        if (!run) return recovered;
+        const { heldBy, ...checkout } = await checkoutOf(admission, run, use);
+        const held = decideStart({ checkoutHolder: heldBy?.runId });
+        if (held) throw new ResumeCheckoutHeldError(run.id, run.status, held.id);
+        return { ...recovered, ...checkout };
       }),
     pauseWorkflowRun: (id, approval, extra, event) =>
       write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
@@ -520,9 +522,11 @@ export async function createFileWorkflowStore(
         ? []
         : query(scope?.runs ?? 'all', view => view.listStoppedItemRuns(scope)),
     // Nothing observes an item in a store that holds none.
-    listFailedObserverRuns: async () => [],
+    listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
+      // Reads receipt documents only, not the bindings and requests `getStartReceipt` inspects.
+      const admission = createAdmissionTransaction(root);
       result.runs = await Promise.all(
         result.runs.map(async run => {
           const events = await eventsFor([run.id]);
@@ -533,23 +537,16 @@ export async function createFileWorkflowStore(
             if (type) foldActiveNodeIds(active, event.step_name, type);
             foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }
-          const activeNodes = [...active];
-          const parallel = events
-            .filter(event => event.event_type === 'parallel_agent_started')
-            .at(-1);
+          // The receipt stays the one owner of why a start happened; this only reads it.
+          const origin = readResourceStartOrigin(run.metadata);
+          const receipt = origin ? await admission.receipt(origin.receiptId) : null;
           return {
             ...run,
-            active_nodes: activeNodes,
+            start_origin: origin
+              ? { bindingId: origin.bindingId, cause: receipt ? startCause(receipt) : null }
+              : null,
+            active_nodes: [...active],
             queued_nodes: queuedNodesOf(queued, active),
-            current_step_name: activeNodes.length === 1 ? (activeNodes[0] ?? null) : null,
-            current_step_status: activeNodes.length === 1 ? ('running' as const) : null,
-            agents_completed: events.filter(
-              event => event.event_type === 'parallel_agent_completed'
-            ).length,
-            agents_failed: events.filter(event => event.event_type === 'parallel_agent_failed')
-              .length,
-            agents_total:
-              typeof parallel?.data.totalAgents === 'number' ? parallel.data.totalAgents : null,
           };
         })
       );

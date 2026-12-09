@@ -14,7 +14,7 @@ import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/res
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import type { ExpectedApprovalGate } from './schemas/workflow-run';
+import type { ExpectedApprovalGate, LiveRunStatus } from './schemas/workflow-run';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
@@ -423,13 +423,12 @@ export interface IWorkflowStore
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The failed top-level runs that observe their item and recorded so when they failed
-   * (`observerFailedMetadata`), oldest first, while no later run of the same workflow exists on
-   * the item and no resume is scheduled. A run whose outcome is unknown is a stop
-   * (`listStoppedItemRuns`) and not listed here. With `runIds`, only those among them. A store
-   * without items has none.
+   * The failed top-level runs whose failure no stop shows (`runFailureListed`),
+   * oldest first, while no later run of the same work exists and no resume is scheduled. An
+   * unknown outcome is a stop (`listStoppedItemRuns`), not listed here. With `runIds`, only
+   * those among them. A store without items has none.
    */
-  listFailedObserverRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
+  listRunFailures(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
@@ -614,7 +613,7 @@ export interface IWorkflowStore
   updateWorkflowRun(
     id: string,
     updates: Partial<Pick<WorkflowRun, 'metadata' | 'output_root'>> & {
-      status?: Exclude<WorkflowRunStatus, 'completed' | 'failed' | 'cancelled'>;
+      status?: LiveRunStatus;
       working_path?: string;
     }
   ): Promise<void>;

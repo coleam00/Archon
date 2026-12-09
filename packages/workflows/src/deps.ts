@@ -10,6 +10,8 @@ import type { ResolvedWorkflowPolicy } from './schemas/run-config';
  */
 import type {
   CredentialStatus,
+  ProviderDefaults,
+  ProviderDescriptor,
   ProviderRegistry,
   StoredCredentialKind,
 } from '@archon/provider-contract';
@@ -33,14 +35,10 @@ import type { JsonValue } from './output-ref';
 import type { OutcomeForm } from './completed-outcome';
 import type {
   IAgentProvider,
-  MessageChunk,
   ProviderChunk,
   ProviderEvent,
-  TokenUsage,
   SendQueryOptions,
-  NodeConfig,
   ProviderDefaultsMap,
-  ProviderCapabilities,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
@@ -57,20 +55,6 @@ export const MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS = [
   LEGACY_CODEX_AUTH_JSON_RELATIVE_PATH,
   PI_AUTH_JSON_RELATIVE_PATH,
 ] as const;
-
-// Re-export provider types so existing workflow engine consumers don't break
-export type {
-  IAgentProvider,
-  MessageChunk,
-  TokenUsage,
-  SendQueryOptions,
-  NodeConfig,
-  ProviderDefaultsMap,
-  ProviderCapabilities,
-};
-
-// Backwards compat alias — deprecated, prefer direct import from @archon/provider-contract
-export type WorkflowTokenUsage = TokenUsage;
 
 // ---------------------------------------------------------------------------
 // Platform message metadata
@@ -131,12 +115,23 @@ export interface IWorkflowPlatform {
    * core command handler parses, `/workflow <command>`.
    */
   formatWorkflowCommand?(command: string): string;
+  /**
+   * Optional: how an operator types the chat command `/workflow <command>` on this
+   * surface, when that differs from `formatWorkflowCommand`. Absent means the two are the
+   * same, as on Slack, whose `/archon-workflow` forwards to chat. The CLI differs: its
+   * workflow spelling is a native `archon workflow` route, whose arguments are not always
+   * the chat command's.
+   */
+  formatWorkflowChatCommand?(command: string): string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
   emitRetract?(conversationId: string): Promise<void>;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */
-export type WorkflowCommandSurface = Pick<IWorkflowPlatform, 'formatWorkflowCommand'>;
+export type WorkflowCommandSurface = Pick<
+  IWorkflowPlatform,
+  'formatWorkflowCommand' | 'formatWorkflowChatCommand'
+>;
 
 /**
  * Spell a workflow command (`cancel <id>`) the way the surface rendering the message
@@ -148,12 +143,23 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
 }
 
 /**
+ * Spell the chat command `/workflow <command>` for the surface rendering the message.
+ * Chat help and usage list chat commands, so they use this rather than the workflow
+ * spelling, which on the CLI names a native route.
+ */
+export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, command: string): string {
+  return surface.formatWorkflowChatCommand?.(command) ?? spellWorkflowCommand(surface, command);
+}
+
+/**
  * How an operator types a workflow command in the CLI. The CLI's platform adapter, its
  * renderers, and every other surface that prints a CLI command (the attention text the
  * server serves) share this one spelling rather than each restating it.
  */
 export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
+  // `archon chat` takes chat commands in the chat grammar.
+  formatWorkflowChatCommand: command => spellWorkflowCommand({}, command),
 };
 
 /**
@@ -402,6 +408,16 @@ export interface WorkflowDeps {
   /** Restore a previously sealed run-owned config layer during continuation. */
   unsealRunConfig?: (metadata: WorkflowRunConfigMetadata) => WorkflowRunConfigLayer;
   /**
+   * Read the provider defaults a run recorded, possibly written by a newer binary: drop the
+   * keys the provider refuses as unknown, refuse anything else as `run` does, and return the
+   * rest as recorded. Absent, the defaults must pass `run` whole, so a run recorded by a
+   * newer binary with a provider key this one does not know is refused.
+   */
+  readRecordedProviderDefaults?: (
+    provider: ProviderDescriptor,
+    defaults: ProviderDefaults
+  ) => ProviderDefaults;
+  /**
    * Optional: GitHub App mode. Absent in PAT mode / when not configured: the
    * subprocess inherits whatever GITHUB_TOKEN already lives on `process.env`
    * (the legacy behaviour), so solo installs see zero functional change.
@@ -421,6 +437,13 @@ export interface WorkflowDeps {
      * on PATH. Throws when installation fails.
      */
     installCliShim: () => string;
+    /**
+     * Whether the install config lists repositories for the folder project `_folder/<slug>`.
+     * A folder project without an entry gets no GitHub credential.
+     */
+    folderHasTokenReach: (slug: string) => Promise<boolean>;
+    /** Install Archon's git credential helper script; returns its path. Throws on failure. */
+    installCredentialHelper: () => string;
   };
   /**
    * Optional: resolve the originating user's personal GitHub token (decrypted,
@@ -438,16 +461,13 @@ export interface WorkflowDeps {
    * token policy is a no-op and subprocesses keep inheriting `process.env`.
    */
   isPerUserGitHubEnabled?: () => boolean;
-  /**
-   * Optional: whether per-user AI-provider credentials are active for this
-   * install (TOKEN_ENCRYPTION_KEY set; independent of the GitHub App). When
-   * false/absent, no per-user provider env is injected and chats/runs keep
-   * the shared process-global keys.
-   */
-  isPerUserProviderKeysEnabled?: () => boolean;
   /** Where stored per-user credentials live; `files` uses only native provider authentication. */
   credentialStore?: WorkflowStoreKind;
-  /** The user's stored credential for `vendor`, or `undefined` when none is stored. */
+  /**
+   * The user's stored credential for `vendor`, or `undefined` when none is stored.
+   * A host without this port holds no stored credentials; preflight leaves its
+   * providers to authenticate natively.
+   */
   getUserProviderCredential?: (
     userId: string,
     vendor: string

@@ -61,11 +61,25 @@ export type OnBinding = RunEndedBinding | RunFailedBinding | AsksSettledBinding;
  * cannot be known, so the write that reads it must not guess.
  */
 export async function readOnBindings(directory: string): Promise<OnBinding[]> {
+  // A start and a run's end treat a missing directory as no bindings; only `trigger check`
+  // reports the difference.
+  const read = await readOnBindingsDirectory(directory);
+  return read.exists ? read.bindings : [];
+}
+
+/** The triggers directory as `trigger check` reports it: missing, or present with its `on` bindings. */
+export type OnBindingsDirectory = { exists: false } | { exists: true; bindings: OnBinding[] };
+
+/**
+ * `readOnBindings`, telling a missing directory apart from one without bindings. Only a
+ * missing directory (ENOENT) is `{ exists: false }`; any other read error throws as it is.
+ */
+export async function readOnBindingsDirectory(directory: string): Promise<OnBindingsDirectory> {
   let names: string[];
   try {
     names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { exists: false };
     throw error;
   }
   const bindings: OnBinding[] = [];
@@ -84,7 +98,7 @@ export async function readOnBindings(directory: string): Promise<OnBinding[]> {
     bySource.set(binding.sourceInstanceId, binding.file);
     bindings.push(binding);
   }
-  return bindings;
+  return { exists: true, bindings };
 }
 
 /**

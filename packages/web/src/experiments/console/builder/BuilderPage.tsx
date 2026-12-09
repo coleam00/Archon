@@ -1,9 +1,8 @@
 /**
  * The visual workflow builder, assembled. A **controlled surface**: it takes
  * its workflow as a prop and reports edits through `onChange` — no skill
- * calls, no route params, no `store/cache.ts`. PR-3 wraps this component with
- * `loadWorkflow`/`saveWorkflow` skill verbs and the live `:name` route; that
- * seam is what keeps PR-2 independently reviewable and revertable.
+ * calls, no route params, no `store/cache.ts`. `BuilderConnected` wraps it with
+ * the `loadWorkflow`/`saveWorkflow` skill verbs and the live `:name` route.
  *
  * Editor state (workflow + positions + selection + history + clipboard) lives
  * in `editor/state.ts`'s reducer; this file wires the canvas, palette,

@@ -66,7 +66,7 @@ export function attentionWatchReader(
           case 'owner_lost':
           case 'overdue_wait':
           case 'stopped':
-          case 'observer_failed':
+          case 'run_failed':
           case 'refused_start':
           case 'preparation_lost':
           case 'unreadable_start':

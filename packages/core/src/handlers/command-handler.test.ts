@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
-import { parseCommand, handleCommand } from './command-handler';
+import { CHAT_COMMANDS, parseCommand, handleCommand } from './command-handler';
 import { quoteCommandArg } from '../utils/command-args';
 import {
   operator,
@@ -127,6 +127,24 @@ describe('CommandHandler', () => {
       expect(result.command).toBe('');
       expect(result.args).toEqual([]);
     });
+  });
+
+  test('the router accepts exactly the shipped chat commands', () => {
+    // An independent baseline: adding or removing a chat command is a deliberate edit here.
+    expect(CHAT_COMMANDS.map(c => c.name).sort()).toEqual([
+      'commands',
+      'detach-project',
+      'help',
+      'init',
+      'register-project',
+      'remove-project',
+      'reset',
+      'setproject',
+      'status',
+      'update-project',
+      'workflow',
+      'worktree',
+    ]);
   });
 
   describe('handleCommand', () => {

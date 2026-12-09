@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { components } from '@/lib/api.generated';
-import { detailFixture, terminalRecord } from '../primitives/run.test-fixtures';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
 import { HttpError } from '../lib/http';
 import { getRun, listRuns, respondRun, fetchArtifact, listRunsNeedingAttention } from './runs';
@@ -19,29 +19,6 @@ function respond(payload: unknown): void {
 }
 
 describe('run responses', () => {
-  test('getRun preserves succeeded terminal returns', async () => {
-    const response: components['schemas']['WorkflowRunDetail'] = {
-      ...detailFixture,
-      run: {
-        ...detailFixture.run,
-        outcome: 'succeeded',
-        completed_outcome: 'succeeded',
-        terminal_record: terminalRecord(
-          {
-            availability: 'available',
-            node_id: 'result',
-            value: { rationale: 'The change is delivered.' },
-          },
-          'succeeded'
-        ),
-      },
-    };
-    respond(response);
-    const detail = await getRun('run-1');
-    expect(detail.run.outcome).toBe('succeeded');
-    expect(detail.run.terminalRecord).toEqual(response.run.terminal_record);
-  });
-
   test('getRun preserves terminal returns, engine nodes and normalized events', async () => {
     respond(detailFixture);
     const detail = await getRun('run-1');
@@ -75,17 +52,12 @@ describe('run responses', () => {
           progress,
           item_key: 'crusader/crusader-engine#138',
           item_title: '#138 Tune the engine',
+          start_origin: null,
           platform_type: 'cli',
           worker_platform_id: null,
           parent_platform_id: null,
           active_nodes: ['a', 'b'],
           queued_nodes: [],
-          current_step_name: null,
-          total_steps: null,
-          current_step_status: null,
-          agents_completed: null,
-          agents_failed: null,
-          agents_total: null,
         },
       ],
       total: 1,
@@ -327,19 +299,19 @@ describe('an entry no run holds that is not an ask', () => {
     ]);
   });
 
-  test('a failed observing run keeps the run its card links to', async () => {
+  test('a failed run that stopped no item keeps the run its card links to', async () => {
     const { kind: _kind, ref: _ref, stoppedIn: _in, summary: _summary, ...shared } = stopped;
-    const ref = 'observer-failed:run-9';
+    const ref = 'run-failed:run-9';
     const failedIn = { runId: 'run-9', workflow: 'inspect' };
     respond({
       runs: [],
-      items: [{ ...shared, kind: 'observer_failed', ref, failedIn, failed: { error: 'refused' } }],
+      items: [{ ...shared, kind: 'run_failed', ref, failedIn, failed: { error: 'refused' } }],
       answerRefusals: {},
       // The card draws from the facts, so the server's text is not needed.
       lines: {},
     });
     expect((await listRunsNeedingAttention()).entries).toMatchObject([
-      { ref, kind: 'observer_failed', observer: { failedIn, failed: { error: 'refused' } } },
+      { ref, kind: 'run_failed', failure: { failedIn, failed: { error: 'refused' } } },
     ]);
   });
 

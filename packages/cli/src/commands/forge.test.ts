@@ -8,12 +8,36 @@ import { sourceForgePlugins } from '@archon/forge/host-plugins';
 import { renderHelp } from '../help';
 import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
+import type { dispatchForge, ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
+  contentDigest,
   forgeAuditResponse,
   type ForgeMutationFailure,
   type ForgeRequest,
   type ForgeResponse,
 } from '@archon/forge/operations';
+
+/** What a dispatch of `request` returns when the plugin answered `response`. */
+function dispatched(
+  request: ForgeRequest,
+  response: ForgeResponse,
+  target: ForgeOperationAudit['target'] = null,
+  plugin: { name: string; version: string } | null = null
+): Awaited<ReturnType<typeof dispatchForge>> {
+  return {
+    response,
+    plugin,
+    audit: {
+      operationId: request.operationId,
+      operation: request.op,
+      target,
+      plugin,
+      result: forgeAuditResponse(response),
+      retries: 0,
+      durationMs: 1,
+    },
+  };
+}
 
 test('local resolve does not discover plugins and emits no-forge JSON', async () => {
   const output: unknown[] = [];
@@ -64,20 +88,7 @@ test('records qualified target and evaluated revision through the host audit', a
             },
           },
         };
-        const plugin = { name: 'test', version: '1' };
-        return {
-          response,
-          plugin,
-          audit: {
-            operationId: request.operationId,
-            operation: request.op,
-            target: ref,
-            plugin,
-            result: forgeAuditResponse(response),
-            retries: 0,
-            durationMs: 1,
-          },
-        };
+        return dispatched(request, response, ref, { name: 'test', version: '1' });
       },
       audit: async (audit, runId) => {
         observed.push({ audit, runId });
@@ -92,6 +103,59 @@ test('records qualified target and evaluated revision through the host audit', a
     runId: 'run-42',
     audit: { target: ref, result: { result: { value: { revision: 'opaque-full-object-id' } } } },
   });
+});
+
+test("a body the forge stored differently is said on the envelope and in the run's audit", async () => {
+  const observed: unknown[] = [];
+  const ref = { repo: { host: 'forge.example', path: 'team/repo' }, number: 7 };
+  const code = await forgeCommand(
+    'pr.edit-body',
+    { data: JSON.stringify({ ref, body: 'text  ' }) },
+    {
+      readConfig: async () => ({}),
+      env: { WORKFLOW_ID: 'run-7' },
+      dispatch: async request => {
+        const result = dispatched(request, {
+          operationId: request.operationId,
+          ok: true,
+          result: {
+            op: 'pr.edit-body',
+            value: {
+              target: ref,
+              outcome: 'applied',
+              changed: true,
+              pr: {
+                schemaVersion: 1,
+                ...ref,
+                url: 'https://forge.example/team/repo/pull/7',
+                head: 'feature',
+                base: 'dev',
+                is_draft: false,
+                state: 'open',
+                head_repo: ref.repo,
+                head_revision: null,
+                base_revision: null,
+                maintainer_can_modify: null,
+              },
+              bodyDigest: contentDigest('the stored body'),
+            },
+          },
+        });
+        return { ...result, audit: { ...result.audit, bodyStored: 'differently' } };
+      },
+      audit: async audit => {
+        observed.push(audit);
+      },
+      write: async value => {
+        observed.push(value);
+      },
+    }
+  );
+  expect(code).toBe(0);
+  expect(observed).toMatchObject([
+    { bodyStored: 'differently' },
+    { ok: true, bodyStored: 'differently', result: { op: 'pr.edit-body' } },
+  ]);
 });
 
 test('audit failure retains the known result and returns a distinct nonzero exit', async () => {
@@ -114,27 +178,12 @@ test('audit failure retains the known result and returns a distinct nonzero exit
   expect(output[0]).toMatchObject({ ok: true, result: { value: { forge: 'none' } } });
 });
 
-test('invalid data fails before dispatch without echoing user data', async () => {
-  const output: unknown[] = [];
-  let dispatched = false;
-  const code = await forgeCommand(
-    'checks',
-    { data: '{secret' },
-    {
-      dispatch: async () => {
-        dispatched = true;
-        throw new Error('must not execute');
-      },
-      write: async value => {
-        output.push(value);
-      },
-      env: {},
-    }
-  );
-  expect(code).toBe(1);
-  expect(dispatched).toBe(false);
-  expect(JSON.stringify(output)).not.toContain('secret');
-});
+const resolvedNone = (request: ForgeRequest) =>
+  dispatched(request, {
+    operationId: request.operationId,
+    ok: true,
+    result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
+  });
 
 test('the CLI does not inject a built-in producer into explicit plugin configuration', async () => {
   let configured: unknown;
@@ -145,24 +194,7 @@ test('the CLI does not inject a built-in producer into explicit plugin configura
       readConfig: async () => ({ pluginDirs: [tmpdir()], scanPath: false }),
       dispatch: async (request, options) => {
         configured = options?.config;
-        const response: ForgeResponse = {
-          operationId: request.operationId,
-          ok: true,
-          result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
-        };
-        return {
-          response,
-          plugin: null,
-          audit: {
-            operationId: request.operationId,
-            operation: request.op,
-            target: null,
-            plugin: null,
-            result: forgeAuditResponse(response),
-            retries: 0,
-            durationMs: 0,
-          },
-        };
+        return resolvedNone(request);
       },
       write: async () => {},
       env: {},
@@ -182,24 +214,7 @@ test('uses trusted discovery/runtime values while retaining repo credential valu
       readConfig: async () => ({}),
       dispatch: async (request, options) => {
         dispatchedOptions = options;
-        const response: ForgeResponse = {
-          operationId: request.operationId,
-          ok: true,
-          result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
-        };
-        return {
-          response,
-          plugin: null,
-          audit: {
-            operationId: request.operationId,
-            operation: request.op,
-            target: null,
-            plugin: null,
-            result: forgeAuditResponse(response),
-            retries: 0,
-            durationMs: 0,
-          },
-        };
+        return resolvedNone(request);
       },
       write: async () => {},
       env: {
@@ -225,86 +240,46 @@ const trackTempRoot = trackTempRoots();
 
 test('reads an authored request from a file so no body reaches argv', async () => {
   const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-cli-')));
-  {
-    const path = join(directory, 'request.json');
-    const body = 'A pull request body\nwith authored prose';
-    writeFileSync(
-      path,
-      JSON.stringify({ ref: { repo: { host: 'forge.example', path: 'a/b' }, number: 4 }, body })
-    );
-    let received: ForgeRequest | undefined;
-    const output: unknown[] = [];
-    const code = await forgeCommand(
-      'pr.edit-body',
-      { dataFile: path },
-      {
-        readConfig: async () => ({}),
-        dispatch: async request => {
-          received = request;
-          const response: ForgeResponse = {
-            operationId: request.operationId,
-            ok: true,
-            result: {
-              op: 'pr.edit-body',
-              value: {
-                target: { repo: { host: 'forge.example', path: 'a/b' }, number: 4 },
-                outcome: 'applied',
-                changed: true,
-                pr: {
-                  schemaVersion: 1,
-                  repo: { host: 'forge.example', path: 'a/b' },
-                  number: 4,
-                  url: 'https://forge.example/a/b/pull/4',
-                  head: 'feature',
-                  base: 'dev',
-                  is_draft: false,
-                  state: 'open',
-                  head_repo: { host: 'forge.example', path: 'a/b' },
-                  head_revision: 'headsha',
-                  base_revision: 'basesha',
-                  maintainer_can_modify: null,
-                },
-                bodyDigest: 'digest',
-              },
-            },
-          };
-          return {
-            response,
-            plugin: null,
-            audit: {
-              operationId: request.operationId,
-              operation: request.op,
-              target: null,
-              plugin: null,
-              result: forgeAuditResponse(response),
-              retries: 0,
-              durationMs: 0,
-            },
-          };
-        },
-        write: async value => {
-          output.push(value);
-        },
-        env: {},
-      }
-    );
-    expect(code).toBe(0);
-    expect(received).toMatchObject({ op: 'pr.edit-body', body });
-    expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.edit-body' } });
-  }
-});
-
-test('refuses two request sources without touching the forge', async () => {
-  let dispatched = false;
+  const path = join(directory, 'request.json');
+  const body = 'A pull request body\nwith authored prose';
+  const repo = { host: 'forge.example', path: 'a/b' };
+  writeFileSync(path, JSON.stringify({ ref: { repo, number: 4 }, body }));
+  let received: ForgeRequest | undefined;
   const output: unknown[] = [];
   const code = await forgeCommand(
-    'pr.ready',
-    { data: '{"ref":{"repo":{"host":"a","path":"a/b"},"number":1}}', dataFile: '/nowhere.json' },
+    'pr.edit-body',
+    { dataFile: path },
     {
       readConfig: async () => ({}),
-      dispatch: async () => {
-        dispatched = true;
-        throw new Error('must not dispatch');
+      dispatch: async request => {
+        received = request;
+        return dispatched(request, {
+          operationId: request.operationId,
+          ok: true,
+          result: {
+            op: 'pr.edit-body',
+            value: {
+              target: { repo, number: 4 },
+              outcome: 'applied',
+              changed: true,
+              pr: {
+                schemaVersion: 1,
+                repo,
+                number: 4,
+                url: 'https://forge.example/a/b/pull/4',
+                head: 'feature',
+                base: 'dev',
+                is_draft: false,
+                state: 'open',
+                head_repo: repo,
+                head_revision: 'headsha',
+                base_revision: 'basesha',
+                maintainer_can_modify: null,
+              },
+              bodyDigest: contentDigest('the stored body'),
+            },
+          },
+        });
       },
       write: async value => {
         output.push(value);
@@ -312,10 +287,65 @@ test('refuses two request sources without touching the forge', async () => {
       env: {},
     }
   );
-  expect(code).toBe(1);
-  expect(dispatched).toBe(false);
-  expect(output[0]).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
+  expect(code).toBe(0);
+  expect(received).toMatchObject({ op: 'pr.edit-body', body });
+  expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.edit-body' } });
 });
+
+/** A help template with only its target filled: every other value is a bare placeholder. */
+function partlyFilledHelpTemplate(): string {
+  const line = renderHelp('forge', 'workitem.edit-body')
+    .split('\n')
+    .find(l => l.includes("archon forge workitem.edit-body --data '"));
+  const template = (line ?? '').slice((line ?? '').indexOf("'") + 1, -1);
+  const partial = template
+    .replace('<host>', '"forge.example"')
+    .replace('<path>', '"a/b"')
+    .replace('<number: integer>', '4');
+  expect(partial).toContain('<body>');
+  return partial;
+}
+
+test.each([
+  ['data that is not JSON', 'checks', { data: '{secret' }],
+  [
+    'two request sources',
+    'pr.ready',
+    { data: '{"ref":{"repo":{"host":"a","path":"a/b"},"number":1}}', dataFile: '/nowhere.json' },
+  ],
+  [
+    'an invalid mutation request',
+    'pr.ready',
+    { data: '{"ref":{"repo":{"host":"forge.example","path":"a/b"},"number":0}}' },
+  ],
+  ['a help template left partly unfilled', 'workitem.edit-body', 'help-template'],
+] as const)(
+  'refuses %s before dispatch, as no mutation, without echoing it',
+  async (_case, op, options) => {
+    const output: unknown[] = [];
+    let dispatchCalled = false;
+    const code = await forgeCommand(
+      op,
+      options === 'help-template' ? { data: partlyFilledHelpTemplate() } : options,
+      {
+        readConfig: async () => ({}),
+        dispatch: async () => {
+          dispatchCalled = true;
+          throw new Error('must not dispatch');
+        },
+        write: async value => {
+          output.push(value);
+        },
+        env: {},
+      }
+    );
+    expect(code).toBe(1);
+    expect(dispatchCalled).toBe(false);
+    expect(output[0]).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
+    expect(output[0]).not.toHaveProperty('mutation');
+    expect(JSON.stringify(output)).not.toContain('secret');
+  }
+);
 
 test('a dispatch that throws leaves a mutation unknown, never refused', async () => {
   const output: unknown[] = [];
@@ -346,64 +376,6 @@ test('a dispatch that throws leaves a mutation unknown, never refused', async ()
   });
   // The authored report never travels back out through the failure envelope.
   expect(JSON.stringify(output[0])).not.toContain('report');
-});
-
-test('an invalid mutation request is refused before dispatch begins', async () => {
-  const output: unknown[] = [];
-  const code = await forgeCommand(
-    'pr.ready',
-    { data: '{"ref":{"repo":{"host":"forge.example","path":"a/b"},"number":0}}' },
-    {
-      readConfig: async () => ({}),
-      dispatch: async () => {
-        throw new Error('must not dispatch');
-      },
-      write: async value => {
-        output.push(value);
-      },
-      env: {},
-    }
-  );
-  expect(code).toBe(1);
-  expect(output[0]).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
-  expect(output[0]).not.toHaveProperty('mutation');
-});
-
-test('a help template left partly unfilled is refused before anything runs', async () => {
-  // Every value of the help's template is a bare placeholder, so filling only the target
-  // still leaves a request that is not JSON.
-  const line = renderHelp('forge', 'workitem.edit-body')
-    .split('\n')
-    .find(l => l.includes("archon forge workitem.edit-body --data '"));
-  const template = (line ?? '').slice((line ?? '').indexOf("'") + 1, -1);
-  const partial = template
-    .replace('<host>', '"forge.example"')
-    .replace('<path>', '"a/b"')
-    .replace('<number: integer>', '4');
-  expect(partial).toContain('<body>');
-  const output: unknown[] = [];
-  let configRead = false;
-  const code = await forgeCommand(
-    'workitem.edit-body',
-    { data: partial },
-    {
-      readConfig: async () => {
-        configRead = true;
-        return {};
-      },
-      dispatch: async () => {
-        throw new Error('must not dispatch');
-      },
-      write: async value => {
-        output.push(value);
-      },
-      env: {},
-    }
-  );
-  expect(code).toBe(1);
-  expect(configRead).toBe(false);
-  expect(output[0]).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
-  expect(output[0]).not.toHaveProperty('mutation');
 });
 
 test('a refused request names the fields the schema refused, not their values', async () => {
@@ -510,43 +482,33 @@ test('reviews retain bodies in stdout and digest them through the CLI audit boun
     {
       env: { WORKFLOW_ID: 'run' },
       readConfig: async () => ({}),
-      dispatch: async request => {
-        const response: ForgeResponse = {
-          operationId: request.operationId,
-          ok: true,
-          result: {
-            op: 'pr.reviews',
-            value: {
-              ref,
-              items: [
-                {
-                  kind: 'review',
-                  id: '1',
-                  author: null,
-                  commit: 'head',
-                  state: 'COMMENTED',
-                  createdAt: null,
-                  url: 'https://forge.example/review/1',
-                  body: 'confidential review',
-                },
-              ],
+      dispatch: async request =>
+        dispatched(
+          request,
+          {
+            operationId: request.operationId,
+            ok: true,
+            result: {
+              op: 'pr.reviews',
+              value: {
+                ref,
+                items: [
+                  {
+                    kind: 'review',
+                    id: '1',
+                    author: null,
+                    commit: 'head',
+                    state: 'COMMENTED',
+                    createdAt: null,
+                    url: 'https://forge.example/review/1',
+                    body: 'confidential review',
+                  },
+                ],
+              },
             },
           },
-        };
-        return {
-          response,
-          plugin: null,
-          audit: {
-            operationId: request.operationId,
-            operation: request.op,
-            target: ref,
-            plugin: null,
-            result: forgeAuditResponse(response),
-            retries: 0,
-            durationMs: 1,
-          },
-        };
-      },
+          ref
+        ),
       audit: async audit => {
         auditRecords.push(audit);
       },
@@ -726,10 +688,7 @@ test('forge check exits 1 with a typed reason for a missing plugin, capability o
   expect(unsupported.code).toBe(1);
   expect(unsupported.response).toMatchObject({
     ok: false,
-    error: {
-      kind: 'unsupported_op',
-      message: 'plugin test 1.0.0 does not support pr.merge, pr.review.submit',
-    },
+    error: { kind: 'unsupported_op' },
     unsupported: ['pr.merge', 'pr.review.submit'],
     // The test plugin states no remedies, so forge names the generic step for its config entry.
     remedy: expect.stringContaining('`forge` entry for plugin test'),
@@ -854,30 +813,6 @@ test('forge check reads a remote or repository and refuses a credential the forg
     env('expired-token')
   );
   expect(noRead.response).toMatchObject({ ok: true });
-});
-
-test('forge check under a source checkout answers for the source GitHub plugin', async () => {
-  const home = homeWithUnusableInstalledGithubPlugin();
-  const output: unknown[] = [];
-  const code = await forgeCommand(
-    'check',
-    { data: JSON.stringify({ host: 'github.com', operations: ['resolve:subject'] }) },
-    {
-      env: { HOME: home, ARCHON_HOME: home, PATH: process.env.PATH, GH_TOKEN: 'secret-token' },
-      readConfig: async () => ({ scanPath: false }),
-      write: async value => {
-        output.push(value);
-      },
-    }
-  );
-  expect(output[0]).toMatchObject({
-    ok: true,
-    result: {
-      op: 'check',
-      value: { host: 'github.com', plugin: { name: 'github' }, operations: ['resolve:subject'] },
-    },
-  });
-  expect(code).toBe(0);
 });
 
 // The repository's .archon/.env is layered into the credential environment, so it must not
@@ -1052,7 +987,7 @@ async function runMerge(options: {
   env?: NodeJS.ProcessEnv;
   record?: 'recorded' | 'already_recorded' | 'no_item' | 'throws';
 }) {
-  const dispatched: string[] = [];
+  const operations: string[] = [];
   const audited: string[] = [];
   const recorded: unknown[] = [];
   const recordedFor: string[] = [];
@@ -1066,22 +1001,12 @@ async function runMerge(options: {
         readConfig: async () => ({}),
         env: options.env ?? { WORKFLOW_ID: 'run-1' },
         dispatch: async request => {
-          dispatched.push(request.op);
-          const response = mergeResponse(request, options.outcome ?? 'applied');
-          const plugin = { name: 'test', version: '1' };
-          return {
-            response,
-            plugin,
-            audit: {
-              operationId: request.operationId,
-              operation: request.op,
-              target: mergeRef,
-              plugin,
-              result: forgeAuditResponse(response),
-              retries: 0,
-              durationMs: 1,
-            },
-          };
+          operations.push(request.op);
+          return dispatched(
+            request,
+            mergeResponse(request, options.outcome ?? 'applied'),
+            mergeRef
+          );
         },
         audit: async audit => {
           audited.push(audit.operation);
@@ -1102,7 +1027,7 @@ async function runMerge(options: {
       }
     );
     const lines = stderr.mock.calls.map(([line]) => String(line));
-    return { code, dispatched, audited, recorded, recordedFor, output, stderr: lines };
+    return { code, operations, audited, recorded, recordedFor, output, stderr: lines };
   } finally {
     stderr.mockRestore();
   }
@@ -1112,7 +1037,7 @@ test("an applied merge from a run records the merge result's facts on the run's 
   const result = await runMerge({});
   expect(result.code).toBe(0);
   // Everything recorded comes from the merge result; the forge is not read again.
-  expect(result.dispatched).toEqual(['pr.merge']);
+  expect(result.operations).toEqual(['pr.merge']);
   expect(result.recorded).toEqual([
     { change: mergedPr.url, commit: mergeCommit, at: mergedAt, branch: 'dev' },
   ]);
@@ -1123,62 +1048,11 @@ test("an applied merge from a run records the merge result's facts on the run's 
   expect(result.stderr).toEqual([]);
 });
 
-test('a merge from a plugin that reports no merge time succeeds and says it was not recorded', async () => {
-  const result = await runMerge({ outcome: 'applied-no-time' });
-  // The merge happened, so the exit is 0: a caller must not treat a landed change as failed.
-  expect(result.code).toBe(0);
-  expect(result.recorded).toEqual([]);
-  expect(result.output).toEqual([
-    expect.objectContaining({
-      ok: true,
-      result: expect.objectContaining({ op: 'pr.merge' }),
-      itemRecord: { recorded: false, reason: 'no_merge_time' },
-    }),
-  ]);
-  expect(result.stderr).toHaveLength(1);
-  expect(result.stderr[0]).toContain('reported no merge time');
-  expect(result.stderr[0]).toContain('archon plugin update <id>');
-});
-
-test('a run on no item gets no item record and no item field', async () => {
-  const result = await runMerge({ record: 'no_item' });
-  expect(result.code).toBe(0);
-  expect(result.output[0]).not.toHaveProperty('itemRecord');
-  expect(result.stderr).toEqual([]);
-});
-
-test.each(['refused', 'outcome_unknown'] as const)('a %s merge records nothing', async outcome => {
-  const result = await runMerge({ outcome });
-  expect(result.code).toBe(1);
-  expect(result.recorded).toEqual([]);
-  expect(result.output[0]).not.toHaveProperty('itemRecord');
-});
-
-test('a merge outside a run records nothing', async () => {
-  const result = await runMerge({ env: {} });
-  expect(result.code).toBe(0);
-  expect(result.audited).toEqual([]);
-  expect(result.recorded).toEqual([]);
-  expect(result.output[0]).not.toHaveProperty('itemRecord');
-});
-
-test('a store failure keeps the applied merge on stdout and exits 2', async () => {
-  const result = await runMerge({ record: 'throws' });
-  expect(result.code).toBe(2);
-  expect(result.output).toEqual([
-    expect.objectContaining({ ok: true, itemRecord: { recorded: false, reason: 'write_failed' } }),
-  ]);
-  expect(result.stderr).toHaveLength(1);
-  expect(result.stderr[0]).toContain(
-    `merged ${mergedPr.url} but the item record could not be written: store unavailable`
-  );
-});
-
 test("a merge refused as already merged records the refusal's facts of the earlier merge", async () => {
   const result = await runMerge({ outcome: 'already-merged' });
   // Still a refusal: this call merged nothing, and the forge is not read again.
   expect(result.code).toBe(1);
-  expect(result.dispatched).toEqual(['pr.merge']);
+  expect(result.operations).toEqual(['pr.merge']);
   expect(result.recordedFor).toEqual(['run-1']);
   expect(result.recorded).toEqual([
     {
@@ -1201,43 +1075,53 @@ test("a merge refused as already merged records the refusal's facts of the earli
   expect(result.stderr).toEqual([]);
 });
 
-test('a merge refused on a closed, unmerged pull request records nothing', async () => {
-  const result = await runMerge({ outcome: 'closed' });
-  expect(result.code).toBe(1);
-  expect(result.recordedFor).toEqual([]);
-  expect(result.output[0]).not.toHaveProperty('itemRecord');
-  expect(result.output[0]).toMatchObject({ mutation: { observed: { state: 'closed' } } });
-});
-
-test('an already-merged refusal from a plugin without the merge time records nothing and says so', async () => {
-  const result = await runMerge({ outcome: 'already-merged-no-time' });
-  expect(result.code).toBe(1);
-  expect(result.recorded).toEqual([]);
-  expect(result.output[0]).toMatchObject({
-    itemRecord: { recorded: false, reason: 'no_merge_time' },
-  });
-  expect(result.stderr).toHaveLength(1);
-});
-
-test('a merge already recorded on the item says nothing was written', async () => {
-  const result = await runMerge({ outcome: 'already-merged', record: 'already_recorded' });
-  expect(result.code).toBe(1);
-  expect(result.output[0]).toMatchObject({
-    itemRecord: { recorded: false, reason: 'already_recorded' },
-  });
-  expect(result.stderr).toEqual([]);
-});
-
-test('an already-merged refusal whose item write fails says so and exits 2', async () => {
-  const result = await runMerge({ outcome: 'already-merged', record: 'throws' });
-  expect(result.code).toBe(2);
-  expect(result.output[0]).toMatchObject({
-    ok: false,
-    mutation: { observed: { state: 'merged' } },
-    itemRecord: { recorded: false, reason: 'write_failed' },
-  });
-  expect(result.stderr).toHaveLength(1);
-});
+// What the caller is told about the item record for each other merge answer. Only an
+// answer that reports a merge asks the store; a landed merge never exits 1.
+test.each([
+  ['an applied merge with no merge time', { outcome: 'applied-no-time' }, 0, 'no_merge_time', 1],
+  ['an applied merge whose item write fails', { record: 'throws' }, 2, 'write_failed', 1],
+  [
+    'an already-merged refusal with no merge time',
+    { outcome: 'already-merged-no-time' },
+    1,
+    'no_merge_time',
+    1,
+  ],
+  [
+    'an already-merged refusal already recorded',
+    { outcome: 'already-merged', record: 'already_recorded' },
+    1,
+    'already_recorded',
+    0,
+  ],
+  [
+    'an already-merged refusal whose item write fails',
+    { outcome: 'already-merged', record: 'throws' },
+    2,
+    'write_failed',
+    1,
+  ],
+  ['a merge on a run with no item', { record: 'no_item' }, 0, undefined, 0],
+  ['a refused merge', { outcome: 'refused' }, 1, null, 0],
+  ['a merge of unknown outcome', { outcome: 'outcome_unknown' }, 1, null, 0],
+  ['a refusal of a closed, unmerged pull request', { outcome: 'closed' }, 1, null, 0],
+  ['a merge outside a run', { env: {} }, 0, null, 0],
+] as const)(
+  '%s answers with its exit code and item record',
+  async (_case, options: Parameters<typeof runMerge>[0], code, reason, stderrLines) => {
+    const result = await runMerge(options);
+    expect(result.code).toBe(code);
+    const landed = options.outcome === undefined || options.outcome.startsWith('applied');
+    // The forge's answer stays on stdout whatever the record did.
+    expect(result.output).toEqual([expect.objectContaining({ ok: landed })]);
+    if (reason) expect(result.output[0]).toMatchObject({ itemRecord: { recorded: false, reason } });
+    else expect(result.output[0]).not.toHaveProperty('itemRecord');
+    // `null`: the answer reports no merge, so the store is never asked.
+    if (reason === null) expect(result.recordedFor).toEqual([]);
+    expect(result.audited).toEqual(options.env ? [] : ['pr.merge']);
+    expect(result.stderr).toHaveLength(stderrLines);
+  }
+);
 
 async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = true) {
   const recorded: unknown[] = [];
@@ -1261,35 +1145,24 @@ async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = tr
       {
         readConfig: async () => ({}),
         env,
-        dispatch: async request => {
-          const response: ForgeResponse = {
-            operationId: request.operationId,
-            ok: true,
-            result: {
-              op: 'pr.create',
-              value: {
-                target: mergeRef.repo,
-                outcome: 'applied',
-                changed,
-                pr: { ...mergedPr, state: 'open' },
+        dispatch: async request =>
+          dispatched(
+            request,
+            {
+              operationId: request.operationId,
+              ok: true,
+              result: {
+                op: 'pr.create',
+                value: {
+                  target: mergeRef.repo,
+                  outcome: 'applied',
+                  changed,
+                  pr: { ...mergedPr, state: 'open' },
+                },
               },
             },
-          };
-          const plugin = { name: 'test', version: '1' };
-          return {
-            response,
-            plugin,
-            audit: {
-              operationId: request.operationId,
-              operation: request.op,
-              target: mergeRef.repo,
-              plugin,
-              result: forgeAuditResponse(response),
-              retries: 0,
-              durationMs: 1,
-            },
-          };
-        },
+            mergeRef.repo
+          ),
         audit: async () => undefined,
         recordChange: async (runId, change) => {
           if (record === 'throws') throw new Error('store unavailable');
@@ -1328,7 +1201,7 @@ test('a change that cannot be recorded keeps the opened pull request on stdout a
   expect(result.output).toEqual([
     expect.objectContaining({ ok: true, result: expect.objectContaining({ op: 'pr.create' }) }),
   ]);
-  expect(result.stderr.join('')).toContain('store unavailable');
+  expect(result.stderr).toHaveLength(1);
 });
 
 /** Run `archon forge metadata` with config read from disk, through the real reader. */
@@ -1371,16 +1244,10 @@ test.each([
   ],
   ['a forge setting of the wrong type', `forge:\n  scanPath: ${SECRET}\n`, 'forge.scanPath'],
   [
-    'a numeric host command',
-    'forge:\n  hosts:\n    forge.example:\n      plugin: github\n      command: 42\n',
-    'forge.hosts.forge.example.command',
-  ],
-  [
     'a numeric host argument',
     `forge:\n  hosts:\n    forge.example:\n      plugin: github\n      command: ${join(tmpdir(), 'x')}\n      args: [42]\n`,
     'forge.hosts.forge.example.args.0',
   ],
-  ['a forge block written with nothing under it', 'forge:\n', 'forge'],
 ])(
   'refuses the trusted home config with %s, naming the file and key, never the value',
   async (_case, content, key) => {

@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { formatCodexSetupDeprecation, readCodexSetupEnv } from '@archon/providers/codex/setup-env';
+import { readCodexSetupEnv } from '@archon/providers/codex/setup-env';
 
 interface AuthJson {
   OPENAI_API_KEY: null;
@@ -22,11 +22,7 @@ interface AuthJson {
 }
 
 function setupAuth(): void {
-  const { values, deprecated } = readCodexSetupEnv(process.env);
-  if (deprecated.length > 0) {
-    console.warn(`⚠️  ${formatCodexSetupDeprecation(deprecated)}`);
-  }
-  const { idToken, accessToken, refreshToken, accountId } = values;
+  const { idToken, accessToken, refreshToken, accountId } = readCodexSetupEnv(process.env);
 
   // No ARCHON_CODEX_* env vars provided: warn if a persisted auth.json already
   // exists on the volume (may be stale), otherwise skip with "unavailable".

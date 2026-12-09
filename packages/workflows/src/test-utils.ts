@@ -15,8 +15,11 @@ import { resolveWorkflow } from './graph-plan';
 import type { CapturedSourceOwner } from './run-source';
 import type { IWorkflowStore, WorkflowEventInput } from './store';
 import type { WorkflowEventRow } from './schemas/workflow-event';
+import type { WorkflowRunStatus } from './schemas/run-status';
 import type { IncludeCommandContent } from './compiled-command';
 import { includeCommandContent } from './workflow-discovery/command-scan';
+import type { RunModelStart } from './dag/capability-preflight';
+import type { ResolvedAiProfile } from './model-validation';
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -232,4 +235,97 @@ export function commandBodies(
           ),
     ])
   );
+}
+
+type RunState = { status: WorkflowRunStatus; metadata: Record<string, unknown> };
+
+/** A run paused at a gate whose author declared `ship` and `rework`: answered by respond only. */
+export const AUTHORED_DECISIONS_GATE_RUN: RunState = {
+  status: 'paused',
+  metadata: {
+    approval: {
+      type: 'approval',
+      nodeId: 'review',
+      message: 'Ship it?',
+      decisionsAuthored: true,
+      decisions: [{ id: 'ship' }, { id: 'rework' }],
+    },
+  },
+};
+
+/**
+ * Run states whose attention every surface prints through `runAttentionLines`, by name: chat,
+ * `manage_run` and the CLI each assert the same lines from these.
+ */
+export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
+  ['a gate with authored decisions', AUTHORED_DECISIONS_GATE_RUN],
+  [
+    'a stalled tool call',
+    {
+      status: 'running',
+      metadata: {
+        tool_call_attention: [
+          {
+            streamId: 's1',
+            nodeId: 'build',
+            provider: 'claude',
+            toolCallId: 't1',
+            name: 'Bash',
+            startedAt: '2026-06-01T00:00:00.000Z',
+            lastProgressAt: '2026-06-01T00:00:00.000Z',
+            raisedAt: '2026-06-01T00:05:00.000Z',
+            thresholdMs: 60_000,
+          },
+        ],
+      },
+    },
+  ],
+  [
+    'an operator pause',
+    {
+      status: 'paused',
+      metadata: {
+        pause_cause: 'operator',
+        operator_pause: {
+          requested: { by: null, via: 'cli', at: '2026-06-01T00:00:00.000Z' },
+          pausedAt: '2026-06-01T00:01:00.000Z',
+        },
+      },
+    },
+  ],
+  [
+    'a usage-limit wait',
+    {
+      status: 'paused',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'build',
+          kind: 'quota',
+          pauseId: 'pause-1',
+          waitingSince: '2026-06-01T00:00:00.000Z',
+          resumeAt: '2026-06-01T01:00:00.000Z',
+        },
+      },
+    },
+  ],
+];
+
+/** A run's model start where only the workflow-level provider, and optionally a profile, is set. */
+export function runStart(
+  provider: string | undefined,
+  aiProfile?: ResolvedAiProfile
+): RunModelStart {
+  return {
+    scope: {
+      provider,
+      providerOrigin: 'workflow',
+      model: undefined,
+      preset: undefined,
+      tier: undefined,
+      effort: undefined,
+    },
+    assistantModels: {},
+    aiProfile,
+  };
 }

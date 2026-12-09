@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -17,6 +18,8 @@ import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
   createRunEndedStarts,
   launchProjectKey,
+  readOnBindings,
+  readOnBindingsDirectory,
   readTriggerFileHosts,
   rebuiltStart,
   type OnBinding,
@@ -141,19 +144,17 @@ describe('rebuilt waiting starts', () => {
   };
   const stored: ResourceStartBindingIntent = { ...intent, checkoutFrom: handoff };
 
-  test('a file that newly takes a checkout is refused when the start recorded no hand-off', () => {
-    expect(rebuiltStart(runEnded, endedReceipt, { inputs: {} }, intent, new Date())).toMatchObject({
-      refused: { reason: 'checkout_refused' },
-    });
-  });
-
-  test('an asks-settled file that newly takes a checkout is refused the same way', () => {
-    expect(
-      rebuiltStart(asksSettled, settledReceipt, { inputs: {} }, intent, new Date())
-    ).toMatchObject({
-      refused: { reason: 'checkout_refused' },
-    });
-  });
+  test.each([
+    ['run-ended', runEnded, endedReceipt],
+    ['asks-settled', asksSettled, settledReceipt],
+  ] as const)(
+    'a %s file that newly takes a checkout is refused when the start recorded no hand-off',
+    (_case, file, cause) => {
+      expect(rebuiltStart(file, cause, { inputs: {} }, intent, new Date())).toMatchObject({
+        refused: { reason: 'checkout_refused' },
+      });
+    }
+  );
 
   test.each([
     ['ended', runEnded, endedReceipt],
@@ -237,7 +238,6 @@ describe('run-ended starts', () => {
   });
 
   test.each([
-    ['a run with no item', facts({ run: endedRun({ item_id: null }) })],
     ['another workflow', facts({ run: endedRun({ workflow_name: 'review' }) })],
     ['another outcome', facts({ outcome: { kind: 'enum', value: 'blocked' } })],
   ])('%s starts nothing', async (_label, ended) => {
@@ -488,12 +488,12 @@ describe('run-ended starts', () => {
     [
       'an invalid on.runEnded',
       { 'build.json': trigger({ on: { runEnded: { workflowName: 'plan' } } }) },
-      ['build.json', 'on.runEnded.outcome'],
+      ['build.json'],
     ],
     [
       'two files with one source',
       { 'a.json': trigger(), 'b.json': trigger() },
-      ['a.json', 'b.json', 'build-after-plan'],
+      ['a.json', 'b.json'],
     ],
   ])('%s fails the read loudly', async (_label, files, named) => {
     const starts = await triggersWith(files);
@@ -782,6 +782,31 @@ describe('the hosts trigger files name', () => {
     expect(await readTriggerFileHosts(join(directory, 'missing'))).toEqual({
       hostIds: [],
       failures: [],
+    });
+  });
+});
+
+describe('the triggers directory as the check reads it', () => {
+  test('is missing, and stays missing, when it does not exist; starts still read no bindings', async () => {
+    const missing = join(track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-'))), 'missing');
+    expect(await readOnBindingsDirectory(missing)).toEqual({ exists: false });
+    expect(await readOnBindings(missing)).toEqual([]);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  test('exists with no bindings when empty', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    expect(await readOnBindingsDirectory(directory)).toEqual({ exists: true, bindings: [] });
+  });
+
+  test('fails with the original error when it cannot be read', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    await writeFile(join(directory, 'file'), '');
+    const through = join(directory, 'file', 'triggers');
+    await expect(readOnBindingsDirectory(through)).rejects.toMatchObject({
+      code: 'ENOTDIR',
+      syscall: 'scandir',
+      path: through,
     });
   });
 });

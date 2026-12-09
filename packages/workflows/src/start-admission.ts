@@ -1,17 +1,17 @@
 /**
  * The one decision whether a start may run now. A store reads the facts under its locks and
- * asks `decideStart`, so the order of what holds a start is written here:
+ * asks `decideStart`, so the order of what holds a start is written only here:
  *
  * install hold → item → older request of the same host → checkout → resource → run limit
  *
  * A fact that does not apply to a caller is absent, and its step is skipped. Refusals that
- * belong to one path (a run no longer pending, a start limit, a promised branch) stay with
- * that path, before the decision. A binding start, a hand start's slot and each start of a
- * host's queue walk (`decideHostStarts`) decide here; a pending run's claim and a failed or
- * paused run's resume still apply their own checks.
+ * belong to one path (a run no longer pending, retired files, a released or moved checkout, a
+ * revoked admission, a start limit, a promised branch) stay with that path. The run limit
+ * comes last: it clears by itself, and the run a start waits for often frees the rest.
  */
 import { checkoutHolder } from './checkout-keys';
 import {
+  compareCapacityWaiters,
   hasPriority,
   queuedItemHolder,
   runnableQueue,
@@ -22,6 +22,11 @@ import {
 } from './resource-start-store';
 import { readAdmissionCheckoutGuard, type InstallHold } from './schemas/resource-start';
 import type { RunLimit } from './schemas/run-limit';
+import {
+  readCapacityWait,
+  type RunResumableStatus,
+  type WorkflowRun,
+} from './schemas/workflow-run';
 
 /** The start on its resource, with the resource as its store read it under the slot's lock. */
 export interface ResourceFacts {
@@ -46,10 +51,26 @@ export type RunLimitFact =
   | { unreadable: unknown }
   | (RunLimit & { oldest?: string; ahead?: readonly Pick<QueuedStart, 'id' | 'itemId'>[] });
 
+/**
+ * An admitted resumable run taking a unit of its resource back, with the resource as its
+ * store read it under the slot's lock.
+ */
+export interface ResumeFacts {
+  slot: ResourceSlotOccupancy;
+  run: Pick<WorkflowRun, 'id' | 'metadata'> & { status: RunResumableStatus };
+}
+
 export interface StartFacts {
   /** The install hold, null when none is set. */
   hold?: InstallHold | null;
+  /** For a run that exists (a claim or a resume): the live run holding its item, if any. */
+  itemHolder?: string;
+  /** For a run that exists: the live run holding its checkout (`decideCheckout`), if any. */
+  checkoutHolder?: string;
+  /** A new start on its resource. */
   resource?: ResourceFacts;
+  /** A resume on its admitted resource. */
+  resume?: ResumeFacts;
   runLimit?: RunLimitFact;
 }
 
@@ -60,49 +81,89 @@ export type StartHeldBy =
   | { holds: 'run-limit'; runLimit: RunLimit; blocker: ResourceBlocker | null };
 
 /** What keeps the start described by `facts` from running now, or null when it may run. */
-export function decideStart(facts: { resource: ResourceFacts }): StartBlocker | null;
+export function decideStart(
+  facts: StartFacts & { hold?: undefined; runLimit?: undefined }
+): StartBlocker | null;
 export function decideStart(facts: StartFacts): StartHeldBy | null;
 export function decideStart(facts: StartFacts): StartHeldBy | null {
   if (facts.hold) return { holds: 'install', hold: facts.hold };
-  const resource = facts.resource && resourceBlocker(facts.resource);
-  if (resource) return resource;
-  return facts.runLimit ? runLimitHold(facts.runLimit, facts.resource) : null;
+  const start = facts.resource;
+  if (start && !start.queued) {
+    readAdmissionCheckoutGuard(start.launch);
+    if (start.slot.queueError) throw start.slot.queueError;
+  }
+  const held = itemTurnOrCheckout(facts, start) ?? slotHolder(facts, start);
+  if (held) return held;
+  return facts.runLimit ? runLimitHold(facts.runLimit, start) : null;
 }
 
 /**
- * The item, turn, checkout and slot steps. A live run of the same workflow on the start's item
- * holds it whatever the capacity or queue: one item is worked by one run of a workflow at a
- * time. An older request of the same host that could run keeps FIFO even when a slot is free:
- * that host is acting now, and its own queue goes first. A start on an item with priority
+ * The item, turn and checkout steps. A live run of the same workflow on the start's item holds
+ * it whatever the capacity or queue: one item is worked by one run of a workflow at a time. An
+ * older request of the same host that could run keeps FIFO even when a slot is free: that host
+ * is acting now, and its own queue goes first. A start on an item with priority
  * (`hasPriority`) is held only by an older priority request, and passes ordinary ones. A
  * request of another host waits only for that host to drain it, so it holds nothing here.
  */
-function resourceBlocker({
-  slot,
-  launch,
-  hostId,
-  itemId,
-  queued,
-}: ResourceFacts): StartBlocker | null {
-  if (!queued) {
-    readAdmissionCheckoutGuard(launch);
-    if (slot.queueError) throw slot.queueError;
-  }
-  const itemRun = queuedItemHolder(slot.heldItems, { launch, itemId });
-  if (itemRun !== undefined) return { kind: 'run', id: itemRun, holds: 'item' };
-  if (!queued) {
-    const priority = hasPriority(slot, itemId);
+function itemTurnOrCheckout(
+  facts: StartFacts,
+  start: ResourceFacts | undefined
+): StartBlocker | null {
+  const item = facts.itemHolder ?? (start && queuedItemHolder(start.slot.heldItems, start));
+  if (item !== undefined) return { kind: 'run', id: item, holds: 'item' };
+  if (start && !start.queued) {
+    const { slot, hostId } = start;
+    const priority = hasPriority(slot, start.itemId);
     const older = runnableQueue(slot).find(
-      start => start.hostId === hostId && (!priority || hasPriority(slot, start.itemId))
+      other => other.hostId === hostId && (!priority || hasPriority(slot, other.itemId))
     );
     if (older) return { kind: 'request', id: older.id, holds: 'turn' };
   }
-  const holder = checkoutHolder(slot, launch);
-  if (holder !== undefined) return { kind: 'run', id: holder, holds: 'checkout' };
-  const first = slot.holders[0] ?? slot.waiters[0];
-  return first && slot.holders.length + slot.waiters.length >= slot.capacity
-    ? { kind: 'run', id: first.id, holds: 'slot' }
-    : null;
+  const checkout = facts.checkoutHolder ?? (start && checkoutHolder(start.slot, start.launch));
+  return checkout === undefined ? null : { kind: 'run', id: checkout, holds: 'checkout' };
+}
+
+/** The resource step: a new start's slot, or a resume's (`resumeSlotHolder`). */
+function slotHolder(facts: StartFacts, start: ResourceFacts | undefined): StartBlocker | null {
+  let blocker: ResourceBlocker | null = null;
+  if (start) {
+    const { slot } = start;
+    const first = slot.holders[0] ?? slot.waiters[0];
+    if (first && slot.holders.length + slot.waiters.length >= slot.capacity)
+      blocker = { kind: 'run', id: first.id };
+  } else if (facts.resume) blocker = resumeSlotHolder(facts.resume);
+  return blocker && { ...blocker, holds: 'slot' };
+}
+
+/**
+ * What keeps an admitted failed or paused run from taking its slot back. A paused run that
+ * still holds its slot keeps it. A paused run that gave its slot back never lost its
+ * admission, so it waits only for holders and for waiters refused before it, never for queued
+ * new starts. A failed run's claim ended, so its resume is a new decision and must not pass
+ * any promised work: a waiter the slot cannot also fit, or a queued request of any host that
+ * could run.
+ */
+function resumeSlotHolder({ slot, run }: ResumeFacts): ResourceBlocker | null {
+  if (slot.queueError) throw slot.queueError;
+  const others = slot.holders.filter(holder => holder.id !== run.id);
+  if (others[0] && others.length >= slot.capacity) return { kind: 'run', id: others[0].id };
+  if (others.length < slot.holders.length) return null;
+  if (run.status === 'paused') {
+    const own = readCapacityWait(run.metadata);
+    const ahead = slot.waiters.filter(
+      waiter =>
+        waiter.id !== run.id &&
+        (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
+    );
+    return ahead[0] && others.length + ahead.length >= slot.capacity
+      ? { kind: 'run', id: ahead[0].id }
+      : null;
+  }
+  const waiter = slot.waiters[0];
+  if (waiter && others.length + slot.waiters.length >= slot.capacity)
+    return { kind: 'run', id: waiter.id };
+  const queued = runnableQueue(slot)[0];
+  return queued ? { kind: 'request', id: queued.id } : null;
 }
 
 /**

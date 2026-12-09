@@ -8,7 +8,9 @@
  * (`scripts/generate-codex-protocol.ts`). Users run their own Codex version, so the
  * provider reads only the fields it needs from what arrives.
  */
+import { settlesWithin } from '../shared/settles-within';
 import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
+import type { GetAuthStatusResponse } from './protocol/GetAuthStatusResponse';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { delimiter } from 'node:path';
 import { createLogger } from '@archon/paths';
@@ -158,23 +160,6 @@ function describeEnd(end: ConnectionEnd): string {
   }
 }
 
-/** Whether `promise` settles within `ms`. A rejection counts as settled. */
-export async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<false>(resolve => {
-    timer = setTimeout(() => {
-      resolve(false);
-    }, ms);
-  });
-  const settled = promise.then(
-    () => true as const,
-    () => true as const
-  );
-  const result = await Promise.race([settled, timeout]);
-  clearTimeout(timer);
-  return result;
-}
-
 function parseObjectFrame(line: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(line);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -306,6 +291,10 @@ export class AppServerConnection {
 
   /** Sends a request and resolves with its result, or rejects with a {@link JsonRpcError}. */
   request(method: 'account/read', params: ParamsOf<'account/read'>): Promise<GetAccountResponse>;
+  request(
+    method: 'getAuthStatus',
+    params: ParamsOf<'getAuthStatus'>
+  ): Promise<GetAuthStatusResponse>;
   request<M extends Method>(method: M, params: ParamsOf<M>): Promise<unknown>;
   request<M extends Method>(method: M, params: ParamsOf<M>): Promise<unknown> {
     if (this.endedWith) return Promise.reject(this.closedError(this.endedWith));
@@ -476,6 +465,8 @@ export class AppServerConnection {
     if (this.closing) return;
     this.closing = true;
     clearTimeout(this.drainTimer);
+    // This stop follows an observed exit, so the group id may already belong to an
+    // unrelated process. It stays until issue 7039 holds the group id for the stop.
     if (
       end.kind === 'exited' &&
       this.child.pid !== undefined &&
