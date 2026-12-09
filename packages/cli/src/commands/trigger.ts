@@ -47,7 +47,7 @@ import {
   DETACHED_RUN_OWNER_ENV,
 } from '../utils/detached-run-control';
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
-import { addTriggerFile } from '../triggers/add-trigger-file';
+import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { fireConfig } from '../triggers/fire-binding-check';
 import { cliRunAsUser } from '../utils/cli-run-as';
@@ -706,6 +706,13 @@ async function addTrigger(args: string[]): Promise<void> {
   await writeJsonLine({ added: await addTriggerFile(resolve(file), getTriggersPath()) });
 }
 
+async function removeTrigger(args: string[]): Promise<void> {
+  const [id, ...rest] = args;
+  if (id === undefined || rest.length > 0)
+    throw new Error('Usage: archon trigger remove <binding-id>');
+  await writeJsonLine({ removed: await removeTriggerFile(id, getTriggersPath()) });
+}
+
 export interface TriggerDependencies {
   /** Hands an admitted request to its executor; by default `trigger execute` in this process. */
   dispatch?: TriggerDispatch;
@@ -742,6 +749,8 @@ export async function triggerCommand(
       return triggerList(host, options);
     case 'add':
       return addTrigger(args);
+    case 'remove':
+      return removeTrigger(args);
     case 'check':
       return checkTriggers(host, dependencies.schedules ?? {}, {
         requireBindings: options.requireBindings === true,
@@ -768,7 +777,7 @@ export async function triggerCommand(
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:
       throw new Error(
-        'Usage: archon trigger <fire|drain|execute|list|add|check|inspect|withdraw|recover-preparation|schedule|whoami>'
+        'Usage: archon trigger <fire|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
       );
   }
 }

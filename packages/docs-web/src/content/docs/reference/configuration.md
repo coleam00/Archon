@@ -279,6 +279,8 @@ CLI commands do not start chat plugins, so CLI cleanup keeps the workspaces of a
 
 `concurrency.resources.<resource>: N` sets how many runs may hold a resource at once, for a workflow that declares `resource:` and for trigger bindings. It wins over the capacity a start declares (a binding's `capacity`, or a workflow's `resource: { name, capacity }` for a hand start or a binding that sets none), which wins over the engine default of 1. Admission re-reads it at every start, drain and resume, so a change applies to the next admission, and lowering it never ends a run that holds a slot. A value that is not a positive integer, or a config file that cannot be parsed, refuses resource admissions with an error naming the problem. See [Choose a resource, capacity, and overlap policy](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy).
 
+This is where a machine's own number for a pack's resource belongs, such as more check runs at once on a larger machine: the pack's trigger files then stay exactly what [`pack bindings --apply`](/reference/cli/#apply-a-packs-bindings) writes. A key is the slot name `pack graph` shows; a name that no binding or workflow uses is accepted and never applies, and nothing reports it.
+
 ## Run limit
 
 `concurrency.runs: N` sets how many run trees the install executes at once, whatever their workflow, resource, binding or project. A run tree is a top-level run with its `workflow:` sub-runs. Without the setting there is no limit. Set it to what the machine can carry: a resource's capacity limits one stage, and only this number limits the machine.

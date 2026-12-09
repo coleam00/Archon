@@ -68,7 +68,7 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'bindings',
       spec: 'pack bindings <pack>',
       description:
-        "Write a pack's recommended trigger bindings as files for one repository;\nregisters and schedules nothing. Needs --repo; prints each default it uses",
+        "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also register its run-ended and asks-settled set. Needs --repo; prints each default it uses",
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
         {
@@ -104,7 +104,17 @@ export const operatorHelp: HelpGroup = {
           spec: '--labellers <login,...>',
           description: 'Only these forge logins start the label bindings written',
         },
-        { spec: '--force', description: 'Replace binding files that already exist' },
+        {
+          spec: '--apply',
+          description:
+            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended and asks-settled files for --repo: add, replace and remove its own files; a hand-written file is never removed",
+        },
+        { spec: '--dry-run', description: 'With --apply: print the plan and write nothing' },
+        {
+          spec: '--force',
+          description:
+            'Replace binding files that already exist; with --apply, also hand-written trigger files at the paths the pack writes',
+        },
       ],
     },
     { command: 'chat', spec: 'chat <message>', description: 'Send a message to the orchestrator' },
@@ -182,6 +192,13 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'add',
       spec: 'trigger add <file>',
       description: 'Place a trigger file in ARCHON_HOME/triggers without exposing a partial copy',
+    },
+    {
+      command: 'trigger',
+      subcommand: 'remove',
+      spec: 'trigger remove <binding-id>',
+      description:
+        'Remove the trigger file with this binding id; work it already started keeps running',
     },
     {
       command: 'trigger',
