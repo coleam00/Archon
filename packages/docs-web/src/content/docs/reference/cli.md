@@ -329,39 +329,40 @@ archon version
 
 ### `update`
 
-Update an install that runs from a source checkout without breaking running work. It runs the steps of [update without breaking running work](/getting-started/updating/#update-without-breaking-running-work) in order, and stops at the first step that fails:
+Update an install that runs from a source checkout without breaking running work. Run it from that checkout: Archon reads its settings from the directory you run it in, so from anywhere else it refuses. It runs the steps of [update without breaking running work](/getting-started/updating/#update-without-breaking-running-work) in order, and stops at the first step that fails:
 
-1. **preflight** reads only. It refuses a checkout with local changes, a target that is not a fast-forward of the checkout, a detached HEAD or a branch with no upstream when `--ref` is not given, and PostgreSQL without `--database-backed-up`. It fetches (not in a dry run), and reads the install hold, the live runs, the wake job, the pack sources the trigger files name, and a running `archon serve` or hand-started wake watch.
-2. **hold** sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
+1. **preflight** only reads: it opens the database read-only (a SQLite database that does not exist yet stays absent) and moves no git ref. It refuses a checkout with local changes, PostgreSQL without `--database-backed-up`, a wake job the scheduler has not loaded, and a trigger file that does not read. Then it resolves the target: `--ref` names a commit the checkout already knows; without it, the upstream of the checkout's branch is read from its remote with `git ls-remote`, and its objects are fetched without writing `FETCH_HEAD` or a remote-tracking ref. A detached HEAD, or a branch with no upstream, needs `--ref`. A target that is not a fast-forward of the checkout is refused. Last, it reads the install hold, the live runs and a running `archon serve`. A database last opened by another Archon version is refused rather than upgraded.
+2. **hold** opens the install for writes and sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
 3. **drain** waits up to `--wait-minutes` for live runs to end on their own. A run is live while it is `running` or `pending`; a start the hold keeps, such as a waiting hand start or a queued start, is not. Paused runs stay paused. Nothing is cancelled.
 4. **backup** copies the SQLite database to `archon-<time>-<commit>.db` in `--backup-dir` and requires `PRAGMA quick_check` on the copy to print `ok`.
-5. **fast-forward** checks once more that no run is live, then moves the checkout with `git merge --ff-only`.
+5. **fast-forward** checks once more that no run is live, updates the upstream's remote-tracking ref, then moves the checkout with `git merge --ff-only`.
 6. **install** runs `bun install --frozen-lockfile`.
-7. **doctor**, **trigger-check** and **validate** run `archon doctor`, `archon trigger check` and `archon validate workflows` with the checkout's new code, in the checkout and for each pack source. Every check runs; its exit code decides it.
-8. **wake-restart** waits for an installed wake job to record a pass from a new process: its watch exits when the code changes, and its scheduler starts it again.
-9. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the time it was set). It then starts what the hold kept, like `archon hold lift`.
+7. **doctor**, **trigger-check** and **validate** run `archon doctor`, `archon trigger check` and `archon validate workflows` with the checkout's new code, in the checkout and, for each pack source, in the project its binding launches in. Every check runs; its exit code decides it.
+8. **wake-restart** waits for an installed wake job to record a successful pass from a new process after the install: its watch exits when the code changes, and its scheduler starts it again. A failed pass keeps it waiting, up to two minutes.
+9. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the time it was set). The lift is the update's last write.
+10. **start-held** starts what the hold kept, like `archon hold lift`. If a host does not drain, the hold is already lifted; the step names the `archon trigger drain` command to run.
 
-When a step after the hold fails, the hold stays set, and the report names the step and what to do next. `archon update` never restarts `archon serve` or a wake watch you started; it names each with its pid so you can restart it.
+When a step before the lift fails, the hold this update set stays set, and the report names the step; fix it, then lift the hold with `archon hold lift` (an update run again keeps a hold that is already set). `archon update` never restarts `archon serve` or an archon process you started by hand, such as `workflow wake --watch`; it names them so you can restart them.
 
-On a Homebrew, quick-installer or Docker install, `archon update` changes nothing and prints the commands that update that install, from [Updating Archon](/getting-started/updating/).
+On a Homebrew, quick-installer or Docker install, `archon update` reads and changes nothing and prints the commands that update that install, from [Updating Archon](/getting-started/updating/).
 
 ```bash
-archon update --dry-run          # print the plan; change nothing, not even a fetch
-archon update                    # update to the upstream of the checkout's branch
-archon update --ref origin/main  # update to another commit
+archon update --dry-run                                   # print the plan; change nothing, not even a fetch
+archon update                                             # update to the upstream of the checkout's branch
+git fetch origin main && archon update --ref origin/main  # update to another commit
 ```
 
 | Option | Effect |
 |---|---|
 | `--dry-run` | Print the plan from local refs; no fetch and no write |
-| `--ref <ref>` | The commit to move to. Default: the upstream of the checkout's branch |
+| `--ref <ref>` | A commit the checkout knows to move to. Default: the upstream of the checkout's branch, read from its remote |
 | `--backup-dir <dir>` | Where the SQLite backup goes. Default: `$ARCHON_HOME/backups` |
 | `--database-backed-up` | PostgreSQL: you took a backup with `pg_dump` or your provider; the update cannot take one |
 | `--wait-minutes <n>` | How long to wait for live runs to end. Default: 60 |
 | `--workflow-source <path>` | Also validate the workflows of this pack source |
 | `--json` | Print the report as one JSON object |
 
-It exits 0 when the checkout was updated or was already at the target, and 1 otherwise. With `--json` the report on a source install has `ok`, `dryRun`, `installKind` (`source`), `checkout`, `from`, `target`, `targetRef`, `hold` (`before`, `setByThisUpdate` and `liftedByThisUpdate`), `steps` (each with `name`, `status` of `done`, `failed`, `skipped` or `planned`, `summary`, and for a command the tail of its output as `output`), `restart` (each `{ "kind": "serve", "pid", "port" }` or `{ "kind": "watch", "pid" }`) and `message`. On any other install it has `ok: false`, `installKind`, `instead` (the commands to run) and `message`. The report is printed only; the backup is the one file the update writes.
+It exits 0 when the checkout was updated and every step passed, or was already at the target, and 1 otherwise. With `--json` the report on a source install has `ok`, `dryRun`, `installKind` (`source`), `checkout`, `from`, `target`, `targetRef`, `hold` (`before`, `setByThisUpdate` and `liftedByThisUpdate`), `steps` (each with `name`, `status` of `done`, `failed`, `skipped` or `planned`, `summary`, and for a command the tail of its output as `output`), `restart` (`{ "kind": "serve", "pid", "port" }` for a running server, and always `{ "kind": "hand-started" }` for the archon processes you started yourself) and `message`. On any other install it has `ok: false`, `installKind`, `instead` (the commands to run) and `message`. The report is printed only; the backup is the one file the update writes.
 
 ### `telemetry`
 

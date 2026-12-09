@@ -1,4 +1,4 @@
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import { describeHolds, type Hold, type Holds } from '@archon/workflows/schemas/hold';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/run-status';
@@ -10,13 +10,30 @@ export type StatusHeldStart =
   | { kind: 'run'; runId: string; workflow: string; holds: Hold[] };
 
 /**
+ * The store reads held starts and live runs take. A `WorkflowHost` carries them; so does a
+ * bare store, which `archon update` reads before it may open an execution host.
+ */
+export interface HeldStartsReader {
+  deps: {
+    store: Pick<
+      IWorkflowStore,
+      | 'listHolds'
+      | 'listWorkflowRuns'
+      | 'getResourceStartRequest'
+      | 'holdsKeeping'
+      | 'listHeldStarts'
+    >;
+  };
+}
+
+/**
  * The holds and allows set, and the starts they keep now, none while no hold is set. Trigger
  * and queued starts are listed install-wide, each placed by its own checkout or launch. A hand
  * start is a pending top-level run in scope that nothing admitted; it waits in its own process
  * until no hold keeps it.
  */
 export async function readHeldStarts(
-  host: WorkflowHost,
+  host: HeldStartsReader,
   codebaseId: string | undefined
 ): Promise<{ holds: Holds; heldStarts: StatusHeldStart[] }> {
   const { store } = host.deps;
@@ -41,7 +58,7 @@ export async function readHeldStarts(
  * newest first, so a cut would drop the oldest.
  */
 async function listAllRuns(
-  host: WorkflowHost,
+  host: HeldStartsReader,
   status: [WorkflowRunStatus, ...WorkflowRunStatus[]],
   codebaseId?: string
 ): Promise<DashboardRunsResult['runs']> {
@@ -62,7 +79,7 @@ async function listAllRuns(
  * they go on only when answered.
  */
 export async function listLiveRuns(
-  host: WorkflowHost
+  host: HeldStartsReader
 ): Promise<{ live: string[]; paused: number }> {
   const { heldStarts } = await readHeldStarts(host, undefined);
   const held = new Set(

@@ -119,32 +119,15 @@ function startKey(start: HeldStart): string {
   return start.kind === 'trigger' ? `${start.receiptId}/${start.bindingId}` : start.requestId;
 }
 
-/** What a lift opened and drained: `hold lift`'s answer, and the update's lift step. */
-export interface LiftAndDrain {
-  lift: HoldLift;
-  drainedHosts: string[];
-  /** One per host whose drain failed, and one per trigger file that did not read (no host). */
-  failures: { hostId?: string; error: string }[];
-  /** Hosts no trigger file here names whose work waits; each host's own drain starts it. */
-  elsewhere: string[];
-  /** Starts the lifted hold kept that another hold still keeps. */
-  stillHeld: HeldStart[];
-}
-
-/**
- * Lift what `target` has set (`expected`: only the hold set at that time, see
- * `IResourceStartStore.liftHold`) and drain each host this install's trigger files name, so
- * the starts the hold kept start now.
- */
-export async function liftHoldAndDrain(
+async function liftHold(
   host: WorkflowHost,
-  target: HoldTarget,
-  dispatch: TriggerDispatch,
-  expected?: { setAt: string }
-): Promise<LiftAndDrain> {
+  options: HoldOptions,
+  dispatch: TriggerDispatch
+): Promise<number> {
   const { store } = host.deps;
+  const target = await holdTarget(host, options);
   const before = await store.listHeldStarts();
-  const lift = await store.liftHold(target, expected);
+  const lift: HoldLift = await store.liftHold(target);
   // Lifting a hold opens what it kept; an allow lifted only holds more, so nothing to drain.
   const opened = lift.lifted === 'hold';
   // Drained after the lift, so a start held until the last moment is not left for a later pass.
@@ -175,28 +158,18 @@ export async function liftHoldAndDrain(
       )
     ),
   ];
-  return { lift, drainedHosts: hostIds, failures, elsewhere, stillHeld };
+  if (options.json)
+    await writeJsonLine({ ...lift, drainedHosts: hostIds, failures, elsewhere, stillHeld });
+  else console.log(liftText(target, lift, hostIds, elsewhere, stillHeld));
+  for (const failure of failures) process.stderr.write(`${drainFailureAdvice(failure)}\n`);
+  return failures.length === 0 ? 0 : 1;
 }
 
-/** The operator's next step for a drain failure after a lift. */
-export function drainFailureAdvice(failure: LiftAndDrain['failures'][number]): string {
+/** What the operator runs when a drain after a lift failed. `archon update` names it too. */
+export function drainFailureAdvice(failure: { hostId?: string; error: string }): string {
   return failure.hostId === undefined
     ? `The hold is lifted, but a trigger file did not read: ${failure.error}. Fix it, then run archon trigger drain --host <host> for the host it names.`
     : `The hold is lifted, but draining host ${failure.hostId} failed: ${failure.error}. Retry with: archon trigger drain --host ${failure.hostId}`;
-}
-
-async function liftHold(
-  host: WorkflowHost,
-  options: HoldOptions,
-  dispatch: TriggerDispatch
-): Promise<number> {
-  const target = await holdTarget(host, options);
-  const result = await liftHoldAndDrain(host, target, dispatch);
-  const { lift, drainedHosts, failures, elsewhere, stillHeld } = result;
-  if (options.json) await writeJsonLine({ ...lift, drainedHosts, failures, elsewhere, stillHeld });
-  else console.log(liftText(target, lift, drainedHosts, elsewhere, stillHeld));
-  for (const failure of failures) process.stderr.write(`${drainFailureAdvice(failure)}\n`);
-  return failures.length === 0 ? 0 : 1;
 }
 
 function liftText(

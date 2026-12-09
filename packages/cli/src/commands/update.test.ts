@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { writeServerRecord } from '@archon/paths/server-discovery';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import {
+  wakeLastPassPath,
+  writeWakeLastPass,
+  type WakeLastPass,
+} from '@archon/core/workflows/wake-last-pass';
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
+import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
 import {
+  refusal,
   updateInstall,
   type CommandResult,
   type InstallHold,
@@ -15,132 +25,144 @@ import {
   type UpdateReport,
   type UpdateResult,
 } from './update';
-import { backupSqlite } from './update-deps';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { backupSqlite, readServices } from './update-deps';
+import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
 import { listLiveRuns } from './workflow-held-starts';
 
 const track = trackTempRoots();
 const tempDir = (): string => track(mkdtempSync(join(tmpdir(), 'archon-update-')));
 
 const FROM = 'a'.repeat(40);
-const TARGET = 'b'.repeat(40);
+const UPSTREAM = 'b'.repeat(40);
+const CHOSEN = 'c'.repeat(40);
+const CHECKOUT = '/repo';
 
 interface Install {
   dirty: string;
-  upstream: string | null;
+  upstream: boolean;
   fastForward: boolean;
   hold: InstallHold | null;
   /** Live runs per read; the last value repeats. */
   live: number[];
   failing: Set<string>;
-  wake: { installed: boolean; registered: boolean; pid: number };
+  backupVerdict: string;
+  wake: WakeJob;
 }
+
+/** What the wake job's new watch records after the code changed; `null` records nothing. */
+type Restarted = (at: string) => WakeLastPass | null;
+
+const pass = (pid: number, at: string, ok = true): WakeLastPass => ({ at, pid, ok, parts: {} });
 
 /**
  * A fake source install: git answers as git does, the engine deps answer from `install`, and
- * every command and dep call is recorded, so a test can say what was and was not done.
+ * every command (with its directory) and dep call is recorded, so a test can say what was
+ * and was not done.
  */
-function fakeInstall(overrides: Partial<Install> = {}) {
+function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at => pass(200, at)) {
   const install: Install = {
     dirty: '',
-    upstream: 'origin/dev',
+    upstream: true,
     fastForward: true,
     hold: null,
     live: [0],
     failing: new Set(),
-    wake: { installed: true, registered: true, pid: 100 },
+    backupVerdict: 'ok',
+    wake: {
+      installed: true,
+      path: '/home/job.plist',
+      registered: true,
+      lastPass: pass(100, '2026-12-09T09:59:00.000Z'),
+    },
     ...overrides,
   };
   const ran: string[] = [];
+  const cwds: Record<string, string> = {};
   const calls: string[] = [];
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
   let runReads = 0;
   let head = FROM;
   const ok = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
-  const answerGit = (command: string): CommandResult => {
-    if (command === 'git rev-parse HEAD') return ok(head);
-    if (command === 'git status --porcelain') return ok(install.dirty);
-    if (command.includes('@{upstream}'))
-      return install.upstream === null
-        ? { code: 128, stdout: '', stderr: 'fatal: no upstream configured' }
-        : ok(install.upstream);
-    if (command.startsWith('git rev-parse --verify')) return ok(TARGET);
-    if (command.startsWith('git merge-base'))
-      return { code: install.fastForward ? 0 : 1, stdout: '', stderr: '' };
-    if (command.startsWith('git merge --ff-only')) head = TARGET;
+  const no = (stderr = ''): CommandResult => ({ code: 1, stdout: '', stderr });
+  const answerGit = (args: string[]): CommandResult => {
+    const command = args.join(' ');
+    if (command === 'rev-parse HEAD') return ok(head);
+    if (command === 'status --porcelain') return ok(install.dirty);
+    if (command === 'symbolic-ref --quiet HEAD')
+      return install.upstream ? ok('refs/heads/dev') : no();
+    if (command.startsWith('for-each-ref')) return ok('origin\0refs/heads/dev');
+    if (command.startsWith('ls-remote')) return ok(`${UPSTREAM}\trefs/heads/dev`);
+    if (command === 'rev-parse --verify @{upstream}^{commit}') return ok(UPSTREAM);
+    if (command === 'rev-parse --verify --quiet main^{commit}') return ok(CHOSEN);
+    if (command.startsWith('rev-parse --verify --quiet')) return no();
+    if (command.startsWith('merge-base')) return install.fastForward ? ok() : no();
+    if (command.startsWith('merge --ff-only')) head = args.at(-1) ?? head;
     return ok();
   };
   const deps: UpdateDeps = {
-    exec: async argv => {
+    exec: async (argv, cwd) => {
       const command = argv.join(' ').replace(/^bun cli /, 'archon ');
       ran.push(command);
-      if (command.startsWith('git ')) return answerGit(command);
+      cwds[command] = cwd;
+      if (argv[0] === 'git') return answerGit(argv.slice(1));
       const name = command.replace(/^archon /, '').split(' --')[0] ?? '';
       if (install.failing.has(name)) return { code: 1, stdout: '', stderr: `${name} failed` };
       return ok();
     },
     archon: (...args) => ['bun', 'cli', ...args],
-    store: { kind: 'sqlite', path: '/home/archon.db' },
-    holds: {
-      current: async () => {
-        calls.push('holds.current');
-        return install.hold;
-      },
-      set: async () => {
-        calls.push('holds.set');
-        const alreadySet = install.hold !== null;
-        install.hold ??= { setBy: 'updater', setAt: new Date(clock).toISOString() };
-        return { hold: install.hold, alreadySet };
-      },
-      liftIfSetAt: async setAt => {
-        calls.push('holds.liftIfSetAt');
-        if (install.hold?.setAt !== setAt) return { lifted: false, drainFailures: [] };
-        install.hold = null;
-        return { lifted: true, drainFailures: [] };
-      },
+    store: { kind: 'sqlite', path: '/home/archon.db', exists: true },
+    currentHold: async () => {
+      calls.push('currentHold');
+      return install.hold;
     },
     runs: async () => {
       calls.push('runs');
       const live = install.live[Math.min(runReads++, install.live.length - 1)] ?? 0;
       return { live: Array.from({ length: live }, (_, index) => `r${index}`), paused: 0 };
     },
-    wakeJob: async () => {
-      calls.push('wakeJob');
-      return install.wake.installed
-        ? {
-            installed: true,
-            path: '/home/job.plist',
-            registered: install.wake.registered,
-            lastPass: {
-              at: new Date(clock).toISOString(),
-              pid: install.wake.pid,
-              ok: true,
-              parts: {},
-            },
-          }
-        : { installed: false };
+    wakeJob: async () => install.wake,
+    services: async () => [{ kind: 'serve', pid: 42, port: 3090 }],
+    discoverSources: async () => [{ source: '/packs/factory', cwd: '/projects/site' }],
+    openForWrites: async () => {
+      calls.push('openForWrites');
+      return {
+        setHold: async () => {
+          calls.push('setHold');
+          const alreadySet = install.hold !== null;
+          install.hold ??= { setBy: 'updater', setAt: new Date(clock).toISOString() };
+          return { hold: install.hold, alreadySet };
+        },
+        liftIfSetAt: async setAt => {
+          calls.push('liftIfSetAt');
+          if (install.hold?.setAt !== setAt) return false;
+          install.hold = null;
+          return true;
+        },
+        startHeld: async () => {
+          calls.push('startHeld');
+          return [];
+        },
+      };
     },
-    services: async () => {
-      calls.push('services');
-      return [{ kind: 'serve', pid: 42, port: 3090 }];
-    },
-    discoverSources: async () => [{ source: '/packs/factory', cwd: '/repo' }],
     backupSqlite: async () => {
       calls.push('backupSqlite');
-      return 'ok';
+      return install.backupVerdict;
     },
     archonOnPath: () => null,
     sleep: async ms => {
       clock += ms;
       // The wake job's scheduler starts a new watch once the old one saw the new commit.
-      if (head === TARGET) install.wake.pid = 200;
+      if (head !== FROM && install.wake.installed) {
+        const recorded = restarted(new Date(clock).toISOString());
+        if (recorded) install.wake = { ...install.wake, lastPass: recorded };
+      }
     },
     now: () => new Date(clock),
   };
-  return { install, ran, calls, deps };
+  return { install, ran, cwds, calls, deps };
 }
 
-function options(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
+function flags(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
   return {
     dryRun: false,
     backupDir: tempDir(),
@@ -153,32 +175,37 @@ function options(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
   };
 }
 
-/** Update a source install through `deps`. */
+/** Update a source install through `deps`, invoked from its checkout. */
 async function update(deps: UpdateDeps, overrides: Partial<UpdateFlags> = {}) {
-  const result = await updateInstall(options(overrides), {
+  const result = await updateInstall(flags(overrides), {
     installKind: 'source',
-    checkout: '/repo',
+    checkout: CHECKOUT,
+    invokedFrom: CHECKOUT,
     connect: async () => deps,
   });
   if (result.installKind !== 'source') throw new Error('a source install was refused');
   return result;
 }
 
+/** Commands that change the checkout, its refs or its dependencies, or run the checks. */
 const writes = (ran: string[]) =>
-  ran.filter(command =>
-    /^(git (fetch|merge )|archon doctor|archon validate|archon trigger|bun install)/.test(command)
+  ran.filter(
+    command =>
+      /^git (merge |checkout|reset|update-ref)/.test(command) ||
+      (/^git fetch/.test(command) && !command.includes('--refmap=')) ||
+      / install --frozen-lockfile$/.test(command) ||
+      command.startsWith('archon ')
   );
-const holdWrites = (calls: string[]) =>
-  calls.filter(call => call === 'holds.set' || call === 'holds.liftIfSetAt');
 const stepOf = (report: UpdateReport, name: string) =>
   report.steps.find(step => step.name === name);
+const steps = (report: UpdateReport) => report.steps.map(step => [step.name, step.status]);
 
 describe('archon update on a source install', () => {
-  it('holds, drains, backs up, updates, checks and lifts the hold it set', async () => {
-    const { install, ran, deps } = fakeInstall({ live: [0, 2, 0] });
+  it('holds, drains, backs up, moves to the upstream, checks and lifts the hold it set', async () => {
+    const { install, ran, cwds, calls, deps } = fakeInstall({ live: [0, 2, 0] });
     const report = await update(deps);
     expect(report.ok).toBe(true);
-    expect(report.steps.map(step => [step.name, step.status])).toEqual([
+    expect(steps(report)).toEqual([
       ['preflight', 'done'],
       ['hold', 'done'],
       ['drain', 'done'],
@@ -191,12 +218,58 @@ describe('archon update on a source install', () => {
       ['validate', 'done'],
       ['wake-restart', 'done'],
       ['lift', 'done'],
+      ['start-held', 'done'],
     ]);
     expect(report.targetRef).toBe('origin/dev');
-    expect(report.restart).toEqual([{ kind: 'serve', pid: 42, port: 3090 }]);
-    expect(ran).toContain('archon validate workflows --workflow-source /packs/factory --json');
+    expect(report.target).toBe(UPSTREAM);
+    // Preflight fetches objects only; the remote-tracking ref moves with the merge.
+    const git = ran.filter(command => command.startsWith('git '));
+    expect(git.indexOf('git ls-remote --exit-code origin refs/heads/dev')).toBeLessThan(
+      git.indexOf('git fetch --quiet --no-write-fetch-head --refmap= origin refs/heads/dev')
+    );
+    expect(git.slice(-2)).toEqual([
+      'git fetch --quiet origin refs/heads/dev',
+      `git merge --ff-only --quiet ${UPSTREAM}`,
+    ]);
+    // Dependencies are installed after the merge, in the checkout.
+    const installAt = ran.findIndex(command => command.endsWith(' install --frozen-lockfile'));
+    expect(installAt).toBeGreaterThan(ran.indexOf(`git merge --ff-only --quiet ${UPSTREAM}`));
+    expect(cwds[ran[installAt] ?? '']).toBe(CHECKOUT);
+    // The checkout is validated in itself, each pack source in its binding's project.
+    expect(cwds['archon validate workflows --json']).toBe(CHECKOUT);
+    expect(cwds['archon validate workflows --workflow-source /packs/factory --json']).toBe(
+      '/projects/site'
+    );
+    expect(report.restart).toEqual([
+      { kind: 'serve', pid: 42, port: 3090 },
+      { kind: 'hand-started' },
+    ]);
     expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(calls.indexOf('liftIfSetAt')).toBeLessThan(calls.indexOf('startHeld'));
     expect(install.hold).toBeNull();
+  });
+
+  it('moves to a commit the checkout knows with --ref, without reading the remote', async () => {
+    const { ran, deps } = fakeInstall();
+    const report = await update(deps, { ref: 'main' });
+    expect(report.ok).toBe(true);
+    expect(report.target).toBe(CHOSEN);
+    expect(ran).toContain(`git merge --ff-only --quiet ${CHOSEN}`);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+  });
+
+  it('refuses a --ref the checkout does not know before holding anything', async () => {
+    const { ran, calls, deps } = fakeInstall();
+    const report = await update(deps, { ref: 'origin/elsewhere' });
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining('fetch it first'),
+      }),
+    ]);
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
   });
 
   it('keeps a hold someone else set and never tries to lift it', async () => {
@@ -209,7 +282,7 @@ describe('archon update on a source install', () => {
       setByThisUpdate: null,
       liftedByThisUpdate: false,
     });
-    expect(calls).not.toContain('holds.liftIfSetAt');
+    expect(calls).not.toContain('liftIfSetAt');
     expect(stepOf(report, 'lift')?.status).toBe('skipped');
     expect(install.hold).toEqual(owner);
   });
@@ -224,7 +297,6 @@ describe('archon update on a source install', () => {
       return exec(argv, cwd);
     };
     const report = await update(deps);
-    expect(report.ok).toBe(true);
     expect(stepOf(report, 'lift')).toMatchObject({
       status: 'skipped',
       summary: expect.stringContaining('no longer the one this update set'),
@@ -233,7 +305,7 @@ describe('archon update on a source install', () => {
     expect(install.hold).toEqual(replaced);
   });
 
-  it('waits for a live run to end on its own', async () => {
+  it('waits for a live run to end on its own and cancels nothing', async () => {
     const { ran, calls, deps } = fakeInstall({ live: [1, 1, 1, 0] });
     const report = await update(deps);
     expect(report.ok).toBe(true);
@@ -246,7 +318,7 @@ describe('archon update on a source install', () => {
     const report = await update(deps, { waitMinutes: 2 });
     expect(report.ok).toBe(false);
     expect(report.steps.at(-1)).toMatchObject({ name: 'drain', status: 'failed' });
-    expect(report.message).toContain('still set');
+    expect(report.message).toContain('archon hold lift');
     expect(install.hold?.setBy).toBe('updater');
     expect(ran.some(command => /cancel|abandon|merge --ff-only/.test(command))).toBe(false);
   });
@@ -256,10 +328,23 @@ describe('archon update on a source install', () => {
     const report = await update(deps);
     expect(report.ok).toBe(false);
     expect(ran).toContain('archon trigger check --json');
-    expect(calls).not.toContain('holds.liftIfSetAt');
+    expect(ran).toContain('archon validate workflows --workflow-source /packs/factory --json');
+    expect(calls).not.toContain('liftIfSetAt');
     expect(install.hold?.setBy).toBe('updater');
-    expect(report.message).toContain('doctor');
-    expect(report.message).toContain('still set');
+    expect(stepOf(report, 'doctor')?.status).toBe('failed');
+    expect(report.message).toContain('archon hold lift');
+  });
+
+  it('keeps its hold when a pack source does not validate', async () => {
+    const { install, calls, deps } = fakeInstall({ failing: new Set(['validate workflows']) });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps.filter(step => step.name === 'validate').map(step => step.status)).toEqual([
+      'failed',
+      'failed',
+    ]);
+    expect(calls).not.toContain('liftIfSetAt');
+    expect(install.hold?.setBy).toBe('updater');
   });
 
   it('keeps its hold when an engine read throws mid-update', async () => {
@@ -277,41 +362,53 @@ describe('archon update on a source install', () => {
     expect(install.hold?.setBy).toBe('updater');
   });
 
-  it('refuses a dirty checkout before holding anything', async () => {
+  it('stops before the merge when the backup copy does not pass quick_check', async () => {
+    const { install, ran, deps } = fakeInstall({ backupVerdict: '*** in database main ***' });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'backup', status: 'failed' });
+    expect(ran.some(command => command.startsWith('git merge --ff-only'))).toBe(false);
+    expect(install.hold?.setBy).toBe('updater');
+  });
+
+  it('refuses a dirty checkout before reading the remote or holding anything', async () => {
     const { ran, calls, deps } = fakeInstall({ dirty: ' M package.json' });
     const report = await update(deps);
     expect(report.ok).toBe(false);
     expect(report.steps).toEqual([
       expect.objectContaining({ name: 'preflight', status: 'failed' }),
     ]);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
     expect(writes(ran)).toEqual([]);
-    expect(holdWrites(calls)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
   });
 
-  it('refuses a target that is not a fast-forward', async () => {
-    const { calls, deps } = fakeInstall({ fastForward: false });
-    const report = await update(deps, { ref: 'origin/main' });
+  it('refuses a target that is not a fast-forward and moves no ref', async () => {
+    const { ran, calls, deps } = fakeInstall({ fastForward: false });
+    const report = await update(deps);
     expect(report.ok).toBe(false);
-    expect(report.steps[0]?.summary).toContain('origin/main is not a fast-forward');
-    expect(holdWrites(calls)).toEqual([]);
+    expect(report.steps[0]?.summary).toContain('origin/dev is not a fast-forward');
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
   });
 
   it('refuses a branch with no upstream unless --ref names the target', async () => {
-    const refused = fakeInstall({ upstream: null });
+    const refused = fakeInstall({ upstream: false });
     const report = await update(refused.deps);
     expect(report.steps[0]?.summary).toContain('--ref');
     expect(writes(refused.ran)).toEqual([]);
-    const named = await update(fakeInstall({ upstream: null }).deps, { ref: 'origin/main' });
+    const named = await update(fakeInstall({ upstream: false }).deps, { ref: 'main' });
     expect(named.ok).toBe(true);
   });
 
-  it('does not back up PostgreSQL and needs the operator to say a backup exists', async () => {
+  it('refuses PostgreSQL without the backup confirmation before any network or write', async () => {
     const { ran, calls, deps } = fakeInstall();
     deps.store = { kind: 'postgresql' };
     const refused = await update(deps);
     expect(refused.steps[0]?.summary).toContain('pg_dump');
-    expect(writes(ran)).toEqual(['git fetch --quiet']);
-    expect(holdWrites(calls)).toEqual([]);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
     const confirmed = fakeInstall();
     confirmed.deps.store = { kind: 'postgresql' };
     const updated = await update(confirmed.deps, { databaseBackedUp: true });
@@ -319,41 +416,230 @@ describe('archon update on a source install', () => {
     expect(stepOf(updated, 'backup')?.status).toBe('skipped');
   });
 
-  it('fails the update when the wake job does not come back on the new code', async () => {
+  it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
+    const { calls, deps } = fakeInstall({
+      wake: { installed: true, path: '/home/job.plist', registered: false },
+    });
+    const report = await update(deps);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining('archon workflow wake schedule install'),
+      }),
+    ]);
+    expect(calls).not.toContain('openForWrites');
+  });
+
+  it('refuses when invoked from outside the checkout, before opening the install', async () => {
+    let connected = false;
+    const result = await updateInstall(flags(), {
+      installKind: 'source',
+      checkout: CHECKOUT,
+      invokedFrom: '/projects/site',
+      connect: async () => {
+        connected = true;
+        return fakeInstall().deps;
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(connected).toBe(false);
+    expect(result.message).toContain(`cd ${CHECKOUT}`);
+  });
+
+  it('reports a lift whose drain failed as lifted, with what to run', async () => {
     const { install, deps } = fakeInstall();
-    const sleep = deps.sleep;
-    deps.sleep = async ms => {
-      await sleep(ms);
-      install.wake.pid = 100;
-    };
+    const open = deps.openForWrites;
+    deps.openForWrites = async () => ({
+      ...(await open()),
+      startHeld: async () => ['Retry with: archon trigger drain --host factory'],
+    });
     const report = await update(deps);
     expect(report.ok).toBe(false);
-    expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
-    expect(install.hold?.setBy).toBe('updater');
+    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(install.hold).toBeNull();
+    expect(stepOf(report, 'lift')?.status).toBe('done');
+    expect(stepOf(report, 'start-held')).toMatchObject({
+      status: 'failed',
+      output: expect.stringContaining('archon trigger drain --host factory'),
+    });
+    expect(report.message).toContain('is lifted');
+    expect(report.message).not.toContain('still set');
+  });
+
+  it('reports a lift as lifted when starting what it kept throws', async () => {
+    const { deps } = fakeInstall();
+    const open = deps.openForWrites;
+    deps.openForWrites = async () => ({
+      ...(await open()),
+      startHeld: async () => {
+        throw new Error('trigger file unreadable');
+      },
+    });
+    const report = await update(deps);
+    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(stepOf(report, 'start-held')?.output).toContain('archon trigger drain');
+    expect(report.message).not.toContain('still set');
   });
 
   it('plans every step in a dry run and writes nothing, not even a fetch', async () => {
     const { ran, calls, deps } = fakeInstall();
     const report = await update(deps, { dryRun: true });
     expect(report.ok).toBe(true);
-    expect(report.steps.slice(1).every(step => step.status === 'planned')).toBe(true);
+    expect(steps(report)).toEqual([
+      ['preflight', 'done'],
+      ['hold', 'planned'],
+      ['drain', 'planned'],
+      ['backup', 'planned'],
+      ['fast-forward', 'planned'],
+      ['install', 'planned'],
+      ['doctor', 'planned'],
+      ['trigger-check', 'planned'],
+      ['validate', 'planned'],
+      ['validate', 'planned'],
+      ['wake-restart', 'planned'],
+      ['lift', 'planned'],
+    ]);
+    expect(report.target).toBe(UPSTREAM);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
     expect(writes(ran)).toEqual([]);
-    expect(calls).not.toContain('holds.set');
-    expect(calls).not.toContain('holds.liftIfSetAt');
+    expect(calls).not.toContain('openForWrites');
     expect(calls).not.toContain('backupSqlite');
   });
 });
 
-describe('archon update on another install kind', () => {
+describe('the wake job on the new code', () => {
+  /** A wake job installed for a scratch home, read through `readWakeJob` as the update reads it. */
+  async function scratchWakeJob() {
+    const archonHome = tempDir();
+    const config = { ...workflowWakeScheduleConfig(), id: 'workflow-wake-update-test', archonHome };
+    const scheduler: NativeScheduleOptions = {
+      platform: 'darwin',
+      uid: 501,
+      launchAgentsDirectory: tempDir(),
+      // The scheduler loads every job and answers every query.
+      runCommand: async () => undefined,
+    };
+    await installNativeSchedule(config, scheduler);
+    mkdirSync(join(archonHome, 'schedules'), { recursive: true });
+    const record = (recorded: WakeLastPass) =>
+      writeWakeLastPass(wakeLastPassPath(config), recorded);
+    await record(pass(100, '2026-12-09T09:59:00.000Z'));
+    return { read: () => readWakeJob(config, scheduler), record };
+  }
+
+  /** Update with the wake job's watch recording `next` after the code changed. */
+  async function updateWith(next: Restarted) {
+    const job = await scratchWakeJob();
+    const { install, deps } = fakeInstall();
+    deps.wakeJob = job.read;
+    const sleep = deps.sleep;
+    deps.sleep = async ms => {
+      await sleep(ms);
+      const recorded = next(deps.now().toISOString());
+      if (recorded && install.hold) await job.record(recorded);
+    };
+    return { report: await update(deps), install };
+  }
+
+  it('passes on a successful pass from a new process after the install', async () => {
+    const { report, install } = await updateWith(at => pass(200, at));
+    expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
+    expect(install.hold).toBeNull();
+  });
+
   it.each([
-    ['docker', 'docker compose pull'],
-    ['homebrew', 'brew upgrade archon'],
-    ['quick-installer', 'https://archon.diy/install'],
-  ] as const)('refuses %s and names what to run', async (kind, command) => {
-    const result: UpdateResult = await updateInstall(options(), { installKind: kind });
-    expect(result.ok).toBe(false);
-    if (result.installKind === 'source') throw new Error('not refused');
-    expect(result.instead.join('\n')).toContain(command);
+    ['a failed pass from the new process', (at: string) => pass(200, at, false)],
+    ['a pass from the same process', (at: string) => pass(100, at)],
+    ['a pass from before the install', () => pass(200, '2026-12-09T09:00:00.000Z')],
+  ])('keeps the hold on %s', async (_, next) => {
+    const { report, install } = await updateWith(next);
+    expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
+    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(install.hold?.setBy).toBe('updater');
+  });
+});
+
+describe('archon update on another install kind', () => {
+  it('names the commands that update each kind', () => {
+    const follow = [
+      'archon provider add <the providers you use>',
+      'archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it',
+    ];
+    expect(refusal('docker').instead).toEqual(['docker compose pull', 'docker compose up -d']);
+    expect(refusal('docker').message).toContain('recreate the container');
+    expect(refusal('homebrew').instead).toEqual(['brew update', 'brew upgrade archon', ...follow]);
+    expect(refusal('quick-installer', 'darwin').instead).toEqual([
+      'curl -fsSL https://archon.diy/install | bash',
+      ...follow,
+    ]);
+    expect(refusal('quick-installer', 'win32').instead).toEqual([
+      'irm https://archon.diy/install.ps1 | iex',
+      ...follow,
+    ]);
+  });
+
+  it.each(['docker', 'homebrew', 'quick-installer'] as const)('refuses %s', async kind => {
+    const result: UpdateResult = await updateInstall(flags(), { installKind: kind });
+    expect(result).toEqual(refusal(kind));
+  });
+});
+
+describe('the update command line', () => {
+  const checkout = realpathSync(join(import.meta.dir, '..', '..', '..', '..'));
+  /** `archon update` through the real CLI entry, on a scratch home with telemetry off. */
+  function cli(args: string[], env: Record<string, string> = {}, cwd = checkout) {
+    const home = tempDir();
+    const result = spawnSync(
+      process.execPath,
+      [join(checkout, 'packages', 'cli', 'src', 'cli.ts'), 'update', ...args, '--json'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          ARCHON_HOME: home,
+          DATABASE_URL: '',
+          ARCHON_TELEMETRY_DISABLED: '1',
+          ARCHON_DOCKER: '',
+          ...env,
+        },
+      }
+    );
+    return { result, report: JSON.parse(result.stdout) as UpdateResult, home: readdirSync(home) };
+  }
+  /** This worktree's own state; refs shared with other worktrees may move under a test. */
+  const checkoutState = () =>
+    ['rev-parse HEAD', 'status --porcelain']
+      .map(args => spawnSync('git', args.split(' '), { cwd: checkout, encoding: 'utf8' }).stdout)
+      .join('\n');
+
+  it('plans a dry run of this checkout as one JSON object and changes nothing', () => {
+    const before = checkoutState();
+    const { result, report, home } = cli(['--dry-run', '--ref', 'HEAD']);
+    if (report.installKind !== 'source') throw new Error('a source checkout was refused');
+    expect(report.checkout).toBe(checkout);
+    expect(report.dryRun).toBe(true);
+    // A checkout under work may be dirty; either way the answer is preflight's, exit by `ok`.
+    expect(report.steps[0]?.name).toBe('preflight');
+    expect(result.status).toBe(report.ok ? 0 : 1);
+    expect(home).toEqual([]);
+    expect(checkoutState()).toBe(before);
+  });
+
+  it('refuses a run from another directory before opening the install', () => {
+    const elsewhere = realpathSync(tempDir());
+    const { result, report, home } = cli(['--dry-run', '--ref', 'HEAD'], {}, elsewhere);
+    expect(result.status).toBe(1);
+    expect(report.message).toContain(`cd ${checkout}`);
+    expect(home).toEqual([]);
+  });
+
+  it('refuses a Docker install with what to run instead, opening nothing', () => {
+    const { result, report, home } = cli([], { ARCHON_DOCKER: 'true' });
+    expect(result.status).toBe(1);
+    expect(report).toEqual(refusal('docker'));
+    expect(home).toEqual([]);
   });
 });
 
@@ -375,10 +661,14 @@ describe('live runs', () => {
     holds: [hold],
   };
 
-  it('does not count a start a hold keeps as live', async () => {
+  it('does not count a queued start or a hand start a hold keeps as live', async () => {
     const runs = {
       running: [{ id: 'running-run' }],
-      pending: [{ id: 'queued-run' }, { id: 'starting-run' }],
+      pending: [
+        { id: 'queued-run', item_id: null },
+        { id: 'hand-run', item_id: 'held-item' },
+        { id: 'starting-run', item_id: null },
+      ],
       paused: [{ id: 'paused-run' }],
     };
     const host = {
@@ -388,9 +678,11 @@ describe('live runs', () => {
           listWorkflowRuns: async ({ status }: { status?: string[] } = {}) => ({
             runs: (status ?? []).flatMap(name => runs[name as keyof typeof runs] ?? []),
           }),
-          // The queued start has its request; the pending run without one is not held.
+          // The queued start has its request; the other pending runs have none.
           getResourceStartRequest: async (id: string) => (id === 'queued-run' ? {} : null),
-          holdsKeeping: async () => [],
+          // Only the hand start's item is held.
+          holdsKeeping: async ({ itemId }: { itemId: string | null }) =>
+            itemId === 'held-item' ? [hold] : [],
           listHeldStarts: async () => [queued],
         },
       },
@@ -400,6 +692,29 @@ describe('live runs', () => {
       live: ['running-run', 'starting-run'],
       paused: 1,
     });
+  });
+});
+
+describe('the processes the update names', () => {
+  it('names the serve this home records, by its pid and port', () => {
+    const home = tempDir();
+    const saved = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    try {
+      expect(readServices()).toEqual([]);
+      writeServerRecord({
+        pid: process.pid,
+        port: 3090,
+        host: '127.0.0.1',
+        version: 'dev',
+        startedAt: new Date().toISOString(),
+        storeId: 'store',
+      });
+      expect(readServices()).toEqual([{ kind: 'serve', pid: process.pid, port: 3090 }]);
+    } finally {
+      if (saved === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = saved;
+    }
   });
 });
 

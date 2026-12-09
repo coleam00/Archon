@@ -41,7 +41,8 @@ export const installHelp: HelpGroup = {
         { spec: '--dry-run', description: 'Print the plan; change nothing, not even a fetch' },
         {
           spec: '--ref <ref>',
-          description: "The commit to move to (default: the upstream of the checkout's branch)",
+          description:
+            "A commit the checkout knows to move to (default: its branch's upstream, read from the remote)",
         },
         {
           spec: '--backup-dir <dir>',

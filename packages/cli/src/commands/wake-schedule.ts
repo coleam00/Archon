@@ -29,6 +29,7 @@ import {
   installNativeSchedule,
   removeNativeSchedule,
   type NativeScheduleConfig,
+  type NativeScheduleOptions,
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
 
@@ -178,9 +179,10 @@ export type WakeJob =
 
 /** Read the wake job of this install (`WakeJob`). */
 export async function readWakeJob(
-  config: NativeScheduleConfig = workflowWakeScheduleConfig()
+  config: NativeScheduleConfig = workflowWakeScheduleConfig(),
+  scheduler: NativeScheduleOptions = {}
 ): Promise<WakeJob> {
-  const installed = await inspectNativeSchedule(config);
+  const installed = await inspectNativeSchedule(config, scheduler);
   if (!installed) return { installed: false };
   const recorded = await readWakeLastPass(wakeLastPassPath(config));
   return {

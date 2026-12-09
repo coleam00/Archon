@@ -140,10 +140,6 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 
 ENV HOME=/home/appuser
 
-# Marks the image, so Archon reads the install kind as docker (`resolveInstallKind`) and
-# uses /.archon as its home, also under a bare `docker run`.
-ENV ARCHON_DOCKER=true
-
 # Create non-root user for running Claude Code
 # Claude Code refuses to run with --dangerously-skip-permissions as root for security
 # /app is still empty here (only WORKDIR created it) — non-recursive chown suffices.

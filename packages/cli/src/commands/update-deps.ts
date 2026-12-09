@@ -1,23 +1,31 @@
 /**
  * The engine reads and writes `archon update` makes, each through the function that owns the
- * fact: the store's holds, `listLiveRuns`, `readWakeJob`, the server and watch records, and
- * the trigger files. Loaded only by the route, so the update's tests load none of it.
+ * fact: the store's holds, `listLiveRuns`, `readWakeJob`, the server record, the trigger
+ * files and the install-host drain. Loaded only by the route, so the update's unit tests load
+ * none of it.
+ *
+ * The store is first opened read-only (`getDatabase({ readOnly: true })`): preflight and a
+ * dry run create, migrate and write nothing, and a SQLite file that does not exist yet stays
+ * absent. `openForWrites` closes that connection and opens the install for writes, with the
+ * execution host `archon hold` uses, only when the update is allowed to write.
  */
 import { realpathSync } from 'node:fs';
-import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
-import { getSqliteDbPath } from '@archon/core/db/connection';
+import { DatabaseAbsentError } from '@archon/core/db/adapters/read-only';
+import { closeDatabase, getDatabase, getSqliteDbPath } from '@archon/core/db/connection';
+import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getTriggersPath, readOnBindings } from '@archon/core/workflows/trigger-files';
-import { readWakeLastPass, wakerPassPath } from '@archon/core/workflows/wake-last-pass';
 import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { requireCliUserId } from '../utils/cli-user';
+import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { createCliWorkflowHost } from '../utils/workflow-host';
-import { drainFailureAdvice, liftHoldAndDrain } from './hold';
+import { drainFailureAdvice } from './hold';
 import type {
   CommandResult,
   InstallHold,
+  InstallWrites,
   Restart,
   Store,
   UpdateDeps,
@@ -62,30 +70,29 @@ export async function backupSqlite(path: string, dest: string): Promise<string> 
   }
 }
 
-async function readStore(): Promise<Store> {
+/**
+ * Open the store read-only. A SQLite file not created yet is reported, not created; one at
+ * another schema is refused (`DatabaseSchemaNotCurrentError`) rather than migrated.
+ */
+async function openReadOnly(): Promise<Store> {
   const kind = await loadOpenedStoreKind();
   if (kind === 'files')
     throw new Error('the install uses the file store, which has no install hold');
-  return kind === 'sqlite' ? { kind, path: getSqliteDbPath() } : { kind };
+  try {
+    // PostgreSQL checks its schema on the first query: run one, so a refusal comes from here.
+    await getDatabase({ readOnly: true }).query('SELECT 1');
+  } catch (error) {
+    if (error instanceof DatabaseAbsentError)
+      return { kind: 'sqlite', path: error.path, exists: false };
+    throw error;
+  }
+  return kind === 'sqlite' ? { kind, path: getSqliteDbPath(), exists: true } : { kind };
 }
 
-/**
- * `archon serve` from its server record, and a wake watch started by hand from the record it
- * writes each pass, when it runs on this host. Both by recorded pid; nothing is matched by name.
- * Serve's own scheduler writes the watch record too, so a watch with serve's pid is serve.
- */
-async function readServices(): Promise<Restart[]> {
+/** `archon serve`, by the record the server keeps for this home; nothing is matched by name. */
+export function readServices(): Restart[] {
   const serve = readLiveServerRecord();
-  const restart: Restart[] = serve ? [{ kind: 'serve', pid: serve.pid, port: serve.port }] : [];
-  const watch = await readWakeLastPass(wakerPassPath('watch'));
-  if (
-    watch.kind === 'read' &&
-    watch.pass.host === currentProcessOwner.host &&
-    watch.pass.pid !== serve?.pid &&
-    !isPidProvablyGone(watch.pass.pid)
-  )
-    restart.push({ kind: 'watch', pid: watch.pass.pid });
-  return restart;
+  return serve ? [{ kind: 'serve', pid: serve.pid, port: serve.port }] : [];
 }
 
 async function discoverSources(): Promise<WorkflowSource[]> {
@@ -97,28 +104,25 @@ async function discoverSources(): Promise<WorkflowSource[]> {
   );
 }
 
-/** Open the install the way `archon hold` does, so a lift drains as `hold lift` would. */
 export async function connectUpdateDeps(
   checkout: string,
   forgeTrustedEnv: NodeJS.ProcessEnv
 ): Promise<UpdateDeps> {
-  const store = await readStore();
-  // Records the loaded engine, so a drain after the fast-forward leaves a failed preparation
-  // for a process on the new code.
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  const dispatch = (requestId: string, hostId: string) => spawnAdmitted(host, requestId, hostId);
+  const store = await openReadOnly();
+  // Every store function reads through whichever connection is open, so the reads below go
+  // through the read-only one until `openForWrites` replaces it.
+  const reader = { deps: { store: createWorkflowStore() } };
+  let database = store.kind === 'sqlite' && !store.exists ? 'absent' : 'open';
   const cli = `${checkout}/packages/cli/src/cli.ts`;
-  return {
-    exec,
-    archon: (...args) => [process.execPath, cli, ...args],
-    store,
-    holds: {
-      current: async () => {
-        const { holds } = await host.deps.store.listHolds();
-        const hold = holds.find(entry => entry.id === INSTALL_HOLD_ID);
-        return hold ? installHold(hold) : null;
-      },
-      set: async () => {
+
+  const openForWrites = async (): Promise<InstallWrites> => {
+    await closeDatabase();
+    database = 'open';
+    // As `archon hold` builds it: records the loaded engine, so a drain after the
+    // fast-forward leaves a failed preparation for a process on the new code.
+    const host = await createCliWorkflowHost({ forgeTrustedEnv });
+    return {
+      setHold: async () => {
         const { hold, alreadySet } = await host.deps.store.setHold({
           target: INSTALL,
           setBy: requireCliUserId(),
@@ -126,15 +130,37 @@ export async function connectUpdateDeps(
         });
         return { hold: installHold(hold), alreadySet };
       },
-      liftIfSetAt: async setAt => {
-        const { lift, failures } = await liftHoldAndDrain(host, INSTALL, dispatch, { setAt });
-        return { lifted: lift.lifted === 'hold', drainFailures: failures.map(drainFailureAdvice) };
+      liftIfSetAt: async setAt =>
+        (await host.deps.store.liftHold(INSTALL, { setAt })).lifted === 'hold',
+      startHeld: async () => {
+        const { failures } = await drainInstallHosts(host, {
+          dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
+        });
+        return failures.map(failure =>
+          drainFailureAdvice({
+            ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
+            error: drainFailureReasons([failure.error]),
+          })
+        );
       },
+    };
+  };
+
+  return {
+    exec,
+    archon: (...args) => [process.execPath, cli, ...args],
+    store,
+    currentHold: async () => {
+      if (database === 'absent') return null;
+      const { holds } = await reader.deps.store.listHolds();
+      const hold = holds.find(entry => entry.id === INSTALL_HOLD_ID);
+      return hold ? installHold(hold) : null;
     },
-    runs: () => listLiveRuns(host),
+    runs: async () => (database === 'absent' ? { live: [], paused: 0 } : listLiveRuns(reader)),
     wakeJob: () => readWakeJob(),
-    services: readServices,
+    services: async () => readServices(),
     discoverSources,
+    openForWrites,
     backupSqlite,
     archonOnPath: () => {
       const found = Bun.which('archon');

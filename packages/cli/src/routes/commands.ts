@@ -3,6 +3,7 @@
  * module and return the exit code. Command modules load lazily so CLI startup
  * stays cheap.
  */
+import { realpathSync } from 'fs';
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
@@ -325,6 +326,8 @@ export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): P
   return await updateCommand(values.json === true, flags, {
     installKind,
     checkout,
+    // The directory the CLI loaded its environment from (cli.ts), as a real path.
+    invokedFrom: realpathSync(process.cwd()),
     connect: async () => {
       const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
         database: true,

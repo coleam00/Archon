@@ -171,25 +171,29 @@ used for deployment; rebuilding and recreating the app loads the updated source.
 
 ## From source
 
-In your Archon checkout, run `archon update`. It holds new starts, waits for
-live runs to end, backs up a SQLite database, fast-forwards the checkout to the
-upstream of its branch, installs dependencies, runs `archon doctor`,
-`archon trigger check` and `archon validate workflows` on the new code, waits
-for the wake job to come back on it, and lifts the hold, only if it set the hold
-and every step passed. Read the plan first:
+In your Archon checkout, run `archon update` (it refuses to run from another
+directory). It holds new starts, waits for live runs to end, backs up a SQLite
+database, fast-forwards the checkout to the upstream of its branch, installs
+dependencies, runs `archon doctor`, `archon trigger check` and
+`archon validate workflows` on the new code, waits for the wake job to pass
+again on it, and lifts the hold, only if it set the hold and every step passed.
+Read the plan first:
 
 ```bash
 archon update --dry-run
 archon update
 ```
 
-- `--ref <ref>` moves to another commit, such as `origin/main` from a `dev`
-  checkout. A detached checkout, or a branch with no upstream, needs it.
+- `--ref <ref>` moves to another commit the checkout knows, such as
+  `origin/main` after `git fetch origin main`. A detached checkout, or a branch
+  with no upstream, needs it.
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
-- A step that fails leaves the hold set and names what to do next. Restart a
-  running `archon serve` yourself; the report names it. If you serve the
-  console from source, rebuild it with `bun run build:web` first.
+- A step that fails before the lift leaves the hold set and names what to do
+  next; lift it with `archon hold lift` once it is fixed. Restart a running
+  `archon serve`, and any archon process you started yourself, afterward; the
+  report names them. If you serve the console from source, rebuild it with
+  `bun run build:web` first.
 
 See [`update`](/reference/cli/#update) for every option and the `--json`
 report. To update by hand, or to switch branches, use the steps below. First

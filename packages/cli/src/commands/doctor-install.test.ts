@@ -3,7 +3,13 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdirSync, rmSync } from 'fs';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { checkWorkspaceWritable, checkBundledDefaults, checkTelemetry } from './doctor-install';
+import {
+  checkWorkspaceWritable,
+  checkBundledDefaults,
+  checkInstallKind,
+  checkTelemetry,
+} from './doctor-install';
+import { runningCheckout } from './update';
 
 describe('checkWorkspaceWritable', () => {
   const TMP = join(tmpdir(), 'archon-doctor-test-' + Date.now());
@@ -120,5 +126,26 @@ describe('checkTelemetry', () => {
     const result = await checkTelemetry();
     expect(result.status).toBe('skip');
     expect(result.message).toContain('ARCHON_TELEMETRY_DISABLED');
+  });
+});
+
+describe('checkInstallKind', () => {
+  const saved = process.env.ARCHON_DOCKER;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.ARCHON_DOCKER;
+    else process.env.ARCHON_DOCKER = saved;
+  });
+
+  it('reports the kind resolveInstallKind decides, with the checkout for source', async () => {
+    delete process.env.ARCHON_DOCKER;
+    expect(await checkInstallKind()).toEqual({
+      label: 'Install',
+      status: 'pass',
+      message: `source checkout at ${runningCheckout()} (update with archon update)`,
+    });
+    process.env.ARCHON_DOCKER = 'true';
+    expect((await checkInstallKind()).message).toBe(
+      'docker (archon update prints how to update it)'
+    );
   });
 });
