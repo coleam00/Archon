@@ -52,13 +52,9 @@ The GitHub connection routes require a resolved Web identity. The device login r
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Basic health check |
-| GET | `/api/health` | API-level health check |
+| GET | `/api/health` | Server health and concurrency |
 
 ```bash
-curl http://localhost:3090/health
-# {"status":"ok"}
-
 curl http://localhost:3090/api/health
 # {"status":"ok","adapter":"...","concurrency":{...},"runningWorkflows":0}
 ```
@@ -248,7 +244,7 @@ Returns the updated codebase. The name is trimmed and must be 1 to 255 character
 curl -X DELETE http://localhost:3090/api/codebases/{id}
 ```
 
-Removes the codebase registration and cleans up associated worktrees. If active container environments remain, returns `409` with their environment IDs and leaves the registration intact. Deletion does not remove containers or volumes. A worktree cleanup failure returns `500` and keeps the registration and unfinished cleanup records for retry. If a worktree is registered during cleanup, deletion returns `409`; retry the request to clean it up.
+Removes the codebase registration and cleans up associated worktrees. If active container environments remain, returns `409` with their environment IDs and leaves the registration intact. Deletion does not remove containers or volumes. A worktree cleanup failure returns `500` and keeps the registration and unfinished cleanup records for retry. A `409` can also come after the worktrees were removed: the final check before the registration is deleted refuses when a worktree or container environment of the project became active during cleanup, or when a removed worktree's registration changed before it was retired. The registration is kept and the removed worktrees stay removed; the error does not say which worktrees were removed. Retry the request to finish the deletion.
 
 If managed-workspace removal fails after the registration is deleted, the response is `500` and names the retained path. Resolve the filesystem error and remove that directory manually.
 
@@ -292,7 +288,7 @@ When `cwd` is omitted, Archon returns bundled default workflows and any from `~/
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
-- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
+- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `approval`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
 - `recommended[]` — repo-owner-curated workflow names from `.archon/config.yaml`, filtered to discovered names and kept in declared order. Empty when there is no project context.
 - `errors[]` — YAML parsing failures encountered during discovery. Unlike `parseWarnings`, these workflows did **not** load.
 
@@ -420,8 +416,8 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
 `supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
 selected project; a prefix without a selected project is refused. Full IDs select the exact run
 without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
-non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
-list candidate IDs. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
+non-terminal targets return HTTP 400 before uploads, history writes or queuing. An ambiguous
+prefix's error names up to five matching run IDs, newest first, and counts the rest. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
 before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
 releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
 this repository's, or one whose workflow disables worktrees (only a folder project adopts in
@@ -506,7 +502,7 @@ curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
   -F 'tiers={"large":"openai/gpt-5.6"}'
 ```
 
-Tier keys are `small`, `medium`, and `large`; alias keys start with `@`. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
+Tier keys are `small`, `medium`, and `large`; an alias key is `@` followed by a name, and a tier name or `@` alone is refused with a 400. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
 
 **Loading inline config for one run.** Optional `config` content uses the same sparse runtime keys as a CLI run config file. JSON sends it as an object; multipart sends the object JSON-encoded in one form field. Explicit `tiers` and `aliases` fields are the final model layer and replace only matching names from `config`.
 
@@ -620,27 +616,12 @@ when a provider usage limit resets or a rate limit's wait ends (its reported res
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
 only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
-and its text is in `lines`. A `run_failed` item is a failed top-level run that stopped no item,
-one that only observes its item or one on no item (`failedIn`, `failed`, `checkout`, and `item`
-when it has one); its text is in `lines` too. Outside answerers can submit an
+and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
+one that only observes its item, one on no item or one that failed at launch (`failedIn`,
+`failed`, `checkout`, `restart`, `resumable`, and `item` when it has one; `restart` is `binding`
+for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
+false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
-
----
-
-## Commands
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/commands` | List available command names |
-
-```bash
-curl http://localhost:3090/api/commands
-```
-
-Query parameters:
-- `cwd` (optional) -- Working directory for project-specific commands
-
-Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 
 ---
 
@@ -673,6 +654,13 @@ has titled it (`archon workflow title` sets it). The key is opaque: nothing deri
 a link from it, and the title is served as it was recorded. A `workflow:` child run records no
 item of its own, so both fields are `null` on it even though it works on its root run's item;
 read them from the root run.
+
+Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
+started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
+`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
+gone. It is `null` for a run no binding started, and is read for display only: the console
+shows it where the message would be when the run has none. The `runs` of
+`GET /api/runs/attention` do not carry it.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
 `GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
@@ -855,7 +843,7 @@ curl -X PATCH http://localhost:3090/api/auth/me/ai-prefs/tiers \
 
 `problems` lists each stored preference a run would be refused for, such as a tier whose provider is not installed. Each has a `part` (`tiers`, `aliases` or `default`), the sentence `archon doctor` prints as `problem`, and a `name` when one tier or alias is at fault. Setting the named entry or the default to an installed provider, or removing it, clears the problem. Without a `name`, any write to that part clears it and removes the entries that are not valid. Only the GET returns the field, and it is absent when everything can be used. AI Settings shows the same list.
 
-All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` prefix, not a reserved tier keyword), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
+All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` followed by a name, not a reserved tier keyword; `@` alone is refused, except that `"@": null` unsets one saved before that rule, here and on `PATCH /api/config/aliases`), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
 
 A write to tiers or aliases also removes stored entries of that kind that cannot be read as a provider and model. The response then has a `dropped` field:
 

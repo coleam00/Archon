@@ -13,7 +13,7 @@ import {
 import { getDatabase, pool } from './connection';
 import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
 
 interface ChangeRow {
@@ -25,10 +25,9 @@ interface ChangeRow {
 }
 
 function changeRead(row: ChangeRow): ItemChange | ItemChangeDegraded {
-  const time = toHydratedTimestamp(row.recorded_at);
   const parsed = itemChangeSchema.safeParse({
     change: row.change,
-    recordedAt: Number.isNaN(time.getTime()) ? String(row.recorded_at) : time.toISOString(),
+    recordedAt: toIsoTimestamp(row.recorded_at),
     fromRun:
       row.from_run_id === null
         ? null

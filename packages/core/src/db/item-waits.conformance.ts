@@ -31,6 +31,7 @@ import {
   operator,
   type Harness,
 } from './item-asks.conformance';
+import { standingAndStops } from './item-stops.conformance';
 import { replyChunk, retentionPass } from './run-event-retention.conformance';
 
 // The waiting workflows here are not on disk; the input check is the production store's.
@@ -510,7 +511,7 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a wake whose checkout is gone leaves the wait open and records the refusal on the waiting run', async () => {
+  test('a wake whose checkout is gone records its refusal on the waiting run, which stops the item once the wait closes', async () => {
     const harness = await makeHarness();
     const worktree = await mkdtemp(join(tmpdir(), 'archon-waiting-worktree-'));
     try {
@@ -526,10 +527,9 @@ export function describeSqlItemWaitConformance(makeHarness: () => Promise<Harnes
       expect(readItemStopped(run?.metadata ?? {})?.refused).toMatchObject([
         { receiptId: id, workflow: 'host', reason: 'checkout_refused' },
       ]);
-      // Listed beside its open wait, so the refusal shows now.
-      expect(
-        (await harness.store.listStoppedItemRuns()).map(stopped => 'id' in stopped && stopped.id)
-      ).toEqual([waiting]);
+      expect(await standingAndStops(harness, waiting)).toEqual({ state: 'waiting', stops: [] });
+      await harness.store.withdrawItemWaits(waiting);
+      expect((await standingAndStops(harness, waiting)).stops).toMatchObject([{ runId: waiting }]);
     } finally {
       await removeTempTree(worktree);
       await harness.close();

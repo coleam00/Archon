@@ -44,9 +44,15 @@ export async function insertTerminalWorkflowEvent(
   if (!row) throw new Error(`Terminal workflow run disappeared: ${event.workflow_run_id}`);
   // The record folds only node-state rows (readNodeRecordEvent), so inside the write lock
   // the read asks for only those and leaves provider payloads in the table.
+  const eventParams: unknown[] = [];
   const eventResult = await query<TerminalRecordEvent>(
-    runEventsSql('event_type, step_name, data', 1, NODE_STATE_EVENT_TYPES.length),
-    [event.workflow_run_id, ...NODE_STATE_EVENT_TYPES]
+    runEventsSql(
+      'event_type, step_name, data',
+      eventParams,
+      [event.workflow_run_id],
+      NODE_STATE_EVENT_TYPES
+    ),
+    eventParams
   );
   const run = normalizeWorkflowRun(row);
   const observed = artifacts.get(run.id);

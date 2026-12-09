@@ -1,5 +1,5 @@
 import { listCheckoutPaths } from '../db/isolation-env-users';
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -20,7 +20,6 @@ import {
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { existsSync } from 'node:fs';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
@@ -59,7 +58,6 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
-import { toHydratedTimestamp } from '../db/timestamps';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -116,10 +114,6 @@ import {
 } from '../db/user-provider-key-store';
 import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
-
-function hydrateWorkflowEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  return { ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() };
-}
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -210,12 +204,13 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 
 /**
  * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back. An unprepared start holds the stop back whoever caused it:
- * it names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when
- * the stopped run caused it (its end, its settled asks or one of its nodes) and it is not an
- * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
- * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
+ * on the item still holds back, whoever caused it: the item waits for that start, not for a
+ * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
+ * names the item and waits for preparation, so the item is one thing to read, under the
+ * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
+ * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
+ * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
+ * closes it.
  */
 async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
@@ -233,14 +228,7 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    const heldBack = (await read).some(
-      start =>
-        start.phase === 'unprepared' ||
-        (start.role !== 'observer' &&
-          start.cause !== null &&
-          'runId' in start.cause &&
-          start.cause.runId === run.id)
-    );
+    const heldBack = (await read).some(startMovesItem);
     if (!heldBack) stopped.push(run);
   }
   return stopped;
@@ -408,7 +396,7 @@ export function createWorkflowStore(): IWorkflowStore {
         throw new WorkflowEventCursorError();
       const deliveries = rows.map(event => {
         if (event.event_order == null) throw new Error('Feed row has no event order');
-        return { cursor: sqlCursor(event.event_order), event: hydrateWorkflowEventRow(event) };
+        return { cursor: sqlCursor(event.event_order), event };
       });
       return {
         events: deliveries.filter(
@@ -418,15 +406,8 @@ export function createWorkflowStore(): IWorkflowStore {
         next: deliveries.at(-1)?.cursor ?? after,
       };
     },
-    listWorkflowEvents: async (...args) =>
-      (await workflowEventDb.listWorkflowEvents(...args)).map(hydrateWorkflowEventRow),
-    listEventsForRuns: async (...args) =>
-      new Map(
-        [...(await workflowEventDb.listEventsForRuns(...args))].map(([id, rows]) => [
-          id,
-          rows.map(hydrateWorkflowEventRow),
-        ])
-      ),
+    listWorkflowEvents: workflowEventDb.listWorkflowEvents,
+    listEventsForRuns: workflowEventDb.listEventsForRuns,
     listMetricRecords,
     findWorkflowRunsByIdPrefix: workflowDb.findWorkflowRunsByIdPrefix,
     createWorkflowRun: workflowDb.createWorkflowRun,

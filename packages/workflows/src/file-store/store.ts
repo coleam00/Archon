@@ -25,6 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '../store';
+import { readResourceStartOrigin, startCause } from '../schemas/resource-start';
 import {
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
@@ -524,6 +525,8 @@ export async function createFileWorkflowStore(
     listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
+      // Reads receipt documents only, not the bindings and requests `getStartReceipt` inspects.
+      const admission = createAdmissionTransaction(root);
       result.runs = await Promise.all(
         result.runs.map(async run => {
           const events = await eventsFor([run.id]);
@@ -534,8 +537,14 @@ export async function createFileWorkflowStore(
             if (type) foldActiveNodeIds(active, event.step_name, type);
             foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }
+          // The receipt stays the one owner of why a start happened; this only reads it.
+          const origin = readResourceStartOrigin(run.metadata);
+          const receipt = origin ? await admission.receipt(origin.receiptId) : null;
           return {
             ...run,
+            start_origin: origin
+              ? { bindingId: origin.bindingId, cause: receipt ? startCause(receipt) : null }
+              : null,
             active_nodes: [...active],
             queued_nodes: queuedNodesOf(queued, active),
           };

@@ -9,6 +9,8 @@
 import type { DynamicToolCallParams } from '../codex/protocol/v2/DynamicToolCallParams';
 import type { DynamicToolCallResponse } from '../codex/protocol/v2/DynamicToolCallResponse';
 import type { GetAccountResponse } from '../codex/protocol/v2/GetAccountResponse';
+import type { AuthMode } from '../codex/protocol/AuthMode';
+import type { GetAuthStatusResponse } from '../codex/protocol/GetAuthStatusResponse';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
@@ -53,6 +55,11 @@ export interface FakeTurnScript {
   /** `requiresOpenaiAuth` in the default `account/read` answer (default true). */
   requiresOpenaiAuth?: boolean;
   accountResponse?: unknown;
+  /** The stored login `getAuthStatus` reports; `null` is none. The default `'chatgpt'` lets
+   * an `account: null` script drive the refresh path. */
+  authMethod?: AuthMode | null;
+  /** Replaces the whole `getAuthStatus` answer. */
+  authStatusResponse?: unknown;
   /** Never answer `initialize`, as a Codex that hangs on startup would not. */
   ignoreInitialize?: boolean;
   /** Answer `account/read` only when the test calls `answer`; never calling it ignores the read. */
@@ -246,6 +253,12 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
       if (turn.deferAccountRead) turn.deferAccountRead(answer);
       else answer();
     };
+    const readAuthStatus = (id: number): void => {
+      const authMethod = turn.authMethod === undefined ? 'chatgpt' : turn.authMethod;
+      const requiresOpenaiAuth = turn.requiresOpenaiAuth ?? true;
+      const answer: GetAuthStatusResponse = { authMethod, authToken: null, requiresOpenaiAuth };
+      send({ id, result: 'authStatusResponse' in turn ? turn.authStatusResponse : answer });
+    };
     const loginAccount = (id: number, params: unknown): void => {
       const login = params as LoginAccountParams;
       // The real binary's answer (codex-cli 0.162) to external tokens without the capability.
@@ -301,6 +314,9 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           break;
         case 'account/read':
           readAccount(id);
+          break;
+        case 'getAuthStatus':
+          readAuthStatus(id);
           break;
         case 'account/login/start':
           loginAccount(id, params);

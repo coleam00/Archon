@@ -3,7 +3,11 @@
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
-import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
+import {
+  describeInstallHold,
+  type RunStartOrigin,
+  type StartCause,
+} from '@archon/workflows/schemas/resource-start';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
   ItemAnswer,
@@ -66,7 +70,7 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
   }
 }
 
-function causeText(cause: ItemRun['cause']): string {
+function causeText(cause: StartCause | null): string {
   if (cause === null) return '';
   if (cause.kind === 'run_ended') return ` · after run ${cause.runId.slice(0, 8)} ended`;
   if (cause.kind === 'run_failed') return ` · after run ${cause.runId.slice(0, 8)} failed`;
@@ -75,6 +79,16 @@ function causeText(cause: ItemRun['cause']): string {
   if (cause.kind === 'run_fired')
     return ` · fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
   return ` · trigger ${cause.sourceInstanceId}`;
+}
+
+/**
+ * Why a binding started a run, for a runs-list row with no message: the binding, then its
+ * cause. A trigger named like its binding (pack-generated files) is not repeated.
+ */
+export function startOriginText(origin: RunStartOrigin): string {
+  const { cause } = origin;
+  const named = cause?.kind === 'receipt' && cause.sourceInstanceId === origin.bindingId;
+  return `binding ${origin.bindingId}${named ? '' : causeText(cause)}`;
 }
 
 /**

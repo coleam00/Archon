@@ -1,9 +1,9 @@
 import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
-import { findProjectRunsByReference } from '../workflows/run-id';
+import { resolveProjectRun } from '../workflows/run-id';
 import type { RunActor } from '../operations/run-authorization';
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
-import { stallActionsLine } from '@archon/workflows/attention-text';
+import { runAttentionLines } from '@archon/workflows/attention-text';
 import {
   attentionChoiceSummary,
   attentionLabels,
@@ -11,15 +11,14 @@ import {
   displayedRunOutcome,
   isApprovalContext,
   isContainerRun,
-  legacyOccurrenceStep,
   pausedAttentionWait,
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
-import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { z } from 'zod';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { RunAttention, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { toIsoTimestamp } from '../db/timestamps';
 import { toError } from '../utils/error';
 import {
   CancelRefusedError,
@@ -131,7 +130,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
     decision: {
       kind: 'string',
       description:
-        "Required for action=respond: the decision id the paused gate declared, or the option id of a paused attention wait (call action=get to see them — the run detail lists 'gate: decisions: ...' or the wait's options when applicable). 'approve'/'reject' work here too, but prefer the dedicated approve/reject actions for those — respond is for a gate whose declared decisions include something else (e.g. 'revise', 'escalate'). An id the gate did not declare fails with the actual options.",
+        "For action=respond with one choice: the decision id the paused gate declared, or the option id of a paused attention wait (call action=get to see them — the run detail lists each declared decision with its `respond <id> <decision>` command, or the wait's options). Omit it at a multi_select wait, which takes `decisions` instead. 'approve'/'reject' work here too, but prefer the dedicated approve/reject actions for those — respond is for a gate whose declared decisions include something else (e.g. 'revise', 'escalate'). An id the gate did not declare fails with the actual options.",
     },
     decisions: {
       kind: 'string',
@@ -254,7 +253,7 @@ export function buildManageRunTool(ctx: ManageRunContext): NativeTool {
             const runId = typeof input.runId === 'string' ? input.runId.trim() : '';
             if (runId === '') return 'manage_run: action=get requires a runId.';
             const run = await getScopedRun(runId, ctx);
-            return typeof run === 'string' ? run : formatRunDetail(run);
+            return typeof run === 'string' ? run : formatRunDetail(run, ctx.surface ?? {});
           }
           case 'resume':
           case 'cancel':
@@ -276,23 +275,6 @@ export function buildManageRunTool(ctx: ManageRunContext): NativeTool {
       }
     },
   };
-}
-
-/** How this tool answers an attention wait of each form. */
-function attentionAnswerAdvice(attention: Extract<RunAttention, { kind: 'attention' }>): string {
-  // A wait paused before answers existed; only resume moves it.
-  if (legacyOccurrenceStep(attention.occurrence) !== undefined)
-    return `when it is done, run \`archon workflow resume ${attention.runId}\`; abandon it if it should not continue.`;
-  switch (attention.form) {
-    case 'message':
-      return 'answer with action=approve and message=<the answer>.';
-    case 'approval':
-      return 'answer with action=approve or action=reject, optionally with message=<text>; reject is an answer and does not cancel the run.';
-    case 'select':
-      return 'answer with action=respond, decision=<one of the options>, optionally with message=<text>.';
-    case 'multi_select':
-      return 'answer with action=respond, decisions=<JSON array of the option ids to choose, each at most once>, optionally with message=<text>.';
-  }
 }
 
 // ─── Read handlers ──────────────────────────────────────────────────────────
@@ -320,21 +302,9 @@ async function handleList(ctx: ManageRunContext): Promise<string> {
   return `${runs.length.toString()} run(s) (most recent first):\n${lines.join('\n')}`;
 }
 
-/**
- * Runtime-safe timestamp formatter. The run schema declares these fields as
- * Date, but rows are cast, never Zod-parsed: Postgres hydrates TIMESTAMPTZ
- * into Date objects while SQLite returns TEXT ('YYYY-MM-DD HH:MM:SS', UTC)
- * as-is (#2078). Mirrors the API serializer (routes/api-serializers.ts
- * toISOString): pass strings through verbatim — re-parsing with new Date()
- * would misread the UTC wall-clock string as local time — and format Dates.
- */
-function formatTimestamp(val: Date | string): string {
-  return typeof val === 'string' ? val : val.toISOString();
-}
-
-function formatRunDetail(run: WorkflowRun): string {
+function formatRunDetail(run: WorkflowRun, surface: WorkflowCommandSurface): string {
   const parts = formatRunSummary(run);
-  parts.push(...formatRunAttention(run), ...formatRunGate(run));
+  parts.push(...runAttentionLines(surface, run), ...formatAttentionFacts(run));
   log.info({ runId: run.id, status: run.status }, 'manage_run.get_completed');
   return parts.join('\n');
 }
@@ -343,65 +313,62 @@ function formatRunSummary(run: WorkflowRun): string[] {
   const parts = [`Run ${run.id.slice(0, 8)} · ${run.workflow_name}`, `status: ${run.status}`];
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) parts.push(`authored outcome: ${outcome}`);
-  parts.push(`started: ${formatTimestamp(run.started_at)}`);
-  if (run.completed_at !== null) parts.push(`finished: ${formatTimestamp(run.completed_at)}`);
+  parts.push(`started: ${toIsoTimestamp(run.started_at)}`);
+  if (run.completed_at !== null) parts.push(`finished: ${toIsoTimestamp(run.completed_at)}`);
   const error = run.metadata.error;
   if (typeof error === 'string' && error.length > 0) parts.push(`error: ${error.slice(0, 300)}`);
   return parts;
 }
 
-function formatRunAttention(run: WorkflowRun): string[] {
-  const parts: string[] = [];
+/**
+ * What the tool adds beside the shared attention lines: the occurrence an answer may pin,
+ * an attention wait's form, options, labels and revision, and an interactive loop's state.
+ */
+function formatAttentionFacts(run: WorkflowRun): string[] {
   const attention = runAttention(run);
-  if (attention?.kind === 'awaiting_response' || attention?.kind === 'attention')
-    parts.push(`occurrence: ${attention.occurrence}`);
-  if (attention?.kind === 'stalled_tool_calls') {
-    parts.push('tool calls need attention; work remains running');
-    for (const call of attention.calls)
-      parts.push(
-        `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${Math.floor(call.elapsedMs / 1000)}s; no progress ${Math.floor(call.stalledForMs / 1000)}s)`
-      );
-    parts.push(`inspect with archon workflow logs ${run.id}`, stallActionsLine(run.id));
-  }
-  if (attention?.kind === 'attention') {
-    parts.push(`needs attention: ${attention.message.slice(0, 300)}`);
-    parts.push(`form: ${attention.form}`);
-    parts.push(...attentionChoiceSummary(attention));
-    const wait = pausedAttentionWait(run);
-    if (wait !== undefined) {
-      const labels = Object.entries(attentionLabels(wait));
-      if (labels.length > 0)
-        parts.push(`labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
-      parts.push(`revision: ${String(attentionRevision(wait))}`);
-    }
-    parts.push(`-> ${attentionAnswerAdvice(attention)}`);
-  }
+  if (attention?.kind === 'attention') return attentionWaitFacts(run, attention);
+  if (attention?.kind === 'awaiting_response')
+    return [`occurrence: ${attention.occurrence}`, ...loopGateFacts(run)];
+  return [];
+}
+
+function attentionWaitFacts(
+  run: WorkflowRun,
+  attention: Extract<RunAttention, { kind: 'attention' }>
+): string[] {
+  const parts = [
+    `occurrence: ${attention.occurrence}`,
+    `form: ${attention.form}`,
+    ...attentionChoiceSummary(attention),
+    // The shared lines spell multi_select as a CLI command; this tool takes the ids itself.
+    ...(attention.form === 'multi_select'
+      ? ['answer with this tool: action=respond, decisions=<JSON array of option ids>']
+      : []),
+  ];
+  const wait = pausedAttentionWait(run);
+  if (wait === undefined) return parts;
+  const labels = Object.entries(attentionLabels(wait));
+  if (labels.length > 0)
+    parts.push(`labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  parts.push(`revision: ${String(attentionRevision(wait))}`);
   return parts;
 }
 
-function formatRunGate(run: WorkflowRun): string[] {
-  // Any gate beside an operator pause is history.
-  const pause = operatorPause(run);
-  if (pause !== null) return [describeOperatorPause(pause)];
+/** An interactive loop's state at its gate: the iteration, its signal and its output. */
+function loopGateFacts(run: WorkflowRun): string[] {
   const gate = run.metadata.approval;
-  if (run.status !== 'paused' || !isApprovalContext(gate)) return [];
-  if (gate.type === 'interactive_loop') {
-    const excerpt = (gate.signaledOutput ?? '').trim().slice(0, 300);
-    return [
-      `gate: awaiting approval (node ${gate.nodeId}, iteration ${String(gate.iteration ?? '?')})`,
-      `completionSignaled: ${gate.completionSignaled === true ? 'true' : 'false'}`,
-      ...(gate.completionSignaled === true
-        ? [
-            '-> approve with NO message (or accept:true) to FINALIZE without re-running; approve with a message to run another iteration.',
-          ]
-        : []),
-      ...(excerpt ? [`output: ${excerpt}`] : []),
-    ];
-  }
-  const authored = gate.type === 'approval' || gate.type === undefined;
-  if (!authored || gate.decisionsAuthored !== true || gate.decisions === undefined) return [];
-  const ids = gate.decisions.map(d => d.id).join(', ');
-  return [`gate: decisions: ${ids} (use action=respond with one of these)`];
+  if (!isApprovalContext(gate) || gate.type !== 'interactive_loop') return [];
+  const excerpt = (gate.signaledOutput ?? '').trim().slice(0, 300);
+  return [
+    `loop iteration: ${String(gate.iteration ?? '?')}`,
+    `completionSignaled: ${gate.completionSignaled === true ? 'true' : 'false'}`,
+    ...(gate.completionSignaled === true
+      ? [
+          '-> approve with NO message (or accept:true) to FINALIZE without re-running; approve with a message to run another iteration.',
+        ]
+      : []),
+    ...(excerpt ? [`output: ${excerpt}`] : []),
+  ];
 }
 
 // ─── Write handlers ─────────────────────────────────────────────────────────
@@ -778,19 +745,13 @@ async function signalGateResolved(
  * Resolve a run id — the short prefix shown in listings OR a full id — to a run
  * in THIS chat's project. The lookup is scoped to `codebaseId` in the query, so
  * an agent in project A can never read or mutate project B's runs: a foreign id
- * simply resolves to nothing. Returns the run, or a user-facing string on miss
- * or ambiguous prefix.
+ * simply resolves to nothing. Returns the run, or `resolveProjectRun`'s refusal on a
+ * miss or an ambiguous prefix.
  */
 async function getScopedRun(runId: string, ctx: ManageRunContext): Promise<WorkflowRun | string> {
-  const matches = await findProjectRunsByReference(ctx.operations, runId, ctx.codebaseId);
-  if (matches.length > 1) {
-    return `manage_run: id '${runId}' matches more than one run — use more characters or the full id.`;
-  }
-  const [run] = matches;
-  if (run === undefined) {
-    return `manage_run: no run found for id '${runId}' in this project.`;
-  }
-  return run;
+  const resolution = await resolveProjectRun(ctx.operations, runId, ctx.codebaseId);
+  // The resolver's refusal is the whole answer, as on every other surface.
+  return resolution.kind === 'found' ? resolution.run : resolution.message;
 }
 
 function cancelCleanupWarnings(warnings: readonly string[] = []): string {

@@ -16,7 +16,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
@@ -44,6 +44,7 @@ import { loadResourceCapacities, loadRunLimit } from '../config/concurrency-conf
 import { getDatabase, getDatabaseType, getDialect } from './connection';
 import { normalizeMetadata } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
+import { sqlInList } from './sql-in-list';
 import {
   isOwnerProvablyGone,
   parseProcessOwner,
@@ -130,7 +131,7 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
       [INSTALL_HOLD_ID]
     )
   ).rows[0];
-  return row ? { setBy: row.set_by, setAt: toHydratedTimestamp(row.set_at).toISOString() } : null;
+  return row ? { setBy: row.set_by, setAt: toIsoTimestamp(row.set_at) } : null;
 }
 
 /**
@@ -609,7 +610,8 @@ export async function listSlotOccupancy(
 ): Promise<ReadonlyMap<string, { capacity: number; held: number }>> {
   const slots = new Map<string, { capacity: number; held: number }>();
   if (resources.length === 0) return slots;
-  const named = resources.map((_, index) => `$${String(index + 1)}`).join(', ');
+  const params: unknown[] = [];
+  const named = sqlInList(params, resources);
   const result = await getDatabase().query<{
     resource_key: string;
     capacity: number;
@@ -620,7 +622,7 @@ export async function listSlotOccupancy(
               WHERE h.resource_key = s.resource_key AND h.holder_kind = 'run'
                 AND ${liveRunHolderCondition('h')}) AS held
        FROM remote_agent_resource_slots s WHERE s.resource_key IN (${named})`,
-    [...resources]
+    params
   );
   for (const row of result.rows)
     slots.set(row.resource_key, { capacity: Number(row.capacity), held: Number(row.held) });

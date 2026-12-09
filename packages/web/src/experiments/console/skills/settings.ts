@@ -8,7 +8,7 @@ export type {
 } from '../primitives/settings';
 import { requestJson } from '../lib/http';
 import type { components } from '@/lib/api.generated';
-import { TIER_ORDER, type TierName } from '../lib/tiers';
+import { TIER_ORDER, aliasNameError, type TierName } from '../lib/tiers';
 
 /**
  * Installation-wide settings skills: assistant config + system health/version.
@@ -77,7 +77,7 @@ export function buildAssistantUpdate(form: AssistantConfigForm): UpdateAssistant
 // ---------------------------------------------------------------------------
 
 export type TierEntry = components['schemas']['TierEntry'];
-export { TIER_ORDER, type TierName };
+export { TIER_ORDER, aliasNameError, type TierName };
 
 export type UpdateTiersBody = components['schemas']['UpdateTiersBody'];
 
@@ -156,21 +156,6 @@ export function seedAliasRows(map: Record<string, TierEntry> | undefined): Alias
   return Object.entries(map ?? {})
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, e]) => ({ name, provider: e.provider, model: e.model, effort: e.effort ?? '' }));
-}
-
-/**
- * The server's alias-name rule (`validateAliasName` in @archon/server), run in
- * the form so a bad name never costs a round trip. `scripts/alias-name-parity.test.ts`
- * keeps this copy identical — the web bundle cannot import the server's.
- */
-export function aliasNameError(name: string): string | null {
-  if ((TIER_ORDER as readonly string[]).includes(name)) {
-    return `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`;
-  }
-  if (!name.startsWith('@')) {
-    return `Alias name '${name}' must start with '@' (e.g. '@${name}').`;
-  }
-  return null;
 }
 
 /**

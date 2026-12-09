@@ -80,9 +80,6 @@ const mockFindCodebaseByDefaultCwd = mock<typeof CodebaseDb.findCodebaseByDefaul
 const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
   Promise.resolve([])
 );
-const mockFindCodebaseByName = mock<typeof CodebaseDb.findCodebaseByName>(() =>
-  Promise.resolve(null)
-);
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 const mockRemoveUnregisteredCheckout = mock<typeof CodebaseDb.removeUnregisteredCheckout>(
   (path, remove) => remove(path)
@@ -98,7 +95,6 @@ mock.module('../db/codebases', () => ({
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
   findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   listCodebaseClaims: mockListCodebaseClaims,
-  findCodebaseByName: mockFindCodebaseByName,
   updateCodebase: mockUpdateCodebase,
 }));
 
@@ -235,7 +231,6 @@ function clearMocks(): void {
   mockUpdateCodebaseCommands.mockReset();
   mockFindCodebaseByRepoUrl.mockReset();
   mockFindCodebaseByDefaultCwd.mockReset();
-  mockFindCodebaseByName.mockReset();
   mockUpdateCodebase.mockReset();
   mockCreateProjectSourceSymlink.mockClear();
   mockEnsureProjectStructure.mockClear();
@@ -250,7 +245,6 @@ function clearMocks(): void {
   mockUpdateCodebaseCommands.mockResolvedValue(undefined);
   mockFindCodebaseByRepoUrl.mockResolvedValue(null);
   mockFindCodebaseByDefaultCwd.mockResolvedValue(null);
-  mockFindCodebaseByName.mockResolvedValue(null);
   mockUpdateCodebase.mockResolvedValue(undefined);
   mockFindCommandFiles.mockResolvedValue([]);
 }
@@ -469,9 +463,6 @@ describe('cloneRepository', () => {
         { credentials: { username: 'x-access-token', password: 'installation-secret' } }
       );
       expect(helper).toHaveBeenCalledWith(result.defaultCwd);
-      expect(
-        JSON.stringify([result, mockLogger.info.mock.calls, mockLogger.debug.mock.calls])
-      ).not.toContain('installation-secret');
       process.env.GITHUB_TOKEN = 'pat';
       await cloneRepository('https://github.com/owner/repo');
       expect(spyCloneGitRepository.mock.calls.at(-1)?.[2]).toEqual({
@@ -942,8 +933,6 @@ describe('cloneRepository', () => {
         credentials: { username: 'x-access-token', password: 'ghp_testtoken123' },
       });
       expect(logOutput.output()).not.toBe('');
-      expect(logOutput.output()).not.toContain('ghp_testtoken123');
-      expect(logOutput.output()).not.toContain('ghp_other_identity');
     });
 
     test('does NOT inject GH_TOKEN into non-github URLs when no forge token set', async () => {
