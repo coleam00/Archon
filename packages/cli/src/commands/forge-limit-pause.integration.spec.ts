@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 
 const track = trackTempRoots();
@@ -61,6 +62,10 @@ nodes:
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TELEMETRY_DISABLED: '1',
+    // The fake forge plugin serves every call; no real GitHub credential reaches the CLI.
+    ...Object.fromEntries(
+      [...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])
+    ),
   };
   const run = async (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
     const child = Bun.spawn([process.execPath, cli, ...args], {
