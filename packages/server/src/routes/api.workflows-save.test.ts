@@ -1,8 +1,9 @@
-// Save and list with the real loader and discovery: only the codebase lookup is stubbed.
+// Save and list with the real loader and discovery: only the projects table is stubbed.
 // api.workflows.test.ts mocks parsing and discovery, so it cannot see what the loader admits.
 import { describe, expect, spyOn, test } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
+import { realpathSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -15,8 +16,16 @@ import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './a
 
 registerBuiltinProviders();
 setPlatformPolicies([]);
+// The projects table, as the real checkout resolver reads it.
 let codebases: Codebase[] = [];
 spyOn(codebaseDb, 'listCodebases').mockImplementation(async () => codebases);
+spyOn(codebaseDb, 'listCodebaseClaims').mockImplementation(async () => codebases);
+spyOn(codebaseDb, 'findCodebaseByDefaultCwd').mockImplementation(
+  async cwd => codebases.find(codebase => codebase.default_cwd === cwd) ?? null
+);
+spyOn(codebaseDb, 'findCodebaseByPathPrefix').mockImplementation(
+  async cwd => codebases.find(codebase => cwd.startsWith(codebase.default_cwd)) ?? null
+);
 
 const CONFIG =
   'assistant: claude\ntiers:\n  large: { provider: retired, model: m }\ndefaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n';
@@ -35,7 +44,8 @@ describe('a provider that is not installed', () => {
     ['named on the node', { provider: 'retired' }],
     ['reached through a tier', { model: 'large' }],
   ])('%s: the workflow saves and is listed', async (_, selector) => {
-    const root = await mkdtemp(join(tmpdir(), 'archon-wf-save-'));
+    // Canonical, as registration stores a project root.
+    const root = realpathSync(await mkdtemp(join(tmpdir(), 'archon-wf-save-')));
     const previousHome = process.env.ARCHON_HOME;
     const project = join(root, 'project');
     try {
