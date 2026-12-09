@@ -325,6 +325,13 @@ export interface RunEndedFacts {
   inputs: Readonly<Record<string, JsonValue>>;
 }
 
+/**
+ * A run's completion as its hand-off reads it: the facts of its outcome, or only the run when
+ * it completed with none, which starts no run-ended binding but may still meet a trigger
+ * file that does not read (`RunEndedStarts.unread`).
+ */
+export type RunEnd = RunEndedFacts | Pick<RunEndedFacts, 'run'>;
+
 /** What the engine knows about a top-level run on an item at the moment it fails. */
 export interface RunFailedFacts {
   run: WorkflowRun;
@@ -367,7 +374,7 @@ export interface WorkflowDeps {
    * for what is no one file's fault, such as a triggers directory that cannot be listed,
    * and the run then fails naming the reason.
    */
-  runEndedStarts?: (ended: RunEndedFacts) => Promise<RunEndedStarts>;
+  runEndedStarts?: (ended: RunEnd) => Promise<RunEndedStarts>;
   /**
    * Optional: the starts a run's failure causes (run-failed bindings), as receipts the
    * failing write accepts in its own transaction. Absent, a failure causes none. A failure is

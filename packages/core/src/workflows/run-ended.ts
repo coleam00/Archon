@@ -15,7 +15,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { RunEndedFacts, RunEndedStarts } from '@archon/workflows/deps';
+import type { RunEnd, RunEndedFacts, RunEndedStarts } from '@archon/workflows/deps';
 import { resolveJsonPointer } from '@archon/workflows/json-pointer';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
@@ -214,7 +214,7 @@ export interface RunEndedStartsDependencies {
  */
 export function createRunEndedStarts(
   dependencies: RunEndedStartsDependencies
-): (ended: RunEndedFacts) => Promise<RunEndedStarts> {
+): (ended: RunEnd) => Promise<RunEndedStarts> {
   return async ended => {
     const { run } = ended;
     const none = { receipts: [], linked: [], unread: [] };
@@ -223,6 +223,8 @@ export function createRunEndedStarts(
     const unread = read.unread
       .filter(file => mayBindEnd(file, run.workflow_name))
       .map(({ file, reason, fix }) => ({ file, reason, fix }));
+    // A completion with no outcome matches no run-ended binding; its unread files still count.
+    if (!('outcome' in ended)) return { ...none, unread };
     const candidates = read.bindings.flatMap(candidate =>
       'runEnded' in candidate && candidate.runEnded.workflowName === run.workflow_name
         ? [candidate]

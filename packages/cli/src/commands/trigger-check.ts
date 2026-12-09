@@ -2,7 +2,7 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
-import { readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
+import { bindingFix, readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
@@ -23,7 +23,8 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * the ended workflow declares the outcome and every input the binding reads from it; for
  * asks-settled, the asking workflow declares `returns.asks` and every input the
  * binding reads; for run-failed, the failed workflow declares every input the binding reads.
- * A binding with a problem refuses only its own starts. It also reports a missing
+ * A binding with a problem refuses only its own starts, and is listed with the `fix` that
+ * removes or reconciles it. It also reports a missing
  * `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
  * start the same stage. Each file with `on` that does not read (or that shares its source
  * with another) is listed under `unread`, with why and the command that fixes it, and fails
@@ -83,6 +84,8 @@ export async function checkTriggers(
     workflowName: entry.binding.launch.workflowName,
     cwd: entry.binding.launch.cwd,
     problems: problems ?? [],
+    // What fixes a binding that cannot start, such as one whose started workflow is gone.
+    ...(problems !== undefined && problems.length > 0 ? { fix: bindingFix(entry) } : {}),
   });
   const fire = await checkFireBindings(deps, schedules);
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);

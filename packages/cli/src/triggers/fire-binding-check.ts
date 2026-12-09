@@ -5,8 +5,8 @@
  * a start of it runs.
  */
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import {
   selectStartedWorkflow,
@@ -14,7 +14,7 @@ import {
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
-import { readListedFile } from '@archon/core/workflows/trigger-files';
+import { readTriggerJson } from '@archon/core/workflows/trigger-files';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   discoverBindingWorkflows,
@@ -67,31 +67,16 @@ function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: s
   }
 }
 
-/** The files without `on` in the triggers directory. */
+/**
+ * The files without `on` in the triggers directory. A file that does not parse or cannot be
+ * opened may be of any form, so `readOnBindings` lists it under `unread` instead.
+ */
 async function readDirectoryBindings(): Promise<FireBindingFile[]> {
-  const directory = getTriggersPath();
-  let names: string[] = [];
-  try {
-    names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  const files: FireBindingFile[] = [];
-  for (const name of names) {
-    const file = join(directory, name);
-    const text = await readListedFile(file);
-    if (text === undefined) continue;
-    let json: unknown;
-    try {
-      json = JSON.parse(text) as unknown;
-    } catch {
-      // Not JSON: `readOnBindings` lists it under `unread`, since it may have been any form.
-      continue;
-    }
-    if (json !== null && typeof json === 'object' && 'on' in json) continue;
-    files.push({ file: resolve(file), timer: null, ...readFireConfig(json) });
-  }
-  return files;
+  return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value }) =>
+    value !== null && typeof value === 'object' && 'on' in value
+      ? []
+      : [{ file: resolve(file), timer: null, ...readFireConfig(value) }]
+  );
 }
 
 /** Why every tick of a timer fails when its config file cannot be read as a binding. */

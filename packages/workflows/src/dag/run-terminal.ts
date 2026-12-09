@@ -272,10 +272,15 @@ async function readHandOffs(
       startsOnEnd || asks !== undefined || workflow.result?.summary !== undefined
         ? await readCompletingResult(deps.store, workflowRun, workflow.returns)
         : undefined;
-    const starts =
-      outcome === undefined || !deps.runEndedStarts
-        ? { receipts: [], linked: [], unread: [] }
-        : await deps.runEndedStarts(runEndedFacts(workflow, workflowRun, outcome, result));
+    // Read with no outcome too: such an end starts nothing, but a trigger file that does not
+    // read may still have bound the asks it leaves, and its stop says so.
+    const starts = !deps.runEndedStarts
+      ? { receipts: [], linked: [], unread: [] }
+      : await deps.runEndedStarts(
+          outcome === undefined
+            ? { run: workflowRun }
+            : runEndedFacts(workflow, workflowRun, outcome, result)
+        );
     // Only for a wake its pack declares that takes the checkout for one of these waits.
     const waitsHandOn = packWakeTakesCheckout(
       workflow,

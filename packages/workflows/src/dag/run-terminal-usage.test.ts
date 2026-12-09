@@ -42,7 +42,7 @@ import {
 import { executeDagWorkflow } from '../dag-executor';
 import type { DagNode, AgentNode, NodeOutput, WorkflowRun } from '../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../store';
-import type { RunEndedFacts, WorkflowDeps } from '../deps';
+import type { RunEnd, WorkflowDeps } from '../deps';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from '../schemas/resource-start';
 import { packEventBindingSchema } from '../schemas/pack-bindings';
 import { readItemStopped } from '../schemas/run-metadata';
@@ -1020,7 +1020,7 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     const store = createMockStore();
     const receipt = { receipt: { id: 'r' } } as unknown as SourceReceiptAcceptance;
     const linked = { endedRunId: 'ended-run' } as unknown as LinkedRunEndedStart;
-    const seen: RunEndedFacts[] = [];
+    const seen: RunEnd[] = [];
 
     await run(store, [resultNode()], {
       workflowRun: makeWorkflowRun('ended-run', { metadata: { inputs: { issue: 'i-1' } } }),
@@ -1053,7 +1053,7 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     ['text past the cap', JSON.stringify({ green: true, pad: 'x'.repeat(40_000) }), true],
   ])('hands a binding the result its terminal record holds for %s', async (_, output, cut) => {
     const store = createMockStore();
-    const seen: RunEndedFacts[] = [];
+    const seen: RunEnd[] = [];
 
     await run(store, [resultNode()], {
       priorCompletedNodes: new Map([['result', { output }]]),
@@ -1068,7 +1068,10 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     );
     expect(replayed?.data?.node_output_truncated === true).toBe(cut);
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.result).toEqual(cut ? undefined : output);
+    const [end] = seen;
+    expect(end !== undefined && 'result' in end ? end.result : 'no outcome').toEqual(
+      cut ? undefined : output
+    );
   });
 
   it('fails the run naming the reason when its triggers directory cannot be read', async () => {
@@ -1103,6 +1106,32 @@ describe('executeDagWorkflow -- the outcome is written when the run completes (#
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     // The other bindings' starts still land with the completion.
     expect(completedWith(store)).toMatchObject({ startReceipts: [receipt] });
+    const metadata = store.completeWorkflowRun.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(readItemStopped(metadata)?.handOffIncomplete).toEqual([unread]);
+  });
+
+  it('reads the trigger files for an end with no outcome too, and records one that does not read', async () => {
+    mockStructuredResult({ green: true });
+    const store = createMockStore();
+    const unread = {
+      file: '/home/triggers/b.json',
+      reason: 'Trigger file /home/triggers/b.json is not readable JSON',
+      fix: 'fix the JSON in /home/triggers/b.json or delete it',
+    };
+    const seen: RunEnd[] = [];
+
+    await run(store, [resultNode()], {
+      outcome: false,
+      workflowRun: makeWorkflowRun('ended-run', { item_id: 'item-1' }),
+      runEndedStarts: async ended => {
+        seen.push(ended);
+        return { receipts: [], linked: [], unread: [unread] };
+      },
+    });
+
+    // No outcome, so no facts to match a run-ended binding against: only the run.
+    expect(seen).toEqual([{ run: expect.objectContaining({ id: 'ended-run' }) }]);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
     const metadata = store.completeWorkflowRun.mock.calls[0]?.[2] as Record<string, unknown>;
     expect(readItemStopped(metadata)?.handOffIncomplete).toEqual([unread]);
   });

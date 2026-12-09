@@ -336,6 +336,20 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     expect(checked.stderr).toContain('1 trigger file(s) do not read');
   });
 
+  test('a listed file that cannot be opened is listed under unread too, and the report still prints', async () => {
+    const { archonHome, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const unopenable = join(archonHome, 'triggers', 'broken.json');
+    await mkdir(unopenable);
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    expect((checked as unknown as { unread: unknown }).unread).toEqual([
+      { file: unopenable, reason: expect.stringContaining(unopenable), fix: expect.any(String) },
+    ]);
+  });
+
   test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
     const { archonHome, config, check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;

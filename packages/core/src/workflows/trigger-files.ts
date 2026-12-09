@@ -40,6 +40,8 @@ export interface OnBindingFile {
   file: string;
   sourceInstanceId: string;
   binding: TriggerConfig['binding'];
+  /** The pack and repository that wrote the file, when `pack bindings` did. */
+  pack?: TriggerConfig['pack'];
 }
 
 /** A trigger file whose binding the end of a run starts. */
@@ -81,17 +83,17 @@ export interface UnreadTriggerFile {
 }
 
 /** One file of the directory as read: its config and `on` binding, or why it does not read. */
-type TriggerFileRead =
-  | { file: string; config: TriggerConfig; binding: OnBinding | undefined }
+type TriggerFileRead = { file: string; value: unknown } & (
+  | { config: TriggerConfig; binding: OnBinding | undefined }
   | {
-      file: string;
       /** Set when the schema read and only its `on` does not (see `onBindingOf`). */
       config: TriggerConfig | undefined;
       /** Whether the file is a JSON object with `on`, or one with no form a reader can tell. */
       onFile: boolean;
       error: TriggerFileError;
       unread: UnreadTriggerFile;
-    };
+    }
+);
 
 /**
  * Every `.json` file in `directory`, each read on its own, in file-name order; undefined
@@ -133,7 +135,7 @@ async function readTriggerFile(file: string): Promise<TriggerFileRead | undefine
   if (!parsed.success)
     return unreadFile(file, undefined, onFile, invalidFile(file, parsed.error), value);
   try {
-    return { file, config: parsed.data, binding: onBindingOf(file, parsed.data) };
+    return { file, value, config: parsed.data, binding: onBindingOf(file, parsed.data) };
   } catch (error) {
     return unreadFile(file, parsed.data, onFile, error as TriggerFileError, value);
   }
@@ -147,12 +149,21 @@ function unreadFile(
   value: unknown
 ): TriggerFileRead {
   const loose = looseIdentity(value);
+  const pack = isRecord(value) && isRecord(value.pack) ? value.pack : {};
+  const fix =
+    loose.bindingId === undefined
+      ? `fix the JSON in ${file} or delete it`
+      : triggerFix(loose.bindingId, {
+          key: stringOf(pack.key),
+          repository: stringOf(pack.repository),
+        });
   return {
     file,
+    value,
     config,
     onFile,
     error,
-    unread: { file, reason: error.message, fix: triggerFileFix(file, value), loose },
+    unread: { file, reason: error.message, fix, loose },
   };
 }
 
@@ -172,19 +183,25 @@ function looseIdentity(value: unknown): UnreadTriggerFile['loose'] {
 }
 
 /**
- * The command that fixes a file that does not read: `trigger remove` by the id it names,
- * which reads the id without checking the rest of the file, and for a file a pack wrote, the
- * apply that brings the pack's set in step. A file with no id is fixed or deleted by hand.
+ * The command that fixes a trigger file that does not read, or a binding that cannot start:
+ * `trigger remove` by its id, which reads the id without checking the rest of the file, and
+ * for a file a pack wrote, the apply that brings the pack's set in step. A file with no id is
+ * fixed or deleted by hand (see `unreadFile`).
  */
-function triggerFileFix(file: string, value: unknown): string {
-  const bindingId = looseIdentity(value).bindingId;
-  if (bindingId === undefined) return `fix the JSON in ${file} or delete it`;
-  const pack = isRecord(value) && isRecord(value.pack) ? value.pack : {};
+function triggerFix(
+  bindingId: string,
+  pack: { key?: string | undefined; repository?: string | undefined } | undefined
+): string {
   const fromPack =
-    typeof pack.key === 'string' && typeof pack.repository === 'string'
+    pack?.key !== undefined && pack.repository !== undefined
       ? ` or archon pack bindings ${pack.key} --repo ${pack.repository} --apply`
       : '';
   return `archon trigger remove ${bindingId}${fromPack}`;
+}
+
+/** The command that fixes a binding with a problem, such as a started workflow that is gone. */
+export function bindingFix(file: OnBindingFile): string {
+  return triggerFix(file.binding.bindingId, file.pack);
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -249,7 +266,7 @@ export async function readOnBindings(directory: string): Promise<OnBindings> {
     unread.push({
       file: binding.file,
       reason: `Trigger file ${binding.file} shares sourceInstanceId '${binding.sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with on needs its own`,
-      fix: `archon trigger remove ${binding.binding.bindingId}, or give one of them another sourceInstanceId`,
+      fix: `${bindingFix(binding)}, or give one of them another sourceInstanceId`,
       loose: {
         bindingId: binding.binding.bindingId,
         sourceInstanceId: binding.sourceInstanceId,
@@ -396,50 +413,44 @@ export async function readListedFile(file: string): Promise<string | undefined> 
 }
 
 /**
+ * Every file in `directory` whose JSON parses, with its value, in file-name order: what the
+ * readers of every form (`trigger check`'s fire-only pass, `readUnknownTriggerKeys`) read. A
+ * file that does not parse or cannot be opened is left out; `readOnBindings` reports it.
+ */
+export async function readTriggerJson(
+  directory: string
+): Promise<{ file: string; value: unknown }[]> {
+  return ((await readTriggerFiles(directory)) ?? []).flatMap(({ file, value }) =>
+    value === undefined ? [] : [{ file, value }]
+  );
+}
+
+/**
  * Every file in `directory` with top-level keys this binary does not read
- * (`unknownTriggerKeys`), with those keys, in file-name order. A file that is not JSON, or
- * not an object, has none to report: the readers above report it.
+ * (`unknownTriggerKeys`), with those keys, in file-name order.
  */
 export async function readUnknownTriggerKeys(
   directory: string
 ): Promise<{ file: string; keys: string[] }[]> {
-  let names: string[];
-  try {
-    names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const found: { file: string; keys: string[] }[] = [];
-  for (const name of names) {
-    const file = join(directory, name);
-    const text = await readListedFile(file);
-    if (text === undefined) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(text) as unknown;
-    } catch {
-      // Not JSON: `trigger check` already reports the file as unreadable.
-      continue;
-    }
+  return (await readTriggerJson(directory)).flatMap(({ file, value }) => {
     const keys = unknownTriggerKeys(value);
-    if (keys.length > 0) found.push({ file, keys });
-  }
-  return found;
+    return keys.length > 0 ? [{ file, keys }] : [];
+  });
 }
 
 /** A parsed trigger file as a binding with `on`, or undefined when it has none. */
 function onBindingOf(file: string, config: TriggerConfig): OnBinding | undefined {
-  const { on, sourceInstanceId, binding } = config;
+  const { on, sourceInstanceId, binding, pack } = config;
   if (!on) return undefined;
   if (!isAbsolute(binding.launch.cwd))
     throw new TriggerFileError(
       `Trigger file ${file} is invalid: binding.launch.cwd must be absolute`
     );
   // The schema holds exactly one of the three.
-  if (on.runEnded) return { file, sourceInstanceId, binding, runEnded: on.runEnded };
-  if (on.runFailed) return { file, sourceInstanceId, binding, runFailed: on.runFailed };
-  if (on.asksSettled) return { file, sourceInstanceId, binding, asksSettled: on.asksSettled };
+  const read = { file, sourceInstanceId, binding, ...(pack === undefined ? {} : { pack }) };
+  if (on.runEnded) return { ...read, runEnded: on.runEnded };
+  if (on.runFailed) return { ...read, runFailed: on.runFailed };
+  if (on.asksSettled) return { ...read, asksSettled: on.asksSettled };
   throw new TriggerFileError(
     `Trigger file ${file} is invalid: on has none of runEnded, runFailed or asksSettled`
   );

@@ -538,6 +538,13 @@ describe('run-ended starts', () => {
     }
   );
 
+  test('an end with no outcome starts nothing, but still names a file that does not read', async () => {
+    const starts = await triggersWith({ 'build.json': trigger(), 'broken.json': '{ not json' });
+    const { receipts, linked, unread } = await starts({ run: endedRun() });
+    expect([receipts, linked]).toEqual([[], []]);
+    expect(unread).toMatchObject([{ file: expect.stringContaining('broken.json') }]);
+  });
+
   test('a file that does not read is recorded by the end it may bind: its workflow ending or leaving asks, not a failure', async () => {
     const starts = await triggersWith({
       'asks.json': trigger({

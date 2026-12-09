@@ -150,16 +150,21 @@ export function checkoutHeldText(held: CheckoutHeld): string {
 /** What clears a refusal, for the reasons whose fix the text can name. */
 function refusalFixLines({
   reason,
+  bindingId,
   fileSetting,
 }: {
   reason: string;
+  bindingId: string;
   fileSetting?: FileSettingRefusal;
 }): string[] {
   if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
   // A binding that names a stage its project no longer has, or maps an input it does not
-  // declare: the check names the binding's trigger file, what is wrong and the fix.
+  // declare: its file is stale, and `trigger check` names it, what is wrong and the same fix.
   if (reason === 'launch_preparation_failed' || reason === 'inputs_unmapped')
-    return ["find the binding's trigger file and what is wrong with it: archon trigger check"];
+    return [
+      `a stale binding, such as one whose workflow is gone, is removed with archon trigger remove ${bindingId}, or for a pack's file with archon pack bindings <pack> --repo <repo> --apply`,
+      'archon trigger check names its file, what is wrong with it and the fix',
+    ];
   return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
 }
 
@@ -541,7 +546,7 @@ function refusedStartItemLines(
       : [`${what}: ${startRefusalText(item.start)}`];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
-    lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
+    lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);
   lines.push(...refusalFixLines(item.start));
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
