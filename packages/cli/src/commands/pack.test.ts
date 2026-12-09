@@ -1289,7 +1289,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     ).rejects.toThrow('Pass --run-as <user-id>');
   });
 
-  it('installs a new timer only when the command line opts in with --schedule', async () => {
+  it('installs a new timer only when the command line opts in with --schedule, and never in a dry run', async () => {
     const { calls, agents, schedules } = scheduler();
     await writePack(UPDATED);
     const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
@@ -1322,6 +1322,11 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         schedules
       );
     };
+    // A preview registers nothing and writes nothing, even with the opt-in.
+    await run('--schedule', '--dry-run');
+    expect(calls).toEqual([]);
+    expect(existsSync(agents)).toBe(false);
+    expect(existsSync(out)).toBe(false);
     await run();
     expect(calls).toEqual([]);
     expect(existsSync(agents)).toBe(false);
