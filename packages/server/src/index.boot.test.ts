@@ -110,6 +110,7 @@ mock.module('@archon/paths/server-discovery', () => ({
   removeServerRecord: (): void => undefined,
 }));
 mock.module('@archon/paths/cli-command', () => ({
+  EMBEDDED_BUN_SCRIPT_FLAG: '--internal-run-bun-script',
   publishArchonCliCommand: (): void => undefined,
   readArchonCliCommand: (): undefined => undefined,
   archonCliShimPath: (): undefined => undefined,

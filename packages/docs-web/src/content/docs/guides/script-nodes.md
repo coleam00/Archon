@@ -56,7 +56,8 @@ nodes:
 ```
 
 The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
-`bun --no-env-file run <path>`.
+`bun --no-env-file run <path>`. A compiled Archon (the release binary) runs it
+on its own embedded Bun instead, so `bun` need not be installed.
 
 ## How It Works
 
@@ -77,6 +78,11 @@ The file `.archon/scripts/fetch-github-pages.ts` is loaded and executed with
 3. **Dispatch.**
    - `runtime: bun` + inline → `bun --no-env-file --preload=<file> -` (code on stdin)
    - `runtime: bun` + named  → `bun --no-env-file run --preload=<file> <path>`
+   - A compiled Archon runs both `bun` forms on its own embedded Bun, not on a `bun` from
+     `PATH`: it starts itself with a hidden first argument, `--internal-run-bun-script <preload> <script | ->`
+     (carried in argv, so no environment variable reaches a process the script starts).
+     The script sees the same environment, working directory and `archon:script` module.
+     A container run still uses the image's `bun`.
    - `runtime: uv` + inline  → `uv run --no-project --isolated --project <run dir> [--with dep ...] python -c '<code>'`
    - `runtime: uv` + named   → `uv run --no-project --isolated --project <run dir> [--with dep ...] <path>`
 
@@ -542,14 +548,15 @@ contents. A script gets its environment from Archon, not from a file beside it.
   owning workflow's `scripts/` directory, the pack's `.shared/scripts/`, or the
   legacy shared search path, with a matching extension for the declared runtime.
   Missing files fail validation, naming the directories that were searched.
-- **Runtime available on PATH** — `bun` or `uv` must be installed. Missing
-  runtimes emit a warning with the official install command:
+- **Runtime available on PATH** — `uv` must be installed, and so must `bun`
+  unless you run a compiled Archon (the release binary), which runs bun scripts
+  on its own Bun. Missing runtimes emit a warning with the official install command:
   - `curl -fsSL https://bun.sh/install | bash`
   - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **`deps` with `runtime: bun`** — warns that `deps` is a no-op under Bun.
 
 Runtime availability is cached per-process — the check spawns `which bun` /
-`which uv` once and memoizes the result.
+`which uv` once and memoizes the result. A compiled Archon skips the `bun` check.
 
 ## Patterns
 

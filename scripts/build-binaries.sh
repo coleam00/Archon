@@ -139,7 +139,7 @@ for target_pair in "${TARGETS[@]}"; do
       console.log(relative(process.cwd(), getSourceProviderEntry(id)), pluginReleaseAsset(manifest.executable, process.env.TARGET));
     }
   ')
-  entry_outputs=("packages/server/src/bin.ts:$server_outfile" "packages/cli/src/cli.ts:$outfile")
+  entry_outputs=("packages/server/src/bin.ts:$server_outfile" "packages/cli/src/entry.ts:$outfile")
   while read -r entry asset; do
     entry_outputs+=("$entry:$(dirname "$outfile")/$asset")
   done <<< "$provider_plugins"

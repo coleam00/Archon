@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
+import { EMBEDDED_BUN_SCRIPT_FLAG, readArchonCliCommand } from '@archon/paths/cli-command';
+import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import { scriptApiPreload } from './script-api/preload';
 import type { ScriptRuntime } from './script-discovery';
 
@@ -9,12 +11,34 @@ export function scriptInvocation(
   source: { kind: 'inline'; code: string } | { kind: 'file'; path: string },
   deps: readonly string[] = [],
   /** The run's artifact directory; the engine keeps the files the runtime needs in its part of it. */
-  artifactsDir: string
-): { command: ScriptRuntime; args: string[]; input?: string } {
+  artifactsDir: string,
+  /**
+   * Run a Bun script in this executable's own Bun (see `EMBEDDED_BUN_SCRIPT_FLAG`) instead
+   * of the `bun` on PATH. True by default for a compiled Archon; a container run passes
+   * false, because the host executable does not exist there.
+   */
+  embeddedBun: boolean = BUNDLED_IS_BINARY
+): { command: string; args: string[]; input?: string } {
   if (runtime === 'bun') {
     // Preserve Archon's environment boundary when Bun runs in a repository with .env.
     // Bun reads --preload only where it is placed here: before `-`, and after `run`.
-    const preloadFlag = `--preload=${scriptApiPreload(artifactsDir)}`;
+    const preload = scriptApiPreload(artifactsDir);
+    if (embeddedBun) {
+      // A compiled server's own executable cannot run the mode, so the launching CLI's command
+      // (which the server inherits) is used; a compiled CLI publishes its own.
+      const [command = process.execPath, ...cliArgs] = readArchonCliCommand() ?? [];
+      return {
+        command,
+        args: [
+          ...cliArgs,
+          EMBEDDED_BUN_SCRIPT_FLAG,
+          preload,
+          source.kind === 'inline' ? '-' : source.path,
+        ],
+        ...(source.kind === 'inline' ? { input: source.code } : {}),
+      };
+    }
+    const preloadFlag = `--preload=${preload}`;
     if (source.kind === 'inline') {
       return {
         command: runtime,
