@@ -485,16 +485,16 @@ test('source=global saves and deletes the home file, even when a project file sh
   expect(await exists(join(home, 'workflows', 'home-flow.yml'))).toBe(false);
 });
 
-test('a bundled workflow opens read-only: GET returns it, and DELETE and a project copy are refused', async () => {
+test('a bundled workflow opens read-only: GET returns it, and DELETE is refused', async () => {
   bundledRoot.mockReturnValue(realBundledWorkflowsPath);
   const dir = await project({});
   const app = makeApp();
   const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
-    workflows: { workflow: { name: string; description: string }; source: string }[];
+    workflows: { workflow: { name: string }; source: string }[];
   };
   const bundled = listed.workflows.find(entry => entry.source === 'bundled');
   if (bundled === undefined) throw new Error('this build ships no bundled workflow');
-  const { name, description } = bundled.workflow;
+  const { name } = bundled.workflow;
 
   const fetched = await app.request(`/api/workflows/${encodeURIComponent(name)}?cwd=${dir}`);
   expect(fetched.status).toBe(200);
@@ -504,11 +504,42 @@ test('a bundled workflow opens read-only: GET returns it, and DELETE and a proje
   expect(body.filename).toMatch(/^[^/]+\.ya?ml$/);
 
   expect((await app.request(del(name, `cwd=${dir}`))).status).toBe(400);
+  expect(await exists(join(dir, '.archon', 'workflows'))).toBe(false);
+});
 
-  // Shipped workflows are packaged, and a packaged workflow is not copied out of its pack.
-  const saved = await app.request(put(name, `cwd=${dir}`, { name, description, nodes: [NODE] }));
-  expect(saved.status).toBe(400);
-  expect(await exists(join(dir, '.archon', 'workflows', body.filename))).toBe(false);
+test('a bundled workflow saves into a project as an override unless it uses its pack', async () => {
+  const bundle = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-wf-by-name-bundle-')));
+  // Discovery loads only the packs the bundle index names, so the fake pack takes that name.
+  await writeTree(bundle, {
+    'sdlc/plain/plain.yaml':
+      'name: plain\ndescription: Bundled\nnodes:\n  - id: a\n    prompt: Say hi.\n',
+    'sdlc/coded/coded.yaml':
+      'name: coded\ndescription: Bundled\nnodes:\n  - id: a\n    command: review\n',
+    'sdlc/coded/commands/review.md': 'Review.\n',
+  });
+  bundledRoot.mockReturnValue(bundle);
+  const dir = await project({});
+  const app = makeApp();
+  const workflows = join(dir, '.archon', 'workflows');
+
+  const plain = { name: 'plain', description: 'Project copy', nodes: [{ id: 'a', prompt: 'Hi.' }] };
+  const saved = await app.request(put('plain', `cwd=${dir}`, plain));
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({ filename: 'plain.yaml', source: 'project' });
+  expect(await readFile(join(workflows, 'plain.yaml'), 'utf-8')).toContain('Project copy');
+  const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
+    workflows: { workflow: { name: string }; source: string }[];
+    errors?: unknown[];
+  };
+  expect(listed.errors).toBeUndefined();
+  expect(listed.workflows.filter(entry => entry.workflow.name === 'plain')).toEqual([
+    expect.objectContaining({ source: 'project' }),
+  ]);
+
+  // Its command resolves only inside the pack: a project copy would run another command.
+  const coded = { name: 'coded', description: 'Copy', nodes: [{ id: 'a', command: 'review' }] };
+  expect((await app.request(put('coded', `cwd=${dir}`, coded))).status).toBe(400);
+  expect(await exists(join(workflows, 'coded.yaml'))).toBe(false);
 });
 
 test("in Archon's own source checkout, the shipped packs discovery lists as project read as bundled and cannot be changed", async () => {

@@ -15,7 +15,11 @@ import {
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { parseAsDiscovered, readWorkflowOrigin } from '@archon/workflows/workflow-origin';
+import {
+  parseAsDiscovered,
+  readWorkflowOrigin,
+  usesPackResources,
+} from '@archon/workflows/workflow-origin';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
@@ -397,12 +401,13 @@ async function saveDestination(
     const content = await readWorkflowOrigin(file);
     return { kind: 'update', file, pack: entry?.workflow.pack, content };
   }
-  // A packaged workflow's commands, scripts, schemas and $PACK_DIR resolve inside its
-  // pack; a copy outside it is not the same workflow, and discovery may refuse to load it.
-  if (entry?.workflow.pack !== undefined) {
+  // A copy outside the pack of a workflow that uses its pack's commands, scripts, settings
+  // or $PACK_DIR is not the same workflow, or one discovery refuses to load. One that uses
+  // none of them, such as a prompt-only bundled default, is copied as an override.
+  if (entry !== undefined && usesPackResources(entry.workflow)) {
     return {
       kind: 'refused',
-      reason: `Cannot copy packaged workflow '${name}' out of its pack into the ${target.source} scope`,
+      reason: `Cannot copy packaged workflow '${name}' out of its pack into the ${target.source} scope: it uses the pack's resources`,
     };
   }
   const filename = entry ? basename(originOf(entry).relativePath) : `${name}.yaml`;

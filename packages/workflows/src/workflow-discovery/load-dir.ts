@@ -412,10 +412,13 @@ export async function addPackToScope(
 }
 
 /**
- * The id of the first node whose YAML text references `$PACK_DIR`. Only a flat or grouped
- * workflow is checked: it has no pack, so the reference could never resolve at run time.
+ * The id of the first node whose YAML text references `$PACK_DIR`. A flat or grouped
+ * workflow with one fails to load, since it has no pack for the reference to resolve to;
+ * `usesPackResources` counts one in a packaged workflow as a use of its pack.
  */
-function findPackDirReference(nodes: WorkflowDefinition['nodes']): string | undefined {
+export function findPackDirReference(
+  nodes: readonly WorkflowDefinition['nodes'][number][]
+): string | undefined {
   for (const node of nodes) {
     if (isIncludeDirective(node)) continue;
     let found = false;
