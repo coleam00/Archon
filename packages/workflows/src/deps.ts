@@ -115,12 +115,23 @@ export interface IWorkflowPlatform {
    * core command handler parses, `/workflow <command>`.
    */
   formatWorkflowCommand?(command: string): string;
+  /**
+   * Optional: how an operator types the chat command `/workflow <command>` on this
+   * surface, when that differs from `formatWorkflowCommand`. Absent means the two are the
+   * same, as on Slack, whose `/archon-workflow` forwards to chat. The CLI differs: its
+   * workflow spelling is a native `archon workflow` route, whose arguments are not always
+   * the chat command's.
+   */
+  formatWorkflowChatCommand?(command: string): string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
   emitRetract?(conversationId: string): Promise<void>;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */
-export type WorkflowCommandSurface = Pick<IWorkflowPlatform, 'formatWorkflowCommand'>;
+export type WorkflowCommandSurface = Pick<
+  IWorkflowPlatform,
+  'formatWorkflowCommand' | 'formatWorkflowChatCommand'
+>;
 
 /**
  * Spell a workflow command (`cancel <id>`) the way the surface rendering the message
@@ -132,12 +143,23 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
 }
 
 /**
+ * Spell the chat command `/workflow <command>` for the surface rendering the message.
+ * Chat help and usage list chat commands, so they use this rather than the workflow
+ * spelling, which on the CLI names a native route.
+ */
+export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, command: string): string {
+  return surface.formatWorkflowChatCommand?.(command) ?? spellWorkflowCommand(surface, command);
+}
+
+/**
  * How an operator types a workflow command in the CLI. The CLI's platform adapter, its
  * renderers, and every other surface that prints a CLI command (the attention text the
  * server serves) share this one spelling rather than each restating it.
  */
 export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
+  // `archon chat` takes chat commands in the chat grammar.
+  formatWorkflowChatCommand: command => spellWorkflowCommand({}, command),
 };
 
 /**

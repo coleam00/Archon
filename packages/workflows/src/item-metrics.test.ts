@@ -34,7 +34,7 @@ function read(key: string, runs: WindowItemRun[], mergedAt: string | null): Wind
     runs,
     queued: [],
     skipped: [],
-    hold: null,
+    holds: [],
     runLimit: null,
     startLimits: [],
     waits: [],

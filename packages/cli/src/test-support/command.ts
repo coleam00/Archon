@@ -1,7 +1,7 @@
 import { spyOn } from 'bun:test';
-import { format } from 'node:util';
 import { closeDatabase } from '@archon/core/db/connection';
-import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
+import { getLogLevel, setLogLevel } from '@archon/paths';
+import { type CapturedOutput, captureOutput, type OutputChannel } from '@archon/paths/test-utils';
 import { applyEnvLogLevel, resetLogLevelOverride } from '@archon/paths/logger';
 import type { CliEnv } from '../run-cli';
 
@@ -15,25 +15,23 @@ export async function captureCommand(
   env: NodeJS.ProcessEnv,
   command: () => Promise<void | number>
 ): Promise<{ status: number; stdout: string; stderr: string; output: string }> {
+  const { status, captured } = await runCaptured(env, command);
+  const stdout = captured.text(STDOUT_CHANNELS);
+  const stderr = captured.text(STDERR_CHANNELS);
+  return { status, stdout, stderr, output: stdout + stderr };
+}
+
+const STDOUT_CHANNELS: OutputChannel[] = ['console.log', 'stdout'];
+const STDERR_CHANNELS: OutputChannel[] = ['console.error', 'stderr', 'log', 'returned'];
+
+/** Runs `command` as `captureCommand` describes, returning every capture by channel. */
+async function runCaptured(
+  env: NodeJS.ProcessEnv,
+  command: () => Promise<void | number>
+): Promise<{ status: number; captured: CapturedOutput }> {
   const saved = { ...process.env };
   const level = getLogLevel();
-  let stdout = '';
-  let stderr = '';
-  const log = spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
-    stdout += `${format(...args)}\n`;
-  });
-  const error = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    stderr += `${format(...args)}\n`;
-  });
-  const write = captureWrites(process.stdout, chunk => {
-    stdout += chunk;
-  });
-  const writeError = captureWrites(process.stderr, chunk => {
-    stderr += chunk;
-  });
-  setLogSink(line => {
-    stderr += line;
-  });
+  const captured = captureOutput();
   Object.assign(process.env, { DATABASE_URL: '', ARCHON_TELEMETRY_DISABLED: '1' }, env);
   setLogLevel('debug');
   let status = 0;
@@ -41,16 +39,12 @@ export async function captureCommand(
     status = (await command()) ?? 0;
   } catch (error) {
     status = 1;
-    stderr += `${error instanceof Error ? error.message : String(error)}\n`;
+    captured.record(`${error instanceof Error ? error.message : String(error)}\n`);
   } finally {
     try {
       await closeDatabase();
     } finally {
-      log.mockRestore();
-      error.mockRestore();
-      write.mockRestore();
-      writeError.mockRestore();
-      setLogSink(undefined);
+      captured.restore();
       setLogLevel(level);
       for (const key of Object.keys(process.env)) {
         if (!(key in saved)) delete process.env[key];
@@ -58,20 +52,7 @@ export async function captureCommand(
       Object.assign(process.env, saved);
     }
   }
-  return { status, stdout, stderr, output: stdout + stderr };
-}
-
-/** Keeps each chunk written to `stream`, then calls the write callback a writer may await. */
-function captureWrites(stream: NodeJS.WriteStream, keep: (chunk: string) => void) {
-  return spyOn(stream, 'write').mockImplementation(((
-    chunk: string | Uint8Array,
-    encodingOrCallback?: unknown,
-    callback?: () => void
-  ) => {
-    keep(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
-    (typeof encodingOrCallback === 'function' ? (encodingOrCallback as () => void) : callback)?.();
-    return true;
-  }) as typeof stream.write);
+  return { status, captured };
 }
 
 /**
@@ -95,11 +76,7 @@ export async function captureCli(
   const routeLoader = await import('../routes/route-loader');
   const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
   const { clearRegistry } = await import('@archon/providers');
-  let warnings = '';
   let registered = false;
-  const warn = spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-    warnings += `${format(...args)}\n`;
-  });
   const register = spyOn(routeLoader, 'registerProviders').mockImplementation(async () => {
     if (registered) return;
     registered = true;
@@ -107,7 +84,7 @@ export async function captureCli(
   });
   clearRegistry();
   try {
-    const result = await captureCommand(env, async () => {
+    const { status, captured } = await runCaptured(env, async () => {
       resetLogLevelOverride();
       applyEnvLogLevel();
       const snapshot = { ...process.env };
@@ -116,10 +93,11 @@ export async function captureCli(
         forgeTrustedEnv: cliEnv.forgeTrustedEnv ?? snapshot,
       });
     });
-    const stderr = warnings + result.stderr;
-    return { ...result, stderr, output: result.stdout + stderr };
+    // A warning printed before the command's own output reads first, as the CLI shows it.
+    const stdout = captured.text(STDOUT_CHANNELS);
+    const stderr = captured.text(['console.warn']) + captured.text(STDERR_CHANNELS);
+    return { status, stdout, stderr, output: stdout + stderr };
   } finally {
-    warn.mockRestore();
     register.mockRestore();
     clearRegistry();
   }

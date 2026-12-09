@@ -269,8 +269,8 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
           (await listAttentionQueue(source)).filter(
             item => 'kind' in item && item.kind === 'stopped'
           );
-        // The open ask or wait is what the item waits on; a limit alone names no refused
-        // start, so the stop waits for it.
+        // The open ask or wait is what the item waits on, so the stop waits for it, as every
+        // stop does.
         expect(await stops()).toEqual([]);
 
         if (left === 'ask') {

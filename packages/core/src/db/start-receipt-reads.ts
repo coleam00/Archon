@@ -24,8 +24,10 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
+import { sqlInList } from './sql-in-list';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
+import { toIsoTimestamp } from './timestamps';
 
 export interface RequestRow {
   id: string;
@@ -177,10 +179,9 @@ export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS r
       WHERE b.receipt_id = $1 ORDER BY b.binding_id`;
 
 export async function getStartReceipt(id: string): Promise<StartReceiptInspection | null> {
-  const receipt = await getDatabase().query<Record<string, unknown>>(
-    'SELECT * FROM remote_agent_start_receipts WHERE id = $1',
-    [id]
-  );
+  const receipt = await getDatabase().query<
+    Record<string, unknown> & { received_at: string | Date; occurred_at: string | Date | null }
+  >('SELECT * FROM remote_agent_start_receipts WHERE id = $1', [id]);
   if (!receipt.rows[0]) return null;
   const bindings = await getDatabase().query<Record<string, unknown>>(receiptBindingsSql, [id]);
   const row = receipt.rows[0];
@@ -189,14 +190,8 @@ export async function getStartReceipt(id: string): Promise<StartReceiptInspectio
     sourceInstanceId: String(row.source_instance_id),
     deliveryId: typeof row.delivery_id === 'string' ? row.delivery_id : null,
     contentDigest: String(row.content_digest),
-    receivedAt:
-      row.received_at instanceof Date ? row.received_at.toISOString() : String(row.received_at),
-    occurredAt:
-      row.occurred_at instanceof Date
-        ? row.occurred_at.toISOString()
-        : typeof row.occurred_at === 'string'
-          ? row.occurred_at
-          : null,
+    receivedAt: toIsoTimestamp(row.received_at),
+    occurredAt: row.occurred_at === null ? null : toIsoTimestamp(row.occurred_at),
     sourceActor: sourceReceiptInputSchema.shape.sourceActor.parse(
       parseStoredJson(row.source_actor)
     ),
@@ -243,7 +238,7 @@ export async function listStartReceipts(
     itemKey: row.item_key,
     outcome: row.outcome,
     reason: row.reason,
-    receivedAt: row.received_at instanceof Date ? row.received_at.toISOString() : row.received_at,
+    receivedAt: toIsoTimestamp(row.received_at),
   }));
 }
 
@@ -254,12 +249,11 @@ export async function listPendingStartBindings(options: {
 }): Promise<StartBindingInspection[]> {
   const receiptIds = options.receiptIds;
   if (receiptIds?.length === 0) return [];
-  const receiptFilter = receiptIds
-    ? ` AND receipt_id IN (${receiptIds.map((_, index) => `$${String(index + 3)}`).join(', ')})`
-    : '';
+  const params: unknown[] = [options.hostId, options.limit ?? 100];
+  const receiptFilter = receiptIds ? ` AND receipt_id IN (${sqlInList(params, receiptIds)})` : '';
   const result = await getDatabase().query<Record<string, unknown>>(
     `SELECT * FROM remote_agent_start_receipt_bindings WHERE host_id = $1 AND preparation_status IN ('pending','failed')${receiptFilter} ORDER BY created_at, binding_id LIMIT $2`,
-    [options.hostId, options.limit ?? 100, ...(receiptIds ?? [])]
+    params
   );
   return result.rows.map(inspectBinding);
 }

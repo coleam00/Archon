@@ -11,7 +11,7 @@ import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { listAttentionQueue, readAttentionQueueItemByRef } from '@archon/workflows/attention-queue';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
-import { RUN_ENDED_SOURCE_ACTOR, RUN_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -67,6 +67,24 @@ export async function completeOnItem(
     { outcome: { kind: 'enum', value: outcome } }
   );
   return id;
+}
+
+/**
+ * Where the item of run `runId` stands, and the stops attention lists on it, read together:
+ * the two must agree.
+ */
+export async function standingAndStops(harness: Harness, runId: string) {
+  const { queue } = itemDeps(harness);
+  const read = await readItemOfRun(queue, runId);
+  const stops = (await listAttentionQueue(queue)).flatMap(item =>
+    'kind' in item &&
+    item.kind === 'stopped' &&
+    item.item !== undefined &&
+    item.item.key === read?.item.key
+      ? [{ runId: item.stoppedIn.runId, cancelled: item.cancelled }]
+      : []
+  );
+  return { state: read?.standing.state, stops };
 }
 
 export function describeSqlItemStopConformance(makeHarness: () => Promise<Harness>): void {
@@ -271,7 +289,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a stop is held back while a start the run caused on its item is queued, unless it observes', async () => {
+  test('a stop is held back while a step start on its item is queued, whoever caused it, unless it observes', async () => {
     const harness = await makeHarness();
     try {
       const { store } = harness;
@@ -337,10 +355,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
 
       const planned = await completeOnItem(harness, 'plan', 'planned', 'Planned.');
       const endedBy = { source: RUN_ENDED_SOURCE_ACTOR, id: planned, display: 'planned' };
-      // A start that only reuses the run's id as its delivery id, one the run caused on
-      // another item (a linked start), and an observer it caused on its own item hold
-      // nothing back.
-      await queue('fired', { deliveryId: planned, sourceActor: null, itemKey: 'pr-7' });
+      // A start the run caused on another item (a linked start), and an observer it caused on
+      // its own item, hold nothing back.
       await queue('linked', { deliveryId: 'x', sourceActor: endedBy, itemKey: 'pr-8' });
       const shadow = await queue(
         'shadow',
@@ -349,22 +365,18 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       );
       expect(shadow?.status).toBe('queued');
       expect(await stopped()).toEqual([`stopped:${planned}`]);
+      // Standing reads the observer the same way: it does not make the item queued.
+      expect(await standingAndStops(harness, planned)).toEqual({
+        state: 'stopped',
+        stops: [{ runId: planned, cancelled: undefined }],
+      });
 
-      // A step its end started on the item holds the stop back while it waits in the queue.
-      await queue('build', { deliveryId: 'y', sourceActor: endedBy, itemKey: 'pr-7' });
-      expect(await stopped()).toEqual([]);
+      // A step queued on the item holds the stop back while it waits, even one no run caused:
+      // the item waits for it, and stands `queued`.
+      await queue('fired', { deliveryId: planned, sourceActor: null, itemKey: 'pr-7' });
+      expect(await standingAndStops(harness, planned)).toEqual({ state: 'queued', stops: [] });
       // A read scoped to the run holds it back too.
       expect(await store.listStoppedItemRuns({ runs: [planned], items: [] })).toEqual([]);
-
-      // So does a step one of its nodes fired onto the item.
-      const again = await completeOnItem(harness, 'review', 'not_ready', 'Not ready.');
-      expect(await stopped()).toEqual([`stopped:${again}`]);
-      await queue('fix', {
-        deliveryId: 'z',
-        sourceActor: { source: RUN_SOURCE_ACTOR, id: again, display: 'fire' },
-        itemKey: 'pr-7',
-      });
-      expect(await stopped()).toEqual([]);
     } finally {
       await harness.close();
     }
@@ -435,11 +447,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       await createOnItem(harness, 'check');
       expect(await stopped()).toEqual([]);
 
-      // A cancelled run is an operator's decision, and a failed run with a scheduled resume
-      // moves on by itself: neither is listed.
-      const cancelled = await createOnItem(harness, 'check');
-      await harness.store.cancelWorkflowRun(cancelled);
-      expect(await stopped()).toEqual([]);
+      // A failed run with a scheduled resume moves on by itself: it is not listed.
       const scheduled = await createOnItem(harness, 'check');
       await harness.store.claimPendingWorkflowRun(scheduled);
       await harness.store.failWorkflowRun(scheduled, 'usage limit');
@@ -526,7 +534,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a refused start is listed beside an open wait; a stop with nothing refused waits for it', async () => {
+  test('a stop waits for an open wait to close, whether or not it names a refused start', async () => {
     const harness = await makeHarness();
     try {
       const deps = itemDeps(harness);
@@ -544,7 +552,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // A stop that names no refused start waits for its run's open wait to close.
       await leaving(itemStoppedMetadata('waiting'));
       expect(await stopped()).toEqual([]);
-      // A refused start beside the wait would show nowhere else, so it is listed now.
+      // So does one that names a refused start: the item waits, as its standing says, and the
+      // refusal shows on the stop once the wait closes.
       const refused = {
         receiptId: crypto.randomUUID(),
         bindingId: 'land',
@@ -553,6 +562,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         refusedAt: new Date().toISOString(),
       };
       const run = await leaving(itemStoppedMetadata(null, { refused: [refused] }));
+      expect(await standingAndStops(harness, run)).toEqual({ state: 'waiting', stops: [] });
+      await harness.store.withdrawItemWaits(run);
       expect(await stopped()).toEqual([
         expect.objectContaining({
           stoppedIn: expect.objectContaining({ runId: run }),

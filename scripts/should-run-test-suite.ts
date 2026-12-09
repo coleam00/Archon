@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 
 const DOCS_DIRECTORY = 'packages/docs-web/';
-const EMPTY_GIT_SHA = '0000000000000000000000000000000000000000';
 
 /**
  * Paths that read as documentation but are build or test inputs, so changing one must run
@@ -349,9 +348,8 @@ export function shouldRunPushOnlyJob(mode: PushOnlyMode, files: Iterable<string>
  * this filter for any PR opened against a moving branch. Three-dot compares against the merge
  * base, so it reports only what the branch itself changed.
  *
- * Correct for `push` too: `before` is an ancestor of `after`, so it is its own merge base and
- * the two forms agree. Exported so a test can exercise the diff mode rather than only the
- * pure decision below — a correct decision behind a wrong diff is exactly what shipped here.
+ * Exported so a test can exercise the diff mode rather than only the pure decision below — a
+ * correct decision behind a wrong diff is exactly what shipped here.
  *
  * `repo` defaults to the process working directory, which is what the workflow runs in. It is a
  * parameter because this function's answer depends entirely on which repository it reads.
@@ -372,10 +370,10 @@ export function changedFilesBetween(base: string, head: string, repo = process.c
 }
 
 /**
- * A force-push leaves `github.event.before` naming a commit that is no longer reachable, so the
- * diff fails for a reason that says nothing about what changed. Run the suite rather than guess:
- * an unnecessary run costs minutes, a wrong skip merges unchecked code. The cause goes to stderr
- * so the job log explains why the suite ran.
+ * When git cannot compare the two commits, for example because a force-push left one of them
+ * unreachable, the diff fails for a reason that says nothing about what changed. Run the
+ * selected checks rather than guess: an unnecessary run costs minutes, a wrong skip merges
+ * unchecked code. The cause goes to stderr so the job log explains why they ran.
  *
  * Only the scan is caught. A bad event is a wiring bug with no safe answer, so it stays a
  * throw and takes the step down with it.
@@ -397,14 +395,9 @@ function decideFromDiff(
 /** The parts of a GitHub event payload this reads. Every leaf is checked before use. */
 export interface EventPayload {
   ref?: unknown;
-  before?: unknown;
-  after?: unknown;
   pull_request?: { base?: { sha?: unknown }; head?: { sha?: unknown } } | null;
   inputs?: Record<string, unknown> | null;
 }
-
-/** The commits to compare, or `null` when there is nothing to compare and the suite runs. */
-export type DiffRange = { base: string; head: string } | null;
 
 function requireSha(value: unknown, field: string): string {
   if (typeof value !== 'string' || value === '') {
@@ -414,40 +407,24 @@ function requireSha(value: unknown, field: string): string {
 }
 
 /**
- * Which commits decide the run, read from the event payload rather than chosen in the workflow.
- *
- * A pull request is judged on its whole diff: PR base to PR head, which the merge-base diff
- * turns into "everything this branch changes". Never on the previous push alone: a
- * `synchronize` payload also carries `before`, the previous push's head, and judging by it let a
- * docs-only push cancel the run a code push had started (the workflow's concurrency group
- * cancels the older run) and then skip the suite, leaving the PR head untested.
- *
- * A push spans `before` to `after`. Its decision comes from `proofFromPullRequestRun`, never
- * from the push diff. A push that creates a branch has an all-zero `before`, so there is nothing
- * to compare.
+ * The commits a pull request is judged on, read from the event payload rather than chosen in the
+ * workflow: PR base to PR head, which the merge-base diff turns into "everything this branch
+ * changes". Never the previous push alone: a `synchronize` payload also carries `before`, the
+ * previous push's head, and judging by it let a docs-only push cancel the run a code push had
+ * started (the workflow's concurrency group cancels the older run) and then skip the suite,
+ * leaving the PR head untested.
  */
-export function diffRange(eventName: string, event: EventPayload): DiffRange {
-  if (eventName === 'workflow_dispatch') return null;
-  if (eventName === 'pull_request') {
-    return {
-      base: requireSha(event.pull_request?.base?.sha, 'pull_request.base.sha'),
-      head: requireSha(event.pull_request?.head?.sha, 'pull_request.head.sha'),
-    };
-  }
-  if (eventName === 'push') {
-    const base = requireSha(event.before, 'before');
-    if (base === EMPTY_GIT_SHA) return null;
-    return { base, head: requireSha(event.after, 'after') };
-  }
-  throw new Error(`Unsupported GitHub event: ${eventName}`);
+export function pullRequestRange(event: EventPayload): { base: string; head: string } {
+  return {
+    base: requireSha(event.pull_request?.base?.sha, 'pull_request.base.sha'),
+    head: requireSha(event.pull_request?.head?.sha, 'pull_request.head.sha'),
+  };
 }
 
 /** A GitHub REST GET; `path` is relative to `repos/{owner}/{repo}/`. */
 export type GitHubGet = (path: string) => Promise<unknown>;
 
-export type PushProof = { proven: true; evidence: string } | { proven: false; reason: string };
-
-/** The workflow that runs this script, whose pull request runs can prove a push. */
+/** The workflow that runs this script, whose scheduled runs can cover a `dev` commit. */
 const TEST_WORKFLOW = 'test.yml';
 
 function field(value: unknown, key: string, what: string): unknown {
@@ -465,138 +442,6 @@ function list(value: unknown, what: string): unknown[] {
 function text(value: unknown, what: string): string {
   if (typeof value !== 'string' || value === '') throw new Error(`${what} is not a string`);
   return value;
-}
-
-/**
- * Whether a pull request run already passed every job on exactly the tree this push lands, so
- * running the suite again would retest it. All four must hold:
- *   1. a pull request was merged as `head`, the pushed commit;
- *   2. that pull request's head contains its recorded `base.sha`. A `pull_request` run tests the
- *      merge ref, not the head, and GitHub records the base it merged with as the pull request's
- *      `base.sha` when the head is pushed. A head that contains that base makes the merge ref's
- *      tree the head's tree. The branch's previous tip is no substitute: after a reset of the
- *      branch it can lack commits the run's merge ref contained. Retargeting the base rewrites
- *      `base.sha` without starting a run, so a pull request whose base ever changed proves
- *      nothing: its `base.sha` may not be the base any run merged with;
- *   3. the pushed commit and the pull request head have the same tree;
- *   4. a successful `pull_request` run of `test.yml` at that head concluded `success` in every
- *      job of its latest attempt. A prose-only run skipped its gated jobs, so it proves nothing
- *      and its push runs the suite: that is where the tests that read prose run.
- *
- * Any failure to read the evidence is "not proven": an unnecessary run costs minutes, a wrong
- * skip merges unchecked code.
- */
-export async function proofFromPullRequestRun(
-  push: { head: string },
-  get: GitHubGet
-): Promise<PushProof> {
-  try {
-    const pulls = list(await get(`commits/${push.head}/pulls`), 'the commit pull list');
-    const pull = pulls.find(
-      candidate => field(candidate, 'merge_commit_sha', 'a pull request') === push.head
-    );
-    if (pull === undefined) {
-      return { proven: false, reason: `no pull request was merged as ${push.head}` };
-    }
-    const number = field(pull, 'number', 'the pull request');
-    const prHead = text(
-      field(field(pull, 'head', 'the pull request'), 'sha', 'its head'),
-      'head.sha'
-    );
-
-    if (await baseEverChanged(number, get)) {
-      return {
-        proven: false,
-        reason: `pull request #${String(number)}'s base was changed, so its base.sha may not be the base its run merged with`,
-      };
-    }
-    const prBase = text(
-      field(field(pull, 'base', 'the pull request'), 'sha', 'its base'),
-      'base.sha'
-    );
-
-    const status = field(await get(`compare/${prBase}...${prHead}`), 'status', 'the comparison');
-    if (status !== 'ahead' && status !== 'identical') {
-      return {
-        proven: false,
-        reason: `pull request #${String(number)}'s head does not contain its base ${prBase} (${String(status)})`,
-      };
-    }
-
-    const treeOf = async (sha: string): Promise<string> =>
-      text(
-        field(field(await get(`git/commits/${sha}`), 'tree', sha), 'sha', `${sha}'s tree`),
-        'tree.sha'
-      );
-    const tree = await treeOf(push.head);
-    if (tree !== (await treeOf(prHead))) {
-      return {
-        proven: false,
-        reason: `the trees of ${push.head} and pull request #${String(number)}'s head ${prHead} differ`,
-      };
-    }
-
-    const runs = list(
-      field(
-        await get(
-          `actions/workflows/${TEST_WORKFLOW}/runs?head_sha=${prHead}&event=pull_request&status=success`
-        ),
-        'workflow_runs',
-        'the run list'
-      ),
-      'workflow_runs'
-    );
-    if (runs.length === 0) {
-      return {
-        proven: false,
-        reason: `no successful pull_request run of ${TEST_WORKFLOW} at ${prHead}`,
-      };
-    }
-    const shortfalls: string[] = [];
-    for (const run of runs) {
-      const url = text(field(run, 'html_url', 'a run'), 'html_url');
-      const page = await get(
-        `actions/runs/${String(field(run, 'id', 'a run'))}/jobs?filter=latest&per_page=100`
-      );
-      const jobs = list(field(page, 'jobs', 'the job list'), 'jobs');
-      const unpassed = jobs
-        .map(job => ({
-          name: String(field(job, 'name', 'a job')),
-          conclusion: String(field(job, 'conclusion', 'a job')),
-        }))
-        .filter(job => job.conclusion !== 'success')
-        .map(job => `${job.name}=${job.conclusion}`);
-      if (field(page, 'total_count', 'the job list') !== jobs.length) {
-        unpassed.push(
-          `${String(field(page, 'total_count', 'the job list'))} jobs, ${jobs.length} read`
-        );
-      }
-      if (unpassed.length === 0) {
-        return {
-          proven: true,
-          evidence: `Pull request #${String(number)} run ${url} passed every job on tree ${tree}, so this push skips the suite.`,
-        };
-      }
-      shortfalls.push(`run ${url} did not pass every job: ${unpassed.join(', ')}`);
-    }
-    return { proven: false, reason: shortfalls.join('; ') };
-  } catch (error) {
-    const cause = error instanceof Error ? error.message : String(error);
-    return { proven: false, reason: `could not check pull request runs: ${cause}` };
-  }
-}
-
-const EVENTS_PAGE = 100;
-
-async function baseEverChanged(number: unknown, get: GitHubGet): Promise<boolean> {
-  for (let page = 1; ; page++) {
-    const events = list(
-      await get(`issues/${String(number)}/events?per_page=${EVENTS_PAGE}&page=${page}`),
-      'the pull request events'
-    );
-    if (events.some(event => field(event, 'event', 'an event') === 'base_ref_changed')) return true;
-    if (events.length < EVENTS_PAGE) return false;
-  }
 }
 
 /** Reads the repository and token GitHub Actions provides. The token is never printed. */
@@ -645,7 +490,7 @@ const OPT_IN_MODES: ReadonlySet<Mode> = new Set([
  * timing, not on Windows behaviour (#5926), and skips the second, which is too slow for every
  * merge. `main` keeps both because a release has no scheduled run of its own. `dev` gets both
  * once a day from the schedule (`scheduleDecision`). A pull request runs them when its change
- * runs every job, so its run can still prove the push; a dispatch runs each when its input of
+ * runs every job, because such a change can break them; a dispatch runs each when its input of
  * the same name asks.
  */
 const MAIN_PUSH_ONLY_MODES: ReadonlySet<Mode> = new Set(['windows-full-suite', 'scheduled-tests']);
@@ -772,27 +617,14 @@ async function main(): Promise<void> {
     console.log(await scheduledRun(mode));
     return;
   }
-  if (eventName === 'push' && MAIN_PUSH_ONLY_MODES.has(mode) && event.ref !== MAIN_REF) {
-    console.log(false);
-    return;
-  }
-  const range = diffRange(eventName, event);
-  if (range === null) {
-    console.log(true);
-    return;
-  }
+  // A push runs every job, the `main`-only modes only on `main`. It is never path-filtered:
+  // the pull request ran only what its diff selected, and the push is where the rest runs.
   if (eventName === 'push') {
-    const proof = await proofFromPullRequestRun(range, githubApi());
-    if (proof.proven) {
-      console.error(proof.evidence);
-      console.log(false);
-      return;
-    }
-    console.error(`No pull request run proves this push: ${proof.reason}.`);
-    // A push is never path-filtered.
-    console.log(true);
+    console.log(!MAIN_PUSH_ONLY_MODES.has(mode) || event.ref === MAIN_REF);
     return;
   }
+  if (eventName !== 'pull_request') throw new Error(`Unsupported GitHub event: ${eventName}`);
+  const range = pullRequestRange(event);
   console.log(decideFromDiff(range.base, range.head, pullRequestPredicate(mode)));
 }
 

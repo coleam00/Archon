@@ -31,7 +31,7 @@ function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = 
   const app = new OpenAPIHono();
   registerGitCredentialRoute(
     app,
-    { github: { getGitHubHost: () => host, getProjectToken }, readRun },
+    { host, tokens: { getProjectToken }, readRun },
     hashGitCredentialSecret(engine.secret)
   );
   const ask = (body: Record<string, unknown>) =>
@@ -125,10 +125,8 @@ describe('/internal/git-credential', () => {
     registerGitCredentialRoute(
       app,
       {
-        github: {
-          getGitHubHost: () => host,
-          getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
-        },
+        host,
+        tokens: provider,
         readRun: async () => ({
           ...runRow('running'),
           project: { kind: 'folder', slug: 'services' },

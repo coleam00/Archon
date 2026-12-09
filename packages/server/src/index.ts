@@ -40,7 +40,7 @@ import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
 import { SSETransport } from './adapters/web/transport';
 import { WorkflowEventBridge } from './adapters/web/workflow-bridge';
-import { DashboardEventPoller } from './adapters/web/dashboard-event-poller';
+import { DashboardEventPoller, wakeOnLocalEvents } from './adapters/web/dashboard-event-poller';
 import { PgNotifyListener } from './adapters/web/pg-notify-listener';
 import { AttentionRouter } from './services/attention-router';
 import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
@@ -69,6 +69,7 @@ import {
   loadConfig,
   logConfig,
   getPort,
+  initializeWorkflowGitHubAppAuth,
   isPerUserGitHubEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
@@ -76,6 +77,7 @@ import {
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import {
   logArchonPaths,
   validateAppDefaultsPaths,
@@ -213,10 +215,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
 
+  // App credentials are a server credential, not part of the webhook adapter: they serve
+  // /internal/git-credential and API clones with or without WEBHOOK_SECRET. Incomplete
+  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
+  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+
   // Platform adapters (skipped in CLI serve mode or when not configured)
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
-  else adapters = await startPlatformAdapters(adapterContext);
+  else adapters = await startPlatformAdapters(adapterContext, githubAppAuthProvider);
 
   // Fail fast on a misconfigured web-auth secret before binding a socket: when
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
@@ -232,6 +244,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     activePlatforms: registry.activePlatforms,
     attention: { webPush: chat.webPush, router: chat.router, tracker },
     adapters,
+    githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
@@ -239,7 +252,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
-  assertInternalEndpointBind(hostname, adapters.githubAppAuthProvider);
+  assertInternalEndpointBind(hostname, githubAppAuthProvider);
   warnWebAuthHeaderTrust(hostname);
 
   const server = Bun.serve({
@@ -398,27 +411,26 @@ async function startWebAdapter(): Promise<WebPlatform> {
 
 interface DashboardFeed {
   poller: DashboardEventPoller;
+  stopLocalWake: () => void;
   pgNotifyListener: PgNotifyListener | undefined;
 }
 
 /**
- * Stream workflow runs started in ANY process (incl. the `archon` CLI / `--detach`)
- * to the console dashboard. The in-process WorkflowEventBridge only sees runs
- * executed inside the server; this poller follows the store's event feed. On
- * Postgres, LISTEN/NOTIFY wakes it for near-instant push (poll becomes a slow
- * backstop); on SQLite it polls fast.
+ * Stream workflow runs started in ANY process (this server, the `archon` CLI,
+ * `--detach`) to the console dashboard. The poller follows the store's event feed
+ * and is the dashboard's only source. This server's own workflow events wake it at
+ * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
+ * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.
  */
 async function startDashboardFeed(transport: SSETransport): Promise<DashboardFeed> {
   const poller = new DashboardEventPoller(createWorkflowStore());
   const dbNotifier = getDbNotificationListener();
-  if (!dbNotifier) {
-    await poller.start(transport, 1_500);
-    return { poller, pgNotifyListener: undefined };
-  }
-  await poller.start(transport, 10_000);
+  await poller.start(transport, dbNotifier ? 10_000 : 1_500);
+  const stopLocalWake = wakeOnLocalEvents(poller, getWorkflowEventEmitter());
+  if (!dbNotifier) return { poller, stopLocalWake, pgNotifyListener: undefined };
   const pgNotifyListener = new PgNotifyListener(dbNotifier, poller);
   await pgNotifyListener.start();
-  return { poller, pgNotifyListener };
+  return { poller, stopLocalWake, pgNotifyListener };
 }
 
 function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
@@ -529,7 +541,8 @@ const isLoopbackHost = (hostname: string): boolean =>
 
 /**
  * Security guardrail: /internal/git-credential hands out live installation
- * access tokens. Fail fast (not just WARN) when App mode is active and the
+ * access tokens. Fail fast (not just WARN) when GitHub App credentials are
+ * configured (the endpoint is served then, webhooks or not) and the
  * server is bound to a non-loopback interface — a WARN line in startup
  * logs is too easy to scroll past, and the failure mode is "anyone on the
  * network who can hit the port pulls a live token". Operators who deliberately
@@ -550,7 +563,7 @@ function assertInternalEndpointBind(
   }
   getLog().fatal({ hostname }, 'github_app.internal_endpoint_public_bind_rejected');
   throw new Error(
-    'GitHub App mode is active but the server is bound to a non-loopback ' +
+    'GitHub App credentials are configured but the server is bound to a non-loopback ' +
       `interface (${hostname}). The /internal/git-credential endpoint hands out ` +
       'live installation tokens — exposing it would leak credentials to the network. ' +
       'Either bind to 127.0.0.1 (HOST=127.0.0.1), or, if your reverse proxy already ' +
@@ -638,6 +651,7 @@ async function stopServices({ web, dashboard, chat, tracker }: ServerServices): 
   }
   // Stop adapters (these should not throw, but be defensive)
   try {
+    dashboard.stopLocalWake();
     dashboard.pgNotifyListener?.stop();
     dashboard.poller.stop();
     await web.adapter.stop();
