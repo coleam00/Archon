@@ -39,7 +39,7 @@ import {
   shellQuote,
 } from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
-import { checkTimer, installTimer, unscheduleJob } from './trigger-schedule';
+import { checkTimer, installTimer, replaceTimer, unscheduleJob } from './trigger-schedule';
 import type { Generated } from './pack-next-steps';
 import type { PackBindingsOptions } from './pack-target';
 
@@ -204,10 +204,11 @@ export interface TimerPlan {
   /** Jobs firing a file of this pack and repository that is no longer one of its timers. */
   unschedule: TimerJob[];
   /**
-   * Jobs firing one of the pack's timers at another interval than it declares, with the
-   * interval the job's definition records (undefined when it cannot be read).
+   * Jobs of a timer binding the pack keeps that fire another interval than it declares, or
+   * another file than its own, replaced by the binding's timer; `from` is the interval the
+   * job's definition records (undefined when it cannot be read).
    */
-  reschedule: (TimerJob & PackTimer & { from: number | undefined })[];
+  reschedule: { job: TimerJob; timer: PackTimer; from: number | undefined }[];
   /** The pack's timers no installed job fires. */
   schedule: PackTimer[];
 }
@@ -246,10 +247,11 @@ export function assertApplyFlags(options: PackBindingsOptions): void {
 /**
  * The timers to change: an installed job is found the way `trigger check` finds it, from the
  * scheduler's job definitions, and belongs to the apply only when the file it fires carries
- * this pack's and repository's provenance, wherever that file lives. A kept timer is
- * rescheduled only when its job's definition records another interval: the job reads its
- * file at each tick, so any other change to the file needs no reschedule. Reads files only;
- * it never asks the scheduler.
+ * this pack's and repository's provenance, wherever that file lives and whatever it is
+ * named. That provenance's binding id says whether the pack keeps the timer. A kept timer's
+ * job is replaced when it fires another file than the binding's own, or when its definition
+ * records another interval: the job reads its file at each tick, so any other change to the
+ * file needs no reschedule. Reads files only; it never asks the scheduler.
  */
 async function planTimers(
   generated: readonly Generated[],
@@ -259,9 +261,12 @@ async function planTimers(
   const timers = new Map(
     generated
       .filter(item => item.kind === 'timer')
-      .map(item => [resolve(item.path), triggerConfigSchema.parse(item.document)])
+      .map(item => [
+        item.id,
+        { configPath: resolve(item.path), config: triggerConfigSchema.parse(item.document) },
+      ])
   );
-  const plan: TimerPlan = { unschedule: [], reschedule: [], schedule: [] };
+  const owned: (TimerJob & { binding: string })[] = [];
   const fired = new Set<string>();
   for (const job of await listNativeSchedules(getArchonHome(), schedules)) {
     // `trigger check` reports an unreadable job; what it fires cannot be told here.
@@ -271,21 +276,35 @@ async function planTimers(
     if (configPath === undefined) continue;
     fired.add(configPath);
     const file = await readRegisteredTriggerFile(configPath);
-    if (file === undefined || !ownedBy(file.pack, scope)) continue;
-    const config = timers.get(configPath);
-    if (config === undefined) {
-      plan.unschedule.push({ job, configPath });
-      continue;
-    }
-    const from = await installedScheduleInterval(
-      { id: scheduleId(job.label), archonHome: job.archonHome },
-      schedules
-    );
-    if (from !== config.schedule?.intervalSeconds)
-      plan.reschedule.push({ job, configPath, config, from });
+    if (file?.pack !== undefined && ownedBy(file.pack, scope))
+      owned.push({ job, configPath, binding: file.pack.binding });
   }
-  for (const [configPath, config] of timers)
-    if (!fired.has(configPath)) plan.schedule.push({ configPath, config });
+  const interval = ({ job }: TimerJob) =>
+    installedScheduleInterval({ id: scheduleId(job.label), archonHome: job.archonHome }, schedules);
+  // A binding whose own file a job already fires needs no other job moved onto it.
+  const placed = new Set(
+    owned
+      .filter(entry => timers.get(entry.binding)?.configPath === entry.configPath)
+      .map(entry => entry.binding)
+  );
+  const plan: TimerPlan = { unschedule: [], reschedule: [], schedule: [] };
+  for (const { binding, ...job } of owned) {
+    const timer = timers.get(binding);
+    if (timer === undefined) plan.unschedule.push(job);
+    else if (job.configPath !== timer.configPath) {
+      if (placed.has(binding)) plan.unschedule.push(job);
+      else {
+        placed.add(binding);
+        plan.reschedule.push({ job, timer, from: await interval(job) });
+      }
+    } else {
+      const from = await interval(job);
+      if (from !== timer.config.schedule?.intervalSeconds)
+        plan.reschedule.push({ job, timer, from });
+    }
+  }
+  for (const [binding, timer] of timers)
+    if (!placed.has(binding) && !fired.has(timer.configPath)) plan.schedule.push(timer);
   return plan;
 }
 
@@ -355,7 +374,8 @@ async function droppedEvents(
  * holds the run-ended and asks-settled files; `--out` holds every kind. Both follow one rule
  * (`planApply`), and a refusal in either throws, naming each, before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
- * never removed for a replacement that would be refused.
+ * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
+ * in a dry run, which opens no user store, the run-as user is left unchecked.
  */
 export async function planPackApply(
   generated: readonly Generated[],
@@ -363,7 +383,7 @@ export async function planPackApply(
   options: { force: boolean; scheduleNew: boolean },
   directories: { triggers: string; out: string },
   schedules: NativeScheduleOptions,
-  assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
+  assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
 ): Promise<PackApplyPlan> {
   const desired = (items: readonly Generated[]) =>
     items.map(item => desiredTriggerFile(item.path, item.document));
@@ -385,11 +405,15 @@ export async function planPackApply(
       ].join('\n')
     );
   const timers = await planTimers(generated, scope, schedules);
-  for (const timer of [...timers.reschedule, ...(options.scheduleNew ? timers.schedule : [])])
+  const installs = [
+    ...timers.reschedule.map(({ timer }) => timer),
+    ...(options.scheduleNew ? timers.schedule : []),
+  ];
+  for (const timer of installs)
     await checkTimer({
       ...timer,
       schedules,
-      assertKnownRunAsUser: () => assertKnownRunAsUser(timer.config),
+      assertKnownRunAsUser: async () => assertKnownRunAsUser?.(timer.config),
     });
   return {
     triggers: { directory: directories.triggers, plan: triggers },
@@ -402,8 +426,8 @@ export async function planPackApply(
 
 /**
  * Carries out a plan after `--out` is written. A timer's job is removed before its file, so
- * no tick fires a file that is gone. A reschedule removes and installs, since an install
- * refuses a job whose definition differs from the installed one.
+ * no tick fires a file that is gone. A reschedule replaces the job, which keeps the old one
+ * listed when the install fails, so running the apply again finds it to replace.
  */
 export async function executePackApply(
   plan: PackApplyPlan,
@@ -411,18 +435,15 @@ export async function executePackApply(
   assertKnownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
   await executeApply(plan.triggers.plan, plan.triggers.directory);
-  const install = (timer: PackTimer) =>
-    installTimer({
-      ...timer,
-      schedules,
-      assertKnownRunAsUser: () => assertKnownRunAsUser(timer.config),
-    });
+  const request = (timer: PackTimer) => ({
+    ...timer,
+    schedules,
+    assertKnownRunAsUser: () => assertKnownRunAsUser(timer.config),
+  });
   for (const { job } of plan.timers.unschedule) await unscheduleJob(job, schedules);
-  for (const timer of plan.timers.reschedule) {
-    await unscheduleJob(timer.job, schedules);
-    await install(timer);
-  }
-  if (plan.scheduleNew) for (const timer of plan.timers.schedule) await install(timer);
+  for (const { job, timer } of plan.timers.reschedule) await replaceTimer(job.job, request(timer));
+  if (plan.scheduleNew)
+    for (const timer of plan.timers.schedule) await installTimer(request(timer));
   for (const file of plan.out.plan.remove) await rm(file.file, { force: true });
 }
 
@@ -440,8 +461,11 @@ function fileLines(plan: ApplyPlan, where: string): string[] {
   ];
 }
 
-/** The plan as lines: the triggers directory, `--out`, the timers and the event bindings. */
-export function planLines(plan: PackApplyPlan): string[] {
+/**
+ * The plan as lines: the triggers directory, `--out`, the timers and the event bindings. A
+ * dry run says it left the run-as user of the timers it would install unchecked.
+ */
+export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
   const { timers } = plan;
   const interval = (seconds: number | undefined) =>
     seconds === undefined ? 'unknown' : `${String(seconds)}s`;
@@ -452,8 +476,8 @@ export function planLines(plan: PackApplyPlan): string[] {
       ({ job, configPath }) => `  unschedule ${job.definition} (${configPath})`
     ),
     ...timers.reschedule.map(
-      timer =>
-        `  reschedule ${timer.configPath} (interval ${interval(timer.from)} -> ${interval(timer.config.schedule?.intervalSeconds)})`
+      ({ job, timer, from }) =>
+        `  reschedule ${timer.configPath} (interval ${interval(from)} -> ${interval(timer.config.schedule?.intervalSeconds)}${job.configPath === timer.configPath ? '' : `; its job fired ${job.configPath}`})`
     ),
     ...timers.schedule.map(({ configPath }) =>
       plan.scheduleNew
@@ -463,6 +487,11 @@ export function planLines(plan: PackApplyPlan): string[] {
     ...plan.events.map(
       event => `  event binding dropped: ${event.bindingId} (${event.file}) at ${event.location}`
     ),
+    ...(dryRun && timers.reschedule.length + (plan.scheduleNew ? timers.schedule.length : 0) > 0
+      ? [
+          '  run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
+        ]
+      : []),
     `${String(timers.unschedule.length)} to unschedule, ${String(timers.reschedule.length)} to reschedule, ${String(plan.scheduleNew ? timers.schedule.length : 0)} to schedule, ${String(plan.events.length)} event binding${plan.events.length === 1 ? '' : 's'} to delete from the plugin config.`,
   ];
 }
@@ -489,7 +518,7 @@ export function appliedJson(plan: PackApplyPlan, dryRun: boolean) {
     out: { directory: plan.out.directory, ...fileChanges(plan.out.plan) },
     timers: {
       unscheduled: configPaths(plan.timers.unschedule),
-      rescheduled: configPaths(plan.timers.reschedule),
+      rescheduled: configPaths(plan.timers.reschedule.map(({ timer }) => timer)),
       scheduled: plan.scheduleNew ? configPaths(plan.timers.schedule) : [],
       notScheduled: plan.scheduleNew ? [] : configPaths(plan.timers.schedule),
     },

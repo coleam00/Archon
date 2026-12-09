@@ -178,6 +178,11 @@ export async function targetFrom(
       join(getArchonHome(), 'bindings', ...repo.path.split('/')),
       'under the Archon home'
     );
+  // Choosing your user can create it, and a dry run writes nothing.
+  if (options.runAs === undefined && options.dryRun)
+    throw new Error(
+      '--dry-run writes nothing, and choosing your user for --run-as can create it. Pass --run-as <user-id>: `archon trigger whoami` prints yours.'
+    );
   const runAsUserId =
     options.runAs ??
     choose(

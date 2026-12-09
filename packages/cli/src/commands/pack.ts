@@ -95,6 +95,7 @@ import {
 import { assertKnownRunAsUser } from './trigger-schedule';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { createCliWorkflowHost } from '../utils/workflow-host';
+import { writeTriggerFile } from '../triggers/add-trigger-file';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
@@ -630,24 +631,39 @@ async function generateChecked(
   return generated;
 }
 
-/** Write every file to `--out`, then carry out the apply's plan when there is one. */
+function fileText(document: unknown): string {
+  return `${JSON.stringify(document, null, 2)}\n`;
+}
+
+/** Write every file to `--out`, refusing any that exists unless `replace`. */
 async function writeGenerated(
   generated: readonly Generated[],
   outDir: string,
-  replace: boolean,
-  plan: PackApplyPlan | undefined,
-  schedules: NativeScheduleOptions,
-  knownRunAsUser: (config: TriggerConfig) => Promise<void>
+  replace: boolean
 ): Promise<void> {
   await checkReplacedFiles(generated, replace);
   await mkdir(outDir, { recursive: true });
   for (const item of generated) {
     // `wx` never replaces a file that appeared after the check above.
-    await writeFile(item.path, `${JSON.stringify(item.document, null, 2)}\n`, {
-      flag: replace ? 'w' : 'wx',
-    });
+    await writeFile(item.path, fileText(item.document), { flag: replace ? 'w' : 'wx' });
   }
-  if (plan !== undefined) await executePackApply(plan, schedules, knownRunAsUser);
+}
+
+/**
+ * Carry out an apply's plan: write only the `--out` files it adds, replaces or takes over,
+ * each renamed into place, since a timer may read its file at any tick, then the rest.
+ */
+async function applyPlan(
+  plan: PackApplyPlan,
+  schedules: NativeScheduleOptions,
+  knownRunAsUser: (config: TriggerConfig) => Promise<void>
+): Promise<void> {
+  const { add, replace, takeOver } = plan.out.plan;
+  const written = [...add, ...replace, ...takeOver];
+  await checkReplacedFiles(written, true);
+  await mkdir(plan.out.directory, { recursive: true });
+  for (const item of written) await writeTriggerFile(item.path, fileText(item.document));
+  await executePackApply(plan, schedules, knownRunAsUser);
 }
 
 /** The line saying what was written, and applied when `--apply` was given. */
@@ -694,6 +710,7 @@ async function packBindings(
       `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
     );
 
+  const dryRun = options.dryRun === true;
   // The host is opened only when a timer is installed: its binding's user must be known.
   let host: Promise<WorkflowHost> | undefined;
   const knownRunAsUser = async (config: TriggerConfig) =>
@@ -705,20 +722,13 @@ async function packBindings(
         { force: options.force === true, scheduleNew: options.schedule === true },
         { triggers: getTriggersPath(), out: target.outDir },
         schedules,
-        knownRunAsUser
+        // A dry run opens no user store, which could create the install's database.
+        dryRun ? undefined : knownRunAsUser
       )
     : undefined;
-  const dryRun = options.dryRun === true;
-  // The output folder holds this pack's files for the repository, so an apply replaces them.
-  if (!dryRun)
-    await writeGenerated(
-      generated,
-      target.outDir,
-      options.force === true || plan !== undefined,
-      plan,
-      schedules,
-      knownRunAsUser
-    );
+  if (plan !== undefined) {
+    if (!dryRun) await applyPlan(plan, schedules, knownRunAsUser);
+  } else await writeGenerated(generated, target.outDir, options.force === true);
 
   if (options.json) {
     await writeJsonLine({
@@ -747,7 +757,7 @@ async function packBindings(
       ),
       ...defaultedLines(defaulted),
       writtenLine(generated.length, target, plan, dryRun),
-      ...(plan === undefined ? [] : planLines(plan)),
+      ...(plan === undefined ? [] : planLines(plan, dryRun)),
       ...(target.labellers === undefined
         ? []
         : [

@@ -498,6 +498,34 @@ export async function removeNativeSchedule(
 }
 
 /**
+ * Replaces the installed job `target` with `config`'s, which may have another id. When the
+ * install fails, the old job's files are put back, unloaded, so the job stays listed: a
+ * later replace finds it again, rather than a timer that is simply gone.
+ */
+export async function replaceNativeSchedule(
+  target: NativeScheduleTarget,
+  config: NativeScheduleConfig,
+  options: NativeScheduleOptions = {}
+): Promise<void> {
+  const backend = requireBackend(target, options);
+  const old: [string, Buffer][] = [];
+  for (const path of backend.filePaths(scheduleLabel(target.id))) {
+    const contents = await readExisting(path);
+    if (contents !== undefined) old.push([path, contents]);
+  }
+  await removeNativeSchedule(target, options);
+  try {
+    await installNativeSchedule(config, options);
+  } catch (error) {
+    for (const [path, contents] of old) await writeFile(path, contents, { mode: 0o600 });
+    throw new Error(
+      `${errorMessage(error)} The timer it replaces is unloaded and its files are kept, so running the same command again replaces it.`,
+      { cause: error }
+    );
+  }
+}
+
+/**
  * The jobs installed for `archonHome`, read from their files, plus any Archon job file that
  * cannot be read, whose home is unknown. None on a platform Archon has no scheduler for:
  * nothing can be installed there.

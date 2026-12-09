@@ -16,6 +16,7 @@ import {
   type InstalledJob,
   type InstalledSchedule,
   removeNativeSchedule,
+  replaceNativeSchedule,
   scheduleId,
   shellQuote,
   type NativeScheduleConfig,
@@ -119,6 +120,23 @@ export async function installTimer(request: TimerRequest): Promise<void> {
   const schedule = timerSchedule(request);
   await request.assertKnownRunAsUser();
   await installNativeSchedule(schedule, request.schedules);
+}
+
+/**
+ * Replaces an installed job, by the label the scheduler listed, with the binding's timer.
+ * A failed install keeps the old job listed (`replaceNativeSchedule`).
+ */
+export async function replaceTimer(
+  job: InstalledSchedule & InstalledJob,
+  request: TimerRequest
+): Promise<void> {
+  const schedule = timerSchedule(request);
+  await request.assertKnownRunAsUser();
+  await replaceNativeSchedule(
+    { id: scheduleId(job.label), archonHome: job.archonHome },
+    schedule,
+    request.schedules
+  );
 }
 
 /**

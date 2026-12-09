@@ -18,7 +18,7 @@ import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
 import { cliArgOptions } from '../args';
-import { runPack } from '../routes/commands';
+import { packOptions, runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
 import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
@@ -989,24 +989,26 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   }
 
   /**
-   * A copy of the timer file `from` at `to` under binding id `id`, installed as its own job;
-   * `pack` replaces its provenance, and null drops it, as a hand-written file has none.
+   * A copy of the timer file `from` at `to`, under binding id `id` when given, installed as
+   * its own job; `pack` replaces its provenance, and null drops it, as a hand-written file
+   * has none.
    */
   async function installCopy(
     schedules: NativeScheduleOptions,
     from: string,
     to: string,
-    id: string,
+    id?: string,
     pack?: Record<string, unknown> | null
   ): Promise<void> {
     const { pack: own, ...document } = JSON.parse(await readFile(from, 'utf8')) as {
       pack: Record<string, unknown>;
+      sourceInstanceId: string;
       binding: Record<string, unknown>;
     };
     const copy = {
       ...document,
-      sourceInstanceId: id,
-      binding: { ...document.binding, bindingId: id },
+      sourceInstanceId: id ?? document.sourceInstanceId,
+      binding: { ...document.binding, bindingId: id ?? document.binding.bindingId },
       ...(pack === null ? {} : { pack: pack ?? own }),
     };
     await mkdir(dirname(to), { recursive: true });
@@ -1259,15 +1261,102 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     expect(await readFile(sweep, 'utf8')).toContain('"pack"');
   });
 
-  it('previews a timer --schedule would install, and installs nothing', async () => {
+  it('previews a timer --schedule would install, and installs, writes and opens nothing', async () => {
     const { calls, agents, schedules } = scheduler();
     await writePack(UPDATED);
-    await apply(schedules, { schedule: true, dryRun: true });
+    const github = { repo: 'github.com/acme/widgets', apply: true, dryRun: true };
+    await packCommand('bindings', ['fixture'], options({ ...github, schedule: true }), schedules);
     expect(calls).toEqual([]);
     expect(existsSync(agents)).toBe(false);
     expect(existsSync(out)).toBe(false);
+    // The run-as user is not looked up, so no database is created.
+    expect(await readdir(join(root, 'home')).catch(() => [])).not.toContain('archon.db');
     const printed = logSpy.mock.calls.flat().join('\n');
     expect(printed).toMatch(/^ {2}schedule .*-sweep-\w+\.json$/m);
+    expect(printed).toContain('run-as user not checked');
+    // Choosing a default user can create it, so a dry run asks for --run-as.
+    await expect(
+      packCommand('bindings', ['fixture'], options({ ...github, runAs: undefined }), schedules)
+    ).rejects.toThrow('Pass --run-as <user-id>');
+  });
+
+  it('installs a new timer only when the command line opts in with --schedule', async () => {
+    const { calls, agents, schedules } = scheduler();
+    await writePack(UPDATED);
+    const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
+    const run = async (...flags: string[]) => {
+      const { values } = parseArgs({
+        args: [
+          'pack',
+          'bindings',
+          'fixture',
+          ...['--repo', 'github.com/acme/widgets', '--host', 'host-1'],
+          ...['--run-as', user?.id ?? '', '--cwd', cwd, '--out', out, '--apply', ...flags],
+        ],
+        options: cliArgOptions,
+        allowPositionals: true,
+        strict: true,
+      });
+      await packCommand(
+        'bindings',
+        ['fixture'],
+        packOptions({ values, cwd, json: false }),
+        schedules
+      );
+    };
+    await run();
+    expect(calls).toEqual([]);
+    expect(existsSync(agents)).toBe(false);
+    await run('--schedule');
+    expect(calls.some(call => call[1] === 'bootstrap')).toBe(true);
+    expect(await firedFiles(schedules)).toEqual([join(out, await fileFor('sweep'))]);
+  });
+
+  it('keeps the old job listed when installing its replacement fails, so the same apply again replaces it', async () => {
+    const { agents, schedules } = scheduler();
+    await writePack(UPDATED.replace('interval_seconds: 600', 'interval_seconds: 300'));
+    await apply(schedules, { schedule: true });
+    const sweep = join(out, await fileFor('sweep'));
+
+    await writePack(UPDATED);
+    const recording = schedules.runCommand;
+    schedules.runCommand = async (executable, args) => {
+      if (args[0] === 'bootstrap') throw new Error('launchctl bootstrap failed');
+      await recording?.(executable, args);
+    };
+    await expect(apply(schedules)).rejects.toThrow('running the same command again replaces it');
+    expect(await plistFiring(agents, sweep)).toContain('<integer>300</integer>');
+
+    schedules.runCommand = recording;
+    await apply(schedules);
+    expect(await plistFiring(agents, sweep)).toContain('<integer>600</integer>');
+  });
+
+  it("moves a kept timer's job that fires another file of its binding onto the binding's own file", async () => {
+    const { schedules } = scheduler();
+    await writePack(UPDATED);
+    await apply(schedules);
+    const sweep = join(out, await fileFor('sweep'));
+    const local = join(out, 'sweep-local.json');
+    await installCopy(schedules, sweep, local);
+
+    await writePack(UPDATED.replace('overlap: skip', 'overlap: queue'));
+    await apply(schedules);
+    expect(await firedFiles(schedules)).toEqual([sweep]);
+    expect(existsSync(local)).toBe(false);
+  });
+
+  it('leaves an unchanged file in --out as it is', async () => {
+    const { schedules } = scheduler();
+    await writePack(UPDATED);
+    await apply(schedules);
+    const sweep = join(out, await fileFor('sweep'));
+    const compact = JSON.stringify(JSON.parse(await readFile(sweep, 'utf8')));
+    await writeFile(sweep, compact);
+
+    const applied = await appliedOf(() => apply(schedules, { json: true }));
+    expect(applied.out.unchanged).toEqual([basename(sweep)]);
+    expect(await readFile(sweep, 'utf8')).toBe(compact);
   });
 
   it('reports a new timer without --schedule and installs nothing', async () => {
@@ -1538,13 +1627,6 @@ describe('archon pack bindings: --labellers', () => {
       { id: 'opened', labellers: undefined },
       { id: 'ordered', labellers: ['Wirasm'] },
     ]);
-  });
-
-  it('forwards --schedule from the command line', async () => {
-    await writePack(LABELLED);
-    await expect(cli('--cwd', cwd, '--schedule')).rejects.toThrow(
-      '--schedule installs the timers an apply adds; pass it with --apply.'
-    );
   });
 
   it.each([

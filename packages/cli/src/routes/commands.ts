@@ -10,6 +10,7 @@ import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attach
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
+import type { PackBindingsOptions } from '../commands/pack-target';
 
 export async function runScript({
   subcommand,
@@ -94,27 +95,17 @@ export async function runPlugin({
   });
 }
 
-export async function runPack({
-  subcommand,
-  positionals,
+/** The `pack` flags as `packCommand` reads them, from the parsed command line. */
+export function packOptions({
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: Pick<CliRouteContext, 'values' | 'cwd' | 'json'>): PackBindingsOptions {
   const text = (name: string): string | undefined => {
     const value = values[name];
     return typeof value === 'string' ? value : undefined;
   };
-  // The graph resolves each run-ended file's project from the codebase records, bindings
-  // without --run-as read the CLI user's record, and an apply that installs a timer checks
-  // its run-as user.
-  const readsDatabase =
-    subcommand === 'graph' ||
-    (subcommand === 'bindings' && (text('run-as') === undefined || values.apply === true));
-  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
-    database: readsDatabase && (await usesDatabaseStore()),
-  });
-  await packCommand(subcommand, positionals.slice(2), {
+  return {
     // Omitted, `pack bindings` chooses the checkout of --repo around the current directory.
     cwd: text('cwd') === undefined ? undefined : cwd,
     repo: text('repo'),
@@ -130,7 +121,22 @@ export async function runPack({
     schedule: values.schedule === true,
     dryRun: values['dry-run'] === true,
     json,
+  };
+}
+
+export async function runPack(context: CliRouteContext): Promise<number> {
+  const { subcommand, positionals } = context;
+  const options = packOptions(context);
+  // The graph resolves each run-ended file's project from the codebase records, bindings
+  // without --run-as read the CLI user's record, and an apply that installs a timer checks
+  // its run-as user.
+  const readsDatabase =
+    subcommand === 'graph' ||
+    (subcommand === 'bindings' && (options.runAs === undefined || options.apply === true));
+  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
+    database: readsDatabase && (await usesDatabaseStore()),
   });
+  await packCommand(subcommand, positionals.slice(2), options);
   return 0;
 }
 
