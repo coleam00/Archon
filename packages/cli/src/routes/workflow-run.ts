@@ -308,9 +308,9 @@ async function applyRestartLane(
   restart: RunRestart,
   failed: WorkflowRun
 ): Promise<void> {
-  // The config layer the run recorded, read as `--config-from-run` reads it, rather than the
-  // item's latest, on either lane. An adopting restart still takes the adopted run's AI
-  // configuration (see `prepareCredentialPreflight`). An explicit config flag wins.
+  // The config the run recorded, read as `--config-from-run` reads it, rather than the
+  // item's latest, on either lane: its layer, and with it the AI configuration it ran on
+  // (see `replayedRun`), not an adopted run's. An explicit config flag wins.
   if (options.configPath === undefined) options.configFromRun ??= failed.id;
   const { lane } = restart;
   if (lane.kind === 'adopt') {

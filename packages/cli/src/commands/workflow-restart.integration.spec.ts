@@ -366,8 +366,11 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     const setup = setUp();
     const { root, repo, archonHome, rows } = setup;
-    // The run whose checkout the stage continued: ended, its worktree still registered.
-    const donor = await startProbe(setup, { 'no-worktree': undefined });
+    // The run whose checkout the stage continued, on another assistant than the stage:
+    // ended, its worktree still registered.
+    const donorLayer = join(root, 'donor.yaml');
+    writeFileSync(donorLayer, 'assistant: codex\n');
+    const donor = await startProbe(setup, { 'no-worktree': undefined, config: donorLayer });
     const checkout = donor.working_path ?? '';
     endRun(archonHome, donor.id, 'completed');
     const handoff = {
@@ -378,8 +381,8 @@ test.skipIf(process.platform === 'win32')(
         lane: 'continue',
       },
     };
-    // A layer with AI keys: replaying it is not an override of the AI configuration the
-    // adoption inherits, so it is not refused, and its other keys apply.
+    // The stage's layer sets AI keys: a restart replays it with the AI configuration the
+    // stage ran on, not the donor's.
     const layer = join(root, 'handoff.yaml');
     writeFileSync(layer, 'assistant: claude\nenv:\n  CONFIG_PROOF: handoff\n');
     const failedStage = async (): Promise<Row> => {
@@ -398,13 +401,17 @@ test.skipIf(process.platform === 'win32')(
     ] as const;
     for (const [stage, next] of restarts) {
       expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: donor.id });
-      expect(JSON.parse(next?.metadata ?? '{}').run_config).toMatchObject({
+      const metadata = JSON.parse(next?.metadata ?? '{}');
+      expect(metadata.run_config).toMatchObject({
         source: { label: `run ${stage.id} (handoff.yaml)` },
         keys: ['assistant', 'env.CONFIG_PROOF'],
       });
+      expect(metadata.ai_configuration?.assistant).toBe('claude');
     }
 
-    // An explicit --config is still an override of the adopted run's AI configuration.
+    expect(JSON.parse(donor.metadata).ai_configuration?.assistant).toBe('codex');
+    // An explicit --config is a fresh choice, and an override of the adopted run's AI
+    // configuration.
     const overridden = await failedStage();
     const refused = await archon(archonHome, repo, ['run'], {
       supersedes: overridden.id,
