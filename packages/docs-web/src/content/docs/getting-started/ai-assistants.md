@@ -120,7 +120,8 @@ A compiled Archon finds Codex in this order:
 1. `CODEX_BIN_PATH` in the environment.
 2. `assistants.codex.codexBinaryPath` in config.
 3. A binary you place at `~/.archon/vendor/codex/codex` (`codex.exe` on Windows).
-4. Common npm global locations: `~/.npm-global/bin/codex`, `/opt/homebrew/bin/codex` and `/usr/local/bin/codex`, or `%APPDATA%\npm\codex.cmd` and `%USERPROFILE%\.npm-global\codex.cmd` on Windows. For any other npm prefix, set the path explicitly.
+4. Common install locations: `~/.npm-global/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex` and `~/.local/bin/codex` (Codex's standalone installer), or `%APPDATA%\npm\codex.cmd` and `%USERPROFILE%\.npm-global\codex.cmd` on Windows.
+5. `codex` on `PATH` (`codex.exe` on Windows). For a binary in none of these places, set the path explicitly.
 
 A source install runs the binary from the `@openai/codex` package Archon depends on, unless you set a path.
 

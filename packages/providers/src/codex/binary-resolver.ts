@@ -8,7 +8,8 @@
  * 1. `CODEX_BIN_PATH` environment variable
  * 2. `assistants.codex.codexBinaryPath` in config
  * 3. `~/.archon/vendor/codex/<platform-binary>` (user-placed)
- * 4. Autodetect canonical install paths (npm prefix defaults per platform)
+ * 4. Autodetect canonical install paths (npm prefix defaults per platform, and the
+ *    standalone installer's `~/.local/bin`), then `codex` on PATH
  * 5. Throw with install instructions
  *
  * Source installs honor explicit env/config pins, then fall back to
@@ -47,7 +48,7 @@ const SUPPORTED_PLATFORMS = ['darwin', 'linux', 'win32'];
 const CODEX_BINARY_NAME = process.platform === 'win32' ? 'codex.exe' : 'codex';
 
 /** Which resolution tier produced the Codex binary path. */
-export type CodexBinarySource = BinaryPinSource | 'vendor' | 'autodetect';
+export type CodexBinarySource = BinaryPinSource | 'vendor' | 'autodetect' | 'path';
 
 interface CodexBinaryResolution {
   path: string;
@@ -88,6 +89,11 @@ function findLowerTierBinary(): CodexBinaryResolution | undefined {
     }
   }
 
+  // As for Claude, the lookup is for the native binary name only, so on Windows an npm
+  // `codex.cmd` shim on PATH is left to the autodetect probes above.
+  const onPath = Bun.which(CODEX_BINARY_NAME, { PATH: process.env.PATH });
+  if (onPath && pathKind(onPath) === 'file') return { path: onPath, source: 'path' };
+
   return undefined;
 }
 
@@ -108,7 +114,7 @@ export async function resolveCodexBinaryPath(
 /**
  * Same resolution as {@link resolveCodexBinaryPath}, but also reports which
  * tier produced the path. Used by `archon doctor` to tell the user how the
- * binary was found (env / config / vendor / autodetect). Returns undefined in
+ * binary was found (env / config / vendor / autodetect / path). Returns undefined in
  * unpinned dev mode; throws with install instructions in binary mode when unresolved.
  * An invalid explicit env or config pin throws in either mode.
  */
@@ -132,8 +138,8 @@ export async function resolveCodexBinaryWithSource(
   const vendorPath = `~/.archon/${CODEX_VENDOR_DIR}/`;
   throw new ClassifiedProviderError(
     'misconfigured',
-    'Codex CLI binary not found. The Codex provider requires a native binary\n' +
-      'that cannot be resolved automatically in compiled Archon builds.\n\n' +
+    'Codex CLI binary not found. The Codex provider requires a native binary,\n' +
+      'and compiled Archon builds found none on PATH or at the usual install paths.\n\n' +
       'To fix, choose one of:\n' +
       '  1. Install globally: npm install -g @openai/codex\n' +
       '     Then set: CODEX_BIN_PATH=$(which codex)\n\n' +
@@ -218,14 +224,17 @@ export async function resolveCodexBinary(configCodexBinaryPath?: string): Promis
  *    (homebrew sets npm prefix to /opt/homebrew)
  *  - `/usr/local/bin/codex` — mac Intel with homebrew-node, or linux
  *    with system-installed node (npm prefix defaults to /usr/local)
+ *  - `$HOME/.local/bin/codex` — the official standalone installer
+ *    (`install.sh` from the Codex GitHub releases) links it there
  *  - `%AppData%\npm\codex.cmd` — Windows npm global default
  *
+ * After these, the resolver looks up the native binary on PATH, which covers
+ * other npm prefixes on POSIX and a manual GitHub Releases extract the user put
+ * on PATH.
+ *
  * Not covered (explicit override required via CODEX_BIN_PATH or config):
- *   - users with other custom npm prefixes — `npm root -g` would spawn
- *     a subprocess per resolve, too heavy for a probe helper
- *   - Homebrew cask install (`brew install --cask codex`) — cask layout
- *     isn't a PATH binary; users should symlink or set the path
- *   - manual GitHub Releases extract — placement is user-determined
+ *   - a binary that is not on PATH, such as a Homebrew cask install
+ *     (`brew install --cask codex`) that the user did not link
  */
 function getAutodetectPaths(): string[] {
   const paths: string[] = [];
@@ -245,6 +254,7 @@ function getAutodetectPaths(): string[] {
   }
 
   paths.push('/usr/local/bin/codex');
+  paths.push(join(homedir(), '.local', 'bin', 'codex'));
 
   return paths;
 }
