@@ -41,7 +41,7 @@ import { refusePendingStart } from './start-refusal';
 import {
   checkoutHold,
   holdWorkflowResource,
-  installHold,
+  heldByHolds,
   itemHold,
   refuseStart,
   type StartHold,
@@ -54,7 +54,7 @@ import {
   CheckoutHeldError,
   CheckoutMovedError,
   ConcurrencyConfigError,
-  InstallHeldError,
+  StartHeldError,
   PendingClaimRefusedError,
   RunLimitError,
   WorkflowItemHeldError,
@@ -484,7 +484,7 @@ async function claimRefusalTurn(
   const { deps, platform, conversationId, workflowRun } = start;
   if (error instanceof WorkflowItemHeldError)
     return { held: itemHold(error.itemKey, error.holderRunId, error.workflow) };
-  if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
+  if (error instanceof StartHeldError) return { held: heldByHolds(error.holds) };
   if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
   if (error instanceof CheckoutHeldError) return heldCheckoutTurn(start, error);
   // The claim refused before writing anything, so the start is refused with the fix.

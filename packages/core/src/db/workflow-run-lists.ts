@@ -206,6 +206,7 @@ async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
   ];
   const receipts = new Map<string, { source_instance_id: string; source_actor: unknown }>();
   if (receiptIds.length > 0) {
+    const params: unknown[] = [];
     const result = await pool.query<{
       id: string;
       source_instance_id: string;
@@ -213,8 +214,8 @@ async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
     }>(
       `SELECT CAST(id AS TEXT) AS id, source_instance_id, source_actor
          FROM remote_agent_start_receipts
-        WHERE id IN (${receiptIds.map((_, i) => `$${String(i + 1)}`).join(', ')})`,
-      receiptIds
+        WHERE id IN (${sqlInList(params, receiptIds)})`,
+      params
     );
     for (const row of result.rows) receipts.set(row.id, row);
   }

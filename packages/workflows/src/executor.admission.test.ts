@@ -30,7 +30,7 @@ import type { IWorkflowStore } from './store';
 import {
   CheckoutHeldError,
   ConcurrencyConfigError,
-  InstallHeldError,
+  StartHeldError,
   RunLimitError,
 } from './store/errors';
 import { TerminalStatusWriteError } from './terminal-status-write';
@@ -907,9 +907,15 @@ describe('run limit config', () => {
 });
 
 describe('a start the install holds back', () => {
-  const hold = { setBy: 'operator', setAt: '2026-11-17T10:00:00.000Z' };
+  const hold = {
+    id: 'install',
+    target: { scope: 'install' as const },
+    setBy: 'operator',
+    setAt: '2026-11-17T10:00:00.000Z',
+    reason: null,
+  };
   it.each([
-    ['install hold', 'resource', () => new InstallHeldError(hold)],
+    ['hold on the install', 'resource', () => new StartHeldError([hold])],
     ['run limit', 'resource', () => new RunLimitError({ limit: 1, live: 1 })],
     ['run limit', 'claim', () => new RunLimitError({ limit: 1, live: 1 })],
   ] as const)(

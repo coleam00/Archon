@@ -43,7 +43,7 @@ function read(key: string, partOf: string | null = null): ItemRead {
     runs: [],
     queued: [],
     skipped: [],
-    hold: null,
+    holds: [],
     held: [],
     preparing: [],
     runLimit: null,

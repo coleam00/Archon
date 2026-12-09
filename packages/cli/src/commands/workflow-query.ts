@@ -20,7 +20,7 @@ import {
   type DashboardWorkflowRun,
   type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
+import { describeHolds } from '@archon/workflows/schemas/hold';
 import { heldStartLine, readHeldStarts } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
 import type { RunWaitResult } from '@archon/core/services/run-attention-watch';
@@ -90,11 +90,11 @@ export async function workflowStatusCommand(
   }
 
   const scopeFallback = !opts.all && !codebase;
-  const { hold, heldStarts } = await readHeldStarts(host, codebase?.id);
+  const { holds, heldStarts } = await readHeldStarts(host, codebase?.id);
   const owners = await statusOwners(host, runs);
   if (opts.lost) runs = lostOnly(runs, owners);
   if (opts.json) {
-    await writeStatusJson(host, runs, owners, notices, scopeFallback, hold, heldStarts, opts);
+    await writeStatusJson(host, runs, owners, notices, scopeFallback, holds, heldStarts, opts);
     return;
   }
 
@@ -102,9 +102,9 @@ export async function workflowStatusCommand(
     console.log('(not a registered project — showing all runs)');
   }
 
-  if (hold) {
+  if (holds.holds.length > 0) {
     console.log(
-      `New runs are held on this install (${describeInstallHold(hold)}). Running runs continue; lift with: archon hold lift`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, lift with archon hold lift.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');

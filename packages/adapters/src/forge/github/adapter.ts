@@ -6,7 +6,7 @@ import { githubPolicy } from './policy';
 import { Octokit } from '@octokit/rest';
 import { randomUUID } from 'crypto';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
-import type { IPlatformAdapter, MessageMetadata, TokenProject } from '@archon/core';
+import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import {
   ConversationNotFoundError,
   handleMessage,
@@ -104,34 +104,6 @@ export class GitHubAdapter implements IPlatformAdapter {
     });
 
     getLog().info({ authMode: auth.kind }, 'github.adapter_initialized');
-  }
-
-  /**
-   * Auth mode discriminator exposed for the server bootstrap so that the
-   * internal /git-credential endpoint can be conditionally registered.
-   */
-  getAuthMode(): 'pat' | 'app' {
-    return this.auth.kind;
-  }
-
-  /** The GitHub host this adapter serves: github.com, or the one `GITHUB_URL` names. */
-  getGitHubHost(): GitHubHost {
-    return this.github;
-  }
-
-  /**
-   * Resolve a token for `requested` within `project`'s token reach (see
-   * `IGitHubAppAuthProvider.getProjectToken`). App mode only — throws in PAT mode so the
-   * server's internal endpoint surface fails fast if mis-registered.
-   */
-  async getProjectToken(
-    project: TokenProject,
-    requested: { owner: string; repo: string }
-  ): Promise<string> {
-    if (this.auth.kind !== 'app') {
-      throw new Error('getProjectToken is only available in App mode');
-    }
-    return this.auth.provider.getProjectToken(project, requested);
   }
 
   /**
