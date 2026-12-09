@@ -603,11 +603,16 @@ async function assertSiblingFiles(
   }
 }
 
-/** Every selected binding, generated and checked before the first file is written. */
+/**
+ * Every selected binding, generated and checked before the first file is written. Without
+ * `checkRuns`, as in a dry run, the run-ended and asks-settled checks are left out: they read
+ * the install's projects from its database, and opening it can create or migrate it.
+ */
 async function generateChecked(
   pack: DeclaredPack,
   ids: readonly string[],
-  target: Target
+  target: Target,
+  checkRuns: boolean
 ): Promise<Generated[]> {
   const generated: Generated[] = [];
   const ended: { id: string; check: RunEndedBinding }[] = [];
@@ -626,8 +631,10 @@ async function generateChecked(
       generated.push(item);
     }
   }
-  await assertRunEndedChecks(ended);
-  await assertAsksSettledChecks(asks);
+  if (checkRuns) {
+    await assertRunEndedChecks(ended);
+    await assertAsksSettledChecks(asks);
+  }
   return generated;
 }
 
@@ -703,14 +710,14 @@ async function packBindings(
         ...copyLines(packKey, pack.copies, source, explicitSource),
       ].join('\n')
     );
-  const generated = await generateChecked(pack, selectIds(pack, options.only), target);
+  const dryRun = options.dryRun === true;
+  const generated = await generateChecked(pack, selectIds(pack, options.only), target, !dryRun);
   const limited = generated.filter(item => item.labellers !== undefined);
   if (target.labellers !== undefined && limited.length === 0)
     throw new Error(
       `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
     );
 
-  const dryRun = options.dryRun === true;
   // The host is opened only when a timer is installed: its binding's user must be known.
   let host: Promise<WorkflowHost> | undefined;
   const knownRunAsUser = async (config: TriggerConfig) =>
@@ -758,6 +765,12 @@ async function packBindings(
       ...defaultedLines(defaulted),
       writtenLine(generated.length, target, plan, dryRun),
       ...(plan === undefined ? [] : planLines(plan, dryRun)),
+      ...(dryRun &&
+      generated.some(item => item.kind === 'run_ended' || item.kind === 'asks_settled')
+        ? [
+            '  run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
+          ]
+        : []),
       ...(target.labellers === undefined
         ? []
         : [

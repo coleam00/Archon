@@ -508,13 +508,20 @@ export async function replaceNativeSchedule(
   options: NativeScheduleOptions = {}
 ): Promise<void> {
   const backend = requireBackend(target, options);
+  const label = scheduleLabel(target.id);
   const old: [string, Buffer][] = [];
-  for (const path of backend.filePaths(scheduleLabel(target.id))) {
+  for (const path of backend.filePaths(label)) {
     const contents = await readExisting(path);
     if (contents !== undefined) old.push([path, contents]);
   }
-  await removeNativeSchedule(target, options);
+  // The removal and the install are one step to recover from: a failure anywhere after the
+  // old job starts going puts its files back.
   try {
+    if (old.length > 0) {
+      await backend.unregister(label);
+      for (const [path] of old) await unlink(path);
+    }
+    // No `afterRemove`: registering the new job reloads the scheduler itself.
     await installNativeSchedule(config, options);
   } catch (error) {
     for (const [path, contents] of old) await writeFile(path, contents, { mode: 0o600 });

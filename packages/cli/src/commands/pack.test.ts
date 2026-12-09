@@ -18,7 +18,7 @@ import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
 import { cliArgOptions } from '../args';
-import { packOptions, runPack } from '../routes/commands';
+import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
 import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
@@ -858,6 +858,15 @@ describe('archon pack bindings --apply', () => {
     );
   });
 
+  it('previews run-ended files without opening the install database', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
+    expect(await readdir(join(root, 'home')).catch(() => [])).not.toContain('archon.db');
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      'run-ended and asks-settled checks skipped'
+    );
+  });
+
   it.each([
     ['--only', { only: 'build' }, 'cannot take --only'],
     ['--dry-run without --apply', { apply: false, dryRun: true }, 'pass it with --apply'],
@@ -1285,7 +1294,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     await writePack(UPDATED);
     const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
     const run = async (...flags: string[]) => {
-      const { values } = parseArgs({
+      const { values, positionals } = parseArgs({
         args: [
           'pack',
           'bindings',
@@ -1297,10 +1306,19 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         allowPositionals: true,
         strict: true,
       });
-      await packCommand(
-        'bindings',
-        ['fixture'],
-        packOptions({ values, cwd, json: false }),
+      await runPack(
+        {
+          values,
+          positionals,
+          command: 'pack',
+          subcommand: 'bindings',
+          cwd,
+          effectiveCwd: cwd,
+          json: false,
+          detachedRunConfig: undefined,
+          inheritedEnv: process.env,
+          forgeTrustedEnv: process.env,
+        },
         schedules
       );
     };

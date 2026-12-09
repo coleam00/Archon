@@ -11,6 +11,7 @@ import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './co
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import type { PackBindingsOptions } from '../commands/pack-target';
+import type { NativeScheduleOptions } from '../triggers/native-schedule';
 
 export async function runScript({
   subcommand,
@@ -96,7 +97,7 @@ export async function runPlugin({
 }
 
 /** The `pack` flags as `packCommand` reads them, from the parsed command line. */
-export function packOptions({
+function packOptions({
   values,
   cwd,
   json,
@@ -124,7 +125,11 @@ export function packOptions({
   };
 }
 
-export async function runPack(context: CliRouteContext): Promise<number> {
+/** `schedules` is the scheduler `bindings --apply` uses; by default this host's. */
+export async function runPack(
+  context: CliRouteContext,
+  schedules: NativeScheduleOptions = {}
+): Promise<number> {
   const { subcommand, positionals } = context;
   const options = packOptions(context);
   // The graph resolves each run-ended file's project from the codebase records, bindings
@@ -136,7 +141,7 @@ export async function runPack(context: CliRouteContext): Promise<number> {
   const { packCommand } = await loadRoute(() => import('../commands/pack'), {
     database: readsDatabase && (await usesDatabaseStore()),
   });
-  await packCommand(subcommand, positionals.slice(2), options);
+  await packCommand(subcommand, positionals.slice(2), options, schedules);
   return 0;
 }
 
