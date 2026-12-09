@@ -1,5 +1,5 @@
 import type { ResourceBlocker } from '../resource-start-store';
-import { describeInstallHold, type InstallHold } from '../schemas/resource-start';
+import { describeHolds, type Hold } from '../schemas/hold';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { existsSync, statSync } from 'node:fs';
 import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
@@ -122,14 +122,15 @@ export class ResumeCheckoutHeldError extends Error {
 }
 
 /**
- * The install hold is set, so admission admits no new run. Thrown by `admitPendingRun` and
- * by `claimPendingWorkflowRun` for a top-level run nothing admitted; nothing was written.
- * A hand start that gets it waits and asks again, or is refused under `--no-wait`.
+ * A hold keeps the start (`keepingHolds`), so admission does not admit it. Thrown by
+ * `admitPendingRun`, by `claimPendingWorkflowRun` for a top-level run nothing admitted, and by
+ * `resumeWorkflowRun` for a failed top-level run; nothing was written. A hand start that gets
+ * it waits and asks again, or is refused under `--no-wait`. `holds` is every hold keeping it.
  */
-export class InstallHeldError extends Error {
-  constructor(public readonly hold: InstallHold) {
-    super(`New runs are held on this install (${describeInstallHold(hold)}).`);
-    this.name = 'InstallHeldError';
+export class StartHeldError extends Error {
+  constructor(public readonly holds: readonly Hold[]) {
+    super(`The start is held by ${describeHolds(holds)}.`);
+    this.name = 'StartHeldError';
   }
 }
 
@@ -356,5 +357,20 @@ export function assertResumeCheckoutExists(
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
     throw new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
+  }
+}
+
+/**
+ * A hold or allow write refused before anything was written, with the code a caller acts on:
+ * `allowed` (a hold on a scope an allow opens), `held` (an allow on a scope that is held itself)
+ * or `not_held` (an allow on a scope no broader hold keeps).
+ */
+export class HoldRefusedError extends Error {
+  constructor(
+    readonly code: 'allowed' | 'held' | 'not_held',
+    message: string
+  ) {
+    super(message);
+    this.name = 'HoldRefusedError';
   }
 }

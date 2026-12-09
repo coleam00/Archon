@@ -398,8 +398,15 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Stores capacity per `resource_key` for workflow and provider-attempt admission
 
 - **`remote_agent_install_hold`** - The install hold (`archon hold set|lift`)
-  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it) and `set_at`; no row means no hold
-  - Admission reads it under the admission lock and admits no new run while it is present. Binaries older than the table never read it
+  - One row (`id = 'install'`) while the hold is set, with `set_by` (the CLI identity that set it), `set_at` and an optional `reason`; no row means no hold
+  - Admission reads it under the admission lock and admits no new run while it is present, unless an allow excepts it. Binaries older than the table never read it
+
+- **`remote_agent_holds`** - Holds on one project or one item (`archon hold set --project|--item`)
+  - `scope` is `project` or `item`; `project_key` names the project, and `item_id` the item for an item hold, which also covers every item `part_of` it through active links. One row per project and per item (partial unique indexes), with `set_by`, `set_at` and `reason`
+  - Binaries older than the table do not read it and admit past these holds; they still honour the install hold
+
+- **`remote_agent_hold_allows`** - Allows (`archon hold allow`): an exception for a project or item to one broader hold
+  - Names the hold it excepts: `excepts_hold_id` for a project or item hold (deleted with it), or `excepts_install_at`, the `set_at` of the install hold it excepted, so an install hold set again is a different hold the allow does not except. Lifting a hold deletes its allows in the same transaction
 
 - **`remote_agent_resource_slot_holders`** - Resource capacity holders
   - Tracks workflow runs and provider attempts occupying a slot

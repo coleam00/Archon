@@ -34,9 +34,21 @@ export const operatorHelp: HelpGroup = {
     },
     {
       command: 'hold',
-      spec: 'hold <set|lift>',
+      spec: 'hold <set|allow|lift|list>',
       description:
-        'Hold all new runs on this install, or lift the hold and start what it kept;\nrunning runs continue',
+        'Hold new runs on the install, a --project or an --item, allow one through a broader\nhold, or lift either and start what it kept; running runs continue',
+      scopedFlags: [
+        {
+          spec: '--project <id|name|key>',
+          description: 'The registered project to hold, allow or lift',
+        },
+        {
+          spec: '--item <key>',
+          description:
+            "The item (and the items part_of it) to hold, allow or lift, in --project or the working\ndirectory's project",
+        },
+        { spec: '--reason <text>', description: "Why, recorded with a 'set' or 'allow'" },
+      ],
     },
     {
       command: 'pack',

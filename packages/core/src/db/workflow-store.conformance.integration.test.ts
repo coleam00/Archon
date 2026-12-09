@@ -15,6 +15,7 @@ import { describeRunItemListingConformance } from './workflow-run-listing.confor
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeHoldConformance } from './holds.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
@@ -64,6 +65,7 @@ describeItemLinkConformance(makeHarness);
 describeItemLandingConformance(makeHarness);
 describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
+describeHoldConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
 describeSqlItemWaitConformance(makeHarness);
