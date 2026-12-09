@@ -11,7 +11,7 @@ import {
   mockCaptureWorkflowInvoked,
   mockExecuteDagWorkflow,
   mockGetDefaultBranch,
-  mockGetDefaultRemote,
+  mockChooseRemote,
   repoCodebase,
   recordedEvents,
   resetExecutorMocks,
@@ -483,7 +483,7 @@ describe('base branch resolution ($BASE_BRANCH)', () => {
   });
 
   it('leaves the base empty without a warning in a repository with no remote (#5775)', async () => {
-    mockGetDefaultRemote.mockImplementation(async () => null);
+    mockChooseRemote.mockImplementation(async () => ({ kind: 'none' }));
     await startWorkflow({ cwd: '/tmp/local-repo' });
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
     expect(dagCall()?.baseBranch).toBe('');

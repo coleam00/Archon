@@ -1,5 +1,5 @@
 import { resolveRunExecutionMode, type RunExecutionMode } from './container-context';
-import { getDefaultBranch, getDefaultRemote, toRepoPath } from '@archon/git';
+import { chooseRemote, getDefaultBranch, type RemoteChoice, toRepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { requireProvider } from '@archon/provider-contract';
 import type { IWorkflowPlatform, WorkflowConfig, WorkflowDeps } from './deps';
@@ -381,13 +381,14 @@ async function prepareDispatchAiConfiguration(
 
 /**
  * The remote a run reads its landing branch from: the configured `worktree.remote`, else the
- * repository's default remote. Null when the repository has none to choose. Throws on a git error.
+ * repository's own choice (`chooseRemote`), which may be none or ambiguous. Throws on a git error.
  */
 export async function resolveRunRemote(
   config: Pick<WorkflowConfig, 'remote'>,
   cwd: string
-): Promise<string | null> {
-  return config.remote ?? (await getDefaultRemote(toRepoPath(cwd)));
+): Promise<RemoteChoice> {
+  if (config.remote) return { kind: 'remote', name: config.remote };
+  return chooseRemote(toRepoPath(cwd));
 }
 
 async function resolveBaseBranch(
@@ -418,11 +419,12 @@ async function resolveBaseBranch(
   try {
     const repoPath = toRepoPath(cwd);
     const remote = await resolveRunRemote(config, cwd);
-    // No remote to detect from is the normal state of a local repository. A CLI or trigger
-    // worktree run already has its base from creation (`resolvedBaseBranch` above);
-    // otherwise, like a folder project, $BASE_BRANCH stays unresolved.
-    if (!remote) return '';
-    return await getDefaultBranch(repoPath, remote);
+    // No remote to detect from is the normal state of a local repository, and several leave
+    // nothing to detect from. A CLI or trigger worktree run already has its base from creation
+    // (`resolvedBaseBranch` above); otherwise, like a folder project, $BASE_BRANCH stays
+    // unresolved.
+    if (remote.kind !== 'remote') return '';
+    return await getDefaultBranch(repoPath, remote.name);
   } catch (error) {
     // Intentional fallback: auto-detection failure is non-fatal.
     // substituteWorkflowVariables throws if $BASE_BRANCH is actually referenced in a prompt.

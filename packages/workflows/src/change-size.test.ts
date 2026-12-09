@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { type ChangeLanding, measureChangeSize } from './change-size';
+import { type ChangeLanding, measureChange, measureChangeSize } from './change-size';
 
 const trackTempRoot = trackTempRoots();
 
@@ -162,7 +162,24 @@ describe('measureChangeSize', () => {
     });
   });
 
-  test('records no size, not zero and not a size from the cut, when no landing base is known', async () => {
+  test('a landing ref behind what the change merged leaves it unmeasured, not inflated', async () => {
+    const { dir, cutFrom, landing } = repo();
+    writeFileSync(join(dir, 'a.txt'), lines(4));
+    commit(dir);
+    // The landing tip was fetched for the merge without moving the tracking ref.
+    const landed = advanceRemoteMain(dir, 'upstream.txt', 100);
+    git(dir, 'update-ref', 'refs/remotes/origin/main', cutFrom);
+    git(dir, 'merge', '-q', '--no-edit', landed);
+    const head = git(dir, 'rev-parse', 'HEAD');
+
+    expect(await measureChange(landing, head)).toEqual({
+      kind: 'unmeasured',
+      reason: 'merged_beyond_landing',
+    });
+    expect(await measureChangeSize(run, landing, head)).toBeNull();
+  });
+
+  test('records no size, not zero and not a size from the cut, and says why', async () => {
     const { dir, landing } = repo();
     writeFileSync(join(dir, 'a.txt'), lines(4));
     const head = commit(dir);
@@ -170,11 +187,28 @@ describe('measureChangeSize', () => {
     expect(await measureChangeSize({ ...run, item_id: null }, landing, head)).toBeNull();
     expect(await measureChangeSize(run, landing, null)).toBeNull();
     expect(await measureChangeSize(run, { ...landing, baseBranch: '' }, head)).toBeNull();
-    expect(await measureChangeSize(run, { ...landing, baseBranch: 'missing' }, head)).toBeNull();
+    expect(await measureChange({ ...landing, baseBranch: '' }, head)).toEqual({
+      kind: 'unmeasured',
+      reason: 'no_landing_branch',
+    });
+    expect(await measureChange({ ...landing, baseBranch: 'missing' }, head)).toMatchObject({
+      kind: 'unmeasured',
+      reason: 'landing_ref',
+    });
+    // Several remotes and none configured: neither one nor the local branch is the landing ref.
+    git(dir, 'remote', 'add', 'fork', 'https://example.invalid/fork.git');
+    git(dir, 'remote', 'add', 'upstream', 'https://example.invalid/upstream.git');
+    expect(await measureChange({ ...landing, config: {} }, head)).toEqual({
+      kind: 'unmeasured',
+      reason: 'ambiguous_remote',
+    });
     // A landing branch that shares no commit with the change.
     const emptyTree = git(dir, 'hash-object', '-t', 'tree', '/dev/null');
     const orphan = git(dir, 'commit-tree', emptyTree, '-m', 'orphan');
     git(dir, 'update-ref', 'refs/remotes/origin/main', orphan);
-    expect(await measureChangeSize(run, landing, head)).toBeNull();
+    expect(await measureChange(landing, head)).toMatchObject({
+      kind: 'unmeasured',
+      reason: 'merge_base',
+    });
   });
 });

@@ -38,11 +38,11 @@ nodes:
 
 // Merges the landing branch into the change to keep it up to date.
 const MERGE = `name: merge
-description: Merge main into the change.
+description: Merge release into the change.
 nodes:
   - id: merge
     bash: |
-      git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null merge -q --no-edit main
+      git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null merge -q --no-edit release
 `;
 
 // Returns each earlier run's size as \`item()\` reads it.
@@ -75,9 +75,10 @@ test('each run that ended at a commit shows the size of its own change over the 
     return result.stdout.toString().trim();
   };
   const root = fixture.projectRoot;
-  writeFileSync(join(root, '.archon', 'config.yaml'), 'worktree:\n  baseBranch: main\n');
+  writeFileSync(join(root, '.archon', 'config.yaml'), 'worktree:\n  baseBranch: release\n');
   writeFileSync(join(root, 'base.txt'), 'base\n');
-  git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  // A landing branch that is not the default proves the run's resolved branch is the one measured.
+  git('symbolic-ref', 'HEAD', 'refs/heads/release');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
   const cutFrom = git('rev-parse', 'HEAD');
@@ -87,7 +88,7 @@ test('each run that ended at a commit shows the size of its own change over the 
       ...flags,
     ]);
 
-  // Each start cuts its own worktree from main.
+  // Each start cuts its own worktree from release.
   expect((await inWorktree('build', ['file=a.txt', 'lines=40', 'drop=base.txt'])).exitCode).toBe(0);
   // A build that commits and then fails still ended at its commit.
   expect((await inWorktree('build', ['file=b.txt', 'lines=7', 'fail=yes'])).exitCode).not.toBe(0);
@@ -101,7 +102,7 @@ test('each run that ended at a commit shows the size of its own change over the 
   git('commit', '-q', '-m', 'landed');
   const landed = git('rev-parse', 'HEAD');
   expect((await inWorktree('merge', [], ['--adopt', String(first?.id)])).exitCode).toBe(0);
-  // A run in place on main measures against main itself: nothing of its own.
+  // A run in place on release measures against release itself: nothing of its own.
   await fixture.cli(route.run, run('review'));
 
   const runs = await itemRuns(fixture);

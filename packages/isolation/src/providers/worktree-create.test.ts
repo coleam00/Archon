@@ -7,7 +7,7 @@ import {
   findWorktreeByBranchSpy,
   getCanonicalRepoPathSpy,
   getCurrentBranchStrictSpy,
-  getDefaultRemoteSpy,
+  chooseRemoteSpy,
   getGitCheckoutIdentitySpy,
   gitCalls,
   holdSetupLockFromAdd,
@@ -1040,7 +1040,7 @@ describe('base branch and remote', () => {
   });
 
   test('auto-detects remote when not configured', async () => {
-    getDefaultRemoteSpy.mockResolvedValue('upstream');
+    chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'upstream' });
 
     await provider.create(issueRequest);
 
@@ -1118,14 +1118,7 @@ describe('base branch and remote', () => {
   });
 
   test('throws actionable error when remote is ambiguous', async () => {
-    getDefaultRemoteSpy.mockResolvedValue(null);
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-      // The remotes getDefaultRemote could not choose between
-      if (args.includes('remote') && !args.includes('get-url')) {
-        return { stdout: 'jan\nfeb\nmar\n', stderr: '' };
-      }
-      return { stdout: '', stderr: '' };
-    });
+    chooseRemoteSpy.mockResolvedValue({ kind: 'ambiguous', remotes: ['jan', 'feb', 'mar'] });
 
     await expect(provider.create(issueRequest)).rejects.toThrow('Cannot determine git remote');
     // No sync attempted from an unknown remote

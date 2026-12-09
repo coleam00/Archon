@@ -34,12 +34,87 @@ export interface ChangeLanding {
   config: Pick<WorkflowConfig, 'remote'>;
 }
 
+/** Why a change was not measured; the measure records it and stores no size. */
+export type ChangeUnmeasured =
+  | 'no_landing_branch'
+  | 'ambiguous_remote'
+  | 'landing_ref'
+  | 'merge_base'
+  | 'merged_beyond_landing'
+  | 'git';
+
+export type ChangeMeasure =
+  | { kind: 'measured'; size: ChangeSize }
+  | { kind: 'unmeasured'; reason: ChangeUnmeasured; code?: number };
+
 /**
  * The change at `endCommit` against its merge base with the run's landing branch, read where
- * the run's worktree was cut from it (`landingBranchRef`). Only a run of an item is measured:
- * nothing else reads the size. Returns null, never zeros and never a size from another base,
- * when the run has no item, its checkout ended on no clean commit, it resolved no landing
- * branch, the landing ref is missing, or the two share no commit. Never throws.
+ * the run's worktree was cut from it (`landingBranchRef`). Never a size from another base: it
+ * is unmeasured when the run resolved no landing branch, several remotes leave its remote
+ * ambiguous, the landing ref is missing, the two share no commit, or the change merged a
+ * commit the landing ref does not hold. That last one is a ref behind the landing commits the
+ * change merged (fetched without updating it), which would count them as the change's own; a
+ * merge of another branch reads the same and is unmeasured too. Throws on a git error.
+ */
+export async function measureChange(
+  landing: ChangeLanding,
+  endCommit: string
+): Promise<ChangeMeasure> {
+  const unmeasured = (reason: ChangeUnmeasured, code?: number): ChangeMeasure => ({
+    kind: 'unmeasured',
+    reason,
+    ...(code === undefined ? {} : { code }),
+  });
+  if (landing.baseBranch === '') return unmeasured('no_landing_branch');
+  const remote = await resolveRunRemote(landing.config, landing.cwd);
+  if (remote.kind === 'ambiguous') return unmeasured('ambiguous_remote');
+  const ref = landingBranchRef(remote.kind === 'remote' ? remote.name : null, landing.baseBranch);
+  const git = (args: string[]) => runGit(landing.cwd, args);
+
+  const known = await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (known.code !== 0) return unmeasured('landing_ref', known.code);
+  const mergeBase = await git(['merge-base', ref, endCommit]);
+  if (mergeBase.code !== 0) return unmeasured('merge_base', mergeBase.code);
+  const base = mergeBase.stdout.toString('utf8').trim();
+
+  // Each merge in the change lists itself and then its parents; the first parent is the
+  // change's own line, the rest are what it merged.
+  const merges = await git(['rev-list', '--merges', '--parents', `${ref}..${endCommit}`]);
+  if (merges.code !== 0) return unmeasured('git', merges.code);
+  const merged = merges.stdout
+    .toString('utf8')
+    .split('\n')
+    .flatMap(line => line.trim().split(' ').slice(2))
+    .filter(commit => commit !== '');
+  if (merged.length > 0) {
+    const beyond = await git(['rev-list', '--max-count=1', ...merged, `^${ref}`]);
+    if (beyond.code !== 0) return unmeasured('git', beyond.code);
+    if (beyond.stdout.toString('utf8').trim() !== '') return unmeasured('merged_beyond_landing');
+  }
+
+  const diff = await git([
+    'diff',
+    '--numstat',
+    '-z',
+    '--find-renames',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--ignore-submodules=none',
+    base,
+    endCommit,
+  ]);
+  if (diff.code !== 0) return unmeasured('git', diff.code);
+  return {
+    kind: 'measured',
+    size: { base, commit: endCommit, ...sumNumstat(diff.stdout.toString('utf8')) },
+  };
+}
+
+/**
+ * The size an item run records when it ends: `measureChange` at the clean commit it ended on.
+ * Only a run of an item is measured: nothing else reads the size. Null, never zeros, when the
+ * run has no item, its checkout ended on no clean commit, or the change is unmeasured, whose
+ * reason is logged. Never throws.
  */
 export async function measureChangeSize(
   run: SizedRun,
@@ -48,34 +123,13 @@ export async function measureChangeSize(
 ): Promise<ChangeSize | null> {
   if (run.item_id === null || endCommit === null) return null;
   try {
-    if (landing.baseBranch === '') return unavailable(run.id, 'no_landing_branch');
-    const ref = landingBranchRef(
-      await resolveRunRemote(landing.config, landing.cwd),
-      landing.baseBranch
+    const measure = await measureChange(landing, endCommit);
+    if (measure.kind === 'measured') return measure.size;
+    getLog().info(
+      { workflowRunId: run.id, reason: measure.reason, code: measure.code },
+      'workflow.change_size_unavailable'
     );
-    const known = await runGit(landing.cwd, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      `${ref}^{commit}`,
-    ]);
-    if (known.code !== 0) return unavailable(run.id, 'landing_ref', known.code);
-    const mergeBase = await runGit(landing.cwd, ['merge-base', ref, endCommit]);
-    if (mergeBase.code !== 0) return unavailable(run.id, 'merge_base', mergeBase.code);
-    const base = mergeBase.stdout.toString('utf8').trim();
-    const diff = await runGit(landing.cwd, [
-      'diff',
-      '--numstat',
-      '-z',
-      '--find-renames',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--ignore-submodules=none',
-      base,
-      endCommit,
-    ]);
-    if (diff.code !== 0) return unavailable(run.id, 'diff', diff.code);
-    return { base, commit: endCommit, ...sumNumstat(diff.stdout.toString('utf8')) };
+    return null;
   } catch (error) {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_failed');
     return null;
@@ -104,11 +158,6 @@ export function readChangeSize(run: WorkflowRun): ChangeSize | null {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_unreadable');
     return null;
   }
-}
-
-function unavailable(workflowRunId: string, step: string, code?: number): null {
-  getLog().info({ workflowRunId, step, code }, 'workflow.change_size_unavailable');
-  return null;
 }
 
 /**
