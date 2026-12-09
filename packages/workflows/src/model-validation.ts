@@ -39,6 +39,7 @@ import {
 } from './schemas/model-binding';
 
 import {
+  aliasNameError,
   findPreset,
   findTierPreset,
   isTierName,
@@ -47,6 +48,8 @@ import {
 } from './model-tiers';
 
 export {
+  ALIAS_NAME_RULE,
+  aliasNameError,
   isTierName,
   resolveTierWithFallback,
   TierResolutionError,
@@ -81,20 +84,9 @@ const TIER_DEFAULTS = tierDefaults as Record<
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
 
-function assertNotReserved(name: string): void {
-  if (isTierName(name)) {
-    throw new Error(
-      `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`
-    );
-  }
-}
-
-function assertCustomAliasPrefix(name: string): void {
-  if (!name.startsWith('@')) {
-    throw new Error(
-      `Alias name '${name}' must start with '@' (e.g. '@${name}'). Reserved tier names (small/medium/large) do not need '@'.`
-    );
-  }
+function assertAliasName(name: string): void {
+  const error = aliasNameError(name);
+  if (error !== null) throw new Error(error);
 }
 
 function assertValidEntry(name: string, entry: RawAliasEntry): void {
@@ -333,8 +325,7 @@ function applyAliasLayers(
   for (const layer of layers) {
     if (!layer) continue;
     for (const [name, entry] of Object.entries(layer)) {
-      assertNotReserved(name);
-      assertCustomAliasPrefix(name);
+      assertAliasName(name);
       assertValidEntry(name, entry);
       aliases[name] = toModelAliasPreset(entry);
     }
@@ -343,8 +334,7 @@ function applyAliasLayers(
 
 function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): ModelAliasPreset {
   if (isTierName(name)) return resolveTierWithFallback(profile, name).preset;
-  assertNotReserved(name);
-  assertCustomAliasPrefix(name);
+  assertAliasName(name);
   const preset = findPreset(profile, name);
   if (!preset) {
     throw new Error(
@@ -447,8 +437,7 @@ export function resolveRunModelOverrides(
   // preference list may name it (#3266). Only a bare model id needs an existing binding,
   // for its provider, and resolveRunOverrideSpec asks for one then.
   for (const [name, spec] of Object.entries(overrides.aliases ?? {})) {
-    assertNotReserved(name);
-    assertCustomAliasPrefix(name);
+    assertAliasName(name);
     aliases[name] = resolveRunOverrideSpec(providers, profile, name, spec);
   }
 
@@ -506,8 +495,7 @@ export function parseRunModelAssignments(assignments: readonly string[]): RunMod
     if (isTierName(name)) {
       tiers[name] = spec;
     } else {
-      assertNotReserved(name);
-      assertCustomAliasPrefix(name);
+      assertAliasName(name);
       aliases[name] = spec;
     }
   }

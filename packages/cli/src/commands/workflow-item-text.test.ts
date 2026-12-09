@@ -65,7 +65,7 @@ const read: ItemRead = {
     },
   ],
   skipped: [],
-  hold: null,
+  holds: [],
   held: [],
   preparing: [],
   runLimit: null,
@@ -605,11 +605,17 @@ test('an unprepared start names what prepares it: the install hold, or its host'
   expect(waiting).toContain('waits to be prepared on host host');
   expect(waiting).toContain('archon trigger drain --host host');
   const hold = {
+    id: 'hold-1',
+    target: { scope: 'project', projectKey: 'acme/web' },
     setBy: 'operator',
     setAt: '2026-11-01T09:30:00.000Z',
+    reason: 'deploy',
   } as const;
-  const held = itemReadLines({ ...read, queued: [], held: [start], hold }, SERVED).join('\n');
-  expect(held).toContain('waits for the install hold');
+  const held = itemReadLines({ ...read, queued: [], held: [start], holds: [hold] }, SERVED).join(
+    '\n'
+  );
+  expect(held).toContain('Held: new starts wait for the hold on project acme/web');
+  expect(held).toContain('waits for the holds above');
   expect(held).not.toContain('archon trigger drain');
 });
 
