@@ -2220,7 +2220,7 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     // scope — so every `__file__`-relative read and write a script performs lands in the
     // capture too, not in the operator's checkout.
     const ranFrom = readFileSync(probe, 'utf8');
-    expect(ranFrom).toContain('fixture-source-');
+    expect(ranFrom).toContain('scratch-source-');
     expect(ranFrom.endsWith(join('project', '.archon', 'scripts', 'greet-script.ts'))).toBe(true);
   });
 
@@ -2256,7 +2256,7 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     const captureIds = readFileSync(probe, 'utf8')
       .split('\n')
       .filter(line => line.length > 0)
-      .map(line => /fixture-source-[0-9a-f-]+/.exec(line)?.[0]);
+      .map(line => /scratch-source-[0-9a-f-]+/.exec(line)?.[0]);
     expect(captureIds).toHaveLength(2);
     expect(captureIds[0]).toBeDefined();
     expect(captureIds[1]).toBe(captureIds[0]);
@@ -2349,7 +2349,7 @@ describe('runFixtures exec-code isolation (#2851)', () => {
     // project, global, and bundled source trees — and Archon's own SDLC workflows run
     // `workflow test` repeatedly, so it would compound.
     const leftBehind = readdirSync(join(home, 'temp')).filter(
-      entry => entry.startsWith('fixture-exec-') || entry.startsWith('fixture-source-')
+      entry => entry.startsWith('fixture-exec-') || entry.startsWith('scratch-source-')
     );
     expect(leftBehind).toEqual([]);
   });

@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rename, rm, stat } from 'fs/promises';
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'fs/promises';
 import { dirname, join, relative, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
@@ -88,7 +88,9 @@ export async function captureWorkflowSource(opts: {
    * the run reads the project config it started with and the digest covers it.
    */
   includeProjectConfig?: boolean;
-}): Promise<WorkflowSourceCapture> {
+  /** One workflow file laid over the source before the digest: a writer judging a save. */
+  file?: CaptureFile;
+}): Promise<WorkflowSourceCapture & { file?: string }> {
   const {
     sourceRoot,
     captureRoot,
@@ -106,6 +108,7 @@ export async function captureWorkflowSource(opts: {
   const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
 
+  const fileDest = opts.file && capturedFilePath(sourceRoot, opts.file);
   const staging = `${captureRoot}.partial`;
   await rm(staging, { recursive: true, force: true });
   try {
@@ -113,6 +116,7 @@ export async function captureWorkflowSource(opts: {
       origin,
       sourceConfig,
       projectConfig: opts.includeProjectConfig ? join(sourceRoot, PROJECT_CONFIG_FILE) : undefined,
+      file: opts.file && fileDest !== undefined ? { ...opts.file, dest: fileDest } : undefined,
     });
 
     // Replace rather than merge: a stale capture at this path would silently mix two
@@ -126,6 +130,7 @@ export async function captureWorkflowSource(opts: {
       origin,
       manifest,
       anchor: { root: captureRoot, digest: manifest.digest, config: manifest.source_config },
+      ...(fileDest !== undefined ? { file: join(captureRoot, fileDest) } : {}),
     };
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => {
@@ -133,6 +138,29 @@ export async function captureWorkflowSource(opts: {
     });
     throw error;
   }
+}
+
+/**
+ * A workflow file a writer proposes: `content` at `path` in the `scope` it would be saved
+ * to. The scope is the caller's, never guessed from the path: with no registered project
+ * the project root can be the Archon home, which also holds the home workflows folder.
+ */
+export interface CaptureFile {
+  scope: 'project' | 'global';
+  path: string;
+  content: string;
+}
+
+/** Where `file` sits in a capture, relative to its root. */
+function capturedFilePath(sourceRoot: string, file: CaptureFile): string {
+  const [root, dest] =
+    file.scope === 'project'
+      ? [sourceRoot, PROJECT_SCOPE_DIR]
+      : [archonPaths.getHomeWorkflowsPath(), join(GLOBAL_SCOPE_DIR, 'workflows')];
+  if (!archonPaths.isPathInside(root, file.path)) {
+    throw new Error(`A ${file.scope} workflow file must be inside '${root}': ${file.path}`);
+  }
+  return join(dest, relative(root, file.path));
 }
 
 /** The project config, relative to a project root. */
@@ -257,7 +285,12 @@ async function stageCapture(
   jobs: readonly CaptureJob[],
   installed: InstalledCapture,
   gaps: ReadonlyMap<string, string>,
-  source: { origin: string; sourceConfig: WorkflowSourceConfig; projectConfig?: string }
+  source: {
+    origin: string;
+    sourceConfig: WorkflowSourceConfig;
+    projectConfig?: string;
+    file?: CaptureFile & { dest: string };
+  }
 ): Promise<WorkflowSourceManifest> {
   let fileCount = 0;
   let byteCount = 0;
@@ -291,6 +324,12 @@ async function stageCapture(
     fileCount += 1;
     byteCount += (await stat(target)).size;
     scopesCaptured.add('project');
+  }
+  if (source.file !== undefined) {
+    const target = join(staging, source.file.dest);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, source.file.content);
+    scopesCaptured.add(source.file.scope);
   }
 
   // The run's own bundled bytes, written from what this process already holds. They have

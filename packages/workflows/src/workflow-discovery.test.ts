@@ -71,6 +71,7 @@ import {
   discoverWorkflowsWithConfig,
 } from './workflow-discovery';
 import { readWorkflowOrigin } from './workflow-discovery/origin';
+import { findWorkflowLoadError } from './schemas/workflow';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
 import type { DagNode, IncludeDirective } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
@@ -107,9 +108,9 @@ function inlinePrompt(node: DagNode | IncludeDirective | undefined): string | un
  * still write it by hand; do not grow this an option at a time.
  */
 async function writeWorkflowFile(root: string, filename: string, yaml: string): Promise<void> {
-  const dir = join(root, '.archon', 'workflows');
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, filename), yaml);
+  const path = join(root, '.archon', 'workflows', filename);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, yaml);
 }
 
 describe('workflow discovery', () => {
@@ -927,43 +928,16 @@ nodes:
     });
   });
 
-  describe('a proposed file is read in place of the disk', () => {
-    const flat = (node: string): string =>
-      `name: probe\ndescription: d\nnodes:\n  - id: a\n${node}`;
+  describe('flat and grouped files of one scope', () => {
+    const probe = (name: string, node = '    bash: echo a\n'): string =>
+      `name: ${name}\ndescription: d\nnodes:\n  - id: a\n${node}`;
 
-    it('discovers a proposed file in a project folder that does not exist, and writes nothing', async () => {
-      const path = join(testDir, '.archon', 'workflows', 'probe-file.yaml');
-      const { workflows, errors } = await discoverWorkflows(testDir, {
-        proposed: { path, content: flat('    bash: echo a\n') },
-      });
-      expect(errors).toEqual([]);
-      expect(workflows.find(w => w.workflow.name === 'probe')?.origin).toEqual({
-        kind: 'file',
-        path,
-        relativePath: 'probe-file.yaml',
-      });
-      expect(await Bun.file(join(testDir, '.archon')).exists()).toBe(false);
-    });
-
-    it('parses a proposed edit of a packaged workflow with its pack schemas', async () => {
-      const packRoot = join(testDir, '.archon', 'workflows', 'author-pack');
-      const path = join(packRoot, 'check', 'check.yaml');
-      const authored = (description: string): string =>
-        `name: check\ndescription: ${description}\nprovider: codex\nnodes:\n  - id: a\n    prompt: Check.\n    output_format: verdict\n`;
-      await mkdir(join(packRoot, '.shared', 'schemas'), { recursive: true });
-      await writeFile(
-        join(packRoot, '.shared', 'schemas', 'verdict.yaml'),
-        JSON.stringify({ type: 'object', properties: { ok: { type: 'boolean' } } })
-      );
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, authored('Before'));
-
-      const { workflows, errors } = await discoverWorkflows(testDir, {
-        proposed: { path, content: authored('After') },
-      });
-      expect(errors).toEqual([]);
-      expect(workflows.find(w => w.workflow.name === 'check')?.workflow.description).toBe('After');
-      expect(await Bun.file(path).text()).toBe(authored('Before'));
+    it('a root file and a grouped file of one file name: the later in sorted order wins', async () => {
+      // Written grouped-first, so creation order is not the order the walk keys by.
+      await writeWorkflowFile(testDir, 'team/deploy.yaml', probe('grouped'));
+      await writeWorkflowFile(testDir, 'deploy.yaml', probe('root'));
+      const { workflows } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows.map(w => w.workflow.name)).toEqual(['grouped']);
     });
 
     it.each([
@@ -973,15 +947,14 @@ nodes:
         'process.env.PACK_DIR in an inline script',
         '    script: console.log(process.env.PACK_DIR)\n    runtime: bun\n',
       ],
-    ])('refuses a flat workflow that reads %s', async (_form, node) => {
-      const path = join(testDir, '.archon', 'workflows', 'probe.yaml');
-      const { workflows, errors } = await discoverWorkflows(testDir, {
-        proposed: { path, content: flat(node) },
+    ])('refuses a grouped workflow that reads %s, under its declared name', async (_form, node) => {
+      await writeWorkflowFile(testDir, 'team/deploy-v2.yaml', probe('deploy', node));
+      const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows.some(w => w.workflow.name === 'deploy')).toBe(false);
+      expect(findWorkflowLoadError(errors, 'deploy')).toMatchObject({
+        filename: 'deploy-v2.yaml',
+        errorType: 'validation_error',
       });
-      expect(workflows.some(w => w.workflow.name === 'probe')).toBe(false);
-      expect(errors).toEqual([
-        expect.objectContaining({ filename: 'probe.yaml', errorType: 'validation_error' }),
-      ]);
     });
   });
 

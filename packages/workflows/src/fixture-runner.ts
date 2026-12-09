@@ -58,9 +58,8 @@ import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';
 import { resolveTopLevelInputs } from './utils/workflow-requirements';
 import {
-  captureWorkflowSource,
-  capturedSourceRoots,
   liveSourceRoots,
+  scratchCapture,
   type WorkflowSourceConfig,
   type WorkflowSourceRoots,
 } from './workflow-source';
@@ -411,31 +410,18 @@ async function withCapturedFixtureSource<T>(
   sourceConfig: WorkflowSourceConfig,
   fn: (roots: WorkflowSourceRoots) => Promise<T>
 ): Promise<T> {
-  const captureRoot = join(getArchonTempPath(), `fixture-source-${randomUUID()}`);
-  let capture;
+  let scratch;
   try {
-    capture = await captureWorkflowSource({
-      sourceRoot: cwd,
-      captureRoot,
-      ...(sourceConfig.command_folder !== undefined
-        ? { commandFolder: sourceConfig.command_folder }
-        : {}),
-      sourceConfig,
-    });
+    scratch = await scratchCapture({ sourceRoot: cwd, sourceConfig });
   } catch (error) {
     throw new Error(
       `Fixtures could not freeze the workflow source in '${cwd}': ${(error as Error).message}`
     );
   }
   try {
-    return await fn(capturedSourceRoots(capture.anchor));
+    return await fn(scratch.roots);
   } finally {
-    await rm(captureRoot, { recursive: true, force: true }).catch((error: unknown) => {
-      getLog().warn(
-        { captureRoot, error: error instanceof Error ? error.message : String(error) },
-        'fixture_runner.source_capture_dispose_failed'
-      );
-    });
+    await scratch.dispose();
   }
 }
 

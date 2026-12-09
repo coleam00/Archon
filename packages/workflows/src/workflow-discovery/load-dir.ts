@@ -1,5 +1,5 @@
 import { type ProviderRegistry } from '@archon/provider-contract';
-import { access } from 'fs/promises';
+import { readFile, readdir, access, stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type {
@@ -20,16 +20,11 @@ import { FIXTURES_DIR } from '../fixture-layout';
 import { getLog } from './log';
 import { findPackDirRead } from './pack-dependency';
 import {
-  isDirectoryEntry,
-  readWorkflowDir,
-  readWorkflowFile,
-  type ProposedFile,
-} from './proposed-file';
-import {
   fileSystemError,
   isYamlFile,
   readPackWorkflowFolders,
   readScopePacks,
+  sorted,
   type PackWorkflowLocation,
 } from './pack-layout';
 
@@ -43,8 +38,6 @@ export interface WorkflowParseContext {
    * capture's record of the pack files it could not freeze (`packFilesAt`).
    */
   roots?: WorkflowSourceRoots;
-  /** A file a writer proposes, read in place of the disk (`ProposedFile`). */
-  proposed?: ProposedFile;
 }
 
 /**
@@ -173,7 +166,7 @@ export async function loadWorkflowsFromDir(
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   let entries: string[];
   try {
-    entries = await readWorkflowDir(context.proposed, dirPath);
+    entries = await readdir(dirPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') {
@@ -185,7 +178,9 @@ export async function loadWorkflowsFromDir(
     return result;
   }
 
-  for (const entry of entries) {
+  // Files are keyed by bare filename and the last one read wins, so the walk runs in sorted
+  // order, not `readdir` order: a run's capture of this tree must pick the same file.
+  for (const entry of sorted(entries)) {
     const entryPath = join(dirPath, entry);
     try {
       await loadDirEntry(context, result, dirPath, entry, depth, relativeDir);
@@ -207,7 +202,7 @@ async function loadDirEntry(
   relativeDir: string
 ): Promise<void> {
   const entryPath = join(dirPath, entry);
-  if (await isDirectoryEntry(context.proposed, entryPath)) {
+  if ((await stat(entryPath)).isDirectory()) {
     if (!(await isWorkflowSubdirectory(entryPath, entry, depth))) return;
     const subResult = await loadWorkflowsFromDir(
       context,
@@ -223,7 +218,7 @@ async function loadDirEntry(
   }
   if (!isYamlFile(entry)) return;
 
-  const content = await readWorkflowFile(context.proposed, entryPath);
+  const content = await readFile(entryPath, 'utf-8');
   const result = parseWorkflow(content, entry, context.providers, context.configuredEnvNames);
   if (!result.workflow) {
     into.errors.push(result.error);
@@ -233,6 +228,7 @@ async function loadDirEntry(
   if (packDirReader !== undefined) {
     into.errors.push({
       filename: entry,
+      workflowName: result.workflow.name,
       error: `Node '${packDirReader}' reads $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
       errorType: 'validation_error',
     });
@@ -332,7 +328,7 @@ async function loadPackWorkflowFile(
   }
   let content: string;
   try {
-    content = await readWorkflowFile(pack.proposed, join(path, filename));
+    content = await readFile(join(path, filename), 'utf-8');
   } catch (error) {
     return fileSystemError(`${folderLabel}/${filename}`, 'File read', error);
   }

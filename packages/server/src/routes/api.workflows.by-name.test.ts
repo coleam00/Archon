@@ -117,6 +117,27 @@ async function listedNames(app: OpenAPIHono, cwd: string): Promise<string[]> {
   return body.workflows.map(entry => entry.workflow.name);
 }
 
+/** A fresh GET and list both show `name` from `filename` in `source`, with no load error. */
+async function expectServed(
+  app: OpenAPIHono,
+  dir: string,
+  name: string,
+  filename: string,
+  source = 'project'
+): Promise<void> {
+  const fetched = await app.request(`/api/workflows/${encodeURIComponent(name)}?cwd=${dir}`);
+  expect(fetched.status).toBe(200);
+  expect(await fetched.json()).toMatchObject({ filename, source });
+  const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
+    workflows: { workflow: { name: string }; source: string }[];
+    errors?: unknown[];
+  };
+  expect(listed.errors).toBeUndefined();
+  expect(listed.workflows.filter(entry => entry.workflow.name === name)).toEqual([
+    expect.objectContaining({ source }),
+  ]);
+}
+
 const DEPLOY = 'name: deploy\ndescription: Deploy v2\nnodes:\n  - id: ship\n    bash: echo ship\n';
 const SUB = 'name: sub\ndescription: Grouped\nnodes:\n  - id: a\n    bash: echo a\n';
 const NODE = { id: 'a', bash: 'echo a' };
@@ -188,14 +209,36 @@ describe('a workflow whose file name differs from its name, or sits in a group f
 
 test('PUT of a name discovery does not know creates <name>.yaml in the project workflow folder', async () => {
   const dir = await project({});
-  const response = await makeApp().request(
+  const app = makeApp();
+  const response = await app.request(
     put('fresh', `cwd=${dir}`, { name: 'fresh', description: 'd', nodes: [NODE] })
   );
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ filename: 'fresh.yaml', source: 'project' });
-  expect(await readFile(join(dir, '.archon', 'workflows', 'fresh.yaml'), 'utf-8')).toContain(
-    'name: fresh'
-  );
+  await expectServed(app, dir, 'fresh', 'fresh.yaml');
+});
+
+test('PUT of a namespaced name in a project with no workflow folder creates it in its group folder', async () => {
+  const dir = await project({});
+  const app = makeApp();
+  const definition = { name: 'triage/review', description: 'd', nodes: [NODE] };
+  const response = await app.request(put('triage/review', `cwd=${dir}`, definition));
+  expect(response.status).toBe(200);
+  await expectServed(app, dir, 'triage/review', 'triage/review.yaml');
+  expect((await app.request(del('triage/review', `cwd=${dir}`))).status).toBe(200);
+  expect(await listedNames(app, dir)).not.toContain('triage/review');
+});
+
+test('PUT of a new name is refused when another file of the scope holds its file name', async () => {
+  // team/deploy.yaml keys the file name deploy.yaml, and the sorted walk reads it last.
+  const sub = 'name: sub\ndescription: Grouped\nnodes:\n  - id: a\n    bash: echo a\n';
+  const dir = await project({ '.archon/workflows/team/deploy.yaml': sub });
+  const app = makeApp();
+  const saved = await app.request(put('deploy', `cwd=${dir}`, deployDefinition('New')));
+  expect(saved.status).toBe(400);
+  expect(((await saved.json()) as { detail?: string }).detail).toContain('team/deploy.yaml');
+  expect(await exists(join(dir, '.archon', 'workflows', 'deploy.yaml'))).toBe(false);
+  expect(await listedNames(app, dir)).toEqual(['sub']);
 });
 
 test('PUT of a new name never replaces a file another workflow occupies', async () => {
@@ -417,6 +460,23 @@ describe('a name discovery reports as a load error', () => {
       expect(await readFile(join(dir, path), 'utf-8')).toBe(content);
     }
     expect(await exists(join(dir, '.archon', 'workflows', 'first.yaml'))).toBe(false);
+  });
+
+  test('a grouped file that reads $PACK_DIR is reported under its declared name', async () => {
+    const reader =
+      'name: deploy\ndescription: d\nnodes:\n  - id: a\n    bash: cat "${PACK_DIR}/x"\n';
+    const dir = await project({ '.archon/workflows/team/deploy-v2.yaml': reader });
+    const app = makeApp();
+    const fetched = await app.request(`/api/workflows/deploy?cwd=${dir}`);
+    expect(fetched.status).toBe(500);
+    expect(((await fetched.json()) as { error: string }).error).toContain('$PACK_DIR');
+    expect((await app.request(put('deploy', `cwd=${dir}`, deployDefinition('x')))).status).toBe(
+      500
+    );
+    expect((await app.request(del('deploy', `cwd=${dir}`))).status).toBe(500);
+    expect(
+      await readFile(join(dir, '.archon', 'workflows', 'team', 'deploy-v2.yaml'), 'utf-8')
+    ).toBe(reader);
   });
 
   test('two files declaring one name: GET reports the duplicate, PUT and DELETE change nothing', async () => {

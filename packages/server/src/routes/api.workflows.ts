@@ -13,14 +13,11 @@ import {
   getArchonHome,
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
-import {
-  discoverWorkflowsWithConfig,
-  type ProposedFile,
-} from '@archon/workflows/workflow-discovery';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { readWorkflowOrigin } from '@archon/workflows/workflow-origin';
 import {
-  admitSave,
   isShipped,
+  judgeSave,
   originOf,
   saveDestination,
   scopeFile,
@@ -219,10 +216,10 @@ async function resolveWorkflowTarget(
 /**
  * The workflows of a project, or with no project (`null`) the bundled and home ones.
  * The list and every by-name route read this one result, so a name resolves to what
- * the list shows. A save passes the text it would write as `proposed`.
+ * the list shows.
  */
-function discover(cwd: string | null, proposed?: ProposedFile): Promise<WorkflowLoadResult> {
-  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry, undefined, { proposed });
+function discover(cwd: string | null): Promise<WorkflowLoadResult> {
+  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
 }
 
 /**
@@ -367,8 +364,8 @@ async function writeSaved(
 
 /**
  * Discovery decides a save before anything is written: it plans where the save lands, then
- * reads the new text at that path, and the file is written only when that read is the
- * workflow of `name` in the target scope.
+ * reads a scratch capture of the source holding the new text at that path, and the file is
+ * written only when that capture loads it as the workflow of `name` in the target scope.
  */
 async function saveWorkflowFile(
   c: Context,
@@ -388,13 +385,15 @@ async function saveWorkflowFile(
   );
   if (yaml instanceof Response) return yaml;
 
-  const proposed = { path: destination.path, content: yaml };
-  const admitted = admitSave(
-    await discover(target.discoveryCwd, proposed),
+  const admitted = await judgeSave({
+    cwd: target.discoveryCwd,
+    loadConfig,
+    providers: providerRegistry,
     name,
-    target,
-    destination
-  );
+    scope: target,
+    destination,
+    content: yaml,
+  });
   if (admitted.kind === 'refused') {
     return apiError(c, 400, 'Workflow definition is invalid', admitted.detail);
   }

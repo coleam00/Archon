@@ -75,7 +75,8 @@ export type PackListing =
   | { readonly folders: PackWorkflowFolder[] }
   | { readonly error: WorkflowLoadError };
 
-function sorted(entries: string[]): string[] {
+/** Directory entries in a fixed order, whatever order the filesystem lists them in. */
+export function sorted(entries: string[]): string[] {
   return entries.sort((a, b) => a.localeCompare(b));
 }
 
