@@ -376,6 +376,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.retryAfterMs` | `integer` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
+| `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -799,6 +800,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `lifecycle.providerFailure.retryAfterMs` | `integer` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.resetAt` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.providerFailure.evidence` | `string` | required | `lifecycle.status = "failed"` |
+| `lifecycle.failureProvider` | `string` | optional | `lifecycle.status = "failed"` |
 | `lifecycle.exitCode` | `number` | optional | `lifecycle.status = "failed"` |
 | `lifecycle` | `object` | required | `lifecycle.status = "skipped"` |
 | `lifecycle.status` | `"skipped"` | required | `lifecycle.status = "skipped"` |
@@ -1276,6 +1278,7 @@ Presence is relative to the containing object: a required child of an optional p
 | `provider_failure.retryAfterMs` | `integer` | optional | — |
 | `provider_failure.resetAt` | `string` | optional | — |
 | `provider_failure.evidence` | `string` | required | — |
+| `failure_provider` | `string` | optional | — |
 | `reason` | `"prior_success" \| "when_condition" \| "when_condition_parse_error" \| "trigger_rule" \| "timeout"` | optional | `reason alternative 1` |
 | `reason` | `"stale_dependency"` | optional | `reason alternative 2` |
 | `cause` | `object` | optional | `cause.kind = "condition"` |
