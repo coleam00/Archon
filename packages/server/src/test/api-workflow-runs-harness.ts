@@ -521,10 +521,11 @@ mock.module('@archon/core/db/resource-starts', () => ({
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
 }));
 // The item read reads the install hold; no hold is set here.
-const realInstallHold = { ...(await import('@archon/core/db/install-hold')) };
-mock.module('@archon/core/db/install-hold', () => ({
-  ...realInstallHold,
-  getInstallHold: async () => null,
+const realHolds = { ...(await import('@archon/core/db/holds')) };
+mock.module('@archon/core/db/holds', () => ({
+  ...realHolds,
+  listHolds: async () => ({ holds: [], allows: [] }),
+  holdsKeeping: async () => [],
 }));
 type ItemRulingsDb = typeof import('@archon/core/db/item-rulings');
 export const mockListItemRulings = mock<ItemRulingsDb['listItemRulings']>(async () => []);
