@@ -49,7 +49,9 @@ export const operatorPauseSchema = z.object({
 export type OperatorPause = z.infer<typeof operatorPauseSchema>;
 
 /** The operator pause `run` is in, or null when it is in none. */
-export function operatorPause(run: Pick<WorkflowRun, 'status' | 'metadata'>): OperatorPause | null {
+export function operatorPause(
+  run: Pick<WorkflowRun, 'status'> & { metadata?: Record<string, unknown> }
+): OperatorPause | null {
   const record = readOperatorPauseRecord(run.metadata);
   if (record === undefined) return null;
   if (run.status === 'running' && record.pausedAt === undefined)

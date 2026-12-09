@@ -1318,6 +1318,7 @@ declare module 'archon:script' {
           readonly url: string;
           readonly bodyDigest: string;
         };
+        readonly markerDigest?: string;
       };
     };
     'workitem.comment.upsert': {
@@ -1387,6 +1388,7 @@ declare module 'archon:script' {
           readonly url: string;
           readonly bodyDigest: string;
         };
+        readonly markerDigest?: string;
       };
     };
     'workitem.create': {
@@ -2692,10 +2694,26 @@ declare module 'archon:script' {
         readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
       } | null;
     }>;
-    readonly hold: {
+    readonly holds: ReadonlyArray<{
+      readonly id: string;
+      readonly target: {
+        readonly scope: 'install';
+      } | {
+        readonly scope: 'project';
+        readonly projectKey: string;
+      } | {
+        readonly scope: 'item';
+        readonly item: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+      };
       readonly setBy: string;
       readonly setAt: string;
-    } | null;
+      readonly reason: string | null;
+    }>;
     readonly held: ReadonlyArray<{
       readonly receiptId: string;
       readonly bindingId: string;
@@ -3075,6 +3093,7 @@ declare module 'archon:script' {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
       };
+      readonly cancelled?: true;
       readonly checkout: string | null;
     } | {
       readonly kind: 'run_failed';
@@ -3680,10 +3699,26 @@ declare module 'archon:script' {
           readonly owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }>;
-      readonly hold: {
+      readonly holds: ReadonlyArray<{
+        readonly id: string;
+        readonly target: {
+          readonly scope: 'install';
+        } | {
+          readonly scope: 'project';
+          readonly projectKey: string;
+        } | {
+          readonly scope: 'item';
+          readonly item: {
+            readonly id: string;
+            readonly projectKey: string;
+            readonly key: string;
+            readonly title?: string | null;
+          };
+        };
         readonly setBy: string;
         readonly setAt: string;
-      } | null;
+        readonly reason: string | null;
+      }>;
       readonly held: ReadonlyArray<{
         readonly receiptId: string;
         readonly bindingId: string;
@@ -4063,6 +4098,7 @@ declare module 'archon:script' {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
         };
+        readonly cancelled?: true;
         readonly checkout: string | null;
       } | {
         readonly kind: 'run_failed';

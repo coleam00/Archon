@@ -115,11 +115,8 @@ describe('mutation evidence at the dispatch boundary', () => {
     expect(result.audit).toMatchObject({ operation: 'pr.edit-body', target: ref });
   });
 
-  test.each([
-    ['a different pull request', 'wrong-target'],
-    ['a body it did not write', 'mismatch'],
-  ])('refuses an applied result naming %s, without claiming a refusal', async (_label, mode) => {
-    const result = await dispatch(edit, mode);
+  test('refuses an applied result naming a different pull request, without claiming a refusal', async () => {
+    const result = await dispatch(edit, 'wrong-target');
     expect(result.response).toMatchObject({
       ok: false,
       error: { kind: 'invalid_response' },
@@ -150,7 +147,7 @@ describe('mutation evidence at the dispatch boundary', () => {
     ['pr.ready', 'a pull request still in draft', ready],
     ['pr.draft', 'a pull request still ready', draft],
     ['pr.close', 'a pull request still open', close],
-    ['comment.upsert', 'a body it did not write', upsert],
+    ['comment.upsert', 'a comment that is not its marked one', upsert],
   ] as const)('refuses a %s result naming %s', async (op, _label, request) => {
     const result = await dispatch(request, 'mismatch');
     expect(result.response).toMatchObject({
@@ -762,6 +759,65 @@ describe('review threads and issue bodies', () => {
     expect(message).toContain('result.value.base_branch');
     expect(message).toContain('result.value.base_revision');
   });
+});
+
+describe('a body the forge stored differently', () => {
+  // Trailing spaces, which the `normalizing` forge trims on write.
+  const body = `${marker}\nSecret line.  \nAnother.`;
+  const writes = [
+    { operationId: 'create', op: 'workitem.create', repo: ref.repo, title: 'T', body, marker },
+    { operationId: 'pr-comment', op: 'comment.upsert', ref, marker, body },
+    {
+      operationId: 'item-comment',
+      op: 'workitem.comment.upsert',
+      subject: { kind: 'issue', ref },
+      marker,
+      body,
+    },
+    { operationId: 'pr-body', op: 'pr.edit-body', ref, body },
+    { operationId: 'reply', op: 'pr.thread.reply', ref, thread: 'thread-1', body },
+    { operationId: 'issue-body', op: 'workitem.edit-body', ref, body },
+  ] satisfies ForgeRequest[];
+
+  /** The stored-body digest a body write's receipt carries. */
+  const receiptDigest = (response: ForgeResponse): unknown => {
+    if (!response.ok) throw new Error(JSON.stringify(response));
+    const value = response.result.value as {
+      bodyDigest?: string;
+      comment?: { bodyDigest: string };
+    };
+    return value.bodyDigest ?? value.comment?.bodyDigest;
+  };
+
+  test.each(writes)('is applied and recorded as stored differently: $op', async request => {
+    const result = await dispatch(request, 'normalizing');
+    expect(result.response).toMatchObject({ ok: true, result: { value: { outcome: 'applied' } } });
+    // The receipt names the body the forge stored, not the one it was sent.
+    expect(receiptDigest(result.response)).toBe(contentDigest(body.replace(/[ \t]+$/gm, '')));
+    expect(receiptDigest(result.response)).not.toBe(contentDigest(body));
+    expect(result.audit.bodyStored).toBe('differently');
+    expect(JSON.stringify(result.audit)).not.toContain('Secret line');
+  });
+
+  test.each(writes)('a body stored as asked is recorded so: $op', async request => {
+    expect((await dispatch(request)).audit.bodyStored).toBe('as_requested');
+  });
+
+  test('a write that is not a body write carries no verdict', async () => {
+    expect((await dispatch(ready, 'normalizing')).audit.bodyStored).toBeUndefined();
+  });
+
+  test.each(writes.filter(request => request.op.endsWith('comment.upsert')))(
+    'a plugin that predates the upsert marker digest is believed when it stored the body exactly: $op',
+    async request => {
+      const result = await dispatch(request, 'older-plugin');
+      expect(result.response).toMatchObject({
+        ok: true,
+        result: { value: { outcome: 'applied' } },
+      });
+      expect(result.audit.bodyStored).toBe('as_requested');
+    }
+  );
 });
 
 describe('temporary failures at the dispatch boundary', () => {

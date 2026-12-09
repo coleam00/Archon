@@ -120,12 +120,18 @@ else {
     maintainer_can_modify: null,
   };
   const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
+  // `normalizing`: the forge rewrites Markdown on write, trimming trailing spaces from each
+  // line, and every receipt reports the digest of the body it stored.
+  const stored =
+    mode === 'normalizing' ? (input.body ?? '').replace(/[ \t]+$/gm, '') : (input.body ?? '');
   const comment = {
     ref,
     id: '900',
     url: `https://forge.example/${repo.path}/pull/${String(ref.number)}#comment-900`,
-    bodyDigest: digest(input.body ?? ''),
+    bodyDigest: digest(stored),
   };
+  // A plugin released before the upsert receipt carried its marker answers without it.
+  const marked = mode === 'older-plugin' ? {} : { markerDigest: digest(input.marker ?? '') };
 
   // A plugin released before review-thread creation times answers without them.
   const created = (createdAt: string, commit: string | null) =>
@@ -214,28 +220,22 @@ else {
     if (input.op === 'pr.ready' || input.op === 'pr.draft')
       return answer(ref, { pr: { ...pr, is_draft: !pr.is_draft } });
     if (input.op === 'pr.close') return answer(ref, { pr });
+    // The comment on the right item, but not the request's marked one.
     if (input.op === 'comment.upsert')
-      return answer(ref, { comment: { ...comment, bodyDigest: digest('something else') } });
+      return answer(ref, { comment, markerDigest: digest('another marker') });
     if (input.op === 'workitem.comment.upsert')
-      return answer(ref, {
-        workitem: subject,
-        comment: { ...comment, bodyDigest: digest('something else') },
-      });
+      return answer(ref, { workitem: subject, comment, markerDigest: digest('another marker') });
     if (input.op === 'workitem.close')
       return answer(ref, { workitem: { ...subject, state: 'closed' }, reason: 'not_planned' });
-    if (input.op === 'pr.thread.reply')
-      return answer(ref, {
-        thread: input.thread,
-        comment: { ...comment, bodyDigest: digest('something else') },
-      });
+    if (input.op === 'pr.thread.reply') return answer(ref, { thread: 'another-thread', comment });
     if (input.op === 'pr.thread.resolve')
       return answer(ref, { thread: 'another-thread', resolved: true });
     if (input.op === 'workitem.edit-body')
       return answer(ref, {
-        workitem: { ...subject, kind: 'issue' },
-        bodyDigest: digest('something else'),
+        workitem: { ...subject, ref: { ...ref, number: ref.number + 1 }, kind: 'issue' },
+        bodyDigest: digest(stored),
       });
-    return answer(ref, { pr, bodyDigest: digest('something else') });
+    return answer(ref, { pr: { ...pr, number: ref.number + 1 }, bodyDigest: digest(stored) });
   };
 
   const mergeValue = (): Record<string, unknown> => ({
@@ -245,7 +245,7 @@ else {
     enforcedConditions: mode === 'unenforced' ? [] : ['head'],
     landed: { commit: 'landed', tree: 'tree', parents: ['base', 'head'] },
   });
-  const editReply = (): unknown => answer(ref, { pr, bodyDigest: digest(input.body ?? '') });
+  const editReply = (): unknown => answer(ref, { pr, bodyDigest: digest(stored) });
   const readHandlers = {
     'checks.commit': commitChecks,
     'pr.merge-state': () => mergeState(mode === 'mismatch' ? ref.number + 1 : ref.number),
@@ -305,7 +305,7 @@ else {
           : {}),
         markerDigest: digest(input.marker ?? ''),
         titleDigest: digest(recovery ? 'edited' : (input.title ?? '')),
-        bodyDigest: digest(recovery ? 'edited' : (input.body ?? '')),
+        bodyDigest: digest(recovery ? 'edited' : stored),
       });
     },
     'workitem.labels.set': () =>
@@ -371,8 +371,8 @@ else {
     'pr.ready': () => answer(ref, { pr }),
     'pr.draft': () => answer(ref, { pr }),
     'pr.close': () => answer(ref, { pr: { ...pr, state: 'closed' } }),
-    'comment.upsert': () => answer(ref, { comment }),
-    'workitem.comment.upsert': () => answer(ref, { workitem: subject, comment }),
+    'comment.upsert': () => answer(ref, { comment, ...marked }),
+    'workitem.comment.upsert': () => answer(ref, { workitem: subject, comment, ...marked }),
     'workitem.close': () =>
       answer(ref, { workitem: { ...subject, state: 'closed' }, reason: input.reason }),
     'pr.threads': () => ({
@@ -416,7 +416,7 @@ else {
     'workitem.edit-body': () =>
       answer(ref, {
         workitem: { ...subject, kind: 'issue' },
-        bodyDigest: digest(input.body ?? ''),
+        bodyDigest: digest(stored),
       }),
     'pr.edit-body': editReply,
     resolve: editReply,
@@ -468,7 +468,7 @@ else {
         answer(ref, {
           workitem: { ...subject, kind: subject.kind === 'pr' ? 'issue' : 'pr' },
           ...(input.op === 'workitem.comment.upsert'
-            ? { comment }
+            ? { comment, ...marked }
             : { labels: input.op === 'workitem.label.add' ? [input.name] : [] }),
         })
       )
@@ -476,7 +476,7 @@ else {
   } else if (mode === 'wrong-target') {
     process.stdout.write(
       JSON.stringify(
-        answer(ref, { pr: { ...pr, number: ref.number + 1 }, bodyDigest: digest(input.body ?? '') })
+        answer(ref, { pr: { ...pr, number: ref.number + 1 }, bodyDigest: digest(stored) })
       )
     );
   } else if (mode === 'mismatch') {

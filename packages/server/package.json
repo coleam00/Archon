@@ -74,6 +74,9 @@
       "src/routes/api.workflow-run-launch.test.ts"
     ],
     [
+      "src/routes/api.workflow-run-launch.schema-field.test.ts"
+    ],
+    [
       "src/routes/api.run-attention.test.ts"
     ],
     [
@@ -228,6 +231,9 @@
     ],
     [
       "src/routes/api.title-credentials.test.ts"
+    ],
+    [
+      "src/token-hygiene.test.ts"
     ]
   ]
 }

@@ -70,6 +70,7 @@ import {
   runAttentionSchema,
   workflowEventTypeSchema,
 } from './schemas/workflow.schemas';
+import { START_CAUSE_SCHEMA_NAME, startCauseApiSchema } from './schemas/dashboard-runs.schemas';
 
 /**
  * Register all /api/* routes on the Hono app, one registrar per area.
@@ -109,6 +110,7 @@ export function registerApiRoutes(
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);
+  app.openAPIRegistry.register(START_CAUSE_SCHEMA_NAME, startCauseApiSchema);
 
   // CORS for Web UI — allow-all is fine for a single-developer tool.
   // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.

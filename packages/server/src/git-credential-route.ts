@@ -1,6 +1,7 @@
 import { type OpenAPIHono, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { GitHubAdapter } from '@archon/adapters';
+import type { IGitHubAppAuthProvider } from '@archon/core';
+import type { GitHubHost } from '@archon/git';
 import { OutsideTokenReachError } from '@archon/core/github-auth/errors';
 import {
   type GitHubTokenProject,
@@ -35,7 +36,9 @@ export interface GitCredentialRun {
 }
 
 export interface GitCredentialRouteDeps {
-  github: Pick<GitHubAdapter, 'getGitHubHost' | 'getProjectToken'>;
+  /** The configured GitHub host; tokens go only there. */
+  host: GitHubHost;
+  tokens: Pick<IGitHubAppAuthProvider, 'getProjectToken'>;
   /** The run with this id, or null when there is none. */
   readRun(runId: string): Promise<GitCredentialRun | null>;
 }
@@ -73,8 +76,8 @@ export function publishEngineGitCredential(): string {
  *
  * SECURITY: MUST be exposed on 127.0.0.1 only — the reverse proxy in front of Archon must
  * NOT forward `/internal/*`. assertInternalEndpointBind (index.ts) refuses to start the
- * server (fatal error) when the operator binds to a non-loopback host with App mode
- * active, unless ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.
+ * server (fatal error) when the operator binds to a non-loopback host with App
+ * credentials configured, unless ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.
  */
 type GitHubRepository = { owner: string; repo: string };
 
@@ -128,16 +131,15 @@ export function registerGitCredentialRoute(
   deps: GitCredentialRouteDeps,
   engineCredentialHash: string
 ): void {
-  const { github } = deps;
+  const { host, tokens } = deps;
   app.post('/internal/git-credential', async c => {
     try {
       const raw = await c.req.json().catch(() => null);
       const parseResult = gitCredentialRequestSchema.safeParse(raw);
-      // A token goes only to the adapter's GitHub host, over its scheme and port.
+      // A token goes only to the configured GitHub host, over its scheme and port.
       if (
         !parseResult.success ||
-        `${parseResult.data.protocol}://${parseResult.data.host}`.toLowerCase() !==
-          github.getGitHubHost().webUrl
+        `${parseResult.data.protocol}://${parseResult.data.host}`.toLowerCase() !== host.webUrl
       ) {
         return c.json({ error: 'unsupported host' }, 400);
       }
@@ -149,7 +151,7 @@ export function registerGitCredentialRoute(
       const holder = await credentialProject(credential, requested, deps, engineCredentialHash);
       if ('refused' in holder) return refuse(c, holder.refused, requested, credential?.holder);
       try {
-        return c.json({ token: await github.getProjectToken(holder.project, requested) });
+        return c.json({ token: await tokens.getProjectToken(holder.project, requested) });
       } catch (err) {
         if (err instanceof OutsideTokenReachError)
           return refuse(c, 'outside_reach', requested, credential?.holder);

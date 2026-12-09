@@ -46,7 +46,9 @@ export function readPauseCause(
 }
 
 /** True when an operator paused the run (`archon workflow pause`) and it is still paused. */
-export function isOperatorPaused(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
+export function isOperatorPaused(
+  run: Pick<WorkflowRun, 'status'> & { metadata?: Record<string, unknown> }
+): boolean {
   return run.status === 'paused' && readPauseCause(run.metadata) === 'operator';
 }
 

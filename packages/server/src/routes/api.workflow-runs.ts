@@ -28,7 +28,6 @@ import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
-  dashboardRunsResponseSchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
   workflowRunByWorkerResponseSchema,
@@ -37,6 +36,7 @@ import {
   workflowRunStatusSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
+import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -184,13 +184,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
       return c.json({
         ...result,
         runs: await Promise.all(
-          result.runs.map(async run =>
-            toApiDashboardWorkflowRun(
+          result.runs.map(async run => ({
+            ...toApiDashboardWorkflowRun(
               run,
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
-            )
-          )
+            ),
+            start_origin: run.start_origin,
+          }))
         ),
       });
     } catch (error) {

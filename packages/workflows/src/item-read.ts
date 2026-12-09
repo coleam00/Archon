@@ -45,7 +45,7 @@ import { itemEndDegradedSchema, itemEndSchema } from './schemas/item-end';
 import { readHoldingItemEnd } from './item-end';
 import { readRunItemId } from './item-of-run';
 import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
-import { itemDependencySchema, readDependsOn } from './item-depends-on';
+import { itemDependencySchema, readDependsOn, type ItemDependency } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
 import { parseRunUsage } from './schemas/run-usage';
@@ -53,8 +53,8 @@ import { itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
+import { holdSchema } from './schemas/hold';
 import {
-  installHoldSchema,
   PR_HEAD_METADATA_KEY,
   prHeadRunMetadataSchema,
   queuedItemStartSchema,
@@ -75,7 +75,7 @@ import { changeSizeSchema } from './schemas/change-size';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
-import { readLinked } from './item-parts';
+import { readParts } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
 import { askAnswers, itemAnswer, itemAnswerSchema } from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
@@ -210,9 +210,10 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * whole run tree, because a question is often asked inside a child; each names the run
  * that holds it. `queued` are the item's starts still waiting, which have no run yet;
  * `archon trigger withdraw <requestId>` withdraws one. `skipped` are its refused starts.
- * `hold` is the install hold while it is set, else null; `held` are the item's trigger
- * starts not yet prepared into `queued` or a run: kept by the hold while it is set, else
- * waiting for their host's next drain. `preparing` are its trigger starts a process is
+ * `holds` are the holds that keep a new start on the item now (`keepingHolds`): on the install,
+ * its project, the item or an item it is `part_of`, that no allow excepts; empty when none
+ * does. `held` are the item's trigger starts not yet prepared into `queued` or a run: kept by
+ * those holds, else waiting for their host's next drain. `preparing` are its trigger starts a process is
  * preparing now (`itemPreparingStartSchema`). `runLimit`: see `RunLimit`.
  * `degraded` names each part that could not be read: one of the item's own runs, a paused
  * run the queue could not read (`run_unreadable`, by `runId`), a ruling
@@ -245,7 +246,7 @@ export const windowItemSchema = z.object({
   runs: z.array(windowItemRunSchema),
   queued: z.array(itemQueuedStartSchema),
   skipped: z.array(itemSkippedStartSchema),
-  hold: installHoldSchema.nullable(),
+  holds: z.array(holdSchema),
   held: z.array(itemHeldStartSchema),
   preparing: z.array(itemPreparingStartSchema),
   runLimit: runLimitSchema.nullable(),
@@ -310,7 +311,8 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listQueuedItemStarts'
       | 'listSkippedItemStarts'
       | 'readItemStartLimits'
-      | 'getInstallHold'
+      | 'listHolds'
+      | 'holdsKeeping'
       | 'listHeldItemStarts'
       | 'listAllHeldItemStarts'
       | 'listPreparingStarts'
@@ -445,18 +447,18 @@ export async function readItem(
 
 /**
  * What an item read takes from the install as a whole, read once for any number of items:
- * the install hold, the unprepared and preparing binding starts, the run limit and the
+ * the holds and allows set, the unprepared and preparing binding starts, the run limit and the
  * attention queue.
  */
 export async function readInstallFacts(source: ItemReadSource) {
   // Held starts before any item's queued starts and runs, the order a start moves through:
   // one that moves on between two reads shows twice, never in neither.
-  const hold = await source.store.getInstallHold();
+  const holds = await source.store.listHolds();
   const held = await source.store.listAllHeldItemStarts();
   const preparing = await source.store.listPreparingStarts();
   const { itemsWithoutRun } = source;
   return {
-    hold,
+    holds,
     held,
     preparing,
     runLimit: await source.store.getRunLimit(),
@@ -471,8 +473,8 @@ export async function readInstallFacts(source: ItemReadSource) {
           : { itemsWithoutRun: scope => itemsWithoutRun(scope, { preparing }) }),
       })
     ),
-    // Shared by every placement of this read, so a linked item is placed once (`readLinked`).
-    linkedDone: new Map<string, boolean>(),
+    // Shared by every placement of this read, so a part is placed once (`readParts`).
+    partsDone: new Map<string, boolean>(),
     // By item id, so an item placed as a row and again as a linked item is read once.
     itemReads: new Map<string, ReturnType<typeof readPlacementFacts>>(),
   };
@@ -482,7 +484,7 @@ type InstallFacts = Awaited<ReturnType<typeof readInstallFacts>>;
 /**
  * The reads that place an item and do not depend on how it was reached: its runs, queued
  * starts, waits, merge, links and end. Where it stands also depends on its linked items, and
- * a cycle of links makes that depend on the path (`readLinked`), so only these are shared.
+ * a cycle of links makes that depend on the path (`readParts`), so only these are shared.
  */
 async function readPlacementFacts(source: ItemReadSource, item: WorkflowItem) {
   // An admitted start shows in both queued and runs (its run id is its request id) and is
@@ -523,15 +525,17 @@ type EndRead = Awaited<ReturnType<typeof readHoldingItemEnd>>;
 /**
  * The facts on the item itself: rulings, links, merge, landing, priority, end, work
  * order, dependsOn.
- * The merge, the links and the end are read by `placeItem`, which needs them to place the
- * item, and passed in so each is read once.
+ * The merge, the links, the end and what it depends on are read by `placeItem`, which needs
+ * them to place the item, and passed in so each is read once.
  */
 async function readItemFacts(
   source: ItemReadSource,
   item: WorkflowItem,
   merge: Awaited<ReturnType<ItemReadSource['store']['getItemMerge']>>,
   linkReads: Awaited<ReturnType<ItemReadSource['store']['listItemLinks']>>,
-  end: EndRead
+  end: EndRead,
+  /** What the item depends on (`readDependsOn`), read once to place it. */
+  dependsOn: ItemDependency[]
 ) {
   const itemId = item.id;
   const rulingReads = await source.store.listItemRulings(itemId);
@@ -552,7 +556,7 @@ async function readItemFacts(
     priority: await source.store.getItemPriority(itemId),
     ended: end !== null && !('type' in end) ? end : null,
     workOrder: workOrder.workOrder,
-    dependsOn: await readDependsOn(source.store, itemId, linkReads),
+    dependsOn,
     degraded: [
       ...unreadableRulings,
       ...unreadableMerge,
@@ -585,10 +589,15 @@ export async function placeItem(
   /** The item's own runs, and those that could not be read. */
   own: { values: WorkflowRun[]; degraded: IdentifiedAttentionDegraded[] };
   read: () => Promise<WindowItem>;
-  /** A cycle of links was cut short in placing it (`readLinked`). */
+  /** A cycle of links was cut short in placing it (`readParts`). */
   cut: boolean;
 } | null> {
-  const { hold, runLimit } = install;
+  const { runLimit } = install;
+  // Read for the item only while a hold is set: with none, nothing keeps it.
+  const holdsOnItem =
+    install.holds.holds.length === 0
+      ? []
+      : await source.store.holdsKeeping({ projectKey: item.projectKey, itemKey: item.key });
   const held = install.held
     .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
     .map(({ receiptId, bindingId, hostId, workflow, receivedAt }) => ({
@@ -638,7 +647,7 @@ export async function placeItem(
     deadline: wait.deadlineAt,
     overdue: Date.parse(wait.deadlineAt) <= Date.now(),
   }));
-  const { cut, ...linked } = await readLinked(
+  const { cut, parts } = await readParts(
     source.store,
     found.item,
     linkReads,
@@ -648,8 +657,13 @@ export async function placeItem(
         done: place?.standing.state === 'done',
         cut: place?.cut ?? false,
       })),
-    { dependsOn: visiting === null, known: install.linkedDone }
+    install.partsDone
   );
+  // A part is placed only to ask whether it stands `done`, which its parts, merge and end
+  // decide before what it depends on is looked at (`itemStanding`): reading its dependencies
+  // there could only multiply the reads (#286).
+  const dependsOn =
+    visiting === null ? await readDependsOn(source.store, found.item.id, linkReads) : [];
   const standing = itemStanding({
     runs: own.values,
     queued: queuedStarts,
@@ -661,7 +675,8 @@ export async function placeItem(
     merged: merge !== null,
     // An end row that does not read does not hold: the item stands as it would without it.
     ended: end === null || 'type' in end ? null : end.via === 'engine' ? 'outcome' : 'operator',
-    ...linked,
+    parts,
+    dependsOn,
   });
   const read = async (): Promise<WindowItem> => {
     const events =
@@ -672,7 +687,7 @@ export async function placeItem(
       rulings,
       degraded: factsDegraded,
       ...facts
-    } = await readItemFacts(source, found.item, merge, linkReads, end);
+    } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
     const terminalEvents = await completionEvents(source, own.values);
     const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
     const answers = [
@@ -717,7 +732,7 @@ export async function placeItem(
       ),
       queued,
       skipped,
-      hold,
+      holds: holdsOnItem,
       held,
       preparing,
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },

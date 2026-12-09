@@ -29,7 +29,7 @@ export function refusedResume(refusal: ResumeRefusal): RefusedResume {
     case 'resource_busy':
       return { holderRunId: refusal.holderRunId ?? null, closed: false };
     case 'run_limit_full':
-    case 'install_held':
+    case 'held':
     case 'already_continuing':
     case 'live_owner':
     case 'owner_unreachable':

@@ -81,7 +81,7 @@ test('a resumed run preserves a result_of input that resolved to null at start (
   const fixture = await makeFixture(track, 'resume-null');
   expect((await fixture.attempt(route.run, run('fails-late'))).exitCode).not.toBe(0);
   const started = await fixture.attempt(route.run, run('resumes-null'));
-  expect(started.stdout).toContain('waiting for approval');
+  expect(started.stdout).toContain('Waiting for a response at gate');
   const [, pausedRun] = await itemRuns(fixture);
   expect(pausedRun?.status).toBe('paused');
   await fixture.cli(route.approve, ['workflow', 'approve', String(pausedRun?.id)]);

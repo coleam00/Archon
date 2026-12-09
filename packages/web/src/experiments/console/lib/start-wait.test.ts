@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../skills/items';
-import { itemStartWait, recordedStartWait, refusedStartWords, runStartWait } from './start-wait';
+import {
+  itemStartWait,
+  knownStartWait,
+  recordedStartWait,
+  refusedStartWords,
+  runStartWait,
+} from './start-wait';
 
 const HOLDER = '11111111-2222-3333-4444-555555555555';
 
@@ -10,7 +16,7 @@ function read(parts: Partial<Record<keyof ItemRead, unknown>>): ItemRead {
     queued: [],
     held: [],
     preparing: [],
-    hold: null,
+    holds: [],
     runLimit: null,
     ...parts,
   } as unknown as ItemRead;
@@ -37,9 +43,24 @@ test('a pending run says only what the item read knows', () => {
   expect(runStartWait(read({ runs: [pending({ awaitingExecution: awaiting })] }), 'r1')?.text).toBe(
     'Admitted; waits for a process on host mini to start it'
   );
-  const hold = { setBy: 'ops', setAt: '2026-12-07T00:00:00.000Z' };
-  expect(runStartWait(read({ runs: [pending()], hold }), 'r1')?.text).toBe(
-    'Waits for the install hold to be lifted (set by ops)'
+  const holds = [
+    {
+      id: 'install',
+      target: { scope: 'install' as const },
+      setBy: 'ops',
+      setAt: '2026-12-07T00:00:00.000Z',
+      reason: null,
+    },
+    {
+      id: 'h2',
+      target: { scope: 'project' as const, projectKey: 'acme/web' },
+      setBy: 'lead',
+      setAt: '2026-12-07T00:00:00.000Z',
+      reason: null,
+    },
+  ];
+  expect(runStartWait(read({ runs: [pending()], holds }), 'r1')?.text).toBe(
+    'Waits for the install hold (set by ops) and the hold on project acme/web (set by lead) to be lifted'
   );
   // A slot or a held checkout leaves nothing to read: the label alone says it waits.
   expect(runStartWait(read({ runs: [pending()] }), 'r1')).toBeNull();
@@ -110,7 +131,14 @@ test('a recorded wait says what holds the start, and links the run when one does
   expect(recordedStartWait({ kind: 'resource', since })).toEqual({
     text: 'Waits for a slot on its resource, behind a queued start',
   });
+  // A row an older binary wrote before an upgrade reads as it did then.
   expect(recordedStartWait({ kind: 'install_hold', since }).text).toBe(
     'Waits for the install hold to be lifted'
   );
+  expect(recordedStartWait({ kind: 'hold', since }).text).toBe(
+    'Waits for a hold on its project or item to be lifted'
+  );
+  // A kind a newer binary records is one this console does not word.
+  expect(knownStartWait('install_hold')).toBe(true);
+  expect(knownStartWait('later_kind')).toBe(false);
 });

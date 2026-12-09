@@ -227,9 +227,14 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
           root.pid
         );
 
-        await expect(terminateWindowsTree(root.pid)).rejects.toThrow(
-          `processes ${String(childPid)} name it as their parent`
+        // The child must be among the survivors named, not the only one: another process
+        // of the PowerShell root, likely its console host, can outlive it as well.
+        const stop = await terminateWindowsTree(root.pid).then(
+          () => new Error('the stop resolved'),
+          (error: unknown) => error
         );
+        const survivors = /processes ([\d, ]+) name it as their parent/.exec(String(stop))?.[1];
+        expect(survivors?.split(', ')).toContain(String(childPid));
       } finally {
         try {
           process.kill(childPid);

@@ -58,10 +58,15 @@ function getInitialLevel(): string {
 export type LogDestination = 'stdout' | 'stderr';
 
 let destination: LogDestination = 'stdout';
-let logSink: ((line: string) => void) | undefined;
+/** Receives each log line and the stream it would have been written to. */
+type LogSink = (line: string, destination: LogDestination) => void;
+let logSink: LogSink | undefined;
 
-export function setLogSink(sink: ((line: string) => void) | undefined): void {
+/** Send every log line to `sink` instead of the stream; returns the sink it replaced. */
+export function setLogSink(sink: LogSink | undefined): LogSink | undefined {
+  const previous = logSink;
   logSink = sink;
+  return previous;
 }
 const streams: Partial<Record<LogDestination, DestinationStream>> = {};
 
@@ -122,7 +127,7 @@ function buildLogger(): Logger {
       write(line: string): void {
         const safe = redactLogLine(line);
         if (logSink) {
-          logSink(safe);
+          logSink(safe, destination);
           return;
         }
         const stream = (streams[destination] ??= buildStream(destination));

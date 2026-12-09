@@ -6,6 +6,7 @@ import {
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
+import { readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
@@ -33,7 +34,8 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * under `observing`; wake bindings a source that does not observe never delivers, under
  * `unobservedWakes` (both `checkedObservation`, from one read of the sources file). `stops`
  * lists the outcomes after which an item would stop (`runEndedStops`); like `observing`, it
- * fails nothing.
+ * fails nothing. `unknownKeys` lists each file in the triggers directory with top-level keys
+ * this binary ignores, as a warning that fails nothing.
  *
  * `directoryExists` is false when the triggers directory is missing (one that cannot be read
  * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is
@@ -84,6 +86,7 @@ export async function checkTriggers(
     problems: problems ?? [],
   });
   const fire = await checkFireBindings(deps, schedules);
+  const unknownKeys = await readUnknownTriggerKeys(triggersPath);
   const observation = await import('./wake-observation');
   const { observing, unobservedWakes: unobserved } = await observation.checkedObservation(
     host,
@@ -114,7 +117,9 @@ export async function checkTriggers(
     observing,
     // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
     ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
+    ...(unknownKeys.length > 0 ? { unknownKeys } : {}),
   });
+  await warnUnknownKeys(unknownKeys);
   const none =
     bindings.length > 0
       ? undefined
@@ -143,4 +148,12 @@ export async function checkTriggers(
   if (failures.length === 0) return 0;
   await writeStderr(`${failures.join(' ')}\n`);
   return 1;
+}
+
+/** A warning per file, never a failure: a newer binary's file must not refuse runs on this one. */
+async function warnUnknownKeys(found: readonly { file: string; keys: string[] }[]): Promise<void> {
+  for (const { file, keys } of found)
+    await writeStderr(
+      `warning: ${file} has top-level ${keys.length === 1 ? 'key' : 'keys'} ${keys.map(key => `'${key}'`).join(', ')} that this binary does not read and ignores; a misspelled key such as 'schedul' or 'onn' leaves the binding without it.\n`
+    );
 }
