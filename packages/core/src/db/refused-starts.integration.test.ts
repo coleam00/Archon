@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A start no run caused (a fire, a schedule, a webhook, a label) that is refused records why
- * on its binding row, and attention lists it until a step on its item answers it.
+ * on its binding row, and attention lists it while it is its item's newest step.
  */
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
@@ -341,7 +341,7 @@ test('a corrupt stored intent rolls back, while a schema fault still records the
   expect(await status()).toBe('rejected');
 });
 
-test('a start a run caused is listed naming that run, and a source rejection with no item nowhere', async () => {
+test('a start a run caused is shown on that run, and a source rejection with no item nowhere', async () => {
   const run = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -377,17 +377,7 @@ test('a start a run caused is listed naming that run, and a source rejection wit
       },
     ],
   });
-  // The run's stop shows it too; the listing is the refusal's own, whatever its run's standing.
-  expect(await refused()).toMatchObject([
-    {
-      kind: 'refused_start',
-      start: {
-        receiptId: caused.receiptId,
-        reason: 'launch_preparation_failed',
-        causedBy: { runId: run.id, workflow: 'plan' },
-      },
-    },
-  ]);
+  expect(await refused()).toEqual([]);
   // The rejection still records why, for the read that will name it once it has an item.
   const stored = await getDatabase().query<{ refusal: string | null }>(
     'SELECT refusal FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',

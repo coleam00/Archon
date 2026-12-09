@@ -257,7 +257,7 @@ export function createRunEndedStarts(
               receipt: bindingReceipt(
                 candidate,
                 { deliveryId: run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
-                { missing: problems, binding: bindingReport(candidate, problems) },
+                { missing: problems },
                 undefined,
                 now
               ),
@@ -360,7 +360,7 @@ export interface RebuildReads {
 
 export type RebuiltStart =
   | { intent: ResourceStartBindingIntent }
-  | { refused: { reason: StartRefusalReason; detail: string } };
+  | { refused: { reason: StartRefusalReason; detail: string; binding?: TriggerFileReport } };
 
 /**
  * A waiting start as `file` builds it now (`bindingReceipt`), keeping the item it was
@@ -395,10 +395,16 @@ export function rebuiltStart(
     now
   );
   const [intent] = built.bindings;
-  if (!intent)
+  if (!intent) {
+    const refused = built.evaluatedBindings?.[0]?.refused;
     return {
-      refused: { reason: 'inputs_unmapped', detail: built.reason ?? `${file.file} starts nothing` },
+      refused: {
+        reason: refused?.reason ?? 'inputs_unmapped',
+        detail: built.reason ?? `${file.file} starts nothing`,
+        ...(refused?.binding === undefined ? {} : { binding: refused.binding }),
+      },
     };
+  }
   return { intent: stored.itemKey === undefined ? intent : { ...intent, itemKey: stored.itemKey } };
 }
 
@@ -636,13 +642,8 @@ export function bindingReceipt(
     sourceActor: NonNullable<SourceReceiptInput['sourceActor']>;
     itemKey: string;
   },
-  /**
-   * `link_refused` when the items the run links to could not be read or hold no such link;
-   * `binding` when the binding itself cannot start (`bindingReport`).
-   */
-  mapped:
-    | { inputs: Record<string, JsonValue> }
-    | { missing: string; reason?: 'link_refused'; binding?: TriggerFileReport },
+  /** `link_refused` when the items the run links to could not be read or hold no such link. */
+  mapped: { inputs: Record<string, JsonValue> } | { missing: string; reason?: 'link_refused' },
   checkout: EndedCheckout | undefined,
   now: Date
 ): SourceReceiptAcceptance {
@@ -685,8 +686,10 @@ export function bindingReceipt(
           refused: {
             workflow: candidate.binding.launch.workflowName,
             reason: refusal,
-            ...('binding' in mapped && mapped.binding !== undefined
-              ? { binding: mapped.binding }
+            // An input the binding maps that names nothing is the binding's own fault: the
+            // file that made this start, why, and its fix.
+            ...(refusal === 'inputs_unmapped'
+              ? { binding: bindingReport(candidate, refused) }
               : {}),
           },
           intent: { ...candidate.binding, bindingRevision },

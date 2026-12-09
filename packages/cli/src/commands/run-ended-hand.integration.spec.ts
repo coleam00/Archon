@@ -297,6 +297,21 @@ bindings:
     expect(receipt?.reason).toContain('/missing');
     expect(queuedStarts()).toEqual([]);
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['stage-a']);
+    // The item read names the binding's own file, its pointer failure and the fix.
+    const read = itemReadSchema.parse(
+      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    );
+    expect(read.questions.find(item => item.kind === 'refused_start')).toMatchObject({
+      start: {
+        bindingId: 'build-after-plan',
+        reason: 'inputs_unmapped',
+        binding: {
+          file: join(fixture.archonHome, 'triggers', 'build-after-plan.json'),
+          reason: expect.stringContaining('/missing'),
+          fix: 'archon trigger remove build-after-plan',
+        },
+      },
+    });
   });
 
   // The 2026-12-09 incident: a pack dropped the stage its binding starts, beside files that
@@ -426,5 +441,66 @@ bindings:
     const runsSection = text.slice(text.indexOf('Runs:\n')).split('\n\n')[0];
     expect(runsSection).toContain(broken);
     expect(runsSection).toContain(`fix the JSON in ${broken} or delete it`);
+  });
+
+  // The item's acceptance across projects: with the broken registration installed, a healthy
+  // binding in another project is admitted and runs, and only the broken one is refused.
+  test('a healthy binding in another project starts while a broken one stays registered', async () => {
+    const fixture = await makeFixture(track, 'other-project');
+    fixture.bind('gone-after-plan', RUN_ENDED, { workflowName: 'missing-stage' });
+    writeFileSync(join(fixture.archonHome, 'triggers', 'broken.json'), '{ not json');
+    const other = join(fixture.root, 'other');
+    mkdirSync(join(other, '.archon', 'workflows'), { recursive: true });
+    writeFileSync(join(other, '.archon', 'workflows', 'stage-a.yaml'), STAGE_A);
+    writeFileSync(join(other, '.archon', 'workflows', 'stage-b.yaml'), STAGE_B);
+    expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: other }).exitCode).toBe(0);
+    fixture.bind('build-in-other', RUN_ENDED, { cwd: other });
+
+    await fixture.cli(route.run, [...runOn('stage-a', 'issue-1'), '--cwd', other]);
+    await fixture.cli(route.run, runOn('stage-a', 'issue-1'));
+    await fixture.settle();
+    const runs = completedRuns(fixture, 3);
+    const projects = fixture.rows<{ workflow: string; cwd: string }>(
+      'SELECT r.workflow_name AS workflow, c.default_cwd AS cwd FROM remote_agent_workflow_runs r JOIN remote_agent_codebases c ON c.id = r.codebase_id ORDER BY r.started_at, r.rowid'
+    );
+    // The other project's end started its stage there; the broken binding started nothing.
+    expect(projects).toEqual([
+      { workflow: 'stage-a', cwd: other },
+      { workflow: 'stage-b', cwd: other },
+      { workflow: 'stage-a', cwd: fixture.projectRoot },
+    ]);
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
+    ) as { items: { kind: string; start?: { bindingId: string }; item?: { key: string } }[] };
+    expect(
+      attention.items.filter(item => item.kind === 'refused_start').map(item => item.start)
+    ).toMatchObject([
+      { bindingId: 'gone-after-plan', causedBy: { runId: runs[2]?.id, workflow: 'stage-a' } },
+    ]);
+  });
+
+  // A start fired from a file outside the triggers directory has no registered file. Its
+  // refusal names none, so it never names a registration of the same binding id elsewhere.
+  test('a fired file outside the registry that names a missing stage leaves the registration of its id alone', async () => {
+    const fixture = await makeFixture(track, 'external-fire');
+    const healthy = fixture.fireConfig('one', 'stage-b', 'r', undefined, 'other-host', true);
+    const external = fixture.fireConfig('one', 'missing-stage', 'r');
+    const fired = await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--binding', external, '--item', 'issue-9'],
+    ]);
+    expect(fired.exitCode).not.toBe(0);
+    expect(fired.stderr).toContain("workflow 'missing-stage' is not in this project");
+
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
+    ) as { items: { kind: string; start?: Record<string, unknown> }[] };
+    const refused = attention.items.find(item => item.kind === 'refused_start');
+    expect(refused?.start).toMatchObject({
+      bindingId: 'one',
+      reason: 'launch_preparation_failed',
+    });
+    expect(refused?.start?.binding).toBeUndefined();
+    expect(readdirSync(join(fixture.archonHome, 'triggers'))).toEqual(['one.json']);
+    expect(healthy).toBe(join(fixture.archonHome, 'triggers', 'one.json'));
   });
 });

@@ -31,6 +31,7 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
+import type { CheckedFireBinding } from '../triggers/fire-binding-check';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -82,12 +83,8 @@ function hostForTest(): Promise<WorkflowHost> {
 const WORKFLOW =
   'name: stage\ndescription: A stage\ninputs:\n  a: { required: true }\nnodes:\n  - id: one\n    bash: echo one\n';
 
-interface CheckedBinding {
-  file: string;
-  workflowName: string | null;
-  timer: string | null;
-  problems: string[];
-}
+/** A `bindings` entry as `trigger check` prints it. */
+type CheckedBinding = CheckedFireBinding;
 
 async function fixture() {
   const root = tempRoots(await realpath(await mkdtemp(join(tmpdir(), 'archon-trigger-check-'))));
@@ -443,7 +440,12 @@ test('reports a timer that omits a required input, naming it', async () => {
   await writeFile(path, JSON.stringify(config({})));
   await installTimer(path);
 
-  expect((await check()).bindings[0]?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  // A config outside the triggers directory is fixed in place or its timer removed, never
+  // by `trigger remove`, which reaches only the registered directory.
+  const [timer] = (await check()).bindings;
+  expect(timer?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  expect(timer?.fix).toStartWith(`fix ${path}, or remove its timer by hand: `);
+  expect(timer?.fix).not.toContain('archon trigger remove');
 });
 
 test('finds a timer when ARCHON_HOME reaches its home through a symlink', async () => {

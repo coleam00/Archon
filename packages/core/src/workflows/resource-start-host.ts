@@ -63,7 +63,6 @@ import {
   type ResourceStartDisposition,
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
-import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -90,12 +89,13 @@ import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import { bindingReportById } from './trigger-files';
+import { bindingReport } from './trigger-files';
 import {
   getTriggersPath,
   launchProjectKey,
   readStartFiles,
   type RebuildReads,
+  type OnBinding,
   type RebuiltStart,
   type StartFiles,
 } from './run-ended';
@@ -155,26 +155,9 @@ function selectBindingWorkflow(
 }
 
 /**
- * The report of a binding that cannot start, for its refusal. When the triggers directory
- * cannot be listed the refusal still stands, with its stage and without the report; the
- * listing error is logged.
- */
-async function bindingReportOf(
-  bindingId: string,
-  problem: string
-): Promise<TriggerFileReport | undefined> {
-  try {
-    return await bindingReportById(getTriggersPath(), bindingId, problem);
-  } catch (error) {
-    log.warn({ err: error as Error, bindingId }, 'resource_start.binding_report_unread');
-    return undefined;
-  }
-}
-
-/**
- * The binding names a workflow it cannot start, such as one its project no longer has. The
- * refusal names the binding's file, this reason and the fix (`bindingReportById`); the text
- * holds only names and paths, the same `trigger check` prints.
+ * The binding names a workflow it cannot start, such as one its project no longer has. When
+ * the start's own trigger file is known (`startFile`), the refusal names it, this reason and
+ * the fix (`bindingReport`); the text holds only names and paths, as `trigger check` prints.
  */
 class BindingStartsNothingError extends Error {
   constructor(readonly problem: string) {
@@ -376,7 +359,7 @@ async function prHeadLane(
 
 async function prepareClaimedBinding(
   host: ResourceStartHost,
-  intent: ResourceStartBindingIntent,
+  { intent, file }: FollowedStart,
   identity: BindingIdentity
 ): Promise<PreparationResult> {
   let stage: PreparationStage = 'run_as_user';
@@ -404,8 +387,8 @@ async function prepareClaimedBinding(
     // and text written to be shown. The original cause reaches the caller.
     try {
       const binding =
-        error instanceof BindingStartsNothingError
-          ? await bindingReportOf(intent.bindingId, error.problem)
+        error instanceof BindingStartsNothingError && file !== undefined
+          ? bindingReport(file, error.problem)
           : undefined;
       await host.deps.store.failStartBindingPreparation({
         ...identity,
@@ -520,12 +503,12 @@ async function preparePendingBinding(
   if (!(await host.deps.store.claimStartBindingPreparation(identity))) return;
   let disposition: PreparationResult;
   try {
-    const intent = await followedIntent(host, pass, identity, {
+    const followed = await followedStart(host, pass, identity, {
       ...binding,
       intent: binding.intent,
     });
-    if (!intent) return;
-    disposition = await prepareClaimedBinding(host, intent, identity);
+    if (!followed) return;
+    disposition = await prepareClaimedBinding(host, followed, identity);
   } catch (error) {
     return void failures.push({ receiptId, error });
   }
@@ -572,25 +555,42 @@ async function waitingStartOf(
 }
 
 /**
- * The intent a claimed pending binding prepares with: as frozen, or as its changed trigger
- * file builds it now (`startFile`, `rebuildStart`), written to the binding. Undefined when
- * the file refused it, recorded on the binding and as PR 6188's stop on the item. Throws,
+ * A claimed start as it prepares: its intent, and the trigger file that made it when that is
+ * known (`startFile`), so a refusal of the binding names its own file and never another.
+ */
+interface FollowedStart {
+  intent: ResourceStartBindingIntent;
+  file?: OnBinding;
+}
+
+/**
+ * The start a claimed pending binding prepares: as frozen, or as its changed trigger file
+ * builds it now (`startFile`, `rebuildStart`), written to the binding. Undefined when the
+ * file refused it, recorded on the binding and as PR 6188's stop on the item. Throws,
  * giving the claim back, when its file is unknown or the rebuild cannot be written.
  */
-async function followedIntent(
+async function followedStart(
   host: ResourceStartHost,
   pass: FollowPass,
   identity: BindingIdentity,
   binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
-): Promise<ResourceStartBindingIntent | undefined> {
+): Promise<FollowedStart | undefined> {
   const { store } = host.deps;
   let fate: RebuiltStart;
+  let file: OnBinding | undefined;
   try {
     const start = await waitingStartOf(host, binding);
     const found = start && startFile(start, await pass.files());
-    if (!start || !found || 'keep' in found) return binding.intent;
+    if (!start || !found) return { intent: binding.intent };
+    if ('keep' in found)
+      return found.keep === undefined
+        ? { intent: binding.intent }
+        : { intent: binding.intent, file: found.keep };
     if ('unknown' in found) throw found.unknown;
-    fate = 'changed' in found ? await rebuildStart(found.changed, start, pass.reads) : found;
+    if ('changed' in found) {
+      file = found.changed;
+      fate = await rebuildStart(file, start, pass.reads);
+    } else fate = found;
     if (
       'intent' in fate &&
       !(await store.replaceStartBindingIntent({ ...identity, intent: fate.intent }))
@@ -600,15 +600,32 @@ async function followedIntent(
     await store.resetStartBindingPreparation(identity);
     throw error;
   }
-  if ('intent' in fate) return fate.intent;
-  log.info({ ...identity, ...fate.refused }, 'resource_start.binding_refused_by_file');
-  await store.failStartBindingPreparation({
+  if ('intent' in fate)
+    return file === undefined ? { intent: fate.intent } : { intent: fate.intent, file };
+  return await refuseByFile(host, identity, fate);
+}
+
+/**
+ * Refuse a start its trigger file can no longer make, recorded on the binding and as PR
+ * 6188's stop on the item, with the binding's report when the file itself is at fault.
+ */
+async function refuseByFile(
+  host: ResourceStartHost,
+  identity: BindingIdentity,
+  { refused }: Extract<RebuiltStart, { refused: unknown }>
+): Promise<undefined> {
+  log.info(
+    { ...identity, reason: refused.reason, detail: refused.detail },
+    'resource_start.binding_refused_by_file'
+  );
+  await host.deps.store.failStartBindingPreparation({
     ...identity,
     retryable: false,
     // The detail names a trigger file, a source and input names: no secret, and
     // `trigger inspect` shows it.
-    error: fate.refused.detail,
-    refusal: fate.refused.reason,
+    error: refused.detail,
+    refusal: refused.reason,
+    ...(refused.binding === undefined ? {} : { binding: refused.binding }),
   });
   return undefined;
 }

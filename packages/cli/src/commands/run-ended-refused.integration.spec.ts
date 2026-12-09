@@ -263,38 +263,19 @@ describe('a start refused before launch', () => {
     const [receipt] = fixture.rows<{ receipt_id: string }>(
       "SELECT receipt_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
     );
-    // The stage says what it did not start; the item waits on its ask, and the refusal is
-    // listed on its own from the start.
+    // The stage says what it did not start; the item waits on its ask first.
     expect(output).toContain(receipt?.receipt_id ?? 'a receipt');
-    const refused = expect.objectContaining({
-      kind: 'refused_start',
-      start: expect.objectContaining({
-        reason: 'no_default_provider',
-        causedBy: { runId: planned?.id, workflow: 'plan-asks' },
-      }),
-    });
     const asked = await attention();
-    expect(asked).toHaveLength(2);
-    expect(asked).toEqual(
-      expect.arrayContaining([expect.objectContaining({ kind: 'attention' }), refused])
-    );
-    const ask = asked.find(item => item.kind === 'attention');
+    expect(asked.map(item => item.kind)).toEqual(['attention']);
 
-    await cli(route.answer, ['workflow', 'answer', '--ref', ask?.ref ?? '', '--recommended']);
-    const stopped = await attention();
-    expect(stopped).toHaveLength(2);
-    expect(stopped).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'stopped',
-          stoppedIn: expect.objectContaining({ runId: planned?.id }),
-          refused: [
-            expect.objectContaining({ workflow: 'stage-ai', reason: 'no_default_provider' }),
-          ],
-        }),
-        refused,
-      ])
-    );
+    await cli(route.answer, ['workflow', 'answer', '--ref', asked[0]?.ref ?? '', '--recommended']);
+    expect(await attention()).toEqual([
+      expect.objectContaining({
+        kind: 'stopped',
+        stoppedIn: expect.objectContaining({ runId: planned?.id }),
+        refused: [expect.objectContaining({ workflow: 'stage-ai', reason: 'no_default_provider' })],
+      }),
+    ]);
   });
 
   test('is recorded on the run whose end caused a start on a linked item', async () => {

@@ -186,8 +186,8 @@ export type HeldStart = { holds: Hold[] } & (
 
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
- * caused it (a fire, a schedule, a webhook or a label made it), or a run's end or settled asks
- * did (`causedBy`), on this item or another. Its `codebase` is the project its checkout is registered as, and `item` the
+ * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
+ * another item, or on this one when its stop no longer shows it or the binding cannot start. Its `codebase` is the project its checkout is registered as, and `item` the
  * item its key names there once that exists.
  */
 export interface RefusedStart {
@@ -576,8 +576,8 @@ export interface IResourceStartStore {
   /**
    * The refused starts listed on their own item (`RefusedStart`) that no step answered: neither
    * the same binding nor a run other than a sibling start of the same end has started on the
-   * item since. A start refused at its limit by a run on its own item is that run's stop, not
-   * here. A store without items has none.
+   * item since. One a run on its own item caused is that run's stop while the run is the item's
+   * newest step, unless the binding itself cannot start. A store without items has none.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**

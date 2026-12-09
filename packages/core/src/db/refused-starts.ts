@@ -2,12 +2,14 @@
  * Refused starts listed on their own item: binding starts a fire, a schedule, a webhook or a
  * label made, refused with a stored reason (`refusal`, see `bindingRefusalSchema`); a linked
  * start refused at its limit, which belongs to its own item rather than to the run that
- * caused it; and every start refused before launch that a run's end or settled asks caused,
- * on this item or a linked one, naming that run (`causedBy`). The stop on the causing run
- * shows it too, but this listing is the refusal's own: it has the same kind whether or not a
- * sibling binding of the same end started a step. A start refused at its limit by a run on
- * its own item is not here: that limit is the run's stop (`causingRunOf` in `item-stops.ts`).
- * Once the causing run is deleted, a refusal is listed with no cause.
+ * caused it; and a linked start refused before launch, which the stop on its causing run
+ * shows too, and which is listed here naming that run (`causedBy`). A start whose refusal
+ * is a stop on a causing run on its own item (`causingRunOf` in `item-stops.ts`) is not here
+ * while that stop can show it: once a later step moved the item on, such as a sibling binding
+ * of the same end that did start, it is listed here naming that run; once the run is deleted
+ * the stop has nowhere to show, so it is listed here with no cause. A refusal of a binding
+ * that cannot start (`binding` on its refusal) is always listed, naming its causing run, so
+ * its kind never depends on whether a sibling started.
  */
 import {
   storedBindingRefusalSchema,
@@ -18,7 +20,7 @@ import { RESOURCE_START_METADATA_KEY } from '@archon/workflows/schemas/resource-
 import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { launchRunsStep, stepRun } from './item-step';
-import { causingRunOf } from './item-stops';
+import { causingRunOf, steppedPast } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { parseStoredJson } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -83,11 +85,14 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       bindingId: row.binding_id,
       atLimit: refusal.data.reason === 'start_limit',
     });
-    // A limit a run on the start's own item reached is that run's stop.
+    // A stop on its causing run shows it while that run is its own item's newest step. A
+    // binding that cannot start (`binding`) is listed whatever the item's standing: the
+    // operator fixes the file, which the stop does not name as its own entry.
     if (
       causedBy !== undefined &&
       causedBy.itemKey === row.item_key &&
-      refusal.data.reason === 'start_limit'
+      refusal.data.binding === undefined &&
+      !(await steppedPast(query, causedBy.runId))
     )
       continue;
     const intent = heldIntent(row.intent);

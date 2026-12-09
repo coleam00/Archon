@@ -217,34 +217,6 @@ export function bindingReport(file: OnBindingFile, reason: string): TriggerFileR
   return { file: file.file, reason, fix: bindingFix(file) };
 }
 
-/**
- * The files in `directory` whose `binding.bindingId` is `bindingId`, read loosely, so a file
- * that no longer validates still counts, each with the command that fixes it. A file that
- * cannot be opened or is not JSON names no id, so it never stops the search for another.
- */
-export async function triggerFilesWithBindingId(
-  directory: string,
-  bindingId: string
-): Promise<{ file: string; fix: string }[]> {
-  return ((await readTriggerFiles(directory)) ?? []).flatMap(({ file, value }) =>
-    looseIdentity(value).bindingId === bindingId ? [{ file, fix: fileFix(file, value) }] : []
-  );
-}
-
-/**
- * What a start whose binding `bindingId` cannot start reports (`bindingReport`), when one
- * file in `directory` holds that binding; undefined when none does, or several, since then
- * no one file is the binding's.
- */
-export async function bindingReportById(
-  directory: string,
-  bindingId: string,
-  reason: string
-): Promise<TriggerFileReport | undefined> {
-  const [only, ...others] = await triggerFilesWithBindingId(directory, bindingId);
-  return only === undefined || others.length > 0 ? undefined : { ...only, reason };
-}
-
 function stringOf(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }

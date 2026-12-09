@@ -52,16 +52,14 @@ export interface CheckedFireBinding {
   timer: string | null;
   problems: string[];
   /**
-   * With problems, for a file in the triggers directory: the command that fixes it, as for a
-   * binding with `on`. A timer's config elsewhere names its fix in its problem.
+   * With problems, what fixes this file: for a file in the triggers directory the command a
+   * binding with `on` gets, for a readable timer config elsewhere fixing it or removing its
+   * timer. A config that is gone or does not read names its fix in its problem.
    */
   fix?: string;
 }
 
-/**
- * A file in the triggers directory or a timer's config: its binding, or why it has none, and
- * for a file in the triggers directory the command that fixes it.
- */
+/** A file in the triggers directory or a timer's config: its binding or why it has none, and its fix. */
 type FireBindingFile = { file: string; timer: string | null; fix?: string } & (
   | { config: TriggerConfig }
   | { problem: string }
@@ -113,9 +111,16 @@ async function readTimerConfig(
     );
   }
   const read = readFireConfig(json);
+  // A config outside the triggers directory is no registration `trigger remove` reaches: it
+  // is fixed in place, or its timer is removed.
   return 'problem' in read
     ? broken(`is invalid: ${read.problem}`)
-    : { file: configPath, timer: job.definition, ...read };
+    : {
+        file: configPath,
+        timer: job.definition,
+        fix: `fix ${configPath}, or remove its timer by hand: ${job.removeByHand}`,
+        ...read,
+      };
 }
 
 /** The directory's bindings, then each installed timer's config not already among them. */

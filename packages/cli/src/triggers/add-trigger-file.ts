@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { triggerFilesWithBindingId } from '@archon/core/workflows/trigger-files';
+import { readTriggerJson } from '@archon/core/workflows/trigger-files';
 
 /**
  * Places one trigger file in `directory` under its own name and returns where it went.
@@ -49,9 +49,9 @@ async function placeFile(path: string, stage: (partial: string) => Promise<void>
 /**
  * Removes the one trigger file in `directory` whose `binding.bindingId` is exactly `id`, and
  * returns its path. Files are read as every reader of the directory reads them
- * (`triggerFilesWithBindingId`): the id is read without the schema, so a file that no longer
- * validates can still be removed, and a neighbour that cannot be opened or is not JSON names
- * no id and stops nothing. No match, or more than one, refuses and removes nothing.
+ * (`readTriggerJson`), and the id without the schema, so a file that no longer validates can
+ * still be removed, and a neighbour that cannot be opened or is not JSON names no id and stops
+ * nothing. No match, or more than one, refuses and removes nothing.
  *
  * The removal is a single unlink: a completing run reads the whole file or does not find it,
  * and a file listed but gone by its read counts as never listed (`readListedFile`). It cancels
@@ -59,7 +59,9 @@ async function placeFile(path: string, stage: (partial: string) => Promise<void>
  * receipt recorded (`startFile` keeps a waiting start whose file is gone).
  */
 export async function removeTriggerFile(id: string, directory: string): Promise<string> {
-  const matches = (await triggerFilesWithBindingId(directory, id)).map(({ file }) => file);
+  const matches = (await readTriggerJson(directory)).flatMap(({ file, value }) =>
+    bindingIdOf(value) === id ? [file] : []
+  );
   const [only, ...others] = matches;
   if (only === undefined)
     throw new Error(
@@ -71,4 +73,11 @@ export async function removeTriggerFile(id: string, directory: string): Promise<
     );
   await rm(only);
   return only;
+}
+
+function bindingIdOf(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return undefined;
+  const binding = (value as { binding?: unknown }).binding;
+  if (binding === null || typeof binding !== 'object') return undefined;
+  return (binding as { bindingId?: unknown }).bindingId;
 }
