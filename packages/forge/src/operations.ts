@@ -290,8 +290,9 @@ export type ForgeRequest = z.infer<typeof forgeRequestSchema>;
 /**
  * The failures that say nothing about the request itself: the forge did not answer or
  * answered that it is failing (`unavailable`), or it is limiting the caller
- * (`rate_limited`). The host repeats a read that fails with one of them. A plugin sets
- * them from a status, a documented header or an error code, never from message text.
+ * (`rate_limited`). Readers treat both as passing; the host's dispatch repeats only an
+ * `unavailable` read, because a rate limit lasts until its reset. A plugin sets them from
+ * a status, a documented header or an error code, never from message text.
  */
 export const temporaryErrorKinds = ['unavailable', 'rate_limited'] as const;
 export const forgeErrorSchema = z.object({

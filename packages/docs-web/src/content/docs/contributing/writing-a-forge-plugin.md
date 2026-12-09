@@ -18,7 +18,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Which plugin serves a repository | The host matches the remote's `host[:port]` with the hosts your metadata claims and the operator's `forge.hosts`. |
 | Which credential to use | The host reads the variables named in your `token_env`, and passes the value as `ARCHON_FORGE_TOKEN`. If the operator's config sets `token_env` for the plugin or the host, the host reads only that variable; the host's setting wins. |
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
-| Whether to retry | The host repeats a read that fails with `unavailable` or `rate_limited`. It never repeats a write. |
+| Whether to retry | The host repeats a read that fails with `unavailable`. A `rate_limited` read returns at once, and the host never repeats a write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
 | Timeouts, audit records and token redaction | The host applies them to every operation. |
 
@@ -195,7 +195,7 @@ export class Api {
 
 If your forge reports a rate limit with another status, such as a 403 with a `retry-after` header, map that to `rate_limited` too.
 
-The API address comes from `ref.repo.host`, because the request names the server. The plugin process gets a short list of system variables and `ARCHON_FORGE_TOKEN`, and no other part of Archon's environment. If the plugin needs a setting, the operator passes it in `args` under `forge.plugins`.
+The API address comes from `ref.repo.host`, because the request names the server. The plugin process gets a short list of system variables, `ARCHON_FORGE_TOKEN` and `ARCHON_FORGE_CACHE_DIR`, and no other part of Archon's environment. `ARCHON_FORGE_CACHE_DIR` names a directory for this plugin alone, where it may keep a cache between operations, such as answers to revalidate with ETags. The host may leave it unset, so the plugin must work without it. If the plugin needs a setting, the operator passes it in `args` under `forge.plugins`.
 
 ## Implement the operations
 

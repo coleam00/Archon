@@ -880,23 +880,35 @@ describe('temporary failures at the dispatch boundary', () => {
     expect(waits).toEqual([1_000]);
   });
 
-  test.each(['unavailable', 'rate_limited'])(
-    'a read that stays %s stops at the bound and names its operation and subject',
-    async kind => {
-      const { result, calls, waits } = await temporary(view, 99, kind);
-      expect(result.response).toEqual({
-        operationId: 'view-1',
-        ok: false,
-        error: {
-          kind,
-          message: 'the forge is down (pr.view on forge.example/a/b#42, retried 3 times)',
-        },
-      });
-      expect(result.audit.retries).toBe(3);
-      expect(calls).toBe(4);
-      expect(waits).toEqual([1_000, 2_000, 4_000]);
-    }
-  );
+  test('a read that stays unavailable stops at the bound and names its operation and subject', async () => {
+    const { result, calls, waits } = await temporary(view, 99, 'unavailable');
+    expect(result.response).toEqual({
+      operationId: 'view-1',
+      ok: false,
+      error: {
+        kind: 'unavailable',
+        message: 'the forge is down (pr.view on forge.example/a/b#42, retried 3 times)',
+      },
+    });
+    expect(result.audit.retries).toBe(3);
+    expect(calls).toBe(4);
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+  });
+
+  test('a rate-limited read returns at once, since the limit lasts until its reset', async () => {
+    const { result, calls, waits } = await temporary(view, 99, 'rate_limited');
+    expect(result.response).toEqual({
+      operationId: 'view-1',
+      ok: false,
+      error: {
+        kind: 'rate_limited',
+        message: 'the forge is down (pr.view on forge.example/a/b#42)',
+      },
+    });
+    expect(result.audit.retries).toBe(0);
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
+  });
 
   test('a mutation that fails temporarily runs once and keeps its outcome', async () => {
     const { result, calls, waits } = await temporary(edit, 99);

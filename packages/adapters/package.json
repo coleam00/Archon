@@ -76,7 +76,8 @@
       "src/forge/github/attachments.test.ts",
       "src/forge/github/files.test.ts",
       "src/forge/github/search-and-logs.test.ts",
-      "src/forge/github/plugin.test.ts"
+      "src/forge/github/plugin.test.ts",
+      "src/forge/github/conditional-fetch.test.ts"
     ],
     [
       "src/platform-policies.test.ts",
