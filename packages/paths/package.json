@@ -39,7 +39,8 @@
     "./managed-script": "./src/managed-script.ts",
     "./source-commit": "./src/source-commit.ts",
     "./git-remote": "./src/git-remote.ts",
-    "./network-guard": "./src/network-guard.ts"
+    "./network-guard": "./src/network-guard.ts",
+    "./test-home-guard": "./src/test-home-guard.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
