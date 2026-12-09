@@ -32,11 +32,12 @@ import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 
+/** The operation's audit event on the run, through the store the install selects (database or `store: files`). */
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
-  const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await persistWorkflowEvent({
+    await (await createCliWorkflowHost()).deps.store.persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
       data: { integration: 'forge', ...audit },
