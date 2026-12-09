@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { getSourceWebDistDir } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { GITHUB_APP_CREDENTIAL_KEYS } from '@archon/core/utils/github-auth-mode';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
 const cliEntry = join(repoRoot, 'packages/cli/src/cli.ts');
@@ -45,7 +46,9 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        GITHUB_APP_ID: '',
+        // Every App credential, not only the id: an inherited private key alone
+        // selects App mode, and the server then refuses to start without an id.
+        ...Object.fromEntries(GITHUB_APP_CREDENTIAL_KEYS.map(key => [key, ''])),
         LOG_LEVEL: 'info',
         ARCHON_TELEMETRY_DISABLED: '1',
       },
