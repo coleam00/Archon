@@ -148,7 +148,7 @@ const startCheckoutSchema = z.string().nullable();
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `usage_limited_start` is a queued
  * start a provider's usage limit (`resetAt`, the paused run `heldBy`) holds, which the first
- * drain after the reset admits and which takes no answer; `no_waker` is the install's due
+ * drain after the reset decides again and which takes no answer; `no_waker` is the install's due
  * continuations while no waker can pass (`noWakerItems`), which takes no answer.
  *
  * `run` is the run that holds the item. A gate, a usage-limit wait, a stall and an
