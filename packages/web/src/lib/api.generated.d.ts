@@ -1508,7 +1508,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Nothing is removed when: a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or active container environments remain. Also returned when a worktree was re-registered during cleanup */
+        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -1853,7 +1853,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses is answered before anything is written or queued, with `{ error, refusal: { kind } }`: a workflow that does not resolve (`workflow_unavailable`), a missing required input (`missing_inputs`, whose `refusal.inputs` names them), an undeclared key or an unmet `requires:` (`gate_refused`). For the input refusals `error` is the text `archon workflow run` prints. A start that names `adopt_run_id` is refused as `continuation_refused` when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch. The route answers once the dispatch has created or continued the run, with its `runId`, or has refused the start before any run exists, with `{ error, refusal: { kind } }`: HTTP 400, 409 or 500 by kind. The conversation shows the same refusal. A start queued behind another turn of the conversation answers HTTP 200 without `runId`; its outcome arrives on the conversation when it runs. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. A refused continuation names the existing runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -2344,6 +2344,54 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/holds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Every hold on the install, a project or an item, and every allow through one
+     * @description Read-only. A hold keeps new runs from starting on its scope; an allow excepts one project or item from one broader hold. Set and lift them with `archon hold`.
+     */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The holds */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Holds'];
           };
         };
         /** @description Server error */
@@ -7975,7 +8023,7 @@ export interface components {
     /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
-      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
       heldBy?: string;
       /** Format: date-time */
       since: string;
@@ -9602,11 +9650,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -10746,6 +10816,84 @@ export interface components {
         };
       };
     };
+    Holds: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
+    };
     ItemWindow: {
       window: {
         /** Format: date-time */
@@ -10933,11 +11081,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -12995,10 +13165,37 @@ export interface components {
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
-        | 'install_held'
+        | 'held'
         | 'checkout_released'
         | 'checkout_missing';
       holderRunId?: string;
+      holds?: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
     };
     GateRefusal: components['schemas']['Error'] & {
       childRunId?: string;

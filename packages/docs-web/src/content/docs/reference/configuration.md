@@ -182,7 +182,9 @@ tiers:
 
 # Model aliases — custom refs. Project workflows can name one directly; a bundled
 # workflow names one in a preference list that ends in a tier, such as the SDLC pack's
-# '@implementer' or '@reviewer', so an unset alias falls back to that tier.
+# '@implementer' or '@reviewer', so an unset alias falls back to that tier. A name is
+# '@' followed by a name; a tier name or '@' alone is refused when a run, dry run or
+# validate builds its model profile.
 aliases:
   '@reasoning': { provider: claude, model: opus, effort: max }
 
@@ -276,6 +278,8 @@ CLI commands do not start chat plugins, so CLI cleanup keeps the workspaces of a
 ## Resource capacity
 
 `concurrency.resources.<resource>: N` sets how many runs may hold a resource at once, for a workflow that declares `resource:` and for trigger bindings. It wins over the capacity a start declares (a binding's `capacity`, or a workflow's `resource: { name, capacity }` for a hand start or a binding that sets none), which wins over the engine default of 1. Admission re-reads it at every start, drain and resume, so a change applies to the next admission, and lowering it never ends a run that holds a slot. A value that is not a positive integer, or a config file that cannot be parsed, refuses resource admissions with an error naming the problem. See [Choose a resource, capacity, and overlap policy](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy).
+
+This is where a machine's own number for a pack's resource belongs, such as more check runs at once on a larger machine: the pack's trigger files then stay exactly what [`pack bindings --apply`](/reference/cli/#apply-a-packs-bindings) writes. A key is the slot name `pack graph` shows; a name that no binding or workflow uses is accepted and never applies, and nothing reports it.
 
 ## Run limit
 

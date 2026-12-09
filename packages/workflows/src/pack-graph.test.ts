@@ -14,7 +14,7 @@ import {
   packGraphSchema,
   packWorkflowIdentities,
 } from './pack-graph';
-import { manifestBindingRefusals } from './pack-binding-rule';
+import { manifestBindingRefusals, selfStartRefusal } from './pack-binding-rule';
 import {
   packAsksSettledBindingSchema,
   packFireBindingSchema,
@@ -880,8 +880,59 @@ describe("a pack's bindings checked against its manifest", () => {
     expect(await manifestBindingRefusals(dir)).toEqual({
       key: 'factory',
       refusals: [
-        "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
+        {
+          message:
+            "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
+          hint: expect.stringContaining('entrypoints its archon-plugin.json lists'),
+        },
       ],
     });
+  });
+
+  test('refuse a same-item restart of the workflow whose end fires it, once per outcome, but not a linked one', async () => {
+    const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-self-start-')));
+    await mkdir(join(dir, '.pack'));
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'factory',
+        description: 'd',
+        entrypoints: { land: 'land/land.yaml' },
+      })
+    );
+    const declare = (runEnded: string) =>
+      writeFile(
+        join(dir, '.pack', 'pack.yaml'),
+        `bindings:\n  land-after-land-moved:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
+      );
+    await declare('{ workflow: land, outcome: [moved, done] }');
+    expect(await manifestBindingRefusals(dir)).toEqual({
+      key: 'factory',
+      refusals: ['moved', 'done'].map(outcome => ({
+        hint: expect.stringContaining('run_ended.linked'),
+        message: `Binding 'land-after-land-moved' (outcome '${outcome}'): binding starts 'land', the workflow whose end fires it: each run that completes with '${outcome}' starts another on the same item`,
+      })),
+    });
+    await declare('{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }');
+    expect(await manifestBindingRefusals(dir)).toEqual({ key: 'factory', refusals: [] });
+  });
+});
+
+describe('selfStartRefusal', () => {
+  test('names the end or failure that fires a same-item restart, and spares a linked one', () => {
+    expect(
+      selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: false })
+    ).toBe(
+      "binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item"
+    );
+    expect(selfStartRefusal('land', 'land', { kind: 'run_failed' })).toBe(
+      "binding starts 'land', the workflow whose failure fires it: each run that fails starts another on the same item"
+    );
+    expect(
+      selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: true })
+    ).toBeUndefined();
+    expect(selfStartRefusal('land', 'plan', { kind: 'run_failed' })).toBeUndefined();
   });
 });

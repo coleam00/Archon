@@ -181,12 +181,17 @@ describe('workflow run config', () => {
     expect(() =>
       parseWorkflowRunConfig({ assistant: 'not-registered' }, { kind: 'http', label: 'inline' })
     ).toThrow("Invalid run config at 'assistant': Unknown provider: 'not-registered'");
-    expect(() =>
-      parseWorkflowRunConfig(
-        { aliases: { planner: { provider: 'claude', model: 'opus' } } },
-        { kind: 'http', label: 'inline' }
-      )
-    ).toThrow("Invalid run config at 'aliases.planner'");
+    for (const [name, error] of [
+      ['planner', "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."],
+      ['@', "Alias name '@' must be '@' followed by a name (e.g. '@fast')."],
+    ]) {
+      expect(() =>
+        parseWorkflowRunConfig(
+          { aliases: { [name]: { provider: 'claude', model: 'opus' } } },
+          { kind: 'http', label: 'inline' }
+        )
+      ).toThrow(`Invalid run config at 'aliases.${name}': ${error}`);
+    }
     expect(() =>
       parseWorkflowRunConfig(
         {

@@ -4,7 +4,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   type WorkflowStoreHarness,
 } from '@archon/workflows/store-conformance';
-import { InstallHeldError } from '@archon/workflows/store';
+import { StartHeldError } from '@archon/workflows/store';
 
 /**
  * The install hold and a resume, on each SQL dialect: a failed top-level run starts its work
@@ -19,7 +19,7 @@ export function describeInstallHoldResumeConformance(
     try {
       await body(harness.store);
     } finally {
-      await harness.store.liftInstallHold().catch(() => undefined);
+      await harness.store.liftHold({ scope: 'install' }).catch(() => undefined);
       await harness.close();
     }
   };
@@ -37,12 +37,16 @@ export function describeInstallHoldResumeConformance(
     await withStore(async store => {
       const failed = await running(store);
       await store.failWorkflowRun(failed.id, 'boom');
-      const { hold } = await store.setInstallHold({ setBy: 'operator' });
+      const { hold } = await store.setHold({
+        target: { scope: 'install' },
+        setBy: 'operator',
+        reason: null,
+      });
       const refused = await store.resumeWorkflowRun(failed.id).catch((error: unknown) => error);
-      expect(refused).toBeInstanceOf(InstallHeldError);
-      expect((refused as InstallHeldError).hold).toEqual(hold);
+      expect(refused).toBeInstanceOf(StartHeldError);
+      expect((refused as StartHeldError).holds).toEqual([hold]);
       expect((await store.getWorkflowRun(failed.id))?.status).toBe('failed');
-      await store.liftInstallHold();
+      await store.liftHold({ scope: 'install' });
       expect((await store.resumeWorkflowRun(failed.id)).status).toBe('running');
     });
   });
@@ -59,7 +63,7 @@ export function describeInstallHoldResumeConformance(
       const parent = await running(store);
       const child = await running(store, parent.id);
       await store.failWorkflowRun(child.id, 'boom');
-      await store.setInstallHold({ setBy: 'operator' });
+      await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
       expect((await store.resumeWorkflowRun(paused.id)).status).toBe('running');
       expect((await store.resumeWorkflowRun(child.id)).status).toBe('running');
     });
@@ -74,7 +78,7 @@ export function describeInstallHoldResumeConformance(
         codebase_id: CONFORMANCE_CODEBASE_ID,
         parent_run_id: parent.id,
       });
-      await store.setInstallHold({ setBy: 'operator' });
+      await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
       const blocker = await store.admitPendingRun({
         resource: 'held-resume',
         capacity: 1,

@@ -37,7 +37,15 @@ test('a start held by every step reports them in the one order, each in turn', (
     usageLimits: new Map(),
   };
   const facts: StartFacts = {
-    hold: { setBy: 'operator', setAt: '2026-12-08T00:00:00.000Z' },
+    holds: [
+      {
+        id: 'install',
+        target: { scope: 'install' },
+        setBy: 'operator',
+        setAt: '2026-12-08T00:00:00.000Z',
+        reason: null,
+      },
+    ],
     resource: { slot, launch: start, hostId: 'host', itemId: 'item' },
     runLimit: { limit: 1, live: 1, oldest: 'tree' },
   };
@@ -46,8 +54,8 @@ test('a start held by every step reports them in the one order, each in turn', (
     return blocker && ('id' in blocker ? `${blocker.holds}:${blocker.id}` : blocker.holds);
   };
 
-  expect(held()).toBe('install');
-  facts.hold = null;
+  expect(held()).toBe('hold');
+  facts.holds = [];
   expect(held()).toBe('item:item-run');
   slot.heldItems = new Map();
   expect(held()).toBe('turn:older');
