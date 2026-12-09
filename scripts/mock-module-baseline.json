@@ -535,7 +535,6 @@
       "@archon/core/db/workflow-events",
       "@archon/core/db/workflows",
       "@archon/workflows/command-validation",
-      "@archon/workflows/defaults",
       "@archon/workflows/loader",
       "@archon/workflows/workflow-discovery"
     ],

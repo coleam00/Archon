@@ -2,7 +2,12 @@ import { type ProviderRegistry } from '@archon/provider-contract';
 import { readFile, readdir, access, stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
-import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
+import type {
+  WorkflowDefinition,
+  WorkflowLoadError,
+  WorkflowOrigin,
+  WorkflowSource,
+} from '../schemas';
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
@@ -49,7 +54,8 @@ export interface WorkflowParseContext {
  * cannot disagree.
  */
 export interface ParsedWorkflowFile {
-  filePath?: string;
+  /** Where the text was read; carried out of discovery on `WorkflowWithSource.origin`. */
+  origin: WorkflowOrigin;
   workflow: WorkflowDefinition;
   /** Empty for a clean file. */
   parseWarnings: readonly string[];
@@ -154,7 +160,9 @@ async function isWorkflowSubdirectory(
 export async function loadWorkflowsFromDir(
   context: WorkflowParseContext,
   dirPath: string,
-  depth = 0
+  depth = 0,
+  /** `dirPath` under the scope's workflows folder: `''` at the top, `<group>/` below. */
+  relativeDir = ''
 ): Promise<DirLoadResult> {
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   let entries: string[];
@@ -174,7 +182,7 @@ export async function loadWorkflowsFromDir(
   for (const entry of entries) {
     const entryPath = join(dirPath, entry);
     try {
-      await loadDirEntry(context, result, dirPath, entry, depth);
+      await loadDirEntry(context, result, dirPath, entry, depth, relativeDir);
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       getLog().warn({ err, entryPath }, 'workflow_file_read_error');
@@ -189,12 +197,18 @@ async function loadDirEntry(
   into: DirLoadResult,
   dirPath: string,
   entry: string,
-  depth: number
+  depth: number,
+  relativeDir: string
 ): Promise<void> {
   const entryPath = join(dirPath, entry);
   if ((await stat(entryPath)).isDirectory()) {
     if (!(await isWorkflowSubdirectory(entryPath, entry, depth))) return;
-    const subResult = await loadWorkflowsFromDir(context, entryPath, depth + 1);
+    const subResult = await loadWorkflowsFromDir(
+      context,
+      entryPath,
+      depth + 1,
+      `${relativeDir}${entry}/`
+    );
     for (const [filename, parsed] of subResult.workflows) {
       into.workflows.set(filename, parsed);
     }
@@ -221,7 +235,7 @@ async function loadDirEntry(
   into.workflows.set(entry, {
     workflow: result.workflow,
     parseWarnings: result.warnings,
-    filePath: resolve(entryPath),
+    origin: { kind: 'file', path: resolve(entryPath), relativePath: `${relativeDir}${entry}` },
   });
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
@@ -336,7 +350,11 @@ async function loadPackWorkflowFile(
     parsed: {
       workflow: parsed.workflow,
       parseWarnings: [...parsed.warnings, ...packContext.declarationWarnings],
-      filePath: resolve(path, filename),
+      origin: {
+        kind: 'file',
+        path: resolve(path, filename),
+        relativePath: `${folderLabel}/${filename}`,
+      },
     },
   };
 }
@@ -394,10 +412,13 @@ export async function addPackToScope(
 }
 
 /**
- * The id of the first node whose YAML text references `$PACK_DIR`. Only a flat or grouped
- * workflow is checked: it has no pack, so the reference could never resolve at run time.
+ * The id of the first node whose YAML text references `$PACK_DIR`. A flat or grouped
+ * workflow with one fails to load, since it has no pack for the reference to resolve to;
+ * `usesPackResources` counts one in a packaged workflow as a use of its pack.
  */
-function findPackDirReference(nodes: WorkflowDefinition['nodes']): string | undefined {
+export function findPackDirReference(
+  nodes: readonly WorkflowDefinition['nodes'][number][]
+): string | undefined {
   for (const node of nodes) {
     if (isIncludeDirective(node)) continue;
     let found = false;
