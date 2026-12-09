@@ -7,7 +7,7 @@ import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { itemHolder, itemHolders } from '@archon/workflows/item-hold';
 import { decideStart, type RunLimitFact, type StartFacts } from '@archon/workflows/start-admission';
 import {
-  InstallHeldError,
+  StartHeldError,
   RunLimitError,
   WorkflowItemHeldError,
   type CheckoutUse,
@@ -18,11 +18,11 @@ import {
   countedTrees,
   liveItemRuns,
   lockAdmission,
-  readInstallHold,
   shareAdmissionWithoutLimit,
   type TransactionQuery,
 } from './resource-slots';
 import { readHostDecision } from './run-room';
+import { readHoldCover } from './holds';
 
 /**
  * Who holds the item of `runId` for its workflow, as the refusal that names them. Only a
@@ -124,13 +124,13 @@ export async function newStartRunLimitFact(
  * checkout, a revoked admission), which come before it. A run no longer pending is not decided:
  * the claim's write misses it.
  *
- * The install hold applies to a pending top-level run that nothing admitted (it has no start
- * request); a run admitted before the hold, and a child of a running parent, are not new work
- * and are never held. This owns how a claim takes the admission lock. A hand start of a
+ * Holds apply to a pending top-level run that nothing admitted (it has no start request); a run
+ * admitted before a hold, and a child of a running parent, are not new work and are never
+ * held. This owns how a claim takes the admission lock. A hand start of a
  * `mutates_checkout: false` workflow with no item, on an install with no run limit, is decided
- * by the hold alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do
- * not queue behind each other, and the hold's writers take it exclusive, so none commits after
- * the hold. Every other claim decides under the exclusive lock.
+ * by holds alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do
+ * not queue behind each other, and hold writers take it exclusive, so none commits after a hold
+ * that keeps it. Every other claim decides under the exclusive lock.
  */
 export async function decideClaim(
   query: TransactionQuery,
@@ -138,27 +138,36 @@ export async function decideClaim(
   use: CheckoutUse
 ): Promise<CheckoutClaim> {
   const run = (
-    await query<{ item_id: string | null; hand_start: boolean | number }>(
-      `SELECT w.item_id, (w.parent_run_id IS NULL AND NOT EXISTS (
+    await query<{
+      item_id: string | null;
+      codebase_id: string | null;
+      hand_start: boolean | number;
+    }>(
+      `SELECT w.item_id, w.codebase_id, (w.parent_run_id IS NULL AND NOT EXISTS (
                 SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)) AS hand_start
          FROM remote_agent_workflow_runs w WHERE w.id = $1 AND w.status = 'pending'`,
       [id]
     )
   ).rows[0];
   if (run === undefined) return {};
-  // Shared only for a hand start no rule but the hold can keep out.
+  // Shared only for a hand start no rule but holds can keep out.
   const shared =
     Boolean(run.hand_start) &&
     use.mutatesCheckout === false &&
     run.item_id === null &&
     (await shareAdmissionWithoutLimit(query));
   if (Boolean(run.hand_start) && !shared) await lockAdmission(query);
-  const hold = run.hand_start ? await readInstallHold(query) : undefined;
+  const holds = run.hand_start
+    ? await (await readHoldCover(query)).keeping({
+        codebaseId: run.codebase_id,
+        itemId: run.item_id,
+      })
+    : undefined;
   const { item, checkout, facts } = shared
     ? { item: undefined, checkout: {}, facts: {} }
     : await readClaimFacts(query, id, use);
-  const held = decideStart({ hold, ...facts });
-  if (held?.holds === 'install') throw new InstallHeldError(held.hold);
+  const held = decideStart({ holds, ...facts });
+  if (held?.holds === 'hold') throw new StartHeldError(held.by);
   if (held?.holds === 'item' && item) throw item;
   if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
   return checkout;

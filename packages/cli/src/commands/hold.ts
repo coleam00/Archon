@@ -1,38 +1,137 @@
 /**
- * `archon hold set|lift`: hold all new work on the install, and lift the hold. While it is
- * set, admission admits no new run from any source; runs already running or paused go on.
- * Lifting drains each host this install's trigger files name, as `trigger drain` would; a
- * host named only by work in the store is another machine's and is left to its own drain.
+ * `archon hold set|allow|lift|list`: hold new runs on the install, a project or an item (and
+ * the items `part_of` it), allow a project or item through a broader hold, and lift either.
+ * A start is kept by every hold on its chain that no allow on its chain excepts
+ * (`keepingHolds`); running and paused runs go on. Lifting a hold drains each host this
+ * install's trigger files name, as `trigger drain` would; a start another hold still keeps
+ * stays, and the lift names that hold. A host named only by work in the store is another
+ * machine's and is left to its own drain.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
+import { resolveAttentionProject } from '@archon/core/operations/attention-queue';
+import type { HeldStart, HoldLift } from '@archon/workflows/resource-start-store';
+import {
+  describeHold,
+  describeHolds,
+  describeHoldScope,
+  type HoldAllow,
+  type HoldTarget,
+} from '@archon/workflows/schemas/hold';
+import { HoldRefusedError } from '@archon/workflows/store';
 import { writeJsonLine } from '../utils/stdout';
 import { requireCliUserId } from '../utils/cli-user';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
+import { resolveItemTarget } from './item-target';
 import type { TriggerDispatch } from './trigger';
 
-async function setHold(host: WorkflowHost, json: boolean): Promise<number> {
-  const { hold, alreadySet } = await host.deps.store.setInstallHold({ setBy: requireCliUserId() });
-  if (json) {
+export const HOLD_USAGE =
+  'Usage: archon hold <set|allow|lift|list> [--project <id|name|key>] [--item <key>] [--reason <text>] [--json]';
+
+export interface HoldOptions {
+  json: boolean;
+  project?: string;
+  item?: string;
+  reason?: string;
+  cwd: string;
+}
+
+/**
+ * The scope the flags name: `--item` in `--project` or the working directory's project,
+ * `--project` alone, or the install.
+ */
+async function holdTarget(host: WorkflowHost, options: HoldOptions): Promise<HoldTarget> {
+  const project =
+    options.project === undefined
+      ? undefined
+      : await resolveAttentionProject(host.records.codebases, options.project);
+  if (project !== undefined && project.codebaseId === null)
+    throw new Error(`No registered project matches '${options.project}'.`);
+  if (options.item !== undefined) {
+    const projectKey =
+      project?.key ??
+      (await resolveItemTarget(host, options.cwd, { item: options.item })).projectKey;
+    return { scope: 'item', projectKey, key: options.item };
+  }
+  return project === undefined
+    ? { scope: 'install' }
+    : { scope: 'project', projectKey: project.key };
+}
+
+function targetText(target: HoldTarget): string {
+  if (target.scope === 'install') return 'the install';
+  return target.scope === 'project' ? `project ${target.projectKey}` : `item ${target.key}`;
+}
+
+function allowLine(allow: HoldAllow): string {
+  const reason = allow.reason === null ? '' : `: ${allow.reason}`;
+  return `${describeHoldScope(allow.target)} is allowed through ${describeHold(allow.excepts)}, by ${allow.setBy} at ${allow.setAt}${reason}`;
+}
+
+async function setHold(host: WorkflowHost, options: HoldOptions): Promise<number> {
+  const target = await holdTarget(host, options);
+  const { hold, alreadySet } = await host.deps.store.setHold({
+    target,
+    setBy: requireCliUserId(),
+    reason: options.reason ?? null,
+  });
+  if (options.json) {
     await writeJsonLine({ hold, alreadySet });
     return 0;
   }
   console.log(
     alreadySet
-      ? `New runs were already held on this install (${describeInstallHold(hold)}).`
-      : `New runs are held on this install (${describeInstallHold(hold)}). Running runs continue. Lift with: archon hold lift`
+      ? `New runs on ${targetText(target)} were already held: ${describeHold(hold)}.`
+      : `New runs on ${targetText(target)} are held: ${describeHold(hold)}. Running runs continue. Lift with: archon hold lift${flags(target)}`
   );
   return 0;
 }
 
+async function allowHold(host: WorkflowHost, options: HoldOptions): Promise<number> {
+  const target = await holdTarget(host, options);
+  if (target.scope === 'install')
+    throw new HoldRefusedError(
+      'not_held',
+      'Nothing is broader than the install, so it cannot be allowed through a hold. Name --project or --item.'
+    );
+  const { allows, alreadySet } = await host.deps.store.allowHold({
+    target,
+    setBy: requireCliUserId(),
+    reason: options.reason ?? null,
+  });
+  if (options.json) {
+    await writeJsonLine({ allows, alreadySet });
+    return 0;
+  }
+  for (const allow of allows) console.log(allowLine(allow));
+  if (alreadySet)
+    console.log('Nothing changed: it was already allowed through every hold that keeps it.');
+  // A start the allow opens is admitted by the next drain, as after a lift.
+  return 0;
+}
+
+function flags(target: HoldTarget): string {
+  if (target.scope === 'install') return '';
+  return target.scope === 'project' ? ` --project ${target.projectKey}` : ` --item ${target.key}`;
+}
+
+/** A waiting start's key, to find it again after the lift's drain. */
+function startKey(start: HeldStart): string {
+  return start.kind === 'trigger' ? `${start.receiptId}/${start.bindingId}` : start.requestId;
+}
+
 async function liftHold(
   host: WorkflowHost,
-  json: boolean,
+  options: HoldOptions,
   dispatch: TriggerDispatch
 ): Promise<number> {
-  const lifted = await host.deps.store.liftInstallHold();
+  const { store } = host.deps;
+  const target = await holdTarget(host, options);
+  const before = await store.listHeldStarts();
+  const lift: HoldLift = await store.liftHold(target);
+  // Lifting a hold opens what it kept; an allow lifted only holds more, so nothing to drain.
+  const opened = lift.lifted === 'hold';
   // Drained after the lift, so a start held until the last moment is not left for a later pass.
-  const drained = lifted
+  const drained = opened
     ? await drainInstallHosts(host, { dispatch })
     : { hostIds: [], failures: [] };
   const hostIds = drained.hostIds;
@@ -40,31 +139,28 @@ async function liftHold(
     ...(failure.hostId === undefined ? {} : { hostId: failure.hostId }),
     error: drainFailureReasons([failure.error]),
   }));
+  const after = opened ? await store.listHeldStarts() : [];
+  const kept = new Set(
+    lift.lifted === 'hold'
+      ? before.filter(start => start.holds.some(hold => hold.id === lift.hold.id)).map(startKey)
+      : []
+  );
+  // What the lifted hold kept and another hold still keeps.
+  const stillHeld = after.filter(start => kept.has(startKey(start)) && start.holds.length > 0);
   // Read for the message only: a host named by no trigger file here is another machine's,
   // and its own drain starts what it holds.
-  const elsewhere = lifted
-    ? [
-        ...new Set(
-          (await host.deps.store.listHeldStarts()).flatMap(start =>
-            start.hostId === null || hostIds.includes(start.hostId) ? [] : [start.hostId]
-          )
-        ),
-      ]
-    : [];
-  if (json) await writeJsonLine({ lifted, drainedHosts: hostIds, failures, elsewhere });
-  else if (!lifted) console.log('No install hold was set.');
-  else
-    console.log(
-      `Lifted the install hold (${describeInstallHold(lifted)}). ${
-        hostIds.length === 0
-          ? 'No trigger file on this install names a host to drain.'
-          : `Drained host(s) ${hostIds.join(', ')}.`
-      }${
-        elsewhere.length === 0
-          ? ''
-          : ` Work waits on host(s) ${elsewhere.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`
-      } Waiting hand starts start on their own.`
-    );
+  const elsewhere = [
+    ...new Set(
+      after.flatMap(start =>
+        start.holds.length > 0 || start.hostId === null || hostIds.includes(start.hostId)
+          ? []
+          : [start.hostId]
+      )
+    ),
+  ];
+  if (options.json)
+    await writeJsonLine({ ...lift, drainedHosts: hostIds, failures, elsewhere, stillHeld });
+  else console.log(liftText(target, lift, hostIds, elsewhere, stillHeld));
   for (const failure of failures)
     process.stderr.write(
       failure.hostId === undefined
@@ -74,18 +170,76 @@ async function liftHold(
   return failures.length === 0 ? 0 : 1;
 }
 
+function liftText(
+  target: HoldTarget,
+  lift: HoldLift,
+  hostIds: readonly string[],
+  elsewhere: readonly string[],
+  stillHeld: readonly HeldStart[]
+): string {
+  if (lift.lifted === null) return `Nothing is held or allowed on ${targetText(target)}.`;
+  if (lift.lifted === 'allow')
+    return `Removed the allow on ${targetText(target)}: ${describeHolds(lift.allows.map(allow => allow.excepts))} keeps its new starts again.`;
+  const lines = [
+    `Lifted ${describeHold(lift.hold)}. ${
+      hostIds.length === 0
+        ? 'No trigger file on this install names a host to drain.'
+        : `Drained host(s) ${hostIds.join(', ')}.`
+    }${
+      elsewhere.length === 0
+        ? ''
+        : ` Work waits on host(s) ${elsewhere.join(', ')}, which no trigger file here names; each host's own drain starts it (archon trigger drain --host <host> where it runs).`
+    } Waiting hand starts start on their own.`,
+  ];
+  if (lift.allows.length > 0)
+    lines.push(
+      `Its allows ended with it: ${lift.allows.map(allow => describeHoldScope(allow.target)).join(', ')}.`
+    );
+  for (const start of stillHeld)
+    lines.push(
+      `Still held: ${start.workflow ?? '(unreadable)'} ${
+        start.kind === 'trigger' ? `receipt ${start.receiptId}` : `request ${start.requestId}`
+      }, by ${describeHolds(start.holds)}.`
+    );
+  return lines.join('\n');
+}
+
+async function listHolds(host: WorkflowHost, json: boolean): Promise<number> {
+  const holds = await host.deps.store.listHolds();
+  if (json) {
+    await writeJsonLine(holds);
+    return 0;
+  }
+  if (holds.holds.length === 0) console.log('No hold is set.');
+  for (const hold of holds.holds) console.log(`Held: ${describeHold(hold)}`);
+  for (const allow of holds.allows) console.log(`Allowed: ${allowLine(allow)}`);
+  return 0;
+}
+
 export async function holdCommand(
   host: WorkflowHost,
   action: string | undefined,
-  options: { json: boolean },
+  options: HoldOptions,
   dispatch: TriggerDispatch
 ): Promise<number> {
-  switch (action) {
-    case 'set':
-      return setHold(host, options.json);
-    case 'lift':
-      return liftHold(host, options.json, dispatch);
-    default:
-      throw new Error('Usage: archon hold <set|lift>');
+  try {
+    switch (action) {
+      case 'set':
+        return await setHold(host, options);
+      case 'allow':
+        return await allowHold(host, options);
+      case 'lift':
+        return await liftHold(host, options, dispatch);
+      case 'list':
+        return await listHolds(host, options.json);
+      default:
+        throw new Error(HOLD_USAGE);
+    }
+  } catch (error) {
+    if (!(error instanceof HoldRefusedError)) throw error;
+    // A refusal the operator acts on: a fixed code with --json, the message otherwise.
+    if (options.json) await writeJsonLine({ ok: false, error: error.code, message: error.message });
+    else console.error(`Error: ${error.message}`);
+    return 1;
   }
 }

@@ -273,6 +273,8 @@ describe('archon pack bindings', () => {
         },
       },
       schedule: { intervalSeconds: 600, runAtLoad: false },
+      // A folder copy of a pack has no recorded commit, so no version.
+      pack: { key: 'fixture', repository: 'git.example.com/acme/widgets', binding: 'sweep' },
     });
     const after = triggerConfigSchema.parse(await readJson(await fileFor('after')));
     expect(after.binding.resource).toBe('fixture:host-1:after');
@@ -764,6 +766,95 @@ describe('archon pack bindings: run-ended', () => {
   });
 });
 
+describe('archon pack bindings --apply', () => {
+  const triggers = () => join(root, 'home', 'triggers');
+  const registered = async () => (await readdir(triggers())).sort();
+  // A file an operator placed by hand: no `pack`, so no apply may touch it.
+  const handWritten = async (name: string) => {
+    await mkdir(triggers(), { recursive: true });
+    await writeFile(join(triggers(), name), '{"hand":true}\n');
+  };
+
+  it("registers the pack's set, then after the pack drops a binding removes only its files, keeping a hand-written one", async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await handWritten('mine.json');
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+
+    const first = await readRunEndedBindings(triggers());
+    expect(first.map(entry => entry.runEnded.outcome).sort()).toEqual(['blocked', 'planned']);
+    for (const entry of first) {
+      const raw = JSON.parse(await readFile(entry.file, 'utf8')) as { pack: unknown };
+      expect(raw.pack).toEqual({
+        key: 'fixture',
+        repository: 'git.example.com/acme/widgets',
+        binding: 'build',
+      });
+    }
+    const blocked = first.find(entry => entry.runEnded.outcome === 'blocked');
+
+    // The pack update drops the `blocked` outcome; one command brings the directory in step.
+    await writePack(RUN_ENDED_DECLARATION.replace('[planned, blocked]', '[planned]'));
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    const after = await readRunEndedBindings(triggers());
+    expect(after.map(entry => entry.runEnded.outcome)).toEqual(['planned']);
+    expect(await registered()).toEqual(
+      ['mine.json', basename(after[0]?.file ?? '')].sort((a, b) => a.localeCompare(b))
+    );
+    expect(existsSync(blocked?.file ?? '')).toBe(false);
+    const printed = logSpy.mock.calls.flat().join('\n');
+    expect(printed).toContain(`  remove    ${basename(blocked?.file ?? '')}`);
+    expect(printed).toContain('0 to add, 0 to replace, 0 to take over, 1 to remove, 1 unchanged.');
+  });
+
+  it('leaves another repository of the same pack alone', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand(
+      'bindings',
+      ['fixture'],
+      options({ apply: true, repo: 'git.example.com/acme/other' })
+    );
+    const other = await registered();
+    await packCommand('bindings', ['fixture'], options({ apply: true }));
+    const both = await registered();
+    expect(both).toHaveLength(4);
+    for (const name of other) expect(both).toContain(name);
+  });
+
+  it('refuses a hand-written file at a path it writes, writing nothing, and takes it over with --force', async () => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
+    expect(existsSync(triggers())).toBe(false);
+    expect(existsSync(out)).toBe(false);
+    const planned = logSpy.mock.calls.flat().join('\n');
+    expect(planned).toContain('Dry run:');
+    expect(planned).toContain('2 to add,');
+    const target = /add {7}(\S+\.json)/.exec(planned)?.[1] ?? '';
+
+    await handWritten(target);
+    await expect(packCommand('bindings', ['fixture'], options({ apply: true }))).rejects.toThrow(
+      'has no pack provenance'
+    );
+    expect(await registered()).toEqual([target]);
+    expect(existsSync(out)).toBe(false);
+
+    await packCommand('bindings', ['fixture'], options({ apply: true, force: true }));
+    expect((await readRunEndedBindings(triggers())).map(entry => basename(entry.file))).toContain(
+      target
+    );
+  });
+
+  it.each([
+    ['--only', { only: 'build' }, 'cannot take --only'],
+    ['--dry-run without --apply', { apply: false, dryRun: true }, 'pass it with --apply'],
+  ] as const)('refuses %s', async (_case, extra, reason) => {
+    await writePack(RUN_ENDED_DECLARATION);
+    await expect(
+      packCommand('bindings', ['fixture'], options({ apply: true, ...extra }))
+    ).rejects.toThrow(reason);
+    expect(existsSync(out)).toBe(false);
+  });
+});
+
 describe('archon pack bindings: asks-settled', () => {
   it("writes one trigger file that takes the asking run's checkout and its answers, and activates none", async () => {
     await writePack(ASKS_SETTLED_DECLARATION);
@@ -1168,9 +1259,17 @@ describe('archon pack: a pack folder as the workflow source', () => {
 
     // Following the hint: the installed copy, discovered from the checkout.
     await packCommand('bindings', ['acme.fixture'], options({ only: 'sweep' }));
-    const written = JSON.stringify(await readJson(await fileFor('sweep')));
+    const document = await readJson(await fileFor('sweep'));
+    const written = JSON.stringify(document);
     expect(written).toContain('acme/fixture:fixture-sweep');
     expect(written).not.toContain(source);
+    // The installed copy's receipt names its commit, recorded as the version it came from.
+    expect((document as { pack: unknown }).pack).toEqual({
+      key: 'acme.fixture',
+      repository: 'git.example.com/acme/widgets',
+      binding: 'sweep',
+      version: 'a'.repeat(40),
+    });
   });
 
   /**
