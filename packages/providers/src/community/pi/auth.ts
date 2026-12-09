@@ -15,6 +15,7 @@ import {
   oauthGrantSecretValues,
   userCredentialSecretValues,
   type CredentialStatus,
+  type SendQueryOptions,
   type UserCredential,
 } from '@archon/provider-contract';
 import type { Credential, CredentialStore, ModelsErrorCode } from '@earendil-works/pi-ai';
@@ -192,11 +193,13 @@ export interface PiAuthEnv {
 
 /**
  * The user's delivered credentials in Pi's terms: `entries` keyed by the Pi backend each
- * one serves, and `backends` from each credential's vendor to that backend.
+ * one serves, and `backends` from each credential's vendor to that backend. `onRotated`
+ * hands a grant Pi refreshed back to the host as the vendor's credential.
  */
 interface DeliveredPiCredentials {
   entries: Readonly<Record<string, Credential>>;
   backends: ReadonlyMap<string, string>;
+  onRotated: ((backend: string, credential: Credential) => Promise<void>) | undefined;
 }
 
 /**
@@ -205,7 +208,8 @@ interface DeliveredPiCredentials {
  * OAuth client Archon's ChatGPT login does); anything else runs on the vendor's own id.
  */
 function deliveredPiCredentials(
-  credentials: readonly UserCredential[] | undefined
+  credentials: readonly UserCredential[] | undefined,
+  onUserCredentialRotated: SendQueryOptions['onUserCredentialRotated']
 ): DeliveredPiCredentials | undefined {
   if (!credentials?.length) return undefined;
   const entries: Record<string, Credential> = {};
@@ -221,14 +225,32 @@ function deliveredPiCredentials(
           ({ ...credential.grant, type: 'oauth' } as Credential);
     backends.set(vendor, backend);
   }
-  return { entries, backends };
+  const vendors = new Map([...backends].map(([vendor, backend]) => [backend, vendor]));
+  const onRotated =
+    onUserCredentialRotated &&
+    (async (backend: string, credential: Credential): Promise<void> => {
+      const vendor = vendors.get(backend);
+      // Only a refresh rewrites an entry, and only an OAuth grant refreshes.
+      if (vendor === undefined || credential.type !== 'oauth') return;
+      const { type: _type, ...grant } = credential;
+      await onUserCredentialRotated({
+        vendor,
+        kind: 'oauth',
+        grant: JSON.parse(JSON.stringify(grant)) as Extract<
+          UserCredential,
+          { kind: 'oauth' }
+        >['grant'],
+      });
+    });
+  return { entries, backends, onRotated };
 }
 
 export function piAuthEnv(
   configEnv: Readonly<Record<string, string>> | undefined,
   requestEnv: Readonly<Record<string, string>> | undefined,
   protectedEnvKeys?: readonly string[],
-  userCredentials?: readonly UserCredential[]
+  userCredentials?: readonly UserCredential[],
+  onUserCredentialRotated?: SendQueryOptions['onUserCredentialRotated']
 ): PiAuthEnv {
   const credentialEnv: Record<string, string> = { ...configEnv };
   for (const [key, value] of Object.entries(process.env)) {
@@ -248,7 +270,7 @@ export function piAuthEnv(
       userCredentialSecretValues(userCredentials ?? [])
     ),
     protectedEnvKeys,
-    delivered: deliveredPiCredentials(userCredentials),
+    delivered: deliveredPiCredentials(userCredentials, onUserCredentialRotated),
   };
 }
 
@@ -295,10 +317,13 @@ export function piNotConnectedMessage(providerId: string): string {
  * exports the `CredentialStore` contract but no in-memory implementation, so this is one:
  * `modify` and `delete` run one at a time, as the contract requires, because Pi refreshes
  * an OAuth grant inside `modify`. It holds a copy, so a refresh never touches the caller's
- * entries, and nothing is persisted: core refreshes the stored grant on its own.
+ * entries. A refresh can invalidate the grant it replaced, so each grant `modify` writes
+ * goes to `onWrite` (the host, which saves it as the user's credential) before `modify`
+ * returns; nothing is written to disk here.
  */
 export function deliveredCredentialStore(
-  entries: Readonly<Record<string, Credential>>
+  entries: Readonly<Record<string, Credential>>,
+  onWrite?: (providerId: string, credential: Credential) => Promise<void>
 ): DeliveredCredentialStore {
   const data = new Map(Object.entries(structuredClone({ ...entries })));
   // Every secret the store has held, rotated tokens included: a backend can echo a token
@@ -325,6 +350,7 @@ export function deliveredCredentialStore(
         if (next !== undefined) {
           hold(next);
           data.set(providerId, next);
+          await onWrite?.(providerId, next);
         }
         return data.get(providerId);
       }),
@@ -367,8 +393,8 @@ export type PiModelRuntime = RequestModelRuntime & {
  * entry for; any other provider reads the user's own auth.json, with its own locking and
  * refresh write-back, so a `pi /login` for that backend keeps working. A provider whose
  * vendor has a delivered credential that serves another backend is refused rather than run
- * on the user's own login. A token Pi refreshes in the delivered store lives as long as the
- * runtime; core refreshes the stored grant itself.
+ * on the user's own login. A grant Pi refreshes in the delivered store goes back to the
+ * host (`onUserCredentialRotated`), which saves it as the user's stored credential.
  *
  * For a provider with no Archon env mapping, `${VAR}` references in the user's models.json
  * are substituted from `credentialEnv` into a per-call models.json. The SDK resolves them
@@ -394,7 +420,9 @@ export async function createPiModelRuntime(
         `use ${backend}/<model>, or connect a ${vendor} credential that ${provider} accepts.`
     );
   }
-  const credentials = holdsProvider ? deliveredCredentialStore(delivered.entries) : undefined;
+  const credentials = holdsProvider
+    ? deliveredCredentialStore(delivered.entries, delivered.onRotated)
+    : undefined;
   const authoritativeCredential = credentials !== undefined;
   const requestRuntime = await createRequestModelRuntime(
     options => piCodingAgent.ModelRuntime.create({ ...options, ...(signal ? { signal } : {}) }),

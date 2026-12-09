@@ -677,6 +677,7 @@ mock.module('fs', () => ({
 }));
 
 mock.module('../db/user-provider-key-store', () => ({
+  providerRotationSaver: () => async () => {},
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
   listUserProviderKeys: mockListUserProviderKeys,

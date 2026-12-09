@@ -6,6 +6,7 @@ import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
+import { providerRotationSaver } from '../db/user-provider-key-store';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import type { TitleRequest } from '../orchestrator/chat-request';
 import { generateAndSetTitle } from './title-generator';
@@ -19,7 +20,12 @@ type UsableCredential = Extract<
 type TitleCredential =
   | { kind: 'skip'; reason: string }
   | { kind: 'ambient' }
-  | { kind: 'user'; record: UserProviderCredential; credential: UsableCredential };
+  | {
+      kind: 'user';
+      userId: string;
+      record: UserProviderCredential;
+      credential: UsableCredential;
+    };
 
 const AMBIENT: TitleCredential = { kind: 'ambient' };
 
@@ -35,15 +41,15 @@ async function resolveTitleCredential(
   credentials: readonly UserProviderCredential[] | undefined
 ): Promise<TitleCredential> {
   if (!strict && credentials === undefined) return AMBIENT;
-  if (strict && !userId) return skipTitle('missing_identity');
   // Outside strict mode a credential the user has not supplied falls back to the ambient one.
   const unavailable = (reason: string): TitleCredential => (strict ? skipTitle(reason) : AMBIENT);
+  // A user's credential belongs to an identity; without one there is none to use.
+  if (!userId) return strict ? skipTitle('missing_identity') : AMBIENT;
   if (!isRegisteredProvider(provider)) return unavailable('unknown_provider');
   const spec = getRegistration(provider).credentials;
   const vendor = spec.vendorFor(model);
   if (vendor === undefined) return unavailable('unresolved_vendor');
-  const records =
-    credentials ?? (userId ? await resolveUserProviderCredentials(userId, vendor) : []);
+  const records = credentials ?? (await resolveUserProviderCredentials(userId, vendor));
   const record = records.find(entry => entry.vendor === vendor);
   if (!record || record.stored.state === 'not_connected') return unavailable('not_connected');
   if (record.stored.state !== 'usable') return skipTitle(record.stored.state);
@@ -51,7 +57,7 @@ async function resolveTitleCredential(
   if (!consumesStoredCredential(spec, vendor, credential.kind)) {
     return skipTitle('incompatible_credential');
   }
-  return { kind: 'user', record, credential };
+  return { kind: 'user', userId, record, credential };
 }
 
 export async function generateTitleForUser(
@@ -82,9 +88,11 @@ export async function generateTitleForUser(
     );
     if (resolved.kind === 'skip') return skip(resolved.reason);
     if (resolved.kind === 'user') {
+      const delivered = [{ provider: resolved.record.provider, cred: resolved.credential }];
       const delivery = deliverUserCredentials(
-        [{ provider: resolved.record.provider, cred: resolved.credential }],
-        [request.provider]
+        delivered,
+        [request.provider],
+        providerRotationSaver(resolved.userId, delivered)
       );
       options = withUserCredentials(options, delivery.providers[request.provider]);
     }

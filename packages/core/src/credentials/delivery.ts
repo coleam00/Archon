@@ -172,16 +172,18 @@ function jsonGrant(
  * What `creds` deliver to each of the `destinations` (the agent providers a request
  * reaches). Each credential goes only to a destination whose catalog consumes it: as
  * request data for Pi, which authenticates from it in memory, and as env for every other
- * provider. Selecting which credentials to deliver is the caller's policy. Throws when one
- * cannot be delivered; the message names the vendor, never a value.
+ * provider. Selecting which credentials to deliver is the caller's policy. `onRotated`
+ * saves a grant a provider rotated during the turn (`providerRotationSaver`). Throws when
+ * one cannot be delivered; the message names the vendor, never a value.
  */
 export function deliverUserCredentials(
   creds: readonly { provider: string; cred: ResolvedCredential }[],
-  destinations: readonly string[]
+  destinations: readonly string[],
+  onRotated?: UserCredentialDelivery['onRotated']
 ): CredentialDelivery {
   const providers: Record<
     string,
-    { env: Record<string, string>; userCredentials: UserCredential[] }
+    { env: Record<string, string>; userCredentials: UserCredential[]; onRotated?: typeof onRotated }
   > = {};
   const protectedValues = new Set<string>();
   for (const { provider, cred } of creds) {
@@ -191,7 +193,11 @@ export function deliverUserCredentials(
     for (const destination of destinations) {
       const catalog = getRegistration(destination).credentials;
       if (!consumesStoredCredential(catalog, vendor, cred.kind)) continue;
-      const delivery = (providers[destination] ??= { env: {}, userCredentials: [] });
+      const delivery = (providers[destination] ??= {
+        env: {},
+        userCredentials: [],
+        ...(onRotated ? { onRotated } : {}),
+      });
       if (destination === piDescriptor.id) delivery.userCredentials.push(credential);
       else Object.assign(delivery.env, delivered.env);
     }

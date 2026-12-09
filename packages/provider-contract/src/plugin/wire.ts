@@ -46,6 +46,8 @@ export const HOST_ONLY_REQUEST_KEYS = [
   'onAdmission',
   // Crosses the wire as `_archon/turn_message` notifications, one per text.
   'turnMessages',
+  // Called through `_archon/credential_rotated` requests from the plugin.
+  'onUserCredentialRotated',
 ] as const satisfies readonly (keyof SendQueryOptions)[];
 const configSchema = z.record(z.string(), z.json());
 export const nativeToolSpecSchema = z.object({
@@ -142,6 +144,11 @@ export const toolCallRequestSchema = cancelNotificationSchema.extend({
   providerCallId: z.string().min(1).optional(),
 });
 export const toolCallResponseSchema = z.object({ text: z.string() });
+/** A delivered credential the plugin's provider rotated during `sessionId`'s turn. */
+export const credentialRotatedRequestSchema = cancelNotificationSchema.extend({
+  credential: userCredentialSchema,
+});
+export const credentialRotatedResponseSchema = z.object({});
 export const logNotificationSchema = z.object({
   level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']),
   msg: z.string(),
@@ -197,6 +204,8 @@ export const providerPluginWireSchemas = {
   ProviderChunkNotification: chunkNotificationSchema,
   ProviderToolCallRequest: toolCallRequestSchema,
   ProviderToolCallResponse: toolCallResponseSchema,
+  ProviderCredentialRotatedRequest: credentialRotatedRequestSchema,
+  ProviderCredentialRotatedResponse: credentialRotatedResponseSchema,
   ProviderLogNotification: logNotificationSchema,
   ProviderCheckCredentialRequest: checkCredentialParamsSchema,
   ProviderCheckCredentialResponse: credentialStatusSchema,

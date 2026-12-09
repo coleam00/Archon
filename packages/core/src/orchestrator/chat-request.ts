@@ -33,6 +33,7 @@ import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
+import { providerRotationSaver } from '../db/user-provider-key-store';
 import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
@@ -300,10 +301,8 @@ function deliverChatCredential(
   }
   if (!consumesStoredCredential(spec, vendor, stored.credential.kind)) return NO_CREDENTIAL;
   try {
-    return deliverUserCredentials(
-      [{ provider: record.provider, cred: stored.credential }],
-      [provider]
-    );
+    const delivered = [{ provider: record.provider, cred: stored.credential }];
+    return deliverUserCredentials(delivered, [provider], providerRotationSaver(userId, delivered));
   } catch (err) {
     getLog().error(
       { err: err as Error, userId, provider: record.provider },

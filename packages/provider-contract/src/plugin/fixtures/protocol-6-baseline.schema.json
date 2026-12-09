@@ -1569,6 +1569,67 @@
       },
       "required": ["text"]
     },
+    "ProviderCredentialRotatedRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "credential": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "vendor": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "api_key"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": ["vendor", "kind", "key"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "vendor": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "oauth"
+                },
+                "grant": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/schema10"
+                  }
+                }
+              },
+              "required": ["vendor", "kind", "grant"],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": ["sessionId", "credential"]
+    },
+    "ProviderCredentialRotatedResponse": {
+      "type": "object",
+      "properties": {}
+    },
     "ProviderLogNotification": {
       "type": "object",
       "properties": {

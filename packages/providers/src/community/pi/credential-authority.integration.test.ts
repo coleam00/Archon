@@ -2,6 +2,7 @@ import { afterAll, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { UserCredential } from '@archon/provider-contract';
 import type { Credential } from '@earendil-works/pi-ai';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { CHATGPT_OAUTH_CLIENT_ID } from '../../codex/credential-env';
@@ -129,9 +130,10 @@ function chatGptAccess(label: string): string {
   return `h.${btoa(JSON.stringify(claim))}.s`;
 }
 
-test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow with Archon's client", async () => {
+test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow with Archon's client, and each rotation goes back to the host", async () => {
   await writeFile(join(root, 'models.json'), '{}');
   const refreshes: URLSearchParams[] = [];
+  const rotations: UserCredential[] = [];
   const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
     if (String(input) !== 'https://auth.openai.com/oauth/token')
       throw new Error(`unexpected request to ${String(input)}`);
@@ -147,20 +149,28 @@ test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow 
   const { runtime, release } = await createPiModelRuntime(
     piCodingAgent,
     'openai-codex',
-    piAuthEnv(undefined, undefined, undefined, [
-      {
-        vendor: 'openai',
-        kind: 'oauth',
-        // Archon's stored shape: an expired grant from its own ChatGPT login.
-        grant: {
-          access: chatGptAccess('stored'),
-          refresh: 'stored-refresh',
-          id_token: 'id',
-          expires: 1,
-          accountId: 'acct-1',
+    piAuthEnv(
+      undefined,
+      undefined,
+      undefined,
+      [
+        {
+          vendor: 'openai',
+          kind: 'oauth',
+          // Archon's stored shape: an expired grant from its own ChatGPT login.
+          grant: {
+            access: chatGptAccess('stored'),
+            refresh: 'stored-refresh',
+            id_token: 'id',
+            expires: 1,
+            accountId: 'acct-1',
+          },
         },
-      },
-    ])
+      ],
+      async credential => {
+        rotations.push(credential);
+      }
+    )
   );
   try {
     // Any catalogued Codex-backend model: the bundled catalog's ids change with Pi releases.
@@ -172,6 +182,22 @@ test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow 
       [CHATGPT_OAUTH_CLIENT_ID, 'stored-refresh'],
       [CHATGPT_OAUTH_CLIENT_ID, 'rotated-refresh-1'],
     ]);
+    // Each refresh invalidates the refresh token before it, so each new grant reaches the
+    // host, under the user's vendor and in Archon's grant shape.
+    expect(rotations).toMatchObject([
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: { access: chatGptAccess('refreshed-1'), refresh: 'rotated-refresh-1' },
+      },
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: { access: chatGptAccess('refreshed-2'), refresh: 'rotated-refresh-2' },
+      },
+    ]);
+    for (const { grant } of rotations as Extract<UserCredential, { kind: 'oauth' }>[])
+      expect(grant).not.toHaveProperty('type');
     expect(await readdir(root)).not.toContain('auth.json');
   } finally {
     release();

@@ -203,6 +203,13 @@ export interface AgentRequestOptions {
    * Core sends them only to a provider that reads them.
    */
   userCredentials?: readonly UserCredential[];
+  /**
+   * Called when the provider replaced one of `userCredentials` during the turn (an OAuth
+   * refresh that rotated the grant). A refresh can invalidate the grant it replaced, so the
+   * host saves the new one as the user's stored credential. Host-only: a plugin reaches it
+   * as an `_archon/credential_rotated` request.
+   */
+  onUserCredentialRotated?: (credential: UserCredential) => Promise<void>;
   maxBudgetUsd?: number;
   fallbackModel?: string;
   /**
@@ -229,6 +236,8 @@ export interface AgentRequestOptions {
 export interface UserCredentialDelivery {
   env: Readonly<Record<string, string>>;
   userCredentials: readonly UserCredential[];
+  /** Saves a credential the provider rotated; see `onUserCredentialRotated`. */
+  onRotated?: (credential: UserCredential) => Promise<void>;
 }
 
 /**
@@ -252,7 +261,12 @@ export function withUserCredentials<T extends AgentRequestOptions>(
         }
       : {}),
     userCredentialEnvKeys: keys,
-    ...(delivery.userCredentials.length > 0 ? { userCredentials: delivery.userCredentials } : {}),
+    ...(delivery.userCredentials.length > 0
+      ? {
+          userCredentials: delivery.userCredentials,
+          ...(delivery.onRotated ? { onUserCredentialRotated: delivery.onRotated } : {}),
+        }
+      : {}),
   };
 }
 

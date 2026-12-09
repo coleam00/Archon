@@ -153,7 +153,12 @@ test('baseline-shaped requests reach the current plugin', async () => {
   const received: unknown[] = [];
   const provider = fixtureProvider({
     async *sendQuery(prompt, cwd, resumeSessionId, options): AsyncGenerator<ProviderChunk> {
-      const { abortSignal: _abortSignal, nativeTools, ...rest } = options ?? {};
+      const {
+        abortSignal: _abortSignal,
+        onUserCredentialRotated: _onRotated,
+        nativeTools,
+        ...rest
+      } = options ?? {};
       received.push({
         prompt,
         cwd,
