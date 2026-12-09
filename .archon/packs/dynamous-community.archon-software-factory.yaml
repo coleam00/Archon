@@ -8,9 +8,11 @@ settings:
   test_policy: .archon/factory/policy/tests.md
   product_policy: .archon/factory/policy/product.md
   host_policy: .archon/factory/policy/host.md
-  # Which items may start without an ask (admit), and what an agent may do with an ask
-  # (attend). Both are shadows here: they record their judgment and nothing acts on it.
+  # Which items may start without an ask (admit): a shadow here, it records its judgment
+  # and nothing acts on it.
   admit_policy: .archon/factory/policy/admit.md
+  # What an agent answering asks for the operator may do (attend). No stage reads it: the
+  # factory skill points the operator's agent at it.
   attend_policy: .archon/factory/policy/attend.md
   # Which ready changes may land without an ask. The land gate judges every change against it
   # and acts on it: a change every line of the policy holds for lands with no ask, any other asks.
