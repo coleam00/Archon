@@ -3,6 +3,10 @@ import {
   ActiveWorktreeEnvironmentsError,
   WorktreeRegistrationChangedError,
 } from '@archon/core/db/codebase-delete-error';
+import {
+  ProjectCloneHoldsOtherCheckoutsError,
+  ProjectClonePathUnreadableError,
+} from '@archon/core/operations/project-delete';
 import { mkdtemp, writeFile, unlink, stat, rm as realRm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -452,13 +456,13 @@ describe('GET /api/codebases', () => {
       id: `variant-${String(index)}`,
       name: 'zebra-project',
       repository_url,
-      updated_at: '2024-01-01T00:00:00Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
     }));
     const newest = {
       ...MOCK_CODEBASE,
       id: 'newest',
       name: 'zebra-project',
-      updated_at: '2024-06-01T00:00:00Z',
+      updated_at: '2024-06-01T00:00:00.000Z',
     };
     const unrelated = {
       ...MOCK_CODEBASE,
@@ -501,13 +505,13 @@ describe('GET /api/codebases', () => {
         ...MOCK_CODEBASE,
         id: 'older',
         repository_url: `${root}/segment/../missing.git`,
-        updated_at: '2024-01-01T00:00:00Z',
+        updated_at: '2024-01-01T00:00:00.000Z',
       };
       const newer = {
         ...older,
         id: 'newer',
         repository_url: join(root, 'missing.git'),
-        updated_at: '2024-06-01T00:00:00Z',
+        updated_at: '2024-06-01T00:00:00.000Z',
       };
       mockListCodebaseClaims.mockResolvedValueOnce([older, newer]);
 
@@ -581,13 +585,13 @@ describe('GET /api/codebases', () => {
       ...MOCK_CODEBASE,
       id: 'healthy',
       name: 'healthy',
-      updated_at: '2024-06-01T00:00:00Z',
+      updated_at: '2024-06-01T00:00:00.000Z',
     };
     const older = {
       ...healthy,
       id: 'older',
       repository_url: 'git@github.com:user/repo.git',
-      updated_at: '2024-01-01T00:00:00Z',
+      updated_at: '2024-01-01T00:00:00.000Z',
     };
     const rows = [healthy, ...unresolved, older, ...urlLess];
     mockListCodebaseClaims.mockImplementationOnce(async () => rows);
@@ -1518,8 +1522,10 @@ describe('DELETE /api/codebases/:id', () => {
   for (const failure of [
     new ActiveContainerEnvironmentsError(['new-container']),
     new ActiveWorktreeEnvironmentsError(['new-worktree']),
+    new ProjectCloneHoldsOtherCheckoutsError(['project other at /other']),
+    new ProjectClonePathUnreadableError('/other', new Error('EACCES')),
   ]) {
-    test(`returns the transactional refusal: ${failure.name}`, async () => {
+    test(`returns 409 for the refusal: ${failure.name}`, async () => {
       mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
       mockListByCodebase.mockResolvedValueOnce([]);
       mockDeleteCodebase.mockRejectedValueOnce(failure);
@@ -1540,11 +1546,14 @@ describe('DELETE /api/codebases/:id', () => {
   test('returns 500 when DB delete throws', async () => {
     mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([]);
-    mockDeleteCodebase.mockRejectedValueOnce(new Error('FK constraint violation'));
+    mockDeleteCodebase.mockRejectedValueOnce(new Error('internal: FK constraint violation'));
     const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
       method: 'DELETE',
     });
     expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: 'Failed to delete codebase' });
+    expect(text).not.toContain('FK constraint violation');
   });
 });
 

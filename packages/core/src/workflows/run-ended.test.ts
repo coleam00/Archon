@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -17,6 +18,8 @@ import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
   createRunEndedStarts,
   launchProjectKey,
+  readOnBindings,
+  readOnBindingsDirectory,
   readTriggerFileHosts,
   rebuiltStart,
   type OnBinding,
@@ -779,6 +782,31 @@ describe('the hosts trigger files name', () => {
     expect(await readTriggerFileHosts(join(directory, 'missing'))).toEqual({
       hostIds: [],
       failures: [],
+    });
+  });
+});
+
+describe('the triggers directory as the check reads it', () => {
+  test('is missing, and stays missing, when it does not exist; starts still read no bindings', async () => {
+    const missing = join(track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-'))), 'missing');
+    expect(await readOnBindingsDirectory(missing)).toEqual({ exists: false });
+    expect(await readOnBindings(missing)).toEqual([]);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  test('exists with no bindings when empty', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    expect(await readOnBindingsDirectory(directory)).toEqual({ exists: true, bindings: [] });
+  });
+
+  test('fails with the original error when it cannot be read', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    await writeFile(join(directory, 'file'), '');
+    const through = join(directory, 'file', 'triggers');
+    await expect(readOnBindingsDirectory(through)).rejects.toMatchObject({
+      code: 'ENOTDIR',
+      syscall: 'scandir',
+      path: through,
     });
   });
 });

@@ -17,7 +17,7 @@ import {
 } from './metrics';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
-import type { DashboardWorkflowRun } from './schemas/workflow-run-listing';
+import type { ListedWorkflowRun } from './schemas/workflow-run-listing';
 import type { MetricRecordRow } from './store';
 
 const window: Pick<MetricsQuery, 'since' | 'until'> = {
@@ -76,23 +76,18 @@ function event(
   };
 }
 
-function listed(run: WorkflowRun): DashboardWorkflowRun {
+function listed(run: WorkflowRun): ListedWorkflowRun {
   return {
     ...run,
     codebase_name: null,
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
     queued_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
   };
 }
 

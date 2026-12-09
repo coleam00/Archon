@@ -440,7 +440,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
     expect(store.failWorkflowRun.mock.calls.length).toBeGreaterThan(0);
   });
 
-  it('fails before provider execution on a runtime mismatch, and refuses a provider that cannot fork at run start', async () => {
+  it('refuses at run start a reused source recorded on another provider, and a provider that cannot fork', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'must not run' };
       yield { type: 'result', sessionId: 'unexpected' };
@@ -466,15 +466,13 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       },
     ];
 
-    const mismatchStore = await fixture.runAddressableWorkflow(
-      nodes,
-      createMockStore(),
-      priorCompleted,
-      [priorSession]
+    // The reused source forks the session it recorded, so its provider is known at start.
+    await expect(
+      fixture.runAddressableWorkflow(nodes, createMockStore(), priorCompleted, [priorSession])
+    ).rejects.toThrow(
+      "Node 'consumer' cannot resume 'source': source provider 'pi' does not match resolved provider 'claude'."
     );
     expect(mockSendQueryDag).not.toHaveBeenCalled();
-    expect(mismatchStore.failWorkflowRun).toHaveBeenCalled();
-
     expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
     // A provider that cannot fork is known before any node runs, so run start refuses it.
     await expect(

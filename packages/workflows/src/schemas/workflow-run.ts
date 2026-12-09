@@ -174,6 +174,20 @@ export function runFilesRetiredMessage(
   );
 }
 
+/**
+ * Why a run's record alone refuses a resume, in the order the resume route checks it:
+ * retention retired its files (`runFilesRetiredMessage`), or it has no checkout to continue
+ * in, as a run that failed before its checkout was prepared. Undefined when the record allows
+ * one. The resume route and attention's `resumable` both read it, so attention offers resume
+ * only where the route accepts the record; the route still checks status, owner and waits.
+ */
+export function recordedResumeRefusal(
+  run: Pick<WorkflowRun, 'files_retired_at' | 'working_path'>
+): 'files_retired' | 'no_checkout' | undefined {
+  if (run.files_retired_at != null) return 'files_retired';
+  return run.working_path ? undefined : 'no_checkout';
+}
+
 /** A refusal of a run whose files retention retired; the message is `runFilesRetiredMessage`. */
 export class RunFilesRetiredError extends Error {}
 

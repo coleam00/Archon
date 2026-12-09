@@ -7,8 +7,7 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { recordedStartWait, runStartWait, type StartWait } from '../lib/start-wait';
-import type { Run } from '../primitives/run';
-import { runPath } from '../routes/board/standing';
+import { runDetailPath, type Run } from '../primitives/run';
 import { useBoardItems } from '../factory/useBoardItems';
 
 export function StartWaitNote({
@@ -60,7 +59,7 @@ function WaitText({
         <>
           {' · '}
           <Link
-            to={runPath(projectId, wait.holderRunId)}
+            to={runDetailPath({ id: wait.holderRunId, projectId })}
             onClick={event => event.stopPropagation()}
             className="relative underline decoration-border-bright underline-offset-2 hover:text-text-primary"
           >

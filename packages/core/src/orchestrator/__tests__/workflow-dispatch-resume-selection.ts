@@ -193,7 +193,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
           stamp: { mode: 'supersede' },
         },
       }),
-      expect.objectContaining({ name: 'test-workflow' })
+      expect.objectContaining({ workflow: expect.objectContaining({ name: 'test-workflow' }) }),
+      expect.anything()
     );
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });

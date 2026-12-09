@@ -2,7 +2,6 @@ import type { QueryParams } from '../lib/api-types';
 import type { RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
 
-export type RunOrigin = 'web' | 'cli' | 'slack' | 'telegram' | 'discord' | 'github' | 'unknown';
 /** How a run completed: `succeeded` or `failed` for the boolean form, or a named outcome. */
 export type RunOutcome = components['schemas']['WorkflowRun']['completed_outcome'];
 type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
@@ -35,6 +34,12 @@ export interface Run {
   /** What that item is called, as recorded. Null or absent when nobody titled it. */
   itemTitle?: components['schemas']['DashboardWorkflowRun']['item_title'];
   /**
+   * Why a binding started this run, from its start receipt. Null or absent for a run no
+   * binding started, and for one this client did not read from a dashboard list. Display
+   * only: never written into `userMessage`, which rerun and search keep reading.
+   */
+  startOrigin?: components['schemas']['ListedWorkflowRun']['start_origin'];
+  /**
    * What an active run is doing, as the dashboard list serves it. Null or absent for a run
    * that is not running or paused, one whose node records the server could not read, and
    * one this client did not read from a dashboard list.
@@ -59,7 +64,11 @@ export interface Run {
    */
   workerPlatformId: components['schemas']['DashboardWorkflowRun']['worker_platform_id'];
   workflow: WorkflowRun['workflow_name'];
-  origin: RunOrigin;
+  /**
+   * The platform the run was started from, as the server recorded it (`web`, `cli`, a chat
+   * plugin's own id). Null when none was recorded.
+   */
+  origin: string | null;
   status: RunStatus;
   /**
    * The server reports the run `pending`: created, and not yet claimed by a process. Its
@@ -172,6 +181,11 @@ export function runDetailPath(run: Pick<Run, 'id' | 'projectId'>): string {
     : `/console/p/${encodeURIComponent(run.projectId)}/r/${runId}`;
 }
 
+/** A project's board. */
+export function boardPath(projectId: string): string {
+  return `/console/p/${encodeURIComponent(projectId)}/board`;
+}
+
 type WorkflowRun = components['schemas']['WorkflowRun'];
 type DashboardWorkflowRun = components['schemas']['DashboardWorkflowRun'];
 type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
@@ -212,6 +226,7 @@ type RawWorkflowRun = Pick<
       | 'progress'
     >
   > &
+  Partial<Pick<components['schemas']['ListedWorkflowRun'], 'start_origin'>> &
   Partial<
     Pick<
       DetailRun,
@@ -239,22 +254,6 @@ function normalizeWorkflowWait(wait: WorkflowWait): NormalizedWorkflowWait {
   void sessionId;
   void sessionProvider;
   return { ...normalized, nodeId: `${nodeId}.${bodyWaitId}` };
-}
-
-export function normalizeOrigin(s: string | null | undefined): RunOrigin {
-  if (s === null || s === undefined) return 'unknown';
-  const lower = s.toLowerCase();
-  switch (lower) {
-    case 'web':
-    case 'cli':
-    case 'slack':
-    case 'telegram':
-    case 'discord':
-    case 'github':
-      return lower;
-    default:
-      return 'unknown';
-  }
 }
 
 function readCost(meta: WorkflowRunMetadata | undefined): number | null {
@@ -301,7 +300,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     conversationId: raw.conversation_id ?? null,
     conversationPlatformId: raw.conversation_platform_id ?? null,
     workerPlatformId: raw.worker_platform_id ?? null,
-    origin: normalizeOrigin(raw.platform_type),
+    origin: raw.platform_type ?? null,
     parentRunId: raw.parent_run_id ?? null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
     adoptedBy: raw.adopted_by ?? [],
@@ -355,6 +354,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     workflow: raw.workflow_name,
     itemKey: raw.item_key ?? null,
     itemTitle: raw.item_title ?? null,
+    startOrigin: raw.start_origin,
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     waitingToStart: raw.status === 'pending',
@@ -530,7 +530,10 @@ export interface TextEntry extends EntryFacts {
 /** A stopped item: its card says why and links the run; the server's text holds the commands. */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed'>;
+  stop: Pick<
+    StoppedItem,
+    'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed' | 'cancelled'
+  >;
 }
 
 /**
@@ -539,7 +542,7 @@ export interface StoppedEntry extends EntryFacts {
  */
 export interface RunFailedEntry extends EntryFacts {
   kind: 'run_failed';
-  failure: Pick<RunFailedItem, 'failedIn' | 'failed'>;
+  failure: Pick<RunFailedItem, 'failedIn' | 'failed' | 'restart' | 'resumable'>;
 }
 
 export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
@@ -576,16 +579,16 @@ export function toAttentionEntries(
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
     if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, failed } = item;
+      const { stoppedIn, summary, checkout, limit, refused, failed, cancelled } = item;
       return {
         ...entry,
         kind: item.kind,
-        stop: { stoppedIn, summary, checkout, limit, refused, failed },
+        stop: { stoppedIn, summary, checkout, limit, refused, failed, cancelled },
       };
     }
     if (item.kind === 'run_failed') {
-      const { failedIn, failed } = item;
-      return { ...entry, kind: item.kind, failure: { failedIn, failed } };
+      const { failedIn, failed, restart, resumable } = item;
+      return { ...entry, kind: item.kind, failure: { failedIn, failed, restart, resumable } };
     }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);

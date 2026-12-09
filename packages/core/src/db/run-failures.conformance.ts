@@ -12,6 +12,9 @@ import {
 } from '@archon/workflows/attention-queue';
 import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { readItemOfRun } from '@archon/workflows/item-read';
+import { runFailedLines } from '@archon/workflows/attention-text';
+import { LAUNCH_FAILED_REASON } from '@archon/workflows/schemas/run-terminal-reason';
+import { prHeadRunMetadataSchema } from '@archon/workflows/schemas/resource-start';
 import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
 import { itemDeps, operator, type Harness } from './item-asks.conformance';
@@ -172,6 +175,111 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
     });
     expect(await failures(harness)).toEqual([]);
   });
+
+  withHarness(
+    'a launch failure is listed once whatever its item, until its own restart or abandon',
+    async harness => {
+      const { store } = harness;
+      // As a bound start's launch fails: the pending run, with its error and stop reason.
+      const launchFailed = async (workflow: string, key: string, observes: boolean) => {
+        const id = await createOnItem(harness, workflow, key, observes);
+        await store.failWorkflowRun(id, 'remote could not be read: /private/path', {
+          pendingOnly: true,
+          exitReason: 'launch_failed',
+        });
+        return id;
+      };
+      const observer = await launchFailed('landed', 'pr-7', true);
+      const step = await launchFailed('discoveries', 'pr-7', false);
+      // A launch failure is read from its stop reason: a step's carries no `run_failed` key, the
+      // shape every launch failure written before this rule has.
+      expect((await store.getWorkflowRun(step))?.metadata).not.toHaveProperty('run_failed');
+      const onEnded = await launchFailed('landed', 'pr-8', true);
+      const onOpen = await launchFailed('discoveries', 'pr-9', false);
+      await failOnItem(harness, 'build', 'pr-10');
+      const projectKey =
+        (await readItemOfRun(itemDeps(harness).queue, observer))?.item.projectKey ?? '';
+      for (const key of ['pr-7', 'pr-10'])
+        await store.recordItemMerge({
+          projectKey,
+          key,
+          change: `https://example.test/pull/${key}`,
+          commit: null,
+          at: new Date().toISOString(),
+          via: 'cli',
+          fromRun: null,
+        });
+      await store.recordItemEnd({
+        itemId: (await store.getWorkflowRun(onEnded))?.item_id ?? '',
+        key: 'pr-8',
+        reason: 'Not needed.',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
+      const failedByRef = async () =>
+        Object.fromEntries(
+          (await listed(harness)).map(item => [
+            item.ref,
+            item.kind === 'run_failed' || item.kind === 'stopped' ? item.failed : item.kind,
+          ])
+        );
+      // Each once, as run_failed, by its fixed reason; the ordinary failure on a merged item
+      // stays hidden.
+      const masked = { error: LAUNCH_FAILED_REASON };
+      expect(await failedByRef()).toEqual({
+        [`run-failed:${observer}`]: masked,
+        [`run-failed:${step}`]: masked,
+        [`run-failed:${onEnded}`]: masked,
+        [`run-failed:${onOpen}`]: masked,
+      });
+      // A run started on a pull request's head is started again from its binding: a restart from
+      // its record is refused.
+      await store.updateWorkflowRun(onOpen, {
+        metadata: {
+          // As a `checkout: pr-head` launch records it: it must read as a head.
+          pr_head: prHeadRunMetadataSchema.parse({
+            pr: { repo: { host: 'github.com', path: 'acme/web' }, number: 9 },
+            commit: 'a'.repeat(40),
+            ref: 'refs/pull/9/head',
+          }),
+        },
+      });
+      const restarts = Object.fromEntries(
+        (await listed(harness)).flatMap(item =>
+          item.kind === 'run_failed' ? [[item.failedIn.runId, [item.restart, item.resumable]]] : []
+        )
+      );
+      // Neither has a checkout to resume in: each failed before it was prepared.
+      expect([restarts[step], restarts[onOpen]]).toEqual([
+        ['record', false],
+        ['binding', false],
+      ]);
+      // A step's launch failure names its restart and its dismissal.
+      const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
+      if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');
+      const lines = runFailedLines(stepEntry).join('\n');
+      expect(lines).toContain(`run --supersedes ${step}`);
+      expect(lines).toContain(`abandon ${step}`);
+      expect(lines).not.toContain(`resume ${step}`);
+      // A step of another workflow on the item closes neither.
+      await createOnItem(harness, 'audit', 'pr-7');
+      await createOnItem(harness, 'audit', 'pr-9');
+      expect(Object.keys(await failedByRef()).sort()).toEqual(
+        [observer, step, onEnded, onOpen].map(id => `run-failed:${id}`).sort()
+      );
+      // `run --supersedes` starts a later run of the same workflow on the item; abandon cancels.
+      await createOnItem(harness, 'landed', 'pr-7', true);
+      const restart = await createOnItem(harness, 'discoveries', 'pr-7');
+      await store.cancelWorkflowRun(onOpen);
+      expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
+      // Deleting the restart that closed it does not open it again.
+      await store.cancelWorkflowRun(restart);
+      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await deleteWorkflowRun(restart);
+      expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
+    }
+  );
 
   withHarness(
     'a run with no recorded fact, a scheduled resume or an unknown outcome is not listed',

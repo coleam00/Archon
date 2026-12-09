@@ -2,7 +2,7 @@
  * Plain run, event and conversation fixtures for the workflow-run route tests. They hold no
  * mocks, so they live apart from the harness that registers them.
  */
-import type { DashboardWorkflowRun } from '@archon/core/db/workflows';
+import type { ListedWorkflowRun } from '@archon/core/db/workflows';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { MockWorkflowEvent, MockWorkflowRun } from './api-workflow-runs-harness';
 
@@ -63,23 +63,18 @@ export const MOCK_PENDING_RUN: MockWorkflowRun = {
   status: 'pending',
 };
 
-export function makeDashboardWorkflowRun(run: WorkflowRun): DashboardWorkflowRun {
+export function makeDashboardWorkflowRun(run: WorkflowRun): ListedWorkflowRun {
   return {
     ...run,
     codebase_name: null,
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
     queued_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
   };
 }
 

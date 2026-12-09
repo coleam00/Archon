@@ -596,7 +596,7 @@ describe('formatPausedGateSection', () => {
       surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
     });
 
-    expect(section).toContain('`/archon-workflow approve run-abc [comment]`');
+    expect(section).toContain('`/archon-workflow approve run-abc [text]`');
     expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
   });
 

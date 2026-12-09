@@ -570,7 +570,11 @@ describe('Codex native credential check', () => {
       ...refreshTokens,
     ]);
     for (const process of server.processes) {
-      expect(process.methods).toEqual(['initialize', 'account/read']);
+      // An empty read that needs OpenAI auth also asks whether Codex stores a login.
+      expect(process.methods.filter(method => method !== 'getAuthStatus')).toEqual([
+        'initialize',
+        'account/read',
+      ]);
       expect(process.stdinEnded).toBe(true);
       expect(process.env).toEqual(server.processes[0]?.env);
       expect(process.binary).toBe(server.processes[0]?.binary);
@@ -601,10 +605,16 @@ describe('Codex native credential check', () => {
       state: 'usable',
     },
     {
-      name: 'three empty reads',
+      name: 'a stored login that three reads cannot refresh',
       scripts: [{ account: null }, { account: null }, { account: null }],
       refreshTokens: [false, true, false],
       state: 'unusable',
+    },
+    {
+      name: 'no stored login',
+      scripts: [{ account: null, authMethod: null }],
+      refreshTokens: [false],
+      state: 'not_connected',
     },
     {
       name: 'no OpenAI authentication required after a forced refresh',

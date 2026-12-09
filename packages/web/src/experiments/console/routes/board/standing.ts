@@ -190,7 +190,12 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  return stopReason(stop, `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`);
+  return stopReason(
+    stop,
+    stop.cancelled === true
+      ? `${stage} was cancelled`
+      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`
+  );
 }
 
 /**
@@ -239,9 +244,6 @@ export function startHolder(read: ItemRead): StartWait | null {
   if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused.start);
   return read.standing.state === 'queued' ? itemStartWait(read) : null;
 }
-
-export const runPath = (projectId: string, runId: string): string =>
-  `/console/p/${encodeURIComponent(projectId)}/r/${encodeURIComponent(runId)}`;
 
 /**
  * How a done item ended: its change merged, or the outcome that finished it in `outcomeOf`'s

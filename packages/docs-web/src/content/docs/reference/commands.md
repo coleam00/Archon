@@ -19,12 +19,14 @@ These commands are handled deterministically by the orchestrator — they always
 
 ## Project Management
 
+A command that takes `<id|name>` accepts a project id or its exact, case-sensitive name. A name that more than one project shares is refused with the ids of the projects that share it; name one by id.
+
 | Command | Description |
 |---------|-------------|
 | `/register-project [--folder] <name> <path>` | Register a local directory as a project. A path inside a git repository registers the repository at its root; a path in no repository needs `--folder`, which registers it as a folder project |
-| `/update-project <name> <path>` | Update a project's directory path |
-| `/remove-project <name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused, with nothing removed, while a run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
-| `/setproject <name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
+| `/update-project <id\|name> <path>` | Update a project's directory path |
+| `/remove-project <id\|name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused, with nothing removed, while a run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
+| `/setproject <id\|name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
 | `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through `manage_run`, CLI or Web controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
 
 ## Workflows
@@ -33,8 +35,8 @@ These commands are handled deterministically by the orchestrator — they always
 |---------|-------------|
 | `/workflow list` | Show available workflows |
 | `/workflow reload` | Reload workflow definitions |
-| `/workflow status` | Show active workflows |
-| `/workflow get <id>` | Show one run, whatever its status |
+| `/workflow status` | Show active workflows, each with what it needs and the commands that answer it, the same lines as [`archon workflow status`](/reference/cli/#workflow-status) |
+| `/workflow get <id>` | Show one run, whatever its status, with what it needs and the commands that answer it |
 | `/workflow cancel [id]` | Cancel a running workflow, or a pending one before it starts (default: this conversation's). A pending run that no process on this machine holds is cancelled directly; a starter on another machine that shares the database is not seen ([`workflow cancel`](/reference/cli/#workflow-cancel)). A running run whose owner does not answer is refused; check the recorded host and pid, verify the owner has stopped, then use `/workflow abandon <id>` |
 | `/workflow resume <id>` | Resume a failed, paused or killed run (re-runs, skipping completed nodes) |
 | `/workflow abandon <id>` | Discard a run (running, paused, or failed) and attempt removal of the worktree it created, keeping the branch. Owner warnings retain the checkout: inspect it (`lsof` when output is still held), resolve the warning, then run abandon again on the cancelled run to retry removal. A silent descendant also retains its checkout and the selected root's checkout, even if the root's owner stopped; each descendant needs its own owner check. If the selected sub-run has no answering endpoint, cancellation succeeds but its subtree's owned checkouts remain: silence does not prove the enclosing execution stopped. Inspect the owning execution and stop or abandon it only if you intend to stop its whole scope; repeated child-only abandonment may still retain the checkouts. |

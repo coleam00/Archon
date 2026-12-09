@@ -46,6 +46,7 @@ const mockFindOrCreateUser = mock(async (_platform: string, platformUserId: stri
   updated_at: new Date(),
 }));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
 }));
 
@@ -127,7 +128,6 @@ mock.module('@archon/core', () => ({
   isPerUserGitHubEnabled: () => false,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: noopLogger,
-  isPerUserProviderKeysEnabled: () => false,
   persistProviderApiKey: mock(async () => ({})),
   InvalidProviderKeyError: class InvalidProviderKeyError extends Error {},
   listUserProviderKeys: mock(async () => []),
@@ -166,8 +166,6 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   getArchonHome: () => '/tmp/.archon',
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    `/tmp/.archon/workspaces/${owner}/${repo}/artifacts/runs/${runId}`,
 }));
 
 mockAllWorkflowModules();
@@ -416,6 +414,41 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
       body: JSON.stringify({ aliases: { fast: { provider: 'claude', model: 'haiku' } } }),
     });
     expect(res.status).toBe(400);
+  });
+
+  test('@ alone as alias → 400 with the shared message', async () => {
+    const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ aliases: { '@': { provider: 'claude', model: 'haiku' } } }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
+    );
+    expect(mockSetAliases).not.toHaveBeenCalled();
+  });
+
+  test('an @ alias saved before the rule tightened can still be removed', async () => {
+    const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ aliases: { '@': null } }),
+    });
+    expect(res.status).toBe(200);
+    expect(mockSetAliases).toHaveBeenCalledWith('user-from-alice', { '@': null });
+  });
+
+  test('an unset of any other bad alias name is still refused', async () => {
+    for (const name of ['small', 'planner']) {
+      const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+        method: 'PATCH',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ aliases: { [name]: null } }),
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(mockSetAliases).not.toHaveBeenCalled();
   });
 
   test('null unsets an alias', async () => {

@@ -340,17 +340,20 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
     unknown,
   ]);
   const card = (entry: StoppedEntry) => root.querySelector(`[data-attention-entry="${entry.ref}"]`);
-  const step = (key: string, workflow = '<workflow>') =>
-    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`;
+  // The next stage, or the end of the item, each in the item's own project.
+  const step = (key: string, workflow = '<workflow>') => [
+    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`,
+    `archon workflow end --item '${key}' --cwd '/work/web' -- <reason>`,
+  ];
   for (const [entry, why, commands] of [
     [failed, 'provider stream ended before settled', ['archon workflow run --supersedes run-1']],
     [
       refused,
       'the start of attend was refused (launch preparation failed)',
-      ['archon trigger inspect receipt-1', step('issue-300')],
+      ['archon trigger inspect receipt-1', ...step('issue-300')],
     ],
-    [unfollowed, 'nothing followed', [step('issue-301')]],
-    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", [step("it'\\''s", "'fix'")]],
+    [unfollowed, 'nothing followed', step('issue-301')],
+    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", step("it'\\''s", "'fix'")],
     // Only a resume or an abandon closes it, on the run's page.
     [unknown, 'resume or abandon it on its page', []],
   ] as const) {
@@ -381,6 +384,8 @@ test('a failed run that observes its item says why, offers resume and abandon, a
       failure: {
         failedIn: { runId: 'run-4', workflow: 'inspect' },
         failed: { error: "Bash node 'review' failed: the provider refused the request" },
+        restart: 'record',
+        resumable: true,
       },
     },
   ]);
@@ -389,7 +394,7 @@ test('a failed run that observes its item says why, offers resume and abandon, a
   expect(card?.textContent).toContain(
     "inspect failed: Bash node 'review' failed: the provider refused the request"
   );
-  expect(card?.textContent).toContain('the item did not stop');
+  expect(card?.textContent).toContain('No stop on the item shows this failure');
   expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
     'Resume',
     'Abandon',
@@ -398,6 +403,33 @@ test('a failed run that observes its item says why, offers resume and abandon, a
     'archon workflow run --supersedes run-4',
   ]);
   expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
+});
+
+test("a launch failure on a pull request's head offers only what the engine accepts", async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    ...facts
+  } = stopped('run-6', 'issue-304', { workflow: 'review' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      ref: 'run-failed:run-6',
+      kind: 'run_failed',
+      failure: {
+        failedIn: { runId: 'run-6', workflow: 'review' },
+        failed: { error: 'launch failed before the first node' },
+        restart: 'binding',
+        resumable: false,
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="run-failed:run-6"]');
+  expect(card?.textContent).toContain('a new event its binding matches');
+  expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
+    'Abandon',
+  ]);
+  expect(card?.querySelectorAll('code')).toHaveLength(0);
 });
 
 test('a failed run on no item says nothing else shows it', async () => {
@@ -416,13 +448,15 @@ test('a failed run on no item says nothing else shows it', async () => {
       failure: {
         failedIn: { runId: 'run-5', workflow: 'nightly' },
         failed: { error: "Script node 'sync' failed: exit 1" },
+        restart: 'record',
+        resumable: true,
       },
     },
   ]);
   const card = root.querySelector('[data-attention-entry="run-failed:run-5"]');
   expect(card?.textContent).toContain("nightly failed: Script node 'sync' failed: exit 1");
   expect(card?.textContent).toContain('It ran on no item');
-  expect(card?.textContent).not.toContain('the item did not stop');
+  expect(card?.textContent).not.toContain('No stop on the item');
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {

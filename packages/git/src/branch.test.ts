@@ -161,7 +161,7 @@ describe('git utilities', () => {
       expect(denied.status).toBe('unavailable');
       if (denied.status === 'unavailable') {
         expect(denied.evidence).toContain('exited with code 128');
-        expect(denied.evidence).toContain('*** denied');
+        expect(denied.evidence).toContain('[REDACTED] denied');
         expect(denied.evidence).not.toContain('private-token');
       }
       expect(process.env.ARCHON_GIT_PASSWORD).toBeUndefined();
