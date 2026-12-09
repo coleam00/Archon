@@ -28,6 +28,7 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 
@@ -45,6 +46,39 @@ async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<
   }
 }
 
+/** A notice for the run, as `archon workflow notice` records it: through the store the install selects. */
+async function emitRunNotice(
+  input: Parameters<typeof import('@archon/workflows/workflow-notice').emitWorkflowNotice>[1]
+): Promise<void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { emitWorkflowNotice } = await import('@archon/workflows/workflow-notice');
+  const { closeDatabase } = await import('@archon/core/db/connection');
+  try {
+    await emitWorkflowNotice((await createCliWorkflowHost()).deps.store, input);
+  } finally {
+    await closeDatabase();
+  }
+}
+
+/**
+ * What the run is told before a node's call sleeps on a forge rate limit: the refused
+ * attempt as an audit event, with `limitWait.until`, and a notice, which `workflow status`
+ * and the attention stream show. Either failing throws, so the host does not wait.
+ */
+async function announceLimitWait(
+  refused: ForgeOperationAudit,
+  runId: string,
+  context: ForgeCommandContext
+): Promise<void> {
+  await (context.dependencies.audit ?? persistAudit)(refused, runId);
+  await (context.dependencies.notice ?? emitRunNotice)({
+    runId,
+    node: readCallingNode(runId, context.env).nodePath,
+    text: `Waiting on a forge rate limit (${refused.operation}); archon forge sends it again at ${refused.limitWait?.until ?? 'the reset'}.`,
+    labels: {},
+  });
+}
+
 interface ForgeCommandOptions {
   data?: string;
   dataFile?: string;
@@ -57,6 +91,7 @@ interface ForgeCommandDependencies {
   readConfig?: (configPath: string) => Promise<unknown>;
   sourcePlugins?: readonly SourcePlugin[];
   audit?: typeof persistAudit;
+  notice?: typeof emitRunNotice;
   recordMerge?: typeof recordRunMerge;
   recordChange?: typeof recordRunChange;
   write?: typeof writeJsonLine;
@@ -251,13 +286,13 @@ async function dispatchRequest(
     // Repo scope may supply the credential named by trusted user config. It
     // cannot replace executable discovery or the plugin's runtime identity.
     credentialEnv: context.env,
-    // A node's call refused by a rate limit is waited out and resent once; the refused
-    // attempt is recorded first, so the run shows what it waits on. Any other call gets the
-    // refusal at once: whoever is at the terminal decides whether to wait.
+    // A node's call refused by a rate limit is waited out and resent once; the run is told
+    // first what it waits on. Any other call gets the refusal at once: whoever is at the
+    // terminal decides whether to wait.
     ...(waitingRun
       ? {
           onLimitWait: (refused: ForgeOperationAudit) =>
-            (context.dependencies.audit ?? persistAudit)(refused, waitingRun),
+            announceLimitWait(refused, waitingRun, context),
         }
       : {}),
   });

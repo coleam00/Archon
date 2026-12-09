@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -483,12 +483,22 @@ describe('a merge the forge refused as rate limited', () => {
    * Without `audit`, the real persistAudit writes through a spied persistWorkflowEvent, so
    * what the run stores is what is checked; `sleep` records what was stored before it.
    */
-  async function merge(env: NodeJS.ProcessEnv) {
+  async function merge(
+    env: NodeJS.ProcessEnv,
+    notice: (input: {
+      runId: string;
+      node: string | null;
+      text: string;
+    }) => Promise<void> = async input => {
+      notices.push(input);
+    }
+  ) {
     const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-limit-cli-')));
     const calls = join(directory, 'calls');
     const output: unknown[] = [];
     const stored: { data?: Record<string, unknown> }[] = [];
     const storedBeforeWait: number[] = [];
+    const noticedBeforeWait: number[] = [];
     const waits: number[] = [];
     const persist = spyOn(workflowEvents, 'persistWorkflowEvent').mockImplementation(
       async event => {
@@ -523,6 +533,7 @@ describe('a merge the forge refused as rate limited', () => {
               sleep: async ms => {
                 waits.push(ms);
                 storedBeforeWait.push(stored.length);
+                noticedBeforeWait.push(notices.length);
               },
             }),
           env: { HOME: directory, ARCHON_HOME: directory, ...env },
@@ -530,29 +541,51 @@ describe('a merge the forge refused as rate limited', () => {
             output.push(value);
           },
           recordMerge: async () => 'no_item',
+          notice,
         }
       );
       const audits = stored.map(event => event.data ?? {});
-      return { code, output, audits, waits, storedBeforeWait, calls: callLines(calls) };
+      return {
+        code,
+        output,
+        audits,
+        waits,
+        storedBeforeWait,
+        noticedBeforeWait,
+        calls: callLines(calls),
+      };
     } finally {
       persist.mockRestore();
       close.mockRestore();
     }
   }
+  let notices: Record<string, unknown>[] = [];
+  beforeEach(() => {
+    notices = [];
+  });
   const callLines = (file: string): number =>
     readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
 
   test("a node's call is waited out and lands on the resend, with the wait stored first", async () => {
-    const { code, output, audits, waits, storedBeforeWait, calls } = await merge({
-      WORKFLOW_ID: 'limited-run',
-      ARCHON_NODE_EXECUTION: node,
-    });
+    const { code, output, audits, waits, storedBeforeWait, noticedBeforeWait, calls } = await merge(
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node }
+    );
     expect(code).toBe(0);
     expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
     expect(calls).toBe(2);
     expect(waits).toEqual([30 * 60_000 + 2_000]);
-    // The refused attempt, with when it is resent, was stored before the wait began.
+    // The refused attempt, with when it is resent, was stored before the wait began, and the
+    // run was told by a notice, which `workflow status` and the attention stream show.
     expect(storedBeforeWait).toEqual([1]);
+    expect(noticedBeforeWait).toEqual([1]);
+    expect(notices).toEqual([
+      {
+        runId: 'limited-run',
+        node: 'land',
+        text: 'Waiting on a forge rate limit (pr.merge); archon forge sends it again at 2099-01-01T00:00:02.000Z.',
+        labels: {},
+      },
+    ]);
     expect(audits).toHaveLength(2);
     expect(audits[0]).toMatchObject({
       integration: 'forge',
@@ -563,6 +596,19 @@ describe('a merge the forge refused as rate limited', () => {
     expect(audits[1]).toMatchObject({ operation: 'pr.merge', result: { ok: true } });
     expect(audits[1].limitWait).toBeUndefined();
     expect(audits[0].operationId).toBe(audits[1].operationId);
+  });
+
+  test('a wait the run cannot be told of is not taken', async () => {
+    const { code, output, waits, calls } = await merge(
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
+      async () => {
+        throw new Error('Run limited-run has emitted 50 notices');
+      }
+    );
+    expect(code).toBe(1);
+    expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
   });
 
   test.each([
