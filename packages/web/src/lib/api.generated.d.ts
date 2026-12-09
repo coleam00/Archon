@@ -9725,6 +9725,11 @@ export interface components {
           commit: string;
           ref: string;
         } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
+        }[];
       }[];
       queued: {
         requestId: string;
@@ -11189,6 +11194,11 @@ export interface components {
           commit: string;
           ref: string;
         } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
+        }[];
       }[];
       queued: {
         requestId: string;

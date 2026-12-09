@@ -350,10 +350,15 @@ bindings:
     expect(read.questions).toMatchObject([stop]);
   });
 
+  // Once the healthy stage moves the item on, the stop of the run is no longer its newest step:
+  // the item read keeps the refusal and the incomplete hand-off, and attention names the file.
   test('a broken binding beside a healthy one is listed on the item after the healthy stage moves it on', async () => {
     const fixture = await makeFixture(track, 'sibling');
     fixture.bind('build-after-plan', RUN_ENDED);
     fixture.bind('gone-after-plan', RUN_ENDED, { workflowName: 'missing-stage' });
+    const broken = join(fixture.archonHome, 'triggers', 'broken.json');
+    writeFileSync(broken, '{ not json');
+    const unread = [{ file: broken, fix: expect.stringContaining(broken) }];
 
     await fixture.cli(route.run, runOn('stage-a', 'issue-1', 'p', 'i'));
     await fixture.settle();
@@ -371,9 +376,17 @@ bindings:
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
     ) as { items: { kind: string }[] };
     expect(attention.items.find(item => item.kind === 'refused_start')).toMatchObject(refused);
+    expect(attention.items.find(item => item.kind === 'unread_trigger_files')).toMatchObject({
+      files: unread,
+    });
     const read = itemReadSchema.parse(
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
     expect(read.questions.find(item => item.kind === 'refused_start')).toMatchObject(refused);
+    expect(read.runs.find(run => run.id === planRun?.id)).toMatchObject({
+      handOffIncomplete: unread,
+    });
+    const text = await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1']);
+    expect(text).toContain(`${broken}: `);
   });
 });

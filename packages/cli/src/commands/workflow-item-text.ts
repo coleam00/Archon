@@ -21,6 +21,7 @@ import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause'
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
+import { handOffIncompleteLines } from '@archon/workflows/attention-text';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
@@ -176,6 +177,8 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
         run.heldBehind
       )
     );
+  if (run.handOffIncomplete)
+    lines.push(...handOffIncompleteLines(run.handOffIncomplete).map(line => `            ${line}`));
   return lines;
 }
 
