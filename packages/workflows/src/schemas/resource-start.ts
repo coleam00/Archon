@@ -35,7 +35,8 @@ export {
   preparedWorkflowLaunchSchema,
   type PreparedWorkflowLaunch,
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
-  AdmissionCheckoutGuardError,
+  AdmissionMetadataError,
+  admissionMetadata,
   readAdmissionCheckoutGuard,
 } from './prepared-launch';
 

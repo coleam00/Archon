@@ -17,6 +17,7 @@ import {
   persistedEvents,
 } from '../../../test-utils';
 import { executeDagWorkflow } from '../../../../dag-executor';
+import { limitFailureProvider } from '../../../../node-record-reader';
 import type { DagNode } from '../../../../schemas';
 import type { WorkflowConfig, WorkflowDeps } from '../../../../deps';
 import type { IWorkflowStore } from '../../../../store';
@@ -131,6 +132,20 @@ export function setupCreditExhaustionTests() {
     rateLimitedQuery,
     withShortRetryDelays,
   };
+}
+
+/** The provider the usage-limit wait on `nodeId` waits for, read from the recorded failures. */
+function limitedProvider(
+  store: ReturnType<typeof createMockStore>,
+  runId: string,
+  nodeId: string
+): string | undefined {
+  const failures = persistedEvents(store).flatMap(event =>
+    event.event_type === 'node_failed'
+      ? [{ step_name: event.step_name ?? null, data: event.data ?? {} }]
+      : []
+  );
+  return limitFailureProvider(new Map([[runId, failures]]), runId, nodeId);
 }
 
 export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExhaustionTests>) {
@@ -341,6 +356,46 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       expect.objectContaining({ kind: 'quota', nodeId: 'refine', resumeAt: resetAt }),
       { kind: 'started', stepName: 'refine' }
     );
+    expect(limitedProvider(store, 'credit-wait-group-run', 'refine')).toBe('claude');
+  });
+
+  it('a nested loop group forwards the body provider of the limit it waits for', async () => {
+    const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    fixture.useQuery(fixture.quotaExhaustedQuery(resetAt));
+    const store = createMockStore();
+    const group = (id: string, nodes: DagNode[]) =>
+      ({
+        id,
+        kind: 'loop_group',
+        loop_group: { until: 'DONE', max_iterations: 2, nodes },
+      }) as DagNode;
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        conversationId: 'conv-credit',
+        cwd: fixture.testDir,
+        workflow: {
+          name: 'credit-wait-nested-group',
+          nodes: [
+            group('outer', [
+              group('inner', [
+                { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } },
+              ]),
+            ]),
+          ],
+        },
+        workflowRun: makeWorkflowRun('credit-wait-nested-run'),
+        config: fixture.quotaConfig(),
+      })
+    );
+
+    expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
+      'credit-wait-nested-run',
+      expect.objectContaining({ kind: 'quota', nodeId: 'outer', resumeAt: resetAt }),
+      { kind: 'started', stepName: 'outer' }
+    );
+    expect(limitedProvider(store, 'credit-wait-nested-run', 'outer')).toBe('claude');
   });
 
   it('waits when a loop-group body node failed reading the limited node output', async () => {
