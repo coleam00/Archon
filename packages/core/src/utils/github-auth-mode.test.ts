@@ -84,6 +84,5 @@ describe('selectGitHubAuthMode', () => {
     const mode = selectGitHubAuthMode(env);
     if (mode.kind !== 'conflict') throw new Error(`expected a conflict, got ${mode.kind}`);
     expect(mode.message).toContain(`PAT mode (${key})`);
-    expect(mode.message).not.toContain('secret-');
   });
 });

@@ -93,12 +93,13 @@ export type HostForgeOptions = HostForgeDiscovery & { credentialEnv: NodeJS.Proc
 
 /**
  * A long-lived host's forge config, for a reader that keeps running while the operator edits
- * it. `use(target, run, served)` runs `run` with the config read on first use, shared and kept
- * (`discoveryOnce`). A use that `served` says failed marks its target, such as the forge host
- * or remote it asked about: that target's next use reads the config again, and when that use
- * is served the fresh config replaces the kept one. Other targets keep using the kept config,
- * so a repair the operator makes for one target is picked up without a restart, and a file
- * that is mid-edit or broken does not reach the targets that work.
+ * it. `use(target, read)` runs one whole read about `target`, such as the forge host or remote
+ * it asks about, on one config: the one read on first use, shared and kept (`discoveryOnce`).
+ * The read worked only when it returns `ok: true`. A read that throws or returns `ok: false`
+ * marks its target: that target's next read uses a freshly read config, and that config
+ * replaces the kept one only when that whole read works. Other targets keep using the kept
+ * config, so a repair the operator makes for one target is picked up without a restart, and
+ * a file that is mid-edit or broken does not reach the targets that work.
  */
 export function keptForgeConfig(
   env: NodeJS.ProcessEnv,
@@ -106,22 +107,31 @@ export function keptForgeConfig(
     readConfig: (configPath: string) => Promise<unknown>;
     credentialEnv: NodeJS.ProcessEnv;
   }
-): <R>(
+): <R extends { ok: boolean }>(
   target: string,
-  run: (options: HostForgeOptions) => Promise<R>,
-  served: (result: R) => boolean
+  read: (options: HostForgeOptions) => Promise<R>
 ) => Promise<R> {
-  const read = async (): Promise<HostForgeOptions> => ({
+  const readFresh = async (): Promise<HostForgeOptions> => ({
     ...(await hostForgeDiscovery(env, { readConfig: options.readConfig })),
     credentialEnv: options.credentialEnv,
   });
-  let kept = discoveryOnce(read);
+  let kept = discoveryOnce(readFresh);
   const refused = new Set<string>();
-  return async (target, run, served) => {
+  return async <R extends { ok: boolean }>(
+    target: string,
+    read: (options: HostForgeOptions) => Promise<R>
+  ): Promise<R> => {
     const fresh = refused.has(target);
-    const config = fresh ? await read() : await kept();
-    const result = await run(config);
-    if (!served(result)) refused.add(target);
+    let config: HostForgeOptions;
+    let result: R;
+    try {
+      config = fresh ? await readFresh() : await kept();
+      result = await read(config);
+    } catch (err) {
+      refused.add(target);
+      throw err;
+    }
+    if (!result.ok) refused.add(target);
     else if (fresh) {
       refused.delete(target);
       kept = () => Promise.resolve(config);

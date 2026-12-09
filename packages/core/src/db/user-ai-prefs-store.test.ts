@@ -23,6 +23,7 @@ mock.module('@archon/paths', () => ({
 
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import { ALIAS_NAME_RULE } from '@archon/workflows/model-validation';
 import {
   getUserAiPrefs,
   getUserAiPrefsWithProblems,
@@ -168,6 +169,16 @@ describe('user-ai-prefs-store', () => {
         expect(shown).not.toContain('secret-model');
       }
     );
+
+    test('an alias name that breaks the rule is refused with the rule, not the name', async () => {
+      const row = prefsRow({
+        aliases: JSON.stringify({ '@': { provider: 'claude', model: 'opus' } }),
+      });
+      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+      expect(error.problem).toContain(ALIAS_NAME_RULE);
+    });
   });
 
   test.each([
@@ -256,11 +267,13 @@ describe('user-ai-prefs-store', () => {
     const opus = { provider: 'claude', model: 'opus' };
     mockQuery.mockResolvedValueOnce(
       createQueryResult([
-        prefsRow({ aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@broken': {} }) }),
+        prefsRow({
+          aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@': opus, '@broken': {} }),
+        }),
       ])
     );
     const dropped = await setUserAliases(USER, { '@broken': null });
-    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed'] });
+    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed', '@'] });
     const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
     expect(JSON.parse(params[2] as string)).toEqual({ '@keep': opus });
   });

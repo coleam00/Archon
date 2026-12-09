@@ -32,7 +32,11 @@ const MIN_PROCESS_SECRET_LENGTH = 8;
  */
 const registeredSecrets = new Set<string>();
 
-/** Mask `value` everywhere this process writes or captures text, from now on. */
+/**
+ * Mask `value` everywhere this process writes or captures text, from now on. A new GitHub
+ * token source also gets a case in `packages/server/src/token-hygiene.test.ts` (or the CLI's),
+ * which proves its path prints nothing of it.
+ */
 export function registerSecret(value: string): void {
   if (value.length >= MIN_PROCESS_SECRET_LENGTH) registeredSecrets.add(value);
 }

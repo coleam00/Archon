@@ -161,6 +161,12 @@
         }
       }
     },
+    // An IN list in the database layer takes its placeholders from sqlInList, which numbers
+    // them by pushing each value: a hand-built list counts an offset that can bind the wrong value.
+    {
+      "includes": ["packages/core/src/db/**", "!packages/core/src/db/sql-in-list.ts"],
+      "plugins": ["./packages/core/src/db/sql-in-list.grit"]
+    },
     // The console owns its API and reactive state instead of a second data layer.
     {
       "includes": ["packages/web/src/experiments/console/**"],
