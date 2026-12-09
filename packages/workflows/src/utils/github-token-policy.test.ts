@@ -261,12 +261,14 @@ describe('a scrubbed run against stored logins', () => {
   });
 
   test("after git uses Archon's credential, no host helper stores it", () => {
-    // A host helper that records every `store`, set the way the macOS keychain is.
+    // A host helper that records every `store`, set the way the macOS keychain is. It names
+    // the file through $HOME: a Windows path in the quoted value would be read as git config
+    // escapes (`\a`) and git would reject the whole file.
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-store-home-')));
     const stored = join(home, 'stored');
     writeFileSync(
       join(home, '.gitconfig'),
-      `[credential]\n\thelper = "!f() { test \\"$1\\" = store && cat > '${stored}'; exit 0; }; f"\n`
+      '[credential]\n\thelper = "!f() { test \\"$1\\" = store && cat > \\"$HOME/stored\\"; exit 0; }; f"\n'
     );
     const host: NodeJS.ProcessEnv = {
       PATH: process.env.PATH,

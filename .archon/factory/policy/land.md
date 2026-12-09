@@ -2,7 +2,7 @@
 
 A change that our checks approved and the host cleared lands without an ask when all of these hold. When any one does not, or you cannot establish it, it is an ask.
 
-- **Checks.** Every project check at the head commit passed or was skipped by design, and the head is the commit our checks approved.
+- **Checks.** Every project check at the head commit passed or was skipped by design, and the head is the commit our checks approved, or differs from it only by merges of `dev` that leave the change's own lines unchanged.
 - **It merges.** It merges cleanly with the branch it targets.
 - **Size and reach.** Small enough that one reader can hold the whole change, and it touches one concern. Judge it by what the change does and how many places it reaches, not by a line count. From changes that landed here:
   - Small: one condition fixed in one Console component, with its tests (PR 6485). One more place a resolver looks, plus the docs pages that name the lookup order (PR 6531). A helper applied at eight call sites with their tests.
