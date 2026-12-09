@@ -13,7 +13,7 @@ import { createLogger } from '@archon/paths';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { runGit, sampleCheckout } from './checkout-observation';
 import type { WorkflowConfig } from './deps';
-import { resolveRunRemote } from './run-dispatch';
+import { resolveRunRemote } from './run-remote';
 import { resultCommitFromSample } from './run-result';
 import { type ChangeSize, recordedChangeSize } from './schemas/change-size';
 import type { WorkflowRun } from './schemas/workflow-run';

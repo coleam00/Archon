@@ -1,5 +1,5 @@
 import { resolveRunExecutionMode, type RunExecutionMode } from './container-context';
-import { chooseRemote, getDefaultBranch, type RemoteChoice, toRepoPath } from '@archon/git';
+import { getDefaultBranch, toRepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { requireProvider } from '@archon/provider-contract';
 import type { IWorkflowPlatform, WorkflowConfig, WorkflowDeps } from './deps';
@@ -11,6 +11,7 @@ import { hasRunModelOverrides, runOverrideAppliesToRef, selectModelRef } from '.
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from './run-ai-configuration';
 import { providerConflictMessage } from './node-model-resolution';
 import { isFolderCodebase } from './run-paths';
+import { resolveRunRemote } from './run-remote';
 import { prepareRunAiConfiguration, type PreparedRunAiConfiguration } from './run-preflight';
 import { runProjectConfigRoot } from './workflow-source/load';
 import type {
@@ -377,18 +378,6 @@ async function prepareDispatchAiConfiguration(
     aiConfigurationRun: recorded ? preCreatedRun : (adoptedAiRun ?? undefined),
     ...(recorded ? { inheritAiConfiguration: true } : {}),
   });
-}
-
-/**
- * The remote a run reads its landing branch from: the configured `worktree.remote`, else the
- * repository's own choice (`chooseRemote`), which may be none or ambiguous. Throws on a git error.
- */
-export async function resolveRunRemote(
-  config: Pick<WorkflowConfig, 'remote'>,
-  cwd: string
-): Promise<RemoteChoice> {
-  if (config.remote) return { kind: 'remote', name: config.remote };
-  return chooseRemote(toRepoPath(cwd));
 }
 
 async function resolveBaseBranch(
