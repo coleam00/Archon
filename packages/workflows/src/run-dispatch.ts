@@ -29,6 +29,7 @@ import {
   readContinuationMode,
   readRunDispatchMetadata,
   readSubrunMetadata,
+  type ContinuationMode,
   type RunDispatchMetadata,
 } from './schemas';
 import type { JsonValue } from './output-ref';
@@ -315,6 +316,23 @@ async function refuseContainerResumeWithoutBackend(
   return undefined;
 }
 
+/** A caller may restate a pre-created run's continuation, but never contradict it. */
+function assertCallerMatchesRecord(
+  opts: ExecuteWorkflowOptions,
+  preCreatedRun: NonNullable<ExecuteWorkflowOptions['preCreatedRun']>,
+  recordedMode: ContinuationMode
+): void {
+  if (
+    opts.adoptedFromRunId !== undefined &&
+    opts.adoptedFromRunId !== preCreatedRun.adopted_from_run_id
+  ) {
+    throw new Error('Caller ancestor conflicts with recorded continuation ancestor.');
+  }
+  if (opts.continuationMode !== undefined && opts.continuationMode !== recordedMode) {
+    throw new Error('Caller mode conflicts with recorded continuation mode.');
+  }
+}
+
 async function findAdoptedAiRun(
   deps: WorkflowDeps,
   opts: ExecuteWorkflowOptions,
@@ -323,17 +341,7 @@ async function findAdoptedAiRun(
 ) {
   const { preCreatedRun } = opts;
   const recordedMode = readContinuationMode(preCreatedRun?.metadata) ?? CONTINUATION_MODES.adopt;
-  if (preCreatedRun) {
-    if (
-      opts.adoptedFromRunId !== undefined &&
-      opts.adoptedFromRunId !== preCreatedRun.adopted_from_run_id
-    ) {
-      throw new Error('Caller ancestor conflicts with recorded continuation ancestor.');
-    }
-    if (opts.continuationMode !== undefined && opts.continuationMode !== recordedMode) {
-      throw new Error('Caller mode conflicts with recorded continuation mode.');
-    }
-  }
+  if (preCreatedRun) assertCallerMatchesRecord(opts, preCreatedRun, recordedMode);
   if (isContinuation || recorded) return undefined;
   // A restart replaying a run's record restores that run's AI configuration, whatever
   // checkout it adopts.
