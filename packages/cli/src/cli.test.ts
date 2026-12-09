@@ -2455,7 +2455,7 @@ describe('receipt policies in the CLI host', () => {
         id: 'slack',
         displayName: 'Fixture',
         version: '1',
-        capabilities: { defaultWorkflowDispatch: 'background' },
+        capabilities: {},
         policy: { workspaceRetention: 'retain' },
       },
     };

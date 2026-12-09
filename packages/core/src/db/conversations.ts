@@ -141,9 +141,16 @@ export async function getOrCreateConversation(
   return created.rows[0];
 }
 
+/**
+ * Update a conversation. With `whileProject`, the update applies only while the conversation
+ * still names that project, and is skipped otherwise: a run's checkout can be bound long after
+ * the message that started it, by which time the conversation may have been switched to
+ * another project, whose binding an old run must not overwrite.
+ */
 export async function updateConversation(
   id: string,
-  updates: UpdateConversationInput
+  updates: UpdateConversationInput,
+  { whileProject }: { whileProject?: string } = {}
 ): Promise<void> {
   assertPublicConversation(id);
   const fields: string[] = [];
@@ -174,16 +181,24 @@ export async function updateConversation(
   const dialect = getDialect();
   fields.push(`updated_at = ${dialect.now()}`);
   values.push(id);
+  let where = `id = $${String(i++)}`;
+  if (whileProject !== undefined) {
+    where += ` AND codebase_id = $${String(i)}`;
+    values.push(whileProject);
+  }
 
   const result = await pool.query(
-    `UPDATE remote_agent_conversations SET ${fields.join(', ')} WHERE id = $${String(i)}`,
+    `UPDATE remote_agent_conversations SET ${fields.join(', ')} WHERE ${where}`,
     values
   );
 
-  if (result.rowCount === 0) {
-    getLog().error({ conversationId: id, fields, updates }, 'db.conversation_update_not_found');
-    throw new ConversationNotFoundError(id);
+  if (result.rowCount > 0) return;
+  if (whileProject !== undefined) {
+    getLog().info({ conversationId: id, fields, whileProject }, 'db.conversation_update_skipped');
+    return;
   }
+  getLog().error({ conversationId: id, fields, updates }, 'db.conversation_update_not_found');
+  throw new ConversationNotFoundError(id);
 }
 
 /**
