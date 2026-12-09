@@ -26,8 +26,13 @@ describe('collectRunModelOverrides', () => {
       ok: false,
       error: 'Every model binding needs both a name and a model spec.',
     });
-    expect(collectRunModelOverrides([{ id: 1, name: 'tiny', spec: 'x' }])).toMatchObject({
+    expect(collectRunModelOverrides([{ id: 1, name: 'planner', spec: 'x' }])).toEqual({
       ok: false,
+      error: "Alias name 'planner' must be '@' followed by a name (e.g. '@planner').",
+    });
+    expect(collectRunModelOverrides([{ id: 1, name: '@', spec: 'x' }])).toEqual({
+      ok: false,
+      error: "Alias name '@' must be '@' followed by a name (e.g. '@fast').",
     });
     expect(
       collectRunModelOverrides([

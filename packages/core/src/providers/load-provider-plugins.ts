@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import {
   isMaintainedProviderPlugin,
   isProviderReceipt,
+  pluginExecutableFile,
   type ProviderReceipt,
 } from '@archon/plugin-manifest';
 import { receiptPath } from '@archon/plugin-manifest/store';
@@ -78,9 +79,8 @@ function loadProviderReceipt(
     warn('descriptor id does not match the manifest executable');
     return undefined;
   }
-  const executable = receipt.files.find(file =>
-    [receipt.manifest.executable, `${receipt.manifest.executable}.exe`].includes(file.path)
-  );
+  const fileName = pluginExecutableFile(receipt.manifest, process.platform);
+  const executable = receipt.files.find(file => file.path === fileName);
   if (!executable) {
     warn('receipt does not own its executable');
     return undefined;

@@ -232,6 +232,17 @@ export interface LoopGateRunMetadata {
 }
 
 /**
+ * The decisions a gate's author declared, or undefined for an approve/reject gate. The
+ * one predicate both the refusal of an undeclared answer and every surface's advice read.
+ */
+export function authoredGateDecisions(
+  approval: ApprovalContext
+): NonNullable<ApprovalContext['decisions']> | undefined {
+  if (approval.type !== 'approval' && approval.type !== undefined) return undefined;
+  return approval.decisionsAuthored === true ? approval.decisions : undefined;
+}
+
+/**
  * True when the run's current approval gate has already been resolved
  * (approved, or rejected with a staged on_reject rework) and the run is
  * paused only while awaiting resume. Guards double-approve/reject, and keeps a

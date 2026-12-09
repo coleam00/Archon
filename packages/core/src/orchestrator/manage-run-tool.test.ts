@@ -3,6 +3,8 @@ import type { RunActor } from '../operations/run-authorization';
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import type { ListedWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { pausedAttentionWait, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runAttentionLines } from '@archon/workflows/attention-text';
+import { AUTHORED_DECISIONS_GATE_RUN, RUN_ATTENTION_CASES } from '@archon/workflows/test-utils';
 import type {
   ApprovalOperationResult,
   RejectionOperationResult,
@@ -331,14 +333,18 @@ describe('manage_run — reads', () => {
   test('get with no match in the project says so', async () => {
     mockFindByPrefix.mockResolvedValue([]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
-    expect(await tool.handler({ action: 'get', runId: 'r1abcdef' })).toContain('no run found');
+    expect(await tool.handler({ action: 'get', runId: 'r1abcdef' })).toBe(
+      "No workflow run 'r1abcdef' in this project."
+    );
   });
 
-  test('get with an ambiguous prefix asks for more characters', async () => {
+  test('get with an ambiguous prefix names the matching runs', async () => {
     mockFindByPrefix.mockResolvedValue([makeRun({ id: 'r1ab1111' }), makeRun({ id: 'r1ab2222' })]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     const out = await tool.handler({ action: 'get', runId: 'r1ab' });
-    expect(out).toContain('matches more than one run');
+    expect(out).toBe(
+      "Run id 'r1ab' matches 2 runs in this project: r1ab1111, r1ab2222. Use more characters or the full id."
+    );
   });
 
   test('get returns detail for an in-project run resolved by short prefix', async () => {
@@ -387,9 +393,9 @@ describe('manage_run — reads', () => {
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
 
-    expect(out).toContain('needs attention: Re-run CI, then resume.');
-    expect(out).toContain('archon workflow resume r1abcdef-1234');
-    expect(out).toContain('abandon it');
+    expect(out).toContain('Needs attention: Re-run CI, then resume.');
+    expect(out).toContain('When it is done, resume: `/workflow resume r1abcdef-1234`');
+    expect(out).toContain('Abandon: `/workflow abandon r1abcdef-1234`');
   });
 
   test('get describes an attention wait by its form, options and occurrence', async () => {
@@ -419,19 +425,16 @@ describe('manage_run — reads', () => {
       'Run r1abcdef · archon-investigate\n' +
         'status: paused\n' +
         'started: 2026-06-01T00:00:00.000Z\n' +
+        'Needs attention: Which base?\n' +
+        'use-main: `/workflow respond r1abcdef-1234 use-main [text]`\n' +
+        'use-dev: `/workflow respond r1abcdef-1234 use-dev [text]`\n' +
+        'Abandon: `/workflow abandon r1abcdef-1234`\n' +
         'occurrence: pause-1\n' +
-        'needs attention: Which base?\n' +
         'form: select\n' +
         'options: use-main, use-dev\n' +
         'labels: ci=other\n' +
-        'revision: 3\n' +
-        '-> answer with action=respond, decision=<one of the options>, optionally with message=<text>.'
+        'revision: 3'
     );
-    expect(out).toContain('options: use-main, use-dev');
-    expect(out).toContain('labels: ci=other');
-    expect(out).toContain('revision: 3');
-    expect(out).toContain('action=respond, decision=<one of the options>');
-    expect(out).not.toContain('workflow resume');
   });
 
   describe('respond at a multi_select attention wait', () => {
@@ -465,8 +468,8 @@ describe('manage_run — reads', () => {
       const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
       const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
       expect(out).toContain('options: lint, tests, build');
-      expect(out).toContain('decisions=<JSON array');
-      expect(out).not.toContain('--choose');
+      expect(out).toContain('Choose one or more of: lint, tests, build');
+      expect(out).toContain('action=respond, decisions=<JSON array of option ids>');
     });
 
     test('records every chosen option id with the text', async () => {
@@ -565,7 +568,8 @@ describe('manage_run — reads', () => {
     ]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
-    expect(out).toContain('gate: awaiting approval (node refine, iteration 3)');
+    expect(out).toContain("Waiting for a response at gate 'refine'");
+    expect(out).toContain('loop iteration: 3');
     expect(out).toContain('completionSignaled: true');
     // The finalize hint tells an AI approver how to accept without re-running.
     expect(out).toContain('FINALIZE');
@@ -580,6 +584,42 @@ describe('manage_run — reads', () => {
     const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
     expect(out).toContain('completionSignaled: false');
     expect(out).not.toContain('FINALIZE');
+  });
+
+  test.each(RUN_ATTENTION_CASES)(
+    'get shows the shared attention lines for %s',
+    async (_, fields) => {
+      const run = makeRun(fields);
+      mockFindByPrefix.mockResolvedValue([run]);
+      const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
+      const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
+      const lines = runAttentionLines({}, run);
+      expect(lines.length).toBeGreaterThan(0);
+      // Stall durations move with the clock; compare the call line up to them.
+      for (const line of lines) expect(out).toContain(line.replace(/ \(running .*$/u, ''));
+    }
+  );
+
+  test('get advises approve and reject at a plain gate', async () => {
+    mockFindByPrefix.mockResolvedValue([
+      makeRun({
+        status: 'paused',
+        metadata: { approval: { nodeId: 'review', message: 'Ready?' } },
+      }),
+    ]);
+    const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
+    const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
+    expect(out).toContain('`/workflow approve r1abcdef-1234 [text]`');
+    expect(out).toContain('`/workflow reject r1abcdef-1234 <reason>`');
+  });
+
+  test('get advises the declared decisions, not approve', async () => {
+    mockFindByPrefix.mockResolvedValue([makeRun(AUTHORED_DECISIONS_GATE_RUN)]);
+    const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
+    const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
+    expect(out).toContain('`/workflow respond r1abcdef-1234 ship [text]`');
+    expect(out).toContain('`/workflow respond r1abcdef-1234 rework [text]`');
+    expect(out).not.toContain('approve');
   });
 });
 

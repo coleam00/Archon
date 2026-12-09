@@ -53,8 +53,8 @@ import { itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
+import { holdSchema } from './schemas/hold';
 import {
-  installHoldSchema,
   PR_HEAD_METADATA_KEY,
   prHeadRunMetadataSchema,
   queuedItemStartSchema,
@@ -210,9 +210,10 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * whole run tree, because a question is often asked inside a child; each names the run
  * that holds it. `queued` are the item's starts still waiting, which have no run yet;
  * `archon trigger withdraw <requestId>` withdraws one. `skipped` are its refused starts.
- * `hold` is the install hold while it is set, else null; `held` are the item's trigger
- * starts not yet prepared into `queued` or a run: kept by the hold while it is set, else
- * waiting for their host's next drain. `preparing` are its trigger starts a process is
+ * `holds` are the holds that keep a new start on the item now (`keepingHolds`): on the install,
+ * its project, the item or an item it is `part_of`, that no allow excepts; empty when none
+ * does. `held` are the item's trigger starts not yet prepared into `queued` or a run: kept by
+ * those holds, else waiting for their host's next drain. `preparing` are its trigger starts a process is
  * preparing now (`itemPreparingStartSchema`). `runLimit`: see `RunLimit`.
  * `degraded` names each part that could not be read: one of the item's own runs, a paused
  * run the queue could not read (`run_unreadable`, by `runId`), a ruling
@@ -245,7 +246,7 @@ export const windowItemSchema = z.object({
   runs: z.array(windowItemRunSchema),
   queued: z.array(itemQueuedStartSchema),
   skipped: z.array(itemSkippedStartSchema),
-  hold: installHoldSchema.nullable(),
+  holds: z.array(holdSchema),
   held: z.array(itemHeldStartSchema),
   preparing: z.array(itemPreparingStartSchema),
   runLimit: runLimitSchema.nullable(),
@@ -310,7 +311,8 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listQueuedItemStarts'
       | 'listSkippedItemStarts'
       | 'readItemStartLimits'
-      | 'getInstallHold'
+      | 'listHolds'
+      | 'holdsKeeping'
       | 'listHeldItemStarts'
       | 'listAllHeldItemStarts'
       | 'listPreparingStarts'
@@ -445,18 +447,18 @@ export async function readItem(
 
 /**
  * What an item read takes from the install as a whole, read once for any number of items:
- * the install hold, the unprepared and preparing binding starts, the run limit and the
+ * the holds and allows set, the unprepared and preparing binding starts, the run limit and the
  * attention queue.
  */
 export async function readInstallFacts(source: ItemReadSource) {
   // Held starts before any item's queued starts and runs, the order a start moves through:
   // one that moves on between two reads shows twice, never in neither.
-  const hold = await source.store.getInstallHold();
+  const holds = await source.store.listHolds();
   const held = await source.store.listAllHeldItemStarts();
   const preparing = await source.store.listPreparingStarts();
   const { itemsWithoutRun } = source;
   return {
-    hold,
+    holds,
     held,
     preparing,
     runLimit: await source.store.getRunLimit(),
@@ -590,7 +592,12 @@ export async function placeItem(
   /** A cycle of links was cut short in placing it (`readParts`). */
   cut: boolean;
 } | null> {
-  const { hold, runLimit } = install;
+  const { runLimit } = install;
+  // Read for the item only while a hold is set: with none, nothing keeps it.
+  const holdsOnItem =
+    install.holds.holds.length === 0
+      ? []
+      : await source.store.holdsKeeping({ projectKey: item.projectKey, itemKey: item.key });
   const held = install.held
     .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
     .map(({ receiptId, bindingId, hostId, workflow, receivedAt }) => ({
@@ -725,7 +732,7 @@ export async function placeItem(
       ),
       queued,
       skipped,
-      hold,
+      holds: holdsOnItem,
       held,
       preparing,
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },

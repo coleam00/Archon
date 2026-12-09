@@ -16,6 +16,7 @@ import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
 import { isRegisteredProvider } from '@archon/providers';
 import { UserAiPrefsError, type UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
+import { aliasNameError } from '@archon/workflows/model-validation';
 import {
   modelAliasPresetSchema,
   tierNameSchema,
@@ -52,7 +53,7 @@ export interface UserAiPrefs {
 export type UserTiersPatch = Partial<Record<TierName, RawAliasEntry | null>>;
 export type UserAliasesPatch = Record<string, RawAliasEntry | null>;
 
-const userAliasNameSchema = z.string().startsWith('@');
+const userAliasNameSchema = z.string().refine(name => aliasNameError(name) === null);
 
 interface ColumnProblem {
   /** Why the column is not valid. Names fields, never stored values. */

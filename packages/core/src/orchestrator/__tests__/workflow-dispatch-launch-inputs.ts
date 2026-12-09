@@ -13,6 +13,7 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
+  mockPrepareWorkflowSource,
   mockStartWorkflow,
   mockValidateAndResolveIsolation,
   operator,
@@ -20,7 +21,8 @@ import {
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-adoption';
 export function registerLaunchInputTests(fixture: ReturnType<typeof setupRoutingTests>) {
-  test('calls dispatchBackgroundWorkflow for a fresh run on a background-default adapter', async () => {
+  test('a fresh run on a background-default adapter executes the capture its gates judged', async () => {
+    mockPrepareWorkflowSource.mockClear();
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
@@ -28,7 +30,12 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     const platform = { ...makePlatform(), getPlatformType: mock(() => 'matrix-chat') };
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
+    // One capture: the worker receives it, held by the dispatch's owner, and takes none
+    // of its own, so a branch that moves after the gates cannot change what runs.
+    expect(mockPrepareWorkflowSource).toHaveBeenCalledTimes(1);
+    const [, captured] = mockDispatchBackgroundWorkflow.mock.calls[0] ?? [];
+    expect(captured?.preparedSource.runId).toBe('prepared-run-id');
+    expect(capturedSourceOwnerCalls).toEqual(['hold:/capture', 'reclaim:/capture']);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
