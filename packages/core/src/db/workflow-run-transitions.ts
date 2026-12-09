@@ -498,19 +498,20 @@ export async function failWorkflowRun(
   } = options;
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
-  // Both keys belong to ONE failure: the stop reason is written wholesale below, and a
+  // These keys belong to ONE failure: the stop reason is written wholesale below, and a
   // quota schedule an older binary wrote with a previous failure is spent once the run
-  // ran again. A previous failure's copy is removed before the merge, since a run can
-  // reach 'running' again carrying a stale stop reason (resume, or a fan-out cancel
-  // recovery) and a new failure need not write one. A failed run is not paused at
-  // anything, so its last pause cause goes too, and so does an earlier pass's change size.
-  const metadataWithoutPriorFailure = dialect.jsonRemove(
-    'metadata',
+  // ran again. A previous failure's copy is cleared by a top-level `null` in the merge patch,
+  // since a run can reach 'running' again carrying a stale stop reason (resume, or a
+  // fan-out cancel recovery) and a new failure need not write one. A failed run is not
+  // paused at anything, so its last pause cause goes too, and so does an earlier pass's
+  // change size. Clearing inside the patch, not with `jsonRemove` first, keeps the merge the
+  // only reader of stored metadata, so scalar JSONB or malformed text cannot fail the write.
+  const priorFailureKeys = [
     'scheduled_resume',
     RUN_STOP_REASON_METADATA_KEY,
     PAUSE_CAUSE_METADATA_KEY,
-    CHANGE_SIZE_METADATA_KEY
-  );
+    CHANGE_SIZE_METADATA_KEY,
+  ];
   const claimPredicate =
     expectedExecutionClaim === undefined
       ? ''
@@ -526,7 +527,7 @@ export async function failWorkflowRun(
     result = await getDatabase().withTransaction(async query => {
       const update = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge(metadataWithoutPriorFailure, 2)}
+         SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge('metadata', 2)}
          WHERE id = $1 AND ${
            pendingLaunchToken !== undefined
              ? `status = 'pending' AND ${dialect.jsonText('metadata', DETACHED_LAUNCH_METADATA_KEY)} = $3`
@@ -535,6 +536,7 @@ export async function failWorkflowRun(
         [
           id,
           JSON.stringify({
+            ...Object.fromEntries(priorFailureKeys.map(key => [key, null])),
             error,
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined

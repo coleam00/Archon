@@ -31,6 +31,14 @@ import {
   cancelFanOutRun,
 } from './workflow-run-transitions';
 
+/** The prior failure's keys `failWorkflowRun` clears with a top-level null in its merge patch. */
+const PRIOR_FAILURE_CLEARED = {
+  scheduled_resume: null,
+  stop_reason: null,
+  pause_cause: null,
+  change_size: null,
+};
+
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 describe('workflow run transitions', () => {
@@ -234,7 +242,7 @@ describe('workflow run transitions', () => {
 
       expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining("status = 'failed'"), [
         'workflow-run-123',
-        JSON.stringify({ error: 'Step not found: missing.md' }),
+        JSON.stringify({ ...PRIOR_FAILURE_CLEARED, error: 'Step not found: missing.md' }),
       ]);
       expect(mockQuery).toHaveBeenCalledWith(
         expect.stringContaining('completed_at = NOW()'),
@@ -266,12 +274,14 @@ describe('workflow run transitions', () => {
 
       const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
       expect(JSON.parse(params[1] as string)).toEqual({
+        ...PRIOR_FAILURE_CLEARED,
         error: 'Process terminated (SIGINT)',
         stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
       });
-      // Written wholesale: a previous failure's copy is removed before the merge, so a
-      // new reason cannot inherit its signal.
-      expect(query).toContain("metadata - 'scheduled_resume' - 'stop_reason'");
+      // Written wholesale: a previous failure's copy is cleared by the patch's own null,
+      // so a new reason cannot inherit its signal. The stored value is never read by a
+      // removal first, so non-object metadata cannot make the failure write throw.
+      expect(query).not.toContain("metadata - '");
       // The terminal event's bare `exit_reason` string is a shipped persisted value the
       // telemetry reader parses; the row's structured copy does not replace it.
       const [eventQuery, eventParams] = mockQuery.mock.calls[3] as [string, unknown[]];
@@ -289,7 +299,10 @@ describe('workflow run transitions', () => {
       await failWorkflowRun('workflow-run-123', 'Bash node failed');
 
       const [, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(JSON.parse(params[1] as string)).toEqual({ error: 'Bash node failed' });
+      expect(JSON.parse(params[1] as string)).toEqual({
+        ...PRIOR_FAILURE_CLEARED,
+        error: 'Bash node failed',
+      });
     });
 
     test('throws when the run does not exist', async () => {

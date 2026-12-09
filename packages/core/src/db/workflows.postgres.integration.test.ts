@@ -266,6 +266,28 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   );
 
+  test.each(['7', '"hello"', '[1]', 'null', null])(
+    'failing a run whose stored JSONB is %p records the status and the failure',
+    async stored => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      await workflows.failWorkflowRun(id, 'node exploded', {
+        exitReason: 'process_terminated',
+        signal: 'SIGINT',
+      });
+
+      expect((await workflows.getWorkflowRun(id))?.status).toBe('failed');
+      expect(await storedMetadata(id)).toEqual({
+        error: 'node exploded',
+        stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
+      });
+    }
+  );
+
   test('releasing a write-back claim removes the key and lets it be claimed again', async () => {
     const id = await seed('running', {});
 
