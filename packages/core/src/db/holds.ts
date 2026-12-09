@@ -355,13 +355,16 @@ export async function allowHold(input: {
 }
 
 /** See `IResourceStartStore.liftHold`. */
-export async function liftHold(target: HoldTarget): Promise<HoldLift> {
+export async function liftHold(
+  target: HoldTarget,
+  expected?: { setAt: string }
+): Promise<HoldLift> {
   return getDatabase().withTransaction(async (query): Promise<HoldLift> => {
     await lockAdmission(query);
     const { holds, allows } = await readHolds(query);
     if (target.scope === 'install') {
       const hold = holds.find(entry => entry.id === INSTALL_HOLD_ID);
-      if (!hold) return { lifted: null };
+      if (!hold || (expected && hold.setAt !== expected.setAt)) return { lifted: null };
       // Every allow of an install hold, also one an older binary's lift left behind.
       await query('DELETE FROM remote_agent_hold_allows WHERE excepts_install_at IS NOT NULL');
       await query('DELETE FROM remote_agent_install_hold WHERE id = $1', [INSTALL_HOLD_ID]);
@@ -374,6 +377,7 @@ export async function liftHold(target: HoldTarget): Promise<HoldLift> {
     const scope = await resolveTarget(query, target, false);
     if (scope === null) return { lifted: null };
     const hold = holds.find(entry => sameScope(entry.target, scope));
+    if (expected && hold?.setAt !== expected.setAt) return { lifted: null };
     if (hold) {
       // The allows go with the hold they except, so a hold set later covers their scopes again.
       await query('DELETE FROM remote_agent_hold_allows WHERE excepts_hold_id = $1', [hold.id]);

@@ -33,6 +33,35 @@ export const installHelp: HelpGroup = {
       description: 'Verify installed provider diagnostics, DB, and adapters',
     },
     {
+      command: 'update',
+      spec: 'update',
+      description:
+        'Update a source install: hold new starts, wait for live runs, back up, fast-forward,\ncheck, and lift only the hold it set; other installs are told what to run',
+      scopedFlags: [
+        { spec: '--dry-run', description: 'Print the plan; change nothing, not even a fetch' },
+        {
+          spec: '--ref <ref>',
+          description: "The commit to move to (default: the upstream of the checkout's branch)",
+        },
+        {
+          spec: '--backup-dir <dir>',
+          description: 'Where the SQLite backup goes (default: $ARCHON_HOME/backups)',
+        },
+        {
+          spec: '--database-backed-up',
+          description: 'PostgreSQL: you took a backup, which the update cannot take',
+        },
+        {
+          spec: '--wait-minutes <n>',
+          description: 'How long to wait for live runs to end (default: 60)',
+        },
+        {
+          spec: '--workflow-source <path>',
+          description: 'Also validate the workflows of this pack source',
+        },
+      ],
+    },
+    {
       command: 'auth',
       subcommand: 'github',
       spec: 'auth github',

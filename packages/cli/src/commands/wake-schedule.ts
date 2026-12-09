@@ -161,33 +161,54 @@ async function remove(config: NativeScheduleConfig): Promise<Outcome> {
   };
 }
 
-async function status(config: NativeScheduleConfig): Promise<Outcome> {
+/**
+ * The wake job as the scheduler and its watcher record it: not installed, or installed (and
+ * loaded by the scheduler or not) with the last pass its watcher recorded, or why that record
+ * did not read.
+ */
+export type WakeJob =
+  | { installed: false }
+  | {
+      installed: true;
+      path: string;
+      registered: boolean;
+      lastPass?: WakeLastPass;
+      lastPassUnreadable?: string;
+    };
+
+/** Read the wake job of this install (`WakeJob`). */
+export async function readWakeJob(
+  config: NativeScheduleConfig = workflowWakeScheduleConfig()
+): Promise<WakeJob> {
   const installed = await inspectNativeSchedule(config);
-  if (!installed) return { result: { installed: false }, text: NOT_INSTALLED };
-  const passPath = wakeLastPassPath(config);
-  const recorded = await readWakeLastPass(passPath);
-  const lastPass = recorded.kind === 'read' ? recorded.pass : undefined;
-  const result = {
+  if (!installed) return { installed: false };
+  const recorded = await readWakeLastPass(wakeLastPassPath(config));
+  return {
     installed: true,
     path: installed.path,
     registered: installed.registered,
-    ...(lastPass ? { lastPass } : {}),
+    ...(recorded.kind === 'read' ? { lastPass: recorded.pass } : {}),
     ...(recorded.kind === 'unreadable' ? { lastPassUnreadable: recorded.reason } : {}),
   };
-  if (!installed.registered)
+}
+
+async function status(config: NativeScheduleConfig): Promise<Outcome> {
+  const job = await readWakeJob(config);
+  if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };
+  if (!job.registered)
     return {
-      result,
+      result: job,
       text:
-        `The wake watcher job is installed, but the scheduler has not loaded it: ${installed.path}. ` +
+        `The wake watcher job is installed, but the scheduler has not loaded it: ${job.path}. ` +
         'Install it again with the same --interval to load it, or remove it.',
     };
   const last =
-    recorded.kind === 'unreadable'
-      ? ` Its last-pass record ${passPath} could not be read: ${recorded.reason}`
-      : lastPass
-        ? ` ${describeWakeLastPass(lastPass)}`
+    job.lastPassUnreadable !== undefined
+      ? ` Its last-pass record ${wakeLastPassPath(config)} could not be read: ${job.lastPassUnreadable}`
+      : job.lastPass
+        ? ` ${describeWakeLastPass(job.lastPass)}`
         : ' No watcher has recorded a pass yet.';
-  return { result, text: `The wake watcher job is installed: ${installed.path}.${last}` };
+  return { result: job, text: `The wake watcher job is installed: ${job.path}.${last}` };
 }
 
 const OPERATIONS = { install, remove, status } satisfies Record<

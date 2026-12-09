@@ -1,6 +1,8 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import { describeHolds, type Hold, type Holds } from '@archon/workflows/schemas/hold';
+import type { WorkflowRunStatus } from '@archon/workflows/schemas/run-status';
+import type { DashboardRunsResult } from '@archon/workflows/schemas/workflow-run-listing';
 
 /** A start a hold keeps: a trigger's or queued start, or a waiting hand start. */
 export type StatusHeldStart =
@@ -21,7 +23,7 @@ export async function readHeldStarts(
   const holds = await store.listHolds();
   if (holds.holds.length === 0) return { holds, heldStarts: [] };
   const handStarts: StatusHeldStart[] = [];
-  for (const run of await listAllPendingRuns(host, codebaseId)) {
+  for (const run of await listAllRuns(host, ['pending'], codebaseId)) {
     if (run.parent_run_id || (await store.getResourceStartRequest(run.id))) continue;
     const keeping = await store.holdsKeeping({
       codebaseId: run.codebase_id,
@@ -35,18 +37,42 @@ export async function readHeldStarts(
 }
 
 /**
- * Every pending run in scope, from one read the limit did not cut: the list is newest
- * first, so a cut would drop the oldest held start.
+ * Every run in scope with one of `status`, from one read the limit did not cut: the list is
+ * newest first, so a cut would drop the oldest.
  */
-async function listAllPendingRuns(host: WorkflowHost, codebaseId: string | undefined) {
+async function listAllRuns(
+  host: WorkflowHost,
+  status: [WorkflowRunStatus, ...WorkflowRunStatus[]],
+  codebaseId?: string
+): Promise<DashboardRunsResult['runs']> {
   for (let limit = 200; ; limit *= 2) {
     const { runs } = await host.deps.store.listWorkflowRuns({
-      status: ['pending'],
+      status,
       limit,
       ...(codebaseId ? { codebaseId } : {}),
     });
     if (runs.length < limit) return runs;
   }
+}
+
+/**
+ * The install's runs that go on with no one answering: running, and pending ones about to
+ * start. A start a hold keeps is not live, as it starts only after the lift: a waiting hand
+ * start, and a queued start, whose request id is its run's id. Paused runs are counted apart:
+ * they go on only when answered.
+ */
+export async function listLiveRuns(
+  host: WorkflowHost
+): Promise<{ live: string[]; paused: number }> {
+  const { heldStarts } = await readHeldStarts(host, undefined);
+  const held = new Set(
+    heldStarts.flatMap(start =>
+      start.kind === 'run' ? [start.runId] : start.kind === 'queued' ? [start.requestId] : []
+    )
+  );
+  const active = await listAllRuns(host, ['running', 'pending']);
+  const paused = await listAllRuns(host, ['paused']);
+  return { live: active.map(run => run.id).filter(id => !held.has(id)), paused: paused.length };
 }
 
 export function heldStartLine(start: StatusHeldStart): string {

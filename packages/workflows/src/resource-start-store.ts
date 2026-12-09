@@ -521,8 +521,13 @@ export interface IResourceStartStore {
     setBy: string;
     reason: string | null;
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
-  /** Remove what the scope has set: its hold, with the allows that except it, or its allows. */
-  liftHold(target: HoldTarget): Promise<HoldLift>;
+  /**
+   * Remove what the scope has set: its hold, with the allows that except it, or its allows.
+   * With `expected`, only the scope's hold, and only while it is the one set at
+   * `expected.setAt`; otherwise nothing is lifted (`lifted: null`). A caller that set a hold
+   * lifts it this way, so a hold set again by someone else in between is kept.
+   */
+  liftHold(target: HoldTarget, expected?: { setAt: string }): Promise<HoldLift>;
   /** The holds that keep a new start in its project on its item now (`keepingHolds`). */
   holdsKeeping(start: HoldStart): Promise<Hold[]>;
   /** Every start waiting to start: unprepared bindings, then queued requests, with what holds each. */

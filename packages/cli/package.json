@@ -271,6 +271,9 @@
     ],
     [
       "src/commands/token-hygiene.test.ts"
+    ],
+    [
+      "src/commands/update.test.ts"
     ]
   ]
 }

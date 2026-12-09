@@ -23,7 +23,12 @@ import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
 import { checkConnectedProviders } from './doctor-connected-providers';
-import { checkWorkspaceWritable, checkBundledDefaults, checkTelemetry } from './doctor-install';
+import {
+  checkBundledDefaults,
+  checkInstallKind,
+  checkTelemetry,
+  checkWorkspaceWritable,
+} from './doctor-install';
 import { checkArchonSkill } from './doctor-skill';
 import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { checkWorkflows } from './doctor-workflow-providers';
@@ -53,6 +58,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkDatabase(),
     checkFolderProject(),
     checkConnectedProviders(env),
+    checkInstallKind(),
     checkWorkspaceWritable(),
     checkBundledDefaults(),
     checkArchonSkill(),

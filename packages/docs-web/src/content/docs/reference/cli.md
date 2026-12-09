@@ -43,7 +43,7 @@ After you pick the default assistant, the wizard offers an optional default chat
 
 ### `doctor`
 
-Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, telemetry state, AI credentials connected in Archon, and adapter token pings (Slack, best-effort). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
+Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, telemetry state, AI credentials connected in Archon, and adapter token pings (Slack, best-effort). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
 
 ```bash
 archon doctor
@@ -326,6 +326,42 @@ Show version, platform, build type, database, and the Archon commit it was built
 ```bash
 archon version
 ```
+
+### `update`
+
+Update an install that runs from a source checkout without breaking running work. It runs the steps of [update without breaking running work](/getting-started/updating/#update-without-breaking-running-work) in order, and stops at the first step that fails:
+
+1. **preflight** reads only. It refuses a checkout with local changes, a target that is not a fast-forward of the checkout, a detached HEAD or a branch with no upstream when `--ref` is not given, and PostgreSQL without `--database-backed-up`. It fetches (not in a dry run), and reads the install hold, the live runs, the wake job, the pack sources the trigger files name, and a running `archon serve` or hand-started wake watch.
+2. **hold** sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
+3. **drain** waits up to `--wait-minutes` for live runs to end on their own. A run is live while it is `running` or `pending`; a start the hold keeps, such as a waiting hand start or a queued start, is not. Paused runs stay paused. Nothing is cancelled.
+4. **backup** copies the SQLite database to `archon-<time>-<commit>.db` in `--backup-dir` and requires `PRAGMA quick_check` on the copy to print `ok`.
+5. **fast-forward** checks once more that no run is live, then moves the checkout with `git merge --ff-only`.
+6. **install** runs `bun install --frozen-lockfile`.
+7. **doctor**, **trigger-check** and **validate** run `archon doctor`, `archon trigger check` and `archon validate workflows` with the checkout's new code, in the checkout and for each pack source. Every check runs; its exit code decides it.
+8. **wake-restart** waits for an installed wake job to record a pass from a new process: its watch exits when the code changes, and its scheduler starts it again.
+9. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the time it was set). It then starts what the hold kept, like `archon hold lift`.
+
+When a step after the hold fails, the hold stays set, and the report names the step and what to do next. `archon update` never restarts `archon serve` or a wake watch you started; it names each with its pid so you can restart it.
+
+On a Homebrew, quick-installer or Docker install, `archon update` changes nothing and prints the commands that update that install, from [Updating Archon](/getting-started/updating/).
+
+```bash
+archon update --dry-run          # print the plan; change nothing, not even a fetch
+archon update                    # update to the upstream of the checkout's branch
+archon update --ref origin/main  # update to another commit
+```
+
+| Option | Effect |
+|---|---|
+| `--dry-run` | Print the plan from local refs; no fetch and no write |
+| `--ref <ref>` | The commit to move to. Default: the upstream of the checkout's branch |
+| `--backup-dir <dir>` | Where the SQLite backup goes. Default: `$ARCHON_HOME/backups` |
+| `--database-backed-up` | PostgreSQL: you took a backup with `pg_dump` or your provider; the update cannot take one |
+| `--wait-minutes <n>` | How long to wait for live runs to end. Default: 60 |
+| `--workflow-source <path>` | Also validate the workflows of this pack source |
+| `--json` | Print the report as one JSON object |
+
+It exits 0 when the checkout was updated or was already at the target, and 1 otherwise. With `--json` the report on a source install has `ok`, `dryRun`, `installKind` (`source`), `checkout`, `from`, `target`, `targetRef`, `hold` (`before`, `setByThisUpdate` and `liftedByThisUpdate`), `steps` (each with `name`, `status` of `done`, `failed`, `skipped` or `planned`, `summary`, and for a command the tail of its output as `output`), `restart` (each `{ "kind": "serve", "pid", "port" }` or `{ "kind": "watch", "pid" }`) and `message`. On any other install it has `ok: false`, `installKind`, `instead` (the commands to run) and `message`. The report is printed only; the backup is the one file the update writes.
 
 ### `telemetry`
 

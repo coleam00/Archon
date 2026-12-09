@@ -302,6 +302,25 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
     });
   });
 
+  test('a lift that names the hold it set keeps a hold set again since', async () => {
+    await withStore(async (store, db) => {
+      await holdOn(store, INSTALL, 'updater');
+      // An earlier time than the next set, which SQLite records to the second.
+      await db.query('UPDATE remote_agent_install_hold SET set_at = $1', ['2026-01-01 00:00:00']);
+      const [mine] = (await store.listHolds()).holds;
+      if (!mine) throw new Error('the install hold was not set');
+      await store.liftHold(INSTALL);
+      const { hold: theirs } = await holdOn(store, INSTALL, 'owner');
+
+      expect(await store.liftHold(INSTALL, { setAt: mine.setAt })).toEqual({ lifted: null });
+      expect((await store.listHolds()).holds).toEqual([theirs]);
+      expect(await store.liftHold(INSTALL, { setAt: theirs.setAt })).toMatchObject({
+        lifted: 'hold',
+        hold: theirs,
+      });
+    });
+  });
+
   test('an allow needs a broader hold, and a scope is held or allowed, not both', async () => {
     await withStore(async (store, db) => {
       const site = await project(db, 'scopes');

@@ -37,7 +37,12 @@ version is running. For example, a GitHub App token request is bound to the
 run that makes it, and a run started before that binding existed gets no
 token until it is resumed ([who the endpoint answers](/adapters/github-app-setup/#who-the-endpoint-answers)).
 Resuming a run gives it a fresh credential. So let the install go quiet before
-you update, and resume what waited afterward:
+you update, and resume what waited afterward.
+
+On a source install, [`archon update`](#from-source) holds, waits, backs up,
+updates, checks and lifts for you; you restart the server, and resume what
+failed (step 8). Its wake watcher restarts on the new code by itself. On a
+Homebrew, quick-installer or Docker install, follow these steps by hand:
 
 1. Hold new work. Nothing new starts; running and paused runs carry on.
 
@@ -116,6 +121,8 @@ through.
 
 ## Homebrew
 
+`archon update` does not update a Homebrew install; it prints these steps.
+
 ```bash
 brew update
 brew upgrade archon
@@ -125,6 +132,7 @@ archon version
 ## Quick installer
 
 Re-run the installer to download and replace the executable with the latest release.
+`archon update` does not update a quick-installer install; it prints this step.
 
 ### macOS / Linux
 
@@ -141,6 +149,8 @@ archon version
 ```
 
 ## Docker
+
+`archon update` does not update a Docker install; it prints these steps.
 
 For the [pre-built image](/deployment/docker/#pre-built-image), pull the new
 image and recreate the container from the directory that holds your
@@ -161,7 +171,29 @@ used for deployment; rebuilding and recreating the app loads the updated source.
 
 ## From source
 
-In your Archon checkout, first check for local changes:
+In your Archon checkout, run `archon update`. It holds new starts, waits for
+live runs to end, backs up a SQLite database, fast-forwards the checkout to the
+upstream of its branch, installs dependencies, runs `archon doctor`,
+`archon trigger check` and `archon validate workflows` on the new code, waits
+for the wake job to come back on it, and lifts the hold, only if it set the hold
+and every step passed. Read the plan first:
+
+```bash
+archon update --dry-run
+archon update
+```
+
+- `--ref <ref>` moves to another commit, such as `origin/main` from a `dev`
+  checkout. A detached checkout, or a branch with no upstream, needs it.
+- On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
+  run `archon update --database-backed-up`.
+- A step that fails leaves the hold set and names what to do next. Restart a
+  running `archon serve` yourself; the report names it. If you serve the
+  console from source, rebuild it with `bun run build:web` first.
+
+See [`update`](/reference/cli/#update) for every option and the `--json`
+report. To update by hand, or to switch branches, use the steps below. First
+check for local changes:
 
 ```bash
 git status

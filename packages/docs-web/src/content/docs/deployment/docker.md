@@ -339,7 +339,7 @@ Mounting the Docker socket into the app container is not part of the supported s
 
 ```bash
 docker build -t archon .
-docker run --env-file .env -e ARCHON_DOCKER=true -p 3000:3000 archon
+docker run --env-file .env -p 3000:3000 archon
 ```
 
 The Dockerfile builds in these stages:
