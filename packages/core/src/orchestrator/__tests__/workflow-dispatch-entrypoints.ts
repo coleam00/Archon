@@ -16,7 +16,7 @@ import {
   makePlatform,
   makeRun,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockGetCodebase,
   mockGetOrCreateConversation,
@@ -30,6 +30,7 @@ import {
   operator,
   realDiscoverWorkflowsWithConfig,
   realResolveContinuationWorkflow,
+  detachedRuns,
 } from '../../test/orchestrator-agent-harness';
 import { handleMessage } from '../orchestrator-agent';
 import { continueResolvedGateRun } from '../workflow-dispatch';
@@ -46,7 +47,7 @@ export function registerNoProjectTests() {
       mockListCodebases.mockReset();
       mockHandleCommand.mockReset();
       mockUpdateConversation.mockClear();
-      mockDispatchBackgroundWorkflow.mockClear();
+      mockLaunchRun.mockClear();
       mockExecuteWorkflow.mockClear();
 
       mockGetOrCreateConversation.mockImplementation(() =>
@@ -73,7 +74,7 @@ export function registerNoProjectTests() {
         'conv-1-db',
         expect.objectContaining({ codebase_id: expect.anything() })
       );
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'conv-1',
@@ -118,7 +119,7 @@ export function registerStartNoticesTests() {
       mockGetOrCreateConversation.mockReset();
       mockGetCodebase.mockReset();
       mockHandleCommand.mockReset();
-      mockDispatchBackgroundWorkflow.mockClear();
+      mockLaunchRun.mockClear();
 
       mockGetOrCreateConversation.mockImplementation(() =>
         Promise.resolve(makeConversation({ codebase_id: 'codebase-1' }))
@@ -151,7 +152,7 @@ export function registerStartNoticesTests() {
         expect.stringContaining("unknown key 'interactive' will be ignored")
       );
       // The warning must not replace the run — it precedes it.
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
+      expect(mockLaunchRun).toHaveBeenCalled();
     });
 
     // The contract behind persisting warnings on the run: a failed chat delivery
@@ -181,8 +182,8 @@ export function registerStartNoticesTests() {
 
       // The run still started, and it carries the warnings — so the executor
       // records them as a `workflow_parse_warnings` event regardless of delivery.
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
-      const ctx = (mockDispatchBackgroundWorkflow as ReturnType<typeof mock>).mock.calls[0][0] as {
+      expect(mockLaunchRun).toHaveBeenCalled();
+      const ctx = (mockLaunchRun as ReturnType<typeof mock>).mock.calls[0][0] as {
         parseWarnings?: readonly string[];
       };
       expect(ctx.parseWarnings).toEqual([
@@ -202,11 +203,11 @@ export function registerStartNoticesTests() {
         'conv-1',
         expect.stringContaining('declares keys the engine ignores')
       );
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
+      expect(mockLaunchRun).toHaveBeenCalled();
     });
 
     // #2781 — a deprecated bundled default announces its removal on the surface
-    // the run reports to, before any background dispatch.
+    // the run reports to, before the run launches.
     test('sends the deprecation notice at run start for a workflow declaring deprecated:', async () => {
       runsWorkflow(
         makeTestResolvedWorkflow({
@@ -228,7 +229,7 @@ export function registerStartNoticesTests() {
           '`.archon/workflows/` or your global `~/.archon/workflows/`.'
       );
       // The notice must not replace the run — it precedes it.
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
+      expect(mockLaunchRun).toHaveBeenCalled();
     });
 
     test('sends no deprecation notice for a clean workflow', async () => {
@@ -261,7 +262,7 @@ export function registerStartNoticesTests() {
       await handleMessage(platform, 'conv-1', '/workflow run assist test prompt', {
         actor: operator,
       });
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
+      expect(mockLaunchRun).toHaveBeenCalled();
     });
   });
 }
@@ -466,10 +467,9 @@ export function registerGateContinuationTests(trackTempRoot: ReturnType<typeof t
       expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     });
 
-    // #2910: both sides of the recovery branch. An ordinary resume failure leaves the
-    // run resumable, so `/workflow resume` is right. A rejected terminal write leaves the
-    // row non-terminal — `/workflow resume` refuses those, so that advice would send the
-    // operator down a dead end for a run that may well have finished its work.
+    // #2910: a resumed run settles detached, so its failure is reported as it settles. A
+    // rejected terminal write leaves the row non-terminal, where `/workflow resume` refuses,
+    // so the report sends the operator to the run's status instead.
     async function continueWithRejection(
       platform: ReturnType<typeof makePlatform>,
       rejection: unknown
@@ -479,6 +479,7 @@ export function registerGateContinuationTests(trackTempRoot: ReturnType<typeof t
         workflows: [makeTestWorkflowWithSource({ name: 'gated', description: 'live' })],
         errors: [],
       });
+      const runs = detachedRuns();
       await continueResolvedGateRun(
         platform,
         'conv-1',
@@ -486,17 +487,20 @@ export function registerGateContinuationTests(trackTempRoot: ReturnType<typeof t
         makeCodebase(),
         makeGateRun(),
         'approve',
-        operator
+        operator,
+        undefined,
+        runs.onRunDetached
       );
+      await runs.settled();
       return (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
         c => (c as unknown[])[1] as string
       );
     }
 
-    test('an ordinary resume failure points at /workflow resume', async () => {
+    test('an ordinary failure of the resumed run is reported as it settles', async () => {
       const messages = await continueWithRejection(makePlatform(), new Error('resume boom'));
 
-      expect(messages.some(m => m.includes('retry with `/workflow resume run-gated`'))).toBe(true);
+      expect(messages).toContain('Workflow **gated** failed: resume boom');
     });
 
     test('a rejected terminal write says the status is unknown, not "retry the resume"', async () => {
@@ -506,7 +510,7 @@ export function registerGateContinuationTests(trackTempRoot: ReturnType<typeof t
       );
 
       expect(messages.some(m => m.includes('final status could not be saved'))).toBe(true);
-      expect(messages.some(m => m.includes('retry with `/workflow resume'))).toBe(false);
+      expect(messages.some(m => m.includes('/workflow resume'))).toBe(false);
     });
 
     describe('recovery commands use the surface spelling', () => {
@@ -524,12 +528,6 @@ export function registerGateContinuationTests(trackTempRoot: ReturnType<typeof t
         expect(text).toContain('/archon-workflow ');
         expect(text.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
       }
-
-      test('an ordinary resume failure', async () => {
-        const messages = await continueWithRejection(makeSlackPlatform(), new Error('resume boom'));
-        expect(messages.some(m => m.includes('`/archon-workflow resume run-gated`'))).toBe(true);
-        expectSlackSpelling(messages);
-      });
 
       test('a rejected terminal write', async () => {
         const messages = await continueWithRejection(

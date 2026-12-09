@@ -417,6 +417,32 @@ describe('cancelWorkflow', () => {
     }
   });
 
+  // A start waiting for a held checkout has prepared it and rechecks its own status at every
+  // turn, so its live starter does not stop the cancel.
+  test('withdraws a pending run that waits for its turn, though a live process is starting it', async () => {
+    const runId = `cancel-waiting-${crypto.randomUUID()}`;
+    const owner = await startRunLiveOwner(runId);
+    try {
+      const waiting = makePausedRun({
+        id: runId,
+        status: 'pending',
+        metadata: {
+          start_wait: { kind: 'checkout', heldBy: 'holder', since: '2026-12-08T10:00:00.000Z' },
+        },
+      });
+      mockGetWorkflowRun.mockResolvedValueOnce(waiting);
+
+      expect(await cancelWorkflow(runId, operator)).toMatchObject({ kind: 'pending' });
+      expect(mockCancelWorkflowRun.mock.calls.at(-1)).toEqual([
+        runId,
+        { cancel_reason: 'operator' },
+        { pendingOnly: true },
+      ]);
+    } finally {
+      await owner.close();
+    }
+  });
+
   // An intermediate parent resumed on its own publishes its own endpoint and claims its
   // children; its root may have no owner at all.
   test('refuses a pending sub-run whose intermediate parent answers, though its root does not', async () => {

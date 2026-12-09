@@ -212,8 +212,8 @@ export async function presentRunResult(
     console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
     await printRunUsage(host, run);
   } else if (result.success) {
-    // Surface workflow result to Web UI as a result card (mirrors the background dispatch
-    // result message in core's orchestrator/dispatch/background-run.ts).
+    // Surface workflow result to Web UI as a result card (as a chat-started run's result
+    // card does, in core's workflows/run-result-message.ts).
     // Paused workflows are handled in the branch above and intentionally do not get a result card.
     if ('summary' in result && result.summary) {
       await sendResultCard(

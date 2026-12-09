@@ -14584,6 +14584,12 @@ export interface components {
           code: number;
           reason: string;
         };
+        lastRecordFailure?: {
+          since: string;
+          at: string;
+          path: string;
+          error: string;
+        };
         sources?: string;
       } | null;
       lastPassUnreadable: string | null;

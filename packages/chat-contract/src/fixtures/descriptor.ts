@@ -7,7 +7,6 @@ export const descriptor = {
   version: '1',
   capabilities: {
     attentionNotices: true,
-    defaultWorkflowDispatch: 'background',
     resultFooter: true,
     runEvents: true,
     stallNotices: true,

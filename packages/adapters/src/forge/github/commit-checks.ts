@@ -1,6 +1,8 @@
 /**
  * Checks on one GitHub commit: `checks.state` reads them at a pull request's head,
- * `checks.commit` at a given revision or at the default branch's head.
+ * `checks.commit` at a given revision, at the default branch's head or at a named branch's
+ * head. A pull request's base and a named branch both get their required set from
+ * `required-checks.ts`.
  */
 import { z } from 'zod';
 import { checkPhase, checkResult } from './normalize-event';
@@ -44,14 +46,14 @@ const statusSchema = z.object({
   state: z.string().min(1),
 });
 const statusesPageSchema = z.array(statusSchema);
+const branchRefSchema = z
+  .object({ name: z.string().min(1), target: z.object({ oid: z.string().min(1) }) })
+  .nullable();
 const defaultBranchSchema = z.object({
-  repository: z
-    .object({
-      defaultBranchRef: z
-        .object({ name: z.string().min(1), target: z.object({ oid: z.string().min(1) }) })
-        .nullable(),
-    })
-    .nullable(),
+  repository: z.object({ defaultBranchRef: branchRefSchema }).nullable(),
+});
+const namedBranchSchema = z.object({
+  repository: z.object({ ref: branchRefSchema }).nullable(),
 });
 
 function failure(operationId: string, error: ForgeError): ForgeResponse {
@@ -227,10 +229,6 @@ export async function handleGithubChecksState(
     )
   );
   const revision = request.revision ?? pull.head.sha;
-  const [checks, policy] = await Promise.all([
-    readCommitChecks(fetchImpl, token, request.ref.repo, revision),
-    readRequiredContexts(fetchImpl, token, request.ref.repo, pull.base.ref),
-  ]);
   return {
     operationId: request.operationId,
     ok: true,
@@ -239,30 +237,72 @@ export async function handleGithubChecksState(
       value: {
         ref: request.ref,
         revision,
-        ...checks,
-        required: policy.contexts === null ? null : requiredSet(policy.contexts, checks.units),
-        requiredUnknownReason: policy.reason,
+        ...(await readChecksRequiredBy(
+          fetchImpl,
+          token,
+          request.ref.repo,
+          revision,
+          pull.base.ref
+        )),
       },
     },
   };
 }
 
-async function defaultBranchHead(
+/**
+ * The checks on `revision` and the set `branch` requires of them. The policy read runs
+ * beside the checks read and is bounded, so a slow policy costs `required`, never the checks.
+ */
+async function readChecksRequiredBy(
   fetchImpl: Fetch,
   token: string,
-  repo: RepoRef
+  repo: RepoRef,
+  revision: string,
+  branch: string
+) {
+  const [checks, policy] = await Promise.all([
+    readCommitChecks(fetchImpl, token, repo, revision),
+    readRequiredContexts(fetchImpl, token, repo, branch),
+  ]);
+  return {
+    ...checks,
+    required: policy.contexts === null ? null : requiredSet(policy.contexts, checks.units),
+    requiredUnknownReason: policy.reason,
+  };
+}
+
+type BranchAt = Exclude<Extract<ForgeRequest, { op: 'checks.commit' }>['at'], { kind: 'revision' }>;
+
+/** The branch `at` chooses and its head, or null when the repository has no such branch. */
+async function branchHead(
+  fetchImpl: Fetch,
+  token: string,
+  repo: RepoRef,
+  at: BranchAt
 ): Promise<{ branch: string; revision: string } | null> {
   const name = githubRepository(repo);
-  const data = defaultBranchSchema.parse(
-    await githubGraphql(
-      fetchImpl,
-      token,
-      repo,
-      'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{name target{oid}}}}',
-      { owner: name.owner, name: name.repo }
-    )
-  );
-  const ref = data.repository?.defaultBranchRef;
+  const variables = { owner: name.owner, name: name.repo };
+  const ref =
+    at.kind === 'default_branch'
+      ? defaultBranchSchema.parse(
+          await githubGraphql(
+            fetchImpl,
+            token,
+            repo,
+            'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){defaultBranchRef{name target{oid}}}}',
+            variables
+          )
+        ).repository?.defaultBranchRef
+      : // Qualified, so a tag or another ref of the same short name never resolves.
+        namedBranchSchema.parse(
+          await githubGraphql(
+            fetchImpl,
+            token,
+            repo,
+            'query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){name target{oid}}}}',
+            { ...variables, ref: `refs/heads/${at.name}` }
+          )
+        ).repository?.ref;
   return ref ? { branch: ref.name, revision: ref.target.oid } : null;
 }
 
@@ -271,25 +311,27 @@ export async function handleGithubChecksCommit(
   fetchImpl: Fetch,
   token: string
 ): Promise<ForgeResponse> {
-  const at =
-    request.at.kind === 'revision'
-      ? { branch: null, revision: request.at.revision }
-      : await defaultBranchHead(fetchImpl, token, request.repo);
-  if (!at)
+  const { at, repo } = request;
+  const head =
+    at.kind === 'revision'
+      ? { branch: null, revision: at.revision }
+      : await branchHead(fetchImpl, token, repo, at);
+  if (!head)
     return failure(request.operationId, {
       kind: 'not_found',
-      message: `${request.repo.path} reports no default branch`,
+      message:
+        at.kind === 'branch'
+          ? `${repo.path} has no branch ${at.name}`
+          : `${repo.path} reports no default branch`,
     });
+  // Only a named branch carries its required set: the other forms answer as they always have.
+  const value =
+    at.kind === 'branch'
+      ? await readChecksRequiredBy(fetchImpl, token, repo, head.revision, at.name)
+      : await readCommitChecks(fetchImpl, token, repo, head.revision);
   return {
     operationId: request.operationId,
     ok: true,
-    result: {
-      op: 'checks.commit',
-      value: {
-        repo: request.repo,
-        ...at,
-        ...(await readCommitChecks(fetchImpl, token, request.repo, at.revision)),
-      },
-    },
+    result: { op: 'checks.commit', value: { repo, ...head, ...value } },
   };
 }
