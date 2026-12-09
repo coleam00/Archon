@@ -87,6 +87,7 @@ export interface WorkflowSource {
 }
 
 export interface UpdateOptions {
+  /** The checkout this CLI runs from (`runningCheckout`). */
   checkout: string;
   dryRun: boolean;
   /** Defaults to the upstream of the checkout's branch. */
@@ -136,11 +137,16 @@ export interface UpdateDeps {
   now(): Date;
 }
 
-/** How the update reaches the install: the kind first, the rest only for a source install. */
-export interface UpdateEntry {
-  installKind: InstallKind;
-  connect(): Promise<UpdateDeps>;
-}
+/** The flags of one update; the checkout comes from the install (`UpdateEntry`). */
+export type UpdateFlags = Omit<UpdateOptions, 'checkout'>;
+
+/**
+ * How the update reaches the install. Only a source install has a checkout and an engine to
+ * open, so any other kind cannot reach either.
+ */
+export type UpdateEntry =
+  | { installKind: 'source'; checkout: string; connect(): Promise<UpdateDeps> }
+  | { installKind: Exclude<InstallKind, 'source'> };
 
 /** Thrown to end the update at a step; the report records it. */
 class StepFailure extends Error {}
@@ -599,11 +605,9 @@ class Update {
 }
 
 /** Refuse any install but source before anything is read, then update the source install. */
-export async function updateInstall(
-  options: UpdateOptions,
-  entry: UpdateEntry
-): Promise<UpdateResult> {
+export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateResult> {
   if (entry.installKind !== 'source') return refusal(entry.installKind);
+  const options = { ...flags, checkout: entry.checkout };
   let deps: UpdateDeps;
   try {
     deps = await entry.connect();
@@ -662,11 +666,7 @@ export function runningCheckout(): string {
   return realpathSync(resolve(import.meta.dir, '..', '..', '..', '..'));
 }
 
-export function parseUpdateOptions(
-  values: Record<string, unknown>,
-  checkout: string,
-  archonHome: string
-): UpdateOptions {
+export function parseUpdateFlags(values: Record<string, unknown>, archonHome: string): UpdateFlags {
   validateFlags(values, UPDATE_FLAGS);
   const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
   const waitMinutes = Number(text('wait-minutes') ?? '60');
@@ -674,7 +674,6 @@ export function parseUpdateOptions(
     throw new Error(`--wait-minutes takes a number of minutes, got '${text('wait-minutes')}'`);
   const source = text('workflow-source');
   return {
-    checkout,
     dryRun: values['dry-run'] === true,
     ref: text('ref'),
     backupDir: resolve(text('backup-dir') ?? join(archonHome, 'backups')),
@@ -688,10 +687,10 @@ export function parseUpdateOptions(
 
 export async function updateCommand(
   json: boolean,
-  options: UpdateOptions,
+  flags: UpdateFlags,
   entry: UpdateEntry
 ): Promise<number> {
-  const result = await updateInstall(options, entry);
+  const result = await updateInstall(flags, entry);
   await writeStdout(json ? `${JSON.stringify(result, null, 2)}\n` : `${renderResult(result)}\n`);
   return result.ok ? 0 : 1;
 }

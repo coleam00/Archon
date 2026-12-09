@@ -4,7 +4,6 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { InstallKind } from '@archon/paths/install-kind';
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import {
@@ -12,7 +11,7 @@ import {
   type CommandResult,
   type InstallHold,
   type UpdateDeps,
-  type UpdateOptions,
+  type UpdateFlags,
   type UpdateReport,
   type UpdateResult,
 } from './update';
@@ -141,9 +140,8 @@ function fakeInstall(overrides: Partial<Install> = {}) {
   return { install, ran, calls, deps };
 }
 
-function options(overrides: Partial<UpdateOptions> = {}): UpdateOptions {
+function options(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
   return {
-    checkout: '/repo',
     dryRun: false,
     backupDir: tempDir(),
     waitMinutes: 5,
@@ -156,9 +154,10 @@ function options(overrides: Partial<UpdateOptions> = {}): UpdateOptions {
 }
 
 /** Update a source install through `deps`. */
-async function update(deps: UpdateDeps, overrides: Partial<UpdateOptions> = {}) {
+async function update(deps: UpdateDeps, overrides: Partial<UpdateFlags> = {}) {
   const result = await updateInstall(options(overrides), {
     installKind: 'source',
+    checkout: '/repo',
     connect: async () => deps,
   });
   if (result.installKind !== 'source') throw new Error('a source install was refused');
@@ -350,17 +349,9 @@ describe('archon update on another install kind', () => {
     ['docker', 'docker compose pull'],
     ['homebrew', 'brew upgrade archon'],
     ['quick-installer', 'https://archon.diy/install'],
-  ] as const)('refuses %s before opening anything and names what to run', async (kind, command) => {
-    let connected = false;
-    const result: UpdateResult = await updateInstall(options(), {
-      installKind: kind satisfies InstallKind,
-      connect: async () => {
-        connected = true;
-        return fakeInstall().deps;
-      },
-    });
+  ] as const)('refuses %s and names what to run', async (kind, command) => {
+    const result: UpdateResult = await updateInstall(options(), { installKind: kind });
     expect(result.ok).toBe(false);
-    expect(connected).toBe(false);
     if (result.installKind === 'source') throw new Error('not refused');
     expect(result.instead.join('\n')).toContain(command);
   });
