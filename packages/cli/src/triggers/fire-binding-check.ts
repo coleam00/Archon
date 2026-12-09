@@ -14,6 +14,7 @@ import {
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
+import { readListedFile } from '@archon/core/workflows/trigger-files';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   discoverBindingWorkflows,
@@ -78,7 +79,9 @@ async function readDirectoryBindings(): Promise<FireBindingFile[]> {
   for (const name of names) {
     const file = join(directory, name);
     // `readOnBindings` has already read this file as JSON, or the check stopped there.
-    const json = JSON.parse(await readFile(file, 'utf8')) as unknown;
+    const text = await readListedFile(file);
+    if (text === undefined) continue;
+    const json = JSON.parse(text) as unknown;
     if (json !== null && typeof json === 'object' && 'on' in json) continue;
     files.push({ file: resolve(file), timer: null, ...readFireConfig(json) });
   }

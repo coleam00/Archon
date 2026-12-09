@@ -309,6 +309,22 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     ]);
   });
 
+  test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const file = join(archonHome, 'triggers', 'fire-only.json');
+    // A misspelled `schedule` leaves a fire-only binding; it must stay visible.
+    await writeFile(file, JSON.stringify({ ...config({ a: 1 }, false), schedul: {} }));
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(0);
+    expect((checked as unknown as { unknownKeys: unknown }).unknownKeys).toEqual([
+      { file, keys: ['schedul'] },
+    ]);
+    expect(checked.stderr).toContain(`warning: ${file} has top-level key 'schedul'`);
+  });
+
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
     const { check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;

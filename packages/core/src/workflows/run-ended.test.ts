@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,12 +20,14 @@ import {
   launchProjectKey,
   readOnBindings,
   readOnBindingsDirectory,
+  readStartFiles,
   readTriggerFileHosts,
   rebuiltStart,
   type OnBinding,
 } from './run-ended';
 import { createRunEndedPreflight } from './run-ended-checks';
 import { runEndedStops } from './run-ended-stops';
+import { readUnknownTriggerKeys } from './trigger-files';
 
 /** No project is registered in these tests. */
 const NO_PROJECT_LOOKUPS = {
@@ -784,6 +786,64 @@ describe('the hosts trigger files name', () => {
       failures: [],
     });
   });
+});
+
+describe('trigger files a newer writer or a removal changed', () => {
+  const onFile = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      version: 1,
+      sourceInstanceId: 'build-after-plan',
+      binding: {
+        bindingId: 'build-after-plan',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'user',
+        resource: 'build',
+        overlap: 'queue',
+        launch: {
+          cwd: '/project',
+          workflowName: 'build',
+          inputs: {},
+          isolation: { kind: 'default' },
+        },
+      },
+      on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      ...extra,
+    });
+
+  test('a file with a top-level key this binary does not know still reads, and the key is reported', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-trigger-unknown-')));
+    await writeFile(
+      join(directory, 'a.json'),
+      onFile({ pack: { key: 'p', repository: 'r', binding: 'b', later: 1 }, schedul: {} })
+    );
+    await writeFile(join(directory, 'b.json'), onFile({ sourceInstanceId: 'other' }));
+    expect((await readOnBindings(directory)).map(entry => entry.sourceInstanceId)).toEqual([
+      'build-after-plan',
+      'other',
+    ]);
+    expect(await readUnknownTriggerKeys(directory)).toEqual([
+      { file: join(directory, 'a.json'), keys: ['schedul'] },
+    ]);
+  });
+
+  // A dangling link is listed by the directory read and gone by the file read: the order a
+  // removal between the two produces. Windows needs a privilege to create one.
+  test.skipIf(process.platform === 'win32')(
+    'a file listed but gone by its read counts as never listed',
+    async () => {
+      const directory = track(await mkdtemp(join(tmpdir(), 'archon-trigger-gone-')));
+      await writeFile(join(directory, 'a.json'), onFile());
+      await symlink(join(directory, 'missing'), join(directory, 'gone.json'));
+
+      expect((await readOnBindings(directory)).map(entry => entry.sourceInstanceId)).toEqual([
+        'build-after-plan',
+      ]);
+      const files = await readStartFiles(directory);
+      expect(files.unread).toEqual([]);
+      expect([...files.hosts]).toEqual(['host']);
+    }
+  );
 });
 
 describe('the triggers directory as the check reads it', () => {

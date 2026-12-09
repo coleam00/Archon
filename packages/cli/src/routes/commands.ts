@@ -124,6 +124,8 @@ export async function runPack({
     only: text('only'),
     labellers: text('labellers'),
     force: values.force === true,
+    apply: values.apply === true,
+    dryRun: values['dry-run'] === true,
     json,
   });
   return 0;
