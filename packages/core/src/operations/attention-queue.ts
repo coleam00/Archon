@@ -2,7 +2,6 @@
  * Host wiring for the attention queue (`@archon/workflows/attention-queue`): the branch
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
-import { createLogger } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
@@ -26,7 +25,9 @@ import {
   usageLimitedStartItems,
   type UnreadableStartItemStore,
   type UsageLimitedStartItemStore,
+  unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
+import type { UnreadTriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
@@ -44,13 +45,6 @@ import type { IWorkflowHostStore } from '../workflows/host-store';
 import { getTriggersPath, readOnBindings } from '../workflows/run-ended';
 import { wakerAbsence } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
-
-// Lazy logger: never at module scope.
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('operations.attention-queue');
-  return cachedLog;
-}
 
 /**
  * The queue's source on a host, keeping the store's type so a reader that needs more of
@@ -92,6 +86,7 @@ export function attentionQueueSource<
       ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),
       ...(await usageLimitedStartItems(store)),
+      ...unreadTriggerFilesItems(await unreadTriggerFiles()),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
@@ -112,31 +107,48 @@ export function attentionQueueSource<
         }),
     },
     startExecutor: { observe: run => observeStartExecutor(store, run) },
-    // A broken trigger file already fails the run end that reads it; an item read reports
-    // the limits without their bindings instead of failing.
-    limitBindings: async () => {
-      try {
-        return (await readOnBindings(getTriggersPath())).flatMap(file =>
-          file.binding.limit === undefined
-            ? []
-            : [
-                {
-                  limit: file.binding.limit.name,
-                  bindingId: file.binding.bindingId,
-                  workflow: file.binding.launch.workflowName,
-                  runEnded:
-                    'runEnded' in file
-                      ? { workflowName: file.runEnded.workflowName, outcome: file.runEnded.outcome }
-                      : null,
-                },
-              ]
-        );
-      } catch (error) {
-        getLog().warn({ err: error }, 'item_read.limit_bindings_unreadable');
-        return null;
-      }
-    },
+    // A trigger file that does not read names no limit; the unread_trigger_files item reports it.
+    limitBindings: async () =>
+      (await readOnBindings(getTriggersPath())).bindings.flatMap(file =>
+        file.binding.limit === undefined
+          ? []
+          : [
+              {
+                limit: file.binding.limit.name,
+                bindingId: file.binding.bindingId,
+                workflow: file.binding.launch.workflowName,
+                runEnded:
+                  'runEnded' in file
+                    ? { workflowName: file.runEnded.workflowName, outcome: file.runEnded.outcome }
+                    : null,
+              },
+            ]
+      ),
   };
+}
+
+/**
+ * The install's trigger files with `on` that do not read, for its `unread_trigger_files`
+ * item. A triggers directory that cannot be listed is itself the one entry: every run end
+ * fails on it, and the rest of the queue still reads.
+ */
+async function unreadTriggerFiles(): Promise<UnreadTriggerFileReport[]> {
+  const directory = getTriggersPath();
+  try {
+    return (await readOnBindings(directory)).unread.map(({ file, reason, fix }) => ({
+      file,
+      reason,
+      fix,
+    }));
+  } catch (error) {
+    return [
+      {
+        file: directory,
+        reason: `The triggers directory ${directory} cannot be listed: ${(error as Error).message}`,
+        fix: `make ${directory} a directory this install can read`,
+      },
+    ];
+  }
 }
 
 /**

@@ -23,6 +23,7 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
   preparingItemRef,
   refusedStartRef,
@@ -53,7 +54,11 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
-import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
+import {
+  readItemStopped,
+  type ItemStopped,
+  type UnreadTriggerFileReport,
+} from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
 import { recordedResumeRefusal } from './schemas/workflow-run';
@@ -301,6 +306,9 @@ export async function stoppedQueueItem(
     summary: stopped.summary,
     ...(stopped.limit === undefined ? {} : { limit: stopped.limit }),
     ...(stopped.refused === undefined ? {} : { refused: stopped.refused }),
+    ...(stopped.handOffIncomplete === undefined
+      ? {}
+      : { handOffIncomplete: stopped.handOffIncomplete }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownNodes) } : {}),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     checkout: codebase?.default_cwd ?? null,
@@ -435,8 +443,8 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
  * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
  * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
  * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
- * standing rests it, for a quiet stop (completed or cancelled, naming no refused start or
- * limit); one that names a refusal or a limit is still listed there.
+ * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
+ * or incomplete hand-off); one that names one is still listed there.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
@@ -447,6 +455,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
   return (
     stopped?.limit === undefined &&
     stopped?.refused === undefined &&
+    stopped?.handOffIncomplete === undefined &&
     links.some(link => isPartLink(link, itemId))
   );
 }
@@ -706,6 +715,30 @@ function wakerCommands(kind: WorkflowStoreKind): string[] {
  */
 export interface WakerAbsence {
   lastPass: string | null;
+}
+
+/**
+ * The install's trigger files with `on` that do not read, as its one queue item, for
+ * `AttentionQueueSource.itemsWithoutRun`; none when every file reads. The host reads the
+ * files: the workflow package knows no trigger directory. The item records no time, since
+ * nothing records when a file stopped reading; it closes once every file is fixed or removed.
+ */
+export function unreadTriggerFilesItems(
+  files: readonly UnreadTriggerFileReport[]
+): Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>[] {
+  if (files.length === 0) return [];
+  return [
+    {
+      kind: 'unread_trigger_files',
+      ref: UNREAD_TRIGGER_FILES_REF,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      files: [...files],
+    },
+  ];
 }
 
 /** What a host supplies for the `no_waker` item. */

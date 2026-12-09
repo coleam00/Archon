@@ -1,10 +1,6 @@
 /** `archon trigger check`: what every binding this install can start would do, read only. */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  getTriggersPath,
-  readOnBindingsDirectory,
-  type OnBinding,
-} from '@archon/core/workflows/run-ended';
+import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import { readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
@@ -26,10 +22,12 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * started workflow accepts its inputs as a start would. Bindings with `on`: for run-ended,
  * the ended workflow declares the outcome and every input the binding reads from it; for
  * asks-settled, the asking workflow declares `returns.asks` and every input the
- * binding reads; for run-failed, the failed workflow declares every input the binding reads. A run whose end or asks could fire such a binding is refused before it
- * starts, by the same check. It also reports what no run is refused for: a missing
+ * binding reads; for run-failed, the failed workflow declares every input the binding reads.
+ * A binding with a problem refuses only its own starts. It also reports a missing
  * `launch.cwd`, a run-ended binding that starts the workflow that ended, and two files that
- * start the same stage. Every other binding, including installed timers' config files
+ * start the same stage. Each file with `on` that does not read (or that shares its source
+ * with another) is listed under `unread`, with why and the command that fixes it, and fails
+ * the check. Every other binding, including installed timers' config files
  * wherever they live, is listed under `bindings` (`checkFireBindings`); sources that observe,
  * under `observing`; wake bindings a source that does not observe never delivers, under
  * `unobservedWakes` (both `checkedObservation`, from one read of the sources file). `stops`
@@ -50,8 +48,9 @@ export async function checkTriggers(
   options: { requireBindings: boolean }
 ): Promise<number> {
   const triggersPath = getTriggersPath();
-  const directory = await readOnBindingsDirectory(triggersPath);
-  const bindings = directory.exists ? directory.bindings : [];
+  const directory = await readOnBindings(triggersPath);
+  const { bindings } = directory;
+  const unread = directory.unread.map(({ file, reason, fix }) => ({ file, reason, fix }));
   // The file store has no items, so a binding with `on` can never start anything there.
   if (host.deps.credentialStore === 'files' && bindings.length > 0)
     throw new FileStoreUnsupportedError(
@@ -108,7 +107,9 @@ export async function checkTriggers(
     },
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
-      "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now, with the launch checkout's uncommitted changes on top. A run on an item checks the bindings it may fire against the definitions it captured, before it starts.",
+      "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
+    // Each starts nothing, and fails nothing else.
+    unread,
     ...checked,
     // Not a problem: the exit status ignores it, and attention lists such an item.
     stopsExplained:
@@ -121,7 +122,7 @@ export async function checkTriggers(
   });
   await warnUnknownKeys(unknownKeys);
   const none =
-    bindings.length > 0
+    bindings.length > 0 || unread.length > 0
       ? undefined
       : directory.exists
         ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
@@ -138,6 +139,9 @@ export async function checkTriggers(
   // that no `on` binding is registered. The report is already printed, so the check returns
   // its status rather than throwing: a thrown error would add a second document under --json.
   const failures = [
+    ...(unread.length > 0
+      ? [`${String(unread.length)} trigger file(s) do not read; see "unread" above.`]
+      : []),
     ...(broken > 0
       ? [`${String(broken)} trigger binding(s) have problems; see "problems" above.`]
       : []),

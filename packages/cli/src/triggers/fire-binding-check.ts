@@ -79,10 +79,15 @@ async function readDirectoryBindings(): Promise<FireBindingFile[]> {
   const files: FireBindingFile[] = [];
   for (const name of names) {
     const file = join(directory, name);
-    // `readOnBindings` has already read this file as JSON, or the check stopped there.
     const text = await readListedFile(file);
     if (text === undefined) continue;
-    const json = JSON.parse(text) as unknown;
+    let json: unknown;
+    try {
+      json = JSON.parse(text) as unknown;
+    } catch {
+      // Not JSON: `readOnBindings` lists it under `unread`, since it may have been any form.
+      continue;
+    }
     if (json !== null && typeof json === 'object' && 'on' in json) continue;
     files.push({ file: resolve(file), timer: null, ...readFireConfig(json) });
   }

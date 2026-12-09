@@ -145,7 +145,7 @@ export async function finishRun(
   const { starts, asksCheckout, result } = handOffs;
 
   const terminal = selectTerminalOutput(workflow, workflowRun, nodeOutputs);
-  const item = itemCompletion(ctx, returned, result);
+  const item = itemCompletion(ctx, returned, result, starts.unread);
   const written = await completeRun(
     ctx,
     nodeCounts,
@@ -249,8 +249,9 @@ async function reportUnstartedStages(
  * What this end hands on, read before the write that ends the run so it commits with it:
  * the run's result, the starts its outcome causes, and the checkout its asks hand an
  * asks-settled binding with `checkout`, or its waits a wake binding with `checkout` (read now,
- * so a start gets the commit this run ended on). Undefined when the result or a trigger could
- * not be read and the run was failed naming why.
+ * so a start gets the commit this run ended on). A trigger file that does not read fails
+ * nothing: the starts name it (`unread`) for the run's stop. Undefined when the result or the
+ * triggers directory could not be read and the run was failed naming why.
  */
 async function readHandOffs(
   ctx: RunTerminalContext,
@@ -273,7 +274,7 @@ async function readHandOffs(
         : undefined;
     const starts =
       outcome === undefined || !deps.runEndedStarts
-        ? { receipts: [], linked: [] }
+        ? { receipts: [], linked: [], unread: [] }
         : await deps.runEndedStarts(runEndedFacts(workflow, workflowRun, outcome, result));
     // Only for a wake its pack declares that takes the checkout for one of these waits.
     const waitsHandOn = packWakeTakesCheckout(
@@ -321,7 +322,7 @@ function runEndedFacts(
 
 /**
  * Fail a run whose nodes all completed but that cannot complete: its returns node broke
- * its declared outcome, or the starts its end causes could not be read.
+ * its declared outcome, or its result or the triggers directory could not be read.
  */
 async function failAtCompletion(
   ctx: RunTerminalContext,

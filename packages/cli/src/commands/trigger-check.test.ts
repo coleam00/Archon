@@ -309,6 +309,33 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     ]);
   });
 
+  test('a file that does not read is listed under unread with its fix and fails the check, after the whole report', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const broken = join(archonHome, 'triggers', 'broken.json');
+    await writeFile(broken, '{ not json');
+    await writeFile(
+      join(archonHome, 'triggers', 'fire-only.json'),
+      JSON.stringify(config({ a: 1 }, false))
+    );
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    expect((checked as unknown as { unread: unknown }).unread).toEqual([
+      {
+        file: broken,
+        reason: expect.stringContaining(`${broken} is not readable JSON`),
+        fix: `fix the JSON in ${broken} or delete it`,
+      },
+    ]);
+    // The rest of the report is still there.
+    expect(checked.bindings.map(binding => binding.file)).toEqual([
+      join(archonHome, 'triggers', 'fire-only.json'),
+    ]);
+    expect(checked.stderr).toContain('1 trigger file(s) do not read');
+  });
+
   test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
     const { archonHome, config, check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;

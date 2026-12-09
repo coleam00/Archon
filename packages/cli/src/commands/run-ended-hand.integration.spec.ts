@@ -299,38 +299,36 @@ bindings:
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['stage-a']);
   });
 
-  test('a binding that names a missing stage is refused before the stage feeding it runs', async () => {
+  // The 2026-12-09 incident: a pack dropped the stage its binding starts, beside a file that
+  // does not read. Each refuses only its own starts.
+  test('a binding that names a missing stage refuses only its own start: the stage feeding it runs', async () => {
     const fixture = await makeFixture(track, 'missing');
     fixture.bind('build-after-plan', RUN_ENDED);
-    const file = join(fixture.archonHome, 'triggers', 'build-after-plan.json');
+    const triggers = join(fixture.archonHome, 'triggers');
+    const file = join(triggers, 'build-after-plan.json');
     const config = JSON.parse(readFileSync(file, 'utf8')) as {
       binding: { launch: { workflowName: string } };
     };
     config.binding.launch.workflowName = 'missing-stage';
     writeFileSync(file, JSON.stringify(config));
+    writeFileSync(join(triggers, 'broken.json'), '{ not json');
 
     const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
     expect(checked.exitCode).not.toBe(0);
     expect(checked.stdout).toContain("workflow 'missing-stage' is not in this project");
+    expect(checked.stdout).toContain(join(triggers, 'broken.json'));
 
-    const launch = runOn('stage-a', 'issue-1', 'p', 'i');
-    const started = await fixture.attempt(route.run, launch);
-    expect(started.exitCode).not.toBe(0);
-    expect(started.stdout + started.stderr).toContain(
-      "workflow 'missing-stage' is not in this project"
-    );
-    // A detached launch is refused by the command, not later in its child.
-    const detached = await fixture.attempt(route.run, [...launch, '--detach', '--json']);
-    expect(detached.exitCode).not.toBe(0);
-    expect(detached.stderr).toContain("workflow 'missing-stage' is not in this project");
-    const runs = fixture.rows<{ status: string; events: number }>(
-      `SELECT r.status, (SELECT COUNT(*) FROM remote_agent_workflow_events e
-         WHERE e.workflow_run_id = r.id AND e.event_type = 'node_started') AS events
-         FROM remote_agent_workflow_runs r`
-    );
-    expect(runs).toEqual([
-      { status: 'cancelled', events: 0 },
-      { status: 'cancelled', events: 0 },
-    ]);
+    // The run is admitted and completes; its end's start is refused when it is prepared.
+    const ended = await fixture.attempt(route.run, runOn('stage-a', 'issue-1', 'p', 'i'));
+    expect(ended.exitCode).toBe(0);
+    await fixture.settle();
+    const runs = fixture.rows<RunRow>(RUNS_SQL);
+    expect(runs.map(run => [run.workflow_name, run.status])).toEqual([['stage-a', 'completed']]);
+    expect(JSON.parse(runs[0]?.metadata ?? '{}')).toMatchObject({
+      item_stopped: {
+        refused: [{ workflow: 'missing-stage', reason: 'launch_preparation_failed' }],
+        handOffIncomplete: [{ file: join(triggers, 'broken.json') }],
+      },
+    });
   });
 });

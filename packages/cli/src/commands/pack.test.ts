@@ -13,7 +13,11 @@ import { basename, dirname, join } from 'node:path';
 import { githubWebhookSourceConfigSchema } from '@archon/adapters/forge/github/source-config';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { readAsksSettledBindings, readRunEndedBindings } from '@archon/core/workflows/run-ended';
+import { readAsksSettledBindings, readOnBindings } from '@archon/core/workflows/run-ended';
+
+/** The run-ended bindings that read in `directory`. */
+const runEndedIn = async (directory: string) =>
+  (await readOnBindings(directory)).bindings.flatMap(entry => ('runEnded' in entry ? [entry] : []));
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { parseArgs } from 'node:util';
@@ -665,7 +669,7 @@ describe('archon pack bindings: run-ended', () => {
     );
 
     expect(existsSync(join(root, 'home', 'triggers'))).toBe(false);
-    const bindings = await readRunEndedBindings(out);
+    const bindings = await runEndedIn(out);
     expect(bindings.map(entry => entry.runEnded.outcome).sort()).toEqual(['blocked', 'planned']);
     const printed = logSpy.mock.calls.flat().join('\n');
     for (const entry of bindings) expect(printed).toContain(`archon trigger add '${entry.file}'`);
@@ -705,7 +709,7 @@ describe('archon pack bindings: run-ended', () => {
     await writePack(declaration);
     await packCommand('bindings', ['fixture'], options());
 
-    const [entry, ...rest] = await readRunEndedBindings(out);
+    const [entry, ...rest] = await runEndedIn(out);
     expect(rest).toEqual([]);
     expect(entry?.runEnded).toEqual({
       workflowName: 'fixture-plan',
@@ -727,7 +731,7 @@ describe('archon pack bindings: run-ended', () => {
     await writePack(declaration);
     await packCommand('bindings', ['fixture'], options());
 
-    const [entry, ...rest] = await readRunEndedBindings(out);
+    const [entry, ...rest] = await runEndedIn(out);
     expect(rest).toEqual([]);
     expect([entry?.binding.launch.workflowName, entry?.runEnded.workflowName]).toEqual([
       'fixture-plan',
@@ -795,7 +799,7 @@ describe('archon pack bindings --apply', () => {
     await handWritten('mine.json');
     await packCommand('bindings', ['fixture'], options({ apply: true }));
 
-    const first = await readRunEndedBindings(triggers());
+    const first = await runEndedIn(triggers());
     expect(first.map(entry => entry.runEnded.outcome).sort()).toEqual(['blocked', 'planned']);
     for (const entry of first) {
       const raw = JSON.parse(await readFile(entry.file, 'utf8')) as { pack: unknown };
@@ -810,7 +814,7 @@ describe('archon pack bindings --apply', () => {
     // The pack update drops the `blocked` outcome; one command brings the directory in step.
     await writePack(RUN_ENDED_DECLARATION.replace('[planned, blocked]', '[planned]'));
     await packCommand('bindings', ['fixture'], options({ apply: true }));
-    const after = await readRunEndedBindings(triggers());
+    const after = await runEndedIn(triggers());
     expect(after.map(entry => entry.runEnded.outcome)).toEqual(['planned']);
     expect(await registered()).toEqual(
       ['mine.json', basename(after[0]?.file ?? '')].sort((a, b) => a.localeCompare(b))
@@ -853,9 +857,7 @@ describe('archon pack bindings --apply', () => {
     expect(existsSync(out)).toBe(false);
 
     await packCommand('bindings', ['fixture'], options({ apply: true, force: true }));
-    expect((await readRunEndedBindings(triggers())).map(entry => basename(entry.file))).toContain(
-      target
-    );
+    expect((await runEndedIn(triggers())).map(entry => basename(entry.file))).toContain(target);
   });
 
   it('previews run-ended files without opening the install database', async () => {
@@ -1400,7 +1402,7 @@ describe('archon pack bindings: asks-settled', () => {
     await packCommand('bindings', ['fixture'], options());
 
     expect(existsSync(join(root, 'home', 'triggers'))).toBe(false);
-    const [binding, ...others] = await readAsksSettledBindings(out);
+    const [binding, ...others] = (await readAsksSettledBindings(out)).bindings;
     expect(others).toEqual([]);
     expect(binding?.asksSettled).toEqual({
       workflowName: 'fixture-ask',
@@ -1421,7 +1423,7 @@ describe('archon pack bindings: asks-settled', () => {
     );
     await packCommand('bindings', ['fixture'], options());
 
-    const bindings = await readAsksSettledBindings(out);
+    const bindings = (await readAsksSettledBindings(out)).bindings;
     expect(bindings.map(entry => entry.asksSettled.option).sort()).toEqual(['drop', 'keep']);
     expect(logSpy.mock.calls.flat().join('\n')).toContain("# option 'keep'");
   });
@@ -1466,7 +1468,7 @@ describe('archon pack bindings: start limits', () => {
     await writePack(LIMITED);
     await packCommand('bindings', ['fixture'], options());
 
-    const [planned, blocked, ...more] = await readRunEndedBindings(out);
+    const [planned, blocked, ...more] = await runEndedIn(out);
     expect(more).toEqual([]);
     expect(planned?.binding.limit).toEqual({
       // Named without an outcome, so both files count under one name.
@@ -1475,7 +1477,7 @@ describe('archon pack bindings: start limits', () => {
       resetOn: 'fixture-plan',
     });
     expect(blocked?.binding.limit).toEqual(planned?.binding.limit);
-    const [grant] = await readAsksSettledBindings(out);
+    const [grant] = (await readAsksSettledBindings(out)).bindings;
     expect(grant?.binding.grants).toBe(planned?.binding.limit?.name);
     expect(grant?.binding.limit).toBeUndefined();
   });

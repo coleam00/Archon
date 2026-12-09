@@ -59,32 +59,32 @@ import { itemAnswers, type ItemAnswers } from './item-answers';
 
 export {
   getTriggersPath,
-  TriggerFileError,
   type OnBindingFile,
   type RunEndedBinding,
   type AsksSettledBinding,
   type OnBinding,
+  type OnBindings,
+  type UnreadTriggerFile,
   readOnBindings,
-  readOnBindingsDirectory,
-  type OnBindingsDirectory,
   readTriggerFileHosts,
   type StartFileEntry,
   type StartFiles,
   startFileKey,
   readStartFiles,
-  readRunEndedBindings,
   readAsksSettledBindings,
 } from './trigger-files';
 import {
-  readRunEndedBindings,
+  readOnBindings,
   type OnBinding,
   type OnBindingFile,
   type RunEndedBinding,
+  type UnreadTriggerFile,
 } from './trigger-files';
 
 /**
- * Why a binding for this ended workflow cannot be read against it, or undefined. Each
- * problem is the operator's to fix in the file, so it is refused, not skipped.
+ * Why a binding for this ended workflow cannot be read against it: an outcome it does not
+ * declare, or an input read it does not declare. `trigger check` and `pack graph` report
+ * them; at a completion an undeclared input read refuses the binding's own start.
  */
 export function runEndedBindingProblems(
   runEnded: RunEndedTrigger,
@@ -205,18 +205,30 @@ export interface RunEndedStartsDependencies {
  * completion could never start it twice even if it reached the store. A match with
  * `linked` becomes a linked start, which the completing write turns into a receipt on
  * each item linked to this one, or with `linked.items` on each of those the run named.
+ *
+ * A broken binding refuses only its own start: a match that reads an input the ended
+ * workflow does not declare is a refused receipt naming its file, and a binding whose
+ * outcome the workflow does not declare matches no end (`trigger check` reports both). A
+ * trigger file that does not read fails nothing: the ones that may bind this end
+ * (`mayBindEnd`) are returned in `unread`, for the completion to record on its item.
  */
 export function createRunEndedStarts(
   dependencies: RunEndedStartsDependencies
 ): (ended: RunEndedFacts) => Promise<RunEndedStarts> {
   return async ended => {
     const { run } = ended;
-    const none = { receipts: [], linked: [] };
+    const none = { receipts: [], linked: [], unread: [] };
     if (!run.item_id) return none;
-    const candidates = (await readRunEndedBindings(dependencies.triggersDirectory())).filter(
-      candidate => candidate.runEnded.workflowName === run.workflow_name
+    const read = await readOnBindings(dependencies.triggersDirectory());
+    const unread = read.unread
+      .filter(file => mayBindEnd(file, run.workflow_name))
+      .map(({ file, reason, fix }) => ({ file, reason, fix }));
+    const candidates = read.bindings.flatMap(candidate =>
+      'runEnded' in candidate && candidate.runEnded.workflowName === run.workflow_name
+        ? [candidate]
+        : []
     );
-    if (candidates.length === 0) return none;
+    if (candidates.length === 0) return { ...none, unread };
     const item = await dependencies.getItem(run.item_id);
     if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
     const receipts: SourceReceiptAcceptance[] = [];
@@ -230,15 +242,41 @@ export function createRunEndedStarts(
     const now = dependencies.now?.() ?? new Date();
     for (const candidate of candidates) {
       if (!(await bindingMatches(candidate, ended, item, dependencies))) continue;
-      const start = await matchedStart(candidate, ended, item, now, {
-        endedCheckout,
-        answersOnItem,
-      });
+      const problems = undeclaredInputReads(
+        candidate.runEnded.inputs,
+        candidate.runEnded.workflowName,
+        ended.declaredInputs
+      );
+      const start =
+        problems.length > 0
+          ? {
+              receipt: bindingReceipt(
+                candidate,
+                { deliveryId: run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
+                { missing: problems.join('; ') },
+                undefined,
+                now
+              ),
+            }
+          : await matchedStart(candidate, ended, item, now, { endedCheckout, answersOnItem });
       if (start && 'receipt' in start) receipts.push(start.receipt);
       else if (start) linked.push(start.linked);
     }
-    return { receipts, linked };
+    return { receipts, linked, unread };
   };
+}
+
+/**
+ * Whether a trigger file that does not read may bind what the end of a run of `workflowName`
+ * hands on: a start from its end, or from the asks it leaves, which may need the checkout the
+ * run ends on. It names that workflow loosely, or no `on` workflow a reader can tell. A file
+ * that names another workflow is about that one's end, and its own end records it; a
+ * run-failed file is about a failure, which attention lists as it is.
+ */
+export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boolean {
+  const on = file.loose.on;
+  if (on?.kind === 'runFailed') return false;
+  return on?.workflowName === undefined || on.workflowName === workflowName;
 }
 
 /**
@@ -267,10 +305,7 @@ async function matchedStart(
     : { receipt: acceptance };
 }
 
-/**
- * Whether one binding is about the end of `ended` on `item`. Its problems throw naming
- * the file.
- */
+/** Whether one binding is about the end of `ended` on `item`. */
 async function bindingMatches(
   candidate: RunEndedBinding,
   ended: RunEndedFacts,
@@ -280,10 +315,6 @@ async function bindingMatches(
   // A binding that launches in another project is not about this item, even when a
   // workflow there has the same name.
   const launchProject = await bindingProjectKey(candidate, dependencies);
-  if (launchProject !== item.projectKey) return false;
-  const problems = runEndedBindingProblems(candidate.runEnded, ended);
-  if (problems.length > 0)
-    throw new Error(`Trigger file ${candidate.file}: ${problems.join('; ')}`);
   return bindsRunEnd(candidate.runEnded, launchProject, {
     workflowName: ended.run.workflow_name,
     outcome: ended.outcome.value,

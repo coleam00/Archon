@@ -23,6 +23,7 @@ import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
+import { unreadTriggerFileReportSchema } from './schemas/run-metadata';
 import {
   outcomeDisplaySchema,
   outcomeWords,
@@ -143,8 +144,8 @@ const installedSourceSchema = z.object({
   file: z.string(),
   sourceInstanceId: z.string(),
   /**
-   * What the check a run gets before it starts finds wrong with the file. Non-empty means
-   * a run of `from.stage` on an item is refused before it starts, so the arrow starts nothing.
+   * What `trigger check` finds wrong with the file. Non-empty means the arrow's own starts
+   * are refused, or never made, until the file is fixed; nothing else is.
    */
   problems: z.array(z.string()),
 });
@@ -279,6 +280,12 @@ export const packGraphSchema = z.object({
   discoveryErrors: z.array(
     z.object({ filename: z.string(), workflowName: z.string().nullable(), error: z.string() })
   ),
+  /**
+   * The trigger files with `on` in this install that do not read and may be about the pack:
+   * each names one of its workflows loosely, or names none a reader can tell. Such a file
+   * draws no arrow and starts nothing, so a non-empty list means `arrows` may be incomplete.
+   */
+  unreadTriggerFiles: z.array(unreadTriggerFileReportSchema),
 });
 
 export type PackGraph = z.infer<typeof packGraphSchema>;
@@ -762,6 +769,7 @@ export function buildPackGraph(
   | 'settings'
   | 'settingsFile'
   | 'capacity'
+  | 'unreadTriggerFiles'
 > {
   const arrows = graphArrows(input);
   // Only an outcome arrow starts something for an outcome; an asks arrow starts on answers.

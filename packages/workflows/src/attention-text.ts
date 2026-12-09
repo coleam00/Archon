@@ -34,7 +34,7 @@ import {
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
-import type { StoppedRefusal } from './schemas/run-metadata';
+import type { StoppedRefusal, UnreadTriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
 
@@ -156,6 +156,10 @@ function refusalFixLines({
   fileSetting?: FileSettingRefusal;
 }): string[] {
   if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
+  // A binding that names a stage its project no longer has, or maps an input it does not
+  // declare: the check names the binding's trigger file, what is wrong and the fix.
+  if (reason === 'launch_preparation_failed' || reason === 'inputs_unmapped')
+    return ["find the binding's trigger file and what is wrong with it: archon trigger check"];
   return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
 }
 
@@ -228,7 +232,11 @@ export function endItemCommand(item: StoppedItem & { item: { key: string } }): s
  */
 function stoppedLines(item: StoppedItem): string[] {
   const { runId } = item.stoppedIn;
-  const lines = [...stopCauseLines(item), ...refusedStartLines(item.refused ?? [])];
+  const lines = [
+    ...stopCauseLines(item),
+    ...refusedStartLines(item.refused ?? []),
+    ...handOffIncompleteLines(item.handOffIncomplete ?? []),
+  ];
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
     `show the run: ${command(`get ${runId}`)}`,
@@ -246,6 +254,39 @@ function stoppedLines(item: StoppedItem): string[] {
     `or end the item, which closes this: ${endItemCommand({ ...item, item: item.item })}`
   );
   return lines;
+}
+
+/**
+ * The trigger files that did not read when a run completed and may have been bindings of its
+ * end: a start may be missing. Each file, why, and its fix, then how to start what is missing.
+ */
+export function handOffIncompleteLines(files: readonly UnreadTriggerFileReport[]): string[] {
+  if (files.length === 0) return [];
+  return [
+    `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`,
+    ...unreadTriggerFileLines(files),
+    'once fixed, start a missing stage on the item by hand or run this workflow again on it',
+  ];
+}
+
+/** Each trigger file that does not read: the file, why, and the command that fixes it. */
+function unreadTriggerFileLines(files: readonly UnreadTriggerFileReport[]): string[] {
+  return files.flatMap(({ file, reason, fix }) => [
+    `  ${file}: ${oneLine(reason)}`,
+    `    fix: ${fix}`,
+  ]);
+}
+
+/** The install's trigger files that do not read, and what refuses only their own starts. */
+function unreadTriggerFilesLines(
+  item: Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>
+): string[] {
+  const count = item.files.length;
+  return [
+    `${count === 1 ? '1 trigger file does' : `${String(count)} trigger files do`} not read; each starts nothing, and every other binding runs:`,
+    ...unreadTriggerFileLines(item.files),
+    'check them all: archon trigger check',
+  ];
 }
 
 /** A stopped item's lines: a failed run's, or a stop's. */
@@ -474,6 +515,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return usageLimitedStartLines(item);
     case 'no_waker':
       return noWakerLines(item);
+    case 'unread_trigger_files':
+      return unreadTriggerFilesLines(item);
     case 'attention':
       return refItemLines(item);
   }

@@ -33,7 +33,11 @@ import {
 } from './schemas/workflow-run';
 import { readRootRun } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
-import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
+import {
+  stoppedLimitSchema,
+  stoppedRefusalSchema,
+  unreadTriggerFileReportSchema,
+} from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
 import {
@@ -149,7 +153,10 @@ const startCheckoutSchema = z.string().nullable();
  * `archon trigger recover-preparation` returns to pending; `usage_limited_start` is a queued
  * start a provider's usage limit (`resetAt`, the paused run `heldBy`) holds, which the first
  * drain after the reset admits and which takes no answer; `no_waker` is the install's due
- * continuations while no waker can pass (`noWakerItems`), which takes no answer.
+ * continuations while no waker can pass (`noWakerItems`), which takes no answer;
+ * `unread_trigger_files` is the install's trigger files with `on` that do not read
+ * (`unreadTriggerFilesItems`), each refusing only the starts it would make, which takes no
+ * answer and closes once each file is fixed or removed.
  *
  * `run` is the run that holds the item. A gate, a usage-limit wait, a stall and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
@@ -250,6 +257,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     /** Set when the start the run caused was refused: at its limit, or before launch. */
     limit: stoppedLimitSchema.optional(),
     refused: z.array(stoppedRefusalSchema).optional(),
+    /**
+     * Set when trigger files that may bind the run's end did not read when it completed, so a
+     * start it should have caused may be missing: each file, why, and the command that fixes it.
+     */
+    handOffIncomplete: z.array(unreadTriggerFileReportSchema).optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
@@ -361,6 +373,17 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     /** The commands that start a waker on this install's store. */
     wakeWith: z.array(z.string()).min(1),
   }),
+  z.object({
+    kind: z.literal('unread_trigger_files'),
+    ...itemBase,
+    /**
+     * Every trigger file with `on` in `ARCHON_HOME/triggers` that does not read, or the
+     * directory itself when it cannot be listed: the file, why, and the command that fixes
+     * it. Each refuses only the starts it would make; a run whose end it may bind records it
+     * on its stop (`handOffIncomplete`).
+     */
+    files: z.array(unreadTriggerFileReportSchema).min(1),
+  }),
 ]);
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
 /** An item a run holds. */
@@ -411,7 +434,8 @@ export type AttentionQueueItemWithoutRun =
           | 'preparation_lost'
           | 'unreadable_start'
           | 'usage_limited_start'
-          | 'no_waker';
+          | 'no_waker'
+          | 'unread_trigger_files';
       }
     >;
 /** An overdue wait's queue item. */
