@@ -189,38 +189,53 @@ test('a foreground run refuses per-user GitHub under files, and prints its progr
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-test('a hand start waits while its resource is full and --no-wait refuses it', async () => {
-  const f = fixture('store: files\nconcurrency:\n  resources:\n    build: 1\n');
-  const workflow = (name: string, bash: string): void =>
-    writeFileSync(
-      join(f.project, `.archon/workflows/${name}.yaml`),
-      `name: ${name}\ndescription: holds build\nresource: build\nmutates_checkout: false\nworktree:\n  enabled: false\nnodes:\n  - id: work\n    bash: ${bash}\n`
-    );
-  workflow('held', 'touch held-started; while [ ! -f release ]; do sleep 0.1; done');
-  workflow('quick', 'echo ran > quick-ran');
-  const run = (...args: string[]) =>
-    cli(f, ['workflow', 'run', ...args, '--folder', '--no-worktree']);
-  const held = run('held');
-  while (!existsSync(join(f.project, 'held-started'))) await Bun.sleep(50);
+// Admission refuses a start on a full resource for one of two reasons, and the holder's
+// declaration decides which: a read-only holder only fills the slot, while a holder that may
+// mutate also holds its checkout against every later start.
+test.each([
+  {
+    heldMutates: false,
+    refusal: (id: string) =>
+      `Resource 'build' is full (held by run ${id}); the start does not wait.`,
+  },
+  {
+    heldMutates: true,
+    refusal: (id: string) => `Workflow already active on this path (running): held, run ${id}.`,
+  },
+])(
+  'a hand start waits while its resource is full and --no-wait refuses it %j',
+  async ({ heldMutates, refusal }) => {
+    const f = fixture('store: files\nconcurrency:\n  resources:\n    build: 1\n');
+    const workflow = (name: string, mutates: boolean, bash: string): void =>
+      writeFileSync(
+        join(f.project, `.archon/workflows/${name}.yaml`),
+        `name: ${name}\ndescription: holds build\nresource: build\nmutates_checkout: ${mutates}\nworktree:\n  enabled: false\nnodes:\n  - id: work\n    bash: ${bash}\n`
+      );
+    workflow('held', heldMutates, 'touch held-started; while [ ! -f release ]; do sleep 0.1; done');
+    workflow('quick', false, 'echo ran > quick-ran');
+    const run = (...args: string[]) =>
+      cli(f, ['workflow', 'run', ...args, '--folder', '--no-worktree']);
+    const held = run('held');
+    while (!existsSync(join(f.project, 'held-started'))) await Bun.sleep(50);
 
-  const refused = await run('quick', '--no-wait');
-  expect(refused.code, refused.output + refused.error).not.toBe(0);
-  // Admission finds the run on its resource working in this checkout, and a refused start names
-  // that run the way a start without a resource does.
-  expect(refused.output + refused.error).toContain(
-    'Workflow already active on this path (running): held'
-  );
-  expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
+    const refused = await run('quick', '--no-wait');
+    expect(refused.code, refused.output + refused.error).not.toBe(0);
+    // The refused start is recorded as a run too, so find the holder by name.
+    const holder = (await listRuns(f, false)).find(r => r.workflow_name === 'held');
+    expect(refused.output + refused.error).toContain(refusal(holder?.id ?? 'missing'));
+    expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
 
-  const quick = ['workflow', 'run', 'quick', '--folder', '--no-worktree'];
-  const waiting = await startUntilItWaits(f, quick);
-  expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
-  writeFileSync(join(f.project, 'release'), '');
-  expect(await held).toMatchObject({ code: 0 });
-  const waited = await waiting.result;
-  expect(waited, waited.output + waited.error).toMatchObject({ code: 0 });
-  expect(readFileSync(join(f.project, 'quick-ran'), 'utf8')).toBe('ran\n');
-}, 60000);
+    const quick = ['workflow', 'run', 'quick', '--folder', '--no-worktree'];
+    const waiting = await startUntilItWaits(f, quick);
+    expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
+    writeFileSync(join(f.project, 'release'), '');
+    expect(await held).toMatchObject({ code: 0 });
+    const waited = await waiting.result;
+    expect(waited, waited.output + waited.error).toMatchObject({ code: 0 });
+    expect(readFileSync(join(f.project, 'quick-ran'), 'utf8')).toBe('ran\n');
+  },
+  60000
+);
 // Windows has no SIGINT or SIGTERM delivery to a child: kill() ends it at once, so no
 // handler can fail the pending run. There the wait ends like any abrupt kill.
 test.skipIf(process.platform === 'win32')(
