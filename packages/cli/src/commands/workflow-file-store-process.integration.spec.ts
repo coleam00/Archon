@@ -189,9 +189,8 @@ test('a foreground run refuses per-user GitHub under files, and prints its progr
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
 }, 30000);
 
-// Admission refuses a start on a full resource for one of two reasons, and the holder's
-// declaration decides which: a read-only holder only fills the slot, while a holder that may
-// mutate also holds its checkout against every later start.
+// `quick` is read-only in both cases, so the holder's declaration picks the refusal: a
+// read-only holder only fills the slot, while a holder that may mutate also holds its checkout.
 test.each([
   {
     heldMutates: false,
