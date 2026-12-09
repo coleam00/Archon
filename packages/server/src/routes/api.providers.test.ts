@@ -521,6 +521,29 @@ describe('PATCH /api/config/aliases', () => {
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
+  test('@ alone as alias → 400 with the shared message, no write', async () => {
+    const res = await patch({ '@': { provider: 'claude', model: 'haiku' } });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
+    );
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  test('an @ alias saved before the rule tightened can still be removed', async () => {
+    const res = await patch({ '@': null });
+    expect(res.status).toBe(200);
+    expect(mockUpdateGlobalConfig).toHaveBeenCalledWith({ aliases: { '@': null } });
+  });
+
+  test('an unset of any other bad alias name is still refused', async () => {
+    for (const name of ['small', 'planner']) {
+      const res = await patch({ [name]: null });
+      expect(res.status).toBe(400);
+    }
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
   test('unknown provider → 400, no write', async () => {
     const res = await patch({ '@fast': { provider: 'definitely-not-a-provider', model: 'x' } });
     expect(res.status).toBe(400);

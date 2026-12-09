@@ -39,6 +39,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
+import type { PlatformAdapterContext } from './platform-adapters';
 import { rootLogger } from '@archon/paths';
 import {
   assertTokenAbsent,
@@ -60,7 +61,8 @@ const { registerGitCredentialRoute } = await import('./git-credential-route');
 const { ensureRepoReady } = await import('@archon/adapters/forge/github/repository-readiness');
 const { GitHubAdapter } = await import('@archon/adapters');
 const { handleGithubOperation } = await import('@archon/adapters/forge/github/operations');
-const { ConversationLockManager, createGitHubAppAuthProvider } = await import('@archon/core');
+const { ConversationLockManager, createGitHubAppAuthProvider, initializeWorkflowGitHubAppAuth } =
+  await import('@archon/core');
 const { buildIsolationHints } = await import('@archon/adapters/forge/github/webhook-intake');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
@@ -457,7 +459,7 @@ function adapter(form: GitHubTokenForm, token: string) {
   );
 }
 
-function platformContext() {
+function platformContext(): PlatformAdapterContext {
   return {
     lockManager: new ConversationLockManager(),
     botName: 'archon',
@@ -647,8 +649,13 @@ const PATHS: TokenPath[] = [
           if (form === 'app') appEnv();
           else process.env.WEBHOOK_SECRET = 'hygiene-webhook-secret';
           supply(form, token);
-          const adapters = await startPlatformAdapters(platformContext());
-          must(adapters.github?.getAuthMode() === (form === 'app' ? 'app' : 'pat'), 'its mode');
+          // As startServer does: App credentials give the provider, which starts App mode.
+          const context = platformContext();
+          await startPlatformAdapters(context, initializeWorkflowGitHubAppAuth());
+          must(
+            context.registry.activePlatforms.includes(form === 'app' ? 'GitHub (App)' : 'GitHub'),
+            'its mode'
+          );
         },
       },
     },
@@ -865,14 +872,7 @@ const PATHS: TokenPath[] = [
           const host = git.resolveGitHubHost();
           registerGitCredentialRoute(
             app,
-            {
-              github: {
-                getGitHubHost: () => host,
-                getProjectToken: (project, requested) =>
-                  provider.getProjectToken(project, requested),
-              },
-              readRun: async () => null,
-            },
+            { host, tokens: provider, readRun: async () => null },
             hashGitCredentialSecret(engine.secret)
           );
           const ask = (credential: string) =>
@@ -1064,7 +1064,9 @@ const CASES = PATHS.flatMap(path =>
   )
 );
 
-describe('no GitHub token path prints a token', () => {
+// The `git`, `gh`, `curl` and plugin stand-ins are shell scripts Windows cannot run, and there a
+// failure branch passes without the echo it exists to catch. The paths are platform-neutral code.
+describe.skipIf(process.platform === 'win32')('no GitHub token path prints a token', () => {
   /** Written by the `git` stub when a fixture-host call carried no token or another one. */
   const mismatch = (): string => join(fixtureDir, 'git-credential-mismatch');
   test.each(CASES)('$where', async ({ where, form, run }) => {
