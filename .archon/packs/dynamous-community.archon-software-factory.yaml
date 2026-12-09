@@ -12,9 +12,10 @@ settings:
   # (attend). Both are shadows here: they record their judgment and nothing acts on it.
   admit_policy: .archon/factory/policy/admit.md
   attend_policy: .archon/factory/policy/attend.md
-  # Which ready changes may land without an ask. The land gate judges every change against it;
-  # land_gate is not set, so it stays a shadow: it asks every time and records what it would have done.
+  # Which ready changes may land without an ask. The land gate judges every change against it
+  # and acts on it: a change every line of the policy holds for lands with no ask, any other asks.
   land_policy: .archon/factory/policy/land.md
+  land_gate: policy
   # Archon is where the factory's shadow judgments are measured before they are wired, so
   # they run here; the pack's default for other projects is off.
   shadows: "on"
