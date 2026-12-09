@@ -16,6 +16,7 @@ import * as workflowDb from '@archon/core/db/workflows';
 import * as conversationDb from '@archon/core/db/conversations';
 import { createLogger } from '@archon/paths';
 import type { ChatSupervisor } from './supervisor';
+import type { RunTriggers } from './run-triggers';
 
 type WorkflowStarted = Extract<ChatRunEvent, { type: 'workflow_started' }>;
 /** A chat run event before routing supplies the platform conversation id. */
@@ -168,9 +169,23 @@ function applyRunDetails(
   }
 }
 
+/** A run's start as its plugin receives it: in its thread, naming the message that started it. */
+function routedStart(
+  projected: Omit<WorkflowStarted, 'conversationId'>,
+  conversationId: string,
+  triggerMessageId: string | undefined
+): WorkflowStarted {
+  return {
+    ...projected,
+    conversationId,
+    ...(triggerMessageId === undefined ? {} : { triggerMessageId }),
+  };
+}
+
 export function subscribeChatRunEvents(
   plugins: ReadonlyMap<string, ChatSupervisor>,
-  platforms: ReadonlyMap<string, WorkflowCommandSurface>
+  platforms: ReadonlyMap<string, WorkflowCommandSurface>,
+  triggers: RunTriggers
 ): () => void {
   const log = createLogger('server.chat-events');
   const emitter = getWorkflowEventEmitter();
@@ -199,7 +214,7 @@ export function subscribeChatRunEvents(
         if (!plugin?.plugin.descriptor.capabilities.runEvents) return;
         const routed: ChatRunEvent =
           projected.type === 'workflow_started'
-            ? { ...projected, conversationId: conversation.platform_conversation_id }
+            ? routedStart(projected, conversation.platform_conversation_id, triggers.take(run.id))
             : projected;
         applyRunDetails(run, routed, platform, platforms);
         const delivery = (deliveries.get(platform) ?? Promise.resolve())
