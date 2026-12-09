@@ -8023,7 +8023,7 @@ export interface components {
     /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
-      kind: 'checkout' | 'resource' | 'item' | 'hold' | 'run_limit';
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
       heldBy?: string;
       /** Format: date-time */
       since: string;

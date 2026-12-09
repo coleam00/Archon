@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../skills/items';
-import { itemStartWait, recordedStartWait, refusedStartWords, runStartWait } from './start-wait';
+import {
+  itemStartWait,
+  knownStartWait,
+  recordedStartWait,
+  refusedStartWords,
+  runStartWait,
+} from './start-wait';
 
 const HOLDER = '11111111-2222-3333-4444-555555555555';
 
@@ -125,5 +131,14 @@ test('a recorded wait says what holds the start, and links the run when one does
   expect(recordedStartWait({ kind: 'resource', since })).toEqual({
     text: 'Waits for a slot on its resource, behind a queued start',
   });
-  expect(recordedStartWait({ kind: 'hold', since }).text).toBe('Waits for a hold to be lifted');
+  // A row an older binary wrote before an upgrade reads as it did then.
+  expect(recordedStartWait({ kind: 'install_hold', since }).text).toBe(
+    'Waits for the install hold to be lifted'
+  );
+  expect(recordedStartWait({ kind: 'hold', since }).text).toBe(
+    'Waits for a hold on its project or item to be lifted'
+  );
+  // A kind a newer binary records is one this console does not word.
+  expect(knownStartWait('install_hold')).toBe(true);
+  expect(knownStartWait('later_kind')).toBe(false);
 });

@@ -25,9 +25,15 @@ const RECORDED_WAIT: Record<RecordedWait['kind'], (run: string | undefined) => s
     run === undefined
       ? 'Waits for a slot on its resource, behind a queued start'
       : `Waits for a slot on its resource, held by ${run}`,
-  hold: () => 'Waits for a hold to be lifted',
+  install_hold: () => 'Waits for the install hold to be lifted',
+  hold: () => 'Waits for a hold on its project or item to be lifted',
   run_limit: () => 'Waits for a run to end: the run limit is full',
 };
+
+/** Whether this console can word a recorded wait of `kind`; a newer binary may record others. */
+export function knownStartWait(kind: string): kind is RecordedWait['kind'] {
+  return Object.hasOwn(RECORDED_WAIT, kind);
+}
 
 /** What a pending run recorded it waits for (`Run.startWait`), in words. */
 export function recordedStartWait({ kind, heldBy }: RecordedWait): StartWait {

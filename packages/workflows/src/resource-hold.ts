@@ -99,7 +99,8 @@ export function heldByHolds(holds: readonly Hold[]): StartHold {
   return {
     waiting: `${by}. The run starts when ${holds.length === 1 ? 'it is' : 'they are'} lifted.`,
     refusal: `The start is held by ${by}; it does not wait.`,
-    wait: { kind: 'hold' },
+    // Stored on the run row: a start only the install hold keeps records what older binaries read.
+    wait: { kind: holds.every(hold => hold.target.scope === 'install') ? 'install_hold' : 'hold' },
     log: { holdIds: holds.map(hold => hold.id) },
   };
 }

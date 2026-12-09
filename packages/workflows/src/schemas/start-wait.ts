@@ -10,8 +10,19 @@ import { z } from 'zod';
  */
 export const START_WAIT_METADATA_KEY = 'start_wait';
 
-/** What a waiting start waits for. */
-export const startWaitKinds = ['checkout', 'resource', 'item', 'hold', 'run_limit'] as const;
+/**
+ * What a waiting start waits for. `install_hold` is a start only the install hold keeps, the
+ * value every binary since the install hold writes and reads; `hold` is one a project or item
+ * hold keeps, which a binary older than those holds reads as none.
+ */
+export const startWaitKinds = [
+  'checkout',
+  'resource',
+  'item',
+  'install_hold',
+  'hold',
+  'run_limit',
+] as const;
 
 // Not strict: a newer binary may add a field, and a kind this build does not know reads as none.
 export const startWaitSchema = z
