@@ -1,11 +1,13 @@
 import { type ProviderRegistry } from '@archon/provider-contract';
-import { readFile, readdir, access, stat } from 'fs/promises';
+import { access } from 'fs/promises';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
-import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
-import { isIncludeDirective } from '../schemas';
-import { visitNodeTemplateSlots } from '../template-walker';
-import { PACK_DIR_REFERENCE } from '../workflow-variables';
+import type {
+  WorkflowDefinition,
+  WorkflowLoadError,
+  WorkflowOrigin,
+  WorkflowSource,
+} from '../schemas';
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PackSettingsError } from '../pack-settings';
 import { loadPackParseContext, type PackParseContext } from '../pack-schemas';
@@ -16,6 +18,13 @@ import { parseWorkflow } from '../loader';
 import { qualifyWorkflowResources } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import { getLog } from './log';
+import { findPackDirRead } from './pack-dependency';
+import {
+  isDirectoryEntry,
+  readWorkflowDir,
+  readWorkflowFile,
+  type ProposedFile,
+} from './proposed-file';
 import {
   fileSystemError,
   isYamlFile,
@@ -34,6 +43,8 @@ export interface WorkflowParseContext {
    * capture's record of the pack files it could not freeze (`packFilesAt`).
    */
   roots?: WorkflowSourceRoots;
+  /** A file a writer proposes, read in place of the disk (`ProposedFile`). */
+  proposed?: ProposedFile;
 }
 
 /**
@@ -49,7 +60,8 @@ export interface WorkflowParseContext {
  * cannot disagree.
  */
 export interface ParsedWorkflowFile {
-  filePath?: string;
+  /** Where the text was read; carried out of discovery on `WorkflowWithSource.origin`. */
+  origin: WorkflowOrigin;
   workflow: WorkflowDefinition;
   /** Empty for a clean file. */
   parseWarnings: readonly string[];
@@ -154,12 +166,14 @@ async function isWorkflowSubdirectory(
 export async function loadWorkflowsFromDir(
   context: WorkflowParseContext,
   dirPath: string,
-  depth = 0
+  depth = 0,
+  /** `dirPath` under the scope's workflows folder: `''` at the top, `<group>/` below. */
+  relativeDir = ''
 ): Promise<DirLoadResult> {
   const result: DirLoadResult = { workflows: new Map(), errors: [] };
   let entries: string[];
   try {
-    entries = await readdir(dirPath);
+    entries = await readWorkflowDir(context.proposed, dirPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code === 'ENOENT') {
@@ -174,7 +188,7 @@ export async function loadWorkflowsFromDir(
   for (const entry of entries) {
     const entryPath = join(dirPath, entry);
     try {
-      await loadDirEntry(context, result, dirPath, entry, depth);
+      await loadDirEntry(context, result, dirPath, entry, depth, relativeDir);
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       getLog().warn({ err, entryPath }, 'workflow_file_read_error');
@@ -189,12 +203,18 @@ async function loadDirEntry(
   into: DirLoadResult,
   dirPath: string,
   entry: string,
-  depth: number
+  depth: number,
+  relativeDir: string
 ): Promise<void> {
   const entryPath = join(dirPath, entry);
-  if ((await stat(entryPath)).isDirectory()) {
+  if (await isDirectoryEntry(context.proposed, entryPath)) {
     if (!(await isWorkflowSubdirectory(entryPath, entry, depth))) return;
-    const subResult = await loadWorkflowsFromDir(context, entryPath, depth + 1);
+    const subResult = await loadWorkflowsFromDir(
+      context,
+      entryPath,
+      depth + 1,
+      `${relativeDir}${entry}/`
+    );
     for (const [filename, parsed] of subResult.workflows) {
       into.workflows.set(filename, parsed);
     }
@@ -203,17 +223,17 @@ async function loadDirEntry(
   }
   if (!isYamlFile(entry)) return;
 
-  const content = await readFile(entryPath, 'utf-8');
+  const content = await readWorkflowFile(context.proposed, entryPath);
   const result = parseWorkflow(content, entry, context.providers, context.configuredEnvNames);
   if (!result.workflow) {
     into.errors.push(result.error);
     return;
   }
-  const packDirReader = findPackDirReference(result.workflow.nodes);
+  const packDirReader = findPackDirRead(result.workflow.nodes);
   if (packDirReader !== undefined) {
     into.errors.push({
       filename: entry,
-      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
+      error: `Node '${packDirReader}' reads $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
       errorType: 'validation_error',
     });
     return;
@@ -221,7 +241,7 @@ async function loadDirEntry(
   into.workflows.set(entry, {
     workflow: result.workflow,
     parseWarnings: result.warnings,
-    filePath: resolve(entryPath),
+    origin: { kind: 'file', path: resolve(entryPath), relativePath: `${relativeDir}${entry}` },
   });
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
@@ -312,7 +332,7 @@ async function loadPackWorkflowFile(
   }
   let content: string;
   try {
-    content = await readFile(join(path, filename), 'utf-8');
+    content = await readWorkflowFile(pack.proposed, join(path, filename));
   } catch (error) {
     return fileSystemError(`${folderLabel}/${filename}`, 'File read', error);
   }
@@ -336,7 +356,11 @@ async function loadPackWorkflowFile(
     parsed: {
       workflow: parsed.workflow,
       parseWarnings: [...parsed.warnings, ...packContext.declarationWarnings],
-      filePath: resolve(path, filename),
+      origin: {
+        kind: 'file',
+        path: resolve(path, filename),
+        relativePath: `${folderLabel}/${filename}`,
+      },
     },
   };
 }
@@ -391,20 +415,4 @@ export async function addPackToScope(
     }
     result.workflows.set(filename, parsed);
   }
-}
-
-/**
- * The id of the first node whose YAML text references `$PACK_DIR`. Only a flat or grouped
- * workflow is checked: it has no pack, so the reference could never resolve at run time.
- */
-function findPackDirReference(nodes: WorkflowDefinition['nodes']): string | undefined {
-  for (const node of nodes) {
-    if (isIncludeDirective(node)) continue;
-    let found = false;
-    visitNodeTemplateSlots(node, slot => {
-      if (PACK_DIR_REFERENCE.test(slot.value)) found = true;
-    });
-    if (found) return node.id;
-  }
-  return undefined;
 }

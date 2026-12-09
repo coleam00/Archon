@@ -1,5 +1,5 @@
 import { readdir, access } from 'fs/promises';
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
 import {
@@ -47,6 +47,7 @@ import { isPublishedAs, listInstalledPacks } from '../workflow-source/installed-
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { getLog } from './log';
+import { accessWorkflowFolder } from './proposed-file';
 
 /** Workflows by filename; a higher scope's file replaces a lower scope's of the same name. */
 export type ScopeFiles = Map<string, ScopeFile>;
@@ -185,7 +186,11 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
     if (owner !== undefined) {
       qualifyWorkflowResources(result.workflow, { source: 'bundled', ...owner });
     }
-    workflows.set(filename, { workflow: result.workflow, parseWarnings: result.warnings });
+    workflows.set(filename, {
+      workflow: result.workflow,
+      parseWarnings: result.warnings,
+      origin: { kind: 'embedded', key: name, relativePath: filename },
+    });
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
   return { workflows, errors };
@@ -219,7 +224,15 @@ async function loadLiveBundle(
       continue;
     }
     qualifyWorkflowResources(parsed.workflow, { source: 'bundled', ...file.owner });
-    result.workflows.set(filename, { workflow: parsed.workflow, parseWarnings: parsed.warnings });
+    result.workflows.set(filename, {
+      workflow: parsed.workflow,
+      parseWarnings: parsed.warnings,
+      origin: {
+        kind: 'file',
+        path: resolve(file.sourcePath),
+        relativePath: filename,
+      },
+    });
   }
   return result;
 }
@@ -274,7 +287,7 @@ export async function loadGlobalScope(context: DiscoveryContext, files: ScopeFil
   const homeWorkflowPath = context.roots.globalWorkflows;
   getLog().debug({ homeWorkflowPath }, 'searching_home_workflows');
   try {
-    await access(homeWorkflowPath);
+    await accessWorkflowFolder(context.proposed, homeWorkflowPath);
     const homeResult = await loadScopeDirectory(
       context,
       homeWorkflowPath,
@@ -345,7 +358,7 @@ async function loadRepoWorkflows(
   workflowPath: string
 ): Promise<DirLoadResult> {
   try {
-    await access(workflowPath);
+    await accessWorkflowFolder(context.proposed, workflowPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code !== 'ENOENT') {

@@ -12,7 +12,7 @@ import {
   type Mock,
 } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
 
@@ -70,6 +70,7 @@ import {
   discoverWorkflows as discoverWorkflowsWithProviders,
   discoverWorkflowsWithConfig,
 } from './workflow-discovery';
+import { readWorkflowOrigin } from './workflow-discovery/origin';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
 import type { DagNode, IncludeDirective } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
@@ -864,6 +865,123 @@ nodes:
       const workflows = result.workflows.map(ws => ws.workflow);
 
       expect(workflows.map(w => w.name)).toEqual(['fake-review']);
+    });
+  });
+
+  describe('where discovery read each workflow', () => {
+    it('records the absolute file of a renamed, a grouped and a packaged workflow, and reads it back', async () => {
+      const deploy = 'name: deploy\ndescription: d\nnodes:\n  - id: a\n    bash: echo a\n';
+      const root = join(testDir, '.archon', 'workflows');
+      const files = {
+        'deploy-v2.yaml': deploy,
+        'team/sub.yaml': deploy.replace('deploy', 'sub'),
+        'author-pack/release/release.yaml': deploy.replace('deploy', 'release'),
+      };
+      for (const [path, content] of Object.entries(files)) {
+        await mkdir(dirname(join(root, path)), { recursive: true });
+        await writeFile(join(root, path), content);
+      }
+
+      const { workflows } = await discoverWorkflows(testDir, { loadDefaults: true });
+      const originOf = (name: string) => workflows.find(w => w.workflow.name === name)?.origin;
+      expect(originOf('deploy')).toEqual({
+        kind: 'file',
+        path: join(root, 'deploy-v2.yaml'),
+        relativePath: 'deploy-v2.yaml',
+      });
+      expect(originOf('sub')).toEqual({
+        kind: 'file',
+        path: join(root, 'team', 'sub.yaml'),
+        relativePath: 'team/sub.yaml',
+      });
+      expect(originOf('release')).toEqual({
+        kind: 'file',
+        path: join(root, 'author-pack', 'release', 'release.yaml'),
+        relativePath: 'author-pack/release/release.yaml',
+      });
+      expect(originOf('fake-review')).toEqual({
+        kind: 'file',
+        path: join(bundleRoot, 'fake', 'review', 'fake-review.yaml'),
+        relativePath: 'fake-review.yaml',
+      });
+
+      const origin = originOf('deploy');
+      if (origin === undefined) throw new Error('deploy was not discovered');
+      expect(await readWorkflowOrigin(origin)).toBe(deploy);
+    });
+
+    it('records the embedded key of a bundled workflow in a binary build', async () => {
+      const isBinaryBuildSpy = spyOn(bundledDefaults, 'isBinaryBuild').mockReturnValue(true);
+      try {
+        const { workflows } = await discoverWorkflows(null, { loadDefaults: true });
+        const origin = workflows.find(w => w.workflow.name === 'fake-review')?.origin;
+        expect(origin).toMatchObject({
+          kind: 'embedded',
+          relativePath: 'fake-review.yaml',
+        });
+        if (origin === undefined) throw new Error('fake-review was not discovered');
+        expect(await readWorkflowOrigin(origin)).toContain('name: fake-review');
+      } finally {
+        isBinaryBuildSpy.mockRestore();
+      }
+    });
+  });
+
+  describe('a proposed file is read in place of the disk', () => {
+    const flat = (node: string): string =>
+      `name: probe\ndescription: d\nnodes:\n  - id: a\n${node}`;
+
+    it('discovers a proposed file in a project folder that does not exist, and writes nothing', async () => {
+      const path = join(testDir, '.archon', 'workflows', 'probe-file.yaml');
+      const { workflows, errors } = await discoverWorkflows(testDir, {
+        proposed: { path, content: flat('    bash: echo a\n') },
+      });
+      expect(errors).toEqual([]);
+      expect(workflows.find(w => w.workflow.name === 'probe')?.origin).toEqual({
+        kind: 'file',
+        path,
+        relativePath: 'probe-file.yaml',
+      });
+      expect(await Bun.file(join(testDir, '.archon')).exists()).toBe(false);
+    });
+
+    it('parses a proposed edit of a packaged workflow with its pack schemas', async () => {
+      const packRoot = join(testDir, '.archon', 'workflows', 'author-pack');
+      const path = join(packRoot, 'check', 'check.yaml');
+      const authored = (description: string): string =>
+        `name: check\ndescription: ${description}\nprovider: codex\nnodes:\n  - id: a\n    prompt: Check.\n    output_format: verdict\n`;
+      await mkdir(join(packRoot, '.shared', 'schemas'), { recursive: true });
+      await writeFile(
+        join(packRoot, '.shared', 'schemas', 'verdict.yaml'),
+        JSON.stringify({ type: 'object', properties: { ok: { type: 'boolean' } } })
+      );
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, authored('Before'));
+
+      const { workflows, errors } = await discoverWorkflows(testDir, {
+        proposed: { path, content: authored('After') },
+      });
+      expect(errors).toEqual([]);
+      expect(workflows.find(w => w.workflow.name === 'check')?.workflow.description).toBe('After');
+      expect(await Bun.file(path).text()).toBe(authored('Before'));
+    });
+
+    it.each([
+      ['$PACK_DIR in a template', '    bash: test -f "$PACK_DIR/x"\n'],
+      ['${PACK_DIR} in a bash body', '    bash: cat "${PACK_DIR}/x"\n'],
+      [
+        'process.env.PACK_DIR in an inline script',
+        '    script: console.log(process.env.PACK_DIR)\n    runtime: bun\n',
+      ],
+    ])('refuses a flat workflow that reads %s', async (_form, node) => {
+      const path = join(testDir, '.archon', 'workflows', 'probe.yaml');
+      const { workflows, errors } = await discoverWorkflows(testDir, {
+        proposed: { path, content: flat(node) },
+      });
+      expect(workflows.some(w => w.workflow.name === 'probe')).toBe(false);
+      expect(errors).toEqual([
+        expect.objectContaining({ filename: 'probe.yaml', errorType: 'validation_error' }),
+      ]);
     });
   });
 
