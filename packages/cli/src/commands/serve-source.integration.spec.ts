@@ -3,9 +3,9 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { GITHUB_APP_CREDENTIAL_KEYS } from '@archon/core/utils/github-auth-mode';
 import { getSourceWebDistDir } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { GITHUB_APP_CREDENTIAL_KEYS } from '@archon/core/utils/github-auth-mode';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
 const cliEntry = join(repoRoot, 'packages/cli/src/cli.ts');
@@ -46,8 +46,7 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        // Every App credential, not only the ID: an inherited private key alone is a partial
-        // App configuration, which the server refuses to start with.
+        // Any App credential the shell carries would make startup demand a full App config.
         ...Object.fromEntries(GITHUB_APP_CREDENTIAL_KEYS.map(key => [key, ''])),
         LOG_LEVEL: 'info',
         ARCHON_TELEMETRY_DISABLED: '1',

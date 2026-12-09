@@ -26,7 +26,6 @@ export interface CLIAdapterOptions {
 export class CLIAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   } as const;
   private readonly recordMessage: CLIAdapterOptions['recordMessage'];
 

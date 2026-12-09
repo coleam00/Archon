@@ -167,8 +167,8 @@ export function useRunAttentionAlerts(): (runId: string) => void {
     if (!enabled) return;
     const w = watchRunAttention(
       {
-        // The server caps the page size; the watcher pages on until `total`.
-        listRuns: offset => skill.listRuns({ offset, limit: 1000 }),
+        // The server owns the page size; the watcher pages on until `total`.
+        listRuns: offset => skill.listRuns({ offset }),
         getRun: async runId => (await skill.getRun(runId)).run,
       },
       {

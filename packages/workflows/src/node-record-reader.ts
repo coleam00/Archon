@@ -118,10 +118,10 @@ export function readableRequestEvidence(
 const recordUsageKeys = { tokens: ['tokens'], spend: ['spend', 'loopBaseline'] };
 
 /**
- * The provider a usage-limit wait on `nodeId` waits for: the provider the node's latest
- * `node_failed` record was bound to. A loop group or composed fan-out is bound to none, and
- * no record says which descendant's limit it forwarded, so its wait names no provider
- * rather than a guessed one.
+ * The provider a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed`
+ * record: the provider a loop group recorded for the body failure it forwarded
+ * (`failure_provider`), else the provider the node was bound to. A composed fan-out records
+ * neither, so its wait names no provider rather than a guessed one.
  */
 export function limitFailureProvider(
   events: ReadonlyMap<
@@ -132,7 +132,11 @@ export function limitFailureProvider(
   nodeId: string
 ): string | undefined {
   const latest = (events.get(runId) ?? []).filter(event => event.step_name === nodeId).at(-1);
-  return serializedNodeDataSchema.shape.provider.safeParse(latest?.data.provider).data;
+  const { failure_provider: forwarded, provider: bound } = serializedNodeDataSchema.shape;
+  return (
+    forwarded.safeParse(latest?.data.failure_provider).data ??
+    bound.safeParse(latest?.data.provider).data
+  );
 }
 
 export function readNodeRecordData(value: unknown): Record<string, unknown> {
@@ -199,6 +203,7 @@ function failedLifecycle(
         ...(data.retryable === false ? { retryable: false } : {}),
         ...(data.failure_kind !== undefined ? { failureKind: data.failure_kind } : {}),
         ...(data.provider_failure !== undefined ? { providerFailure: data.provider_failure } : {}),
+        ...(data.failure_provider !== undefined ? { failureProvider: data.failure_provider } : {}),
       }
     : undefined;
 }
