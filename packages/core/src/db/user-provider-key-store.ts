@@ -22,6 +22,7 @@ import {
   normalizeCredentialVendor,
   type OAuthCredentials,
   type ResolvedCredential,
+  type SaveRotation,
 } from '../credentials/delivery';
 import {
   subscriptionOAuthProviderFor,
@@ -32,7 +33,7 @@ import {
   OpenAiTokenError,
   type OpenAiOAuthCredentials,
 } from '../credentials/openai-oauth';
-import type { CredentialStatus, UserCredential } from '@archon/provider-contract';
+import type { CredentialStatus } from '@archon/provider-contract';
 
 /**
  * A `remote_agent_user_provider_keys` row. The store writes the ciphertext `kind` names; the
@@ -480,28 +481,21 @@ async function saveProviderRotatedOAuthGrant(
 }
 
 /**
- * The `onRotated` for a delivery of `delivered`, the user's credentials as read from the
- * store: saves each grant a provider rotates under the stored row it came from, chaining
- * rotations within one delivery.
+ * The `SaveRotation` for a delivery of `delivered`, the user's credentials as read from the
+ * store: saves a grant a provider rotated under the stored row its vendor came from.
  */
 export function providerRotationSaver(
   userId: string,
   delivered: readonly { provider: string; cred: ResolvedCredential }[]
-): (credential: UserCredential) => Promise<void> {
-  const grants = new Map<string, { provider: string; grant: OAuthCredentials }>();
-  for (const { provider, cred } of delivered) {
-    if (cred.kind === 'oauth')
-      grants.set(normalizeCredentialVendor(provider), { provider, grant: cred.rawCreds });
-  }
-  return async credential => {
-    const source = grants.get(normalizeCredentialVendor(credential.vendor));
-    if (!source || credential.kind !== 'oauth') {
-      throw new Error(
-        `A provider rotated a '${credential.vendor}' credential this delivery did not hold.`
-      );
+): SaveRotation {
+  const providers = new Map(
+    delivered.map(({ provider }) => [normalizeCredentialVendor(provider), provider])
+  );
+  return async (previous, next) => {
+    const provider = providers.get(previous.vendor);
+    if (provider === undefined) {
+      throw new Error(`No stored '${previous.vendor}' credential was delivered to save into.`);
     }
-    const next: OAuthCredentials = { ...source.grant, ...credential.grant };
-    await saveProviderRotatedOAuthGrant(userId, source.provider, source.grant, next);
-    source.grant = next;
+    await saveProviderRotatedOAuthGrant(userId, provider, previous.grant, next.grant);
   };
 }

@@ -73,7 +73,7 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-test('a grant Pi rotates in one turn is the stored connection the next turn refreshes', async () => {
+test('a grant Pi rotates reaches the next node of the run and the stored connection the next turn refreshes', async () => {
   registerInProcessProviders();
   await mkdir(join(root, 'pi-agent'), { recursive: true });
   // Pi's openai-codex backend, where a ChatGPT subscription runs, points at the stub.
@@ -134,30 +134,40 @@ test('a grant Pi rotates in one turn is the stored connection the next turn refr
       ['pi'],
       keys.providerRotationSaver('u-1', delivered)
     );
+    // Each request built from the delivery, as each node of a workflow run is built.
+    const runPi = async (): Promise<unknown> => {
+      const chunks: { type: string }[] = [];
+      for await (const chunk of new PiProvider().sendQuery(
+        'hi',
+        root,
+        undefined,
+        withUserCredentials({ model: 'openai-codex/m1' }, delivery.providers.pi)
+      ))
+        chunks.push(chunk);
+      return chunks.find(chunk => chunk.type === 'result');
+    };
     now = start + 2 * 3_600_000;
-    const chunks: unknown[] = [];
-    for await (const chunk of new PiProvider().sendQuery(
-      'hi',
-      root,
-      undefined,
-      withUserCredentials({ model: 'openai-codex/m1' }, delivery.providers.pi)
-    ))
-      chunks.push(chunk);
-    expect(chunks).toContainEqual(expect.objectContaining({ type: 'result' }));
+    expect(await runPi()).toMatchObject({ type: 'result', stopReason: 'end_turn' });
     expect(used).toEqual(['refresh-1']);
 
-    // Turn 2: the stored grant is the one Pi rotated. Once it expires too, core refreshes
-    // it with the refresh token Pi was issued, not the spent one.
+    // Node 2 of the same run outlives the rotated grant too, and refreshes it with the
+    // refresh token node 1 was issued, not the one it spent.
+    now += 2 * 3_600_000;
+    expect(await runPi()).toMatchObject({ type: 'result', stopReason: 'end_turn' });
+    expect(used).toEqual(['refresh-1', 'refresh-2']);
+
+    // Turn 2: the stored grant is the one Pi rotated last. Once it expires too, core
+    // refreshes it with the refresh token Pi was issued.
     now += 2 * 3_600_000;
     const second = await keys.getDecryptedProviderCredential('u-1', 'openai');
-    expect(used).toEqual(['refresh-1', 'refresh-2']);
+    expect(used).toEqual(['refresh-1', 'refresh-2', 'refresh-3']);
     expect(second).toMatchObject({
       state: 'usable',
       credential: {
         kind: 'oauth',
-        oauthApiKey: access('access-3'),
+        oauthApiKey: access('access-4'),
         // Fields Pi does not return keep their stored values.
-        rawCreds: { refresh: 'refresh-3', id_token: 'id-1', accountId: 'acct-1' },
+        rawCreds: { refresh: 'refresh-4', id_token: 'id-1', accountId: 'acct-1' },
       },
     });
   } finally {
@@ -180,9 +190,17 @@ test('a credential reconnected during the turn wins over the grant the turn rota
     kind: 'oauth',
     oauthCreds: grant,
   });
-  const save = keys.providerRotationSaver('u-1', [
-    { provider: 'openai', cred: { kind: 'oauth', oauthApiKey: grant.access, rawCreds: grant } },
-  ]);
+  const delivered = [
+    {
+      provider: 'openai',
+      cred: { kind: 'oauth' as const, oauthApiKey: grant.access, rawCreds: grant },
+    },
+  ];
+  const { providers } = deliverUserCredentials(
+    delivered,
+    ['pi'],
+    keys.providerRotationSaver('u-1', delivered)
+  );
   await keys.saveUserProviderKey({
     userId: 'u-1',
     provider: 'openai',
@@ -190,7 +208,7 @@ test('a credential reconnected during the turn wins over the grant the turn rota
     oauthCreds: { ...grant, access: access('reconnected'), refresh: 'reconnected-refresh' },
   });
 
-  await save({
+  await providers.pi?.onRotated?.({
     vendor: 'openai',
     kind: 'oauth',
     grant: { access: access('rotated'), refresh: 'rotated-refresh' },
