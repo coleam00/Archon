@@ -162,21 +162,27 @@ describe('measureChangeSize', () => {
     });
   });
 
-  test('a landing ref behind what the change merged leaves it unmeasured, not inflated', async () => {
-    const { dir, cutFrom, landing } = repo();
-    writeFileSync(join(dir, 'a.txt'), lines(4));
+  test('a branch merged into the change counts as the change, beside a landing merge', async () => {
+    const { dir, landing } = repo();
+    writeFileSync(join(dir, 'parent.txt'), lines(5));
+    const parent = commit(dir);
+    // A child branch of the change, as a child run's work comes back, merged in.
+    git(dir, 'checkout', '-q', '-b', 'child', parent);
+    writeFileSync(join(dir, 'child.txt'), lines(5));
     commit(dir);
-    // The landing tip was fetched for the merge without moving the tracking ref.
+    git(dir, 'checkout', '-q', 'archon/task-1');
+    git(dir, 'merge', '-q', '--no-edit', 'child');
     const landed = advanceRemoteMain(dir, 'upstream.txt', 100);
-    git(dir, 'update-ref', 'refs/remotes/origin/main', cutFrom);
-    git(dir, 'merge', '-q', '--no-edit', landed);
+    git(dir, 'merge', '-q', '--no-edit', 'refs/remotes/origin/main');
     const head = git(dir, 'rev-parse', 'HEAD');
 
-    expect(await measureChange(landing, head)).toEqual({
-      kind: 'unmeasured',
-      reason: 'merged_beyond_landing',
+    expect(await measureChangeSize(run, landing, head)).toEqual({
+      base: landed,
+      commit: head,
+      files: 2,
+      added: 10,
+      removed: 0,
     });
-    expect(await measureChangeSize(run, landing, head)).toBeNull();
   });
 
   test('records no size, not zero and not a size from the cut, and says why', async () => {

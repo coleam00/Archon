@@ -40,7 +40,6 @@ export type ChangeUnmeasured =
   | 'ambiguous_remote'
   | 'landing_ref'
   | 'merge_base'
-  | 'merged_beyond_landing'
   | 'git';
 
 export type ChangeMeasure =
@@ -49,12 +48,13 @@ export type ChangeMeasure =
 
 /**
  * The change at `endCommit` against its merge base with the run's landing branch, read where
- * the run's worktree was cut from it (`landingBranchRef`). Never a size from another base: it
- * is unmeasured when the run resolved no landing branch, several remotes leave its remote
- * ambiguous, the landing ref is missing, the two share no commit, or the change merged a
- * commit the landing ref does not hold. That last one is a ref behind the landing commits the
- * change merged (fetched without updating it), which would count them as the change's own; a
- * merge of another branch reads the same and is unmeasured too. Throws on a git error.
+ * the run's worktree was cut from it (`landingBranchRef`). The landing branch is read as last
+ * fetched: no fetch happens here, so a terminal write needs no network or credentials. Every
+ * fetch Archon makes, and `git fetch <remote> <branch>` in a clone whose refspec covers the
+ * branch, updates that ref; landing commits merged from a fetch that left it behind (a fetch by
+ * URL) count as the change's own. Never a size from another base: it is unmeasured when the
+ * run resolved no landing branch, several remotes leave its remote ambiguous, the landing ref
+ * is missing, or the two share no commit. Throws on a git error.
  */
 export async function measureChange(
   landing: ChangeLanding,
@@ -76,21 +76,6 @@ export async function measureChange(
   const mergeBase = await git(['merge-base', ref, endCommit]);
   if (mergeBase.code !== 0) return unmeasured('merge_base', mergeBase.code);
   const base = mergeBase.stdout.toString('utf8').trim();
-
-  // Each merge in the change lists itself and then its parents; the first parent is the
-  // change's own line, the rest are what it merged.
-  const merges = await git(['rev-list', '--merges', '--parents', `${ref}..${endCommit}`]);
-  if (merges.code !== 0) return unmeasured('git', merges.code);
-  const merged = merges.stdout
-    .toString('utf8')
-    .split('\n')
-    .flatMap(line => line.trim().split(' ').slice(2))
-    .filter(commit => commit !== '');
-  if (merged.length > 0) {
-    const beyond = await git(['rev-list', '--max-count=1', ...merged, `^${ref}`]);
-    if (beyond.code !== 0) return unmeasured('git', beyond.code);
-    if (beyond.stdout.toString('utf8').trim() !== '') return unmeasured('merged_beyond_landing');
-  }
 
   const diff = await git([
     'diff',

@@ -1951,9 +1951,8 @@ large the change was when the run completed or failed (`files`, `added`, `remove
 `commit`, the clean commit it ended on: what a pull request to that branch shows. A merge of
 the landing branch into the change adds nothing to it. `changeSize` is `null`, never zeros,
 when the checkout ended on no clean commit, the run resolved no landing branch or no single
-remote, the landing branch shares no commit with the change, or the change merged a commit
-the landing branch's ref does not hold; the
-[CLI reference](/reference/cli/#items) lists every case.
+remote, or the landing branch shares no commit with the change. The landing branch is read
+as last fetched; the [CLI reference](/reference/cli/#items) says where and lists every case.
 
 ### The result that holds at this run's commit
 
