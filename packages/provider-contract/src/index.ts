@@ -112,6 +112,8 @@ export {
   userCredentialSchema,
   oauthGrantSecretValues,
   userCredentialSecretValues,
+  withUserCredentials,
+  type UserCredentialDelivery,
   type NativeToolProperty,
   type NativeToolInputSchema,
   type NativeTool,

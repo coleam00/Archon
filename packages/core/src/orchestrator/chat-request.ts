@@ -26,7 +26,7 @@ import {
   type TierName,
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
-import { consumesStoredCredential } from '@archon/provider-contract';
+import { consumesStoredCredential, withUserCredentials } from '@archon/provider-contract';
 import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
 import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import {
@@ -262,7 +262,7 @@ export async function resolveTitleRequest(
   }
 }
 
-const NO_CREDENTIAL: CredentialDelivery = { env: {}, requestCredentials: {}, protectedValues: [] };
+const NO_CREDENTIAL: CredentialDelivery = { providers: {}, protectedValues: [] };
 
 /**
  * Deliver the user's credential for the turn's own vendor, by the rule workflow preflight
@@ -397,38 +397,29 @@ export async function prepareChatTurnRequest(
     credentials && executionUserId
       ? deliverChatCredential(executionUserId, credentials, providerKey, chatRequest.model)
       : NO_CREDENTIAL;
-  const userProviderEnv = delivery.env;
-  const userCredentials = delivery.requestCredentials[providerKey];
-  const protectedEnvKeys = Object.keys(userProviderEnv);
-  const effectiveEnv = { ...(config.envVars ?? {}), ...dbEnvVars, ...userProviderEnv };
-
+  const baseEnv = { ...(config.envVars ?? {}), ...dbEnvVars };
   const caps = getProviderCapabilities(providerKey);
-  // Warn if provider doesn't support env injection but env vars are configured
-  if (Object.keys(effectiveEnv).length > 0) {
-    if (!caps.envInjection) {
-      getLog().warn(
-        { provider: providerKey, envVarCount: Object.keys(effectiveEnv).length },
-        'orchestrator.unsupported_env_injection'
-      );
-    }
-  }
-
   const systemAppend = await buildOrchestratorSystemAppend(
     conversation,
     codebases,
     workflows,
     caps.nativeTools ? 'tools' : 'cli'
   );
-  const requestOptions: SendQueryOptions = {
-    assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
-    env: Object.keys(effectiveEnv).length > 0 ? effectiveEnv : undefined,
-    protectedEnvKeys: protectedEnvKeys.length > 0 ? protectedEnvKeys : undefined,
-    userCredentialEnvKeys: Object.keys(userProviderEnv),
-    ...(userCredentials ? { userCredentials } : {}),
-    model: chatRequest.model,
-    appendSystemPrompt: systemAppend,
-    abortSignal: input.abortSignal,
-  };
+  const requestOptions: SendQueryOptions = withUserCredentials(
+    {
+      assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
+      env: Object.keys(baseEnv).length > 0 ? baseEnv : undefined,
+      model: chatRequest.model,
+      appendSystemPrompt: systemAppend,
+      abortSignal: input.abortSignal,
+    },
+    delivery.providers[providerKey]
+  );
+  // Warn if provider doesn't support env injection but env vars are configured
+  const envVarCount = Object.keys(requestOptions.env ?? {}).length;
+  if (envVarCount > 0 && !caps.envInjection) {
+    getLog().warn({ provider: providerKey, envVarCount }, 'orchestrator.unsupported_env_injection');
+  }
   if (chatRequest.preset) {
     applyPresetToRequestOptions(providerKey, chatRequest.preset, requestOptions);
   }

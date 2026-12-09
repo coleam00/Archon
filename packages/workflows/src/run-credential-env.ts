@@ -324,28 +324,26 @@ async function removeEach(paths: readonly string[]): Promise<void> {
 }
 
 /**
- * Resolve per-user AI-provider credentials (Phase 2) for a run's AI-node providers.
- * Returns the env bag to merge LAST into `config.envVars` so a connected user's keys win
- * over file/db/bot-github env, the credentials each provider receives as request data
- * (Pi's), and exact credential values for failure-path redaction. Nothing is written to
- * disk. Returns empty bags when no userId is present, the deps adapter is
- * absent, or preflight connected no vendor. Delivery failures stop
- * execution rather than falling back to ambient credentials.
+ * Resolve per-user AI-provider credentials (Phase 2) for a run's AI-node providers:
+ * what each provider's requests carry, and exact credential values for failure-path
+ * redaction. Nothing is written to disk. Returns an empty delivery when no userId is
+ * present, the deps adapter is absent, or preflight connected no vendor. Delivery
+ * failures stop execution rather than falling back to ambient credentials.
  */
-export async function resolveUserProviderEnvForWorkflow(
-  deps: Pick<WorkflowDeps, 'getUserProviderEnv'>,
+export async function resolveUserProviderCredentialsForWorkflow(
+  deps: Pick<WorkflowDeps, 'getUserProviderCredentials'>,
   userId: string | undefined,
   requirements: readonly RunCredentialRequirement[],
   connectedVendors: ReadonlySet<string>
 ): Promise<UserProviderDelivery> {
-  if (!userId || !deps.getUserProviderEnv) return NO_DELIVERY;
+  if (!userId || !deps.getUserProviderCredentials) return NO_DELIVERY;
   // Preflight selects only consumed credentials; delivery must not resolve other vendors.
   const vendors = [...connectedVendors];
   if (vendors.length === 0) return NO_DELIVERY;
   let resolved: UserProviderDelivery;
   try {
     const destinations = [...new Set(requirements.map(requirement => requirement.provider))];
-    resolved = await deps.getUserProviderEnv(userId, destinations, vendors, vendors);
+    resolved = await deps.getUserProviderCredentials(userId, destinations, vendors, vendors);
   } catch (error) {
     if (error instanceof StoredCredentialDeliveryError) {
       const requirement = requirements.find(r => r.vendor === error.vendor);
@@ -355,18 +353,22 @@ export async function resolveUserProviderEnvForWorkflow(
     throw new Error('Could not safely deliver required provider credentials');
   }
 
-  const keys = Object.keys(resolved.env);
-  const requestVendors = Object.values(resolved.requestCredentials).flatMap(credentials =>
-    credentials.map(credential => credential.vendor)
-  );
-  if (keys.length > 0 || requestVendors.length > 0) {
-    getLog().debug({ userId, keys, requestVendors }, 'workflow.user_provider_env_injected');
+  // Names only: env keys and vendors per provider, never a value.
+  const delivered = Object.entries(resolved.providers).map(([provider, delivery]) => ({
+    provider,
+    keys: Object.keys(delivery.env),
+    vendors: delivery.userCredentials.map(credential => credential.vendor),
+  }));
+  if (delivered.length > 0) {
+    getLog().debug({ userId, delivered }, 'workflow.user_provider_credentials_delivered');
   }
   return resolved;
 }
 
-type UserProviderDelivery = Awaited<ReturnType<NonNullable<WorkflowDeps['getUserProviderEnv']>>>;
-const NO_DELIVERY: UserProviderDelivery = { env: {}, requestCredentials: {}, protectedValues: [] };
+type UserProviderDelivery = Awaited<
+  ReturnType<NonNullable<WorkflowDeps['getUserProviderCredentials']>>
+>;
+const NO_DELIVERY: UserProviderDelivery = { providers: {}, protectedValues: [] };
 
 /**
  * Layer the run's GitHub and per-user AI-provider credentials onto its prepared config.
@@ -376,10 +378,10 @@ const NO_DELIVERY: UserProviderDelivery = { env: {}, requestCredentials: {}, pro
  * `auth.json`) are cleared first, so a run resumed by this build leaves no stale secret
  * readable.
  *
- * Provider env is merged LAST into `config.envVars`, so the originating user's keys win
- * over file/db/bot-github env; the no-key path leaves the config byte-for-byte unchanged.
- * Request credentials (Pi's) go to `config.providerCredentials`, never to any env, so only
- * that provider's AI-node requests receive them.
+ * The user's provider credentials go to `config.providerCredentials`, never to
+ * `config.envVars`: each provider's AI-node requests carry its own delivery, laid over the
+ * run env so the originating user's keys win, and no shell, script or other provider sees
+ * it. The no-key path leaves the config byte-for-byte unchanged.
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
  * `credential_check_inconclusive` event carrying the check's evidence.
@@ -403,17 +405,13 @@ export async function layerRunCredentials(
     protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
   }
 
-  const {
-    env: userProviderEnv,
-    requestCredentials,
-    protectedValues,
-  } = await withArtifactWrites(async () => {
+  const { providers, protectedValues } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
     const inconclusive = await assertRunCredentials(deps, prepared, {
       cwd: run.cwd,
       execContext: dispatch.execution.execContext,
     });
-    const delivered = await resolveUserProviderEnvForWorkflow(
+    const delivered = await resolveUserProviderCredentialsForWorkflow(
       deps,
       executionUserId,
       prepared.requirements,
@@ -423,12 +421,7 @@ export async function layerRunCredentials(
     for (const check of inconclusive) await recordInconclusiveCheck(deps, run.runId, check);
     return delivered;
   });
-  config.envVars = { ...config.envVars, ...userProviderEnv };
-  if (Object.keys(requestCredentials).length > 0) config.providerCredentials = requestCredentials;
-  config.userCredentialEnvKeys = Object.keys(userProviderEnv);
-  for (const key of config.userCredentialEnvKeys) {
-    protectedEnvKeys.add(key);
-  }
+  if (Object.keys(providers).length > 0) config.providerCredentials = providers;
   if (protectedEnvKeys.size > 0) {
     config.protectedEnvKeys = [...protectedEnvKeys];
   }

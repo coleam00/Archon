@@ -8,6 +8,7 @@ import {
   parseMcpConfigText,
   requireProvider,
   isEffortRung,
+  withUserCredentials,
 } from '@archon/provider-contract';
 import {
   DEFAULT_SETTING_SOURCES,
@@ -595,10 +596,6 @@ function baseQueryOptions(
   if (config.envVars && Object.keys(config.envVars).length > 0) {
     baseOptions.env = config.envVars;
   }
-  baseOptions.userCredentialEnvKeys = config.userCredentialEnvKeys;
-  // Request credentials reach only the provider they were delivered to, never any env.
-  const userCredentials = config.providerCredentials?.[provider];
-  if (userCredentials) baseOptions.userCredentials = userCredentials;
   if (config.protectedEnvKeys && config.protectedEnvKeys.length > 0) {
     baseOptions.protectedEnvKeys = config.protectedEnvKeys;
   }
@@ -608,7 +605,8 @@ function baseQueryOptions(
   if (node.output_format) {
     baseOptions.outputFormat = { type: 'json_schema', schema: node.output_format };
   }
-  return baseOptions;
+  // The user's credentials reach only the provider they were delivered to.
+  return withUserCredentials(baseOptions, config.providerCredentials?.[provider]);
 }
 
 /** Raw nodeConfig — the provider translates it internally. */

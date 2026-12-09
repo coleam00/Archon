@@ -37,9 +37,8 @@ import type {
   IAgentProvider,
   ProviderChunk,
   ProviderEvent,
-  SendQueryOptions,
   ProviderDefaultsMap,
-  UserCredential,
+  UserCredentialDelivery,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
@@ -256,13 +255,12 @@ export interface WorkflowConfig {
   envVars?: Record<string, string>;
   /** Archon-managed env entries that nodes cannot override. */
   protectedEnvKeys?: readonly string[];
-  userCredentialEnvKeys?: SendQueryOptions['userCredentialEnvKeys'];
   /**
-   * The user's credentials each provider receives as request data (`userCredentials`),
-   * keyed by provider id. Never in `envVars`, so no shell, script or exec node, script
-   * tool or other provider gets them.
+   * The user's credentials each provider's AI-node requests carry, keyed by provider id:
+   * env its CLI reads, or request data. Never in `envVars`, so no shell, script or exec
+   * node, script tool or other provider gets them.
    */
-  providerCredentials?: Readonly<Record<string, readonly UserCredential[]>>;
+  providerCredentials?: Readonly<Record<string, UserCredentialDelivery>>;
   /** Exact injected credential values, including credentials delivered through files. */
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
@@ -297,7 +295,7 @@ export interface WorkflowConfig {
 
 export type WorkflowEnvironment = Pick<
   WorkflowConfig,
-  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues' | 'userCredentialEnvKeys'
+  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'
 >;
 
 export type AgentProviderFactory = (provider: string) => IAgentProvider;
@@ -480,25 +478,23 @@ export interface WorkflowDeps {
     vendor: string
   ) => Promise<StoredProviderCredential | undefined>;
   /**
-   * Optional: resolve the required connected provider credentials into an env
-   * bag for the run's AI-node providers (`destinations`), plus the decrypted
-   * values that must be scrubbed from subprocess failures. Called once per run
-   * from `executeWorkflow`. Implementations own the delivery map — the engine
-   * merges `env` into `config.envVars` and hands each `requestCredentials` entry
-   * only to that provider's AI-node requests, as `userCredentials`. Nothing is written
-   * to disk.
+   * Optional: resolve the required connected provider credentials into what each of
+   * the run's AI-node providers (`destinations`) receives, plus the decrypted values
+   * that must be scrubbed from subprocess failures. Called once per run from
+   * `executeWorkflow`. Implementations own the delivery map; the engine hands each
+   * `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
+   * never to the run's shared env. Nothing is written to disk.
    *
    * Vendors selected as connected during preflight must remain connected at
    * delivery. Failures must throw to prevent fallback to another account.
    */
-  getUserProviderEnv?: (
+  getUserProviderCredentials?: (
     userId: string,
     destinations: readonly string[],
     vendors: readonly string[],
     connectedVendors: readonly string[]
   ) => Promise<{
-    env: Record<string, string>;
-    requestCredentials: Record<string, readonly UserCredential[]>;
+    providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];
   }>;
   /**

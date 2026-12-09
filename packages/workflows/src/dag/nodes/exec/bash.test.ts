@@ -619,7 +619,7 @@ describe('executeDagWorkflow -- env var injection', () => {
     await removeTempTree(testDir);
   });
 
-  it('passes config.envVars as env to sendQuery for Claude node', async () => {
+  it("passes config.envVars and the Claude delivery as env to a Claude node's request", async () => {
     const mockDeps = createMockDeps();
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun();
@@ -638,12 +638,14 @@ describe('executeDagWorkflow -- env var injection', () => {
           ...minimalConfig,
           envVars: {
             MY_SECRET: 'abc123',
-            ANTHROPIC_API_KEY: 'acting-user-secret',
+            ANTHROPIC_API_KEY: 'project-key',
             GIT_AUTHOR_NAME: 'connected-author',
             GIT_AUTHOR_EMAIL: '42+connected-author@users.noreply.github.com',
           },
-          protectedEnvKeys: ['ANTHROPIC_API_KEY', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'],
-          userCredentialEnvKeys: ['ANTHROPIC_API_KEY'],
+          protectedEnvKeys: ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL'],
+          providerCredentials: {
+            claude: { env: { ANTHROPIC_API_KEY: 'acting-user-secret' }, userCredentials: [] },
+          },
         },
       })
     );
@@ -658,19 +660,21 @@ describe('executeDagWorkflow -- env var injection', () => {
     });
     expect(optionsArg?.userCredentialEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
     expect(optionsArg?.protectedEnvKeys).toEqual([
-      'ANTHROPIC_API_KEY',
       'GIT_AUTHOR_NAME',
       'GIT_AUTHOR_EMAIL',
+      'ANTHROPIC_API_KEY',
     ]);
   });
 
-  it("gives a Pi node the user's credentials as request data, and other nodes none of them", async () => {
+  it('gives each provider only its own delivery of one subscription, and a shell none of it', async () => {
     const mockDeps = createMockDeps();
+    // One ChatGPT subscription, delivered to Pi as data and to Codex as env.
     const grant = {
       vendor: 'openai',
       kind: 'oauth',
       grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
     } as const;
+    const codexEnv = { ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: 'pi-grant-access' };
 
     await executeDagWorkflow(
       dagOptions({
@@ -713,7 +717,10 @@ describe('executeDagWorkflow -- env var injection', () => {
         config: {
           ...minimalConfig,
           envVars: { MY_SECRET: 'abc123' },
-          providerCredentials: { pi: [grant] },
+          providerCredentials: {
+            pi: { env: {}, userCredentials: [grant] },
+            codex: { env: codexEnv, userCredentials: [] },
+          },
         },
       })
     );
@@ -727,7 +734,9 @@ describe('executeDagWorkflow -- env var injection', () => {
       call => call[3] as SendQueryOptions
     );
     expect(pi?.userCredentials).toEqual([grant]);
-    for (const options of [pi, claude, codex]) {
+    expect(codex?.env).toMatchObject({ MY_SECRET: 'abc123', ...codexEnv });
+    expect(codex?.userCredentialEnvKeys).toEqual(Object.keys(codexEnv));
+    for (const options of [pi, claude]) {
       expect(options?.env).toMatchObject({ MY_SECRET: 'abc123' });
       expect(JSON.stringify(options?.env)).not.toContain('pi-grant');
     }

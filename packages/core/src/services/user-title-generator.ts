@@ -1,5 +1,5 @@
 import { createLogger } from '@archon/paths';
-import { consumesStoredCredential } from '@archon/provider-contract';
+import { consumesStoredCredential, withUserCredentials } from '@archon/provider-contract';
 import { getRegistration, isRegisteredProvider } from '@archon/providers';
 import { deliverUserCredentials } from '../credentials/delivery';
 import {
@@ -69,7 +69,7 @@ export async function generateTitleForUser(
   };
   try {
     const strict = isPerUserGitHubEnabled();
-    const options = {
+    let options = {
       ...request.options,
       model: process.env.TITLE_GENERATION_MODEL || request.options.model,
     };
@@ -86,12 +86,7 @@ export async function generateTitleForUser(
         [{ provider: resolved.record.provider, cred: resolved.credential }],
         [request.provider]
       );
-      const { env } = delivery;
-      const userCredentials = delivery.requestCredentials[request.provider];
-      options.env = { ...options.env, ...env };
-      options.userCredentialEnvKeys = Object.keys(env);
-      options.protectedEnvKeys = [...(options.protectedEnvKeys ?? []), ...Object.keys(env)];
-      if (userCredentials) options.userCredentials = userCredentials;
+      options = withUserCredentials(options, delivery.providers[request.provider]);
     }
     await generateAndSetTitle(
       conversationDbId,

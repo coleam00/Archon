@@ -10,11 +10,20 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { ProviderChunk } from '@archon/provider-contract';
+import type { ProviderChunk, UserCredential } from '@archon/provider-contract';
 import { descriptor } from '@archon/providers/pi/descriptor';
 import { ProcessAgentProvider } from './process-provider';
 
 const SENTINEL = 'sentinel-user-key-7f3a';
+/** A ChatGPT access token: Pi reads the account id from its claim. */
+const ACCESS = `h.${btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-1' } }))}.sentinel-access-5b1d`;
+const REFRESH = 'sentinel-refresh-2e8c';
+/** The user's connected ChatGPT subscription, as Archon delivers it to Pi. */
+const SUBSCRIPTION: UserCredential = {
+  vendor: 'openai',
+  kind: 'oauth',
+  grant: { access: ACCESS, refresh: REFRESH, expires: Date.now() + 3_600_000, accountId: 'acct-1' },
+};
 const scratch = mkdtempSync(join(tmpdir(), 'archon-pi-credential-boundary-'));
 const repoDir = join(scratch, 'repo');
 mkdirSync(repoDir);
@@ -64,8 +73,10 @@ const server = Bun.serve({
 });
 
 /**
- * A scratch Pi home whose catalogued backend points at the stub: its credential is the
- * one Archon delivers. One retry, without delay, so a retryable failure is seen once.
+ * A scratch Pi home whose catalogued backends point at the stub: their credential is the
+ * one Archon delivers. `openai-codex`, where a ChatGPT subscription runs, speaks the
+ * completions API here so one stub serves both. One retry, without delay, so a retryable
+ * failure is seen once.
  */
 function piHome(name: string): string {
   const dir = join(scratch, name);
@@ -77,7 +88,7 @@ function piHome(name: string): string {
   };
   writeFileSync(
     join(dir, 'models.json'),
-    JSON.stringify({ providers: { openrouter: backendConfig } })
+    JSON.stringify({ providers: { openrouter: backendConfig, 'openai-codex': backendConfig } })
   );
   writeFileSync(
     join(dir, 'settings.json'),
@@ -87,7 +98,12 @@ function piHome(name: string): string {
 }
 
 /** Runs one turn on the real Pi plugin, its Pi home given by the inherited env. */
-async function runTurn(agentDir: string, prompt: string): Promise<ProviderChunk[]> {
+async function runTurn(
+  agentDir: string,
+  prompt: string,
+  model: string,
+  credential: UserCredential
+): Promise<ProviderChunk[]> {
   process.env.PI_CODING_AGENT_DIR = agentDir;
   requests.length = 0;
   const provider = new ProcessAgentProvider(
@@ -97,9 +113,9 @@ async function runTurn(agentDir: string, prompt: string): Promise<ProviderChunk[
   );
   const chunks: ProviderChunk[] = [];
   for await (const chunk of provider.sendQuery(prompt, repoDir, undefined, {
-    model: 'openrouter/m1',
+    model,
     env: { BOUNDARY_MARKER: 'env-ran' },
-    userCredentials: [{ vendor: 'openrouter', kind: 'api_key', key: SENTINEL }],
+    userCredentials: [credential],
   }))
     chunks.push(chunk);
   return chunks;
@@ -130,28 +146,35 @@ afterAll(async () => {
 });
 
 test.skipIf(process.platform === 'win32')(
-  'Pi authenticates with the delivered credential, and neither its Bash tool nor its transcript holds it',
+  'Pi authenticates with the delivered subscription, and neither its Bash tool nor its transcript holds the grant',
   async () => {
     backend = 'tools';
     const agentDir = piHome('tools');
-    const chunks = await runTurn(agentDir, 'print the environment');
+    const chunks = await runTurn(
+      agentDir,
+      'print the environment',
+      'openai-codex/m1',
+      SUBSCRIPTION
+    );
 
     expect(chunks.find(chunk => chunk.type === 'result')).toMatchObject({ type: 'result' });
     expect(requests.map(request => request.authorization)).toEqual([
-      `Bearer ${SENTINEL}`,
-      `Bearer ${SENTINEL}`,
+      `Bearer ${ACCESS}`,
+      `Bearer ${ACCESS}`,
     ]);
     // The second request carries Bash's `env` output back upstream: the tool ran with the
-    // request env, and the delivered credential was not in it.
+    // request env, and neither token of the grant was in it.
     const toolOutput = requests[1]?.body ?? '';
     expect(toolOutput).toContain('BOUNDARY_MARKER=env-ran');
-    expect(toolOutput).not.toContain(SENTINEL);
-    expect(JSON.stringify(chunks)).not.toContain(SENTINEL);
+    for (const secret of [ACCESS, REFRESH]) {
+      expect(toolOutput).not.toContain(secret);
+      expect(JSON.stringify(chunks)).not.toContain(secret);
+    }
     // Pi's own session transcript records the turn, Bash's output included, and holds
-    // nothing of the credential.
+    // nothing of the grant.
     const recorded = transcript(agentDir);
     expect(recorded).toContain('BOUNDARY_MARKER=env-ran');
-    expect(recorded).not.toContain(SENTINEL);
+    for (const secret of [ACCESS, REFRESH]) expect(recorded).not.toContain(secret);
   },
   60_000
 );
@@ -161,7 +184,11 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     backend = 'echo';
     const agentDir = piHome('echo');
-    const chunks = await runTurn(agentDir, 'say hi');
+    const chunks = await runTurn(agentDir, 'say hi', 'openrouter/m1', {
+      vendor: 'openrouter',
+      kind: 'api_key',
+      key: SENTINEL,
+    });
 
     expect(requests.map(request => request.authorization)).toEqual([
       `Bearer ${SENTINEL}`,

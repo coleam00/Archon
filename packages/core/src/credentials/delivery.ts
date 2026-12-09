@@ -7,7 +7,8 @@
  * title calls share. Claude and Codex read their credentials from env, which their
  * CLIs need ({@link deliverCredential}). Pi receives its credentials as request data
  * (`SendQueryOptions.userCredentials`) and authenticates from them in memory: they are
- * never written to disk and never placed in Pi's environment.
+ * never written to disk and never placed in Pi's environment. Either way a credential
+ * reaches only the requests of a provider that consumes it, never a shared env.
  *
  * Credential ids are upstream-vendor keyed (`anthropic`, `openai`,
  * `github-copilot`, plus the Pi backend ids) — NOT agent ids: one credential
@@ -25,6 +26,7 @@ import {
   consumesStoredCredential,
   userCredentialSecretValues,
   type UserCredential,
+  type UserCredentialDelivery,
 } from '@archon/provider-contract';
 import {
   CODEX_CREDENTIAL_ENV,
@@ -140,10 +142,11 @@ function deliverPiBackend(vendor: string, cred: ResolvedCredential): DeliveryRes
 
 /** What a user's credentials deliver to a set of destination providers. */
 export interface CredentialDelivery {
-  /** Env for destinations whose CLI reads env (Claude, Codex). Never a Pi credential. */
-  env: Record<string, string>;
-  /** Per destination provider id: the credentials it receives as request data. */
-  requestCredentials: Record<string, readonly UserCredential[]>;
+  /**
+   * Per destination provider id that receives anything: what its requests alone carry
+   * (`withUserCredentials`), never an env other processes inherit.
+   */
+  providers: Record<string, UserCredentialDelivery>;
   /** Exact secret values, for scrubbing a subprocess's output that echoes one. */
   protectedValues: string[];
 }
@@ -166,18 +169,20 @@ function jsonGrant(
 }
 
 /**
- * What `creds` deliver to the `destinations` (the agent providers a request reaches).
- * Each credential goes only to a destination whose catalog consumes it: as request data
- * for Pi, which authenticates from it in memory, and as env for every other provider.
- * Selecting which credentials to deliver is the caller's policy. Throws when one cannot
- * be delivered; the message names the vendor, never a value.
+ * What `creds` deliver to each of the `destinations` (the agent providers a request
+ * reaches). Each credential goes only to a destination whose catalog consumes it: as
+ * request data for Pi, which authenticates from it in memory, and as env for every other
+ * provider. Selecting which credentials to deliver is the caller's policy. Throws when one
+ * cannot be delivered; the message names the vendor, never a value.
  */
 export function deliverUserCredentials(
   creds: readonly { provider: string; cred: ResolvedCredential }[],
   destinations: readonly string[]
 ): CredentialDelivery {
-  const env: Record<string, string> = {};
-  const requestCredentials: Record<string, UserCredential[]> = {};
+  const providers: Record<
+    string,
+    { env: Record<string, string>; userCredentials: UserCredential[] }
+  > = {};
   const protectedValues = new Set<string>();
   for (const { provider, cred } of creds) {
     const vendor = normalizeCredentialVendor(provider);
@@ -186,12 +191,12 @@ export function deliverUserCredentials(
     for (const destination of destinations) {
       const catalog = getRegistration(destination).credentials;
       if (!consumesStoredCredential(catalog, vendor, cred.kind)) continue;
-      if (destination === piDescriptor.id)
-        (requestCredentials[destination] ??= []).push(credential);
-      else Object.assign(env, delivered.env);
+      const delivery = (providers[destination] ??= { env: {}, userCredentials: [] });
+      if (destination === piDescriptor.id) delivery.userCredentials.push(credential);
+      else Object.assign(delivery.env, delivered.env);
     }
     if (cred.kind === 'oauth') protectedValues.add(cred.oauthApiKey);
     for (const value of userCredentialSecretValues([credential])) protectedValues.add(value);
   }
-  return { env, requestCredentials, protectedValues: [...protectedValues] };
+  return { providers, protectedValues: [...protectedValues] };
 }

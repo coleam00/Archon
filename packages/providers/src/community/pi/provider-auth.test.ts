@@ -230,6 +230,18 @@ describe('PiProvider auth', () => {
     );
     expect(failure?.evidence).toContain('rejected credential [REDACTED]');
     expect(failure?.evidence).not.toContain(secret);
+    // The diagnostic is logged, and neither its message nor any stack it carries holds
+    // the credential.
+    const logged = mockLogger.error.mock.calls.filter(
+      call => call[1] === 'pi.auth_storage_init_failed'
+    );
+    expect(logged).toHaveLength(1);
+    expect(JSON.stringify(logged[0]?.[0])).toContain('rejected credential [REDACTED]');
+    expect(
+      JSON.stringify(logged, (_key, value: unknown) =>
+        value instanceof Error ? { message: value.message, stack: value.stack } : value
+      )
+    ).not.toContain(secret);
   });
 
   test("credentials for another backend leave Pi on the user's own auth.json", async () => {

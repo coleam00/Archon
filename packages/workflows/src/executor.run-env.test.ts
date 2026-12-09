@@ -36,12 +36,13 @@ const repositoryOnlyApp = {
   folderHasTokenReach: async (): Promise<boolean> => false,
   installCredentialHelper: (): string => '/archon/bin/git-credential-archon',
 };
+/** A delivery of `env` to the Claude provider. */
 const providerEnv = (env: Record<string, string>, protectedValues = Object.values(env)) =>
-  mock(async () => ({ env, requestCredentials: {}, protectedValues }));
+  mock(async () => ({ providers: { claude: { env, userCredentials: [] } }, protectedValues }));
 const withProviderEnv = (
-  getUserProviderEnv: WorkflowDeps['getUserProviderEnv'],
+  getUserProviderCredentials: WorkflowDeps['getUserProviderCredentials'],
   deps = makeDeps()
-): WorkflowDeps => ({ ...deps, getUserProviderEnv });
+): WorkflowDeps => ({ ...deps, getUserProviderCredentials });
 
 describe('DB env var merge', () => {
   it('merges DB env vars on top of file config envVars when codebaseId provided', async () => {
@@ -63,30 +64,30 @@ describe('DB env var merge', () => {
 
 describe('user provider env injection', () => {
   it('does not read credential delivery for a deterministic-only graph', async () => {
-    const getUserProviderEnv = mock(async (): Promise<never> => {
+    const getUserProviderCredentials = mock(async (): Promise<never> => {
       throw new Error('unused vault unavailable');
     });
     const result = await startWorkflow({
-      deps: withProviderEnv(getUserProviderEnv),
+      deps: withProviderEnv(getUserProviderCredentials),
       workflow: makeWorkflow({
         nodes: [{ id: 'exec', kind: 'exec', runtime: 'sh', script: 'true' }],
       }),
       origin: asUser,
     });
     expect(result.success).toBe(true);
-    expect(getUserProviderEnv).not.toHaveBeenCalled();
+    expect(getUserProviderCredentials).not.toHaveBeenCalled();
   });
 
   it('skips injection when no user is known', async () => {
-    const getUserProviderEnv = providerEnv({ SHOULD_NOT_APPEAR: '1' });
+    const getUserProviderCredentials = providerEnv({ SHOULD_NOT_APPEAR: '1' });
     await startWorkflow({
-      deps: withProviderEnv(getUserProviderEnv),
+      deps: withProviderEnv(getUserProviderCredentials),
       origin: { conversationId: 'db-c1' },
     });
-    expect(getUserProviderEnv).not.toHaveBeenCalled();
+    expect(getUserProviderCredentials).not.toHaveBeenCalled();
   });
 
-  it('merges user provider env LAST so it overrides DB env', async () => {
+  it("keeps the user's provider env out of the run env, for its provider's requests only", async () => {
     const store = makeStore({
       getCodebaseEnvVars: mock(async () => ({
         DATABASE_URL: 'db_val',
@@ -103,33 +104,36 @@ describe('user provider env injection', () => {
       options: { codebaseId: 'codebase-1' },
     });
     const config = dagCall()?.config;
-    expect(config?.envVars).toMatchObject({
+    // Shells, scripts and every provider read envVars; the user's env is not in it.
+    expect(config?.envVars).toEqual({
       DATABASE_URL: 'db_val',
       BASE_BRANCH: 'reserved-db-secret',
-      SHARED_KEY: 'user_wins',
-      USER_KEY: 'u_val',
+      SHARED_KEY: 'db',
     });
-    expect(config?.protectedEnvKeys).toEqual(['SHARED_KEY', 'USER_KEY']);
-    expect(config?.userCredentialEnvKeys).toEqual(['SHARED_KEY', 'USER_KEY']);
+    expect(config?.providerCredentials).toEqual({
+      claude: { env: { SHARED_KEY: 'user_wins', USER_KEY: 'u_val' }, userCredentials: [] },
+    });
+    // The database's SHARED_KEY now reaches the run env, so it is scrubbed too.
     expect(config?.protectedCredentialValues).toEqual([
       'db_val',
       'reserved-db-secret',
+      'db',
       'user_wins',
       'u_val',
     ]);
   });
 
   it('uses the persisted user identity to rebuild credential provenance on resume', async () => {
-    const getUserProviderEnv = providerEnv({ CODEX_HOME: '/run/codex-home' }, [
+    const getUserProviderCredentials = providerEnv({ CODEX_HOME: '/run/codex-home' }, [
       'persisted-user-token',
     ]);
     await startWorkflow({
-      deps: withProviderEnv(getUserProviderEnv),
+      deps: withProviderEnv(getUserProviderCredentials),
       origin: { conversationId: 'db-c1', userId: 'transient-resumer' },
       options: { preCreatedRun: makeRun({ user_id: 'persisted-user' }) },
     });
     // The run's AI-node providers are the destinations; nothing goes to a file.
-    expect(getUserProviderEnv).toHaveBeenCalledWith(
+    expect(getUserProviderCredentials).toHaveBeenCalledWith(
       'persisted-user',
       ['claude'],
       ['anthropic'],
@@ -224,8 +228,8 @@ describe('GitHub credentials', () => {
       COPILOT_GITHUB_TOKEN: '',
       GIT_AUTHOR_NAME: 'connected-author',
       GIT_AUTHOR_EMAIL: '42+connected-author@users.noreply.github.com',
-      ANTHROPIC_API_KEY: 'provider-token',
     });
+    expect(config?.envVars).not.toHaveProperty('ANTHROPIC_API_KEY');
     expect(config?.protectedEnvKeys).toEqual([
       'GH_TOKEN',
       'GITHUB_TOKEN',
@@ -235,9 +239,10 @@ describe('GitHub credentials', () => {
       'GIT_AUTHOR_NAME',
       'GIT_AUTHOR_EMAIL',
       'ARCHON_GIT_CREDENTIAL',
-      'ANTHROPIC_API_KEY',
     ]);
-    expect(config?.userCredentialEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
+    expect(config?.providerCredentials).toEqual({
+      claude: { env: { ANTHROPIC_API_KEY: 'provider-token' }, userCredentials: [] },
+    });
     const gitCredential = config?.envVars?.ARCHON_GIT_CREDENTIAL;
     expect(gitCredential).toStartWith(`${makeRun().id}.`);
     expect(config?.protectedCredentialValues).toEqual(['provider-token', gitCredential ?? '']);
@@ -546,12 +551,12 @@ describe('credential preflight lifecycle', () => {
     const storedStatus = mock(async (): Promise<never> => {
       throw new Error('unused credential must not be refreshed');
     });
-    const getUserProviderEnv = mock(async (): Promise<never> => {
+    const getUserProviderCredentials = mock(async (): Promise<never> => {
       throw new Error('delivery must not be asked for an unconsumed credential');
     });
     const result = await startWorkflow({
       deps: {
-        ...withProviderEnv(getUserProviderEnv),
+        ...withProviderEnv(getUserProviderCredentials),
         getUserProviderCredential: mock(
           async () => ({ kind: 'oauth', getStatus: storedStatus }) as const
         ),
@@ -562,7 +567,7 @@ describe('credential preflight lifecycle', () => {
     });
     expect(result.success).toBe(true);
     expect(storedStatus).not.toHaveBeenCalled();
-    expect(getUserProviderEnv).not.toHaveBeenCalled();
+    expect(getUserProviderCredentials).not.toHaveBeenCalled();
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
@@ -572,14 +577,15 @@ describe('credential preflight lifecycle', () => {
       kind: 'oauth',
       grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
     } as const;
-    const getUserProviderEnv = mock<NonNullable<WorkflowDeps['getUserProviderEnv']>>(async () => ({
-      env: {},
-      requestCredentials: { pi: [grant] },
+    const getUserProviderCredentials = mock<
+      NonNullable<WorkflowDeps['getUserProviderCredentials']>
+    >(async () => ({
+      providers: { pi: { env: {}, userCredentials: [grant] } },
       protectedValues: ['pi-grant-access', 'pi-grant-refresh'],
     }));
     const result = await startWorkflow({
       deps: {
-        ...withProviderEnv(getUserProviderEnv),
+        ...withProviderEnv(getUserProviderCredentials),
         getUserProviderCredential: mock(
           async (): Promise<StoredProviderCredential> => ({
             kind: 'oauth',
@@ -592,12 +598,16 @@ describe('credential preflight lifecycle', () => {
       origin: { conversationId: 'db', userId: 'origin' },
     });
     expect(result.success).toBe(true);
-    expect(getUserProviderEnv).toHaveBeenCalledWith('origin', ['pi'], ['openai'], ['openai']);
+    expect(getUserProviderCredentials).toHaveBeenCalledWith(
+      'origin',
+      ['pi'],
+      ['openai'],
+      ['openai']
+    );
     const config = dagCall()?.config;
     // Shells, scripts and every provider read envVars; only Pi's requests read its credentials.
     expect(JSON.stringify(config?.envVars ?? {})).not.toContain('pi-grant');
-    expect(config?.userCredentialEnvKeys).toEqual([]);
-    expect(config?.providerCredentials).toEqual({ pi: [grant] });
+    expect(config?.providerCredentials).toEqual({ pi: { env: {}, userCredentials: [grant] } });
     expect(config?.protectedCredentialValues).toContain('pi-grant-refresh');
   });
 
@@ -650,7 +660,9 @@ describe('credential preflight lifecycle', () => {
   });
 
   it('a delivery refusal after a successful check blocks rather than using ambient credentials', async () => {
-    const getUserProviderEnv = mock<NonNullable<WorkflowDeps['getUserProviderEnv']>>(async () => {
+    const getUserProviderCredentials = mock<
+      NonNullable<WorkflowDeps['getUserProviderCredentials']>
+    >(async () => {
       throw new StoredCredentialDeliveryError('anthropic', {
         state: 'check_failed',
         source: 'archon',
@@ -658,14 +670,17 @@ describe('credential preflight lifecycle', () => {
       });
     });
     const result = await startWorkflow({
-      deps: withProviderEnv(getUserProviderEnv),
+      deps: withProviderEnv(getUserProviderCredentials),
       origin: { conversationId: 'db', userId: 'origin' },
     });
     if (result.success) throw new Error('Expected credential refusal');
     expect(result.error).toBe(
       "Credential preflight failed for provider 'claude' (vendor 'anthropic'): could not verify: refresh unavailable"
     );
-    expect(getUserProviderEnv.mock.calls[0]?.slice(2)).toEqual([['anthropic'], ['anthropic']]);
+    expect(getUserProviderCredentials.mock.calls[0]?.slice(2)).toEqual([
+      ['anthropic'],
+      ['anthropic'],
+    ]);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
@@ -676,12 +691,14 @@ describe('credential preflight lifecycle', () => {
       source: 'archon',
       evidence: 'refresh unavailable',
     } as const;
-    const getUserProviderEnv = mock<NonNullable<WorkflowDeps['getUserProviderEnv']>>(async () => {
+    const getUserProviderCredentials = mock<
+      NonNullable<WorkflowDeps['getUserProviderCredentials']>
+    >(async () => {
       throw new StoredCredentialDeliveryError('anthropic', inconclusive);
     });
     const result = await startWorkflow({
       deps: {
-        ...withProviderEnv(getUserProviderEnv, makeDeps(store)),
+        ...withProviderEnv(getUserProviderCredentials, makeDeps(store)),
         getUserProviderCredential: mock(
           async (): Promise<StoredProviderCredential> => ({
             kind: 'oauth',

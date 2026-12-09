@@ -223,6 +223,40 @@ export interface AgentRequestOptions {
 }
 
 /**
+ * What one provider's requests carry of a user's credentials: env its CLI reads, or
+ * request data it authenticates from in memory.
+ */
+export interface UserCredentialDelivery {
+  env: Readonly<Record<string, string>>;
+  userCredentials: readonly UserCredential[];
+}
+
+/**
+ * `options` for a request of the provider `delivery` was made for. Its env lies over the
+ * request's, named as the user's credential env and protected from node overrides; its
+ * credentials travel as request data. This is the only way a delivery joins a request:
+ * it never enters an env that another provider or process inherits.
+ */
+export function withUserCredentials<T extends AgentRequestOptions>(
+  options: T,
+  delivery: UserCredentialDelivery | undefined
+): T {
+  if (delivery === undefined) return options;
+  const keys = Object.keys(delivery.env);
+  return {
+    ...options,
+    ...(keys.length > 0
+      ? {
+          env: { ...options.env, ...delivery.env },
+          protectedEnvKeys: [...new Set([...(options.protectedEnvKeys ?? []), ...keys])],
+        }
+      : {}),
+    userCredentialEnvKeys: keys,
+    ...(delivery.userCredentials.length > 0 ? { userCredentials: delivery.userCredentials } : {}),
+  };
+}
+
+/**
  * One property on a native tool's input object. `kind` is the discriminant the
  * provider converters switch on; each variant maps to exactly one SDK schema
  * form. `values` is a non-empty tuple, so an enum with no options is a compile
