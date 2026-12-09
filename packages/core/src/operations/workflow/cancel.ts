@@ -177,7 +177,7 @@ export async function cancelWorkflow(
  *
  * A sub-run takes no lock of its own: the process of the ancestor that executes it
  * claims it. So an owner answering for any ancestor (the root, or an intermediate run
- * resumed on its own) is a live process that may start it, and cancel refuses.
+ * resumed on its own), or one that cannot be ruled out, may start it, and cancel refuses.
  */
 async function cancelPendingRun(
   ctx: OperationContext,
@@ -192,7 +192,7 @@ async function cancelPendingRun(
     );
   if (run.parent_run_id) {
     for (const ancestor of await ctx.store.getRunAncestry(run.id)) {
-      if (await ctx.isRunOwnerAnswering(ancestor.id)) throw refuseStarting(ancestor.id);
+      if ((await ctx.probeRunOwner(ancestor.id)) !== 'absent') throw refuseStarting(ancestor.id);
     }
   }
 
@@ -244,7 +244,8 @@ async function cancelWithoutOwner(
   owner: Extract<AbandonOwnerOutcome, { kind: 'no_owner_answered' }>
 ): Promise<CancelWorkflowResult> {
   const rootRunId = run.parent_run_id ? await rootRunIdOf(ctx, run.id) : undefined;
-  if (rootRunId && (await ctx.isRunOwnerAnswering(rootRunId))) return cooperativeCancel(ctx, run);
+  if (rootRunId && (await ctx.probeRunOwner(rootRunId)) === 'answers')
+    return cooperativeCancel(ctx, run);
   throw new CancelRefusedError(
     'no_owner_answered',
     [

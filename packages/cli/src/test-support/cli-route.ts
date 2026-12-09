@@ -11,16 +11,17 @@ import {
   runWorkflowAnswer,
   runWorkflowApprove,
   runWorkflowAttention,
-  runWorkflowContinuation,
   runWorkflowGet,
   runWorkflowLanding,
   runWorkflowLink,
   runWorkflowResult,
+  runWorkflowResume,
   runWorkflowRuns,
   runWorkflowWait,
   type WorkflowRoute,
 } from '../routes/workflow';
 import { runWorkflowRun } from '../routes/workflow-run';
+import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */
@@ -52,6 +53,7 @@ export const route = {
   wait: workflowRoute(runWorkflowWait),
   approve: workflowRoute(runWorkflowApprove),
   result: workflowRoute(runWorkflowResult),
+  resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
   answer: workflowRoute(runWorkflowAnswer),
   link: workflowRoute(runWorkflowLink),

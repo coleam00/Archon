@@ -5,11 +5,12 @@ import { K } from '../store/keys';
 import { ApprovalContext } from './ApprovalContext';
 import { ApprovalPanel } from './ApprovalPanel';
 import * as skill from '../skills';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 import type { RunCounts } from '../skills/runs';
-import { statusDotClass, runStatusLabel } from '../lib/run-status';
+import { statusDotClass, runStatusLabel, runTone } from '../lib/run-status';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
+import { nodeLabel } from '../lib/run-view';
 
 interface FeedData {
   runs: Run[];
@@ -87,7 +88,7 @@ export function WorkflowDock({ projectId }: WorkflowDockProps): ReactElement | n
                     <span
                       key={r.id}
                       aria-hidden
-                      className={`h-2 w-2 rounded-full ${statusDotClass[r.status]}`}
+                      className={`h-2 w-2 rounded-full ${statusDotClass[runTone(r)]}`}
                     />
                   ))}
                 </span>
@@ -125,7 +126,7 @@ function ApprovalDockCard({ run }: { run: Run }): ReactElement {
         <button
           type="button"
           onClick={() => {
-            if (run.projectId !== null) navigate(`/console/p/${run.projectId}/r/${run.id}`);
+            navigate(runDetailPath(run));
           }}
           className="ml-auto shrink-0 font-mono text-console-11 text-text-tertiary transition-colors hover:text-text-primary"
         >
@@ -148,14 +149,14 @@ function DockCard({ run }: { run: Run }): ReactElement {
     <button
       type="button"
       onClick={() => {
-        if (run.projectId !== null) navigate(`/console/p/${run.projectId}/r/${run.id}`);
+        navigate(runDetailPath(run));
       }}
       title="Open run logs"
       className="flex items-center gap-3 rounded border border-border bg-surface px-3 py-2 text-left transition-colors hover:border-border-bright hover:bg-surface-hover"
     >
       <span
         aria-hidden
-        className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass[run.status]}`}
+        className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass[runTone(run)]}`}
       />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
@@ -165,13 +166,14 @@ function DockCard({ run }: { run: Run }): ReactElement {
           <span className="font-mono text-console-10 text-text-tertiary">{shortRunId(run.id)}</span>
         </span>
         <span className="mt-0.5 flex items-center gap-2 font-mono text-console-11 text-text-tertiary">
-          <span className="text-text-secondary">{runStatusLabel(run, Date.now())}</span>
+          <span className="text-text-secondary">{runStatusLabel(run)}</span>
           <RunOutcomeBadge outcome={run.outcome} />
           {activeNodes.length > 0 ? (
             <>
               <span aria-hidden>·</span>
               <span className="truncate">
-                {activeNodes.length === 1 ? 'node' : 'nodes'}: {activeNodes.join(', ')}
+                {activeNodes.length === 1 ? 'node' : 'nodes'}:{' '}
+                {activeNodes.map(nodeId => nodeLabel(run, nodeId)).join(', ')}
               </span>
             </>
           ) : null}

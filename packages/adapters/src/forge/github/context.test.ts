@@ -16,7 +16,6 @@
  * test (src/test/no-archon-home-writes.ts).
  */
 import { describe, test, expect, mock, spyOn, beforeEach, afterEach, afterAll } from 'bun:test';
-import { createHmac } from 'crypto';
 
 // --- Module mocks (must be before imports that use them) ---
 
@@ -60,14 +59,11 @@ const mockCreateCodebase = mock(async () => ({
   commands: {},
 }));
 
-const mockGetLinkedIssueNumbers = mock(async () => []);
-
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
-  classifyAndFormatError: () => 'Error occurred',
+  classifyAndFormatError: (error: Error) => error.message,
   ConversationNotFoundError: class extends Error {},
   toError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
-  getLinkedIssueNumbers: mockGetLinkedIssueNumbers,
   onConversationClosed: mock(async () => {}),
   getArchonWorkspacesPath: () => '/workspace',
   getCommandFolderSearchPaths: () => [],
@@ -88,9 +84,11 @@ mock.module('@archon/core', () => ({
   },
 }));
 
+const mockCloneRepository = mock(async () => ({ ok: true, value: undefined }));
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   isWorktreePath: mock(async () => false),
-  cloneRepository: mock(async () => ({ ok: true, value: undefined })),
+  cloneRepository: mockCloneRepository,
   syncRepository: mock(async () => ({ ok: true, value: undefined })),
   addSafeDirectory: mock(async () => undefined),
   toRepoPath: (p: string) => p,
@@ -121,6 +119,7 @@ const mockFindOrCreateUserByPlatformIdentity = mock(async () => ({
 }));
 
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUserByPlatformIdentity,
 }));
 
@@ -169,10 +168,6 @@ afterAll(() => {
 // --- Test helpers ---
 
 const WEBHOOK_SECRET = 'test-webhook-secret';
-
-function signPayload(payload: string): string {
-  return 'sha256=' + createHmac('sha256', WEBHOOK_SECRET).update(payload).digest('hex');
-}
 
 function createIssueCommentPayload(
   commentBody: string,
@@ -234,11 +229,13 @@ function createTestAdapter(): GitHubAdapter {
     }),
   });
 
-  // @ts-expect-error - mock private method for testing
-  adapter.verifySignature = mock(() => true);
-
   // @ts-expect-error - mock private Octokit for API calls during webhook flow
   adapter.octokit = {
+    graphql: mock(() =>
+      Promise.resolve({
+        repository: { pullRequest: { closingIssuesReferences: { nodes: [] } } },
+      })
+    ),
     rest: {
       repos: {
         get: mock(() =>
@@ -287,7 +284,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
     mockUpdateConversation.mockClear();
     mockFindCodebaseByRepoUrl.mockClear();
     mockCreateCodebase.mockClear();
-    mockGetLinkedIssueNumbers.mockClear();
+    mockCloneRepository.mockClear();
     adapter = createTestAdapter();
   });
 
@@ -299,12 +296,24 @@ describe('GitHubAdapter non-slash command context passing', () => {
     }
   });
 
-  test('an unresolved forge commenter remains unidentified', async () => {
-    mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('lookup unavailable'));
-    const payload = createIssueCommentPayload('@archon /workflow approve run-auth');
-    await adapter.handleWebhook(payload, signPayload(payload));
-    expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({ kind: 'unidentified' });
-  });
+  test.each(['@archon fix this', '@archon /help'])(
+    'a commenter who cannot be looked up gets a reply and sets nothing up: %s',
+    async comment => {
+      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('private-detail'));
+      const payload = createIssueCommentPayload(comment);
+      await adapter.handleWebhook(JSON.parse(payload));
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockCreateCodebase).not.toHaveBeenCalled();
+      expect(mockCloneRepository).not.toHaveBeenCalled();
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      // @ts-expect-error - the stubbed Octokit is private
+      const { createComment } = adapter.octokit.rest.issues;
+      expect(createComment).toHaveBeenCalledTimes(1);
+      expect(createComment).toHaveBeenCalledWith(
+        expect.objectContaining({ body: expect.not.stringContaining('private-detail') })
+      );
+    }
+  );
 
   test('should set contextToAppend for issue_comment events on issues', async () => {
     const payload = createIssueCommentPayload('@archon help me with this issue', {
@@ -312,7 +321,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       issueTitle: 'Bug in login flow',
     });
 
-    await adapter.handleWebhook(payload, signPayload(payload));
+    await adapter.handleWebhook(JSON.parse(payload));
 
     expect(mockHandleMessage).toHaveBeenCalledTimes(1);
     expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({
@@ -324,26 +333,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       'user123',
       'user123'
     );
-    const contextArg = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
-    expect(contextArg).toBe(
-      'GitHub Issue #99: "Bug in login flow"\nUse \'gh issue view 99\' for full details if needed.'
-    );
-  });
-
-  test('should set contextToAppend for issue_comment events on PRs', async () => {
-    const payload = createIssueCommentPayload('@archon review this PR', {
-      issueNumber: 55,
-      issueTitle: 'Add dark mode',
-      isPR: true,
-    });
-
-    await adapter.handleWebhook(payload, signPayload(payload));
-
-    expect(mockHandleMessage).toHaveBeenCalledTimes(1);
-    const contextArg = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
-    expect(contextArg).toBe(
-      'GitHub Issue #55: "Add dark mode"\nUse \'gh issue view 55\' for full details if needed.'
-    );
+    expect(mockHandleMessage.mock.calls[0][3]?.issueContext).toContain('GitHub Issue #99');
   });
 
   test('context format matches between slash and non-slash commands', async () => {
@@ -352,7 +342,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       issueNumber: 42,
       issueTitle: 'Test Issue',
     });
-    await adapter.handleWebhook(slashPayload, signPayload(slashPayload));
+    await adapter.handleWebhook(JSON.parse(slashPayload));
     const slashContext = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
 
     mockHandleMessage.mockClear();
@@ -362,7 +352,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       issueNumber: 42,
       issueTitle: 'Test Issue',
     });
-    await adapter.handleWebhook(nonSlashPayload, signPayload(nonSlashPayload));
+    await adapter.handleWebhook(JSON.parse(nonSlashPayload));
     const nonSlashContext = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
 
     // Both should produce the same context string

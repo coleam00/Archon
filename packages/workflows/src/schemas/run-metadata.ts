@@ -79,7 +79,7 @@ export const SUBRUN_METADATA_KEYS = {
 export function runInputsMetadata(
   inputs: Record<string, JsonValue>,
   keepValues = false
-): Record<string, unknown> {
+): Record<string, JsonValue> {
   return {
     [SUBRUN_METADATA_KEYS.inputs]: Object.fromEntries(
       Object.entries(inputs).map(([k, v]) => [k, canonicalValueText(v)])
@@ -402,8 +402,9 @@ export function readContinuationMode(
  * owner. The live-owner endpoint is local to one host and one user, so when no owner
  * answers, this record is what `abandon` shows the operator, including whether the owner
  * ran on another host or as another user. It is a report, never a liveness signal:
- * nothing decides a run is dead from it. `workflow wait` and resume read its host and uid
- * only to refuse when this host and user could not reach that owner's endpoint.
+ * nothing decides a run is dead from it. Its host and uid say whether this host and user
+ * could reach that owner's endpoint, and its pid and uid whether an endpoint another run of
+ * the tree published is this run's (`runExecutor`).
  */
 export const EXECUTION_OWNER_METADATA_KEY = 'execution_owner';
 

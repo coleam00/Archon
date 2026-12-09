@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { runStartOriginSchema } from './resource-start';
 import { workflowRunSchema, workflowRunStatusSchema, type WorkflowRunStatus } from './workflow-run';
 
 /**
@@ -35,15 +36,44 @@ export const dashboardWorkflowRunSchema = workflowRunSchema.extend({
   worker_platform_id: z.string().nullable(),
   parent_platform_id: z.string().nullable(),
   active_nodes: z.array(z.string().min(1)),
-  current_step_name: z.string().nullable(),
-  total_steps: z.number().nullable(),
-  current_step_status: z.enum(['running', 'completed', 'failed']).nullable(),
-  agents_completed: z.number().nullable(),
-  agents_failed: z.number().nullable(),
-  agents_total: z.number().nullable(),
+  /**
+   * The active nodes whose provider attempt is waiting for a slot under that provider's
+   * concurrency cap, by their `provider_slot_wait` events. A queued node is in `active_nodes`
+   * too: it started, and has not reached its provider yet.
+   */
+  queued_nodes: z.array(z.object({ node_id: z.string().min(1), provider: z.string().min(1) })),
 });
 
 export type DashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
+
+/**
+ * A run as the dashboard list (`listWorkflowRuns`) serves it: a dashboard row and, for a run a
+ * binding started, why it started. Only this list reads start receipts; the attention rows,
+ * which route notices and count the queue, do not.
+ */
+export const listedWorkflowRunSchema = dashboardWorkflowRunSchema.extend({
+  /**
+   * Why a binding started the run (see `runStartOriginSchema`). Null for a run no binding
+   * started. Read from the run's start receipt for display, where the run has no message.
+   */
+  start_origin: runStartOriginSchema.nullable(),
+});
+
+export type ListedWorkflowRun = z.infer<typeof listedWorkflowRunSchema>;
+
+/**
+ * A run's active nodes as status text names them: a queued node says which provider's slot it
+ * waits for, so it never reads as running. Every text surface that lists active nodes uses it.
+ */
+export function activeNodeLabels(
+  run: Pick<DashboardWorkflowRun, 'active_nodes' | 'queued_nodes'>
+): string[] {
+  const queued = new Map(run.queued_nodes.map(node => [node.node_id, node.provider]));
+  return run.active_nodes.map(nodeId => {
+    const provider = queued.get(nodeId);
+    return provider === undefined ? nodeId : `${nodeId} (waiting for a ${provider} slot)`;
+  });
+}
 
 // ---------------------------------------------------------------------------
 // ListDashboardRunsOptions
@@ -70,7 +100,7 @@ export type ListDashboardRunsOptions = z.infer<typeof listDashboardRunsOptionsSc
 // ---------------------------------------------------------------------------
 
 export const dashboardRunsResultSchema = z.object({
-  runs: z.array(dashboardWorkflowRunSchema),
+  runs: z.array(listedWorkflowRunSchema),
   total: z.number(),
   counts: z.object({
     all: z.number(),

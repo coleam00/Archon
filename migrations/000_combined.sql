@@ -629,6 +629,7 @@ CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
   set_by TEXT NOT NULL,
   set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
+ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS reason TEXT;
 
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   resource_key TEXT NOT NULL REFERENCES remote_agent_resource_slots(resource_key),
@@ -917,6 +918,39 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_priorities (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id)
 );
 
+-- A hold on one project or one item (`archon hold set --project|--item`): no new run starts in
+-- it, nor on an item `part_of` a held item, unless an allow excepts the hold. The install hold
+-- stays in remote_agent_install_hold, so an older binary still honours it; an older binary does
+-- not read these rows. One hold per project and per item.
+CREATE TABLE IF NOT EXISTS remote_agent_holds (
+  id UUID PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+  project_key TEXT NOT NULL,
+  item_id UUID REFERENCES remote_agent_items(id),
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT,
+  CHECK ((scope = 'item') = (item_id IS NOT NULL))
+);
+
+-- An allow (`archon hold allow --project|--item`): an exception to one broader hold for this
+-- project or item. It names the hold it excepts and ends with it: a scoped hold by id (the
+-- cascade), the install hold by the set_at of the hold it excepted, so an install hold set
+-- again is a different hold that the allow does not except.
+CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
+  id UUID PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+  project_key TEXT NOT NULL,
+  item_id UUID REFERENCES remote_agent_items(id),
+  excepts_hold_id UUID REFERENCES remote_agent_holds(id) ON DELETE CASCADE,
+  excepts_install_at TIMESTAMP WITH TIME ZONE,
+  set_by TEXT NOT NULL,
+  set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  reason TEXT,
+  CHECK ((scope = 'item') = (item_id IS NOT NULL)),
+  CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
+);
+
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline
 -- again. The pass_owner_* columns name the process running the destination's pass, NULL
@@ -1085,6 +1119,12 @@ CREATE INDEX IF NOT EXISTS idx_item_ends_item_id
   ON remote_agent_item_ends(item_id);
 
 -- Item links
+-- One hold per project and per item (`remote_agent_holds`).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
+  ON remote_agent_holds(project_key) WHERE scope = 'project';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
+  ON remote_agent_holds(item_id) WHERE scope = 'item';
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_item_links_active
   ON remote_agent_item_links(from_item_id, to_item_id, kind) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_item_links_from_item_id
@@ -1222,6 +1262,22 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake
   WHERE (status = 'paused' OR (status = 'failed'
     AND metadata->'scheduled_resume'->>'resumeAt' IS NOT NULL
     AND metadata->'scheduled_resume'->>'triggeredAt' IS NULL));
+-- The checkout holder read's lookups, one per way a run is attached to a checkout, so it never
+-- reads run history. Each expression is spelled as the read spells it.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_path
+  ON remote_agent_workflow_runs(codebase_id, working_path) WHERE working_path IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_env
+  ON remote_agent_workflow_runs((metadata->>'isolation_env_id'))
+  WHERE metadata->>'isolation_env_id' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_owned_env
+  ON remote_agent_workflow_runs((metadata->'owned_worktree'->>'envId'))
+  WHERE metadata->'owned_worktree'->>'envId' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_handoff_from
+  ON remote_agent_workflow_runs((metadata->'checkout_handoff'->>'runId'))
+  WHERE metadata->'checkout_handoff'->>'runId' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_asks_worktree
+  ON remote_agent_workflow_runs(codebase_id, (metadata->'asks_checkout'->>'worktree'))
+  WHERE metadata->'asks_checkout'->>'worktree' IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_state_revisions_created_at ON remote_agent_state_revisions(created_at);
 
@@ -1243,6 +1299,10 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
 -- way. One index is enough.
 CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
   ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id);
+-- The starts handed one run's checkout (the checkout holder read).
+CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
+  ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))
+  WHERE (checkout_from::jsonb)->>'runId' IS NOT NULL;
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

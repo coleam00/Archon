@@ -42,6 +42,18 @@ export const runEndedInputSourceSchema = z.union([
 export type RunEndedInputSource = z.infer<typeof runEndedInputSourceSchema>;
 
 /**
+ * Where a run-failed binding reads one input of the stage it starts: one of the failed run's
+ * own inputs by name, the key of its item, or every answer on the item. Not `{result}`: a
+ * failed run has no result.
+ */
+export const runFailedInputSourceSchema = z.union([
+  runOwnInputSourceSchema,
+  endedItemKeySourceSchema,
+  itemAnswersSourceSchema,
+]);
+export type RunFailedInputSource = z.infer<typeof runFailedInputSourceSchema>;
+
+/**
  * Where an asks-settled binding reads one input of the stage it starts: what a run-ended
  * binding reads from the run that left the asks, `{answers: true}` for the settled set
  * itself, each ask with its question, how it closed and who closed it, or
@@ -61,7 +73,6 @@ export type AsksSettledInputSource = z.infer<typeof asksSettledInputSourceSchema
  * result is not kept for a later start.
  */
 export const wakeInputSourceSchema = z.union([runOwnInputSourceSchema, itemAnswersSourceSchema]);
-export type WakeInputSource = z.infer<typeof wakeInputSourceSchema>;
 
 /** A linked start is on a holder item, so the item's answers it would read are not its own. */
 export const linkedReadsNoItemAnswers = {

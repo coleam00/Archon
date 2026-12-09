@@ -55,10 +55,10 @@ describe('reclaimContainerEnv', () => {
         throw new Error('Unexpected create');
       },
       updateStatus: async () => {},
-      withWorktreeRegistration: async () => {
+      readCheckoutHolder: async () => null,
+      withCheckoutRemoval: async () => {
         throw new Error('Unexpected worktree removal');
       },
-      markWorktreeDestroyed: async () => {},
       updateMetadata: async () => undefined,
       countActiveByCodebase: async () => 0,
     };

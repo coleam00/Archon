@@ -203,6 +203,8 @@ export async function makeFixture(
     ARCHON_TRIGGER_HOST: '',
     DATABASE_URL: '',
     ARCHON_HOME: home,
+    // A runner may have no USER to name the operator by.
+    ARCHON_USER_ID: 'checkout-handoff',
     GITHUB_TOKEN: '',
     GH_TOKEN: '',
     GITHUB_APP_ID: '',
@@ -319,7 +321,9 @@ export async function startBuild(fixture: Fixture): Promise<void> {
 /** Answer the one open ask with its recommendation; returns what the answer printed. */
 export async function answerTheAsk(fixture: Fixture): Promise<string> {
   const listed = await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json']);
-  const [ask] = (JSON.parse(listed.stdout) as { items: { ref: string }[] }).items;
+  const ask = (JSON.parse(listed.stdout) as { items: { kind: string; ref: string }[] }).items.find(
+    item => item.kind === 'attention'
+  );
   if (ask === undefined) throw new Error(`No open ask: ${listed.stdout}`);
   const answered = await fixture.cli(route.answer, [
     ...['workflow', 'answer', '--ref', ask.ref, '--recommended'],

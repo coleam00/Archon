@@ -3,7 +3,7 @@ import { planGraph, resolvedBodyNodes } from '../../graph-plan';
 import { describeUnmetCompletion, stripCompletionTags } from '../../executor-shared';
 import { loopBodyScope } from '../../dag/loop-scope';
 import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
-import { resolveNodeModelScope, type WorkflowModelScope } from '../../node-model-resolution';
+import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
 import { canSuspend, type LoopGroupNode, type NodeOutput, type SessionCursor } from '../../schemas';
 import {
   firstOperationalFailure,
@@ -27,6 +27,7 @@ import {
 import { completionReason } from '../loop-completion';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
+import { nodeTypeName } from '../../node-type-name';
 
 export async function simulateLoopGroup(
   node: LoopGroupNode,
@@ -41,20 +42,10 @@ export async function simulateLoopGroup(
   // workflow-level effort and options — stays as it is. Reporting fields that describe
   // where the inherited model came from travel with it, or a body node would be
   // attributed to a tier it did not resolve through.
-  const groupResolution = resolveNodeModelScope(
-    node,
+  const bodyScope = loopGroupBodyModelScope(
     ctx.scope,
-    ctx.assistantModels,
-    ctx.aiProfile
+    resolveNodeModelScope(node, ctx.scope, ctx.assistantModels, ctx.aiProfile)
   );
-  const bodyScope: WorkflowModelScope = {
-    ...ctx.scope,
-    provider: groupResolution.provider,
-    model: groupResolution.model,
-    preset: groupResolution.preset,
-    tier: groupResolution.tier,
-    providerOrigin: groupResolution.providerOrigin,
-  };
   // Swap the scope and loop snapshot on the context the body is given rather than handing
   // it a copy. `halted` is the one scalar a nested simulation writes back — a gate inside
   // the body sets it — so a spread copy would swallow a pause and let the run continue past
@@ -145,7 +136,7 @@ export async function simulateLoopGroup(
       outputs.set(node.id, lastOutput);
       ctx.trace.push({
         nodeId: node.id,
-        nodeType: 'loop_group',
+        nodeType: nodeTypeName(node),
         state: 'completed',
         reason: completionReason(groupCompletion, node.loop_group, current),
         output: lastOutput.output,
@@ -244,7 +235,7 @@ function endExhaustedGroup(
     outputs.set(node.id, lastOutput);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: 'loop_group',
+      nodeType: nodeTypeName(node),
       state: 'completed',
       reason: `reached max iterations (${String(node.loop_group.max_iterations)}) ${describeUnmetCompletion(node.loop_group)}; completed with the last output (on_exhausted: complete)`,
       output: lastOutput.output,

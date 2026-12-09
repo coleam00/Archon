@@ -9,18 +9,14 @@ import {
   printCleanupWarnings,
 } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  checkedResumeCursor,
-  WorkflowNotResumableError,
-  WorkflowResourceBusyError,
-} from '@archon/workflows/store';
+import { assertResumeCheckoutExists, checkedResumeCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   cancelledByNodeLabel,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import {
-  ResumeRefusedError,
+  resumeRefusalOf,
   assertAnswerAdmissible,
   assertResponseAccepted,
   expectedGateForOccurrence,
@@ -35,9 +31,9 @@ import {
   resolveDiscoveryCwdForCodebase,
   resolveRunIdArg,
   spelledForCli,
+  cliResumeRefusalError,
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
-import { assertResumeWorkingPathExists } from './workflow-isolation';
 
 /**
  * Resume a workflow run by ID: a failed or paused one, or a running one whose owner is
@@ -53,13 +49,19 @@ export async function workflowResumeCommand(
   cwd?: string,
   detach?: boolean
 ): Promise<number> {
-  // A run whose owner still answers is the one refusal with a CLI next step to name.
-  // Cancel is not that step: it records the run `cancelled`, which resume refuses.
+  // --detach and --json answer before admission: refuse first what it would, or they ack a
+  // resume nobody reads the refusal of. A released checkout's refusal names the restart.
+  const continuable = async (run: WorkflowRun): Promise<WorkflowRun> => {
+    const released = await host.deps.store.readCheckoutRefusal(run.id);
+    if (released) throw released;
+    if (!run.working_path) throw new Error(`Workflow run '${run.id}' has no working path.`);
+    assertResumeCheckoutExists(run);
+    return run;
+  };
   const resumeWorkflowOp = (id: string): Promise<WorkflowRun> =>
     host.operations.resumeWorkflow(id, { kind: 'operator' }).catch((error: unknown) => {
-      if (!(error instanceof ResumeRefusedError) || error.reason !== 'live_owner') throw error;
-      const hint = 'Resume it once that process is gone; cancel would end the run for good.';
-      throw new Error(`${error.message}\n${hint}`, { cause: error });
+      const refusal = resumeRefusalOf(error);
+      throw refusal === undefined ? error : cliResumeRefusalError(refusal, error);
     });
 
   // --detach: validate read-only (resumeWorkflowOp checks the run is resumable),
@@ -68,16 +70,9 @@ export async function workflowResumeCommand(
   // Composes with --json (structured ack; nothing executes here).
   if (detach) {
     const resolvedId = await resolveRunIdArg(host, runId, cwd);
-    return runDetachedControlCommand(resolvedId, 'resume', json, cwd, async () => {
-      const run = await resumeWorkflowOp(resolvedId);
-      // The inline path below refuses a run whose checkout is gone. Check here too, on
-      // the run the precheck already holds: otherwise the parent acks success and the
-      // child throws where nobody reads it. Resume itself refuses a run with no working
-      // path, naming the command that starts it again.
-      if (!run.working_path) throw new Error(`Workflow run '${resolvedId}' has no working path.`);
-      assertResumeWorkingPathExists(run.working_path);
-      return run;
-    });
+    return runDetachedControlCommand(resolvedId, 'resume', json, cwd, async () =>
+      continuable(await resumeWorkflowOp(resolvedId))
+    );
   }
 
   // JSON mode is a non-blocking control-plane ack: validate the run is resumable
@@ -88,7 +83,7 @@ export async function workflowResumeCommand(
   if (json) {
     try {
       const resolvedId = await resolveRunIdArg(host, runId, cwd);
-      const run = await resumeWorkflowOp(resolvedId);
+      const run = await continuable(await resumeWorkflowOp(resolvedId));
       await writeJsonLine({
         ok: true,
         runId: resolvedId,
@@ -285,10 +280,11 @@ function isAnswerContinuationEndedAs(
 ): boolean {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
+    const refusal = resumeRefusalOf(current);
     if (
-      current instanceof WorkflowNotResumableError &&
-      current.runId === runId &&
-      current.currentStatus === status
+      refusal?.kind === 'not_resumable' &&
+      refusal.lostClaim?.runId === runId &&
+      refusal.lostClaim.status === status
     ) {
       return true;
     }
@@ -296,6 +292,14 @@ function isAnswerContinuationEndedAs(
     current = current.cause;
   }
   return false;
+}
+
+/** The refusal text when the answered run kept its place waiting for capacity. */
+function capacityWaitOf(error: unknown): string | undefined {
+  const refusal = error instanceof Error ? resumeRefusalOf(error.cause) : undefined;
+  return refusal?.kind === 'resource_busy' && refusal.state === 'waiting'
+    ? refusal.message
+    : undefined;
 }
 
 /**
@@ -383,14 +387,11 @@ async function continueAnsweredRun(
       console.log(continued);
       return;
     }
-    if (
-      error instanceof Error &&
-      error.cause instanceof WorkflowResourceBusyError &&
-      error.cause.refusal === 'waiting'
-    ) {
+    const capacityWait = capacityWaitOf(error);
+    if (capacityWait !== undefined) {
       console.log(
         `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n` +
-          error.cause.message
+          capacityWait
       );
       return;
     }

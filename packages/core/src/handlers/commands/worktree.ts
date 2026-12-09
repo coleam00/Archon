@@ -1,9 +1,11 @@
 import { relative } from 'path';
-import { listWorktrees, isSameWorktreePath, execFileAsync, toRepoPath } from '@archon/git';
+import { listWorktrees, execFileAsync, toRepoPath } from '@archon/git';
+import { sameDirectory } from '@archon/paths/canonical-path';
 import {
   getIsolationProvider,
   readWorktreeCreationId,
   WorktreeUncommittedChangesError,
+  type CheckoutHolder,
 } from '@archon/isolation';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { type Conversation, type CommandResult, ConversationNotFoundError } from '../../types';
@@ -17,7 +19,7 @@ import {
   type CleanupOperationResult,
   type MergedCleanupOutcome,
 } from '../../services/cleanup/merged-sweep';
-import { getUseBlocker } from '../../services/cleanup/run-lock';
+import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { ensureIsolationConfigured } from '../../orchestrator/dispatch/isolation-resolver';
 import { createRegisteredWorktree } from '../../workflows/registered-worktree';
 import { safeDeactivateSession } from '../../state/session-transitions';
@@ -209,7 +211,7 @@ async function listConversationWorktrees(
       const restOfLine = parts.slice(1).join(' ');
       const shortenedLine = restOfLine ? `${shortPath} ${restOfLine}` : shortPath;
 
-      const isActive = activePath && isSameWorktreePath(fullPath, activePath);
+      const isActive = activePath && (await sameDirectory(fullPath, activePath));
       const marker = isActive ? ' <- active' : '';
       msg += `${shortenedLine}${marker}\n`;
     }
@@ -247,32 +249,32 @@ async function removeWorktree(
   }
 
   try {
-    const inUse = await getUseBlocker(isolationEnvId);
-    if (inUse) {
-      const action =
-        inUse.reason === 'live_run'
-          ? 'Resume or abandon the run before removing the worktree.'
-          : 'It is released once that start has run, or has been withdrawn or refused.';
-      return { success: false, message: `Worktree kept: ${inUse.display}. ${action}` };
-    }
+    const { holder } = await readCheckoutHolders(isolationEnvId);
+    if (holder) return keptFor(holder);
 
     // Use isolation provider for removal (pass the working path, not UUID)
     const provider = getIsolationProvider();
-    if (isolationEnv.status === 'active')
-      await isolationEnvDb.withWorktreeRegistration(isolationEnv, async markDestroyed => {
-        const result = await provider.destroy(isolationEnv.working_path, {
-          force: forceFlag,
-          canonicalRepoPath: toRepoPath(mainPath),
-          creationId: readWorktreeCreationId(isolationEnv.metadata) ?? undefined,
-        });
-        if (!result.worktreeRemoved || !result.directoryClean) {
-          throw new Error(
-            `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
-          );
-        }
+    if (isolationEnv.status === 'active') {
+      const removal = await isolationEnvDb.withCheckoutRemoval(
+        isolationEnv,
+        {},
+        async markDestroyed => {
+          const result = await provider.destroy(isolationEnv.working_path, {
+            force: forceFlag,
+            canonicalRepoPath: toRepoPath(mainPath),
+            creationId: readWorktreeCreationId(isolationEnv.metadata) ?? undefined,
+          });
+          if (!result.worktreeRemoved || !result.directoryClean) {
+            throw new Error(
+              `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
+            );
+          }
 
-        await markDestroyed();
-      });
+          await markDestroyed();
+        }
+      );
+      if (removal.kind === 'held') return keptFor(removal.holder);
+    }
 
     // Clear isolation reference, set cwd to main repo
     await db.updateConversation(conversation.id, {
@@ -318,14 +320,21 @@ async function removeWorktree(
   }
 }
 
+/** The holder's own text says how to release a hand-off; a run gets the action here. */
+function keptFor(holder: CheckoutHolder): CommandResult {
+  const action =
+    holder.reason === 'live_run' ? ' Resume or abandon the run before removing the worktree.' : '';
+  return { success: false, message: `Worktree kept: ${holder.display}.${action}` };
+}
+
 async function listGitWorktrees(
   conversation: Conversation,
   mainPath: string
 ): Promise<CommandResult> {
   try {
-    const gitWorktrees = (await listWorktrees(toRepoPath(mainPath))).filter(
-      wt => !isSameWorktreePath(wt.path, mainPath)
-    );
+    const gitWorktrees = [];
+    for (const wt of await listWorktrees(toRepoPath(mainPath)))
+      if (!(await sameDirectory(wt.path, mainPath))) gitWorktrees.push(wt);
 
     if (gitWorktrees.length === 0) {
       return {
@@ -341,7 +350,7 @@ async function listGitWorktrees(
     let msg = 'Local-branch worktrees (from git):\n\n';
     for (const wt of gitWorktrees) {
       const shortPath = shortenPath(wt.path, mainPath);
-      const isCurrent = activePath && isSameWorktreePath(wt.path, activePath);
+      const isCurrent = activePath && (await sameDirectory(wt.path, activePath));
       const marker = isCurrent ? ' ← current' : '';
       msg += `  ${wt.branch} → ${shortPath}${marker}\n`;
     }

@@ -17,6 +17,7 @@ import { runStreamPass, type AgentAttemptState, type AgentPassContext } from './
 interface AttemptUsage {
   costUsd: number | undefined;
   tokens: TokenUsage | undefined;
+  numTurns: number | undefined;
 }
 
 /** Why a pass's structured output cannot be accepted, and the errors a reask feeds back. */
@@ -43,8 +44,8 @@ export async function runUntilStructuredOutputValid(
   resumeSessionId: string | undefined,
   forksNamedSource: boolean
 ): Promise<void> {
-  const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.nodeOptions?.outputFormat);
-  const total: AttemptUsage = { costUsd: undefined, tokens: undefined };
+  const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.queryOptions.outputFormat);
+  const total: AttemptUsage = { costUsd: undefined, tokens: undefined, numTurns: undefined };
   let reaskAttempt = 0;
   let reaskPrompt = finalPrompt;
   while (true) {
@@ -61,7 +62,6 @@ export async function runUntilStructuredOutputValid(
         )
       );
     } finally {
-      await state.watchdogResets.flush();
       foldPassUsage(pc.node.id, state, total);
     }
 
@@ -71,7 +71,7 @@ export async function runUntilStructuredOutputValid(
     // When output_format is set and the provider returned structured_output, use
     // it instead of the concatenated assistant text. Each provider normalizes its
     // own structured output onto the result chunk — no provider branching here.
-    if (!pc.nodeOptions?.outputFormat) return;
+    if (!pc.queryOptions.outputFormat) return;
 
     const miss = acceptStructuredOutput(pc, state);
     if (miss === undefined) return;
@@ -127,7 +127,7 @@ function correctionPrompt(
     : buildReaskPrompt(finalPrompt, errors);
 }
 
-/** Adds a pass's usage to the attempt's, and leaves the cumulative usage on the state even when the pass threw. */
+/** Adds a pass's cost, tokens and turns to the attempt's, and leaves the cumulative usage on the state even when the pass threw. */
 function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptUsage): void {
   if (!state.passSawResult) state.costReportMissing = true;
   if (state.costUsd !== undefined) {
@@ -141,8 +141,12 @@ function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptU
       { nodeId }
     );
   }
+  if (state.numTurns !== undefined) {
+    total.numTurns = (total.numTurns ?? 0) + state.numTurns;
+  }
   state.costUsd = total.costUsd;
   state.tokens = total.tokens;
+  state.numTurns = total.numTurns;
 }
 
 /**

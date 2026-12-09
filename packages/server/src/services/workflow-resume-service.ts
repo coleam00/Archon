@@ -1,4 +1,5 @@
 import { removedAdapterReason } from '@archon/adapters/retired-adapters';
+import type { IPlatformAdapter } from '@archon/core';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
 import * as conversationDb from '@archon/core/db/conversations';
@@ -14,15 +15,21 @@ import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
+import type { WorkflowExecutionResult } from '@archon/workflows/schemas';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { ResumeCheckoutReleasedError, type ResumeRequestCursor } from '@archon/workflows/store';
+import type { ResumeRequestCursor } from '@archon/workflows/store';
+import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
 let scanInProgress = false;
 
+/** A platform that may also show a worker conversation's run in its parent conversation. */
+type WorkflowResumePlatform = IWorkflowPlatform &
+  Pick<IPlatformAdapter, 'prepareBackgroundConversation'>;
+
 export interface WorkflowResumeDestination {
-  platform: IWorkflowPlatform;
+  platform: WorkflowResumePlatform;
   conversationId: string;
   resultConversationId?: string;
 }
@@ -48,7 +55,7 @@ function unavailableAdapter(platformType: string): { kind: 'unavailable'; reason
 
 export function workflowResumeTargetForConversation(
   conversation: { platform_type: string; platform_conversation_id: string | null },
-  platforms: ReadonlyMap<string, IWorkflowPlatform>,
+  platforms: ReadonlyMap<string, WorkflowResumePlatform>,
   executionConversationId?: string,
   resultConversationId?: string
 ): WorkflowResumeTarget {
@@ -76,7 +83,7 @@ export function workflowResumeTargetForConversation(
 
 export async function workflowResumeTargetForRun(
   run: WorkflowRun,
-  platforms: ReadonlyMap<string, IWorkflowPlatform>
+  platforms: ReadonlyMap<string, WorkflowResumePlatform>
 ): Promise<WorkflowResumeTarget> {
   const conversationId = workflowResumeConversationId(run);
   if (conversationId === null) return { kind: 'headless' };
@@ -104,19 +111,14 @@ export async function workflowResumeTargetForRun(
 }
 
 /**
- * The run's resource is busy: `waiting_for_capacity` keeps the paused run's place as a
- * capacity waiter, `resource_busy` leaves it failed or not-ready paused with no place.
- * `run_limit_full`: the install's run limit is full and the run keeps its state.
- * `checkout_released`: the failed run's worktree was removed or is being removed; it stays failed.
- * `message` says what blocks it and what to do.
+ * How a server-side resume ended: the run continues, the resume was refused with the run
+ * unchanged, or this host cannot resume it (`reason` says why). An unexpected failure is
+ * thrown, never reported as a refusal.
  */
 export type ServerResumeOutcome =
   | { kind: 'resumed' }
-  | {
-      kind: 'waiting_for_capacity' | 'resource_busy' | 'run_limit_full' | 'checkout_released';
-      message: string;
-    }
-  | { kind: 'not_resumed' };
+  | { kind: 'refused'; refusal: ResumeRefusal }
+  | { kind: 'unavailable'; reason: string };
 
 export async function resumeWorkflowRunFromServer(
   host: WorkflowHost,
@@ -125,27 +127,77 @@ export async function resumeWorkflowRunFromServer(
   target: WorkflowResumeTarget = { kind: 'headless' },
   cursor?: ResumeRequestCursor
 ): Promise<ServerResumeOutcome> {
+  const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
+  if (admission.kind === 'unavailable' && admission.sourceError) {
+    log.warn(
+      { err: admission.sourceError, runId: run.id, path: admission.sourceError.path },
+      `Cannot resume run ${run.id}: ${unverifiableSourceGuidance(run.id, admission.sourceError)}`
+    );
+  }
+  switch (admission.kind) {
+    case 'accepted':
+      return { kind: 'resumed' };
+    case 'refused':
+      return { kind: 'refused', refusal: admission.refusal };
+    case 'unavailable':
+      return { kind: 'unavailable', reason: admission.reason };
+  }
+}
+
+/**
+ * Shows the run's progress in its parent conversation when it executes in a worker's, as its
+ * first launch did. The caller awaits the returned function once the run settles.
+ */
+async function followInParent(
+  destination: WorkflowResumeDestination | undefined
+): Promise<(() => Promise<void>) | undefined> {
+  const parentConversationId = destination?.resultConversationId;
+  if (
+    destination === undefined ||
+    parentConversationId === undefined ||
+    parentConversationId === destination.conversationId
+  )
+    return undefined;
+  return destination.platform.prepareBackgroundConversation?.({
+    workerConversationId: destination.conversationId,
+    parentConversationId,
+  });
+}
+
+/** What the origin conversation is told when the resumed run settles; `undefined` says nothing. */
+function endMessage(
+  destination: WorkflowResumeDestination | undefined,
+  run: WorkflowRun,
+  result: WorkflowExecutionResult
+): string | undefined {
+  if ('paused' in result || (result.success && 'handedOff' in result)) return undefined;
+  if ('cancelledByNode' in result) return cancelledByNodeLabel(result.cancelledByNode);
+  if (!result.success) {
+    return result.workflowRunId === undefined
+      ? undefined
+      : `Workflow **${run.workflow_name}** failed: ${result.error}`;
+  }
+  if (result.summary) return result.summary;
+  // A run that executes in its origin conversation has already reported there.
+  return destination?.conversationId === destination?.resultConversationId
+    ? undefined
+    : `Workflow **${run.workflow_name}** finished.`;
+}
+
+async function surfaceEnd(
+  destination: WorkflowResumeDestination | undefined,
+  run: WorkflowRun,
+  message: string | undefined
+): Promise<void> {
+  if (destination?.resultConversationId === undefined || message === undefined) return;
   try {
-    const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
-    if (admission.kind === 'unavailable' && admission.sourceError) {
-      log.warn(
-        { err: admission.sourceError, runId: run.id, path: admission.sourceError.path },
-        `Cannot resume run ${run.id}: ${unverifiableSourceGuidance(run.id, admission.sourceError)}`
-      );
-    }
-    if (admission.kind === 'accepted') return { kind: 'resumed' };
-    if (
-      admission.kind === 'waiting_for_capacity' ||
-      admission.kind === 'resource_busy' ||
-      admission.kind === 'run_limit_full'
-    )
-      return { kind: admission.kind, message: admission.message };
-    return { kind: 'not_resumed' };
+    await destination.platform.sendMessage(destination.resultConversationId, message, {
+      category: 'workflow_result',
+      segment: 'new',
+      workflowResult: { workflowName: run.workflow_name, runId: run.id },
+    });
   } catch (error) {
-    if (error instanceof ResumeCheckoutReleasedError)
-      return { kind: 'checkout_released', message: error.message };
-    log.warn({ err: error, runId: run.id }, 'workflow_resume_headless_unexpected_error');
-    return { kind: 'not_resumed' };
+    log.warn({ err: error as Error, runId: run.id }, 'workflow_resume_result_surface_failed');
   }
 }
 
@@ -157,6 +209,7 @@ async function admitFromServer(
   actorUserId?: string
 ): Promise<ContinuationAdmission> {
   let destination: WorkflowResumeDestination | undefined;
+  let finishConversation: (() => Promise<void>) | undefined;
   const admission = await resumeWorkflowContinuation(
     host,
     run.id,
@@ -191,6 +244,9 @@ async function admitFromServer(
               : undefined
           ),
         conversationId: destination?.conversationId ?? freshRun.conversation_id ?? freshRun.id,
+        onAccepted: async () => {
+          finishConversation = await followInParent(destination);
+        },
       };
     },
     cursor,
@@ -204,44 +260,10 @@ async function admitFromServer(
   }
   if (admission.kind === 'accepted') {
     const resumableRun = admission.run;
-    const platform = destination?.platform;
     void admission.settled
       .then(
-        result => {
-          if (
-            !platform ||
-            destination?.resultConversationId === undefined ||
-            'paused' in result ||
-            (result.success && 'handedOff' in result)
-          )
-            return;
-          let message: string;
-          let resultRunId: string;
-          if ('cancelledByNode' in result) {
-            message = cancelledByNodeLabel(result.cancelledByNode);
-            resultRunId = result.workflowRunId;
-          } else if (result.success) {
-            if (result.summary === undefined) return;
-            message = result.summary;
-            resultRunId = result.workflowRunId;
-          } else {
-            if (result.workflowRunId === undefined) return;
-            message = `Workflow **${resumableRun.workflow_name}** failed: ${result.error}`;
-            resultRunId = result.workflowRunId;
-          }
-          void platform
-            .sendMessage(destination.resultConversationId, message, {
-              category: 'workflow_result',
-              segment: 'new',
-              workflowResult: { workflowName: resumableRun.workflow_name, runId: resultRunId },
-            })
-            .catch((error: unknown) => {
-              log.warn(
-                { err: error as Error, runId: resumableRun.id },
-                'workflow_resume_result_surface_failed'
-              );
-            });
-        },
+        result =>
+          surfaceEnd(destination, resumableRun, endMessage(destination, resumableRun, result)),
         (error: unknown) => {
           // A run whose terminal status could not be written is NOT an ordinary failure:
           // its row still reads `running`, and `listDueWorkflowContinuations` only selects
@@ -249,38 +271,31 @@ async function admitFromServer(
           // use the write channel that just failed — either it fails again, or it succeeds
           // and buries the real error under a generic "headless resume failed". Escalate
           // under its own tag instead and leave the row for an operator to resolve.
-          if (error instanceof TerminalStatusWriteError) {
-            log.error(
-              {
-                err: error,
-                runId: resumableRun.id,
-                workflowName: resumableRun.workflow_name,
-              },
-              'workflow_resume_headless_terminal_write_failed'
-            );
-            if (platform && destination?.resultConversationId !== undefined) {
-              void platform
-                .sendMessage(
-                  destination.resultConversationId,
-                  `⚠️ Run \`${resumableRun.id.slice(0, 8)}\` of **${resumableRun.workflow_name}** finished, but its ` +
-                    'final status could not be saved. The run may still show as running — check it ' +
-                    `with \`${spellWorkflowCommand(platform, `get ${resumableRun.id}`)}\` before starting another.`
-                )
-                .catch((sendError: unknown) => {
-                  log.warn(
-                    { err: sendError as Error, runId: resumableRun.id },
-                    'workflow_resume_result_surface_failed'
-                  );
-                });
-            }
-            return;
-          }
+          const unsaved = error instanceof TerminalStatusWriteError;
           log.error(
-            { err: error as Error, runId: resumableRun.id },
-            'workflow_resume_headless_execute_failed'
+            {
+              err: error as Error,
+              runId: resumableRun.id,
+              workflowName: resumableRun.workflow_name,
+            },
+            unsaved
+              ? 'workflow_resume_headless_terminal_write_failed'
+              : 'workflow_resume_headless_execute_failed'
+          );
+          if (!destination) return;
+          const get = spellWorkflowCommand(destination.platform, `get ${resumableRun.id}`);
+          return surfaceEnd(
+            destination,
+            resumableRun,
+            unsaved
+              ? `⚠️ Run \`${resumableRun.id.slice(0, 8)}\` of **${resumableRun.workflow_name}** finished, but its ` +
+                  'final status could not be saved. The run may still show as running — check it ' +
+                  `with \`${get}\` before starting another.`
+              : `Workflow **${resumableRun.workflow_name}** failed: ${error instanceof Error ? error.message : String(error)}`
           );
         }
       )
+      .finally(() => finishConversation?.())
       .catch((error: unknown) => {
         log.error(
           { err: error as Error, runId: resumableRun.id },

@@ -5,10 +5,11 @@
  * Flow:
  *   1. Atomically replace the managed credential helper in `~/.archon/bin/`
  *      when its contents are outdated.
- *   2. Register the helper on the worktree's git config:
+ *   2. Register the helper on the worktree's git config for the GitHub host
+ *      (`GITHUB_URL`, or github.com), for example:
  *      `credential.https://github.com.helper = ~/.archon/bin/git-credential-archon`
  *      `credential.https://github.com.useHttpPath = true`
- *   3. Strip credentials from the worktree's github.com remote URLs.
+ *   3. Strip credentials from the worktree's remote URLs on that host.
  *
  * The caller (the GitHub adapter or URL registration in App mode) decides whether to
  * invoke this — it's a no-op for PAT-mode operators by virtue of not being
@@ -16,8 +17,12 @@
  * use the same helper without depending on the repository's `scripts/` tree.
  */
 import { resolve } from 'node:path';
-import { createLogger, getArchonHome } from '@archon/paths';
-import { execFileAsync } from '@archon/git';
+import { createLogger } from '@archon/paths';
+import { execFileAsync, resolveGitHubHost } from '@archon/git';
+import {
+  archonCredentialHelperPath,
+  credentialHelperCommand,
+} from '@archon/git/credential-helper-env';
 import { credentialHelperScript } from './credential-helper-script';
 import { installManagedScript } from '@archon/paths/managed-script';
 
@@ -43,7 +48,7 @@ export type CredentialHelperInstallResult =
  * return its path. Throws when the script cannot be written.
  */
 export function installCredentialHelperScript(): string {
-  const helperPath = resolve(getArchonHome(), 'bin', 'git-credential-archon');
+  const helperPath = archonCredentialHelperPath();
   if (installManagedScript(helperPath, credentialHelperScript)) {
     getLog().info({ helperPath }, 'github_auth.credential_helper_updated');
   }
@@ -74,19 +79,20 @@ export function installCredentialHelper(
 
 async function install(repoPath: string): Promise<CredentialHelperInstallResult> {
   try {
+    const github = resolveGitHubHost().webUrl;
     const helperPath = installCredentialHelperScript();
-    const helperCommand = `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+    const helperCommand = credentialHelperCommand(helperPath);
     await execFileAsync(
       'git',
-      ['-C', repoPath, 'config', 'credential.https://github.com.helper', helperCommand],
+      ['-C', repoPath, 'config', `credential.${github}.helper`, helperCommand],
       { timeout: 5000 }
     );
     await execFileAsync(
       'git',
-      ['-C', repoPath, 'config', 'credential.https://github.com.useHttpPath', 'true'],
+      ['-C', repoPath, 'config', `credential.${github}.useHttpPath`, 'true'],
       { timeout: 5000 }
     );
-    const cleanedKeys = await removeGitHubUrlCredentials(repoPath);
+    const cleanedKeys = await removeGitHubUrlCredentials(repoPath, github);
     if (cleanedKeys.length > 0) {
       getLog().info(
         { worktreePath: repoPath, keys: cleanedKeys },
@@ -108,12 +114,12 @@ async function install(repoPath: string): Promise<CredentialHelperInstallResult>
  * a clone made with an older PAT would keep pushing with it. Returns the
  * rewritten config keys; URL-write failures expose only the key and Git exit code.
  */
-async function removeGitHubUrlCredentials(repoPath: string): Promise<string[]> {
+async function removeGitHubUrlCredentials(repoPath: string, github: string): Promise<string[]> {
   const cleanedKeys: string[] = [];
   for (const [key, urls] of await listRemoteUrls(repoPath)) {
-    const changed = urls.filter(url => withoutGitHubCredentials(url) !== url);
+    const changed = urls.filter(url => withoutGitHubCredentials(url, github) !== url);
     if (changed.length === 0) continue;
-    for (const url of new Set(changed)) await stripUrlCredentials(repoPath, key, url);
+    for (const url of new Set(changed)) await stripUrlCredentials(repoPath, key, url, github);
     cleanedKeys.push(key);
   }
   return cleanedKeys;
@@ -143,7 +149,12 @@ async function listRemoteUrls(repoPath: string): Promise<Map<string, string[]>> 
   return urlsByKey;
 }
 
-async function stripUrlCredentials(repoPath: string, key: string, url: string): Promise<void> {
+async function stripUrlCredentials(
+  repoPath: string,
+  key: string,
+  url: string,
+  github: string
+): Promise<void> {
   try {
     await execFileAsync(
       'git',
@@ -155,7 +166,7 @@ async function stripUrlCredentials(repoPath: string, key: string, url: string): 
         '--fixed-value',
         '--replace-all',
         key,
-        withoutGitHubCredentials(url),
+        withoutGitHubCredentials(url, github),
         url,
       ],
       { timeout: 5000 }
@@ -171,14 +182,15 @@ async function stripUrlCredentials(repoPath: string, key: string, url: string): 
   }
 }
 
-function withoutGitHubCredentials(url: string): string {
+/** `url` without its credentials when it is on the GitHub web root `github` (scheme, host, port). */
+function withoutGitHubCredentials(url: string, github: string): string {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return url;
   }
-  if (parsed.protocol !== 'https:' || parsed.hostname !== 'github.com') return url;
+  if (parsed.origin !== github) return url;
   if (!parsed.username && !parsed.password) return url;
   parsed.username = '';
   parsed.password = '';

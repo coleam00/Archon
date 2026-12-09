@@ -13,6 +13,7 @@ import { relativeTime } from '../lib/format';
 import { getObserving, getPackGraph, type Observing, type PackGraph } from '../skills/items';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
+import { boardPath } from '../primitives/run';
 
 type Arrow = PackGraph['arrows'][number];
 
@@ -116,8 +117,9 @@ function ProviderCheck(): ReactElement | null {
 }
 
 /**
- * When the wake watcher last read, and what it reported failing, in the record's own facts.
- * A record that exists but does not read (`lastPassUnreadable`) says so, not "never".
+ * When the wake watcher last read, what it reported failing, and the last time a watcher
+ * process died, in the record's own facts. A record that exists but does not read
+ * (`lastPassUnreadable`) says so, not "never".
  */
 export function watcherLine(
   observing: Pick<Observing, 'lastPass' | 'lastPassUnreadable'>,
@@ -127,13 +129,22 @@ export function watcherLine(
   if (lastPassUnreadable !== null)
     return `The wake watcher's last-pass record could not be read: ${lastPassUnreadable}`;
   if (lastPass === null) return 'The wake watcher has never recorded a pass on this install.';
+  const { lastExit } = lastPass;
+  const exit =
+    lastExit === undefined
+      ? ''
+      : ` A watcher (pid ${String(lastExit.pid)}) exited with code ${String(lastExit.code)} ${relativeTime(lastExit.at, now)}: ${lastExit.reason}`;
+  return `${passLine(lastPass, now)}${exit}`;
+}
+
+function passLine(lastPass: NonNullable<Observing['lastPass']>, now: number): string {
   const read = `The wake watcher last read ${relativeTime(lastPass.at, now)}`;
   const failed = Object.values(lastPass.parts).flatMap(part =>
     part === undefined || part.ok ? [] : part.errors
   );
-  if (!lastPass.ok) return `${read}, and that pass failed: ${failed.join('; ')}`;
+  if (!lastPass.ok) return `${read}, and that pass failed: ${failed.join('; ')}.`;
   if (lastPass.lastFailure === undefined) return `${read}.`;
-  return `${read}. It failed a pass ${relativeTime(lastPass.lastFailure.at, now)}: ${lastPass.lastFailure.errors.join('; ')}`;
+  return `${read}. It failed a pass ${relativeTime(lastPass.lastFailure.at, now)}: ${lastPass.lastFailure.errors.join('; ')}.`;
 }
 
 /**
@@ -310,7 +321,7 @@ export function PackSetupPage(): ReactElement {
       <header className="border-b border-border px-4 py-4 md:px-6">
         <h1 className="truncate text-base font-medium text-text-primary">{pack}: setup</h1>
         <p className="text-xs text-text-tertiary">
-          <Link className="underline" to={`/console/p/${encodeURIComponent(projectId)}/board`}>
+          <Link className="underline" to={boardPath(projectId)}>
             Back to the board
           </Link>
         </p>

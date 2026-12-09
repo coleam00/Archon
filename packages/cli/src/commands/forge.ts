@@ -1,7 +1,16 @@
+import {
+  ConfigParseError,
+  InvalidConfigError,
+  readForgeBlock,
+} from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { discoverPlugins, type PluginDiscovery, type SourcePlugin } from '@archon/forge/discovery';
-import { type HostForgeDiscovery, hostForgeDiscovery } from '@archon/forge/host-plugins';
+import {
+  ForgeConfigError,
+  type HostForgeDiscovery,
+  hostForgeDiscovery,
+} from '@archon/forge/host-plugins';
 import { checkForgeAccess, dispatchForge, type ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
   forgeRequestSchema,
@@ -45,7 +54,7 @@ interface ForgeCommandOptions {
 
 interface ForgeCommandDependencies {
   dispatch?: typeof dispatchForge;
-  readConfig?: () => Promise<unknown>;
+  readConfig?: (configPath: string) => Promise<unknown>;
   sourcePlugins?: readonly SourcePlugin[];
   audit?: typeof persistAudit;
   recordMerge?: typeof recordRunMerge;
@@ -101,6 +110,8 @@ export async function forgeCommand(
     if (input.op === 'check') return await answerCheck(input, context);
     const result = await dispatchRequest(input, context);
     response = result.response;
+    if (result.audit.bodyStored && response.ok)
+      response = { ...response, bodyStored: result.audit.bodyStored };
     const runId = env.WORKFLOW_ID;
     if (runId) {
       const recorded = await recordRunFacts(runId, result, context);
@@ -140,8 +151,8 @@ async function readForgeInput(
   // Config and plugin discovery resolve from the same trusted environment the plugin
   // runs in, never from this process's ambient env.
   const discovery = await hostForgeDiscovery(context.trustedEnv, {
-    configPath: options.configPath,
-    readConfig: context.dependencies.readConfig,
+    readConfig: context.dependencies.readConfig ?? readForgeBlock,
+    ...(options.configPath !== undefined ? { configPath: options.configPath } : {}),
     sourcePlugins: context.dependencies.sourcePlugins,
   });
   return { op, supplied, discovery };
@@ -151,7 +162,7 @@ async function readForgeInput(
 export async function discoverInstalledForgePlugins(
   trustedEnv: NodeJS.ProcessEnv
 ): Promise<PluginDiscovery> {
-  return discoverPlugins(await hostForgeDiscovery(trustedEnv));
+  return discoverPlugins(await hostForgeDiscovery(trustedEnv, { readConfig: readForgeBlock }));
 }
 
 /**
@@ -392,6 +403,13 @@ function failureResponse(
 
 function failureMessage(error: unknown, dispatched: boolean): string {
   if (dispatched) return 'Forge dispatch failed; reconcile the operation before retrying it';
+  // Config refusals name the file and key path with what was expected, never the value.
+  if (
+    error instanceof ForgeConfigError ||
+    error instanceof InvalidConfigError ||
+    error instanceof ConfigParseError
+  )
+    return error.message;
   if (error instanceof SyntaxError) return 'Invalid JSON input or configuration';
   const fields = error instanceof z.ZodError ? `: ${invalidFields(error)}` : '';
   return `Invalid forge request or configuration${fields}; see archon forge --help`;

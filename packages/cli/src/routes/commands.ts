@@ -5,9 +5,11 @@
  */
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
-import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
+import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 
 export async function runScript({
   subcommand,
@@ -85,6 +87,7 @@ export async function runPlugin({
   return await pluginCommand(subcommand, positionals.slice(2), {
     // The trusted plugins directory forge and workflow-pack discovery read, so repo
     // env cannot redirect where an install lands.
+    configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: await getArchonVersion(),
     projectDir: cwd,
@@ -121,6 +124,8 @@ export async function runPack({
     only: text('only'),
     labellers: text('labellers'),
     force: values.force === true,
+    apply: values.apply === true,
+    dryRun: values['dry-run'] === true,
     json,
   });
   return 0;
@@ -253,7 +258,7 @@ export async function runTrigger({
     { forgeTrustedEnv },
     subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined
   );
-  await triggerCommand(
+  const status = await triggerCommand(
     host,
     subcommand,
     positionals.slice(2),
@@ -271,16 +276,19 @@ export async function runTrigger({
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
       yes: values.yes === true,
+      requireBindings: values['require-bindings'] === true,
     },
     { dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId) }
   );
-  return 0;
+  // `trigger check` returns its status after printing its report; the other actions throw.
+  return status ?? 0;
 }
 
 export async function runHold({
   subcommand,
   values,
   forgeTrustedEnv,
+  effectiveCwd,
 }: CliRouteContext): Promise<number> {
   const { holdCommand } = await loadRoute(() => import('../commands/hold'), {
     database: await usesDatabaseStore(),
@@ -289,8 +297,18 @@ export async function runHold({
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   // Lifting prepares the held starts and admits them, as `trigger drain` does.
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  return await holdCommand(host, subcommand, { json: values.json === true }, (requestId, hostId) =>
-    spawnAdmitted(host, requestId, hostId)
+  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
+  return await holdCommand(
+    host,
+    subcommand,
+    {
+      json: values.json === true,
+      project: text('project'),
+      item: text('item'),
+      reason: text('reason'),
+      cwd: effectiveCwd,
+    },
+    (requestId, hostId) => spawnAdmitted(host, requestId, hostId)
   );
 }
 
@@ -499,7 +517,8 @@ export async function runValidate({
         json,
         forgeTrustedEnv,
         cwd,
-        source
+        source,
+        await readInstallUserAiPrefs()
       );
     }
 
@@ -693,16 +712,11 @@ export async function runSkill({
       subcommand === undefined
         ? 'Missing skill subcommand'
         : `Unknown skill subcommand: ${subcommand}`;
-    const available = publicAttachmentEntries('skill')
-      .map(([verb]) => verb)
-      .join(', ');
+    const available = Object.keys(attachmentCommands.skill).join(', ');
     return await fail(json, `${problem}\nAvailable: ${available}`);
   }
   if (positionals.length > 3) {
     return await fail(json, attachmentUsage('skill'));
-  }
-  if (subcommand === 'install') {
-    console.warn('Warning: archon skill install is deprecated. Use archon skill add instead.');
   }
   const targetArg = positionals[2];
   const targetPath = targetArg ? resolve(targetArg) : cwd;

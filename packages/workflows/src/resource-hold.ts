@@ -1,23 +1,25 @@
 /**
  * A run of a workflow that declares `resource:` takes a slot on it before it is claimed,
- * however the run was started. A hand start waits here for its slot, and at its claim for
- * its item (`waitForTurn`). While the install hold is set, a hand start waits for the lift
- * at whichever of the two comes first, and while the run limit is full, for a run to end.
+ * however the run was started. A start waits here for its slot, and at its claim for its item
+ * and its checkout (`waitForTurn`). While a hold keeps it, a hand start waits for the lift at
+ * whichever of the two comes first, and while the run limit is full, for a run to end.
+ * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
 import { createLogger } from '@archon/paths';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
+import { checkoutInUseMessage, formatRunCommand } from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
-import type { ResourceBlocker } from './resource-start-store';
+import type { StartBlocker } from './resource-start-store';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
   DEFAULT_RESOURCE_CAPACITY,
-  describeInstallHold,
-  type InstallHold,
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
-import { InstallHeldError, RunLimitError } from './store/errors';
+import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
+import { StartHeldError, RunLimitError } from './store/errors';
+import { describeHolds, type Hold } from './schemas/hold';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -30,13 +32,17 @@ const WAIT_POLL_MS = 1000;
 
 /**
  * What holds a waiting start, in words the operator reads: `waiting` follows "Waiting for",
- * `refusal` is the sentence a `--no-wait` start is refused with.
+ * `refusal` is the sentence a `--no-wait` start is refused with, and `message` what it is
+ * told then, when that is more than the refusal. `wait` is what the start records while it
+ * waits (`START_WAIT_METADATA_KEY`).
  */
 export interface StartHold {
   waiting: string;
   refusal: string;
+  message?: string;
+  wait: Pick<StartWait, 'kind' | 'heldBy'>;
   log: Record<string, unknown>;
-  /** The run holding the start's item, recorded with a refusal. */
+  /** The run holding the start's item or checkout, recorded with a refusal. */
   heldBy?: string;
 }
 
@@ -49,18 +55,53 @@ export function itemHold(itemKey: string, holderRunId: string, workflow: string)
   return {
     waiting: `item '${itemKey}' (held by ${by}). The run starts when that run ends.`,
     refusal: `Item '${itemKey}' is held by ${by}; the start does not wait.`,
+    wait: { kind: 'item', heldBy: holderRunId },
     log: { itemKey, holderRunId },
     heldBy: holderRunId,
   };
 }
 
-/** The hold of a start that the install hold keeps from admission. */
-export function installHold(hold: InstallHold): StartHold {
-  const by = describeInstallHold(hold);
+/**
+ * The hold of a start whose checkout run `holderRunId` holds (`decideCheckout`). It waits
+ * until that run ends; a `--no-wait` start is refused with what can be done about the holder.
+ */
+export async function checkoutHold(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  workflowRun: WorkflowRun,
+  holderRunId: string
+): Promise<StartHold> {
+  const holder = await deps.store.getWorkflowRun(holderRunId);
+  const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
+  const cancel = formatRunCommand(platform, 'cancel', workflowRun.id);
   return {
-    waiting: `the install hold (${by}). The run starts when the hold is lifted.`,
-    refusal: `New runs are held on this install (${by}); the start does not wait.`,
-    log: { installHoldSetAt: hold.setAt },
+    waiting: `this checkout, held by ${by}. The run starts when that run ends. To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
+    refusal: `${
+      holder
+        ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
+        : `This checkout is held by run ${holderRunId}`
+    }. Start again once it ends, or stop it: \`${formatRunCommand(
+      platform,
+      // Cancel stops live work; a pending or paused run has none, so it is abandoned.
+      holder?.status === 'running' ? 'cancel' : 'abandon',
+      holderRunId
+    )}\``,
+    ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
+    wait: { kind: 'checkout', heldBy: holderRunId },
+    log: { holderRunId },
+    heldBy: holderRunId,
+  };
+}
+
+/** The hold of a start that holds (`keepingHolds`) keep from admission. */
+export function heldByHolds(holds: readonly Hold[]): StartHold {
+  const by = describeHolds(holds);
+  return {
+    waiting: `${by}. The run starts when ${holds.length === 1 ? 'it is' : 'they are'} lifted.`,
+    refusal: `The start is held by ${by}; it does not wait.`,
+    // Stored on the run row: a start only the install hold keeps records what older binaries read.
+    wait: { kind: holds.every(hold => hold.target.scope === 'install') ? 'install_hold' : 'hold' },
+    log: { holdIds: holds.map(hold => hold.id) },
   };
 }
 
@@ -70,13 +111,15 @@ export function runLimitHold(runLimit: RunLimit): StartHold {
   return {
     waiting: `the run limit (${at}). The run starts when a run ends.`,
     refusal: `The run limit is full (${at}); the start does not wait.`,
+    wait: { kind: 'run_limit' },
     log: { runLimit: runLimit.limit, liveRuns: runLimit.live },
   };
 }
 
 /**
- * Try `attempt` until its wait is over. The first time it is held, the start says what it
- * waits behind; with `noWait` it is refused at once instead, naming the same thing.
+ * Try `attempt` until its wait is over. Each time what holds it changes, the start says what
+ * it waits behind and records it on its row; with `noWait` it is refused at once instead,
+ * naming the same thing.
  */
 export async function waitForTurn(input: {
   deps: WorkflowDeps;
@@ -87,80 +130,119 @@ export async function waitForTurn(input: {
   attempt: () => Promise<TurnAttempt>;
 }): Promise<WorkflowExecutionResult | undefined> {
   const { deps, platform, conversationId, workflowRun } = input;
-  let announced = false;
+  let announced: string | undefined;
   for (;;) {
     const tried = await input.attempt();
     if ('done' in tried) return tried.done;
+    const { held } = tried;
     if (input.noWait)
       return refuseStart(
         deps,
         platform,
         conversationId,
         workflowRun,
-        tried.held.refusal,
-        tried.held.heldBy
+        held.refusal,
+        held.heldBy,
+        held.message
       );
-    if (!announced) {
-      announced = true;
-      getLog().info({ workflowRunId: workflowRun.id, ...tried.held.log }, 'workflow.start_wait');
-      await safeSendMessage(platform, conversationId, `⏳ Waiting for ${tried.held.waiting}`);
+    if (announced !== held.waiting) {
+      announced = held.waiting;
+      getLog().info({ workflowRunId: workflowRun.id, ...held.log }, 'workflow.start_wait');
+      await recordStartWait(deps, workflowRun.id, held.wait);
+      await safeSendMessage(platform, conversationId, `⏳ Waiting for ${held.waiting}`);
     }
     await Bun.sleep(WAIT_POLL_MS);
   }
 }
 
 /**
- * The hold behind `blocker`. A run of the same workflow on the same item holds the item,
- * not a slot: admission checks the item first and reports the holding run either way.
+ * Record on the pending row what the start now waits for. A failed write leaves the reason
+ * unrecorded and is logged: the wait itself, and the message the start sent, go on.
  */
+async function recordStartWait(
+  deps: WorkflowDeps,
+  runId: string,
+  wait: StartHold['wait']
+): Promise<void> {
+  const startWait: StartWait = { ...wait, since: new Date().toISOString() };
+  try {
+    await deps.store.updateWorkflowRunMetadataIfPending(runId, {
+      [START_WAIT_METADATA_KEY]: startWait,
+    });
+  } catch (error) {
+    getLog().warn({ err: error as Error, workflowRunId: runId }, 'workflow.start_wait_unrecorded');
+  }
+}
+
+/** The hold behind `blocker`, for the reason admission gave (`StartBlocker`). */
 async function resourceHold(
   deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
   workflowRun: WorkflowRun,
   resource: string,
-  blocker: ResourceBlocker
+  blocker: StartBlocker
 ): Promise<StartHold> {
-  if (blocker.kind === 'run' && workflowRun.item_id !== null) {
-    const holder = await deps.store.getWorkflowRun(blocker.id);
-    if (
-      holder?.item_id === workflowRun.item_id &&
-      holder.workflow_name === workflowRun.workflow_name
-    ) {
-      const item = await deps.store.getItem(workflowRun.item_id);
-      return itemHold(item?.key ?? workflowRun.item_id, blocker.id, holder.workflow_name);
-    }
+  if (blocker.holds === 'item' && workflowRun.item_id !== null) {
+    const item = await deps.store.getItem(workflowRun.item_id);
+    return itemHold(item?.key ?? workflowRun.item_id, blocker.id, workflowRun.workflow_name);
   }
+  if (blocker.holds === 'checkout') return checkoutHold(deps, platform, workflowRun, blocker.id);
   const held = `${blocker.kind === 'run' ? 'held by run' : 'behind queued start'} ${blocker.id}`;
   return {
     waiting: `resource '${resource}' (${held}). The run starts when a slot frees.`,
     refusal: `Resource '${resource}' is full (${held}); the start does not wait.`,
+    wait: { kind: 'resource', ...(blocker.kind === 'run' ? { heldBy: blocker.id } : {}) },
     log: { resource, blocker },
   };
 }
 
-/** Refuse a hand start before its claim: say why and cancel its pending row. */
+/**
+ * Refuse a hand start before its claim: say why (`message`, else the `error`) and cancel its
+ * pending row, recording the run that held it.
+ */
 export async function refuseStart(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
   error: string,
+  heldBy?: string,
+  message = `❌ **Workflow not started**: ${error}`
+): Promise<WorkflowExecutionResult> {
+  return cancelUnstarted(
+    deps,
+    platform,
+    conversationId,
+    workflowRun.id,
+    { error, message },
+    heldBy
+  );
+}
+
+/** Send `message`, then cancel run `runId` while it is still pending; its result is `error`. */
+export async function cancelUnstarted(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  runId: string,
+  { error, message }: { error: string; message: string },
   heldBy?: string
 ): Promise<WorkflowExecutionResult> {
-  await sendCriticalMessage(platform, conversationId, `❌ **Workflow not started**: ${error}`);
+  await sendCriticalMessage(platform, conversationId, message);
   await requireTerminalStatusWrite(
     // Unclaimed, the row may be claimed by another dispatcher while the message is sent:
     // cancel it only while it is still pending.
     deps.store.cancelWorkflowRun(
-      workflowRun.id,
+      runId,
       {
         cancel_reason: 'precondition_failed',
         ...(heldBy === undefined ? {} : { held_by_run_id: heldBy }),
       },
       { pendingOnly: true }
     ),
-    { workflowRunId: workflowRun.id, site: 'workflow.start_refused' }
+    { workflowRunId: runId, site: 'workflow.start_refused' }
   );
-  return { success: false, workflowRunId: workflowRun.id, error };
+  return { success: false, workflowRunId: runId, error };
 }
 
 /**
@@ -228,20 +310,18 @@ export async function holdWorkflowResource(
     workflowRun,
     noWait,
     attempt: async () => {
-      let blocker: ResourceBlocker | null;
       try {
         const runId = workflowRun.id;
         if (lastHeld && (await deps.store.pendingRunSlotFull({ resource, capacity, runId })))
           return { held: lastHeld };
-        blocker = await deps.store.admitPendingRun({ resource, capacity, launch });
+        const blocker = await deps.store.admitPendingRun({ resource, capacity, launch });
+        if (!blocker) return { done: undefined };
+        lastHeld = await resourceHold(deps, platform, workflowRun, resource, blocker);
       } catch (error) {
-        if (error instanceof InstallHeldError) lastHeld = installHold(error.hold);
+        if (error instanceof StartHeldError) lastHeld = heldByHolds(error.holds);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
         else return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
-        return { held: lastHeld };
       }
-      if (!blocker) return { done: undefined };
-      lastHeld = await resourceHold(deps, workflowRun, resource, blocker);
       return { held: lastHeld };
     },
   });

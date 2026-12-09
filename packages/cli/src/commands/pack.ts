@@ -10,10 +10,12 @@
  * config of their starts (an item in flight keeps its own) and where the pack's workflows
  * are discovered.
  *
- * Every file goes to `--out` and nothing registers it: the operator still runs
- * `archon trigger fire` and `archon trigger schedule install` for a timer binding, adds an
- * event binding to the source plugin's configuration, and copies a run-ended or
- * asks-settled file into the triggers directory, where the engine reads it. A fire-only
+ * Every file goes to `--out`, and every trigger file records which pack, repository and
+ * binding it came from (`pack`). The operator still runs `archon trigger fire` and
+ * `archon trigger schedule install` for a timer binding and adds an event binding to the
+ * source plugin's configuration. A run-ended or asks-settled file is read from the triggers
+ * directory: `trigger add` registers one, and `--apply` registers the pack's whole set for
+ * the repository and removes the files of bindings it dropped (`pack-apply`). A fire-only
  * file is what a run or an operator passes to `archon trigger fire`.
  *
  * One invalid run-ended or asks-settled file in the triggers directory fails item runs on
@@ -41,8 +43,8 @@ import {
   launchProjectKey,
   type OnBinding,
   type RunEndedBinding,
-  runEndedTriggerCheck,
 } from '@archon/core/workflows/run-ended';
+import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { providerRegistry } from '@archon/providers';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
@@ -52,7 +54,7 @@ import {
   type PackBinding,
   type PackBindingInput,
   type PackEventBinding,
-  type PackBindingKind,
+  runEndedOutcomes,
 } from '@archon/workflows/schemas/pack-bindings';
 import {
   type PackCopy,
@@ -62,19 +64,33 @@ import {
   packWorkflowName,
   packWorkflows,
 } from '@archon/workflows/pack-graph';
-import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
-import { liveSourceRoots } from '@archon/workflows/workflow-source';
+import {
+  packBindingScope,
+  packBindingWorkflowMissing,
+  runEndedBindingProblem,
+} from '@archon/workflows/pack-binding-rule';
+import { listInstalledPacks, liveSourceRoots } from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
 import { writeJsonLine } from '../utils/stdout';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
 import type {
   AsksSettledInputSource,
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine } from './pack-copies';
-import { assertEventAtLimit, assertWakeInputs } from './pack-binding-inputs';
+import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
+import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
+import { type Generated, nextSteps } from './pack-next-steps';
+import {
+  type ApplyPlan,
+  appliedJson,
+  assertApplyFlags,
+  executeApply,
+  planLines,
+  planPackApply,
+} from './pack-apply';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   defaultedLines,
@@ -87,17 +103,14 @@ import {
 
 export type { PackBindingsOptions } from './pack-target';
 
-interface Generated {
-  id: string;
-  kind: PackBindingKind;
-  path: string;
-  document: unknown;
-  /** The outcome a run-ended file starts on; one file per outcome. */
-  outcome?: string;
-  /** The option an asks-settled file starts on; one file per option, when it names any. */
-  option?: string;
-  /** The logins `--labellers` limited this label binding to, when it did. */
-  labellers?: string[];
+/** The `pack` provenance of every trigger file a binding is written as (`triggerProvenanceSchema`). */
+function provenance(pack: DeclaredPack, target: Target, id: string): TriggerProvenance {
+  return {
+    key: pack.key,
+    repository: `${target.repo.host}/${target.repo.path}`,
+    binding: id,
+    ...(pack.version === undefined ? {} : { version: pack.version }),
+  };
 }
 
 /**
@@ -148,6 +161,7 @@ function onFiles(
     sourceInstanceId: name,
     binding: { ...intent, bindingId: name, bindingRevision: null },
     on,
+    pack: provenance(pack, target, id),
   });
   if (kinded.kind === 'asks_settled') {
     const { workflow, settled, option, checkout } = kinded.binding.asks_settled;
@@ -171,9 +185,9 @@ function onFiles(
       };
     });
   }
-  const { workflow, outcome, checkout, linked } = kinded.binding.run_ended;
+  const { workflow, checkout, linked } = kinded.binding.run_ended;
   const workflowName = workflowNameFor(pack, id, workflow);
-  return (typeof outcome === 'string' ? [outcome] : outcome).map(value => {
+  return runEndedOutcomes(kinded.binding.run_ended).map(value => {
     const runEnded = {
       workflowName,
       outcome: value,
@@ -240,6 +254,7 @@ function generate(
     version: 1,
     sourceInstanceId: bindingName(target, id),
     binding: { ...intent, bindingRevision: null },
+    pack: provenance(pack, target, id),
   };
   switch (kinded.kind) {
     case 'fire':
@@ -314,9 +329,6 @@ function limitFields(
             ...(limit.reset_on === undefined
               ? {}
               : { resetOn: workflowNameFor(pack, id, limit.reset_on) }),
-            ...(limit.at_limit === undefined
-              ? {}
-              : { atLimit: workflowNameFor(pack, id, limit.at_limit) }),
           },
         }),
     ...(grants === undefined ? {} : { grants: bindingName(target, grants) }),
@@ -401,6 +413,23 @@ interface DeclaredPack {
   workflowNames: readonly string[];
   /** The pack's workflows as loaded, for what a binding reads of them. */
   workflows: readonly ResolvedWorkflow[];
+  /** The installed copy's commit; undefined for a pack read from a folder. */
+  version?: string;
+}
+
+/**
+ * The commit of the installed copy the bindings were read from. A folder copy (project,
+ * global, bundled, or `--workflow-source`) has no recorded commit, and more than one loaded
+ * copy names no single one.
+ */
+async function installedVersion(
+  cwd: string,
+  loaded: readonly PackCopy[]
+): Promise<string | undefined> {
+  const [copy, ...others] = loaded;
+  if (copy === undefined || others.length > 0 || copy.source !== 'installed') return undefined;
+  const { packs } = await listInstalledPacks(liveSourceRoots(cwd).installed);
+  return packs.find(pack => pack.key === copy.key)?.record?.commit;
 }
 
 async function findPack(
@@ -411,6 +440,7 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
     throw new Error(
@@ -419,12 +449,14 @@ async function findPack(
         ...copyLines(packKey, copies, cwd, explicitSource),
       ].join('\n')
     );
+  const version = await installedVersion(cwd, copies.loaded);
   return {
     key: packKey,
     copies,
     bindings: scope.bindings,
     workflowNames: scope.names,
     workflows: workflows.map(entry => entry.workflow),
+    ...(version === undefined ? {} : { version }),
   };
 }
 
@@ -468,69 +500,6 @@ function copyLines(
   ];
 }
 
-/** A POSIX shell word for a path the operator chose, which may hold spaces or quotes. */
-function shellQuote(path: string): string {
-  return `'${path.replaceAll("'", `'\\''`)}'`;
-}
-
-/** How to register files the engine reads from the triggers directory. */
-function triggerAddSteps(files: readonly Generated[], heading: string, starts: string): string[] {
-  if (files.length === 0) return [];
-  return [
-    '',
-    `${heading}. Add each to the triggers directory, where it is active at once: it starts its workflow ${starts}. Then list and check them with \`archon trigger check\`; deleting one from the triggers directory turns it off:`,
-    ...files.map(
-      item =>
-        `  archon trigger add ${shellQuote(item.path)}${item.outcome !== undefined ? `  # outcome '${item.outcome}'` : item.option !== undefined ? `  # option '${item.option}'` : ''}`
-    ),
-  ];
-}
-
-function nextSteps(generated: readonly Generated[], target: Target): string[] {
-  const lines = [
-    ...triggerAddSteps(
-      generated.filter(g => g.kind === 'run_ended'),
-      'Run-ended bindings',
-      'when a run on an item ends with its outcome'
-    ),
-    ...triggerAddSteps(
-      generated.filter(g => g.kind === 'asks_settled'),
-      'Asks-settled bindings',
-      'when the asks a run left on an item are settled'
-    ),
-  ];
-  const timers = generated.filter(g => g.kind === 'timer');
-  const events = generated.filter(g => g.kind === 'event');
-  if (timers.length > 0) {
-    lines.push(
-      '',
-      'Timer bindings. Fire each once to check it, then schedule it. `schedule install` uses launchd on macOS, a systemd user timer on Linux and Task Scheduler on Windows; on another host it prints the command to schedule by hand:'
-    );
-    for (const timer of timers) {
-      lines.push(
-        `  archon trigger fire --binding ${shellQuote(timer.path)}`,
-        `  archon trigger schedule install --config ${shellQuote(timer.path)}`
-      );
-    }
-  }
-  const fires = generated.filter(g => g.kind === 'fire');
-  if (fires.length > 0) {
-    lines.push(
-      '',
-      'Fire-only bindings. Nothing schedules these; a run or an operator starts each with:'
-    );
-    lines.push(...fires.map(fire => `  archon trigger fire --binding ${shellQuote(fire.path)}`));
-  }
-  if (events.length > 0) {
-    lines.push(
-      '',
-      `Event bindings. Add each file's object to "bindings" in the GitHub source plugin's "config", in the file ARCHON_WEBHOOK_SOURCES names. A server starts them when its trigger host is ${target.hostId}: its ARCHON_TRIGGER_HOST, or its machine's host name when that is unset:`
-    );
-    for (const event of events) lines.push(`  ${event.path}`);
-  }
-  return lines;
-}
-
 /**
  * Check every run-ended file as `archon trigger check` checks it before any is written: a
  * file that fails a run's preflight would fail every item run of its ended workflow once the
@@ -559,9 +528,7 @@ async function assertRunEndedChecks(
     })
   );
   const problems = ended.flatMap(({ id, check }, index) =>
-    found[index].map(
-      problem => `  Binding '${id}' (outcome '${check.runEnded.outcome}'): ${problem}`
-    )
+    found[index].map(problem => `  ${runEndedBindingProblem(id, check.runEnded.outcome, problem)}`)
   );
   if (problems.length > 0)
     throw new Error(
@@ -640,7 +607,6 @@ async function generateChecked(
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
-      assertEventAtLimit(item, pack.workflows);
       if (check !== undefined && 'runEnded' in check) ended.push({ id, check });
       if (check !== undefined && 'asksSettled' in check) asks.push({ id, check });
       generated.push(item);
@@ -651,7 +617,41 @@ async function generateChecked(
   return generated;
 }
 
+/** Write every file to `--out`, then carry out the apply's plan when there is one. */
+async function writeGenerated(
+  generated: readonly Generated[],
+  outDir: string,
+  replace: boolean,
+  plan: ApplyPlan | undefined
+): Promise<void> {
+  await checkReplacedFiles(generated, replace);
+  await mkdir(outDir, { recursive: true });
+  for (const item of generated) {
+    // `wx` never replaces a file that appeared after the check above.
+    await writeFile(item.path, `${JSON.stringify(item.document, null, 2)}\n`, {
+      flag: replace ? 'w' : 'wx',
+    });
+  }
+  if (plan !== undefined) await executeApply(plan, getTriggersPath());
+}
+
+/** The line saying what was written, and applied when `--apply` was given. */
+function writtenLine(
+  count: number,
+  target: Target,
+  plan: ApplyPlan | undefined,
+  dryRun: boolean
+): string {
+  const files = `${count} binding file${count === 1 ? '' : 's'} for ${target.repo.host}/${target.repo.path}`;
+  if (plan === undefined)
+    return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
+  return dryRun
+    ? `Dry run: would write ${files} to ${target.outDir}, and apply its run-ended and asks-settled files to ${getTriggersPath()}. Nothing was written:`
+    : `Wrote ${files} to ${target.outDir}, and applied its run-ended and asks-settled files to ${getTriggersPath()}:`;
+}
+
 async function packBindings(packKey: string, options: PackBindingsOptions): Promise<void> {
+  assertApplyFlags(options);
   const { target, defaulted } = await targetFrom(packKey, options);
   const { repo } = target;
   // A bad run config path fails here, not at the first start that loads it.
@@ -667,22 +667,31 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     throw new Error(
       `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
     );
-  await checkReplacedFiles(generated, options.force === true);
 
-  await mkdir(target.outDir, { recursive: true });
-  for (const item of generated) {
-    // `wx` never replaces a file that appeared after the check above.
-    await writeFile(item.path, `${JSON.stringify(item.document, null, 2)}\n`, {
-      flag: options.force ? 'w' : 'wx',
-    });
-  }
+  const plan = options.apply
+    ? await planPackApply(
+        generated,
+        { key: pack.key, repository: `${repo.host}/${repo.path}` },
+        options.force === true,
+        getTriggersPath()
+      )
+    : undefined;
+  const dryRun = options.dryRun === true;
+  // The output folder holds this pack's files for the repository, so an apply replaces them.
+  if (!dryRun)
+    await writeGenerated(
+      generated,
+      target.outDir,
+      options.force === true || plan !== undefined,
+      plan
+    );
 
   if (options.json) {
     await writeJsonLine({
       pack: packKey,
       ...pack.copies,
       defaulted,
-      written: generated.map(({ id, kind, path, outcome, option, labellers }) => ({
+      written: (dryRun ? [] : generated).map(({ id, kind, path, outcome, option, labellers }) => ({
         id,
         kind,
         path,
@@ -690,6 +699,7 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
         ...(option === undefined ? {} : { option }),
         ...(labellers === undefined ? {} : { labellers }),
       })),
+      ...(plan === undefined ? {} : { applied: appliedJson(plan, dryRun, getTriggersPath()) }),
     });
     return;
   }
@@ -702,14 +712,15 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
         target.discoveryCwd !== undefined
       ),
       ...defaultedLines(defaulted),
-      `Wrote ${generated.length} binding file${generated.length === 1 ? '' : 's'} for ${repo.host}/${repo.path} to ${target.outDir}. Nothing is registered or scheduled yet.`,
+      writtenLine(generated.length, target, plan, dryRun),
+      ...(plan === undefined ? [] : planLines(plan)),
       ...(target.labellers === undefined
         ? []
         : [
             // Says what was added, not who can start: the pack's own predicates still apply.
             `Added label.actor.login in [${target.labellers.join(', ')}] to the selector of ${limited.map(item => item.id).join(', ')}, beside its own predicates: a label anyone not listed adds starts nothing.`,
           ]),
-      ...nextSteps(generated, target),
+      ...nextSteps(generated, target, plan !== undefined),
     ].join('\n')
   );
 }

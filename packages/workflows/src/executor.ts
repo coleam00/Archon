@@ -54,9 +54,15 @@ import {
   readSubrunMetadata,
   type ContinuationMode,
 } from './schemas';
+import type { JsonValue } from './output-ref';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from './schemas/terminal-record';
-import { executionClaim, type PersistedNodeOutput, type PriorFailedNode } from './store';
+import {
+  executionClaim,
+  type CheckoutClaimedRun,
+  type PersistedNodeOutput,
+  type PriorFailedNode,
+} from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { PackSettingsError } from './pack-settings';
@@ -79,7 +85,7 @@ function getLog(): ReturnType<typeof createLogger> {
  */
 type ResumePayload =
   | {
-      preCreatedRun: WorkflowRun;
+      preCreatedRun: CheckoutClaimedRun;
       priorCompletedNodes?: Map<string, PersistedNodeOutput>;
       /** The prior pass's failures; replayed only when `resumeCause` is `continue_after_wait`. */
       priorFailedNodes?: Map<string, PriorFailedNode>;
@@ -112,8 +118,12 @@ type ResumePayload =
  * its own; that decision belongs at the call site.
  */
 export type ExecuteWorkflowOptions = ResumePayload & {
-  /** Refuse a fresh run whose workflow's `resource:` is full instead of waiting for a slot. */
+  /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
   noWait?: boolean;
+  /** Refuse, not wait, only for a held checkout: a chat start inside its lock (#6955). */
+  refuseHeldCheckout?: boolean;
+  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+  callerRunId?: string;
   /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
   onExecutionClaimed?: (claim: string | null) => void;
   /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
@@ -210,6 +220,10 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * delivery path (`$INPUTS.<name>` on AI/prompt surfaces, `INPUTS_<UPPER_SNAKE>` for
    * bash/script) reads it and the values survive a cold resume.
    *
+   * Logical values: a restart or detached child passes the map its row recorded
+   * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
+   * `--input`, the run route or chat arrives as strings.
+   *
    * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
    * against the workflow's declared `inputs:` and its pack's settings before any
    * worktree, clone, or AI cost — like `baseOverride` and `parseWarnings`, this is a
@@ -218,7 +232,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    *
    * Ignored on a resume: the row already carries the inputs fixed at its start.
    */
-  inputs?: Readonly<Record<string, string>>;
+  inputs?: Readonly<Record<string, JsonValue>>;
   /**
    * Between-run continuation (#2747): the terminal run whose estate this run
    * adopted (`--adopt`) or superseded (`--supersedes`). Written once onto the
@@ -257,10 +271,8 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * The owner's adopt/hold handle from the surrounding `withCapturedSource`. When set,
    * `executeWorkflow` calls `adopt()` itself — at the rename success site — so a rename
    * failure leaves the staged directory un-adopted and the wrap's `finally` reclaims
-   * it. Optional: omitting it preserves the legacy behavior where callers own adoption
-   * (used by `executeWorkflow` paths that move the staged capture themselves, and by
-   * tests that mock `executeWorkflow`). Never set by callers that did not wrap
-   * themselves in `withCapturedSource`.
+   * it. When omitted, the caller owns adoption, as one that moves the staged capture
+   * itself does. Never set by a caller that did not wrap itself in `withCapturedSource`.
    */
   capturedSourceOwner?: CapturedSourceOwner;
 };

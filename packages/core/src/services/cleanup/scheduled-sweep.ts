@@ -2,6 +2,7 @@
 // then a merged branch, then a run's own unmerged one whose tips are all on the remote,
 // then a stale one.
 import { readWorktreeBranchCreated } from '@archon/isolation';
+import { holderLogFields } from '@archon/isolation/types';
 import type { RetentionReport } from './run-retention';
 import type { PrLookup } from '@archon/isolation';
 import {
@@ -14,6 +15,7 @@ import {
 import type { RepoPath } from '@archon/git';
 import { retainsWorkspace, unknownPlatformReason } from '../../platforms/registry';
 import * as isolationEnvDb from '../../db/isolation-environments';
+import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { loadRepoConfig } from '../../config/config-loader';
 import {
   judgeBranchForRemoval,
@@ -25,18 +27,12 @@ import {
   checkOnRemoteRemoval,
   checkRemoval,
   countUnpushedCommits,
-  getUseBlocker,
   toUnpushedLock,
-  useBlockerLogFields,
   type ReleasedFailedRun,
   type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
-import {
-  incompleteRemovalReason,
-  removeEnvironment,
-  type RemoveEnvironmentResult,
-} from './remove-environment';
+import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { getLog } from './log';
 
 export interface CleanupReport {
@@ -73,16 +69,25 @@ function recordRemoval(
   reason: RemovalTrigger,
   released: ReleasedFailedRun | null = null
 ): void {
-  const error = incompleteRemovalReason(removal);
-  if (error) {
-    report.errors.push({ id: envId, error });
-  } else if (removal.skippedReason) {
-    report.skipped.push({ id: envId, reason: removal.skippedReason });
-  } else {
-    report.removed.push(`${envId} (${reason})`);
-    if (released) {
-      report.releasedFailedRuns.push({ id: envId, ...released });
-      getLog().info({ envId, ...released }, 'failed_run_lock_released');
+  const { outcome } = removal;
+  switch (outcome.kind) {
+    case 'removed':
+      report.removed.push(`${envId} (${reason})`);
+      if (released) {
+        report.releasedFailedRuns.push({ id: envId, ...released });
+        getLog().info({ envId, ...released }, 'failed_run_lock_released');
+      }
+      return;
+    case 'refused':
+    case 'held':
+      report.skipped.push({ id: envId, reason: outcome.reason });
+      return;
+    case 'incomplete':
+      report.errors.push({ id: envId, error: outcome.reason });
+      return;
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
     }
   }
 }
@@ -162,14 +167,14 @@ export async function sweepScheduledEnvironment(
 async function sweepMissingPath(env: SweptEnvironment, sweep: ScheduledSweep): Promise<boolean> {
   // Even with the directory gone, marking the env destroyed invalidates
   // the live run's resume handle.
-  const inUse = await getUseBlocker(env.id);
+  const { holder: inUse } = await readCheckoutHolders(env.id);
   if (
     inUse &&
     (inUse.reason === 'pending_handoff' || !isolationEnvDb.isSettleableRunStatus(inUse.runStatus))
   ) {
     sweep.report.skipped.push({ id: env.id, reason: `path missing but ${inUse.display}` });
     getLog().info(
-      { envId: env.id, ...useBlockerLogFields(inUse) },
+      { envId: env.id, ...holderLogFields(inUse) },
       inUse.reason === 'live_run'
         ? 'skip_path_missing_live_run'
         : 'skip_path_missing_pending_handoff'
@@ -190,7 +195,7 @@ async function sweepMissingPath(env: SweptEnvironment, sweep: ScheduledSweep): P
     });
     return true;
   }
-  const removeResult = await removeEnvironment(env, { force: false });
+  const removeResult = await removeEnvironment(env);
   recordRemoval(sweep.report, env.id, removeResult, 'path missing');
   return true;
 }
@@ -208,7 +213,7 @@ async function sweepMerged(
       case 'live_run':
       case 'pending_handoff':
         getLog().info(
-          { envId: env.id, ...useBlockerLogFields(blocker) },
+          { envId: env.id, ...holderLogFields(blocker) },
           `skip_merged_${blocker.reason}`
         );
         break;
@@ -219,8 +224,9 @@ async function sweepMerged(
   }
 
   const mergedResult = await removeEnvironment(env, {
-    force: false,
     deleteRemoteBranch: true,
+    release: check.release,
+    removeUntouchedCopies: check.removeUntouchedCopies,
   });
   recordRemoval(sweep.report, env.id, mergedResult, 'merged', check.released);
 }
@@ -237,7 +243,7 @@ async function sweepOnRemote(
 ): Promise<boolean> {
   const check = await checkOnRemoteRemoval(env, mainRepoPath, sweep.remoteTips);
   if (!check || check.blocker) return false;
-  const removal = await removeEnvironment(env, { force: false });
+  const removal = await removeEnvironment(env, { release: check.release });
   recordRemoval(sweep.report, env.id, removal, 'on remote', check.released);
   return true;
 }
@@ -259,9 +265,7 @@ async function sweepStale(
     return;
   }
 
-  const staleResult = await removeEnvironment(env, {
-    force: false,
-  });
+  const staleResult = await removeEnvironment(env, { release: check.release });
   recordRemoval(sweep.report, env.id, staleResult, 'stale', check.released);
 }
 
@@ -269,7 +273,7 @@ function logStaleBlocker(envId: string, blocker: RemovalBlocker): void {
   switch (blocker.reason) {
     case 'live_run':
     case 'pending_handoff':
-      getLog().info({ envId, ...useBlockerLogFields(blocker) }, `skip_stale_${blocker.reason}`);
+      getLog().info({ envId, ...holderLogFields(blocker) }, `skip_stale_${blocker.reason}`);
       break;
     case 'unpushed_commits':
       getLog().warn({ envId, runId: blocker.runId }, 'skip_stale_unpushed_commits');

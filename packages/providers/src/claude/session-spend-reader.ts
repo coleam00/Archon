@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import type { ExecutionContext } from '../types';
 import { buildDockerExecTranscriptReadArgs } from './container-spawn';
 import type { BaselineModelUsage, SpendBaseline } from './session-spend';
@@ -48,10 +49,6 @@ export function parseSessionSpend(transcript: string, sessionId: string): SpendB
   };
 }
 
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
-
 /** Mirrors SDK getSessionInfo's no-dir lookup, including custom/long project slugs. */
 async function findHostTranscripts(
   sessionId: string,
@@ -71,7 +68,7 @@ async function findHostTranscripts(
       await stat(path);
       matches.push(path);
     } catch (error) {
-      if (!isNotFound(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
     }
   }
   return matches;
@@ -91,7 +88,7 @@ export async function claudeSessionTranscriptMissing(
     return (await findHostTranscripts(sessionId, input)).length === 0;
   } catch (error) {
     input.signal?.throwIfAborted();
-    if (isNotFound(error)) return true;
+    if (isMissingPathError(error)) return true;
     createLogger('provider.claude').warn(
       { code: error instanceof Error && 'code' in error ? error.code : undefined },
       'claude.session_lookup_failed'

@@ -55,13 +55,15 @@ Because `bypassPermissions` grants full file and shell access, only run Archon i
 
 ## Git directory trust
 
-Archon's core and webhook clone handlers and worktree provider add clone destinations and worktree paths to the running user's global Git `safe.directory` configuration before checkout hooks or validation run Git in them. Git consults that list only for a repository owned by another user, so on POSIX Archon skips the grant for a path not created yet when the running user (other than root) owns its nearest existing parent. Repeated setup removes duplicate exact entries from the global config files. When two setups write the global config at once, the second waits for the first to release Git's config lock, for up to 30 seconds, and never removes it; a required config-write failure after that stops setup.
+Archon's core and webhook clone handlers and worktree provider add clone destinations and worktree paths to the running user's global Git `safe.directory` configuration before checkout hooks or validation run Git in them, but only when Git would refuse the path on ownership, or when Archon cannot ask Git (for a new path, the nearest existing parent is not writable or the probe fails). Git makes that call itself: Archon asks it about an existing path directly, and about a new path through a scratch repository it creates and deletes in the nearest existing parent. So the rule is Git's own on each platform: the owner's user ID on POSIX (with `SUDO_UID` for root), and the owner's SID on Windows, where the Administrators group also counts for its members. A folder owned by another user, or on a filesystem that records no owner, still gets its entry. A worktree also gets one when Git refuses the repository it belongs to on ownership. Repeated setup removes duplicate exact entries from the global config files.
+
+A worktree records in its Git directory whether Archon added its entry, when it creates the worktree or adopts an existing one. Destroying the worktree removes that entry, and never one that existed before Archon looked at the path, even for the same path. Two cases are not cleaned up: a worktree whose folder was already gone when Archon destroyed it (its record went with it), and a removal that fails after the folder is gone (destroy reports it as a warning with the command). Entries for clones, and entries kept after a setup fails, stay, because a concurrent setup may rely on the same entry. Archon does not prune entries left by earlier versions, because it cannot tell them from the operator's own. Remove one with `git config --global --fixed-value --unset-all safe.directory <path>`; `git config --show-origin --get-all safe.directory` shows whether the same path also comes from an included file, which needs its own removal. When two setups write the global config at once, the second waits for the first to release Git's config lock, for up to 30 seconds, and never removes it; a required config-write failure after that stops setup.
 
 Registering an existing local repository (Settings → Projects or `/register-project`) adds that exact path to the same list only when Git refuses it solely because another user owns it, as with a Docker bind mount. A path Git already accepts, or refuses for another reason (missing, unreadable, not a repository), gets no grant. Git matches the repository's top level, so register the repository root: a subdirectory of a repository owned by another user stays refused.
 
 If Git evaluates the same file more than once, for example through an include or symlinked XDG and home config files, its effective config can still list that single physical grant multiple times. Archon preserves those includes and symlinks.
 
-These grants persist if cloning, registration or worktree setup fails, adoption is rejected, or the checkout is later removed. Archon does not revoke them automatically: another concurrent setup may rely on the same grant. Git will continue to trust a later checkout placed at that path. Operators own removal of grants they no longer need from the same user's global Git config.
+These grants persist if cloning, registration or worktree setup fails, or adoption is rejected; a removed checkout keeps its grant unless Archon added it for a worktree it destroys, as above. Archon revokes nothing else automatically: another concurrent setup may rely on the same grant. Git will continue to trust a later checkout placed at that path. Operators own removal of grants they no longer need from the same user's global Git config.
 
 ## Tool Restrictions
 
@@ -118,7 +120,7 @@ Only categorical data is sent: bundled workflow name (user-authored workflows re
 
 ## Adapter Authorization
 
-Each platform adapter supports an optional user whitelist via environment variables. When a whitelist is configured, only listed users can interact with the bot. When the whitelist is empty or unset, the adapter operates in open access mode.
+Each platform adapter supports an optional user whitelist via environment variables. When a whitelist is configured, only listed users can interact with the bot. When the whitelist is empty or unset, the adapter operates in open access mode. A whitelist that is set but names no user (for example `" , "`) refuses everyone, and the server logs `chat.allowlist_no_valid_entry` (Slack) or `github.allowlist_no_valid_entry` (GitHub) at startup.
 
 | Platform | Whitelist Variable | Format |
 | --- | --- | --- |
@@ -164,10 +166,14 @@ The GitHub adapter verifies webhook signatures to ensure payloads originate from
 - Per-codebase env vars configured via `codebase_env_vars` or `.archon/config.yaml` `env:` are merged on top at workflow execution time.
 - A separate target repository's CWD env files are untrusted sources. They belong to the target project, not to Archon. The source server's checkout-root exception does not load a separate target repository's `.env`. See [`.env` file locations](/reference/configuration/#env-file-locations) for the complete load order.
 
+**GitHub App tokens for git and `gh`:**
+- In GitHub App mode, the git credential helper and the `gh` shim fetch installation tokens from the server's internal endpoint, and the endpoint answers only a process that presents an Archon git credential. A run gets its own credential each time it starts or resumes. The credential reaches only the repositories of the run's project and stops working when the run ends. Archon's own git uses a credential the server holds in memory. A plain shell in a managed clone gets no token from Archon (the helper says why on stderr); use your own `gh auth login` or an SSH remote there. See [who the endpoint answers](/adapters/github-app-setup/#who-the-endpoint-answers).
+- This binds a token request to the run that makes it. It is not isolation: agents run as the same operating-system user as the server, and a process of that user can read another process's environment. Only [container isolation](/guides/container-isolation/) separates processes.
+
 **Per-user provider credentials:**
 - In per-user GitHub mode, conversation titles use the requesting user's credential for the title model. If that credential is absent or unusable, title generation is skipped. Delivered per-user credentials take precedence over installation and project authentication settings; requests without a per-user delivery keep native provider precedence.
 - Each user can connect their own provider API key or subscription. Credentials are encrypted at rest with **AES-256-GCM** using an auto-provisioned key (`~/.archon/credential-key`) or an explicit `TOKEN_ENCRYPTION_KEY` on managed installs. Credentials are never logged and **never returned by any endpoint** — responses carry only `provider`/`kind`/`label` metadata. See [AI Provider Credentials](/reference/api/#ai-provider-credentials).
-- The credential routes (`/api/auth/providers*`) require a resolved identity (the `X-Archon-User` header or a Better Auth session). The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
+- The credential routes (`/api/auth/providers*`) require a resolved identity (the `X-Archon-User` header or a Better Auth session). One exception: on a solo install (no Better Auth and no `ARCHON_WEB_AUTH_HEADER`), `GET /api/auth/providers` answers a request without an identity with install-level status only: which agents have an env or ambient credential, no stored connections and no values. The model-config routes (`/api/config/*`, including `tiers`) carry no secrets and work without an identity on solo installs. They follow the general API authentication gate when it is enabled. Credential routes require identity even when that gate is off.
 
 ### Target repo `.env` isolation
 
@@ -190,7 +196,7 @@ Put install credentials such as `GH_TOKEN` in `~/.archon/.env`. Archon's own env
 - API routes use `WEB_UI_ORIGIN` to restrict CORS. The default is `*` (allow all), which is appropriate for local single-developer use. Set a specific origin when exposing the server publicly.
 
 **Docker deployments:**
-- `CLAUDE_USE_GLOBAL_AUTH=true` only satisfies the server's startup check. A fresh container has no `claude /login` session, so set `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_API_KEY`.
+- A fresh container has no `claude /login` session, so set `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_API_KEY`.
 - For Caddy Basic Auth, follow the [Docker authentication recipe](/deployment/docker/#caddy-basic-auth). Its single-quoted multiline `.env` value preserves literal `$` characters in the hash.
 
 ## Who can act on a run
@@ -204,7 +210,7 @@ Approve, reject, respond, resume, cancel, abandon, signal and delete are authori
 | Member or unknown user ID | Allowed only for the starter | Refused |
 | Unidentified | Refused | Refused |
 
-The CLI is always the local operator. The console with web auth off and no resolved identity is also the operator, so a single-user install cannot be locked out. Chat and forge identities never become the operator. With web auth on, an unresolved identity is refused even when anonymous requests are admitted by the API configuration.
+The CLI is always the local operator. On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
 
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 

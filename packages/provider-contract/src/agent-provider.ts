@@ -1,4 +1,4 @@
-import type { checkCredentialRequestSchema } from './plugin/wire';
+import type { checkCredentialRequestSchema, diagnoseRequestSchema } from './plugin/wire';
 import type { ProviderDiagnostics, ProviderModelList } from './information';
 import { z } from 'zod';
 import type { CredentialStatus } from './credential-status';
@@ -57,6 +57,15 @@ export const systemPromptInputSchema = z.union([z.string(), z.array(z.string())]
 export type SystemPromptInput = z.infer<typeof systemPromptInputSchema>;
 
 /**
+ * The text of a request's system prompt: an array's parts joined by a blank line. Every
+ * provider reads the prompt through this, so a multi-part prompt is the same text whichever
+ * provider runs it; how the text reaches the vendor SDK stays the provider's own.
+ */
+export function systemPromptText(systemPrompt: SystemPromptInput): string {
+  return typeof systemPrompt === 'string' ? systemPrompt : systemPrompt.join('\n\n');
+}
+
+/**
  * Where a provider turn (or a deterministic bash/script subprocess) runs.
  *  - `host`      — directly on the Archon host process, inheriting its environment.
  *    This is today's behavior and the default everywhere.
@@ -83,16 +92,44 @@ export type ExecutionContext = z.infer<typeof executionContextSchema>;
  * Env keys NEVER forwarded into a container via `docker exec -e` — the runner
  * image sets these correctly and a host/project value would break in-container
  * resolution (PATH must point at the in-container binaries; HOME must be the
- * container user's home). Shared by BOTH container exec paths (the Claude spawn
- * hook and the bash/script deterministic exec) so their env policy can't drift.
+ * container user's home). Read only by `dockerExecPrefix`.
  */
-export const CONTAINER_ENV_DENYLIST: ReadonlySet<string> = new Set([
+const CONTAINER_ENV_DENYLIST: ReadonlySet<string> = new Set([
   'PATH',
   'HOME',
   'PWD',
   'OLDPWD',
   'SHLVL',
 ]);
+
+/**
+ * `exec [-i] [-u user] [-w cwd] -e K=V... <container>`: the `docker exec` argv
+ * every container command runs after. BOTH container exec paths (the Claude
+ * spawn hook and the bash/script deterministic exec) build it here, so which
+ * host env reaches a container can't drift between them. Env is delivered only
+ * as `-e` flags, in insertion order; undefined values and denylisted keys are
+ * left out.
+ */
+export function dockerExecPrefix(
+  execContext: Extract<ExecutionContext, { kind: 'container' }>,
+  options: {
+    /** Keep stdin open (`-i`) for a command that reads it. */
+    interactive: boolean;
+    cwd?: string;
+    env: Readonly<Record<string, string | undefined>>;
+  }
+): string[] {
+  const args = ['exec'];
+  if (options.interactive) args.push('-i');
+  if (execContext.execUser) args.push('-u', execContext.execUser);
+  if (options.cwd !== undefined) args.push('-w', options.cwd);
+  for (const [key, value] of Object.entries(options.env)) {
+    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
+    args.push('-e', `${key}=${value}`);
+  }
+  args.push(execContext.containerId);
+  return args;
+}
 
 /**
  * Universal request options accepted by all providers.
@@ -105,7 +142,7 @@ export interface AgentRequestOptions {
   /**
    * Instructions added to the provider's own system prompt. A provider that
    * cannot extend its prompt uses them as its system prompt. A `systemPrompt`
-   * (request or node) takes precedence, using the provider's native behavior.
+   * takes precedence, using the provider's native behavior.
    */
   appendSystemPrompt?: string;
   outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
@@ -227,10 +264,6 @@ export interface NodeConfig {
   effort?: EffortRung;
   sandbox?: unknown;
   betas?: string[];
-  output_format?: Record<string, unknown>;
-  maxBudgetUsd?: number;
-  systemPrompt?: SystemPromptInput;
-  fallbackModel?: string;
   /**
    * Per-node override for Claude Code settingSources — which filesystem
    * setting sources the SDK loads (CLAUDE.md, skills, commands, agents).
@@ -301,10 +334,12 @@ export interface SendQueryOptions extends AgentRequestOptions {
  * Allows supporting multiple agent providers (Claude, Codex, etc.)
  */
 export interface IAgentProvider {
-  diagnose?(request: {
-    signal: AbortSignal;
-    assistantConfig?: SendQueryOptions['assistantConfig'];
-  }): Promise<ProviderDiagnostics>;
+  diagnose?(
+    request: Omit<z.infer<typeof diagnoseRequestSchema>, 'assistantConfig'> & {
+      assistantConfig?: SendQueryOptions['assistantConfig'];
+      signal: AbortSignal;
+    }
+  ): Promise<ProviderDiagnostics>;
   listModels?(request: { signal: AbortSignal }): Promise<ProviderModelList>;
 
   resolveCredentialModel?(request: {

@@ -112,50 +112,54 @@ export function registerPersistRecoveryTests(fixture: ReturnType<typeof setupPer
     expect(store.upsertWorkflowNodeSession).not.toHaveBeenCalled();
   });
 
-  it('persist_session: true on non-resume-capable provider → throws clear error', async () => {
-    const store = createMockStore();
-    const mockDeps = createMockDeps(
-      store,
-      withProviderCapabilities(mockProviderRegistry, 'claude', {
-        ...mockClaudeCapabilities(),
-        sessionResume: false,
-        sessionFork: false,
-      })
-    );
-    const platform = createMockPlatform();
+  it.each([
+    ['persist_session: true', { persist_session: true }],
+    ['context: same', { context: 'same' as const }],
+  ])(
+    '%s on a provider without resume refuses the run before an upstream agent node',
+    async (_label, declaration) => {
+      const store = createMockStore();
+      const mockDeps = createMockDeps(
+        store,
+        withProviderCapabilities(mockProviderRegistry, 'claude', {
+          ...mockClaudeCapabilities(),
+          sessionResume: false,
+          sessionFork: false,
+        })
+      );
+      const platform = createMockPlatform();
+      mockSendQueryDag.mockClear();
 
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: fixture.testDir,
-        workflow: {
-          name: 'persist-test',
-          nodes: [
-            {
-              id: 'planner',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              persist_session: true,
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: mockDeps,
+            platform,
+            cwd: fixture.testDir,
+            workflow: {
+              name: 'persist-test',
+              nodes: [
+                { id: 'warmup', kind: 'agent', source: { kind: 'inline', prompt: 'warm up' } },
+                {
+                  id: 'planner',
+                  kind: 'agent',
+                  source: { kind: 'command', name: 'my-cmd' },
+                  ...declaration,
+                  depends_on: ['warmup'],
+                },
+              ],
             },
-          ],
-        },
-        workflowRun: makeWorkflowRun(),
-      })
-    );
+            workflowRun: makeWorkflowRun(),
+          })
+        )
+      ).rejects.toThrow("resolved provider 'claude' does not support sessionResume");
 
-    // executeDagWorkflow catches the per-node error and records it against the node.
-    const failed = persistedEvents(store).find(
-      event => event.event_type === 'node_failed' && event.step_name === 'planner'
-    );
-    expect(failed?.data?.error).toBe(
-      "Node 'planner' has persist_session: true but resolved provider 'claude' does not " +
-        'support sessionResume. Remove persist_session, or use a provider with ' +
-        'sessionResume capability.'
-    );
-    expect(store.upsertWorkflowNodeSession).not.toHaveBeenCalled();
-    expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
-  });
+      expect(persistedEvents(store).some(event => event.event_type === 'node_started')).toBe(false);
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+      expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
+      expect(store.upsertWorkflowNodeSession).not.toHaveBeenCalled();
+    }
+  );
 
   it('workflow.persist_sessions: true + node unset → node inherits persistence', async () => {
     const store = createMockStore();

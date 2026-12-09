@@ -46,17 +46,17 @@ import {
   type WorkflowLoadError,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { recordedLaunchInputs } from './workflow-run-restart';
-import { DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
+import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { admitFromSource, withSourceContext } from './workflow-run-source-check';
 import { resolveLaunchRunConfig } from './workflow-run-config';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
   assertNoWorktreeOptionsForFolder,
-  assertResumeWorkingPathExists,
   assertWorkflowNotWorktreePinnedForFolder,
 } from './workflow-isolation';
 import {
@@ -67,8 +67,9 @@ import {
   countWorkflowSources,
   emitDeprecationNotice,
   emitParseWarnings,
-  resolveCliUserRecordId,
 } from './workflow-run-preflight';
+import { requireStartActor } from '@archon/core/operations/run-authorization';
+import { cliUserIdOf, resolveCliUser, type CliUser } from '../utils/cli-user';
 
 /** One attempt of `workflowRunCommand`, with the owner that reclaims its captured source. */
 export interface OwnedRunRequest {
@@ -125,7 +126,8 @@ export interface RunSelection extends RunSourceSlot {
  * against it, and adoption names the run whose AI configuration the launch inherits.
  */
 export interface OwnedRunAdmission extends RunSelection {
-  readonly cliUserId: string | undefined;
+  /** `unresolved` only for a run whose row already records the user it runs as. */
+  readonly cliUser: CliUser;
   /**
    * Per-dispatch --base override, normalized once. `resolveLaunchBase` ranks it above the
    * item's landing branch; the result wins over repo config + the codebase default for
@@ -143,8 +145,8 @@ export interface OwnedRunAdmission extends RunSelection {
    * The inputs this invocation supplied, read once: an adopt lane re-gates this same map
    * against its branch's YAML rather than reading `--input-file` again.
    */
-  readonly suppliedInputs: Record<string, string> | undefined;
-  resolvedInputs: Record<string, string> | undefined;
+  readonly suppliedInputs: Record<string, JsonValue> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
   aiConfigurationRun: WorkflowRun | undefined;
 }
 
@@ -245,9 +247,7 @@ async function locateContinuation(request: OwnedRunRequest): Promise<{
 
   // Before anything reads the run's checkout: codebase resolution on a removed
   // worktree fails with a raw git error that reads as a database fault.
-  if (options.resume === true && continuationRun?.working_path) {
-    assertResumeWorkingPathExists(continuationRun.working_path);
-  }
+  if (options.resume === true && continuationRun) assertResumeCheckoutExists(continuationRun);
 
   const continuation =
     continuationRun !== undefined
@@ -439,7 +439,16 @@ async function discoverRunWorkflows(
           host.deps.providers,
           preparedSource.roots
         )
-      : await loadWorkflows(discoveryCwd);
+      : options.continuationRun
+        ? // A run that predates source capture continues from live source, as admitted.
+          await discoverWorkflowsWithConfig(
+            discoveryCwd,
+            host.deps.loadConfig,
+            host.deps.providers,
+            undefined,
+            { admittedRun: true }
+          )
+        : await loadWorkflows(discoveryCwd);
   const sourceCounts = countWorkflowSources(workflowEntries);
 
   if (!options.json && !options.quiet) {
@@ -538,23 +547,29 @@ export async function admitRunExecution(
   const suppliedInputs = options.resume
     ? undefined
     : selection.preCreatedRun
-      ? recordedLaunchInputs(selection.preCreatedRun)
+      ? readSubrunMetadata(selection.preCreatedRun.metadata).inputs
       : await readSuppliedInputs(options);
   const resolvedInputs = options.resume
     ? undefined
     : resolveTopLevelInputs(workflow, suppliedInputs);
+
+  // A continued run, and a detached child, runs as the user its row records, so only a new
+  // start needs this lookup to succeed.
+  const cliUser = await resolveCliUser(cliId =>
+    host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId)
+  );
+  if (!selection.isContinuation && !selection.preCreatedRun) requireStartActor(cliUser);
 
   // Capability gate: hard-fail before the --detach fork and any worktree/clone/
   // AI cost if the workflow declares `requires: [github]` and the acting CLI
   // user hasn't connected. No-op on solo PAT installs. Mirrors the orchestrator
   // gate (dispatchOrchestratorWorkflow) so CLI, REST (via orchestrator), and
   // chat dispatch enforce `requires: [github]` identically.
-  await assertCliWorkflowRequirementsMet(host, workflow);
+  await assertCliWorkflowRequirementsMet(host, workflow, cliUser);
 
-  const cliUserId = await resolveCliUserRecordId(host);
   return {
     ...selection,
-    cliUserId,
+    cliUser,
     flagBase,
     pinnedEnabled,
     wantsIsolation,
@@ -577,7 +592,7 @@ export async function admitRunExecution(
  */
 export async function readSuppliedInputs(
   options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles' | 'recordedInputs'>
-): Promise<Record<string, string> | undefined> {
+): Promise<Record<string, JsonValue> | undefined> {
   const supplied = options.inputs ? parseInputAssignments(options.inputs) : {};
   for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
     if (Object.hasOwn(supplied, name)) {
@@ -632,7 +647,7 @@ export async function recaptureForLane(
   if (!options.resume) {
     admission.resolvedInputs = resolveTopLevelInputs(workflow, admission.suppliedInputs);
   }
-  await assertCliWorkflowRequirementsMet(host, workflow);
+  await assertCliWorkflowRequirementsMet(host, workflow, admission.cliUser);
 }
 
 /** Where a launch reads its AI configuration from, given the lane it executes in. */
@@ -700,7 +715,7 @@ async function prepareCredentialPreflight(
     codebaseId,
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
     ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
-    userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : admission.cliUserId,
+    userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }
       : {

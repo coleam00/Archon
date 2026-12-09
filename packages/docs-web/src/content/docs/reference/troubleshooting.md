@@ -28,11 +28,15 @@ Archon first reads the native account with `refreshToken: false`. A normal read
 proves that Codex can resolve its native account, not that a server-side token
 refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
 
-Only a no-account result that requires OpenAI authentication tries a forced refresh
-(`refreshToken: true`). If that still returns no account, Archon reads once more in
-a fresh process without forcing a refresh, so it can recover a login another
-process just saved. All three stages share the caller's deadline. Three no-account
-results remain unusable and block the run. When the final fresh read returns a
+A no-account result that requires OpenAI authentication then asks Codex whether it
+stores a login at all (`getAuthStatus`, without the token). When it stores none,
+the check reports Codex as not connected and stops: there is nothing to refresh,
+and the fix is to run `codex login` or connect a credential. When a login is
+stored, Archon tries a forced refresh (`refreshToken: true`). If that still returns
+no account, Archon reads once more in a fresh process without forcing a refresh, so
+it can recover a login another process just saved. All three stages share the
+caller's deadline. Three no-account results for a stored login remain unusable and
+block the run. When the final fresh read returns a
 status, `codex.native_login_rechecked` logs only the resulting credential state.
 No stage bypasses authentication or sends a model request. An error, timeout or
 malformed response at any stage makes the check inconclusive: the run starts with a
@@ -97,8 +101,8 @@ a project's `NULL` choice to Claude instead of the configured default on downgra
 If running locally:
 ```bash
 # Check the server process
-curl http://localhost:3090/health
-# Expected: {"status":"ok"}
+curl http://localhost:3090/api/health
+# Expected: {"status":"ok",...}
 ```
 
 If running via Docker:
@@ -126,8 +130,8 @@ grep SLACK_BOT_TOKEN /path/to/env-file
 
 **Test with health check:**
 ```bash
-curl http://localhost:3090/health
-# Expected: {"status":"ok"}
+curl http://localhost:3090/api/health
+# Expected: {"status":"ok",...}
 ```
 
 ## Removed adapter warning
@@ -151,8 +155,8 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 
 **Check database health:**
 ```bash
-curl http://localhost:3090/health/db
-# Expected: {"status":"ok","database":"connected"}
+archon doctor
+# The database check reports whether the database is reachable
 ```
 
 **For SQLite (default):**
@@ -522,8 +526,10 @@ In Archon chat, supply the project's actual absolute path:
 /register-project "my-project" /absolute/path/to/project
 ```
 
-For a legacy relative path, automatic repair detects the kind from the replacement
-path and preserves the registration's ID, settings, and history. Repair refuses a
+For a legacy relative path, repair registers the replacement path the way a new
+registration would: a path inside a git repository as a repository at its root, a
+path in no repository only with `--folder`. It preserves the registration's ID,
+settings, and history. Repair refuses a
 path or kind change that would move Archon storage or worktrees, including
 cross-run state and repo-local worktrees configured with `worktree.path`. Use a
 replacement path and kind that keep those locations unchanged.

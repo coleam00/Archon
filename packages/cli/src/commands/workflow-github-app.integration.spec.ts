@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { AppPrivateKeyError } from '@archon/core';
 import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   claudeDescriptor,
@@ -38,7 +38,8 @@ import {
   waitForDetachedTestOwnerExit,
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
-import { prepareWorkflowRoute, runWorkflowContinuation } from '../routes/workflow';
+import { prepareWorkflowRoute } from '../routes/workflow';
+import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import type { CliRouteContext } from '../routes/context';
 import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
 import { workflowContinuationCommand } from './workflow-continuations';
@@ -83,7 +84,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await removeTempTree(root);
 });
 
-function answerGitHub(request: Request): Response {
+async function answerGitHub(request: Request): Promise<Response> {
   const f = current;
   const path = new URL(request.url).pathname;
   if (!f || !request.headers.get('authorization')?.toLowerCase().startsWith('bearer '))
@@ -101,6 +102,8 @@ function answerGitHub(request: Request): Response {
     const token = `stub-installation-${String(++minted)}`;
     writeFileSync(f.expectedTokenFile, token);
     appendFileSync(join(f.root, 'mint'), 'minted\n');
+    const body = (await request.json().catch(() => ({}))) as { repositories?: string[] };
+    writeFileSync(join(f.root, 'mint-repositories'), JSON.stringify(body.repositories ?? null));
     // Expires within the refresh margin, so every resolution mints again.
     const expires = new Date(Date.now() + 1000).toISOString();
     return Response.json({ token, expires_at: expires }, { status: 201 });
@@ -359,11 +362,11 @@ function publishGit(root: string, project: string): void {
 }
 
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
-  const root = await canonicalizeProjectPath(mkdtempSync(join(tmpdir(), 'archon-cli-app-')));
+  const root = await canonicalPath(mkdtempSync(join(tmpdir(), 'archon-cli-app-')));
   roots.push(root);
   let project = join(root, 'project');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
-  project = await canonicalizeProjectPath(project);
+  project = await canonicalPath(project);
   if (options.git) initGit(project);
   const mode = options.mode ?? 'bot';
   const f: Fixture = {
@@ -404,7 +407,9 @@ await import(${JSON.stringify(CLI_ENTRY)});
       name: 'fixture',
       default_cwd: project,
       kind: options.git ? 'repo' : 'folder',
-      repository_url: options.repositoryUrl ?? 'https://github.com/fixture-owner/fixture-repo.git',
+      // On the host GITHUB_URL names: only its repositories get the App's token.
+      repository_url:
+        options.repositoryUrl ?? `${github.url.origin}/fixture-owner/fixture-repo.git`,
     });
     f.codebaseId = codebase.id;
     f.triggerUserId = (await users.findOrCreateUserByPlatformIdentity('cli', 'trigger-fixture')).id;
@@ -643,15 +648,36 @@ test('default worktree CLI execution delivers repository-scoped App credentials 
   }
 });
 
-test('App mint failure fails the run before nodes can use configured or ambient credentials', async () => {
+// An ambient GH_TOKEN next to App credentials is refused as a conflict before any mint.
+test('App mint failure fails the run before any node runs', async () => {
   const f = await fixture({ mintFailure: true });
-  f.env.GH_TOKEN = 'ambient-fixture';
   const result = await runForeground(f);
   expect(result.status).not.toBe(0);
   expect(result.output.includes('Stub installation mint refused')).toBe(true);
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
   expect(row(f)?.status).toBe('failed');
   expect(markers(f)).toBe('');
+});
+
+test('a run token reaches its own repository unless the install config widens it', async () => {
+  const f = await fixture();
+  expect((await runForeground(f)).status).toBe(0);
+  expect(readFileSync(join(f.root, 'mint-repositories'), 'utf8')).toBe('["fixture-repo"]');
+
+  mkdirSync(f.home, { recursive: true });
+  writeFileSync(
+    join(f.home, 'config.yaml'),
+    'githubApp:\n  tokenRepositories:\n    Fixture-Owner/fixture-repo: [fixture-owner/*]\n'
+  );
+  const { clearConfigCache } = await import('@archon/core/config/config-loader');
+  // The loaded global config is process-wide; later tests use their own homes.
+  clearConfigCache();
+  try {
+    expect((await runForeground(f)).status).toBe(0);
+    expect(readFileSync(join(f.root, 'mint-repositories'), 'utf8')).toBe('null');
+  } finally {
+    clearConfigCache();
+  }
 });
 
 test('registered App auth leaves non-GitHub codebases using their existing environment', async () => {

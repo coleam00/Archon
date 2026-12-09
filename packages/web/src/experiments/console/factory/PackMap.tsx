@@ -9,6 +9,7 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { columnsOf } from '../routes/BoardPage';
+import { boardPath } from '../primitives/run';
 import type { PackGraph } from '../skills/items';
 import type { EntityView } from '../store/cache';
 import { DerivedFlow, flowCounts, stageCounts } from './DerivedFlow';
@@ -80,7 +81,7 @@ export function PackMap({ projectId, pack, board, itemsError, asks }: PackMapPro
       </MapSection>
     );
   const words = graphWords(graph.data);
-  const boardPath = `/console/p/${encodeURIComponent(projectId)}/board`;
+  const boardLink = boardPath(projectId);
   // The derived map's columns are the same groups the grouped map draws, so a card's heading
   // is its group's on both.
   const groups = groupsOf(graph.data);
@@ -96,7 +97,7 @@ export function PackMap({ projectId, pack, board, itemsError, asks }: PackMapPro
       graph={graph.data}
       view={words}
       counts={stageCounts(board?.moving ?? [], graph.data.stages, asks, words.retired)}
-      live={{ board: boardPath, numbers: board?.numbers, failed: itemsError !== undefined }}
+      live={{ board: boardLink, numbers: board?.numbers, failed: itemsError !== undefined }}
     />
   );
   // A pack whose document declares no groups has nothing to group a map by: the derived map,
@@ -132,7 +133,7 @@ export function PackMap({ projectId, pack, board, itemsError, asks }: PackMapPro
           data={graph.data}
           board={board}
           itemsError={itemsError}
-          boardPath={boardPath}
+          boardPath={boardLink}
           asks={asks}
         />
       )}

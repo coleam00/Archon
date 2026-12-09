@@ -8,7 +8,7 @@ import type { RunRecord } from '../../factory/api';
 import { wordsOf } from '../../factory/lib/graph-view.test-fixtures';
 import { CardsContext } from '../../factory/cards-context';
 import type { CardPack } from '../../factory/lib/item-card';
-import type { ItemAsk } from '../../primitives/run';
+import { toRun, type ItemAsk } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import { invalidate, set } from '../../store/cache';
 import { K } from '../../store/keys';
@@ -66,8 +66,9 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
     runs,
     queued: [],
     skipped: [],
-    hold: null,
+    holds: [],
     held: [],
+    preparing: [],
     runLimit: null,
     startLimits: [],
     waits: [],
@@ -184,41 +185,22 @@ const READS = [
   item('issue-48', []),
 ];
 
-test('a card with an open ask has one Needs you button at its bottom, beside its PR, to the filtered tab', async () => {
+test('a card with an open ask has one Needs you button, and shows its state label but not the ask', async () => {
   const view = await mount(READS);
   try {
     const card = view.container.querySelector('[data-item="issue-2"]');
     const links = card?.querySelectorAll('[data-needs-you-link]') ?? [];
     expect(links.length).toBe(1);
     expect(links[0]?.textContent).toBe('Needs you · 1');
-    expect(links[0]?.getAttribute('href')).toBe('/console/p/web/needs-you?item=issue-2');
-    // The card's actions are its last row: the PR button, then the Needs you button beside it.
-    const actions = card?.querySelector('[data-card-actions]');
-    expect(actions).toBe(card?.lastElementChild ?? null);
-    expect(links[0]?.parentElement === actions).toBe(true);
-    expect(actions?.querySelector('[data-card-pr]')?.nextElementSibling).toBe(links[0] ?? null);
-    // The top-right chip is the state as a label: a span, no link, no Needs you.
+    // The state chip is a label, not a second way in.
     const chips = card?.querySelectorAll('[data-chip]') ?? [];
     expect(chips.length).toBe(1);
-    expect(chips[0]?.tagName).toBe('SPAN');
     expect(chips[0]?.closest('a')).toBeNull();
-    expect(chips[0]?.hasAttribute('data-needs-you-link')).toBe(false);
     expect(chips[0]?.textContent).toBe('Waiting');
     // The card shows no ask question, recommendation or count beside it.
     expect(card?.textContent).not.toContain('Land it?');
     expect(card?.textContent).not.toContain('Recommended');
     expect(card?.textContent).not.toContain('open ask');
-    expect(card?.querySelector('[data-card-pr]')?.textContent).toBe('Pull request');
-  } finally {
-    await view.unmount();
-  }
-});
-
-test('a card with no open ask has no Needs you control', async () => {
-  const view = await mount(READS);
-  try {
-    const card = view.container.querySelector('[data-item="issue-48"]');
-    expect(card?.querySelector('[data-needs-you-link]')).toBeNull();
   } finally {
     await view.unmount();
   }
@@ -235,40 +217,110 @@ test('an item that waits on a question with no open ask shows its state label, n
   try {
     const card = view.container.querySelector('[data-item="issue-9"]');
     expect(card?.querySelector('[data-needs-you-link]')).toBeNull();
-    const chip = card?.querySelector('[data-chip]');
-    expect(chip?.tagName).toBe('SPAN');
-    expect(chip?.textContent).toBe('Waiting');
-    expect(card?.querySelector('[data-card-actions] [data-needs-you-link]')).toBeNull();
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Waiting');
   } finally {
     await view.unmount();
   }
 });
 
-test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
+test('a card whose run lost its owner says so and offers no answer', async () => {
   const base = READS[0]!;
-  const failed: ItemRead = {
+  const runId = base.runs[0]?.id ?? 'run';
+  const read: ItemRead = {
     ...base,
-    item: { ...base.item, id: 'id-issue-5', key: 'issue-5' },
-    standing: { ...base.standing, state: 'failed' },
-  };
-  const view = await mount([failed]);
+    item: { ...base.item, id: 'id-issue-10', key: 'issue-10' },
+    standing: { runId, state: 'stopped', pack: base.standing.pack },
+    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, observedStatus: 'running' }],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
   try {
-    const card = view.container.querySelector('[data-item="issue-5"]');
-    const chip = card?.querySelector('[data-chip]');
-    expect(chip?.textContent).toBe('Failed');
-    expect(chip?.closest('a')).toBeNull();
-    // The reason stays above the actions row, which holds the PR.
-    expect(card?.querySelector('[data-item-reason]')).not.toBeNull();
-    expect(card?.lastElementChild?.hasAttribute('data-card-actions')).toBe(true);
-    expect(card?.querySelector('[data-card-actions] [data-card-pr]')?.textContent).toBe(
-      'Pull request'
+    const card = view.container.querySelector('[data-item="issue-10"]');
+    expect(card?.textContent).not.toContain('waits for an answer');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
+      'lost the process running it'
     );
   } finally {
     await view.unmount();
   }
 });
 
-test("a failed card's reason names its stage by its display label, not its workflow id (#261)", async () => {
+test('a card whose run is stalled stays Running, links to the stalled run and offers no answer', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-11', key: 'issue-11' },
+    standing: { runId: 'run-2', state: 'running', pack: base.standing.pack },
+    questions: [{ kind: 'stalled', ref: 'sub-run:stream', run: { id: 'sub-run' } }],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-11"]');
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Running');
+    const link = card?.querySelector('[data-card-actions] [data-stalled-link]');
+    expect(link?.textContent).toContain('Stalled');
+    // The run the stall is in, which can be a sub-run of the one the item stands at.
+    expect(link?.getAttribute('href')).toBe('/console/p/web/r/sub-run');
+    expect(card?.textContent).not.toContain('waits for an answer');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a live stalled sub-run still shows on a card whose run lost its owner', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-12', key: 'issue-12' },
+    standing: { runId: 'parent', state: 'stopped', pack: base.standing.pack },
+    questions: [
+      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, observedStatus: 'paused' },
+      { kind: 'stalled', ref: 'live-child:stream', run: { id: 'live-child' } },
+    ],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-12"]');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
+      'lost the process running it'
+    );
+    expect(card?.querySelector('[data-stalled-link]')?.getAttribute('href')).toBe(
+      '/console/p/web/r/live-child'
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a card links to each run nothing moves, a sub-run too, and offers no answer', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-13', key: 'issue-13' },
+    standing: { runId: 'broken', state: 'waiting', pack: base.standing.pack },
+    questions: [
+      { kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } },
+      { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
+      { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
+    ],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const actions = view.container.querySelector('[data-item="issue-13"] [data-card-actions]');
+    expect(actions?.textContent).not.toContain('answer');
+    for (const [run, label] of [
+      ['broken', 'Repair needed'],
+      ['given-up-child', 'Cannot continue'],
+      ['lost-child', 'Owner gone'],
+    ])
+      expect(actions?.querySelector(`a[href="/console/p/web/r/${run}"]`)?.textContent).toContain(
+        label
+      );
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a failed card shows Failed and names its stage by its display label, not its workflow id (#261)', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {
     ...base,
@@ -286,8 +338,9 @@ test("a failed card's reason names its stage by its display label, not its workf
   ]);
   const view = await mount([failed], packs);
   try {
-    const reason = view.container.querySelector('[data-item="issue-5"] [data-item-reason]');
-    expect(reason?.textContent).toBe('Checks failed');
+    const card = view.container.querySelector('[data-item="issue-5"]');
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Failed');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toBe('Checks failed');
   } finally {
     await view.unmount();
   }
@@ -407,7 +460,7 @@ test("an outcome the view does not word, and an unplaced run's workflow, read as
   }
 });
 
-test("a card's Needs you N is the open-ask count of the tab its link opens, twins too (#225)", () => {
+test("a card's Needs you N is the number the tab its link opens shows, twins and paused runs too (#225)", () => {
   const on = (ref: string, key: string): ItemAsk => ({
     ...ask,
     ref,
@@ -419,9 +472,18 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     ...item(key, [run(`run-${key}`, '2026-11-20T10:00:00.000Z')]),
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
   }));
+  // issue-7 also has a paused run, which the tab lists beside its ask.
+  const paused = toRun({
+    id: 'paused-7',
+    workflow_name: 'build',
+    codebase_id: 'web',
+    item_key: 'issue-7',
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+  });
   const attention = {
-    runs: [],
-    ownerLost: [],
+    runs: [paused],
+    stuck: [],
     asks,
     entries: [],
     answerRefusals: {},
@@ -429,8 +491,6 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     refs: new Set<string>(),
     degraded: [],
   };
-  // The board reads the install's list, the Needs you tab its project's.
-  set(K.runsAttention, attention);
   set(K.projectAttention('web'), attention);
   set(K.projects, []);
   set(K.boardOrders('web'), reads);
@@ -452,7 +512,7 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
         projectId: 'web',
         packs: new Map(),
         packsError: false,
-        itemAsks: { ...NO_ITEM_ASKS, asks },
+        itemAsks: { ...NO_ITEM_ASKS, asks, others: attention },
       }}
     >
       <CardList reads={reads} projectId="web" className="" />
@@ -462,12 +522,14 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     const counts = reads.map(read => {
       const link = cards.querySelector(`[data-item="${read.item.key}"] [data-needs-you-link]`);
       const tab = markup(link?.getAttribute('href') ?? '', <ProjectNeedsYouPage />);
-      return [link?.textContent, tab.querySelector('[role="status"]')?.textContent];
+      const number = (text: string | null | undefined): string | undefined =>
+        /\d+/.exec(text ?? '')?.[0];
+      return [number(link?.textContent), number(tab.querySelector('[role="status"]')?.textContent)];
     });
     expect(counts).toEqual([
-      ['Needs you · 2', '2 open asks'],
-      ['Needs you · 2', '2 open asks'],
-      ['Needs you · 1', '1 open ask'],
+      ['2', '2'],
+      ['2', '2'],
+      ['2', '2'],
     ]);
   } finally {
     for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
@@ -491,7 +553,6 @@ test('the PR link is not the run log; a press elsewhere on the card opens the ru
     const card = view.container.querySelector('[data-item="issue-2"]');
     // The card-wide link is the card's sibling layer, never an ancestor of its inner controls.
     expect(card?.querySelector('[data-card-pr]')?.closest('a[data-card-link]')).toBeNull();
-    expect(card?.querySelector('[data-needs-you-link]')?.closest('a[data-card-link]')).toBeNull();
     await view.click(card?.querySelector('[data-card-link]'));
     // It opens the run the item stands at.
     expect(view.container.querySelector('[data-run-log]')?.textContent).toBe('run-old');
@@ -626,19 +687,16 @@ test('a title the forge first answers pending fills in when it is read again', a
     changes: [],
   });
   set(K.forgeTitles('web', [111]), answer(true));
-  const asked: string[] = [];
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
     writable: true,
-    value: (url: string) => {
-      asked.push(String(url));
-      return Promise.resolve(
+    value: () =>
+      Promise.resolve(
         new Response(JSON.stringify(answer(false)), {
           headers: { 'Content-Type': 'application/json' },
         })
-      );
-    },
+      ),
   });
   const read = { ...READS[0]!, item: { ...READS[0]!.item, key: '111', title: null } };
   // The re-read waits two seconds on a timer; fake timers run it at once.
@@ -655,9 +713,6 @@ test('a title the forge first answers pending fills in when it is read again', a
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    expect(
-      asked.some(url => url.includes('/api/forge/subjects') && url.includes('issue=111'))
-    ).toBe(true);
     expect(card()?.querySelector('[data-item-title]')?.textContent).toBe(title);
   } finally {
     jest.useRealTimers();

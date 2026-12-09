@@ -68,10 +68,12 @@ export type AttentionItemAnswerResult =
         {
           kind:
             | 'usage_limit'
+            | 'stalled'
             | 'unreadable'
             | 'owner_lost'
             | 'overdue_wait'
             | 'stopped'
+            | 'run_failed'
             | 'no_waker';
         }
       >;
@@ -209,12 +211,23 @@ export async function answerAttentionItem(
   if (visible === undefined) return { kind: 'unknown' };
   const { item, run: holder } = visible;
   // An overdue wait is closed by its event, a new run of its workflow, or a withdrawal;
-  // a stopped item by any new run on the item; due continuations by a waker passing.
-  if (item.kind === 'overdue_wait' || item.kind === 'stopped' || item.kind === 'no_waker')
+  // a stopped item by any new run on the item; a failed run that stopped no item by a later run
+  // of its workflow, its resume or its abandon; due continuations by a waker passing.
+  if (
+    item.kind === 'overdue_wait' ||
+    item.kind === 'stopped' ||
+    item.kind === 'run_failed' ||
+    item.kind === 'no_waker'
+  )
     return { kind: 'takes_no_answer', item };
   if (!isHeldByRun(item)) return { kind: 'unknown' };
   if (read.kind === 'moved') return read;
-  if (item.kind === 'usage_limit' || item.kind === 'unreadable' || item.kind === 'owner_lost')
+  if (
+    item.kind === 'usage_limit' ||
+    item.kind === 'stalled' ||
+    item.kind === 'unreadable' ||
+    item.kind === 'owner_lost'
+  )
     return { kind: 'takes_no_answer', item };
   const { id, occurrence } = item.run;
   const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };
@@ -304,10 +317,7 @@ async function answerAsk(
 export type AttentionItemWithdrawResult =
   /** Nothing the actor may withdraw has this ref. */
   | { kind: 'unknown' }
-  /**
-   * Only an ask or the waits a completed run left can be withdrawn; a paused run's item is
-   * answered.
-   */
+  /** Only an ask or the waits a completed run left can be withdrawn. */
   | { kind: 'not_an_ask' }
   /** The ask was answered or replaced, or the waits met or replaced; that close stands. */
   | { kind: 'refused'; closedAs: 'answered' | 'replaced' | 'met' }

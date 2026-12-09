@@ -16,7 +16,7 @@ import { credentialSpecSchema } from '../registration';
 import { providerStopReasonSchema, type ProviderStopReason } from '../result';
 import { skillDiscoverySchema } from '../skills';
 
-export const PROVIDER_PLUGIN_PROTOCOL = 4;
+export const PROVIDER_PLUGIN_PROTOCOL = 5;
 export { PLUGIN_MAX_MESSAGE_BYTES as PROVIDER_PLUGIN_MAX_MESSAGE_BYTES } from './rpc';
 
 export const providerPluginDescriptorSchema = z.object({
@@ -165,8 +165,10 @@ export const resolveCredentialModelRequestSchema = checkCredentialRequestSchema
   });
 export const resolveCredentialModelResponseSchema = z.object({ model: z.string().optional() });
 
-export const diagnoseRequestSchema = z.object({
-  assistantConfig: configSchema.optional(),
+/** `model` is the model the host resolved for this provider, when it has one. */
+export const diagnoseRequestSchema = checkCredentialRequestSchema.pick({
+  model: true,
+  assistantConfig: true,
 });
 export const listModelsRequestSchema = z.object({});
 

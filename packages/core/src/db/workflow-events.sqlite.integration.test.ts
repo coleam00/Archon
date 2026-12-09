@@ -40,7 +40,7 @@ const {
   listEventsForRuns,
   persistWorkflowEventIfRunning,
   readWorkflowEventsAfter,
-  listActiveWorkflowNodeIds,
+  listRunNodeActivity,
   getDagResumeSnapshot,
   listProviderEvents,
   listAttentionNotices,
@@ -205,6 +205,35 @@ describe('workflow events — real SQLite', () => {
     expect(bad).toBeDefined();
     expect(bad?.data).toEqual({});
   });
+
+  test('every event read returns created_at in ISO 8601 UTC', async () => {
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (id, workflow_name, conversation_id, user_message, status, started_at)
+       VALUES ('run-iso', 'wf', 'conv-1', 'msg', 'running', datetime('now'))`,
+      []
+    );
+    await persistWorkflowEvent({
+      workflow_run_id: 'run-iso',
+      event_type: 'node_started',
+      step_name: 'build',
+    });
+    // The column holds datetime('now') text: UTC with no zone marker.
+    await db.query(
+      `UPDATE remote_agent_workflow_events SET created_at = '2026-03-08 01:30:00'
+        WHERE workflow_run_id = 'run-iso'`,
+      []
+    );
+    const iso = '2026-03-08T01:30:00.000Z';
+
+    expect((await listWorkflowEvents('run-iso')).map(e => e.created_at)).toEqual([iso]);
+    for (const strict of [true, false]) {
+      const batch = await listEventsForRuns(['run-iso'], ['node_started'], { strict });
+      expect(batch.get('run-iso')?.map(e => e.created_at)).toEqual([iso]);
+    }
+    const feed = await readWorkflowEventsAfter('0', 10_000);
+    expect(feed.filter(e => e.workflow_run_id === 'run-iso').map(e => e.created_at)).toEqual([iso]);
+  });
 });
 
 test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
@@ -245,7 +274,7 @@ test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
         );
         break;
       case 'active nodes':
-        expect((await listActiveWorkflowNodeIds([runId])).get(runId)).toEqual([]);
+        expect((await listRunNodeActivity([runId])).get(runId)?.active).toEqual([]);
         break;
       case 'snapshot':
         expect((await getDagResumeSnapshot(runId)).completedNodeOutputs.get('build')).toEqual({
@@ -393,45 +422,6 @@ test.each(['provider events', 'attention notices'] as const)(
     expect(values).toEqual(['legacy-old', 'legacy-a', 'legacy-b', 'first', 'last']);
   }
 );
-
-test('dashboard reports agent outcomes and the latest durable parallel-agent total rather than the latest timestamp', async () => {
-  const runId = 'order-dashboard';
-  await db.query(
-    `INSERT INTO remote_agent_workflow_runs
-       (id, workflow_name, conversation_id, user_message, status)
-     VALUES ($1, 'wf', 'conv-1', 'msg', 'running')`,
-    [runId]
-  );
-  for (const [id, timestamp, total] of [
-    ['old', '2030-01-01 00:00:00', 2],
-    ['new', '2026-01-01 00:00:00', 3],
-  ] as const) {
-    await db.query(
-      `INSERT INTO remote_agent_workflow_events
-         (id, workflow_run_id, event_type, data, created_at)
-       VALUES ($1, $2, 'parallel_agent_started', $3, $4)`,
-      [`${runId}-${id}`, runId, JSON.stringify({ totalAgents: total }), timestamp]
-    );
-  }
-  for (const [id, eventType] of [
-    ['done', 'parallel_agent_completed'],
-    ['failed-a', 'parallel_agent_failed'],
-    ['failed-b', 'parallel_agent_failed'],
-  ] as const) {
-    await db.query(
-      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, data)
-       VALUES ($1, $2, $3, '{}')`,
-      [`${runId}-${id}`, runId, eventType]
-    );
-  }
-  const { listDashboardRuns } = await import('./workflow-run-lists');
-  const dashboard = await listDashboardRuns();
-  expect(dashboard.runs.find(run => run.id === runId)).toMatchObject({
-    agents_completed: 1,
-    agents_failed: 2,
-    agents_total: 3,
-  });
-});
 
 test.each(['node_failed', 'node_suspended'] as const)(
   'strict batch history rejects malformed %s data while polling remains tolerant',

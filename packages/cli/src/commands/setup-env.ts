@@ -12,11 +12,10 @@ import {
   GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
 } from '@archon/core/utils/github-auth-mode';
-import {
-  CODEX_SETUP_ENV,
-  migrateCodexSetupEnv,
-  readCodexSetupEnv,
-} from '@archon/providers/codex/setup-env';
+import { CODEX_SETUP_ENV, readCodexSetupEnv } from '@archon/providers/codex/setup-env';
+import { hasInstallCredentialEnv } from '@archon/provider-contract';
+import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
+import { descriptor as codexDescriptor } from '@archon/providers/codex/descriptor';
 import {
   getArchonEnvPath as pathsGetArchonEnvPath,
   getRepoArchonEnvPath as pathsGetRepoArchonEnvPath,
@@ -47,15 +46,6 @@ interface ExistingConfig {
 }
 
 /**
- * Check if a file exists and has a non-empty value for a given key
- */
-function hasEnvValue(content: string, key: string): boolean {
-  const regex = new RegExp(`^${key}=(.+)$`, 'm');
-  const match = content.match(regex);
-  return match !== null && match[1].trim().length > 0;
-}
-
-/**
  * Check for existing configuration at the selected scope's archon-owned env
  * file. Callers pass the scope's path so the Add/Update/Fresh decision
  * reflects the actual target.
@@ -65,29 +55,26 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
     return null;
   }
 
-  const content = readFileSync(envPath, 'utf-8');
-  // Counts the deprecated unprefixed names too: the server still reads them this release.
-  const env = parseDotenv(content);
-  const codex = readCodexSetupEnv(env).values;
+  const env = parseDotenv(readFileSync(envPath, 'utf-8'));
+  const codex = readCodexSetupEnv(env);
   const githubMode = selectGitHubAuthMode(env).kind;
   const nonblankGitHubMode = selectGitHubAuthMode(
     Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value.trim()]))
   ).kind;
 
   return {
-    hasClaude:
-      hasEnvValue(content, 'CLAUDE_API_KEY') ||
-      hasEnvValue(content, 'CLAUDE_CODE_OAUTH_TOKEN') ||
-      hasEnvValue(content, 'CLAUDE_USE_GLOBAL_AUTH'),
-    hasCodex: Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
+    hasClaude: hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env),
+    hasCodex:
+      hasInstallCredentialEnv(codexDescriptor.credentials.specs[0], env) ||
+      Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
     // Detection is intentionally API-key-only (no DEFAULT_AI_ASSISTANT=pi check)
     // so that re-runs after partial configs still surface Pi. Doctor checks only
     // the configured default assistant, so Claude users who share the same key
     // env vars never get a Pi login check.
-    hasPi: PI_BACKENDS.some(b => hasEnvValue(content, piBackendEnvVar(b.id))),
+    hasPi: PI_BACKENDS.some(b => Boolean(env[piBackendEnvVar(b.id)]?.trim())),
     platforms: {
       github: (githubMode === 'app' || githubMode === 'pat') && githubMode === nonblankGitHubMode,
-      slack: hasEnvValue(content, 'SLACK_BOT_TOKEN') && hasEnvValue(content, 'SLACK_APP_TOKEN'),
+      slack: Boolean(env.SLACK_BOT_TOKEN?.trim()) && Boolean(env.SLACK_APP_TOKEN?.trim()),
     },
   };
 }
@@ -117,10 +104,10 @@ export function generateEnvContent(config: SetupConfig): string {
   if (config.ai.codex && config.ai.codexTokens) {
     lines.push('# Codex Authentication');
     const tokens = config.ai.codexTokens;
-    lines.push([CODEX_SETUP_ENV.idToken.name, tokens.idToken]);
-    lines.push([CODEX_SETUP_ENV.accessToken.name, tokens.accessToken]);
-    lines.push([CODEX_SETUP_ENV.refreshToken.name, tokens.refreshToken]);
-    lines.push([CODEX_SETUP_ENV.accountId.name, tokens.accountId]);
+    lines.push([CODEX_SETUP_ENV.idToken, tokens.idToken]);
+    lines.push([CODEX_SETUP_ENV.accessToken, tokens.accessToken]);
+    lines.push([CODEX_SETUP_ENV.refreshToken, tokens.refreshToken]);
+    lines.push([CODEX_SETUP_ENV.accountId, tokens.accountId]);
     lines.push('');
   }
 
@@ -214,12 +201,10 @@ export function generateEnvContent(config: SetupConfig): string {
 function appendClaudeEnv(lines: EnvLine[], ai: SetupConfig['ai']): void {
   if (ai.claude) {
     if (ai.claudeAuthType === 'global') {
-      lines.push(['CLAUDE_USE_GLOBAL_AUTH', 'true']);
+      lines.push('# Claude: uses your `claude /login` session');
     } else if (ai.claudeAuthType === 'apiKey' && ai.claudeApiKey) {
-      lines.push(['CLAUDE_USE_GLOBAL_AUTH', 'false']);
       lines.push(['CLAUDE_API_KEY', ai.claudeApiKey]);
     } else if (ai.claudeAuthType === 'oauthToken' && ai.claudeOauthToken) {
-      lines.push(['CLAUDE_USE_GLOBAL_AUTH', 'false']);
       lines.push(['CLAUDE_CODE_OAUTH_TOKEN', ai.claudeOauthToken]);
     }
     if (ai.claudeBinaryPath) {
@@ -395,7 +380,7 @@ export function mergeScopedEnv(
   replaceKeys: readonly string[] = []
 ) {
   const preservedKeys: string[] = [];
-  const existing = migrateCodexSetupEnv(parseDotenv(existingRaw));
+  const existing = parseDotenv(existingRaw);
   const proposed = parseDotenv(content);
   for (const key of replaceKeys) delete existing[key];
   prepareExistingGitHubAuth(existing, proposed, replaceGitHubAuth);
@@ -450,8 +435,7 @@ export function writeScopedEnv(
     }
   } else {
     // Merge: existing non-empty values win; proposed-only keys are added;
-    // existing-only keys (user customizations) are preserved verbatim, except
-    // an old Archon Codex setup, which moves to its new names (#3562).
+    // existing-only keys (user customizations) are preserved verbatim.
     const existingRaw = readFileSync(targetPath, 'utf-8');
     const merged = mergeScopedEnv(
       content,

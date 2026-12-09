@@ -1,5 +1,5 @@
 /**
- * Left-rail node palette: one draggable tile per variant (PR-1 `VARIANTS`
+ * Left-rail node palette: one draggable tile per variant (in `VARIANTS`
  * order), color-swatched via the `--node-<variant>` tokens. Drag writes the
  * variant id into `dataTransfer` for the canvas drop handler; clicking a tile
  * adds the variant at a default spot for keyboard/trackpad users.

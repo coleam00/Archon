@@ -30,7 +30,7 @@ import * as connection from '@archon/core/db/connection';
 import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
 import { PostgresAdapter } from '@archon/core/db/adapters/postgres';
 import {
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
   createInMemoryWorkflowHostStore,
 } from '../test-support/workflow-store';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -42,9 +42,9 @@ afterEach(async () => {
   process.env = { ...priorEnv };
 });
 
-function createTestHost(): WorkflowHost {
+async function createTestHost(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(tempRoots, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -70,7 +70,7 @@ function createTestHost(): WorkflowHost {
         throw new Error('No detached run');
       },
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: async () => {
         throw new Error('No worktree');
       },
@@ -116,7 +116,7 @@ nodes:
     bash: echo finished > "$ARTIFACTS_DIR/result.txt"; printf '%s' "$ARTIFACTS_DIR" > artifact-dir; echo finished
 `
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const {
     deps: { store },
   } = host;
@@ -280,7 +280,7 @@ nodes:
     bash: echo finished > result.txt
 `
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const store = host.deps.store;
   let sqlAccesses = 0;
   const failSql = (): never => {
@@ -381,7 +381,7 @@ test('a source host with only Codex refuses a Claude workflow before any worktre
     join(project, '.archon', 'workflows', 'missing.yaml'),
     'name: missing\ndescription: Missing provider proof\nprovider: claude\nisolation: worktree\nnodes:\n  - id: ai\n    prompt: never spend\n'
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const logs: string[] = [];
   setLogSink(line => logs.push(line));
   try {
@@ -438,7 +438,7 @@ ${review}  - id: after
     bash: echo after
 `
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const { store } = host.deps;
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
   const { workflowRunCommand } = await import('./workflow');
@@ -732,7 +732,7 @@ async function runHalted(nodes: string): Promise<{
     join(project, '.archon', 'workflows', 'halted.yaml'),
     `name: halted\ndescription: a run its own cancel node ends\nworktree:\n  enabled: false\nnodes:\n${nodes}`
   );
-  const host = createTestHost();
+  const host = await createTestHost();
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
   const { workflowRunCommand } = await import('./workflow');
   const ran = await outcomeOf(

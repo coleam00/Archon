@@ -35,8 +35,8 @@ export function shouldReportCliStart(args: readonly string[], env: NodeJS.Proces
 export async function cliStartStore(): Promise<ArchonStoreKind | undefined> {
   try {
     // Lazy like the rest of CLI startup: core loads only when this runs.
-    const { loadStoreSelection } = await import('@archon/core/config/store-selection');
-    if ((await loadStoreSelection()) === 'files') return 'files';
+    const { loadStoreKindSetting } = await import('@archon/core/config/store-selection');
+    if ((await loadStoreKindSetting()) === 'files') return 'files';
   } catch {
     return undefined;
   }

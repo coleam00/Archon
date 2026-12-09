@@ -10,6 +10,7 @@ import { safeSendMessage } from './platform-messages';
 import { resolveWorkflowName } from './router';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
+import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -17,9 +18,8 @@ import type {
   WorkflowRunStatus,
 } from './schemas';
 import { isApprovalContext, isFanOutBlockReleased, isRunBlockedOnChild } from './schemas';
-import { continuablePauseCursor } from './store';
+import { checkoutUse, continuablePauseCursor } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { discoverWorkflowsWithConfig } from './workflow-discovery';
 
 /** Lazy-initialized logger, under the executor name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -203,7 +203,13 @@ export async function continueBlockedRun(
     return undefined;
   }
 
-  const hydrated = await prepareParentResume(deps, parent, notifyStuck, trigger.childRunId);
+  const hydrated = await prepareParentResume(
+    deps,
+    parent,
+    parentWorkflow,
+    notifyStuck,
+    trigger.childRunId
+  );
   if (!hydrated) return undefined;
 
   getLog().info(
@@ -252,16 +258,19 @@ export async function continueBlockedRun(
 async function prepareParentResume(
   deps: WorkflowDeps,
   parent: WorkflowRun,
+  workflow: ResolvedWorkflow,
   notifyStuck: (reason: string) => Promise<void>,
   childRunId: string | undefined
 ): Promise<Awaited<ReturnType<typeof hydrateResumableRun>> | undefined> {
   const parentRunId = parent.id;
   try {
     // A continuation by itself: the claim refuses a parent holding a live unknown outcome.
-    return await hydrateResumableRun(deps, parent, {
-      kind: 'child',
-      ...(childRunId !== undefined ? { childRunId } : {}),
-    });
+    return await hydrateResumableRun(
+      deps,
+      parent,
+      { kind: 'child', ...(childRunId !== undefined ? { childRunId } : {}) },
+      checkoutUse(workflow)
+    );
   } catch (err) {
     // Nothing has been mutated yet on a pre-CAS throw (resumeWorkflowRun's CAS is
     // hydrate's last step; a lost CAS throws WorkflowNotResumableError instead) —
@@ -286,7 +295,13 @@ async function resolveParentResumeWorkflow(
   const continuation = await resolveContinuationWorkflow(deps, parent, cwd);
   if (continuation) return continuation.workflow;
   // Only runs predating source capture may resolve from the live checkout.
-  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, deps.providers);
+  const { workflows } = await discoverWorkflowsWithConfig(
+    cwd,
+    deps.loadConfig,
+    deps.providers,
+    undefined,
+    { admittedRun: true }
+  );
   return resolveWorkflowName(
     parent.workflow_name,
     workflows.map(entry => entry.workflow)

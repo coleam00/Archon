@@ -10,6 +10,7 @@ const mockExecFileAsync = mock(
 );
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   execFileAsync: mockExecFileAsync,
 }));
 
@@ -35,6 +36,7 @@ mock.module('../defaults/bundled-defaults', () => ({
 
 mock.module('../command-validation', () => ({
   isValidCommandName: () => true,
+  WORKFLOW_NAME_RULE: 'mock workflow name rule',
 }));
 
 import { checkRuntimeAvailable, clearRuntimeCache } from './scripts';

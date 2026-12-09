@@ -1,17 +1,17 @@
 /**
  * The read of a project's items over a window (`workflow items`, `GET /api/items/window`,
  * `items()` in `archon:script`): the items with one of their own runs started in the
- * window, each read whole as `readItem` reads it. Paged by item id under an opaque cursor
+ * window, each read as `readItem` reads it but for usage coverage. Paged by item id under an opaque cursor
  * that pins the window, so following it returns each remaining item once; or, with `all`,
  * every item of the window in one answer.
  */
 import { z } from 'zod';
 import {
-  itemReadSchema,
+  windowItemSchema,
   placeItem,
   readInstallFacts,
-  type ItemRead,
   type ItemReadSource,
+  type WindowItem,
 } from './item-read';
 import { MetricsQueryError, resolveMetricsWindow } from './metrics';
 import { ITEM_STANDING_STATES, type ItemStanding } from './item-standing';
@@ -39,7 +39,7 @@ const stateCounts = {
 
 export const itemWindowSchema = z.object({
   window: z.object({ since: z.string().datetime(), until: z.string().datetime() }),
-  items: z.array(itemReadSchema),
+  items: z.array(windowItemSchema),
   /** Pass as `after` to read the next page; null on the last one. */
   next: z.string().nullable(),
   /**
@@ -211,7 +211,7 @@ async function readPlacedPage(
   // Stable, so items that tie keep the store's id order.
   kept.sort((a, b) => b.at - a.at);
   const end = page.limit === null ? kept.length : page.offset + page.limit;
-  const items: ItemRead[] = [];
+  const items: WindowItem[] = [];
   for (const { place } of kept.slice(page.offset, end)) items.push(await place.read());
   return { items, totals, nextOffset: end < kept.length ? end : null };
 }
@@ -257,7 +257,7 @@ export async function readItemWindow(
           afterItemId,
           limit: limit + 1,
         });
-  const items: ItemRead[] = [];
+  const items: WindowItem[] = [];
   for (const item of listed.slice(0, limit ?? undefined))
     items.push(await (await placed(source, item, install)).read());
   const last = limit !== null && listed.length > limit ? listed[limit - 1] : undefined;

@@ -1,7 +1,6 @@
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
-import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 /** Shared handleMessage mocks and fixtures; importing registers the suites' module mocks. */
-import type { RunActor } from '../operations/run-authorization';
+import type { StartActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, beforeEach } from 'bun:test';
 import {
@@ -35,7 +34,7 @@ import {
   mockGetOrCreateConversation,
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
-  mockGetUserAiPrefsDb,
+  mockRequireUserAiPrefs,
   mockGetWorkflowRunDb,
   mockListCodebases,
   mockListDashboardRuns,
@@ -77,7 +76,12 @@ import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as Paths from '@archon/paths';
 import type * as UserProviderKeyStore from '../db/user-provider-key-store';
-import type * as RunLiveOwnerModule from '../services/run-live-owner';
+export * from './run-live-owner-mock';
+import {
+  mockCloseRunLiveOwner,
+  mockStartRunLiveOwner,
+  mockWithRunLiveOwner,
+} from './run-live-owner-mock';
 
 mock.module('../workflows/branch-launch-source', () => ({
   withBranchLaunchSource: async (
@@ -87,7 +91,7 @@ mock.module('../workflows/branch-launch-source', () => ({
   ) => prepare('/adopted/snapshot'),
 }));
 
-export const operator: RunActor = { kind: 'operator' };
+export const operator: StartActor = { kind: 'operator' };
 
 // ─── Mock setup (ALL mocks must come before the module under test import) ────
 
@@ -123,9 +127,6 @@ export const mockExecuteWorkflow = mock<typeof WorkflowExecutor.executeWorkflow>
   }
   return Promise.resolve({ success: true, workflowRunId: 'run-1' });
 });
-export const mockHandleCommand = mock<typeof CommandHandler.handleCommand>(() =>
-  Promise.resolve({ success: true, message: 'ok' })
-);
 export const mockSendQuery = mock<IAgentProvider['sendQuery']>(async function* () {
   yield { type: 'agent_message_chunk', text: 'test response' };
   yield { type: 'result', sessionId: 'session-1' };
@@ -135,24 +136,6 @@ export const mockLoadConfig = mock<typeof ConfigLoader.loadConfig>(() =>
 );
 
 export const mockLogger = createMockLogger();
-export const mockCloseRunLiveOwner = mock(() => Promise.resolve());
-const mockRunLiveOwner = (runId: string): RunLiveOwnerModule.RunLiveOwner => ({
-  lease: testRunOwnerLease(runId),
-  close: mockCloseRunLiveOwner,
-  isStopRequested: () => false,
-  registerTerminationPreparation: () => () => undefined,
-});
-export const mockStartRunLiveOwner = mock<typeof RunLiveOwnerModule.startRunLiveOwner>(runId =>
-  Promise.resolve(mockRunLiveOwner(runId))
-);
-export const mockWithRunLiveOwner = mock<typeof RunLiveOwnerModule.withRunLiveOwner>(
-  async (runId, _options, body) => body(mockRunLiveOwner(runId))
-);
-mock.module('../services/run-live-owner', () => ({
-  startRunLiveOwner: mockStartRunLiveOwner,
-  withRunLiveOwner: mockWithRunLiveOwner,
-}));
-
 export const mockEnsureArchonWorkspacesPath = mock(() =>
   Promise.resolve('/home/test/.archon/workspaces')
 );
@@ -165,8 +148,8 @@ export const mockCaptureApprovalResolved = mock(() => undefined);
 // Tests below derive their expected path from it rather than from a POSIX
 // literal: it makes a path absolute, and on Windows `resolve('/path')` is
 // drive-qualified (`D:\path`).
-export const { canonicalizeProjectPath, getProjectStoragePaths, resolveProjectStorageKey } =
-  await import('@archon/paths');
+export const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
+export const { canonicalPath } = await import('@archon/paths/canonical-path');
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
   BUNDLED_VERSION: 'test',
@@ -203,6 +186,7 @@ mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   repairCodebaseRegistration: mockRepairCodebaseRegistration,
+  findCodebaseByDefaultCwd: async () => null,
   deleteCodebase: mockDeleteCodebase,
   CodebaseNotFoundError: MockCodebaseNotFoundError,
 }));
@@ -217,6 +201,21 @@ mock.module('../handlers/sql-registration', () => ({
   registerFolder: mockRegisterFolder,
   registerRepository: mockRegisterRepository,
 }));
+// Chat registers through the one local-path rule, which calls these two.
+const realClone = await import('../handlers/clone');
+mock.module('../handlers/clone', () => ({
+  ...realClone,
+  registerFolder: (_codebases: unknown, path: string, name?: string) =>
+    mockRegisterFolder(path, name),
+  registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
+    mockRegisterRepository(path, options),
+}));
+// No project holds these tests' checkouts through Git; ../db tests prove that lookup.
+const realResolver = await import('../services/codebase-checkout-resolver');
+mock.module('../services/codebase-checkout-resolver', () => ({
+  ...realResolver,
+  findRegisteredCheckout: async () => null,
+}));
 export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
   command: 'help',
   args: [],
@@ -224,7 +223,13 @@ export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => (
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
+// Routing reads the real chat command table, and the real handler runs unless a
+// test stubs a reply; only parsing and the run-route start are replaced.
+const realCommandHandler = await import('../handlers/command-handler');
+const realHandleCommand = realCommandHandler.handleCommand;
+export const mockHandleCommand = mock(realHandleCommand);
 mock.module('../handlers/command-handler', () => ({
+  ...realCommandHandler,
   parseCommand: mockParseCommand,
   handleCommand: mockHandleCommand,
   startWorkflow: mockStartWorkflow,
@@ -404,7 +409,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   huggingface: ['HF_TOKEN'],
 };
 
+const { processScopedProviderSettings } = await import(
+  '../../../providers/src/maintained-descriptors'
+);
+
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   providerRegistry,
   getRegistration: (provider: string) => {
     // The real registry throws for an unknown id.
@@ -477,6 +487,7 @@ mock.module('../workflows/store-adapter', () => ({
       updateWorkflowRun: mockUpdateWorkflowRun,
       failWorkflowRun: mockFailPreparedRun,
       cancelWorkflowRun: mockCancelWorkflowRun,
+      listCheckoutPaths: async () => [],
     },
     sealRunConfig: (_layer: unknown, source: unknown) => ({
       version: 1,
@@ -515,6 +526,7 @@ mock.module('../db/workflows', () => ({
   WorkflowNotResumableError: MockWorkflowNotResumableError,
 }));
 mock.module('../db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   createWorkflowEvent: mockCreateWorkflowEvent,
@@ -548,14 +560,10 @@ mock.module('../orchestrator/dispatch/background', () => ({
 export const mockResolveWorkflowAdoption = mock<typeof WorkflowAdoption.resolveWorkflowAdoption>(
   () => Promise.reject(new Error('Workflow adoption mock is not configured'))
 );
+const realWorkflowAdoption = await import('../operations/workflow-adoption');
 mock.module('../operations/workflow-adoption', () => ({
+  ...realWorkflowAdoption,
   resolveWorkflowAdoption: mockResolveWorkflowAdoption,
-  WorkflowAdoptionError: class WorkflowAdoptionError extends Error {
-    constructor(message: string) {
-      super(message);
-      this.name = 'WorkflowAdoptionError';
-    }
-  },
 }));
 
 mock.module('../orchestrator/prompt-builder', () => ({
@@ -568,6 +576,9 @@ mock.module('../orchestrator/prompt-builder', () => ({
 }));
 
 mock.module('../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
+  // Project deletion lists the project's environments; these projects have none.
+  listByCodebase: mock(async () => []),
   getById: mockAdoptedEnvironment,
   findLatestByCodebaseAndWorkingPath: mockResumedEnvironment,
   updateMetadata: mockAdoptionMetadata,
@@ -597,7 +608,6 @@ mock.module('@archon/isolation', () => ({
   })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  dockerCli: mock(async () => ({ stdout: '', stderr: '' })),
   releaseRunVerificationImages: mock(async () => undefined),
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,
@@ -628,6 +638,7 @@ export const mockGetCurrentBranchStrict = mock(
   async (): Promise<string | null> => 'feature/adopted'
 );
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => {}),
   getDefaultRemote: mockGetDefaultRemote,
@@ -661,13 +672,6 @@ mock.module('fs', () => ({
   chmodSync: mock(() => undefined),
 }));
 
-// Credential feature mocks (per-user AI-provider credentials).
-// Default: feature disabled — existing tests are unaffected.
-export const mockIsPerUserProviderKeysEnabled = mock(() => false);
-mock.module('../credentials/config', () => ({
-  isPerUserProviderKeysEnabled: mockIsPerUserProviderKeysEnabled,
-}));
-
 mock.module('../db/user-provider-key-store', () => ({
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
@@ -684,7 +688,9 @@ mock.module('../db/user-provider-key-store', () => ({
   ),
 }));
 mock.module('../db/user-ai-prefs-store', () => ({
-  getUserAiPrefs: mockGetUserAiPrefsDb,
+  getUserAiPrefs: mock(() => Promise.resolve({})),
+  getUserAiPrefsWithProblems: mock(() => Promise.resolve({})),
+  requireUserAiPrefs: mockRequireUserAiPrefs,
   setUserTiers: mock(() => Promise.resolve()),
   setUserAliases: mock(() => Promise.resolve()),
   setUserDefault: mock(() => Promise.resolve()),
@@ -748,9 +754,7 @@ export function resetDispatchMocks(): void {
   mockResolveApprovalGate.mockClear();
   mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
-  mockHandleCommand.mockImplementation(() =>
-    Promise.resolve({ success: true, message: 'ok', workflow: undefined })
-  );
+  mockHandleCommand.mockImplementation(realHandleCommand);
   mockParseCommand.mockClear();
   mockStartWorkflow.mockClear();
   mockGetOrCreateConversation.mockReset();

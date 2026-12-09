@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { components } from '@/lib/api.generated';
-import { detailFixture, terminalRecord } from '../primitives/run.test-fixtures';
+import { detailFixture } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
+import { HttpError } from '../lib/http';
 import { getRun, listRuns, respondRun, fetchArtifact, listRunsNeedingAttention } from './runs';
 
 const originalFetch = globalThis.fetch;
+const originalWindow = globalThis.window;
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  globalThis.window = originalWindow;
 });
 
 function respond(payload: unknown): void {
@@ -16,29 +19,6 @@ function respond(payload: unknown): void {
 }
 
 describe('run responses', () => {
-  test('getRun preserves succeeded terminal returns', async () => {
-    const response: components['schemas']['WorkflowRunDetail'] = {
-      ...detailFixture,
-      run: {
-        ...detailFixture.run,
-        outcome: 'succeeded',
-        completed_outcome: 'succeeded',
-        terminal_record: terminalRecord(
-          {
-            availability: 'available',
-            node_id: 'result',
-            value: { rationale: 'The change is delivered.' },
-          },
-          'succeeded'
-        ),
-      },
-    };
-    respond(response);
-    const detail = await getRun('run-1');
-    expect(detail.run.outcome).toBe('succeeded');
-    expect(detail.run.terminalRecord).toEqual(response.run.terminal_record);
-  });
-
   test('getRun preserves terminal returns, engine nodes and normalized events', async () => {
     respond(detailFixture);
     const detail = await getRun('run-1');
@@ -72,16 +52,12 @@ describe('run responses', () => {
           progress,
           item_key: 'crusader/crusader-engine#138',
           item_title: '#138 Tune the engine',
+          start_origin: null,
           platform_type: 'cli',
           worker_platform_id: null,
           parent_platform_id: null,
           active_nodes: ['a', 'b'],
-          current_step_name: null,
-          total_steps: null,
-          current_step_status: null,
-          agents_completed: null,
-          agents_failed: null,
-          agents_total: null,
+          queued_nodes: [],
         },
       ],
       total: 1,
@@ -157,18 +133,20 @@ test('artifact bytes use a generated route with the complete encoded filename', 
   expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
 });
 
-for (const [body, expected] of [
-  [JSON.stringify({ error: 'missing artifact' }), 'missing artifact'],
-  [JSON.stringify({ error: 42 }), 'Failed to fetch artifact: 404'],
-  ['<html>proxy</html>', 'Failed to fetch artifact: 404'],
-]) {
-  test(`artifact error handling: ${body}`, async () => {
-    globalThis.fetch = Object.assign(() => Promise.resolve(new Response(body, { status: 404 })), {
-      preconnect: originalFetch.preconnect,
-    });
-    await expect(fetchArtifact('run-1', 'a.md')).rejects.toThrow(expected);
-  });
-}
+test('a failed artifact read keeps its status and the server message with its whole detail', async () => {
+  globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
+  const detail = `${'x'.repeat(300)} DETAIL-TAIL`;
+  globalThis.fetch = Object.assign(
+    () => Promise.resolve(Response.json({ error: 'Artifact not found', detail }, { status: 404 })),
+    { preconnect: originalFetch.preconnect }
+  );
+  const failure = await fetchArtifact('run-1', 'a.md').catch((e: unknown) => e);
+  expect(failure).toBeInstanceOf(HttpError);
+  if (!(failure instanceof HttpError)) throw new Error('unreachable');
+  expect(failure.status).toBe(404);
+  expect(failure.message).toContain('Artifact not found');
+  expect(failure.message).toContain('DETAIL-TAIL');
+});
 
 test('attention list refuses a count response instead of claiming an empty queue', async () => {
   respond({ counts: { by: 'project', counts: [] } });
@@ -199,8 +177,9 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     lines: { 'ask:a1': ['Keep it?'] },
   });
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
-    runs: [toRun(detailFixture.run)],
-    ownerLost: [],
+    // The row names no item, as a sub-run's does not; the queue item does.
+    runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
+    stuck: [],
     asks: [ask],
     entries: [],
     answerRefusals: { 'ask:a1': 'No.' },
@@ -232,21 +211,26 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
     },
   ];
   respond({ runs: [], items, answerRefusals: {}, lines: {} });
-  expect((await listRunsNeedingAttention()).ownerLost).toEqual([
+  expect((await listRunsNeedingAttention()).stuck).toEqual([
     {
       runId: 'holder-1',
       workflow: 'build',
       projectId: 'cb-1',
       projectName: 'demo',
       itemKey: 'issue-1',
-      observedStatus: 'running',
-      start: null,
+      label: 'Owner gone',
+      reason: expect.any(String),
+      command: null,
+      resumable: true,
     },
   ]);
 });
 
 describe('an entry no run holds that is not an ask', () => {
-  const stopped: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
+  const stopped: Extract<
+    components['schemas']['RunsNeedingAttentionResponse']['items'][number],
+    { kind: 'stopped' }
+  > = {
     kind: 'stopped',
     ref: 'stopped:run-9',
     project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
@@ -260,10 +244,6 @@ describe('an entry no run holds that is not an ask', () => {
     checkout: null,
     failed: { error: 'provider stream ended before settled' },
   };
-  const lines = [
-    'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this: archon workflow run --supersedes run-9',
-  ];
   // A start no run caused, refused: an entry that is not a stop.
   const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
     kind: 'refused_start',
@@ -280,16 +260,17 @@ describe('an entry no run holds that is not an ask', () => {
       workflow: 'attend',
       itemKey: 'issue-10',
       reason: 'launch_preparation_failed',
+      reasonText: 'preparing its launch failed',
     },
   };
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
 
-  test('keeps its ref, item and the text the server wrote for it, whatever its kind', async () => {
+  test('keeps its ref and item, with the facts of a stop or the text the server wrote for another kind', async () => {
     respond({
       runs: [],
       items: [stopped, refusedStart],
       answerRefusals: {},
-      lines: { [stopped.ref]: lines, [refusedStart.ref]: refusedLines },
+      lines: { [refusedStart.ref]: refusedLines },
     });
     expect((await listRunsNeedingAttention()).entries).toEqual([
       {
@@ -298,7 +279,14 @@ describe('an entry no run holds that is not an ask', () => {
         project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
         item: { id: 'i-9', projectKey: 'p', key: 'issue-9' },
         pausedAt: '2026-12-01T10:00:00.000Z',
-        lines,
+        stop: {
+          stoppedIn: stopped.stoppedIn,
+          summary: null,
+          checkout: null,
+          limit: undefined,
+          refused: undefined,
+          failed: stopped.failed,
+        },
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -311,10 +299,77 @@ describe('an entry no run holds that is not an ask', () => {
     ]);
   });
 
+  test('a failed run that stopped no item keeps the run its card links to', async () => {
+    const { kind: _kind, ref: _ref, stoppedIn: _in, summary: _summary, ...shared } = stopped;
+    const ref = 'run-failed:run-9';
+    const failedIn = { runId: 'run-9', workflow: 'inspect' };
+    respond({
+      runs: [],
+      items: [{ ...shared, kind: 'run_failed', ref, failedIn, failed: { error: 'refused' } }],
+      answerRefusals: {},
+      // The card draws from the facts, so the server's text is not needed.
+      lines: {},
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      { ref, kind: 'run_failed', failure: { failedIn, failed: { error: 'refused' } } },
+    ]);
+  });
+
+  test('a stalled run is an entry that names its run and its open calls', async () => {
+    const held = { artifactsDir: null, transcript: null, workingPath: null, branch: null };
+    const ref = 'run-3:stream';
+    const calls = [
+      {
+        toolCallId: 'call-1',
+        name: 'shell',
+        title: 'bun test',
+        startedAt: '2026-12-07T02:31:00.000Z',
+        lastProgressAt: '2026-12-07T02:36:00.000Z',
+      },
+    ];
+    respond({
+      runs: [],
+      items: [
+        {
+          kind: 'stalled',
+          ref,
+          project: null,
+          priority: false,
+          revision: 1,
+          labels: {},
+          pausedAt: '2026-12-07T03:06:00.000Z',
+          run: {
+            id: 'run-3',
+            workflow: 'review',
+            parentRunId: null,
+            fanOut: null,
+            context: held,
+            node: 'inspect',
+          },
+          quietSince: '2026-12-07T02:36:00.000Z',
+          calls,
+        },
+      ],
+      answerRefusals: {},
+      lines: { [ref]: ['inspect: quiet'] },
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      {
+        ref,
+        kind: 'stalled',
+        stall: {
+          run: { id: 'run-3', workflow: 'review', node: 'inspect' },
+          quietSince: '2026-12-07T02:36:00.000Z',
+          calls,
+        },
+      },
+    ]);
+  });
+
   test('without its text it fails the read rather than vanish from the page', async () => {
-    respond({ runs: [], items: [stopped], answerRefusals: {}, lines: {} });
+    respond({ runs: [], items: [refusedStart], answerRefusals: {}, lines: {} });
     await expect(listRunsNeedingAttention()).rejects.toThrow(
-      'Attention endpoint listed stopped:run-9 without its text'
+      'Attention endpoint listed refused:receipt-2:b-2 without its text'
     );
   });
 });

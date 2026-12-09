@@ -8,8 +8,17 @@
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
 import { doctorLog, type CheckResult } from './doctor-check';
-import { checkConfigFiles, checkCwdEnvIsolation } from './doctor-config';
-import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
+import {
+  checkChatConfig,
+  checkConfigFiles,
+  checkCwdEnvIsolation,
+  checkForgeConfig,
+} from './doctor-config';
+import {
+  checkInstalledProviders,
+  checkProviderDiagnostics,
+  unusedProviderDiagnostics,
+} from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
@@ -25,11 +34,20 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
   const workflows = await checkWorkflows();
   return [
     checkConfigFiles(),
+    checkForgeConfig(env),
+    checkChatConfig(env),
     Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
-    ...providerRegistry.list().map(provider => checkProviderDiagnostics(provider.id)),
+    // When doctor cannot tell what is selected, every provider is diagnosed.
+    ...providerRegistry
+      .list()
+      .map(({ id }) =>
+        workflows.selectedProviders === undefined || workflows.selectedProviders.has(id)
+          ? checkProviderDiagnostics(id, { models: workflows.selectedProviders?.get(id) })
+          : Promise.resolve(unusedProviderDiagnostics(id))
+      ),
     checkGitHubApp(env),
     checkAssistantLogin(env),
     checkDatabase(),

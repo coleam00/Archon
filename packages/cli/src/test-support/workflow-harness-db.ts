@@ -20,6 +20,7 @@ mock.module('@archon/core/db/connection', () => ({
 
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: mock(() => Promise.resolve({ id: 'user-cli-1' })),
+  findUserByPlatformIdentity: mock(() => Promise.resolve({ id: 'user-cli-1' })),
 }));
 
 mock.module('@archon/core/db/conversations', () => ({
@@ -44,7 +45,8 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({
-  createIsolationStore: mock(() => ({})),
+  withCheckoutRemoval: mock(),
+  createIsolationStore: mock(() => ({ readCheckoutHolder: async () => null })),
   updateMetadata: mock(async () => undefined),
   getById: mock((): Promise<null> => Promise.resolve(null)),
   findActiveByWorkflow: mock(() => Promise.resolve(null)),
@@ -98,10 +100,10 @@ export function statusRuns(runs: unknown[]): {
   total: number;
   counts: typeof EMPTY_STATUS_COUNTS;
 } {
-  // A stored row always carries `metadata`; hand-written fixture rows may leave it out, and
-  // the owner observation reads it.
+  // A stored row always carries `metadata` and `completed_at`; hand-written fixture rows may
+  // leave them out, and the owner observation and the run's time line read them.
   const full = runs.map(run =>
-    typeof run === 'object' && run !== null && !('metadata' in run) ? { metadata: {}, ...run } : run
+    typeof run === 'object' && run !== null ? { metadata: {}, completed_at: null, ...run } : run
   );
   return { runs: full, total: full.length, counts: EMPTY_STATUS_COUNTS };
 }
@@ -147,7 +149,15 @@ mock.module('@archon/core/db/workflows', () => ({
   deleteWorkflowRun: mock(() => Promise.resolve()),
 }));
 
+// The engine reads the live checkout paths before a claim or resume (`resolveCheckoutPath`).
+const isolationEnvUsers = await import('@archon/core/db/isolation-env-users');
+mock.module('@archon/core/db/isolation-env-users', () => ({
+  ...isolationEnvUsers,
+  listCheckoutPaths: mock(async () => []),
+}));
+
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   insertWorkflowEvent: mock(() => Promise.resolve()),

@@ -358,7 +358,7 @@ export const workflowResultContractSchema = z.strictObject({
 
 export type WorkflowResultContract = z.infer<typeof workflowResultContractSchema>;
 
-const workflowDefinitionObjectSchema = workflowBaseSchema.extend({
+export const workflowDefinitionObjectSchema = workflowBaseSchema.extend({
   nodes: z.array(dagNodeSchema),
   /**
    * What the engine reads from the `returns:` node's output, from the object form of
@@ -587,17 +587,21 @@ export const workflowLoadErrorSchema = z.object({
   errorType: z.enum(['read_error', 'parse_error', 'validation_error']),
 });
 
-/** One node's share of a load error. `message` is the text `error` joins, unchanged. */
+/**
+ * One node's share of a load error. Without `field`, `message` is the text `error` joins,
+ * unchanged. With `field`, it is the problem as reported on that node's field.
+ */
 export interface NodeLoadProblem {
   readonly nodeId: string;
+  readonly field?: string;
   readonly message: string;
 }
 
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
   /**
-   * The per-node problems `error` reports, when the failing check knows its node. Only
-   * node schema validation sets it today; other load errors name no node.
+   * The per-node problems `error` reports, when the failing check knows its node: node
+   * schema validation and an empty command file. Other load errors name no node.
    */
   readonly problems?: readonly NodeLoadProblem[];
 };

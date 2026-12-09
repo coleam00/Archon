@@ -17,19 +17,17 @@ function indentType(type: string): string {
   return type.replace(/^/gm, '  ');
 }
 
-/** The `--data` template of the request example in a forge operation's scoped help. */
-function exampleTemplate(help: string, subcommand: string): string {
+/** The `--data` templates of the request examples in a forge operation's scoped help. */
+function exampleTemplates(help: string, subcommand: string): string[] {
   const prefix = `  archon forge ${subcommand} --data '`;
-  const line = help.split('\n').find(l => l.startsWith(prefix));
-  expect(line, `no request example in forge ${subcommand} --help`).toBeDefined();
-  return (line ?? '').slice(prefix.length, -1);
+  const lines = help.split('\n').filter(l => l.startsWith(prefix));
+  expect(lines.length, `no request example in forge ${subcommand} --help`).toBeGreaterThan(0);
+  return lines.map(line => line.slice(prefix.length, -1));
 }
 
-/** The template as a tree, each bare `<...>` placeholder read as the string it shows. */
-function exampleData(help: string, subcommand: string): unknown {
-  return JSON.parse(
-    exampleTemplate(help, subcommand).replace(/<[^<>"]+>/g, token => JSON.stringify(token))
-  );
+/** A template as a tree, each bare `<...>` placeholder read as the string it shows. */
+function templateData(template: string): unknown {
+  return JSON.parse(template.replace(/<[^<>"]+>/g, token => JSON.stringify(token)));
 }
 
 /**
@@ -173,22 +171,40 @@ describe('CLI help output', () => {
 
   type Schema = Record<string, unknown>;
 
-  /** The alternative whose `const` properties the example names, such as a subject's `kind`. */
+  /** Whether an example value shows `constant`, as itself or in a choice placeholder. */
+  function showsConst(value: unknown, constant: unknown): boolean {
+    if (value === constant) return true;
+    const choice = typeof value === 'string' ? /^<[^<>:]+: ([^<>]+)>$/.exec(value) : null;
+    return choice?.[1]?.split('|').includes(String(constant)) ?? false;
+  }
+
+  /**
+   * The alternative whose required properties the example has and whose `const` properties
+   * it names, such as a subject's `kind`.
+   */
   function chosenAlternative(alternatives: Schema[], value: unknown): Schema {
     const chosen = alternatives.find(alternative => {
       const properties = alternative.properties as Record<string, Schema> | undefined;
       if (typeof value !== 'object' || value === null) return properties === undefined;
+      const required = (alternative.required as string[] | undefined) ?? [];
+      if (!required.every(key => key in value)) return false;
       return Object.entries(properties ?? {}).every(
-        ([key, child]) => !('const' in child) || (value as Schema)[key] === child.const
+        ([key, child]) => !('const' in child) || showsConst((value as Schema)[key], child.const)
       );
     });
     expect(chosen, `no alternative matches ${JSON.stringify(value)}`).toBeDefined();
     return chosen ?? {};
   }
 
-  /** Every value of an example but a `const` is a placeholder; none can be copied as real. */
+  /**
+   * Every value of an example but a `const` is a placeholder, so none can be copied as real.
+   * Every list shows one item.
+   */
   function expectPlaceholders(schema: Schema, value: unknown): void {
-    if ('const' in schema) return void expect(value).toBe(schema.const);
+    if ('const' in schema)
+      return void expect(showsConst(value, schema.const), `${String(value)} shows no const`).toBe(
+        true
+      );
     const alternatives = (schema.anyOf ?? schema.oneOf) as Schema[] | undefined;
     if (alternatives) return expectPlaceholders(chosenAlternative(alternatives, value), value);
     if (schema.type === 'object') {
@@ -198,6 +214,7 @@ describe('CLI help output', () => {
       return;
     }
     if (schema.type === 'array') {
+      expect(value as unknown[], 'a list in a template shows one item').toHaveLength(1);
       for (const item of value as unknown[]) expectPlaceholders(schema.items as Schema, item);
       return;
     }
@@ -214,8 +231,10 @@ describe('CLI help output', () => {
         expect(scoped).toContain(
           `Request (--data):\n${indentType(convertOutputSchema(request).type)}`
         );
-        expectPlaceholders(request as Schema, exampleData(scoped, subcommand));
-        expect(() => JSON.parse(exampleTemplate(scoped, subcommand))).toThrow();
+        for (const template of exampleTemplates(scoped, subcommand)) {
+          expectPlaceholders(request as Schema, templateData(template));
+          expect(() => JSON.parse(template)).toThrow();
+        }
       });
     }
   }
@@ -235,6 +254,7 @@ describe('CLI help output', () => {
     },
     'workitem.edit-body': { ...ref, body: '"New body"' },
     'workitem.label.add': {
+      'subject.kind': '"pr"',
       'subject.ref.repo.host': '"forge.example"',
       'subject.ref.repo.path': '"a/b"',
       'subject.ref.number': '4',
@@ -243,8 +263,9 @@ describe('CLI help output', () => {
   };
   for (const [op, values] of Object.entries(filled)) {
     it(`fills the forge ${op} template into a request the host accepts`, () => {
-      const template = exampleTemplate(renderHelpFor(['forge', op]), op);
-      const tree = exampleData(renderHelpFor(['forge', op]), op);
+      const [template = '', ...others] = exampleTemplates(renderHelpFor(['forge', op]), op);
+      expect(others).toEqual([]);
+      const tree = templateData(template);
       // Walk the tree for each placeholder's path, then write that path's value in its place.
       const paths: string[] = [];
       const walk = (value: unknown, path: string): void => {
@@ -270,11 +291,15 @@ describe('CLI help output', () => {
     expect(scoped).toMatch(/readonly ref: \{\n\s+readonly repo: \{/);
     expect(scoped).toContain('readonly number: number;');
     expect(scoped).toContain('readonly head: string;');
-    expect(exampleData(renderHelpFor(['forge', 'pr.merge']), 'pr.merge')).toEqual({
-      ref: { repo: { host: '<host>', path: '<path>' }, number: '<number: integer>' },
-      method: '<method: merge|squash>',
-      conditions: { head: '<head>' },
-    });
+    expect(
+      exampleTemplates(renderHelpFor(['forge', 'pr.merge']), 'pr.merge').map(templateData)
+    ).toEqual([
+      {
+        ref: { repo: { host: '<host>', path: '<path>' }, number: '<number: integer>' },
+        method: '<method: merge|squash>',
+        conditions: { head: '<head>' },
+      },
+    ]);
   });
 
   it('states a field added to a request schema in both the type and the example', () => {
@@ -292,7 +317,7 @@ describe('CLI help output', () => {
     expect(forgeRequestHelp('op', base)).toEqual({
       type: '{\n  readonly ref: number;\n  readonly note?: string;\n}',
       notes: [],
-      example: `archon forge op --data '{"ref":<ref: integer>}'`,
+      examples: [`archon forge op --data '{"ref":<ref: integer>}'`],
     });
     const help = forgeRequestHelp('op', {
       ...added,
@@ -300,7 +325,154 @@ describe('CLI help output', () => {
     });
     expect(help.type).toContain('readonly pinned: string;');
     expect(help.notes).toEqual(['pinned: Pinned value']);
-    expect(help.example).toBe(`archon forge op --data '{"ref":<ref: integer>,"pinned":<pinned>}'`);
+    expect(help.examples).toEqual([
+      `archon forge op --data '{"ref":<ref: integer>,"pinned":<pinned>}'`,
+    ]);
+  });
+
+  const at = { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] };
+  const owner = (kind: string, idType: string) => ({
+    type: 'object',
+    properties: { kind: { const: kind }, id: { type: idType } },
+    required: ['kind', 'id'],
+  });
+  const sampleRequest = {
+    type: 'object',
+    properties: {
+      target: {
+        anyOf: [
+          { type: 'object', properties: { mode: { const: 'a' }, at }, required: ['mode', 'at'] },
+          { type: 'object', properties: { mode: { const: 'b' }, at }, required: ['mode', 'at'] },
+        ],
+      },
+      source: {
+        anyOf: [
+          {
+            type: 'object',
+            properties: { mode: { const: 'one' }, id: { type: 'integer' } },
+            required: ['mode', 'id'],
+          },
+          { type: 'object', properties: { mode: { const: 'all' } }, required: ['mode'] },
+        ],
+      },
+      owner: { anyOf: [owner('login', 'string'), owner('account', 'integer')] },
+      tags: { type: 'array', items: { type: 'string' } },
+      steps: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      ids: { type: 'array', items: { type: 'string' }, minItems: 0 },
+      label: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    },
+    required: ['target', 'source', 'owner', 'tags', 'steps', 'ids', 'label'],
+  };
+
+  it('prints one template per combination of field alternatives, merging only alternatives that differ in nothing but a fixed value, and none for null', () => {
+    const target = '"target":{"mode":<mode: a|b>,"at":{"id":<id: integer>}}';
+    const one = '"source":{"mode":"one","id":<id: integer>}';
+    const all = '"source":{"mode":"all"}';
+    const login = '"owner":{"kind":"login","id":<id>}';
+    const account = '"owner":{"kind":"account","id":<id: integer>}';
+    const rest = '"tags":[<tags>],"steps":[<steps>],"ids":[<ids>],"label":<label>';
+    expect(forgeRequestHelp('op', sampleRequest).examples).toEqual([
+      `archon forge op --data '{${target},${one},${login},${rest}}'`,
+      `archon forge op --data '{${target},${one},${account},${rest}}'`,
+      `archon forge op --data '{${target},${all},${login},${rest}}'`,
+      `archon forge op --data '{${target},${all},${account},${rest}}'`,
+    ]);
+  });
+
+  it('notes each list that may be empty, including one with an explicit minItems of 0', () => {
+    expect(forgeRequestHelp('op', sampleRequest).notes).toEqual([
+      'tags: May be empty.',
+      'ids: May be empty.',
+    ]);
+  });
+
+  it('prints one template per alternative when the alternatives differ in two fixed values', () => {
+    const pair = (kind: string, mode: string) => ({
+      type: 'object',
+      properties: { kind: { const: kind }, mode: { const: mode }, id: { type: 'integer' } },
+      required: ['kind', 'mode', 'id'],
+    });
+    expect(forgeRequestHelp('op', { anyOf: [pair('a', 'x'), pair('b', 'y')] }).examples).toEqual([
+      `archon forge op --data '{"kind":"a","mode":"x","id":<id: integer>}'`,
+      `archon forge op --data '{"kind":"b","mode":"y","id":<id: integer>}'`,
+    ]);
+  });
+
+  it('prints a template once when two alternatives give the same one', () => {
+    const code = {
+      anyOf: [
+        { type: 'string', pattern: '^a' },
+        { type: 'string', maxLength: 3 },
+      ],
+    };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: { code },
+      required: ['code'],
+    });
+    expect(help.examples).toEqual([`archon forge op --data '{"code":<code>}'`]);
+  });
+
+  it('gives no may-be-empty note to a list inside a list, which shares the path of the outer list', () => {
+    const grid = {
+      type: 'array',
+      minItems: 1,
+      items: { type: 'array', items: { type: 'string' } },
+    };
+    const help = forgeRequestHelp('op', {
+      type: 'object',
+      properties: { grid },
+      required: ['grid'],
+    });
+    expect(help.notes).toEqual([]);
+  });
+
+  it('prints the subject kind as a choice in forge workitem.label.add --help', () => {
+    const templates = exampleTemplates(
+      renderHelpFor(['forge', 'workitem.label.add']),
+      'workitem.label.add'
+    );
+    expect(templates).toHaveLength(1);
+    expect(templates[0]).toContain('"subject":{"kind":<kind: issue|pr>,"ref":');
+    expect(templates[0]).not.toContain('"kind":"issue"');
+  });
+
+  it('prints one template for each selector of forge pr.view and checks.commit and each target of check, without relying on their order', () => {
+    const repo = { host: '<host>', path: '<path>' };
+    const expected: Record<string, unknown[]> = {
+      'pr.view': [
+        { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
+        { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+      ],
+      'checks.commit': [
+        { repo, at: { kind: 'revision', revision: '<revision>' } },
+        { repo, at: { kind: 'default_branch' } },
+      ],
+      check: [
+        { operations: ['<operations>'], host: '<host>' },
+        { operations: ['<operations>'], remote: '<remote>' },
+        { operations: ['<operations>'], repo },
+      ],
+    };
+    for (const [op, wanted] of Object.entries(expected)) {
+      const templates = exampleTemplates(renderHelpFor(['forge', op]), op).map(templateData);
+      expect(templates).toHaveLength(wanted.length);
+      expect(templates).toEqual(expect.arrayContaining(wanted));
+    }
+  });
+
+  it('says which forge request lists may be empty, keeping the field description, and not checks.rerun units, which need at least one', () => {
+    const create = cliForgeJsonSchemas().operations.find(({ op }) => op === 'workitem.create');
+    const { labels } = (create?.request as { properties: Record<string, Schema> }).properties;
+    expect(renderHelpFor(['forge', 'pr.review.submit'])).toContain('\n  comments: May be empty.\n');
+    expect(renderHelpFor(['forge', 'check'])).toContain('\n  operations: May be empty.\n');
+    expect(renderHelpFor(['forge', 'workitem.labels.set'])).toContain(
+      '\n  labels: May be empty.\n'
+    );
+    expect(renderHelpFor(['forge', 'workitem.create'])).toContain(
+      `\n  labels: ${String(labels.description)} May be empty.\n`
+    );
+    expect(renderHelpFor(['forge', 'checks.rerun'])).not.toMatch(/^ {2}units: .*May be empty\.$/m);
   });
 
   it('says in forge workitem.create --help that the marker is chosen per item', () => {
@@ -338,12 +510,12 @@ Commands:
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold <set|lift>            Hold all new runs on this install, or lift the hold and start what it kept;
-                             running runs continue
+  hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
+                             hold, or lift either and start what it kept; running runs continue
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             registers and schedules nothing. Needs --repo; prints each default it uses
+                             with --apply, also register its run-ended and asks-settled set. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
@@ -463,6 +635,8 @@ Commands:
   ai capacity [--json]       Show provider attempts holding concurrency.providers capacity
   ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
+                             A --scope user default covers chat and, for claude and codex, the tiers nobody has set, unless --config sets an assistant.
+                             A workflow node uses the install or repo default when it, its workflow and --config give no provider.
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
@@ -520,9 +694,9 @@ Options:
   --as <name>                For 'workflow approve/reject/respond/answer/rule/end/link/pause': the name the answerer declares for itself,
                              recorded with an attention wait's answer, a ruling, an end, a link or a pause as a claim (never checked; refused at a gate)
   --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
-  --no-wait                  For 'workflow run': refuse instead of waiting, naming the resource when the workflow's
-                             resource is full, or the holding run when another run of the workflow on the same --item
-                             is not terminal (with or without a resource:), or who set the install hold while it is set
+  --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
+                             holds the checkout or another run of the workflow on the same --item is not terminal,
+                             the resource when the workflow's resource is full, or the holds that keep the start
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
@@ -591,20 +765,6 @@ Examples:
     expect(`${renderHelp()}\n`).toBe(EXPECTED_GLOBAL_HELP);
   });
 
-  it.each([
-    ['plugin', '<owner/repo[/path][@tag]>'],
-    ['skill', '[path]'],
-  ])('retains scoped help for the %s alias without advertising it globally', (command, args) => {
-    const result = spawnSync(process.execPath, [CLI_ENTRY, command, 'install', '--help'], {
-      encoding: 'utf8',
-      env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(`${command} install ${args}`);
-    expect(result.stdout).toContain(`Deprecated alias for archon ${command} add`);
-    expect(renderHelp()).not.toContain(`${command} install`);
-  });
-
   it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', () => {
     for (const argv of [
       ['workflow', 'run'],
@@ -646,18 +806,25 @@ it('provider and plugin add help exposes the supported commands and plugin examp
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 
-it('every supported attachment verb has scoped help, with aliases scoped only', () => {
+it('every supported attachment verb has scoped and global help', () => {
   const global = renderHelp();
   for (const [command, verbs] of Object.entries(attachmentCommands)) {
     for (const [verb, entry] of Object.entries(verbs)) {
       const spec = `${command} ${verb} ${entry.args}`.trimEnd();
       expect(renderHelp(command, verb)).toContain(spec);
-      if ('scopedOnly' in entry) {
-        expect(global).not.toContain(spec);
-      } else {
-        expect(global).toContain(spec);
-      }
+      expect(global).toContain(spec);
     }
+  }
+});
+
+it('no help advertises the removed plugin and skill install verbs', () => {
+  for (const help of [
+    renderHelp(),
+    renderHelp('plugin', 'install'),
+    renderHelp('skill', 'install'),
+  ]) {
+    expect(help).not.toContain('plugin install');
+    expect(help).not.toContain('skill install');
   }
 });
 

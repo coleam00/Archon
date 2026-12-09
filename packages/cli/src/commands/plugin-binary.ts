@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   isMaintainedProviderPlugin,
   maintainedProviderPluginId,
+  pluginExecutableFile,
   pluginReleaseAsset,
   isBinaryReceipt,
   isProviderReceipt,
@@ -40,7 +41,7 @@ import {
 } from '@archon/chat-contract/descriptor';
 import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
 import type { PluginRef, ResolvedBinarySource } from './plugin-source';
-import { inspectChatPlugin } from './inspect-chat-plugin';
+import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
 import { publishPlugin } from './publish-plugin';
 import { removeUnlocked } from './unlocked-file';
 import {
@@ -268,7 +269,7 @@ export async function installBinaryPlugin(
   const { tag, commit, manifest } = source;
   assertCompatible(`${ref.id}@${tag}`, manifest, env.archonVersion);
   const platform = env.platform ?? process.platform;
-  const fileName = `${manifest.executable}${platform === 'win32' ? '.exe' : ''}`;
+  const fileName = pluginExecutableFile(manifest, platform);
   const target = join(env.pluginsDir, fileName);
   await assertTargetClaimable(ref, fileName, target, receipts, broken);
 

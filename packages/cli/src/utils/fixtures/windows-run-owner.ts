@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { getArchonConfigPath } from '@archon/paths';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import { isRunOwnerAnswering, startRunLiveOwner } from '@archon/core/services/run-live-owner';
+import { probeRunOwner, startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { claimDetachedRunProcessOwner } from '../detached-run-control';
 import { spawnAdmitted } from '../spawn-admitted';
@@ -94,7 +95,7 @@ if (mode === 'relay' || mode === 'relay-approve') {
     const store = await createFileWorkflowStore({ root: join(dir, 'home', 'store') });
     while (
       (await store.getWorkflowRun(childRunId))?.status !== 'paused' ||
-      (await isRunOwnerAnswering(childRunId))
+      (await probeRunOwner(childRunId)) === 'answers'
     ) {
       await Bun.sleep(25);
     }
@@ -108,7 +109,7 @@ if (mode === 'relay' || mode === 'relay-approve') {
     // The executor this owner starts reads this home; it must not reach the operator's.
     const home = join(dir, 'home');
     mkdirSync(home);
-    writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+    writeFileSync(getArchonConfigPath(home), 'store: files\n');
     Object.assign(process.env, {
       ARCHON_HOME: home,
       ARCHON_TELEMETRY_DISABLED: '1',
@@ -178,7 +179,7 @@ if (mode === 'relay' || mode === 'relay-approve') {
     const workflows = join(dir, '.archon', 'workflows');
     mkdirSync(workflows, { recursive: true });
     mkdirSync(join(dir, 'home'));
-    writeFileSync(join(dir, 'home', 'config.yaml'), 'store: files\n');
+    writeFileSync(getArchonConfigPath(join(dir, 'home')), 'store: files\n');
     const readyPath = join(dir, 'child-ready');
     const script = `import { writeFileSync, renameSync } from 'node:fs'; writeFileSync(${JSON.stringify(`${readyPath}.tmp`)}, String(process.pid)); renameSync(${JSON.stringify(`${readyPath}.tmp`)}, ${JSON.stringify(readyPath)}); setInterval(() => {}, 1000);`;
     // The survivor query needs the directory on argv; inline source travels over stdin.

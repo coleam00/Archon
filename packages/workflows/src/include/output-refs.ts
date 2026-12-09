@@ -12,6 +12,7 @@ import {
   EXECUTION_CHECKOUT_REF_SOURCE,
 } from '../output-ref';
 import { mapNodeTemplateSlots } from '../template-walker';
+import { renameWhenNodeRefs } from '../when-atom';
 import {
   readComposedMeta,
   readIncludeOutputAliases,
@@ -28,16 +29,6 @@ export const OUTPUT_REF_PATTERN = new RegExp(OUTPUT_REF_SOURCE, 'g');
  * follow the same namespace rewrite as current-iteration `$id.output` refs.
  */
 const LOOP_PREV_OUTPUT_REF_PATTERN = new RegExp(LOOP_PREV_OUTPUT_REF_SOURCE, 'g');
-
-/**
- * `when:`-only ref pattern. The condition grammar (condition-evaluator.ts) additionally
- * accepts the SHORTHAND `$id.field` form (equivalent to `$id.output.field`) alongside
- * `$id.output` / `$id.output.field`. So in a `when:` a bare `$id` followed by `.` and a
- * field name is a node reference whose id must be renamed too — OUTPUT_REF_PATTERN (which
- * requires the literal `.output`) would miss `$verify.exit_code == '0'`. The lookahead
- * matches `$id` only when a `.<field>` follows, and rewrites just the id segment.
- */
-const WHEN_REF_PATTERN = /\$([a-zA-Z_][a-zA-Z0-9_-]*)(?=\.[a-zA-Z_])/g;
 
 export function applyOutputRefRename(text: string, rename: (id: string) => string): string {
   return text.replace(OUTPUT_REF_PATTERN, (match, id: string) => {
@@ -58,13 +49,6 @@ export function applyLoopPrevOutputRefRename(text: string, rename: (id: string) 
   return text.replace(LOOP_PREV_OUTPUT_REF_PATTERN, (match, id: string) => {
     const renamed = rename(id);
     return renamed === id ? match : `$LOOP_PREV.${renamed}.output`;
-  });
-}
-
-function applyWhenRefRename(text: string, rename: (id: string) => string): string {
-  return text.replace(WHEN_REF_PATTERN, (match, id: string) => {
-    const renamed = rename(id);
-    return renamed === id ? match : `$${renamed}`;
   });
 }
 
@@ -95,10 +79,9 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
  * `command` is a command NAME, never a ref, and is intentionally not rewritten.
  *
  * Three field classes, each with the right ref grammar:
- *   - `when:` — dual grammar (`$id.output[.field]` AND shorthand `$id.field`), never
- *     markdown → `applyWhenRefRename`, plus the `$LOOP_PREV.<id>.output` rename. Missing
- *     either would leave e.g. `$verify.exit_code` pointing at a renamed sibling (silent
- *     fail-closed skip).
+ *   - `when:` — the references `parseWhenExpression` reads (`$id.output[.field]`, the
+ *     shorthand `$id.field`, `$LOOP_PREV.<id>.output`) → `renameWhenNodeRefs`. A quoted
+ *     right-hand side is a literal and is never rewritten.
  *   - Prompt text (prompt / loop.prompt / approval fields) — canonical `.output` refs are
  *     live everywhere, including Markdown code spans, because runtime substitution is
  *     syntax-agnostic.
@@ -111,11 +94,7 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
  * dag-executor.ts. Included loop-command bodies are validated separately during command
  * materialization, then their compiled prompts pass through this rewrite.
  *
- * applyInputsMacro walks the same field set. It used to be a deliberate SUPERSET — adding
- * systemPrompt and agents, which took include inputs but no runtime substitution — and that
- * asymmetry is what made a workflow using `$INPUTS.<name>` in a `systemPrompt:` resolve when
- * composed and stay literal when run standalone (#2476). Those fields receive runtime
- * substitution since #1764, so they are ordinary node-ref surfaces and are walked here too.
+ * applyInputsMacro walks the same field set (#2476).
  */
 export function rewriteNodeOutputRefs(
   node: DagNode,
@@ -128,10 +107,9 @@ export function rewriteNodeOutputRefs(
       applyLoopPrevOutputRefRename(applyOutputRefRename(text, renameOutputRef), renameLoopPrevRef),
       renameOutputRef
     );
-  // `$LOOP_PREV.<id>` first: WHEN_REF_PATTERN sees `$LOOP_PREV` itself as the id
-  // `LOOP_PREV`, which no rename maps, so the two passes never touch the same segment.
+  // Renamed from the parsed atoms, so a reference-shaped quoted literal stays as written.
   const whenExpr = (text: string): string =>
-    applyWhenRefRename(applyLoopPrevOutputRefRename(text, renameLoopPrevRef), renameOutputRef);
+    renameWhenNodeRefs(text, renameOutputRef, renameLoopPrevRef);
 
   if (node.when !== undefined) node.when = whenExpr(node.when);
 

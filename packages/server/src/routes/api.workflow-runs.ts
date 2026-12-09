@@ -5,26 +5,29 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { readWindowItemOfRun } from '@archon/workflows/item-read';
+import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   buildLoopRounds,
   buildRunNodeStates,
   getTerminalRecord,
 } from '@archon/workflows/terminal-record';
-import { resolveAuthContext } from './api-request-auth';
+import { resolveWebUserId } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
-  dashboardRunsResponseSchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
   workflowRunByWorkerResponseSchema,
@@ -33,6 +36,7 @@ import {
   workflowRunStatusSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
+import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -180,13 +184,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
       return c.json({
         ...result,
         runs: await Promise.all(
-          result.runs.map(async run =>
-            toApiDashboardWorkflowRun(
+          result.runs.map(async run => ({
+            ...toApiDashboardWorkflowRun(
               run,
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
-            )
-          )
+            ),
+            start_origin: run.start_origin,
+          }))
         ),
       });
     } catch (error) {
@@ -194,6 +199,17 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
       return apiError(c, 500, 'Failed to list dashboard runs');
     }
   });
+}
+
+async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
+  if (
+    run.codebase_id === null ||
+    run.adopted_from_run_id === null ||
+    readContinuationMode(run.metadata) === CONTINUATION_MODES.supersede
+  )
+    return null;
+  const predecessor = await workflowDb.getWorkflowRun(run.adopted_from_run_id);
+  return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
 }
 
 export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
@@ -213,10 +229,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const codebaseId = c.req.query('codebaseId') ?? undefined;
       const limitRaw = Number(c.req.query('limit'));
       const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(1, limitRaw), 200);
-      // Non-enforcing "mine" filter: only narrows when an identity resolves.
+      // Non-enforcing "mine" filter: an anonymous request is not narrowed.
       // Default visibility stays open (everyone sees everyone's runs).
       const mine = c.req.query('mine') === 'true';
-      const userId = mine ? (await resolveAuthContext(c))?.userId : undefined;
+      const userId = mine ? await resolveWebUserId(c) : undefined;
 
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
@@ -311,6 +327,21 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const store = createWorkflowStore();
+      const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
+      // The page shows the item's questions and waits, not its spend.
+      const currentItem = await readWindowItemOfRun(
+        attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
+        run.id
+      );
+      const adoptedBy = adoptingRuns
+        .filter(
+          adopter =>
+            run.codebase_id !== null &&
+            adopter.codebase_id === run.codebase_id &&
+            readContinuationMode(adopter.metadata) !== CONTINUATION_MODES.supersede
+        )
+        .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
+        .map(adopter => adopter.id);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
@@ -320,9 +351,30 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
+          continued_from_run_id: await readContinuedFromRunId(run),
+          current_item:
+            currentItem === null
+              ? null
+              : {
+                  questions: currentItem.questions.flatMap(question =>
+                    question.kind === 'attention' || question.kind === 'awaiting_response'
+                      ? [{ message: question.message }]
+                      : []
+                  ),
+                  waits: currentItem.waits.map(wait => ({
+                    event: wait.event,
+                    about: wait.about,
+                    workflow: wait.workflow,
+                    deadline: wait.deadline,
+                    overdue: wait.overdue,
+                  })),
+                },
+          adopted_by: adoptedBy,
           usage: await readRunUsageReport(store, run),
-          // The console reads node state from here and keeps no fold of its own.
-          nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
+          // The console reads node state from here and keeps no fold of its own. It is the
+          // engine fold over the stored events, not the terminal record's saved copy: a
+          // record saved under an older rule keeps what that rule said.
+          nodes: buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },

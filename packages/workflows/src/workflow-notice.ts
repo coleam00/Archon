@@ -6,14 +6,14 @@
  */
 import { z } from 'zod';
 import { countAttentionQueue, type AttentionQueueCounts } from './attention-counts';
+import { runProject } from './attention-queue';
 import {
   isInAttentionScope,
   matchesAttentionLabels,
-  projectRefSchema,
-  runProject,
   type AttentionQueueCountBy,
   type AttentionQueueQuery,
-} from './attention-queue';
+} from './attention-query';
+import { projectRefSchema } from './project-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import type { IWorkflowStore } from './store';
 
@@ -68,7 +68,6 @@ export const workflowNoticeDataSchema = z.object({
   /** The path of the node that emitted it. */
   node: z.string().nullable(),
 });
-export type WorkflowNoticeData = z.infer<typeof workflowNoticeDataSchema>;
 
 /** A notice as a reader receives it: what was said, when, and by which run. */
 export const workflowNoticeSchema = workflowNoticeDataSchema.extend({

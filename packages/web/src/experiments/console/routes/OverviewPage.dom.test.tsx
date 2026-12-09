@@ -10,7 +10,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import type { Project } from '../primitives/project';
-import type { ItemAsk } from '../primitives/run';
+import type { ItemAsk, RunsAttention } from '../primitives/run';
 import type { ItemRead, PackGraph } from '../skills/items';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
@@ -44,6 +44,19 @@ const merged = {
   merged: { at: new Date().toISOString() },
 } as unknown as ItemRead;
 
+/** A run whose owner is gone, on no item, as the server lists it. */
+const lostOwner = {
+  kind: 'owner_lost',
+  ref: 'lost-1',
+  project: { key: 'acme/p1', codebaseId: 'p1', name: 'p1' },
+  priority: false,
+  revision: 1,
+  labels: {},
+  pausedAt: null,
+  run: { id: 'lost-1', workflow: 'build' },
+  observedStatus: 'running',
+};
+
 /** Seeds the project, its one pack's board and graph; not the attention list. */
 function seedPack(): void {
   set(K.projects, [{ id: 'p1', name: 'p', itemPacks: ['flow'] } as unknown as Project]);
@@ -73,7 +86,7 @@ async function mountOverview(): Promise<HTMLElement> {
 test('an Overview whose asks could not be read says so once, and its need-you tile does not read forever', async () => {
   seedPack();
   // The attention list is not cached, so the page reads it, through the test's fetch, which fails.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('p1'));
   const page = await mountOverview();
 
   const tile = page.querySelector('[data-number="need-you"]');
@@ -91,6 +104,24 @@ test('an Overview whose asks could not be read says so once, and its need-you ti
   expect(page.querySelector('[data-number="in-flight"] [data-value]')?.textContent).toBe('0');
   expect(page.querySelector('[data-number="merged-today"] [data-value]')?.textContent).toBe('1');
   expect(page.querySelector('[data-pack-map]')).not.toBeNull();
+
+  // Retry reads the list again; once it answers, the count takes the message's place.
+  const failing = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async () => Response.json({ runs: [], items: [lostOwner], answerRefusals: {}, lines: {} }),
+    { preconnect: failing.preconnect }
+  );
+  try {
+    await act(async () => {
+      page.querySelector<HTMLButtonElement>('[data-asks-unread] button')?.click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(page.querySelector('[data-asks-unread]')).toBeNull();
+    expect(page.querySelector('[data-number="need-you"] [data-value]')?.textContent).toBe('1');
+    expect(page.querySelector('[data-needs-you]')?.textContent).toMatch(/^1\b/);
+  } finally {
+    globalThis.fetch = failing;
+  }
 });
 
 test('a failed re-read of the asks keeps the asks read before on the Overview, with no alert (#258)', async () => {
@@ -109,19 +140,21 @@ test('a failed re-read of the asks keeps the asks read before on the Overview, w
     options: [{ id: 'go', does: 'Goes on.', cost: 'Nothing.' }],
     recommendation: { option: 'go', why: 'It is ready.' },
   };
-  set(K.runsAttention, {
+  const listed = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [ask],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(['item-a1']),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('p1'), listed);
   const page = await mountOverview();
   // The attention list is read again, through the test's fetch, which fails.
   await act(async () => {
-    invalidate(K.runsAttention);
+    invalidate(K.projectAttention('p1'));
     await new Promise(resolve => setTimeout(resolve, 50));
   });
   expect(page.querySelector('[data-asks-unread]')).toBeNull();
@@ -129,12 +162,13 @@ test('a failed re-read of the asks keeps the asks read before on the Overview, w
   expect(page.querySelector('[data-needs-you]')).not.toBeNull();
 });
 
-/** Seeds an empty attention list, so the page asks nothing of the network. */
-function noAsks(): void {
-  set(K.runsAttention, {
+/** Seeds the project's attention list with nothing but `stuck`. */
+function seedWaiting(stuck: RunsAttention['stuck'] = []): void {
+  set(K.projectAttention('p1'), {
     runs: [],
-    ownerLost: [],
+    stuck,
     asks: [],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set<string>(),
     refs: new Set<string>(),
@@ -142,19 +176,40 @@ function noAsks(): void {
   });
 }
 
-test('a project where no work has started says so rather than drawing nothing', async () => {
+test('a project with no pack says it has no map, and still shows what waits in it', async () => {
   set(K.projects, [{ id: 'p1', name: 'p', itemPacks: [] } as unknown as Project]);
   set(K.boardOrders('p1'), []);
-  noAsks();
+  seedWaiting();
   const page = await mountOverview();
-  expect(page.querySelector('[data-empty-overview]')?.textContent).toContain('No work has started');
+  expect(page.querySelector('[data-empty-overview]')?.textContent).not.toBe('');
+  expect(page.querySelector('[data-needs-you]')).toBeNull();
   expect(page.querySelector('[data-pack]')).toBeNull();
+
+  await act(async () => {
+    seedWaiting([
+      {
+        runId: 'lost-1',
+        workflow: 'build',
+        projectId: 'p1',
+        projectName: 'p',
+        itemKey: null,
+        label: 'Owner gone',
+        reason: 'The process that ran it is gone.',
+        command: null,
+        resumable: true,
+      },
+    ]);
+  });
+  const line = page.querySelector('[data-empty-overview] [data-needs-you] a');
+  expect(line?.textContent).toMatch(/^1\b/);
+  expect(line?.getAttribute('href')).toBe('/console/p/p1/needs-you');
+  expect(page.textContent).not.toContain('No work has started');
 });
 
 test('a pack with nothing on its board still shows its tiles and map, and says nothing is on a stage', async () => {
   seedPack();
   set(K.boardOrders('p1'), []);
-  noAsks();
+  seedWaiting();
   const page = await mountOverview();
   expect(page.querySelector('[data-pack="flow"]')).not.toBeNull();
   expect(page.querySelector('[data-number="in-flight"] [data-value]')?.textContent).toBe('0');
@@ -176,7 +231,7 @@ test("the pack's summary is its document's first paragraph, linking to How it wo
     },
     metricViews: null,
   } as unknown as PackGraph);
-  noAsks();
+  seedWaiting();
   const page = await mountOverview();
   const summary = page.querySelector('[data-summary]');
   expect(summary?.textContent).toBe('Work comes in once.');

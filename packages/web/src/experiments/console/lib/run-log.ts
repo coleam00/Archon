@@ -11,10 +11,9 @@
  */
 import type { InlineToolCall, Message } from '../primitives/message';
 import { isSystemCategory } from '../primitives/message';
-import { foldNodeRuns } from '../primitives/event';
+import { foldNodeRuns, slotWaitText } from '../primitives/event';
 import type {
   ArtifactEvent,
-  ErrorEvent,
   NodeRun,
   RunEvent,
   RunNodeState,
@@ -63,6 +62,14 @@ export function pairProviderToolCalls(providerEvents: RunProviderEvents): Paired
       } else if (event.type === 'tool_call_update') {
         const entry = byId.get(key);
         if (entry !== undefined) entry.call = completedToolCall(entry, record, event);
+        else if (event.refused === true) {
+          // A refusal the turn never started: the provider declined a command after its
+          // result, so this update is the only record. The row keeps what the provider
+          // reported and no start, so it has no name, no input and no duration.
+          const refused = refusedToolCall(record, event, stepName, key);
+          byId.set(key, refused);
+          paired.push(refused);
+        }
       }
     }
   }
@@ -96,6 +103,7 @@ function completedToolCall(
   return {
     ...entry.call,
     status: event.status,
+    ...(event.refused === true ? { refused: true } : {}),
     ...(event.output !== undefined ? { output: event.output } : {}),
     ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
     ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
@@ -104,6 +112,29 @@ function completedToolCall(
     ...(record.attemptId !== null
       ? { durationMs: timeOf(record.observedAt) - timeOf(entry.timestamp) }
       : {}),
+  };
+}
+
+/** A refusal recorded without a start: what the provider reported, and nothing invented. */
+function refusedToolCall(
+  record: ProviderEventRecord,
+  event: Extract<ProviderEvent, { type: 'tool_call_update' }>,
+  stepName: string,
+  key: string
+): PairedToolCall {
+  return {
+    record,
+    id: `${stepName}:${key}`,
+    timestamp: record.observedAt,
+    nodeId: stepName,
+    call: {
+      input: undefined,
+      status: event.status,
+      ...(event.refused === true ? { refused: true } : {}),
+      ...(event.output !== undefined ? { output: event.output } : {}),
+      ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
+      ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
+    },
   };
 }
 
@@ -223,7 +254,10 @@ function turnItem(
       timestamp: record.observedAt,
     };
   }
-  const tool = event.type === 'tool_call' ? paired.get(record) : undefined;
+  const tool =
+    event.type === 'tool_call' || (event.type === 'tool_call_update' && event.refused === true)
+      ? paired.get(record)
+      : undefined;
   if (tool === undefined) return null;
   const call =
     finished && tool.call.status === undefined
@@ -265,7 +299,7 @@ export type LogEntry =
   | { kind: 'calls'; key: string; at: number; items: TurnItem[] }
   | { kind: 'text'; key: string; at: number; event: TextEvent }
   | { kind: 'artifact'; key: string; at: number; event: ArtifactEvent }
-  | { kind: 'system'; key: string; at: number; event: SystemEvent | ErrorEvent }
+  | { kind: 'system'; key: string; at: number; event: SystemEvent }
   | { kind: 'system_row'; key: string; at: number; row: SystemRow };
 
 export interface RunLog {
@@ -382,7 +416,18 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
     const at = timeOf(e.timestamp);
     if (e.kind === 'artifact') entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
     else if (e.kind === 'text') entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
-    else if (e.kind === 'system' || e.kind === 'error') {
+    else if (e.kind === 'slot_wait') {
+      const { id, runId, timestamp, nodeId } = e;
+      const event: TextEvent = {
+        id,
+        runId,
+        timestamp,
+        nodeId,
+        kind: 'text',
+        content: slotWaitText(e),
+      };
+      entries.push({ kind: 'text', key: `text:${e.id}`, at, event });
+    } else if (e.kind === 'system') {
       entries.push({ kind: 'system', key: `s:${e.id}`, at, event: e });
     }
   }
@@ -549,7 +594,7 @@ function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
  */
 function messageEntry(m: Message, showInline: boolean): LogEntry[] {
   const at = timeOf(m.timestamp);
-  if (isSystemCategory(m.category) || m.role === 'system') return [systemRow(m, at)];
+  if (isSystemCategory(m.category)) return [systemRow(m, at)];
   const items = inlineItems(m, showInline);
   if (hasProse(m) || m.error !== null) {
     return [{ kind: 'message', key: `m:${m.id}`, at, message: m, items }];

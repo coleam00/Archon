@@ -28,7 +28,6 @@
     "packages/chat-slack/src/test/preload.ts": ["@slack/bolt"],
     "packages/cli/src/adapters/cli-adapter.test.ts": ["@archon/paths"],
     "packages/cli/src/commands/ai.test.ts": [
-      "./auth",
       "@archon/core",
       "@archon/core/db/users",
       "@archon/paths"
@@ -38,10 +37,6 @@
     "packages/cli/src/commands/doctor-dispatch.test.ts": [
       "@archon/core",
       "@archon/core/db/codebases"
-    ],
-    "packages/cli/src/commands/inspect-chat-plugin.test.ts": [
-      "@archon/paths/plugin-process",
-      "node:child_process"
     ],
     "packages/cli/src/commands/isolation-completion-registration.test.ts": [
       "@archon/core",
@@ -77,7 +72,6 @@
     "packages/cli/src/test-support/workflow-harness-core.ts": [
       "@archon/core",
       "@archon/core/config/config-loader",
-      "@archon/core/credentials/config",
       "@archon/core/db/env-vars",
       "@archon/core/handlers/clone",
       "@archon/core/operations/workflow-adoption",
@@ -94,15 +88,11 @@
     ],
     "packages/cli/src/test-support/workflow-harness-home.ts": ["@archon/paths"],
     "packages/cli/src/test-support/workflow-harness-host.ts": ["@archon/core/workflows/sql-host"],
-    "packages/cli/src/test-support/workflow-harness-run-owner.ts": [
-      "@archon/core/services/run-live-owner"
-    ],
     "packages/cli/src/test-support/workflow-harness-workflows.ts": [
       "@archon/workflows/event-emitter",
       "@archon/workflows/fixture-runner",
       "@archon/workflows/run-paths",
       "@archon/workflows/run-resume",
-      "@archon/workflows/run-source",
       "@archon/workflows/workflow-discovery"
     ],
     "packages/core/src/config/test-harness.ts": ["@archon/paths"],
@@ -110,7 +100,7 @@
     "packages/core/src/credentials/github-copilot-oauth.test.ts": ["node:timers/promises"],
     "packages/core/src/credentials/oauth-bridge.integration.test.ts": ["./connect-service"],
     "packages/core/src/credentials/oauth-bridge.test.ts": ["../db/connection"],
-    "packages/core/src/db/adapters/postgres.test.ts": ["@archon/paths", "pg"],
+    "packages/core/src/db/adapters/postgres.test.ts": ["pg"],
     "packages/core/src/db/codebase-assistant.integration.test.ts": ["./connection"],
     "packages/core/src/db/codebase-delete.integration.test.ts": ["./connection"],
     "packages/core/src/db/codebase-delete.postgres.integration.test.ts": ["./connection"],
@@ -129,29 +119,16 @@
     "packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts": [
       "./connection"
     ],
-    "packages/core/src/db/isolation-environments.metadata.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/isolation-environments.metadata.integration.test.ts": ["./connection"],
     "packages/core/src/db/isolation-environments.retention.integration.test.ts": ["./connection"],
     "packages/core/src/db/isolation-environments.test.ts": ["./connection"],
     "packages/core/src/db/messages.order.integration.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/messages.test.ts": ["./connection", "@archon/paths"],
-    "packages/core/src/db/provider-attempts.postgres.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
-    "packages/core/src/db/resource-slots.postgres.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/provider-attempts.postgres.integration.test.ts": ["./connection"],
+    "packages/core/src/db/resource-slots.postgres.integration.test.ts": ["./connection"],
     "packages/core/src/db/sessions.test.ts": ["./connection"],
     "packages/core/src/db/subscription-oauth-store.test.ts": ["./connection"],
-    "packages/core/src/db/tool-call-attention.integration.test.ts": [
-      "../services/run-live-owner",
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/tool-call-attention.integration.test.ts": ["./connection"],
     "packages/core/src/db/user-ai-prefs-store.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/user-github-token-store.test.ts": [
       "../github-auth/config",
@@ -171,8 +148,7 @@
       "@archon/paths"
     ],
     "packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
+      "./connection"
     ],
     "packages/core/src/db/workflow-events.resume.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflow-events.sqlite.integration.test.ts": [
@@ -191,21 +167,14 @@
     "packages/core/src/db/workflow-run-waits.test.ts": ["./connection"],
     "packages/core/src/db/workflow-run-writes.test.ts": ["./connection"],
     "packages/core/src/db/workflow-store.conformance-harness.ts": ["./connection"],
-    "packages/core/src/db/workflow-terminal-telemetry.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/workflow-terminal-telemetry.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.adoption-timestamp.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.attention.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.cancel-failure.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.checkout-baseline.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.origin.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.origin.postgres.integration.test.ts": ["./connection"],
-    "packages/core/src/db/workflows.postgres.integration.test.ts": [
-      "../services/run-live-owner",
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/workflows.postgres.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.resume-cas.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.sqlite-busy.integration.test.ts": ["./connection"],
     "packages/core/src/db/worktree-registration-conformance.integration.test.ts": ["./connection"],
@@ -255,7 +224,6 @@
       "../../db/sessions",
       "../../handlers/command-handler",
       "../../services/cleanup-service",
-      "../../services/run-live-owner",
       "../../utils/error-formatter",
       "../../workflows/store-adapter",
       "../prompt-builder",
@@ -265,8 +233,7 @@
       "@archon/providers",
       "@archon/workflows/run-resume",
       "@archon/workflows/run-source",
-      "@archon/workflows/utils/tool-formatter",
-      "@archon/workflows/workflow-discovery"
+      "@archon/workflows/utils/tool-formatter"
     ],
     "packages/core/src/orchestrator/manage-run-tool.test.ts": ["@archon/paths"],
     "packages/core/src/orchestrator/orchestrator.test.ts": [
@@ -276,7 +243,6 @@
       "../db/env-vars",
       "../db/sessions",
       "../db/workflows",
-      "../handlers/command-handler",
       "../handlers/sql-registration",
       "../utils/error-formatter",
       "../workflows/store-adapter",
@@ -307,7 +273,7 @@
       "@archon/paths"
     ],
     "packages/core/src/services/cleanup/worktree.integration.test.ts": ["../../db/connection"],
-    "packages/core/src/services/run-attention-watch.test.ts": ["./run-live-owner", "@archon/paths"],
+    "packages/core/src/services/run-attention-watch.test.ts": ["@archon/paths"],
     "packages/core/src/services/title-generator.test.ts": [
       "../db/conversations",
       "@archon/paths",
@@ -320,7 +286,6 @@
     ],
     "packages/core/src/test/orchestrator-agent-harness.ts": [
       "../config/config-loader",
-      "../credentials/config",
       "../db/codebases",
       "../db/conversations",
       "../db/env-vars",
@@ -330,9 +295,7 @@
       "../db/workflow-events",
       "../db/workflows",
       "../handlers/sql-registration",
-      "../operations/workflow-adoption",
       "../orchestrator/prompt-builder",
-      "../services/run-live-owner",
       "../utils/error-formatter",
       "../workflows/store-adapter",
       "@archon/git",
@@ -347,17 +310,9 @@
     "packages/core/src/workflows/child-isolation-resolver.test.ts": [
       "../db/isolation-environments"
     ],
-    "packages/core/src/workflows/continuation-host-base-branch.test.ts": [
-      "../services/run-live-owner"
-    ],
-    "packages/core/src/workflows/continuation-host-capacity.test.ts": [
-      "../services/run-live-owner"
-    ],
-    "packages/core/src/workflows/continuation-resume.test.ts": ["../services/run-live-owner"],
     "packages/core/src/workflows/registered-worktree.integration.test.ts": ["../db/connection"],
     "packages/core/src/workflows/store-adapter.test.ts": [
       "../config/config-loader",
-      "../credentials/config",
       "../db/codebases",
       "../db/env-vars",
       "../db/user-github-token-store",
@@ -402,10 +357,7 @@
     "packages/providers/src/native-credential-check.test.ts": ["@anthropic-ai/claude-agent-sdk"],
     "packages/providers/src/shared/run-config.test.ts": ["@archon/paths"],
     "packages/server/src/adapters/web.test.ts": ["@archon/paths"],
-    "packages/server/src/adapters/web/persistence.test.ts": [
-      "@archon/core/db/messages",
-      "@archon/paths"
-    ],
+    "packages/server/src/adapters/web/persistence.test.ts": ["@archon/core/db/messages"],
     "packages/server/src/adapters/web/transport.test.ts": ["@archon/paths"],
     "packages/server/src/adapters/web/workflow-bridge.test.ts": ["@archon/paths"],
     "packages/server/src/auth/instance.test.ts": [
@@ -433,7 +385,6 @@
       "@archon/core/config/store-selection",
       "@archon/core/workflows/sql-host",
       "@archon/core/workflows/store-adapter",
-      "@archon/git",
       "@archon/paths",
       "@archon/paths/cli-command",
       "@archon/paths/env-loader",
@@ -584,7 +535,6 @@
     "packages/server/src/routes/webhooks.test.ts": ["@archon/paths"],
     "packages/server/src/services/workflow-resume-service.test.ts": [
       "@archon/core/db/conversations",
-      "@archon/core/services/run-live-owner",
       "@archon/paths",
       "@archon/workflows/run-resume",
       "@archon/workflows/run-source"
@@ -1370,7 +1320,6 @@
     "child_process": [
       "ChildProcess",
       "exec",
-      "execFile",
       "execFileSync",
       "execSync",
       "fork",
@@ -1378,7 +1327,6 @@
       "spawnSync"
     ],
     "dotenv": ["configDotenv", "decrypt", "parse", "populate"],
-    "packages/cli/src/commands/auth.ts": ["authGithubCommand"],
     "packages/cli/src/routes/route-loader.ts": [
       "closeDb",
       "markDatabaseRouteLoaded",
@@ -1398,7 +1346,6 @@
       "writeConfigFile"
     ],
     "packages/core/src/config/store-selection.ts": ["assertFileStoreConfiguration"],
-    "packages/core/src/credentials/config.ts": ["assertProviderKeysKeyAtBoot"],
     "packages/core/src/credentials/connect-service.ts": [
       "InvalidProviderKeyError",
       "persistProviderApiKey"
@@ -1418,7 +1365,6 @@
       "createManagedCodebase",
       "deleteCodebase",
       "findCodebaseByDefaultCwd",
-      "findCodebaseByName",
       "findCodebaseByPathPrefix",
       "findCodebaseByRepoUrl",
       "getCodebase",
@@ -1467,17 +1413,14 @@
       "findLatestByCodebaseAndWorkingPath",
       "findStaleEnvironments",
       "getById",
-      "getLiveRunOwningEnv",
       "isSettleableRunStatus",
       "listActive",
       "listActiveContainerEnvironments",
       "listAllActiveWithCodebase",
       "listByCodebase",
       "listByCodebaseWithAge",
-      "markWorktreeDestroyed",
       "updateMetadata",
-      "updateStatus",
-      "withWorktreeRegistration"
+      "updateStatus"
     ],
     "packages/core/src/db/messages.ts": [
       "addMessage",
@@ -1533,7 +1476,6 @@
       "getWorkflowEventHead",
       "hasAnyAttentionNotice",
       "insertWorkflowEvent",
-      "listActiveWorkflowNodeIds",
       "listAttentionNotices",
       "listEventsForRuns",
       "listProviderEvents",
@@ -1545,7 +1487,6 @@
       "undeliveredNoticeKey"
     ],
     "packages/core/src/db/workflows.ts": [
-      "STALE_PENDING_AGE_MS",
       "WorkflowNotResumableError",
       "WorkflowResourceBusyError",
       "WorkflowStatusReadError",
@@ -1567,7 +1508,6 @@
       "findOpenWorkRuns",
       "findWorkflowRunsByIdPrefix",
       "getActiveWorkflowRun",
-      "getActiveWorkflowRunByPath",
       "getPausedWorkflowRun",
       "getRunAncestry",
       "getRunByIsolationEnvId",
@@ -1584,7 +1524,6 @@
       "listDueWorkflowContinuations",
       "listNotifiedTerminalRuns",
       "listResumableRunsByParentConversation",
-      "listRunsNeedingAttention",
       "listWorkflowEventSignalCandidates",
       "listWorkflowRuns",
       "pauseWorkflowRun",
@@ -1627,120 +1566,71 @@
     "packages/core/src/handlers/sql-registration.ts": [
       "ProjectRegistrationError",
       "cloneRepository",
-      "inspectProjectBaseBranch",
-      "resolveForgeAuth"
+      "inspectProjectBaseBranch"
     ],
     "packages/core/src/index.ts": [
       "AppNotInstalledError",
       "AppPrivateKeyError",
       "ConversationLockManager",
       "ConversationNotFoundError",
-      "DEFAULT_ATTENTION_POLL_INTERVAL_MS",
       "DeliveryDeduplicator",
       "DeviceFlowError",
-      "EFFORT_LADDER",
       "GithubIdentityConflictError",
       "InvalidProviderKeyError",
-      "KNOWN_VENDORS",
       "LEGACY_VENDOR_ALIASES",
       "ProjectRegistrationError",
-      "RUN_LIVE_OWNER_IPC_TIMEOUT_MS",
-      "RunActionForbiddenError",
-      "RunLiveOwnerStopUnavailableError",
-      "SESSION_RETENTION_DAYS",
       "SUBSCRIPTION_PROVIDERS",
-      "SessionNotFoundError",
-      "assertEncryptionKeyAtBoot",
       "assertProviderKeysKeyAtBoot",
-      "authorizeRunAction",
       "buildAgentCredentialMatrix",
-      "buildOrchestratorPrompt",
-      "buildOrchestratorSystemAppend",
-      "buildProjectScopedPrompt",
-      "canConnectToRunLiveOwner",
-      "cancelOAuth",
-      "clampEffort",
       "classifyAndFormatError",
       "clearConfigCache",
-      "clearUserAiPrefs",
       "cloneRepository",
-      "closeDatabase",
       "codebaseDb",
       "connectGithubForUser",
       "conversationDb",
-      "createCodebaseChildResolver",
       "createGitHubAppAuthProvider",
       "createWorkflowDeps",
       "createWorkflowStore",
       "deleteUserGithubToken",
       "deleteUserProviderKey",
-      "deliverCredential",
       "generateAndSetTitle",
       "generateTitleForUser",
-      "getDatabase",
       "getDatabaseType",
       "getDbNotificationListener",
       "getDecryptedAccessToken",
-      "getDecryptedProviderCredential",
-      "getDialect",
-      "getLinkedIssueNumbers",
       "getPort",
       "getSchemaVersion",
       "getStoredCredentialStatus",
-      "getTriggerForCommand",
       "getUserAiPrefs",
-      "getUserGithubNoreplyEmail",
       "getUserGithubTokenRecord",
-      "getUserProviderKeyRecord",
-      "getVendorCatalog",
-      "handleCommand",
       "handleMessage",
       "initializeWorkflowGitHubAppAuth",
       "inspectProjectBaseBranch",
-      "installCredentialHelper",
       "isConnectableVendor",
       "isEffortRung",
       "isPerUserGitHubEnabled",
-      "isPerUserProviderKeysEnabled",
       "isolationEnvDb",
       "isolationOperations",
-      "linkGithubIdentity",
       "listConnectableVendors",
       "listUserProviderKeys",
-      "loadAppPrivateKey",
       "loadConfig",
       "loadDeviceFlowConfig",
       "loadGitHubAppConfig",
-      "loadGlobalConfig",
-      "loadProviderPlugins",
       "loadRepoConfig",
       "logConfig",
       "messageDb",
       "normalizeCredentialVendor",
       "onConversationClosed",
-      "parseCommand",
       "persistGithubConnection",
       "persistProviderApiKey",
-      "persistProviderOAuth",
       "pollDeviceFlowOnce",
       "pollOAuth",
       "pool",
       "processProviderRegistration",
-      "readConfigFile",
       "registerFolder",
-      "registerGitHubAppAuthProvider",
-      "registerHostProviders",
       "registerRepository",
-      "requestRunLiveOwnerStop",
-      "resetDatabase",
       "resolveGitHubTokenFromEnv",
       "resolveTitleRequest",
-      "resolveWorkflowSourceRoot",
-      "runLiveOwnerPath",
-      "sanitizeCredentials",
-      "sanitizeError",
-      "saveUserGithubToken",
-      "saveUserProviderKey",
       "sessionDb",
       "setUserAliases",
       "setUserDefault",
@@ -1748,22 +1638,16 @@
       "startCleanupScheduler",
       "startDeviceFlow",
       "startOAuth",
-      "startRunLiveOwner",
       "stopCleanupScheduler",
       "toError",
       "toSafeConfig",
       "updateGlobalConfig",
-      "updateUserGithubProfile",
       "userDb",
-      "waitForRunAttention",
-      "watchRunLiveOwner",
-      "withRunLiveOwner",
       "workflowDb",
       "workflowEventDb",
       "workflowOperations"
     ],
     "packages/core/src/operations/workflow-adoption.ts": [
-      "WorkflowAdoptionError",
       "adoptRegisteredWorktree",
       "resolveRegisteredWorktree"
     ],
@@ -1788,19 +1672,6 @@
       "stopCleanupScheduler"
     ],
     "packages/core/src/services/provider-admission.ts": ["ProviderAdmissionAbortedError"],
-    "packages/core/src/services/run-live-owner.ts": [
-      "RUN_LIVE_OWNER_IPC_TIMEOUT_MS",
-      "RunLiveOwnerAlreadyOwnedError",
-      "RunLiveOwnerStopUnavailableError",
-      "canConnectToRunLiveOwner",
-      "isRunOwnedByThisProcess",
-      "isRunOwnerAnswering",
-      "requestRunLiveOwnerStop",
-      "runLiveOwnerPath",
-      "startRunLiveOwner",
-      "watchRunLiveOwner",
-      "withRunLiveOwner"
-    ],
     "packages/core/src/utils/error-formatter.ts": ["formatProviderFailure"],
     "packages/core/src/workflows/sql-host.ts": [
       "createWorkflowHostStore",
@@ -1838,9 +1709,11 @@
       "getUniqueCommitCount",
       "getWorktreeBase",
       "githubTokenCredentials",
+      "hasIndexHidingChanges",
       "hasUncommittedChanges",
       "hasUncommittedChangesStrict",
-      "inspectRemoteBranches",
+      "inspectRemoteBranch",
+      "inspectRemoteDefaultBranch",
       "isAncestorOf",
       "isBranchMerged",
       "isPatchEquivalent",
@@ -1854,8 +1727,10 @@
       "mkdirAsync",
       "parseGitHubHost",
       "readGitHubHost",
+      "readUncommittedWork",
       "readWorktreeLock",
       "readWorktreeRegistration",
+      "recordUntrackedCopies",
       "refreshWorktreeIndex",
       "removeWorktree",
       "resolveBashPath",
@@ -1874,15 +1749,10 @@
       "worktreeExists"
     ],
     "packages/isolation/src/index.ts": [
-      "CONTAINER_LABELS",
       "ContainerBackend",
-      "ExistingBranchDivergedError",
-      "InPlaceBackend",
       "IsolationBlockedError",
-      "IsolationFailure",
       "IsolationResolver",
       "MissingProjectDirectoryError",
-      "WORKTREE_REGISTRATION_ID",
       "WorktreeLeftoverError",
       "WorktreePostCreateError",
       "WorktreeProvider",
@@ -1892,13 +1762,8 @@
       "configureIsolation",
       "copyWorktreeFile",
       "copyWorktreeFiles",
-      "dockerPreflight",
-      "extractDockerError",
       "getPrState",
       "isGeneratedTaskBranch",
-      "isPRIsolationRequest",
-      "isPathWithinRoot",
-      "parseCopyFileEntry",
       "readWorktreeBranchCreated",
       "readWorktreeCreationId",
       "recordWorktreeAdoption",
@@ -1920,7 +1785,6 @@
       "RUN_ARTIFACTS_ENGINE_SUBDIR",
       "TELEMETRY_SCHEMA_VERSION",
       "WORKFLOW_TERMINAL_EVENT_TYPE",
-      "canonicalizeProjectPath",
       "captureApprovalResolved",
       "captureArchonActive",
       "captureArchonStarted",
@@ -1952,27 +1816,19 @@
       "getCachedUpdateCheck",
       "getCommandFolderSearchPaths",
       "getCredentialKeyPath",
-      "getFolderProjectArtifactsPath",
-      "getFolderProjectLogsPath",
       "getFolderProjectRoot",
-      "getFolderRunArtifactsPath",
       "getHomeCommandsPath",
       "getHomeScriptsPath",
       "getHomeWorkflowsPath",
       "getInstallManifestPath",
       "getLogLevel",
       "getPluginsPath",
-      "getProjectArtifactsPath",
-      "getProjectLogsPath",
       "getProjectRoot",
       "getProjectSourcePath",
       "getProjectStoragePaths",
       "getProjectWorktreesPath",
       "getRepoArchonEnvPath",
-      "getRunArtifactsDirForKey",
       "getRunArtifactsDirForRoot",
-      "getRunArtifactsPath",
-      "getRunLogPath",
       "getRunLogPathForRoot",
       "getRunScratchDir",
       "getRunWorkflowSourceDirForRoot",
@@ -2020,11 +1876,6 @@
       "toSafeNameSegment",
       "validateAppDefaultsPaths"
     ],
-    "packages/paths/src/plugin-process.ts": [
-      "confirmProcessGroupsGone",
-      "inspectProcessGroups",
-      "terminateWindowsTree"
-    ],
     "packages/providers/src/index.ts": [
       "CODEX_CREDENTIAL_ENV",
       "CREDENTIAL_KINDS",
@@ -2043,8 +1894,7 @@
       "parseProviderRunModel",
       "piDescriptor",
       "providerRegistry",
-      "registerProvider",
-      "singleVendorCatalog"
+      "registerProvider"
     ],
     "packages/server/src/adapters/web/transport.ts": ["DASHBOARD_STREAM"],
     "packages/server/src/adapters/web/workflow-bridge.ts": [
@@ -2058,7 +1908,6 @@
       "closeAuth",
       "isApiGateEnabled",
       "isArchonOwnedAuthPath",
-      "isConversationOwnershipEnforced",
       "isEmailAllowed",
       "parseAllowedEmails",
       "resetAuthForTest"
@@ -2077,7 +1926,6 @@
     ],
     "packages/server/src/static-cache.ts": ["HTML_CACHE_CONTROL", "IMMUTABLE_ASSET_CACHE_CONTROL"],
     "packages/web/src/experiments/console/skills/index.ts": [
-      "HttpError",
       "TIER_ORDER",
       "abandonRun",
       "aliasNameError",
@@ -2104,7 +1952,6 @@
       "isInstalledPackWorkflow",
       "listConversations",
       "listEnvVarKeys",
-      "listGlobalCounts",
       "listMessages",
       "listPiModels",
       "listProjects",
@@ -2114,7 +1961,6 @@
       "listRuns",
       "listRunsNeedingAttention",
       "listWorkflows",
-      "listWorktrees",
       "loadWorkflow",
       "pollGithubDeviceFlow",
       "pollProviderOAuth",
@@ -2138,7 +1984,7 @@
       "updateUserTiers",
       "validateWorkflow"
     ],
-    "packages/web/src/lib/auth-client.ts": ["authClient", "signIn", "signOut", "signUp"],
+    "packages/web/src/lib/auth-client.ts": ["authClient", "signOut"],
     "packages/workflows/src/command-validation.ts": ["MAX_DISCOVERY_DEPTH", "isValidWorkflowName"],
     "packages/workflows/src/defaults/bundled-defaults.ts": [
       "BUNDLED_SCRIPT_PACKS",

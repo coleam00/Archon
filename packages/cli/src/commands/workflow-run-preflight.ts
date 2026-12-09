@@ -4,6 +4,7 @@ import {
   resolveWorkflowAdoption,
   type AdoptionLane,
 } from '@archon/core/operations/workflow-adoption';
+import type { UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import {
   isTierName,
@@ -11,7 +12,6 @@ import {
   buildAiProfile,
   TIER_NAMES,
   type TierName,
-  type RawAliasesConfig,
   type RawTiersConfig,
   type ResolvedAiProfile,
 } from '@archon/workflows/model-validation';
@@ -31,7 +31,8 @@ import {
   type ContinuationMetadata,
 } from '@archon/workflows/schemas/workflow-run';
 import { readChatProjectScope } from '../workflow-scope';
-import { resolveCliUserId } from '../utils/cli-user';
+import { executionUserIdOf, requireStartActor } from '@archon/core/operations/run-authorization';
+import type { CliUser } from '../utils/cli-user';
 import { getLog, type WorkflowRunOptions } from './workflow-shared';
 
 /** The refusal when a resume arrives without the run it continues. */
@@ -87,7 +88,6 @@ export async function resolveContinuationDeclaration(
       const { adoptedRun, lane } = await resolveWorkflowAdoption({
         deps: {
           getRun: id => host.deps.store.getWorkflowRun(id),
-          getActiveRunByPath: (...args) => host.deps.store.getActiveWorkflowRunByPath(...args),
           findEnvironmentByPath: (...args) =>
             host.records.isolation.findLatestByCodebaseAndWorkingPath(...args),
         },
@@ -107,27 +107,6 @@ export async function resolveContinuationDeclaration(
 }
 
 /**
- * The acting CLI user's Archon id, or undefined when `ARCHON_USER_ID`/`$USER` is unset
- * or the identity cannot be resolved. Attribution is best-effort by design — a run must
- * not fail because the user table could not be reached.
- */
-export async function resolveCliUserRecordId(host: WorkflowHost): Promise<string | undefined> {
-  const cliId = resolveCliUserId();
-  if (!cliId) return undefined;
-  try {
-    const cliUser = await host.records.users.findOrCreateUserByPlatformIdentity(
-      'cli',
-      cliId,
-      cliId
-    );
-    return cliUser?.id;
-  } catch (error) {
-    getLog().warn({ err: error as Error, cliId }, 'cli.user_identity_resolve_failed');
-    return undefined;
-  }
-}
-
-/**
  * Capability gate for the CLI run path.
  *
  * Mirrors the orchestrator's `requires: [github]` enforcement
@@ -143,26 +122,19 @@ export async function resolveCliUserRecordId(host: WorkflowHost): Promise<string
  */
 export async function assertCliWorkflowRequirementsMet(
   host: WorkflowHost,
-  workflow: RequirementBearingWorkflow
+  workflow: RequirementBearingWorkflow,
+  cliUser: CliUser
 ): Promise<void> {
   if (!host.deps.isPerUserGitHubEnabled?.() || !workflow.requires?.length) return;
 
-  // Resolve the acting CLI user (ARCHON_USER_ID, else $USER/$USERNAME) → Archon
-  // user id, then check for a stored GitHub connection. An unresolvable user or
-  // a lookup failure means "not connected" — fail closed, never silently allow.
-  const cliId = resolveCliUserId();
+  // A failed token read means "not connected": fail closed, never silently allow.
+  const userId = executionUserIdOf(requireStartActor(cliUser));
   let githubConnected = false;
-  if (cliId) {
+  if (userId) {
     try {
-      const cliUser = await host.records.users.findOrCreateUserByPlatformIdentity(
-        'cli',
-        cliId,
-        cliId
-      );
-      githubConnected =
-        cliUser !== null && Boolean(await host.deps.getUserGithubToken?.(cliUser.id));
+      githubConnected = Boolean(await host.deps.getUserGithubToken?.(userId));
     } catch (error) {
-      getLog().warn({ err: error as Error, cliId }, 'cli.requirement_gate_user_resolve_failed');
+      getLog().warn({ err: error as Error, userId }, 'cli.requirement_gate_token_read_failed');
     }
   }
 
@@ -213,23 +185,13 @@ export async function maybePrintTierNotice(
   }
   const configuredTiers: RawTiersConfig = config.tiers ?? {};
 
-  // Layer in the CLI user's personal tier prefs (best-effort, non-fatal).
-  let userTiers: RawTiersConfig = {};
-  let userAliases: RawAliasesConfig = {};
-  let userDefaultProvider: string | undefined;
-  if (cliUserId) {
-    try {
-      const prefs = (await host.deps.getUserAiPrefs?.(cliUserId)) ?? {};
-      userTiers = prefs.tiers ?? {};
-      userAliases = prefs.aliases ?? {};
-      userDefaultProvider = prefs.defaultProvider;
-    } catch {
-      // Non-fatal — proceed without user tier info.
-    }
-  }
+  // Layer in the CLI user's personal tier prefs.
+  const prefs = await readTierNoticePrefs(host, cliUserId);
+  if (!prefs) return;
+  const userTiers: RawTiersConfig = prefs.tiers ?? {};
 
   // A list whose alias is configured runs on that alias, not on a tier.
-  const usedTiers = tiersSelected({ ...config.aliases, ...userAliases });
+  const usedTiers = tiersSelected({ ...config.aliases, ...prefs.aliases });
 
   // Only notify when at least one used tier is unconfigured (built-in default).
   const hasUnconfigured = [...usedTiers].some(t => !configuredTiers[t] && !userTiers[t]);
@@ -240,7 +202,7 @@ export async function maybePrintTierNotice(
   if (readTierNoticeState()?.shownForVersion === version) return;
 
   // Build the resolved profile for the effective default assistant.
-  const effectiveAssistant = userDefaultProvider ?? config.assistant;
+  const effectiveAssistant = prefs.defaultProvider ?? config.assistant;
   let aliases: ReturnType<typeof buildAiProfile>['aliases'];
   try {
     aliases = buildAiProfile(effectiveAssistant, {
@@ -259,6 +221,24 @@ export async function maybePrintTierNotice(
   process.stderr.write(notice);
 
   markTierNoticeShown(version);
+}
+
+/**
+ * The CLI user's preferences; undefined when they, or their default, cannot be used. The
+ * notice would then name defaults the user may have replaced.
+ */
+async function readTierNoticePrefs(
+  host: WorkflowHost,
+  cliUserId: string | undefined
+): Promise<UserAiPrefsLayer | undefined> {
+  if (!cliUserId) return {};
+  try {
+    const prefs = (await host.deps.getUserAiPrefs?.(cliUserId)) ?? {};
+    return prefs.unusableDefault ? undefined : prefs;
+  } catch (err) {
+    getLog().debug({ err }, 'tier_notice.user_prefs_load_failed');
+    return undefined;
+  }
 }
 
 function formatTierNotice(
@@ -375,27 +355,35 @@ export function assertInvocationFlags(options: WorkflowRunOptions): void {
  * Flag combinations a real run refuses. Defensive — cli.ts checks these for UX, but
  * workflowRunCommand is the authoritative boundary for programmatic callers.
  */
+/**
+ * The first refusal among the worktree flags `workflow run` cannot combine. The route asks
+ * before it resolves the project, so a refused run registers nothing.
+ */
+export function worktreeFlagRefusal(
+  options: Pick<WorkflowRunOptions, 'branchName' | 'fromBranch' | 'baseBranch' | 'noWorktree'>
+): string | undefined {
+  if (!options.noWorktree) return undefined;
+  if (options.branchName !== undefined)
+    return (
+      '--branch and --no-worktree are mutually exclusive.\n' +
+      '  --branch creates an isolated worktree (safe).\n' +
+      '  --no-worktree runs directly in your repo (no isolation).\n' +
+      'Use one or the other.'
+    );
+  if (options.fromBranch !== undefined)
+    return (
+      '--from/--from-branch has no effect with --no-worktree.\n' +
+      'Remove --from or drop --no-worktree.'
+    );
+  if (options.baseBranch !== undefined)
+    return '--base has no effect with --no-worktree.\nRemove --base or drop --no-worktree.';
+  return undefined;
+}
+
 export function assertExecutionFlags(options: WorkflowRunOptions): void {
   if (options.item !== undefined) assertItemKey(options.item);
-  if (options.branchName !== undefined && options.noWorktree) {
-    throw new Error(
-      '--branch and --no-worktree are mutually exclusive.\n' +
-        '  --branch creates an isolated worktree (safe).\n' +
-        '  --no-worktree runs directly in your repo (no isolation).\n' +
-        'Use one or the other.'
-    );
-  }
-  if (options.noWorktree && options.fromBranch !== undefined) {
-    throw new Error(
-      '--from/--from-branch has no effect with --no-worktree.\n' +
-        'Remove --from or drop --no-worktree.'
-    );
-  }
-  if (options.noWorktree && options.baseBranch !== undefined) {
-    throw new Error(
-      '--base has no effect with --no-worktree.\n' + 'Remove --base or drop --no-worktree.'
-    );
-  }
+  const worktreeRefusal = worktreeFlagRefusal(options);
+  if (worktreeRefusal !== undefined) throw new Error(worktreeRefusal);
   assertContinuationFlags(options);
 }
 

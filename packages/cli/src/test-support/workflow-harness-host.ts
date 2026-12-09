@@ -8,7 +8,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { mockCreateWorkflowEvent, mockPersistWorkflowEvent } from './workflow-harness-core';
 import {
-  mockIsRunOwnerAnswering,
+  mockProbeRunOwner,
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
 } from './workflow-harness-run-owner';
@@ -92,7 +92,7 @@ mock.module('@archon/core/workflows/sql-host', () => ({
       },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: mockIsRunOwnerAnswering,
+      probeRunOwner: mockProbeRunOwner,
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: mockReclaimContainerEnv,
     }),
@@ -104,7 +104,8 @@ const { createSqlWorkflowOperations } = await import('@archon/core/workflows/sql
 export function createTestWorkflowHost(): import('@archon/core/workflows/host-store').WorkflowHost {
   const host = createSqlWorkflowHost();
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
-  host.deps.store.getInstallHold = async () => null;
+  host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
+  host.deps.store.readCheckoutRefusal = async () => undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;
   host.deps.store.persistWorkflowEvent = mockPersistWorkflowEvent;
   host.deps.store.getWorkflowEventHead = async () => testFeedCursor(committedTestEvents.length);
@@ -124,6 +125,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.loadConfig = coreCapabilities.loadConfig;
   host.deps.getUserAiPrefs = coreCapabilities.getUserAiPrefs;
   host.deps.isPerUserGitHubEnabled = coreCapabilities.isPerUserGitHubEnabled;
+  // No user has connected a stored provider credential; tests that need one set this port.
+  host.deps.getUserProviderCredential = async () => undefined;
   host.deps.getUserGithubToken = async id =>
     (await coreCapabilities.getDecryptedAccessToken(id)) ?? undefined;
   host.operations = createSqlWorkflowOperations();

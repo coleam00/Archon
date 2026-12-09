@@ -1,7 +1,10 @@
 /**
- * The rule a pack's bindings follow wherever the pack is read: a binding may name only a
- * workflow the pack's `archon-plugin.json` lists as an entrypoint, refused with one message.
- * `archon pack bindings` and `archon validate workflows` both read it here.
+ * The rules a binding follows wherever it is read, each refused with one message:
+ * - a pack's binding may name only a workflow the pack's `archon-plugin.json` lists as an
+ *   entrypoint (`archon pack bindings` and `archon validate workflows`);
+ * - a binding may not start, on the same item, the workflow whose end or failure fires it
+ *   (`selfStartRefusal`: `archon pack bindings` and `archon trigger check` through core's
+ *   trigger checks, `archon validate workflows` through `manifestBindingRefusals`).
  */
 import { readFile } from 'fs/promises';
 import { join } from 'path';
@@ -9,7 +12,7 @@ import * as archonPaths from '@archon/paths';
 import { PLUGIN_MANIFEST_FILE, workflowPackManifestSchema } from '@archon/plugin-manifest';
 import { bindingWorkflowNames, declaringPack, packWorkflowName } from './pack-graph';
 import { loadPackDeclaration, PackSettingsError } from './pack-settings';
-import type { PackBinding } from './schemas/pack-bindings';
+import { kindedPackBinding, type PackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import type { WorkflowWithSource } from './schemas/workflow';
 import { packDirectory, type WorkflowSourceRoots } from './workflow-source';
 import { readScopePacks } from './workflow-discovery/pack-layout';
@@ -72,17 +75,44 @@ export async function rootPackDirs(root: string): Promise<{ dir: string; key?: s
   return [{ dir: root }, ...packs.map(pack => ({ dir: pack.path, key: pack.name }))];
 }
 
+/** A refusal of a pack binding, with how to fix it. */
+export interface PackBindingRefusal {
+  message: string;
+  hint: string;
+}
+
+/** How to fix a binding to a workflow the pack does not provide, or a manifest that cannot be read. */
+const UNPROVIDED_BINDING_HINT = `A pack copy dispatches only the entrypoints its ${PLUGIN_MANIFEST_FILE} lists: bind one of them, or list this workflow there.`;
+
+const SELF_START_HINT =
+  'Start another stage, or add `run_ended.linked` when the stage should start on the linked items: a same-item self-start restarts the workflow on every such end.';
+
 /**
- * The refusals of the bindings `dir`'s `.pack/pack.yaml` declares to a workflow its
- * workflow-pack manifest does not list as an entrypoint, under `key` or the manifest name.
- * Undefined when `dir` has no workflow-pack manifest or no valid declaration (an invalid one
- * is a load error of every workflow of the pack). Whether a listed workflow loaded is not
- * this rule's business. Throws when the manifest cannot be read.
+ * The refusals of the bindings `dir`'s `.pack/pack.yaml` declares, under `key` or the
+ * manifest name: each workflow its workflow-pack manifest does not list as an entrypoint,
+ * and each run-ended binding that starts the workflow whose end fires it. Undefined when
+ * `dir` has no workflow-pack manifest or no valid declaration (an invalid one is a load
+ * error of every workflow of the pack). Whether a listed workflow loaded is not
+ * this rule's business. A manifest or declaration that cannot be read is one refusal, under
+ * `key` or `dir`.
  */
 export async function manifestBindingRefusals(
   dir: string,
   key?: string
-): Promise<{ key: string; refusals: string[] } | undefined> {
+): Promise<{ key: string; refusals: PackBindingRefusal[] } | undefined> {
+  try {
+    return await readBindingRefusals(dir, key);
+  } catch (error) {
+    const message = (error as Error).message;
+    return { key: key ?? dir, refusals: [{ message, hint: UNPROVIDED_BINDING_HINT }] };
+  }
+}
+
+/** `manifestBindingRefusals`, throwing when the manifest or declaration cannot be read. */
+async function readBindingRefusals(
+  dir: string,
+  key: string | undefined
+): Promise<{ key: string; refusals: PackBindingRefusal[] } | undefined> {
   const manifest = await readPackManifest(dir);
   if (manifest === undefined) return undefined;
   let bindings: Readonly<Record<string, PackBinding>>;
@@ -93,7 +123,46 @@ export async function manifestBindingRefusals(
     throw error;
   }
   const packKey = key ?? manifest.name;
-  return { key: packKey, refusals: packBindingRefusals(packKey, bindings, manifest.entrypoints) };
+  return {
+    key: packKey,
+    refusals: [
+      ...packBindingRefusals(packKey, bindings, manifest.entrypoints).map(message => ({
+        message,
+        hint: UNPROVIDED_BINDING_HINT,
+      })),
+      ...selfStartRefusals(bindings, manifest.entrypoints).map(message => ({
+        message,
+        hint: SELF_START_HINT,
+      })),
+    ],
+  };
+}
+
+/**
+ * The self-start refusal of each run-ended binding, one per outcome, with the names resolved
+ * as `archon pack bindings` resolves them. A name the pack does not provide is the
+ * entrypoint rule's refusal, so it is skipped here.
+ */
+function selfStartRefusals(
+  bindings: Readonly<Record<string, PackBinding>>,
+  names: readonly string[]
+): string[] {
+  return Object.entries(bindings).flatMap(([id, binding]) => {
+    const kinded = kindedPackBinding(binding);
+    if (kinded.kind !== 'run_ended') return [];
+    const { workflow, linked } = kinded.binding.run_ended;
+    const fired = packWorkflowName(names, workflow);
+    const started = packWorkflowName(names, binding.workflow);
+    if (fired === undefined || started === undefined) return [];
+    return runEndedOutcomes(kinded.binding.run_ended).flatMap(value => {
+      const refusal = selfStartRefusal(fired, started, {
+        kind: 'run_ended',
+        outcome: value,
+        linked: linked !== undefined,
+      });
+      return refusal === undefined ? [] : [runEndedBindingProblem(id, value, refusal)];
+    });
+  });
 }
 
 /** The refusal of each workflow `bindings` name that `names`, what the pack lets them bind, lacks. */
@@ -112,4 +181,33 @@ function packBindingRefusals(
 /** The refusal of a binding that names a workflow its pack does not let it bind. */
 export function packBindingWorkflowMissing(packKey: string, id: string, declared: string): string {
   return `Binding '${id}' names workflow '${declared}', which pack '${packKey}' does not provide.`;
+}
+
+/** What fires a binding, as the self-start refusal names it. Run-failed bindings have no `linked`. */
+export type BindingFire =
+  | { kind: 'run_ended'; outcome: string; linked: boolean }
+  | { kind: 'run_failed' };
+
+/**
+ * The refusal of a binding that starts `fired`, the workflow whose end or failure fires it,
+ * on the same item, or undefined. A linked start runs on other items, so it is no self-start.
+ */
+export function selfStartRefusal(
+  fired: string,
+  started: string,
+  fire: BindingFire
+): string | undefined {
+  if (started !== fired) return undefined;
+  if (fire.kind === 'run_failed')
+    return `binding starts '${fired}', the workflow whose failure fires it: each run that fails starts another on the same item`;
+  if (fire.linked) return undefined;
+  return `binding starts '${fired}', the workflow whose end fires it: each run that completes with '${fire.outcome}' starts another on the same item`;
+}
+
+/**
+ * A problem of one outcome's file of a pack's run-ended binding, as `archon pack bindings`
+ * and `archon validate workflows` name it.
+ */
+export function runEndedBindingProblem(id: string, outcome: string, problem: string): string {
+  return `Binding '${id}' (outcome '${outcome}'): ${problem}`;
 }

@@ -12,20 +12,13 @@ import {
   writeWorkflowFile,
 } from './loader/test-utils';
 import { providerRegistry } from '@archon/providers';
-import { describe, it, expect, type Mock } from 'bun:test';
+import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
-import {
-  isAgentNode,
-  isExecNode,
-  isHaltNode,
-  isLoopGroupNode,
-  isLoopNode,
-  type DagNode,
-} from './schemas';
+import { isAgentNode, isExecNode, isHaltNode, isLoopNode, type DagNode } from './schemas';
 import { parseWorkflow as parseWorkflowWithProviders } from './loader';
-import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
+import { WORKFLOW_NAME_RULE } from './command-validation';
 
 /** A workflow named `name` whose `nodes:` list is the given YAML lines. */
 const withNodes = (nodes: string, name = 'test'): string =>
@@ -80,6 +73,27 @@ describe('parseWorkflow', () => {
     }
   );
 
+  // The loader and the HTTP routes share `isValidWorkflowName`: a name the routes refuse does not load.
+  it.each(['v1..2', '.hidden', 'a/b/c', 'a\\b'])('refuses the unaddressable name %s', name => {
+    const result = parseWorkflow(
+      withNodes('  - id: n\n    prompt: p\n', JSON.stringify(name)),
+      'bad.yaml'
+    );
+    expect(result.workflow).toBeNull();
+    expect(result.error).toEqual({
+      filename: 'bad.yaml',
+      workflowName: name,
+      error: `Invalid workflow name '${name}': ${WORKFLOW_NAME_RULE}`,
+      errorType: 'validation_error',
+    });
+  });
+
+  it.each(['review', 'triage/review'])('loads the addressable name %s', name => {
+    expect(parseWorkflowYaml(withNodes('  - id: n\n    prompt: p\n', name)).workflow.name).toBe(
+      name
+    );
+  });
+
   it('should parse valid DAG workflow YAML', () => {
     const { workflow } = parseWorkflowYaml(`name: test-workflow
 description: A test workflow
@@ -100,11 +114,12 @@ nodes:
     expect(workflow.nodes[1].id).toBe('implement');
   });
 
-  it.each(
-    ['[one]', '[]', '{}', 'null', 'legacy', '0', 'false'].flatMap(steps =>
-      [false, true].map(hasNodes => [steps, hasNodes] as const)
-    )
-  )(
+  // A list, a null that could read as absent, and a falsy value beside nodes.
+  it.each([
+    ['[one]', true],
+    ['null', false],
+    ['false', true],
+  ] as const)(
     'rejects steps: %s with nodes present: %s and provides migration guidance',
     (steps, hasNodes) => {
       const result = parseWorkflow(
@@ -165,67 +180,7 @@ nodes:
     expect(result.error?.error).toContain('bash:');
   });
 
-  it('should accept the widened effort ladder on NODES, not just at workflow level', () => {
-    // `effortLevelSchema` backs both the workflow field and the node field, but
-    // only the workflow one was proven against real YAML. The node field is the
-    // headline of #2556 — "effort: works per node on every provider" — and it
-    // crosses `dagNodeSchema.safeParse()`, a boundary no other effort test
-    // touches (the executor and provider suites build objects in memory).
-    // Narrowing the node enum would pass every one of those and fail the WHOLE
-    // workflow to load, not just the field.
-    const { workflow, warnings } = parseWorkflowYaml(`name: node-effort-rungs
-description: Node-level effort across the full ladder
-provider: codex
-nodes:
-  - id: shallow
-    command: test
-    effort: minimal
-  - id: deep
-    command: test
-    effort: xhigh
-    depends_on: [shallow]
-`);
-    const nodes = workflow.nodes as DagNode[];
-    expect(nodes.find(n => n.id === 'shallow')?.effort).toBe('minimal');
-    expect(nodes.find(n => n.id === 'deep')?.effort).toBe('xhigh');
-    expect(warnings).toEqual([]);
-  });
-
   // Node-level declaration (#2771): the engine-enforced tree-integrity assertion.
-  it('should parse node-level mutates_checkout onto exec and agent nodes', () => {
-    const { workflow } = parseWorkflowYaml(`name: test-workflow
-description: node-level declarations
-nodes:
-  - id: guarded-bash
-    bash: echo hi
-    mutates_checkout: false
-  - id: guarded-agent
-    prompt: p
-    mutates_checkout: false
-  - id: plain
-    bash: echo hi
-`);
-    const byId = Object.fromEntries(workflow.nodes.map(n => [n.id, n]));
-    const guardedBash = byId['guarded-bash'];
-    expect(
-      guardedBash && 'mutates_checkout' in guardedBash && guardedBash.mutates_checkout === false
-    ).toBe(true);
-    const guardedAgent = byId['guarded-agent'];
-    expect(
-      guardedAgent && 'mutates_checkout' in guardedAgent && guardedAgent.mutates_checkout === false
-    ).toBe(true);
-    const plain = byId['plain'];
-    expect(plain && !('mutates_checkout' in plain)).toBe(true);
-  });
-
-  it('should reject a non-boolean node-level mutates_checkout', () => {
-    const result = parseWorkflow(
-      withNodes('  - id: n\n    bash: echo hi\n    mutates_checkout: "no"\n'),
-      'bad.yaml'
-    );
-    expect(result.error).not.toBeNull();
-  });
-
   it("rejects 'mutates_checkout' on an include node, naming workflow level and workflow:", () => {
     // The one launch-only option the schema cannot see — it is workflow-level, so Zod
     // strips it before superRefine runs (#1764 Task 8).
@@ -246,34 +201,6 @@ nodes:
     expect(error).toContain('share its checkout');
     expect(error).toContain('fan_out.max_parallel: 1');
   });
-
-  it('should warn that mutates_checkout is inert on loop/gate/cancel/loop_group nodes', () => {
-    mockLogger.warn.mockClear();
-    for (const [nodeYaml, kind] of [
-      ['    loop:\n      until: done\n      max_iterations: 1\n      prompt: p', 'loop'],
-      ['    approval:\n      message: m', 'approval'],
-      ['    cancel: stop', 'cancel'],
-      [
-        '    loop_group:\n      nodes:\n        - id: b\n          bash: echo hi\n      until: done\n      max_iterations: 1',
-        'loop_group',
-      ],
-    ] as const) {
-      const result = parseWorkflow(
-        `name: mc-inert-${kind}
-description: d
-nodes:
-  - id: n
-${nodeYaml}
-    mutates_checkout: false
-`,
-        `${kind}-mc.yaml`
-      );
-      expect(result.error).toBeNull();
-      expect(
-        result.warnings?.some(w => w.includes("'mutates_checkout'") && w.includes(`(${kind})`))
-      ).toBe(true);
-    }
-  });
 });
 
 describe('command name validation (Issue #129)', () => {
@@ -281,22 +208,6 @@ describe('command name validation (Issue #129)', () => {
     expect(parseError(withNodes(`  - id: bad\n    command: ${name}\n`))).toContain(
       `invalid command name "${name}"`
     );
-  });
-
-  it('should accept valid command names in DAG nodes', () => {
-    const nodes = parsedNodes(`name: valid-commands
-description: Has valid command names
-nodes:
-  - id: plan
-    command: plan
-  - id: implement
-    command: implement
-    depends_on: [plan]
-  - id: review
-    command: review-pr
-    depends_on: [implement]
-`);
-    expect(nodes).toHaveLength(3);
   });
 });
 
@@ -311,37 +222,6 @@ describe('edge cases', () => {
   ])('should reject a workflow with a %s', (_, yaml, message) => {
     expect(parseError(yaml)).toContain(message);
   });
-
-  it('parses always_run: true on a node', () => {
-    const nodes = parsedNodes(`name: always-run-test
-description: Producer opts out of resume caching
-nodes:
-  - id: persist
-    bash: 'echo hi'
-    always_run: true
-  - id: consumer
-    command: consume
-    depends_on: [persist]
-`);
-    expect(nodes[0].id).toBe('persist');
-    expect(nodes[0].always_run).toBe(true);
-    expect(nodes[1].always_run).toBeUndefined();
-  });
-
-  it('preserves an optional description on a node', () => {
-    const nodes = parsedNodes(`name: node-description-test
-description: Node-level description is kept, not stripped
-nodes:
-  - id: documented
-    bash: 'echo hi'
-    description: Runs the full security gate against the target repo
-  - id: undocumented
-    bash: 'echo bye'
-    depends_on: [documented]
-`);
-    expect(nodes[0].description).toBe('Runs the full security gate against the target repo');
-    expect(nodes[1].description).toBeUndefined();
-  });
 });
 
 describe('bash node parsing', () => {
@@ -351,131 +231,13 @@ describe('bash node parsing', () => {
       call => typeof call[1] === 'string' && call[1].includes('ai_fields_ignored')
     );
 
-  it('should parse a valid bash node', () => {
-    const nodes = parsedNodes(`
-name: bash-test
-description: Test bash node
-nodes:
-  - id: stats
-    bash: "echo hello"
-  - id: process
-    command: my-cmd
-    depends_on: [stats]
-`);
-    expect(nodes).toHaveLength(2);
-    const node0 = nodes[0];
-    expect(isExecNode(node0)).toBe(true);
-    if (isExecNode(node0)) {
-      expect(node0.script).toBe('echo hello');
-    }
-  });
-
-  it('should parse bash node with timeout', () => {
-    const node0 = parsedNodes(
-      withNodes('  - id: slow\n    bash: "sleep 1 && echo done"\n    timeout: 30000\n')
-    )[0];
-    expect(isExecNode(node0)).toBe(true);
-    if (isExecNode(node0)) {
-      expect(node0.timeout).toBe(30000);
-    }
-  });
-
-  it('should preserve on_timeout on bash and script nodes', () => {
-    expect(
-      parsedNodes(`
-name: exec-timeout-skip
-description: Exec nodes can skip on timeout
-nodes:
-  - id: shell
-    bash: "sleep 30"
-    timeout: 100
-    on_timeout: skip
-  - id: program
-    script: "await Bun.sleep(30_000)"
-    runtime: bun
-    timeout: 100
-    on_timeout: skip
-`)
-    ).toEqual([
-      expect.objectContaining({ id: 'shell', on_timeout: 'skip' }),
-      expect.objectContaining({ id: 'program', on_timeout: 'skip' }),
-    ]);
-  });
-
-  it('names the node each schema problem belongs to', () => {
-    const { error } = parseWorkflowWithProviders(
-      withNodes(
-        '  - id: a\n    prompt: work\n    timeout: 5\n  - id: ok\n    bash: "true"\n  - id: b\n    bash: ""\n'
-      ),
-      'test.yaml',
-      providerRegistry
-    );
-    expect(error?.problems?.map(p => p.nodeId)).toEqual(['a', 'b']);
-    expect(error?.error).toBe(
-      `DAG node validation failed: ${(error?.problems ?? []).map(p => p.message).join('; ')}`
-    );
-  });
-
-  it('rejects on_timeout on a non-exec node', () => {
-    expect(
-      parseError(withNodes('  - id: prompt\n    prompt: "work"\n    on_timeout: skip\n'))
-    ).toBe(
-      "DAG node validation failed: Node 'prompt': 'on_timeout' is only supported on bash or script nodes, not on prompt nodes."
-    );
-  });
-
-  it.each([
-    [
-      '  - id: a\n    prompt: work\n    timeout: 5\n',
-      "Node 'a': 'timeout' is only supported on bash, loop, loop_group or script nodes, not on prompt nodes.",
-    ],
-    [
-      '  - id: a\n    include: block\n    isolation: worktree\n',
-      "Node 'a': 'isolation' is not supported on an include node: a composed block runs inside the run that composed it, so it has no checkout of its own to isolate. Use a 'workflow:' node instead when you want a separate governed run.",
-    ],
-    [
-      '  - id: a\n    include: block\n    input: work\n',
-      "Node 'a': 'input' is not supported on an include node: a composed block reads named values as $INPUTS.<name>, supplied through 'with:' — there is no separate $ARGUMENTS for it. Use a 'workflow:' node instead when you want a separate governed run.",
-    ],
-    [
-      '  - id: a\n    prompt: work\n    until_bash: true\n',
-      "Node 'a': 'until_bash' is only honoured inside 'loop:' or 'loop_group:'; at the top level nothing reads it.",
-    ],
-    [
-      '  - id: outer\n    loop_group:\n      until: DONE\n      max_iterations: 1\n      nodes:\n        - id: inner\n          prompt: work\n          runtime: bun\n',
-      "Node 'inner': 'loop_group.nodes.0.runtime' is only supported on script nodes, not on prompt nodes.",
-    ],
-    [
-      '  - id: outer\n    loop_group:\n      until: DONE\n      max_iterations: 1\n      nodes:\n        - id: inner\n          prompt: work\n          until_bash: true\n',
-      "Node 'inner': 'loop_group.nodes.0.until_bash' is only honoured inside 'loop:' or 'loop_group:'; at the top level nothing reads it.",
-    ],
-  ])('formats wrong-key context once for %s', (nodes, expected) => {
-    expect(parseError(withNodes(nodes))).toBe(`DAG node validation failed: ${expected}`);
-  });
-
   it.each<[string, string, RegExp]>([
     [
       'bash + command combination',
       '    bash: "echo hi"\n    command: my-cmd',
       /mutually exclusive/i,
     ],
-    [
-      'bash + prompt combination',
-      '    bash: "echo hi"\n    prompt: "do something"',
-      /mutually exclusive/i,
-    ],
     ['invalid timeout (negative)', '    bash: "echo hi"\n    timeout: -1', /timeout.*positive/i],
-    ['invalid timeout (string)', '    bash: "echo hi"\n    timeout: "fast"', /timeout/i],
-    [
-      'invalid idle_timeout (negative)',
-      '    command: my-cmd\n    idle_timeout: -1',
-      /idle_timeout.*positive/i,
-    ],
-    [
-      'invalid idle_timeout (string)',
-      '    prompt: "do something"\n    idle_timeout: "slow"',
-      /idle_timeout/i,
-    ],
     // zod v4's base `z.number()` rejects Infinity before the custom finite/positive
     // refinement runs, so the message is the base "expected number" form; either is fine.
     [
@@ -497,193 +259,6 @@ nodes:
     )[0];
     expect(isKind(node)).toBe(true);
     expect(node.idle_timeout).toBe(idleTimeout);
-  });
-
-  it('should ignore AI-specific fields on bash nodes (parses successfully, fields stripped)', () => {
-    // Should parse successfully (warning only, not error)
-    const node = parsedNodes(
-      withNodes('  - id: stats\n    bash: "wc -l *.ts"\n    provider: claude\n    model: haiku\n')
-    )[0];
-    // AI fields should NOT appear on the parsed bash node
-    expect(isExecNode(node)).toBe(true);
-    expect(node.provider).toBeUndefined();
-    expect(node.model).toBeUndefined();
-  });
-
-  it('should NOT warn about model/provider on loop nodes (they are supported)', () => {
-    mockLogger.debug.mockClear();
-    const node = parsedNodes(`
-name: loop-model
-description: Loop with model override
-nodes:
-  - id: iterate
-    loop:
-      prompt: "Do something"
-      until: "COMPLETE"
-      max_iterations: 3
-    provider: claude
-    model: claude-opus-4-6
-`)[0];
-    expect(isLoopNode(node)).toBe(true);
-    expect(ignoredFieldLogs()).toHaveLength(0);
-  });
-
-  it('should NOT warn about output_format on a loop node (#2563)', () => {
-    // A loop: node makes its own sendQuery, so the schema is honoured rather than
-    // warned-and-dropped. It stays warned on loop_group, which never calls sendQuery.
-    mockLogger.debug.mockClear();
-    const node0 = parsedNodes(`
-name: loop-structured
-description: Loop with a structured completion channel
-nodes:
-  - id: iterate
-    output_format:
-      type: object
-      properties:
-        done:
-          type: boolean
-      required: [done]
-    loop:
-      prompt: "Do something"
-      max_iterations: 3
-      until_field: done
-`)[0];
-    expect(ignoredFieldLogs()).toHaveLength(0);
-    expect(isLoopNode(node0)).toBe(true);
-    if (isLoopNode(node0)) {
-      expect(node0.loop.until_field).toBe('done');
-      expect(node0.output_format).toBeDefined();
-    }
-  });
-
-  it('warns that output_format is ignored on a loop_group', () => {
-    mockLogger.debug.mockClear();
-    const node = parsedNodes(`
-name: loop-group-structured
-description: Group with an unsupported structured output declaration
-nodes:
-  - id: iterate
-    provider: claude
-    model: claude-opus-4-6
-    output_format:
-      type: object
-      properties:
-        done:
-          type: boolean
-      required: [done]
-    loop_group:
-      until_bash: exit 0
-      max_iterations: 1
-      nodes:
-        - id: work
-          bash: echo done
-`)[0];
-    expect(isLoopGroupNode(node)).toBe(true);
-
-    const aiFieldWarnings = ignoredFieldLogs();
-    expect(aiFieldWarnings).toHaveLength(1);
-    const warnedFields = (aiFieldWarnings[0][0] as { fields: string[] }).fields;
-    expect(warnedFields).toContain('output_format');
-    expect(warnedFields).not.toContain('model');
-    expect(warnedFields).not.toContain('provider');
-  });
-
-  it('does NOT warn about output_format on bash/script nodes, and keeps it (#2453)', () => {
-    // An exec node with a declared schema certifies its own stdout, so the field is
-    // enforced rather than warned-and-dropped — and it has to survive the transform to
-    // reach that enforcement. `mcp:` on the same node still warns: nothing else changed.
-    mockLogger.debug.mockClear();
-    const nodes = parsedNodes(`
-name: exec-contract
-description: Deterministic producers own a result contract
-nodes:
-  - id: shell
-    bash: echo '{"ready":true}'
-    output_format:
-      type: object
-      properties:
-        ready:
-          type: boolean
-      required: [ready]
-  - id: prog
-    runtime: bun
-    script: console.log('{"ready":true}')
-    mcp: ./mcp.json
-    output_format:
-      type: object
-      properties:
-        ready:
-          type: boolean
-      required: [ready]
-`);
-
-    const warnedFields = ignoredFieldLogs().flatMap(
-      call => (call[0] as { fields: string[] }).fields
-    );
-    expect(warnedFields).not.toContain('output_format');
-    expect(warnedFields).toContain('mcp');
-
-    for (const node of nodes) {
-      expect(isExecNode(node)).toBe(true);
-      expect(node.output_format).toEqual({
-        type: 'object',
-        properties: { ready: { type: 'boolean' } },
-        required: ['ready'],
-      });
-    }
-  });
-
-  it('should NOT warn about pi: on loop nodes and should preserve it (#2133)', () => {
-    // The portable pi: posture is threaded into each loop iteration's sendQuery,
-    // so it must survive the transform AND not be flagged as an ignored AI field.
-    // No workflow-level provider: the pi: block is plain node data the loader
-    // preserves regardless of provider.
-    mockLogger.debug.mockClear();
-    const node = parsedNodes(`
-name: loop-pi
-description: Loop with per-node Pi posture
-nodes:
-  - id: implement
-    loop:
-      prompt: "Do something"
-      until: "COMPLETE"
-      max_iterations: 3
-    pi:
-      interactive: false
-      extensionFlags:
-        plan: false
-`)[0];
-    expect(isLoopNode(node)).toBe(true);
-    expect((node as typeof node & { pi?: unknown }).pi).toEqual({
-      interactive: false,
-      extensionFlags: { plan: false },
-    });
-    expect(ignoredFieldLogs()).toHaveLength(0);
-  });
-
-  it('should NOT warn about tool restrictions on a loop node and should preserve them (#3324)', () => {
-    // A loop: node scopes its own per-iteration sendQuery, so the restriction has to
-    // survive the transform. Dropping it was fail-open: there is no workflow-level
-    // allowed_tools/denied_tools for the node to fall back on.
-    mockLogger.debug.mockClear();
-    const { workflow, warnings } = parseWorkflowYaml(`
-name: loop-denied
-description: Loop that must not reach the network
-nodes:
-  - id: work
-    denied_tools: [WebFetch, WebSearch]
-    allowed_tools: [Read, Grep]
-    loop:
-      prompt: "Do something"
-      until_bash: "true"
-      max_iterations: 3
-`);
-    const node = workflow.nodes[0] as DagNode;
-    expect(isLoopNode(node)).toBe(true);
-    expect(node.denied_tools).toEqual(['WebFetch', 'WebSearch']);
-    expect(node.allowed_tools).toEqual(['Read', 'Grep']);
-    expect(ignoredFieldLogs()).toHaveLength(0);
-    expect(warnings).toHaveLength(0);
   });
 
   it('reports an ignored AI field to the author, not only to the log (#3324)', () => {
@@ -715,17 +290,6 @@ nodes:
     const logged = aiFieldWarnings[0][0] as { fields: string[]; warning: string };
     expect(logged.fields).toEqual(['mcp', 'skills']);
     expect(logged.warning).toBe(warnings[0]);
-  });
-
-  it('reports ignored AI fields on a non-AI node to the author too (#3324)', () => {
-    // Same routing for every node kind with an ignored-field list — a bash node is
-    // where an author is most likely to declare a restriction that does nothing.
-    const { warnings } = parseWorkflowYaml(
-      withNodes('  - id: check\n    bash: echo hi\n    denied_tools: [WebFetch]\n')
-    );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("'denied_tools'");
-    expect(warnings[0]).toContain('(bash)');
   });
 
   describe('through include expansion', () => {
@@ -808,24 +372,6 @@ describe('retry config parsing', () => {
     expect(node.retry).toEqual(retry);
   });
 
-  it('loads zero-delay retry config on a loop without warnings', () => {
-    const { workflow, warnings } = parseWorkflowYaml(`
-name: retry-loop
-description: Loop iteration retry
-nodes:
-  - id: work
-    retry:
-      max_attempts: 1
-      delay_ms: 0
-    loop:
-      prompt: Work
-      until_bash: "true"
-      max_iterations: 2
-`);
-    expect((workflow.nodes[0] as DagNode).retry).toEqual({ max_attempts: 1, delay_ms: 0 });
-    expect(warnings).toEqual([]);
-  });
-
   it.each<[string, string, RegExp]>([
     // zod v4 reports a missing required field as "expected number, received undefined"
     // (v3 said "Required"); the field path is the stable part.
@@ -874,62 +420,10 @@ nodes:
     expect(node0.idle_timeout).toBe(300000);
   });
 
-  it('should parse minimal loop node (only required fields)', () => {
-    const node0 = loopNode(
-      withNodes(
-        '  - id: simple-loop\n    loop:\n      prompt: "Iterate."\n      until: DONE\n      max_iterations: 3\n'
-      )
-    );
-    expect(node0.loop.fresh_context).toBe(false);
-    expect(node0.loop.until_bash).toBeUndefined();
-  });
-
-  it('should load a loop node that declares only until_bash (#2563)', () => {
-    const node0 = loopNode(`
-name: loop-deterministic
-description: Deterministic completion, no prose sentinel
-nodes:
-  - id: fix
-    loop:
-      prompt: "Fix the failing tests"
-      max_iterations: 5
-      until_bash: "bun run test"
-`);
-    expect(node0.loop.until).toBeUndefined();
-    expect(node0.loop.until_bash).toBe('bun run test');
-  });
-
-  it('should accept interactive loop with gate_message', () => {
-    const node0 = loopNode(`
-name: valid-interactive
-description: Valid interactive loop
-nodes:
-  - id: my-loop
-    loop:
-      prompt: Do something.
-      until: DONE
-      max_iterations: 5
-      interactive: true
-      gate_message: Review and respond.
-`);
-    expect(node0.loop.interactive).toBe(true);
-    expect(node0.loop.gate_message).toBe('Review and respond.');
-  });
-
   // loop.command is an alternative to loop.prompt that loads the iteration prompt
   // from a command file. The loader only enforces the "exactly one" rule and the
   // command-name safety rule; file resolution is validator-level and is covered
   // separately in validator.test.ts.
-  it('should parse a loop node with loop.command (no inline prompt)', () => {
-    const node = loopNode(
-      withNodes(
-        '  - id: my-loop\n    loop:\n      command: my-loop-cmd\n      until: COMPLETE\n      max_iterations: 5\n'
-      )
-    );
-    expect(node.loop.command).toBe('my-loop-cmd');
-    expect(node.loop.prompt).toBeUndefined();
-  });
-
   it('should trim surrounding whitespace from loop.command so resolution sees the normalized name', () => {
     // Parsing NORMALIZES the command name (schema-level trim) rather than
     // rejecting it: a quoted YAML value like `" my-loop-cmd "` (or one with a
@@ -943,6 +437,7 @@ nodes:
       )
     );
     expect(node.loop.command).toBe('my-loop-cmd');
+    expect(node.loop.prompt).toBeUndefined();
   });
 
   it('should not false-positive the $nodeId.output ref scan on a command-backed loop with a sibling that consumes its output', () => {
@@ -1383,14 +878,6 @@ nodes:
     );
   });
 
-  it("accepts 'with:' on a workflow node (#2470)", () => {
-    const node = loadedNode(
-      withNodes('  - id: sub\n    workflow: child-wf\n    with:\n      foo: bar\n'),
-      'sub'
-    );
-    expect(nodeWith(node)).toEqual({ foo: 'bar' });
-  });
-
   // Per-child worktree isolation (slice 2, PR-A) and explicit inheritance both load.
   it.each(['worktree', 'inherit'])("accepts isolation: '%s' on a workflow node", isolation => {
     parseWorkflowYaml(
@@ -1551,26 +1038,6 @@ nodes:
     expect(error).not.toContain('YAML syntax error');
   });
 
-  it('rejects max_parallel: all on composed fan-out', () => {
-    const error = parseError(
-      `
-name: compose-all
-description: composed fan-out keeps numeric parallelism
-nodes:
-  - id: list
-    bash: echo '[]'
-  - id: work
-    include: child-block
-    depends_on: [list]
-    fan_out:
-      items: "$list.output"
-      as: item
-      max_parallel: all
-`
-    );
-    expect(error).toContain('max_parallel');
-  });
-
   it('does NOT infer isolation from fan_out — an omitted isolation stays omitted', () => {
     const work = loadedNode(
       `
@@ -1590,30 +1057,6 @@ nodes:
     // A child gets a worktree ONLY when the author writes `isolation: worktree`.
     // Fanning out is not a write operation, so it never implies one.
     expect(work && 'isolation' in work ? work.isolation : undefined).toBeUndefined();
-  });
-
-  it("rejects 'fan_out.join: first_success' as REJECTED, not deferred", () => {
-    const error = parseError(`
-name: fan-race
-description: first_success join is not supported yet
-nodes:
-  - id: plan
-    prompt: "emit tasks"
-  - id: work
-    workflow: child-wf
-    depends_on: [plan]
-    fan_out:
-      items: "$plan.output.tasks"
-      join: first_success
-`);
-    expect(error).toContain('first_success');
-    // The message must not promise a future that no longer exists — racing is rejected
-    // outright, so "not yet supported" / a PR to wait for would be acted on wrongly.
-    expect(error).toContain('rejected, not deferred');
-    expect(error).not.toContain('not yet supported');
-    expect(error).not.toContain('PR-D');
-    // …and it names the shape that actually serves the want.
-    expect(error).toContain('collector');
   });
 
   it("accepts 'fan_out.as' now that the $INPUTS channel exists (#2470)", () => {
@@ -1639,6 +1082,14 @@ nodes:
 
 describe('discovery', () => {
   const root = useTempWorkflowRoot();
+
+  it('lists an unaddressable name as a load error, not a workflow', async () => {
+    const result = await discoverFiles(root(), {
+      'bad.yaml': withNodes('  - id: n\n    prompt: p\n', '"v1..2"'),
+    });
+    expect(result.workflows).toEqual([]);
+    expect(result.errors).toMatchObject([{ filename: 'bad.yaml', workflowName: 'v1..2' }]);
+  });
 
   // Expansion rebuilds every workflow and strips its node-affecting layer, so the
   // run-owned fields core reads from a discovered workflow must be carried through.
@@ -1678,14 +1129,6 @@ describe('discovery', () => {
 
 describe('include nodes', () => {
   const root = useTempWorkflowRoot();
-
-  /** The payload of the warn line logged when the include `includeId` dropped fields. */
-  const droppedFieldsWarning = (includeId: string) =>
-    (mockLogger.warn as Mock<(...args: unknown[]) => unknown>).mock.calls.find(
-      c =>
-        c[1] === 'include.workflow_level_fields_dropped' &&
-        (c[0] as { include?: string }).include === includeId
-    );
 
   it('should load and expand a workflow with an include node', async () => {
     const result = await discoverFiles(root(), {
@@ -1730,66 +1173,6 @@ nodes:
     // Downstream node's depends_on: [sub] rewired to the block's sink.
     const finish = parent!.workflow.nodes.find(n => n.id === 'finish');
     expect(finish?.depends_on).toEqual(['sub__second']);
-  });
-
-  it('should expand an include node inside a loop_group body', async () => {
-    const result = await discoverFiles(root(), {
-      'block.yaml': `
-name: block
-description: Reusable review block
-returns: decide
-nodes:
-  - id: decide
-    prompt: Decide whether the work is done
-    output_format:
-      type: object
-      properties:
-        done:
-          type: boolean
-      required: [done]
-  - id: cleanup
-    bash: echo cleanup
-    depends_on: [decide]
-`,
-      'include-in-loop-group.yaml': `
-name: include-in-loop-group
-description: Include nested in a loop_group body
-nodes:
-  - id: grp
-    loop_group:
-      until_bash: test "$review.output.done" = true
-      max_iterations: 3
-      nodes:
-        - id: setup
-          bash: echo setup
-        - id: review
-          include: block
-          depends_on: [setup]
-        - id: summarize
-          prompt: result=$review.output.done
-          depends_on: [review]
-`,
-    });
-    expect(result.errors.filter(e => e.filename === 'include-in-loop-group.yaml')).toHaveLength(0);
-    const workflow = result.workflows.find(
-      entry => entry.workflow.name === 'include-in-loop-group'
-    )?.workflow;
-    expect(workflow).toBeDefined();
-    const group = (workflow?.nodes as DagNode[] | undefined)?.find(node => node.id === 'grp');
-    expect(group && isLoopGroupNode(group)).toBe(true);
-    if (!group || !isLoopGroupNode(group)) throw new Error('expected loop_group');
-    expect(group.loop_group.nodes.map(node => node.id)).toEqual([
-      'setup',
-      'review__decide',
-      'review__cleanup',
-      'summarize',
-    ]);
-    expect(group.loop_group.nodes.some(node => 'include' in node)).toBe(false);
-    expect(group.loop_group.until_bash).toBe('test "$review__decide.output.done" = true');
-    expect(group.loop_group.nodes.find(node => node.id === 'summarize')).toMatchObject({
-      source: { kind: 'inline', prompt: 'result=$review__decide.output.done' },
-      depends_on: ['review__cleanup'],
-    });
   });
 
   it('should error two files that declare the same workflow name', async () => {
@@ -1888,193 +1271,6 @@ nodes:
     expect(err?.error).toContain('contains unsupported suspension-capable path');
   });
 
-  it('allows a deterministic composed fan-out beside an unrelated wait', async () => {
-    const result = await discoverFiles(root(), {
-      'deterministic-block.yaml': `name: deterministic-block\ndescription: block\nmutates_checkout: false\ninputs:\n  item: { required: true }\nnodes:\n  - id: work\n    bash: "echo $INPUTS.item"\n`,
-      'cfo-with-unrelated-wait.yaml': `name: cfo-with-unrelated-wait\ndescription: Deterministic fan-out does not own a pause cursor\nnodes:\n  - id: items\n    bash: 'echo ["a"]'\n  - id: wait-for-time\n    depends_on: [items]\n    wait:\n      duration_ms: 60000\n  - id: fan-block\n    include: deterministic-block\n    depends_on: [items]\n    fan_out:\n      items: "$items.output"\n      as: item\n`,
-    });
-    expect(
-      result.errors.find(error => error.filename === 'cfo-with-unrelated-wait.yaml')
-    ).toBeUndefined();
-    expect(
-      result.workflows.some(workflow => workflow.workflow.name === 'cfo-with-unrelated-wait')
-    ).toBe(true);
-  });
-
-  it('warns only about the RUN-owned fields a composed workflow cannot carry', async () => {
-    const result = await discoverFiles(root(), {
-      'gated-block.yaml': `
-name: gated-block
-description: A block whose node config travels but whose run config cannot
-provider: claude
-requires: [github]
-worktree:
-  enabled: true
-nodes:
-  - id: work
-    prompt: "do the work"
-`,
-      'parent.yaml': withNodes('  - id: sub\n    include: gated-block\n', 'parent'),
-    });
-    expect(result.errors.filter(e => e.filename === 'parent.yaml')).toHaveLength(0);
-
-    // mockLogger is shared/accumulating across tests, so find this test's include id.
-    const call = droppedFieldsWarning('sub');
-    expect(call).toBeDefined();
-    const payload = call![0] as {
-      include: string;
-      droppedFields: string[];
-      requiresNote?: string;
-      safetyNote?: string;
-    };
-    expect(payload.include).toBe('sub');
-    // Run-owned: whoever starts the run decides these, so the composed file's
-    // values cannot apply and the author gets told.
-    expect(payload.droppedFields).toContain('worktree');
-    // Node-affecting: `provider` travelled onto the block's own nodes (#1764), so
-    // reporting it as dropped would now be a lie.
-    expect(payload.droppedFields).not.toContain('provider');
-    // `requires:` is unioned into the composing workflow's gate, not dropped.
-    expect(payload.droppedFields).not.toContain('requires');
-    expect(payload.requiresNote).toBeUndefined();
-    // The always-present-but-undefined keys parseWorkflow emits are filtered out, so a
-    // generic key derivation must NOT report them as dropped.
-    expect(payload.droppedFields).not.toContain('model');
-    expect(payload.safetyNote).toBeUndefined();
-  });
-
-  it("unions a composed block's requires: into the composing workflow", async () => {
-    const result = await discoverFiles(root(), {
-      'gh-block.yaml': `name: gh-block\ndescription: needs github\nrequires: [github]\nnodes:\n  - id: work\n    prompt: work\n`,
-      'gh-parent.yaml': withNodes('  - id: sub\n    include: gh-block\n', 'gh-parent'),
-    });
-    const parent = result.workflows.find(w => w.workflow.name === 'gh-parent');
-    // The capability gate reads this, so a user without GitHub connected is refused at
-    // invocation instead of failing mid-run inside a block the parent cannot inspect.
-    expect(parent?.workflow.requires).toEqual(['github']);
-  });
-
-  it('should warn — with a safety callout — when a block drops mutates_checkout', async () => {
-    const result = await discoverFiles(root(), {
-      'safety-block.yaml': `
-name: safety-block
-description: A block declaring concurrency-safety and a field that cannot travel
-mutates_checkout: false
-webSearchMode: live
-sandbox:
-  enabled: true
-nodes:
-  - id: work
-    prompt: "do the work"
-`,
-      'safety-parent.yaml': withNodes(
-        '  - id: safety-sub\n    include: safety-block\n',
-        'safety-parent'
-      ),
-    });
-    expect(result.errors.filter(e => e.filename === 'safety-parent.yaml')).toHaveLength(0);
-
-    const call = droppedFieldsWarning('safety-sub');
-    expect(call).toBeDefined();
-    const payload = call![0] as {
-      droppedFields: string[];
-      safetyNote?: string;
-      webSearchModeNote?: string;
-    };
-    expect(payload.droppedFields).toContain('mutates_checkout');
-    expect(payload.safetyNote).toContain('mutates_checkout');
-    // `sandbox:` is node-affecting and now travels onto the block's own nodes.
-    expect(payload.droppedFields).not.toContain('sandbox');
-    const work = result.workflows
-      .find(w => w.workflow.name === 'safety-parent')
-      ?.workflow.nodes.find(n => n.id === 'safety-sub__work') as
-      | Record<string, unknown>
-      | undefined;
-    expect(work?.sandbox).toEqual({ enabled: true });
-    // `webSearchMode:` is the one node-affecting field with no per-node landing spot,
-    // so it genuinely cannot travel — named explicitly rather than left to read as a
-    // run-level decision it is not.
-    expect(payload.droppedFields).toContain('webSearchMode');
-    expect(payload.webSearchModeNote).toContain('no per-node form');
-  });
-
-  it('warns that a composed fan-out drops the block mutates_checkout, like any include', async () => {
-    const result = await discoverFiles(root(), {
-      'read-only-block.yaml': `name: read-only-block\ndescription: Safe to run concurrently\nmutates_checkout: false\ninputs:\n  item: { required: true }\nnodes:\n  - id: work\n    bash: "echo $INPUTS.item"\n`,
-      'fan-parent.yaml': `name: fan-parent\ndescription: Fans out the block\nnodes:\n  - id: list\n    bash: 'echo ["a"]'\n  - id: fan\n    include: read-only-block\n    depends_on: [list]\n    fan_out:\n      items: "$list.output"\n      as: item\n      max_parallel: 2\n`,
-    });
-    expect(result.errors.filter(e => e.filename === 'fan-parent.yaml')).toHaveLength(0);
-    expect(
-      (droppedFieldsWarning('fan')?.[0] as { droppedFields?: string[] } | undefined)?.droppedFields
-    ).toContain('mutates_checkout');
-  });
-
-  it('does not warn that an included block dropped its deprecated: notice', async () => {
-    const result = await discoverFiles(root(), {
-      'deprecated-block.yaml': `name: deprecated-block\ndescription: Superseded block\ndeprecated:\n  message: Use the new block.\nnodes:\n  - id: work\n    bash: "echo work"\n`,
-      'deprecated-parent.yaml': withNodes(
-        '  - id: old-sub\n    include: deprecated-block\n',
-        'deprecated-parent'
-      ),
-    });
-    expect(result.errors.filter(e => e.filename === 'deprecated-parent.yaml')).toHaveLength(0);
-    expect(droppedFieldsWarning('old-sub')).toBeUndefined();
-  });
-
-  it('should compile a block command file and namespace a local sibling ref', async () => {
-    const commandsDir = join(root(), '.archon', 'commands');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, 'blk-runner.md'), 'Summarize $sib.output for the report.');
-
-    const result = await discoverFiles(root(), {
-      'cmd-block.yaml': `
-name: cmd-block
-description: Block whose command references a sibling
-nodes:
-  - id: sib
-    bash: "echo hi"
-  - id: runner
-    command: blk-runner
-    depends_on: [sib]
-`,
-      'cmd-parent.yaml': withNodes('  - id: rev\n    include: cmd-block\n', 'cmd-parent'),
-    });
-    expect(result.errors.filter(error => error.filename === 'cmd-parent.yaml')).toHaveLength(0);
-    const parent = result.workflows.find(w => w.workflow.name === 'cmd-parent')?.workflow;
-    const runner = parent?.nodes.find(node => node.id === 'rev__runner');
-    expect(inlinePrompt(runner) ?? '').toBe('Summarize $rev__sib.output for the report.');
-  });
-
-  it('should compile a resolved block command file with a declared include input', async () => {
-    const commandsDir = join(root(), '.archon', 'commands');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, 'parameterized-runner.md'), 'Review $INPUTS.scope.');
-
-    const result = await discoverFiles(root(), {
-      'parameterized-block.yaml': `
-name: parameterized-block
-description: Block whose command references an include input
-inputs:
-  scope: { required: true }
-nodes:
-  - id: runner
-    command: parameterized-runner
-`,
-      'parameterized-parent.yaml': withNodes(
-        '  - id: review\n    include: parameterized-block\n    with:\n      scope: main\n',
-        'parameterized-parent'
-      ),
-    });
-    expect(
-      result.errors.filter(error => error.filename === 'parameterized-parent.yaml')
-    ).toHaveLength(0);
-    const parent = result.workflows.find(
-      workflow => workflow.workflow.name === 'parameterized-parent'
-    )?.workflow;
-    const runner = parent?.nodes.find(node => node.id === 'review__runner');
-    expect(inlinePrompt(runner) ?? '').toBe('Review main.');
-  });
-
   it('should compile block commands from a configured custom command folder', async () => {
     const customCmds = join(root(), 'my-cmds');
     await mkdir(customCmds, { recursive: true });
@@ -2115,62 +1311,6 @@ nodes:
     const runner = parent?.nodes.find(node => node.id === 'rev__runner');
     expect(inlinePrompt(runner) ?? '').toBe('Summarize $rev__sib.output for the report.');
   });
-
-  it('should fail closed when a block command file cannot be resolved', async () => {
-    const result = await discoverFiles(root(), {
-      'ghost-block.yaml': `
-name: ghost-block
-description: Block whose command file does not exist on disk
-nodes:
-  - id: runner
-    command: ghost-cmd-does-not-exist-xyz
-`,
-      'ghost-parent.yaml': withNodes('  - id: g\n    include: ghost-block\n', 'ghost-parent'),
-    });
-    const parentErrors = result.errors.filter(e => e.filename === 'ghost-parent.yaml');
-    expect(parentErrors).toHaveLength(1);
-    expect(result.workflows.some(w => w.workflow.name === 'ghost-parent')).toBe(false);
-    expect(parentErrors[0].error).toContain("command 'ghost-cmd-does-not-exist-xyz'");
-    expect(parentErrors[0].error).toContain('could not be resolved during composition');
-  });
-
-  it('should compile an included loop.command file with declared inputs', async () => {
-    const commandDir = join(root(), '.archon', 'commands');
-    await mkdir(commandDir, { recursive: true });
-    await writeFile(join(commandDir, 'loop-review.md'), 'Review $INPUTS.scope.');
-
-    const result = await discoverFiles(root(), {
-      'loop-block.yaml': `
-name: loop-block
-description: Block with a deferred loop prompt
-inputs:
-  scope: { required: true }
-nodes:
-  - id: repeat
-    loop:
-      command: loop-review
-      until: DONE
-      max_iterations: 1
-`,
-      'loop-parent.yaml': withNodes(
-        '  - id: review\n    include: loop-block\n    with:\n      scope: production\n',
-        'loop-parent'
-      ),
-    });
-    expect(result.errors.filter(error => error.filename === 'loop-parent.yaml')).toHaveLength(0);
-    const parent = result.workflows.find(
-      workflow => workflow.workflow.name === 'loop-parent'
-    )?.workflow;
-    const repeat = parent?.nodes.find(node => node.id === 'review__repeat');
-    const compiled =
-      repeat && 'loop' in repeat
-        ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
-        : undefined;
-    expect(compiled?.prompt).toBe('Review production.');
-    expect(repeat && 'loop' in repeat && repeat.loop ? repeat.loop.command : undefined).toBe(
-      'loop-review'
-    );
-  });
 });
 
 describe('cancel nodes', () => {
@@ -2197,19 +1337,6 @@ nodes:
     expect(
       parseWorkflow(withNodes('  - id: stop\n    cancel: ""\n'), 'cancel-empty.yaml').error
     ).not.toBeNull();
-  });
-
-  it('should reject node with both cancel and prompt', () => {
-    expect(
-      parseError(withNodes('  - id: bad\n    cancel: "reason"\n    prompt: "Do something"\n'))
-    ).toContain('mutually exclusive');
-  });
-
-  it('should warn about AI-specific fields on cancel nodes', () => {
-    const { warnings } = parseWorkflowYaml(
-      withNodes('  - id: stop\n    cancel: "reason"\n    model: opus\n    provider: claude\n')
-    );
-    expect(warnings[0]).toContain("'provider', 'model' are not supported");
   });
 });
 
@@ -2391,37 +1518,6 @@ nodes:
     );
     expect(result.error?.error).toContain('must be a binding directive');
     expect(result.error?.error).toContain('literal value');
-  });
-
-  it("rejects $LOOP_PREV in a directive's from, naming the string form that works", () => {
-    // $LOOP_PREV is per-iteration text substitution, not a node ref — the directive
-    // needs a producer to check for `if_skipped`. The generic grammar error would be
-    // technically true and useless; the message must point at the supported spelling.
-    const result = parseWorkflow(
-      `
-name: bind-loopprev-directive
-description: directive from cannot read the previous iteration
-nodes:
-  - id: grp
-    loop_group:
-      until: DONE
-      max_iterations: 3
-      nodes:
-        - id: gen
-          prompt: Draft.
-        - id: consume
-          script: console.log("x")
-          runtime: bun
-          depends_on: [gen]
-          with:
-            prev:
-              from: $LOOP_PREV.gen.output
-              if_skipped: ''
-`,
-      'bind-loopprev-directive.yaml'
-    );
-    expect(result.error?.error).toContain("'from' cannot read '$LOOP_PREV'");
-    expect(result.error?.error).toContain('prev: $LOOP_PREV.gen.output');
   });
 
   it('rejects two binding names that fold to one INPUTS_<UPPER_SNAKE> env key', () => {

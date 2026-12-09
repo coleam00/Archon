@@ -16,23 +16,31 @@ import { installGitHubCliShim } from './gh-shim-install';
 
 const trackTempRoot = trackTempRoots();
 
+/** A run credential as the helper forwards it; the server checks it, not the helper. */
+const CREDENTIAL = `0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b.${'a'.repeat(64)}`;
+
 describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () => {
   let root: string;
   let fakeBin: string;
-  let previous: Record<'ARCHON_HOME' | 'ARCHON_PORT', string | undefined>;
+  let previous: Record<'ARCHON_HOME' | 'ARCHON_PORT' | 'GITHUB_URL', string | undefined>;
   let requests: unknown[];
   let respond: () => Response;
   let server: ReturnType<typeof Bun.serve>;
 
   beforeEach(async () => {
-    previous = { ARCHON_HOME: process.env.ARCHON_HOME, ARCHON_PORT: process.env.ARCHON_PORT };
+    previous = {
+      ARCHON_HOME: process.env.ARCHON_HOME,
+      ARCHON_PORT: process.env.ARCHON_PORT,
+      GITHUB_URL: process.env.GITHUB_URL,
+    };
+    delete process.env.GITHUB_URL;
     root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-gh-shim-')));
     process.env.ARCHON_HOME = join(root, 'home');
     fakeBin = join(root, 'real-bin');
     await mkdir(fakeBin);
     await writeFile(
       join(fakeBin, 'gh'),
-      '#!/bin/sh\nprintf \'%s|%s|%s\' "$GH_TOKEN" "$GITHUB_TOKEN" "$*"\n',
+      '#!/bin/sh\nprintf \'%s|%s|%s\' "$GH_TOKEN" "$GITHUB_TOKEN" "$*"\n[ -z "$GH_ENTERPRISE_TOKEN" ] || printf \'|%s|%s\' "$GH_ENTERPRISE_TOKEN" "$GITHUB_ENTERPRISE_TOKEN"\n',
       {
         mode: 0o755,
       }
@@ -60,7 +68,8 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
 
   async function runGh(
     command: string,
-    path = `${fakeBin}:${process.env.PATH ?? ''}`
+    path = `${fakeBin}:${process.env.PATH ?? ''}`,
+    repositoryUrl = 'https://github.com/acme/demo'
   ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
     const environment = await resolveWorkflowGithubEnvironment(
       {
@@ -68,7 +77,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
           getCodebase: async () => ({
             id: 'codebase-1',
             name: 'acme/demo',
-            repository_url: 'https://github.com/acme/demo',
+            repository_url: repositoryUrl,
             default_cwd: root,
             kind: 'repo' as const,
           }),
@@ -76,11 +85,13 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
         githubApp: {
           resolveInstallationToken: async () => 'ghs_expired_dispatch',
           installCliShim: installGitHubCliShim,
+          folderHasTokenReach: async () => false,
+          installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
       },
       'codebase-1',
       undefined,
-      { envVars: { PATH: path } }
+      { envVars: { PATH: path, ARCHON_GIT_CREDENTIAL: CREDENTIAL } }
     );
     try {
       const { stdout, stderr } = await runSubprocess(
@@ -107,7 +118,10 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     expect(exitCode).toBe(0);
     expect(stdout).toBe('ghs_fresh|ghs_fresh|pr checks 7');
     expect(requests).toEqual([
-      { path: '/internal/git-credential', body: { host: 'github.com', path: 'acme/demo' } },
+      {
+        path: '/internal/git-credential',
+        body: { protocol: 'https', host: 'github.com', path: 'acme/demo', credential: CREDENTIAL },
+      },
     ]);
   });
 
@@ -129,10 +143,46 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
       expect(stdout).toBe(succeeds ? 'ghs_fresh\n' : '');
       if (!succeeds) expect(stderr).toContain('cannot refresh the GitHub App token');
       expect(requests).toEqual([
-        { path: '/internal/git-credential', body: { host: 'github.com', path: 'acme/demo' } },
+        {
+          path: '/internal/git-credential',
+          body: {
+            protocol: 'https',
+            host: 'github.com',
+            path: 'acme/demo',
+            credential: CREDENTIAL,
+          },
+        },
       ]);
     }
   );
+
+  test('on an Enterprise Server, gh gets the fresh token in the Enterprise keys and asks for that host', async () => {
+    process.env.GITHUB_URL = 'https://github.example.com:8443';
+    const fresh = await runGh(
+      'gh pr checks 7',
+      undefined,
+      'https://github.example.com:8443/acme/demo.git'
+    );
+    expect(fresh.exitCode, fresh.stderr).toBe(0);
+    expect(fresh.stdout).toBe('ghs_fresh|ghs_fresh|pr checks 7|ghs_fresh|ghs_fresh');
+    const token = await runGh(
+      'gh auth token --hostname github.example.com',
+      undefined,
+      'https://github.example.com:8443/acme/demo.git'
+    );
+    expect(token.stdout).toBe('ghs_fresh\n');
+    expect(requests).toEqual(
+      Array(2).fill({
+        path: '/internal/git-credential',
+        body: {
+          protocol: 'https',
+          host: 'github.example.com:8443',
+          path: 'acme/demo',
+          credential: CREDENTIAL,
+        },
+      })
+    );
+  });
 
   test('a token a step sets itself passes through unchanged', async () => {
     const { stdout } = await runGh('GH_TOKEN=gho_step gh api user');

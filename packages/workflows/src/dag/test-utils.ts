@@ -217,9 +217,6 @@ export function createMockStore(): MockWorkflowStore {
       getWorkflowRunsByIds: mock<IWorkflowStore['getWorkflowRunsByIds']>(async _ids => []),
       findChildRuns: mock<IWorkflowStore['findChildRuns']>(async _parentRunId => []),
       getRunAncestry: mock<IWorkflowStore['getRunAncestry']>(async _runId => []),
-      getActiveWorkflowRunByPath: mock<IWorkflowStore['getActiveWorkflowRunByPath']>(
-        async (_workingPath, _self) => null
-      ),
       resumeWorkflowRun: mock<IWorkflowStore['resumeWorkflowRun']>(async _id => mockWorkflowRun()),
       recoverCancelledFanOutRun: mock<IWorkflowStore['recoverCancelledFanOutRun']>(async _id =>
         mockWorkflowRun()

@@ -4,7 +4,7 @@ import { AttentionAnswerForm } from './AttentionAnswerPanel';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import type { ItemAsk, RunsAttention } from '../primitives/run';
+import { runDetailPath, type ItemAsk, type RunsAttention } from '../primitives/run';
 
 /** An ask this console answered in this browser session, kept to show it as answered. */
 export interface AnsweredAsk {
@@ -18,16 +18,13 @@ export function askGroupKey(ask: ItemAsk): string {
   return ask.item?.id ?? ask.ref;
 }
 
-/** The element id of an item's asks, for a link to them from elsewhere on the page. */
-export function itemAsksAnchor(groupKey: string): string {
-  return `item-asks-${groupKey}`;
-}
-
-/** What the pending-input banner shows of asks left on items, and how it changes it. */
+/** The asks left on items in a page's scope, how it answers them, and what waits beside them. */
 export interface ItemAsks {
-  /** Open asks no run holds, in scope, in the order the list returns them. */
+  /** Open asks no run holds, in the order the list returns them. */
   asks: ItemAsk[];
-  /** Asks answered here this session, in scope, kept until their item is dismissed. */
+  /** What else waits: a board card counts it with the item's asks. */
+  others: Pick<RunsAttention, 'runs' | 'stuck' | 'entries'>;
+  /** Asks answered here this session, kept until their item is dismissed. */
   answered: AnsweredAsk[];
   answerRefusals: RunsAttention['answerRefusals'];
   /** Every item the list holds open, by a run or an ask. */
@@ -39,6 +36,7 @@ export interface ItemAsks {
 /** Nothing left on any item. */
 export const NO_ITEM_ASKS: ItemAsks = {
   asks: [],
+  others: { runs: [], stuck: [], entries: [] },
   answered: [],
   answerRefusals: {},
   itemIds: new Set(),
@@ -47,16 +45,16 @@ export const NO_ITEM_ASKS: ItemAsks = {
 };
 
 /**
- * The asks left on items in `scope` (a project id, or `all`), from the attention list, with
- * the ones answered in this browser session. Answered asks are not persisted: after a
- * reload the list alone says what is still open.
+ * The asks left on items, from the attention list of the page's scope, with the ones answered in
+ * this browser session. Answered asks are not persisted: after a reload the list alone says what
+ * is still open.
  */
-export function useItemAsks(attention: RunsAttention | undefined, scope: string): ItemAsks {
+export function useItemAsks(attention: RunsAttention | undefined): ItemAsks {
   const [answered, setAnswered] = useState<AnsweredAsk[]>([]);
-  const inScope = (ask: ItemAsk): boolean => scope === 'all' || ask.project?.codebaseId === scope;
   return {
-    asks: (attention?.asks ?? []).filter(inScope),
-    answered: answered.filter(record => inScope(record.ask)),
+    asks: attention?.asks ?? NO_ITEM_ASKS.asks,
+    others: attention ?? NO_ITEM_ASKS.others,
+    answered,
     answerRefusals: attention?.answerRefusals ?? NO_ITEM_ASKS.answerRefusals,
     itemIds: attention?.itemIds ?? NO_ITEM_ASKS.itemIds,
     onAnswered: record => {
@@ -68,108 +66,64 @@ export function useItemAsks(attention: RunsAttention | undefined, scope: string)
   };
 }
 
-interface AskGroup {
-  key: string;
-  first: ItemAsk;
-  open: ItemAsk[];
-  answered: AnsweredAsk[];
-}
-
-function groupAsks(asks: ItemAsk[], answered: AnsweredAsk[]): AskGroup[] {
-  const groups = new Map<string, AskGroup>();
-  const groupOf = (ask: ItemAsk): AskGroup => {
-    const key = askGroupKey(ask);
-    let group = groups.get(key);
-    if (group === undefined) {
-      group = { key, first: ask, open: [], answered: [] };
-      groups.set(key, group);
-    }
-    return group;
-  };
-  const answeredRefs = new Set(answered.map(record => record.ask.ref));
-  for (const ask of asks) if (!answeredRefs.has(ask.ref)) groupOf(ask).open.push(ask);
-  for (const record of answered) groupOf(record.ask).answered.push(record);
-  return [...groups.values()];
-}
-
 /**
- * Asks completed runs left on their items, grouped by item. They have no run card, so
- * they sit in the pending-input banner beside the paused runs. An answer goes through the
- * answer-by-ref operation; who may answer is the server's call, carried in `answerRefusals`.
+ * One item's asks, which its row (`AskRows`) opens: the open ones with their answer forms, then
+ * the ones answered here. An answer goes through the answer-by-ref operation; who may answer is
+ * the server's call, carried in `answerRefusals`.
  */
 export function ItemAsksSection({
+  groupKey,
+  item,
   asks,
   answered,
   answerRefusals,
   itemIds,
-  showProject,
   onAnswered,
   onDismissItem,
-}: ItemAsks & { showProject: boolean }): ReactElement | null {
-  const groups = groupAsks(asks, answered);
-  if (groups.length === 0) return null;
+}: Omit<ItemAsks, 'others'> & {
+  /** The asks' `askGroupKey`. */
+  groupKey: string;
+  item: ItemAsk['item'];
+}): ReactElement {
+  const waits = asks.length > 0 || (item !== undefined && itemIds.has(item.id));
   return (
-    <>
-      {groups.map(group => {
-        const { item, project } = group.first;
-        const waits = group.open.length > 0 || (item !== undefined && itemIds.has(item.id));
-        return (
-          <article
-            key={group.key}
-            ref={scrollToWhenLinked}
-            id={itemAsksAnchor(group.key)}
-            data-item-asks={group.key}
-            className="shrink-0 rounded border border-warning/40 bg-surface py-3 pl-4 pr-3"
+    <article
+      data-item-asks={groupKey}
+      className="shrink-0 rounded border border-warning/40 bg-surface py-3 pl-4 pr-3"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-console-10 font-semibold uppercase tracking-console-label text-warning">
+          Item
+        </span>
+        <span className="font-mono text-sm text-text-primary">{item?.key ?? 'Item not found'}</span>
+      </div>
+      {asks.map(ask => (
+        <OpenAsk
+          key={ask.ref}
+          ask={ask}
+          refusal={answerRefusals[ask.ref]}
+          onAnswered={onAnswered}
+        />
+      ))}
+      {answered.map(record => (
+        <AnsweredAskLine key={record.ask.ref} record={record} />
+      ))}
+      {waits ? null : (
+        <div className="mt-3 flex items-center gap-3 text-console-12 text-text-secondary">
+          <span>This item no longer waits on anyone.</span>
+          <button
+            type="button"
+            onClick={() => {
+              onDismissItem(groupKey);
+            }}
+            className="rounded border border-border px-2 py-0.5 text-console-11 text-text-tertiary hover:border-border-bright hover:bg-surface-hover hover:text-text-primary"
           >
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-console-10 font-semibold uppercase tracking-console-label text-warning">
-                Item
-              </span>
-              <span className="font-mono text-sm text-text-primary">
-                {item?.key ?? 'Item not found'}
-              </span>
-              {showProject && project !== null ? (
-                <span className="truncate text-console-11 text-text-secondary">
-                  · {project.name}
-                </span>
-              ) : null}
-            </div>
-            {group.open.map(ask => (
-              <OpenAsk
-                key={ask.ref}
-                ask={ask}
-                refusal={answerRefusals[ask.ref]}
-                onAnswered={onAnswered}
-              />
-            ))}
-            {group.answered.map(record => (
-              <AnsweredAskLine key={record.ask.ref} record={record} />
-            ))}
-            {waits ? null : (
-              <div className="mt-3 flex items-center gap-3 text-console-12 text-text-secondary">
-                <span>This item no longer waits on anyone.</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDismissItem(group.key);
-                  }}
-                  className="rounded border border-border px-2 py-0.5 text-console-11 text-text-tertiary hover:border-border-bright hover:bg-surface-hover hover:text-text-primary"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-          </article>
-        );
-      })}
-    </>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </article>
   );
-}
-
-/** A link from another page names an item's asks in the hash; the page scrolls inside itself. */
-function scrollToWhenLinked(element: HTMLElement | null): void {
-  if (element !== null && window.location.hash === `#${element.id}`)
-    element.scrollIntoView({ block: 'start' });
 }
 
 /** Records the answer to an ask and refreshes the attention list. */
@@ -189,7 +143,7 @@ function AskedIn({ ask }: { ask: ItemAsk }): ReactElement | null {
   return (
     <p className="mt-1 text-console-11 text-text-tertiary">
       Asked by{' '}
-      <Link className="underline" to={`/console/r/${ask.askedIn.runId}`}>
+      <Link className="underline" to={runDetailPath({ id: ask.askedIn.runId, projectId: null })}>
         {ask.askedIn.workflow}
       </Link>
     </p>

@@ -23,7 +23,12 @@ import { executeWorkflow, type ExecuteWorkflowOptions } from '../executor';
 import { resolveWorkflow } from '../graph-plan';
 import type { ResolvedWorkflow, WorkflowDefinition, WorkflowRun } from '../schemas';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
-import type { IWorkflowStore, ObservabilityEventInput, PersistedNodeOutput } from '../store';
+import type {
+  CheckoutClaimedRun,
+  IWorkflowStore,
+  ObservabilityEventInput,
+  PersistedNodeOutput,
+} from '../store';
 import { workflowStoreDouble } from '../test-utils';
 import { substituteWorkflowVariables } from '../workflow-variables';
 
@@ -81,19 +86,11 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   parseOwnerRepo: mock(realStorage.parseOwnerRepo),
   resolveRepoProjectIdentity: mock(realStorage.resolveRepoProjectIdentity),
-  getRunArtifactsPath: mock(() => '/tmp/artifacts'),
-  getProjectLogsPath: mock(() => '/tmp/logs'),
-  getProjectArtifactsPath: mock(() => '/tmp/artifacts-root'),
   resolveProjectStorageKey: mock(realStorage.resolveProjectStorageKey),
   getProjectStoragePaths: mock(fakeGetProjectStoragePaths),
   getStoragePathsForRoot: mock(realGetStoragePathsForRoot),
   isInsideArchonHome: mock((candidate: string) => candidate.startsWith(WS)),
   slugifyFolderName: mock((name: string) => name),
-  getFolderRunArtifactsPath: mock(
-    (slug: string, runId: string) => `/tmp/_folder/${slug}/artifacts/runs/${runId}`
-  ),
-  getFolderProjectLogsPath: mock((slug: string) => `/tmp/_folder/${slug}/logs`),
-  getFolderProjectArtifactsPath: mock((slug: string) => `/tmp/_folder/${slug}/artifacts`),
   getScopeArtifactsPath: mock((root: string, wf: string, scope: string) =>
     join(root, 'scopes', wf, scope)
   ),
@@ -105,6 +102,7 @@ mock.module('@archon/paths', () => ({
 export const mockGetDefaultBranch = mock(async () => 'main');
 export const mockGetDefaultRemote = mock(async (): Promise<string | null> => 'origin');
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,
   toRepoPath: mock((p: string) => p),
@@ -184,11 +182,11 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       listUnfinishedRuns: mock(async () => []),
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
-      getActiveWorkflowRunByPath: mock(async () => null),
       findChildRuns: mock(async () => []),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
-      claimPendingWorkflowRun: mock(async () => makeRun()),
+      listCheckoutPaths: mock(async () => []),
+      claimPendingWorkflowRun: mock(async () => ({ ...makeRun(), checkoutShared: false })),
       pendingRunSlotFull: mock(async () => false),
       recordWorkflowRunCheckoutBaseline: mock(
         async (_id: string, baseline: CheckoutObservation) => baseline
@@ -346,9 +344,9 @@ export function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 
 /** The options that continue `run` with these nodes already completed. */
 export function resumeOf(
-  run: WorkflowRun,
+  run: CheckoutClaimedRun,
   completed: [string, PersistedNodeOutput][] = []
-): { preCreatedRun: WorkflowRun; priorCompletedNodes: Map<string, PersistedNodeOutput> } {
+): { preCreatedRun: CheckoutClaimedRun; priorCompletedNodes: Map<string, PersistedNodeOutput> } {
   return { preCreatedRun: run, priorCompletedNodes: new Map(completed) };
 }
 

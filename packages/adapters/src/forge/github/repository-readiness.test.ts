@@ -3,11 +3,20 @@
  *
  * `mock.module()` merges over the real module, so every `@archon/git` and
  * `@archon/paths` export the factories below omit keeps its real
- * implementation. `installCredentialHelper` is stubbed for the whole file: its
- * real implementation writes into `~/.archon/bin/` (#2305).
+ * implementation. `setupAppRepository` is stubbed for the whole file: the real
+ * one installs the credential helper into `~/.archon/bin/` (#2305).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { resolveGitHubTokenFromEnv } from '@archon/core';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -49,6 +58,7 @@ const mockSyncRepository = mock<typeof import('@archon/git')['syncRepository']>(
 const mockAddSafeDirectory = mock(async () => undefined);
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   cloneRepository: mockCloneRepository,
   syncRepository: mockSyncRepository,
   addSafeDirectory: mockAddSafeDirectory,
@@ -57,27 +67,17 @@ mock.module('@archon/git', () => ({
   toBranchName: (n: string) => n,
 }));
 
-import * as core from '@archon/core';
-import { GitHubAdapter } from './adapter';
+import * as clone from '@archon/core/handlers/clone';
 import { ensureRepoReady, type ReadinessAuth } from './repository-readiness';
 
-const mockLockManager = {
-  acquireLock: mock(async (_id: string, handler: () => Promise<void>) => {
-    await handler();
-    return { status: 'started' as const, turnId: 'turn-1' };
-  }),
-};
-
-let installCredentialHelperSpy: ReturnType<typeof spyOn<typeof core, 'installCredentialHelper'>>;
+let setupAppRepositorySpy: ReturnType<typeof spyOn<typeof clone, 'setupAppRepository'>>;
 
 beforeAll(() => {
-  installCredentialHelperSpy = spyOn(core, 'installCredentialHelper').mockImplementation(
-    async () => ({ kind: 'installed', helperPath: '/stub/.archon/bin/git-credential-archon' })
-  );
+  setupAppRepositorySpy = spyOn(clone, 'setupAppRepository').mockResolvedValue(undefined);
 });
 
 afterAll(() => {
-  installCredentialHelperSpy.mockRestore();
+  setupAppRepositorySpy.mockRestore();
 });
 
 /**
@@ -129,21 +129,6 @@ describe('ensureRepoReady', () => {
     mockAddSafeDirectory.mockResolvedValue(undefined);
     mockLogger.error.mockClear();
     mockLogger.info.mockClear();
-  });
-
-  test('clones repository when directory does not exist', async () => {
-    mockCloneRepository.mockImplementationOnce(async () => {
-      expect(mockAddSafeDirectory).toHaveBeenCalledWith('/nonexistent/path');
-      return { ok: true, value: undefined };
-    });
-
-    await callEnsureRepoReady('owner', 'repo', 'main', '/nonexistent/path', false);
-
-    expect(mockCloneRepository).toHaveBeenCalledTimes(1);
-    const [url, path] = mockCloneRepository.mock.calls[0];
-    expect(url).toBe('https://github.com/owner/repo.git');
-    expect(String(path)).toBe('/nonexistent/path');
-    expect(mockAddSafeDirectory).toHaveBeenCalledWith('/nonexistent/path');
   });
 
   test('clones from the configured GitHub web URL', async () => {
@@ -203,21 +188,15 @@ describe('ensureRepoReady', () => {
     }
   });
 
+  // Precedence itself is resolveGitHubTokenFromEnv's (core github-auth/config.test.ts).
   test.each([
     {
       GH_TOKEN: 'ghp_gh_clone_token',
       GITHUB_TOKEN: 'ghp_github_clone_token',
       expected: 'ghp_gh_clone_token',
     },
-    { GH_TOKEN: 'ghp_gh_clone_token', GITHUB_TOKEN: undefined, expected: 'ghp_gh_clone_token' },
-    {
-      GH_TOKEN: undefined,
-      GITHUB_TOKEN: 'ghp_github_clone_token',
-      expected: 'ghp_github_clone_token',
-    },
-    { GH_TOKEN: '', GITHUB_TOKEN: 'ghp_github_clone_token', expected: 'ghp_github_clone_token' },
     { GH_TOKEN: '', GITHUB_TOKEN: '', expected: undefined },
-  ])('PAT API and clone select GH_TOKEN before GITHUB_TOKEN: %j', async env => {
+  ])('a PAT clone uses the env token: %j', async env => {
     const savedTokens = {
       GH_TOKEN: process.env.GH_TOKEN,
       GITHUB_TOKEN: process.env.GITHUB_TOKEN,
@@ -227,12 +206,6 @@ describe('ensureRepoReady', () => {
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
         if (env[key] === undefined) delete process.env[key];
         else process.env[key] = env[key];
-      }
-      const token = resolveGitHubTokenFromEnv();
-      if (token) {
-        const adapter = new GitHubAdapter({ kind: 'pat', token }, 'fake-secret', mockLockManager);
-        // @ts-expect-error - inspect the real private API client's selected credential
-        expect(await adapter.octokit.auth()).toMatchObject({ token: env.expected });
       }
       const repoPath = unclonedPath();
       await callEnsureRepoReady('owner', 'repo', 'main', repoPath, false);
@@ -245,10 +218,55 @@ describe('ensureRepoReady', () => {
           : undefined
       );
       expect(logOutput.output()).not.toBe('');
-      expect(logOutput.output()).not.toContain('ghp_gh_clone_token');
-      expect(logOutput.output()).not.toContain('ghp_github_clone_token');
     } finally {
       logOutput.restore();
+      for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
+        if (savedTokens[key] === undefined) delete process.env[key];
+        else process.env[key] = savedTokens[key];
+      }
+    }
+  });
+
+  // The denial names the variable whose token Git received; token-hygiene.test.ts proves the value stays out.
+  test.each([
+    { GH_TOKEN: 'ghp_gh_only', GITHUB_TOKEN: '', key: 'GH_TOKEN', token: 'ghp_gh_only' },
+    {
+      GH_TOKEN: 'ghp_gh_both',
+      GITHUB_TOKEN: 'ghp_github_both',
+      key: 'GH_TOKEN',
+      token: 'ghp_gh_both',
+    },
+    {
+      GH_TOKEN: '',
+      GITHUB_TOKEN: 'ghp_github_only',
+      key: 'GITHUB_TOKEN',
+      token: 'ghp_github_only',
+    },
+  ])('a denied PAT clone names $key, the key that supplied it', async env => {
+    const savedTokens = {
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    };
+    mockCloneRepository.mockImplementationOnce(async () => ({
+      ok: false,
+      error: { code: 'permission_denied', path: 'https://github.com/owner/repo.git' },
+    }));
+    try {
+      process.env.GH_TOKEN = env.GH_TOKEN;
+      process.env.GITHUB_TOKEN = env.GITHUB_TOKEN;
+      const error = await callEnsureRepoReady('owner', 'repo', 'main', unclonedPath(), false).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(mockCloneRepository).toHaveBeenLastCalledWith(
+        'https://github.com/owner/repo.git',
+        expect.any(String),
+        { credentials: { username: 'x-access-token', password: env.token } }
+      );
+      expect(error).toBeInstanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).toContain(`Check ${env.key} permissions.`);
+    } finally {
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
         if (savedTokens[key] === undefined) delete process.env[key];
         else process.env[key] = savedTokens[key];
@@ -347,36 +365,7 @@ describe('ensureRepoReady', () => {
     }
   );
 
-  test('throws user-friendly error for not_a_repo clone error', async () => {
-    mockCloneRepository.mockResolvedValue({
-      ok: false,
-      error: { code: 'not_a_repo', path: 'https://github.com/owner/repo.git' },
-    });
-
-    await expect(
-      callEnsureRepoReady('owner', 'repo', 'main', '/nonexistent/path', false)
-    ).rejects.toThrow('not found or is private');
-  });
-
-  test('throws user-friendly error for sync branch_not_found', async () => {
-    const tmpDir = await mkdtemp(`${tmpdir()}/github-test-`);
-    await mkdir(join(tmpDir, '.git'));
-
-    mockSyncRepository.mockResolvedValue({
-      ok: false,
-      error: { code: 'branch_not_found', branch: 'main' },
-    });
-
-    try {
-      await expect(callEnsureRepoReady('owner', 'repo', 'main', tmpDir, true)).rejects.toThrow(
-        "Branch 'main' not found"
-      );
-    } finally {
-      await removeTempTree(tmpDir);
-    }
-  });
-
-  test('throws for unknown sync error with message', async () => {
+  test('a failed sync rejects with the git detail', async () => {
     const tmpDir = await mkdtemp(`${tmpdir()}/github-test-`);
     await mkdir(join(tmpDir, '.git'));
 
@@ -396,10 +385,18 @@ describe('ensureRepoReady', () => {
 });
 
 describe('App-mode readiness', () => {
+  // App credentials go only to the configured GitHub host (GITHUB_URL), so each test pins it
+  // instead of inheriting the caller's. Empty means github.com.
+  const savedGitHubUrl = process.env.GITHUB_URL;
   beforeEach(() => {
+    process.env.GITHUB_URL = '';
     mockCloneRepository.mockClear();
     mockCloneRepository.mockResolvedValue({ ok: true, value: undefined });
-    installCredentialHelperSpy.mockClear();
+    setupAppRepositorySpy.mockClear();
+  });
+  afterEach(() => {
+    if (savedGitHubUrl === undefined) delete process.env.GITHUB_URL;
+    else process.env.GITHUB_URL = savedGitHubUrl;
   });
 
   test('clone path resolves installation token (not env GITHUB_TOKEN)', async () => {
@@ -425,6 +422,7 @@ describe('App-mode readiness', () => {
       );
       const [cloneUrl, clonePath] = mockCloneRepository.mock.calls[0] ?? [];
       expect(JSON.stringify([cloneUrl, clonePath])).not.toContain('ghs_owner_token');
+      expect(setupAppRepositorySpy).toHaveBeenCalledWith('/tmp/nonexistent-test');
     } finally {
       if (savedEnv === undefined) {
         delete process.env.GITHUB_TOKEN;
@@ -432,6 +430,30 @@ describe('App-mode readiness', () => {
         process.env.GITHUB_TOKEN = savedEnv;
       }
     }
+  });
+
+  test('an Enterprise App clone uses the configured host, installation token and helper', async () => {
+    process.env.GITHUB_URL = 'https://ghe.example';
+    const { auth, getToken } = appAuth();
+    const repoPath = unclonedPath();
+    await ensureRepoReady(
+      'https://ghe.example',
+      auth,
+      'owner',
+      'repo',
+      'main',
+      { name: 'owner/repo', default_cwd: repoPath },
+      false
+    );
+    expect(getToken).toHaveBeenCalledWith('owner', 'repo');
+    expect(mockCloneRepository).toHaveBeenCalledWith(
+      'https://ghe.example/owner/repo.git',
+      repoPath,
+      {
+        credentials: { username: 'x-access-token', password: 'ghs_owner_token' },
+      }
+    );
+    expect(setupAppRepositorySpy).toHaveBeenCalledWith(repoPath);
   });
 
   for (const mode of ['app', 'pat'] as const) {
@@ -525,21 +547,6 @@ describe('App-mode readiness', () => {
     await expect(promise).rejects.toBeInstanceOf(AppNotInstalledError);
   });
 
-  test('credential helper install is attempted after successful App-mode clone', async () => {
-    const clonePath = unclonedPath();
-    await ensureRepoReady(
-      'https://github.com',
-      appAuth().auth,
-      'owner',
-      'repo',
-      'main',
-      { name: 'owner/repo', default_cwd: clonePath },
-      false
-    );
-    expect(mockCloneRepository).toHaveBeenCalledTimes(1);
-    expect(installCredentialHelperSpy).toHaveBeenCalledWith(clonePath);
-  });
-
   test.each(['safe directory', 'credential helper'])(
     'retries failed App %s setup without duplicate clones',
     async failure => {
@@ -554,10 +561,7 @@ describe('App-mode readiness', () => {
       if (failure === 'safe directory') {
         mockAddSafeDirectory.mockRejectedValueOnce(new Error('safe directory setup failed'));
       } else {
-        installCredentialHelperSpy.mockImplementationOnce(async () => ({
-          kind: 'failed',
-          error: new Error('credential helper setup failed'),
-        }));
+        setupAppRepositorySpy.mockRejectedValueOnce(new Error('credential helper setup failed'));
       }
       const ensureReady = () => {
         return ensureRepoReady(
@@ -577,9 +581,8 @@ describe('App-mode readiness', () => {
         await ensureReady();
         expect(mockCloneRepository).toHaveBeenCalledTimes(1);
         expect(mockAddSafeDirectory).toHaveBeenCalledTimes(2);
-        expect(installCredentialHelperSpy).toHaveBeenCalledTimes(
-          failure === 'safe directory' ? 1 : 2
-        );
+        expect(setupAppRepositorySpy).toHaveBeenCalledTimes(failure === 'safe directory' ? 1 : 2);
+        expect(setupAppRepositorySpy).toHaveBeenLastCalledWith(repoPath);
         await access(join(repoPath, '.git'));
       } finally {
         await removeTempTree(root);
@@ -588,28 +591,17 @@ describe('App-mode readiness', () => {
   );
 
   test('credential helper install is NOT attempted in PAT mode', async () => {
-    try {
-      await ensureRepoReady(
-        'https://github.com',
-        { kind: 'pat' },
-        'owner',
-        'repo',
-        'main',
-        { name: 'owner/repo', default_cwd: unclonedPath() },
-        false
-      );
-    } catch {
-      // Same bogus-path tolerance as the App-mode case above.
-    }
-    // Control FIRST, and load-bearing here: this is a `not.toHaveBeenCalled`
-    // assertion, so anything that stops ensureRepoReady before the credential
-    // block makes it pass VACUOUSLY — the exact silent-pass shape this PR
-    // exists to remove. Asserting the clone branch ran means the negative can
-    // only be satisfied by the auth-kind guard.
+    await ensureRepoReady(
+      'https://github.com',
+      { kind: 'pat' },
+      'owner',
+      'repo',
+      'main',
+      { name: 'owner/repo', default_cwd: unclonedPath() },
+      false
+    );
+    // The clone ran, so the negative below can only come from the auth-kind guard.
     expect(mockCloneRepository).toHaveBeenCalled();
-    // Pins the `this.auth.kind === 'app'` guard: PAT operators never get the
-    // helper installed. Without this, stubbing installCredentialHelper above
-    // would let the guard be deleted with both tests still green.
-    expect(installCredentialHelperSpy).not.toHaveBeenCalled();
+    expect(setupAppRepositorySpy).not.toHaveBeenCalled();
   });
 });

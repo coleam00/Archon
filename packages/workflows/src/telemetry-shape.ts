@@ -18,7 +18,7 @@ import {
 import { expandWorkflowIncludes } from './include-expander';
 import { collectFileBackedCommandNames } from './command-file';
 import { resolveEmbeddedPackagedCommand } from './packaged-command';
-import { commandContent } from './workflow-discovery/command-scan';
+import { includeCommandContent } from './workflow-discovery/command-scan';
 import type { IncludeCommandContent } from './compiled-command';
 import { parseBundledWorkflow } from './workflow-discovery/scopes';
 import {
@@ -28,7 +28,7 @@ import {
 } from './packaged-workflow';
 import type { DagNode } from './schemas/dag-node';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
-import { telemetryNodeType } from './telemetry-node-type';
+import { nodeTypeName } from './node-type-name';
 
 /** Every node, loop_group bodies included, with its path-qualified id. */
 function flattenNodes(nodes: readonly DagNode[], prefix = ''): { path: string; node: DagNode }[] {
@@ -72,7 +72,7 @@ export function describeWorkflowShape(workflow: ResolvedWorkflow): WorkflowShape
   const commands = new Set<string>();
   let promptChars = 0;
   for (const { node } of all) {
-    const type = telemetryNodeType(node);
+    const type = nodeTypeName(node);
     nodeCounts[type] = (nodeCounts[type] ?? 0) + 1;
     const command = commandOf(node);
     if (command !== undefined) commands.add(command);
@@ -98,7 +98,7 @@ function signatureOf(workflow: Pick<ResolvedWorkflow, 'nodes'>): string[] {
   return flattenNodes(workflow.nodes).map(({ path, node }) =>
     JSON.stringify([
       path,
-      telemetryNodeType(node),
+      nodeTypeName(node),
       [...(node.depends_on ?? [])].sort(),
       commandOf(node) ??
         inlinePromptOf(node) ??
@@ -166,7 +166,7 @@ function collectBundledCommands(
         name,
         packaged === null
           ? null
-          : commandContent(resolveEmbeddedPackagedCommand(packaged), packaged)
+          : includeCommandContent(name, resolveEmbeddedPackagedCommand(packaged))
       );
     }
   }

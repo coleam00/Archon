@@ -42,21 +42,17 @@ test('linkFiles is refused on Windows only, and an empty list is not', () => {
 // POSIX symlink semantics; Windows never links (assertLinkFilesSupported).
 describe.skipIf(process.platform === 'win32')('linkWorktreeFiles', () => {
   test('links an ignored path to the canonical repo, creating a missing source, and is idempotent', async () => {
-    await writeFile(join(worktree, '.gitignore'), '.serena/cache\n');
+    await writeFile(join(worktree, '.gitignore'), '..cache\n');
 
-    expect(await linkWorktreeFiles(canonical, worktree, ['.serena/cache/'])).toEqual([
-      '.serena/cache',
-    ]);
-    const link = join(worktree, '.serena', 'cache');
+    expect(await linkWorktreeFiles(canonical, worktree, ['..cache/'])).toEqual(['..cache']);
+    const link = join(worktree, '..cache');
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await realpath(link)).toBe(join(canonical, '.serena', 'cache'));
+    expect(await realpath(link)).toBe(join(canonical, '..cache'));
     await writeFile(join(link, 'index.db'), 'shared');
-    expect(await readFile(join(canonical, '.serena', 'cache', 'index.db'), 'utf8')).toBe('shared');
+    expect(await readFile(join(canonical, '..cache', 'index.db'), 'utf8')).toBe('shared');
 
-    expect(await linkWorktreeFiles(canonical, worktree, ['.serena/cache'])).toEqual([
-      '.serena/cache',
-    ]);
-    expect(await realpath(link)).toBe(join(canonical, '.serena', 'cache'));
+    expect(await linkWorktreeFiles(canonical, worktree, ['..cache'])).toEqual(['..cache']);
+    expect(await realpath(link)).toBe(join(canonical, '..cache'));
     expect(await git(worktree, 'status', '--porcelain')).toBe('?? .gitignore\n');
   });
 

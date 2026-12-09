@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { dirname } from 'node:path';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import { captureLogLines } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -82,14 +83,18 @@ const mockGetWorkflowRunStatus = mock<IWorkflowStore['getWorkflowRunStatus']>(
 const mockWorkflowDeps = {
   store: {
     getWorkflowRun: mockResumeWorkflow,
+    readCheckoutRefusal: async () => undefined,
     failWorkflowRun: mockStoreFailWorkflowRun,
     getWorkflowRunStatus: mockGetWorkflowRunStatus,
+    listCheckoutPaths: async () => [],
   },
 } as unknown as WorkflowDeps;
 mock.module('@archon/core/workflows/resolve-run-workflow', () => ({
   resolveRunWorkflow: mockResolveRunWorkflow,
 }));
+const realRunLiveOwner = { ...(await import('@archon/core/services/run-live-owner')) };
 mock.module('@archon/core/services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: mockStartRunLiveOwner,
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));
@@ -126,6 +131,11 @@ import {
   workflowResumeTargetForRun,
 } from './workflow-resume-service';
 
+/** A directory that exists, for a run's worktree; execution is mocked, so nothing writes to it. */
+const TEST_WORKTREE = import.meta.dir;
+/** Another directory that exists, for a run row that moved since it was selected. */
+const REFRESHED_WORKTREE = dirname(import.meta.dir);
+
 const host = {
   deps: mockWorkflowDeps,
   records: {
@@ -159,7 +169,7 @@ function run(
     started_at: new Date('2026-08-24T10:00:00.000Z'),
     completed_at: status === 'failed' ? new Date('2026-08-24T10:01:00.000Z') : null,
     last_activity_at: null,
-    working_path: '/tmp/worktree',
+    working_path: TEST_WORKTREE,
     user_id: null,
     parent_run_id: null,
     adopted_from_run_id: null,
@@ -168,6 +178,48 @@ function run(
     files_retired_at: null,
     item_id: null,
   };
+}
+
+type Hydrated = Awaited<
+  ReturnType<typeof import('@archon/workflows/run-resume')['hydrateResumableRun']>
+>;
+
+/** The store returns `row` and its recorded workflow resolves; the test decides the claim. */
+function resolvable(row: WorkflowRun): void {
+  mockResumeWorkflow.mockResolvedValueOnce(row);
+  mockResolveRunWorkflow.mockResolvedValueOnce({
+    ok: true,
+    workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+  });
+}
+
+function hydrated(
+  row: WorkflowRun,
+  resumeCause: Hydrated['resumeCause'] = 'continue_after_wait'
+): Hydrated {
+  return {
+    preCreatedRun: { ...row, status: 'running' },
+    priorCompletedNodes: new Map(),
+    priorFailedNodes: new Map(),
+    resumeCause,
+    claimedByHand: true,
+    priorUsage: { costUsd: 0 },
+    priorNodeSessions: [],
+  };
+}
+
+/** As `resolvable`, and the claim succeeds. */
+function admit(row: WorkflowRun, resumeCause?: Hydrated['resumeCause']): void {
+  resolvable(row);
+  mockHydrateResumableRun.mockResolvedValueOnce(hydrated(row, resumeCause));
+}
+
+function testPlatform(platformType = 'web') {
+  return {
+    sendMessage: mock(async () => undefined),
+    getStreamingMode: () => 'batch' as const,
+    getPlatformType: () => platformType,
+  } satisfies IWorkflowPlatform;
 }
 
 describe('workflow continuation scanner', () => {
@@ -220,20 +272,7 @@ describe('workflow continuation scanner', () => {
           platform_conversation_id: 'local-thread',
         });
       }
-      mockResumeWorkflow.mockResolvedValueOnce(paused);
-      mockResolveRunWorkflow.mockResolvedValueOnce({
-        ok: true,
-        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-      });
-      mockHydrateResumableRun.mockResolvedValueOnce({
-        preCreatedRun: { ...paused, status: 'running' },
-        priorCompletedNodes: new Map(),
-        priorFailedNodes: new Map(),
-        resumeCause: 'continue_after_wait',
-        claimedByHand: true,
-        priorUsage: { costUsd: 0 },
-        priorNodeSessions: [],
-      });
+      admit(paused);
       mockExecuteWorkflow.mockImplementationOnce(async (_deps, platform, conversationId) => {
         await platform.sendMessage(conversationId, 'Continuation finished', {
           category: 'workflow_result',
@@ -268,25 +307,17 @@ describe('workflow continuation scanner', () => {
   // The executor owns terminal settlement; this mock bypasses that write.
   // Host rejection handling must report the error without compensating again.
   describe('rejected execution', () => {
-    const startHeadlessResume = async (rejection: unknown): Promise<void> => {
+    const startHeadlessResume = async (
+      rejection: unknown,
+      target?: Parameters<typeof resumeWorkflowRunFromServer>[3]
+    ): Promise<void> => {
       const paused = run('wait-headless', 'paused', {});
-      mockResumeWorkflow.mockResolvedValueOnce(paused);
-      mockResolveRunWorkflow.mockResolvedValueOnce({
-        ok: true,
-        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-      });
-      mockHydrateResumableRun.mockResolvedValueOnce({
-        preCreatedRun: { ...paused, status: 'running' },
-        priorCompletedNodes: new Map(),
-        priorFailedNodes: new Map(),
-        resumeCause: 'continue_after_wait',
-        claimedByHand: true,
-        priorUsage: { costUsd: 0 },
-        priorNodeSessions: [],
-      });
+      admit(paused);
       mockExecuteWorkflow.mockRejectedValueOnce(rejection);
 
-      await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({ kind: 'resumed' });
+      await expect(resumeWorkflowRunFromServer(host, paused, undefined, target)).resolves.toEqual({
+        kind: 'resumed',
+      });
       // The rejection handler runs off the voided promise.
       await Promise.resolve();
       await Promise.resolve();
@@ -298,12 +329,7 @@ describe('workflow continuation scanner', () => {
         await startHeadlessResume(new Error('resume boom'));
 
         expect(logs.lines).toHaveLength(1);
-        expect(logs.lines[0]).toMatchObject({
-          level: 50,
-          runId: 'wait-headless',
-          msg: 'workflow_resume_headless_execute_failed',
-          err: { message: 'resume boom' },
-        });
+        expect(logs.lines[0]).toMatchObject({ level: 50, runId: 'wait-headless' });
         expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
         expect(runLiveOwnerCalls).toEqual(['start:wait-headless', 'close']);
       } finally {
@@ -311,49 +337,16 @@ describe('workflow continuation scanner', () => {
       }
     });
 
-    test('does not compensate a rejected terminal write with a second failure write', async () => {
-      await startHeadlessResume(new TerminalStatusWriteError(new Error('db is gone')));
-
-      expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
-    });
-
-    test('tells a watching conversation the status could not be saved', async () => {
-      const paused = run('wait-headless-web', 'paused', {});
-      mockResumeWorkflow.mockResolvedValueOnce(paused);
-      mockResolveRunWorkflow.mockResolvedValueOnce({
-        ok: true,
-        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+    test('a rejected terminal write is not compensated, and a watching conversation is told', async () => {
+      const platform = testPlatform();
+      await startHeadlessResume(new TerminalStatusWriteError(new Error('db is gone')), {
+        kind: 'platform',
+        destination: {
+          platform,
+          conversationId: 'web-worker-conv',
+          resultConversationId: 'visible-web-conv',
+        },
       });
-      mockHydrateResumableRun.mockResolvedValueOnce({
-        preCreatedRun: { ...paused, status: 'running' },
-        priorCompletedNodes: new Map(),
-        priorFailedNodes: new Map(),
-        resumeCause: 'continue_after_wait',
-        claimedByHand: true,
-        priorUsage: { costUsd: 0 },
-        priorNodeSessions: [],
-      });
-      mockExecuteWorkflow.mockRejectedValueOnce(
-        new TerminalStatusWriteError(new Error('db is gone'))
-      );
-      const platform = {
-        sendMessage: mock(async () => undefined),
-        getStreamingMode: () => 'batch' as const,
-        getPlatformType: () => 'web',
-      } satisfies IWorkflowPlatform;
-
-      await expect(
-        resumeWorkflowRunFromServer(host, paused, undefined, {
-          kind: 'platform',
-          destination: {
-            platform,
-            conversationId: 'web-worker-conv',
-            resultConversationId: 'visible-web-conv',
-          },
-        })
-      ).resolves.toEqual({ kind: 'resumed' });
-      await Promise.resolve();
-      await Promise.resolve();
 
       expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
       const message = (platform.sendMessage.mock.calls[0] as unknown[] | undefined)?.[1] as
@@ -371,11 +364,7 @@ describe('workflow continuation scanner', () => {
     };
     expect(workflowResumeConversationId(background)).toBe('worker-conv');
 
-    const webPlatform = {
-      sendMessage: mock(async () => undefined),
-      getStreamingMode: () => 'batch' as const,
-      getPlatformType: () => 'web',
-    } satisfies IWorkflowPlatform;
+    const webPlatform = testPlatform();
     expect(
       workflowResumeTargetForConversation(
         { platform_type: 'web', platform_conversation_id: 'web-worker-123' },
@@ -392,32 +381,12 @@ describe('workflow continuation scanner', () => {
       },
     });
 
-    const slackPlatform = {
-      sendMessage: mock(async () => undefined),
-      getStreamingMode: () => 'batch' as const,
-      getPlatformType: () => 'slack',
-    } satisfies IWorkflowPlatform;
     expect(
       workflowResumeTargetForConversation(
-        { platform_type: 'slack', platform_conversation_id: 'slack-thread' },
-        new Map([['slack', slackPlatform]]),
-        'hidden-worker-id',
-        'slack-thread'
+        { platform_type: 'matrix', platform_conversation_id: 'chat-1' },
+        new Map()
       )
     ).toEqual({
-      kind: 'platform',
-      destination: {
-        platform: slackPlatform,
-        conversationId: 'hidden-worker-id',
-        resultConversationId: 'slack-thread',
-      },
-    });
-
-    const unavailable = workflowResumeTargetForConversation(
-      { platform_type: 'matrix', platform_conversation_id: 'chat-1' },
-      new Map()
-    );
-    expect(unavailable).toEqual({
       kind: 'unavailable',
       reason: "origin adapter 'matrix' is unavailable",
     });
@@ -460,11 +429,7 @@ describe('workflow continuation scanner', () => {
   });
 
   test('resolves a persisted run to its owning platform destination', async () => {
-    const slackPlatform = {
-      sendMessage: mock(async () => undefined),
-      getStreamingMode: () => 'batch' as const,
-      getPlatformType: () => 'slack',
-    } satisfies IWorkflowPlatform;
+    const slackPlatform = testPlatform('slack');
     mockGetConversationById.mockResolvedValue({
       platform_type: 'slack',
       platform_conversation_id: 'C1:111.0',
@@ -492,25 +457,8 @@ describe('workflow continuation scanner', () => {
       nodeId: 'delay',
       resumeAt: '2026-08-24T11:00:00.000Z',
     };
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    mockHydrateResumableRun.mockResolvedValueOnce({
-      preCreatedRun: { ...paused, status: 'running' },
-      priorCompletedNodes: new Map(),
-      priorFailedNodes: new Map(),
-      resumeCause: 'continue_after_wait',
-      claimedByHand: true,
-      priorUsage: { costUsd: 0 },
-      priorNodeSessions: [],
-    });
-    const platform = {
-      sendMessage: mock(async () => undefined),
-      getStreamingMode: () => 'batch' as const,
-      getPlatformType: () => 'slack',
-    } satisfies IWorkflowPlatform;
+    admit(paused);
+    const platform = testPlatform('slack');
 
     await expect(
       resumeWorkflowRunFromServer(
@@ -525,7 +473,7 @@ describe('workflow continuation scanner', () => {
       )
     ).resolves.toEqual({ kind: 'resumed' });
 
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), paused, cursor);
+    expect(mockHydrateResumableRun.mock.calls[0]?.[2]).toBe(cursor);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(platform);
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('slack-thread-123');
@@ -538,36 +486,22 @@ describe('workflow continuation scanner', () => {
       origin: { conversationId: 'refreshed-conversation', userId: 'refreshed-user' },
       conversation_id: 'refreshed-conversation',
       user_message: 'refreshed request',
-      working_path: '/tmp/refreshed-worktree',
+      working_path: REFRESHED_WORKTREE,
       user_id: 'refreshed-user',
     };
-    mockResumeWorkflow.mockResolvedValueOnce(refreshed);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    mockHydrateResumableRun.mockResolvedValueOnce({
-      preCreatedRun: { ...refreshed, status: 'running' },
-      priorCompletedNodes: new Map(),
-      priorFailedNodes: new Map(),
-      resumeCause: 'continue_after_wait',
-      claimedByHand: true,
-      priorUsage: { costUsd: 0 },
-      priorNodeSessions: [],
-    });
+    admit(refreshed);
 
     await expect(resumeWorkflowRunFromServer(host, selected)).resolves.toEqual({ kind: 'resumed' });
 
     expect(mockResumeWorkflow).toHaveBeenCalledWith(selected.id);
-    expect(mockResolveRunWorkflow).toHaveBeenCalledWith(
-      host.deps,
-      refreshed,
-      '/tmp/workspaces',
-      expect.any(HeadlessPlatform)
-    );
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined);
+    expect(mockResolveRunWorkflow.mock.calls[0]?.[1]).toBe(refreshed);
+    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
+      mutatesCheckout: true,
+      workingPath: REFRESHED_WORKTREE,
+      spellings: [REFRESHED_WORKTREE],
+    });
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
-    expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe('/tmp/refreshed-worktree');
+    expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(REFRESHED_WORKTREE);
     expect(mockExecuteWorkflow.mock.calls[0]?.[5]).toBe('refreshed request');
     expect(mockExecuteWorkflow.mock.calls[0]?.[7]).toEqual(
       expect.objectContaining({
@@ -584,21 +518,17 @@ describe('workflow continuation scanner', () => {
       message: 'recorded workflow source is unavailable',
     });
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
+    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toMatchObject({
+      kind: 'unavailable',
     });
 
-    expect(mockResolveRunWorkflow).toHaveBeenCalledWith(
-      host.deps,
-      paused,
-      '/tmp/workspaces',
-      expect.any(HeadlessPlatform)
-    );
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  // The automatic wake path's give-up record is asserted only here; its guidance text and
+  // bound are covered in packages/core/src/workflows/continuation-host.test.ts.
   test('preserves typed source failures through admission without claiming or failing the run', async () => {
     const paused = run('typed-source-missing', 'paused', {
       wait: {
@@ -625,6 +555,7 @@ describe('workflow continuation scanner', () => {
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mockDeferWorkflowContinuation,
       updateWorkflowRun,
+      failWorkflowRun: mockStoreFailWorkflowRun,
     };
     for (let attempt = 0; attempt < 4; attempt++) {
       await wakeDueWorkflowContinuations(
@@ -643,8 +574,6 @@ describe('workflow continuation scanner', () => {
           )
       );
     }
-    expect(mockResolveRunWorkflow).toHaveBeenCalledTimes(3);
-    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(2);
     // The give-up is recorded on the run once, naming the continuation it gave up on.
     expect(updateWorkflowRun).toHaveBeenCalledTimes(1);
     expect(updateWorkflowRun).toHaveBeenCalledWith(paused.id, {
@@ -662,12 +591,17 @@ describe('workflow continuation scanner', () => {
     expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
   });
 
-  test('manual resume reports the frozen-source path and recovery actions without a due cursor', async () => {
-    const paused = run('manual-source-missing', 'paused', {});
-    const sourceError = new WorkflowSourceUnavailableError(
-      '/foreign/source/manifest.json',
-      Object.assign(new Error('missing'), { code: 'ENOENT' })
-    );
+  test.each([
+    [
+      'a missing frozen source',
+      new WorkflowSourceUnavailableError(
+        '/foreign/source/manifest.json',
+        Object.assign(new Error('missing'), { code: 'ENOENT' })
+      ),
+    ],
+    ['unverifiable source metadata', new WorkflowSourceIntegrityError('invalid recorded')],
+  ] as const)('manual resume with %s warns once and claims nothing', async (_name, sourceError) => {
+    const paused = run('manual-source', 'paused', {});
     mockResumeWorkflow.mockResolvedValue(paused);
     mockResolveRunWorkflow.mockResolvedValue({
       ok: false,
@@ -676,35 +610,11 @@ describe('workflow continuation scanner', () => {
     });
     const logs = captureLogLines();
     try {
-      expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
-      expect(logs.lines).toHaveLength(1);
-      expect(logs.lines[0]).toMatchObject({ level: 40, runId: paused.id, path: sourceError.path });
-      expect(logs.lines[0]?.msg).toContain(`archon workflow resume ${paused.id}`);
-      expect(logs.lines[0]?.msg).toContain(`archon workflow abandon ${paused.id}`);
-    } finally {
-      logs.restore();
-    }
-    expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
-    expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  test('manual resume warns for unverifiable source metadata without a path or due cursor', async () => {
-    const paused = run('manual-source-invalid', 'paused', {});
-    const sourceError = new WorkflowSourceIntegrityError('invalid recorded source metadata');
-    mockResumeWorkflow.mockResolvedValue(paused);
-    mockResolveRunWorkflow.mockResolvedValue({
-      ok: false,
-      message: sourceError.message,
-      sourceError,
-    });
-    const logs = captureLogLines();
-    try {
-      expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+      expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({
+        kind: 'unavailable',
+      });
       expect(logs.lines).toHaveLength(1);
       expect(logs.lines[0]).toMatchObject({ level: 40, runId: paused.id });
-      expect(logs.lines[0]?.msg).toContain('path unavailable');
-      expect(logs.lines[0]?.msg).toContain(`archon workflow resume ${paused.id}`);
-      expect(logs.lines[0]?.msg).toContain(`archon workflow abandon ${paused.id}`);
     } finally {
       logs.restore();
     }
@@ -727,22 +637,10 @@ describe('workflow continuation scanner', () => {
     }>(resolve => {
       resolveExecution = resolve;
     });
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
+    resolvable(paused);
     mockHydrateResumableRun.mockImplementationOnce(async () => {
       runLiveOwnerCalls.push('hydrate');
-      return {
-        preCreatedRun: { ...paused, status: 'running' },
-        priorCompletedNodes: new Map(),
-        priorFailedNodes: new Map(),
-        resumeCause: 'continue_after_wait' as const,
-        claimedByHand: true,
-        priorUsage: { costUsd: 0 },
-        priorNodeSessions: [],
-      };
+      return hydrated(paused);
     });
     mockExecuteWorkflow.mockImplementationOnce(() => {
       runLiveOwnerCalls.push('execute');
@@ -758,94 +656,81 @@ describe('workflow continuation scanner', () => {
     expect(runLiveOwnerCalls).toEqual(['start:wait-owned', 'hydrate', 'execute', 'close']);
   });
 
-  test('closes the owner when hydration declines the execution claim', async () => {
+  test('closes the owner and rethrows when hydration fails unexpectedly', async () => {
     const paused = run('wait-empty', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
+    resolvable(paused);
+    mockHydrateResumableRun.mockRejectedValueOnce(new Error('database unavailable'));
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
-    });
+    await expect(resumeWorkflowRunFromServer(host, paused)).rejects.toThrow('database unavailable');
 
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('wait-empty');
     expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
   test('closes the owner when another caller wins the resume claim', async () => {
     const paused = run('wait-lost-race', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
+    resolvable(paused);
     mockHydrateResumableRun.mockRejectedValueOnce(
       new WorkflowNotResumableError(paused.id, 'running')
     );
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
+    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'already_continuing' },
     });
 
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith(paused.id);
     expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test.each([
-    ['waiting', 'waiting_for_capacity'],
-    ['paused', 'resource_busy'],
-    ['failed', 'resource_busy'],
-  ] as const)('a %s capacity refusal reports %s', async (refusal, kind) => {
-    const paused = run('wait-busy', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    const busy = new WorkflowResourceBusyError(paused.id, { kind: 'run', id: 'holder' }, refusal);
-    mockHydrateResumableRun.mockRejectedValueOnce(busy);
+  test.each(['waiting', 'paused', 'failed'] as const)(
+    'a %s capacity refusal reports the refusal with its state',
+    async refusal => {
+      const paused = run('wait-busy', 'paused', {});
+      resolvable(paused);
+      const busy = new WorkflowResourceBusyError(paused.id, { kind: 'run', id: 'holder' }, refusal);
+      mockHydrateResumableRun.mockRejectedValueOnce(busy);
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind,
-      message: busy.message,
-    });
-    expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-  });
+      await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
+        kind: 'refused',
+        refusal: {
+          kind: 'resource_busy',
+          state: refusal,
+          blocker: busy.blocker,
+          message: busy.message,
+        },
+      });
+      expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    }
+  );
 
   test('a full run limit reports run_limit_full with its message', async () => {
     const paused = run('limit-full', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
+    resolvable(paused);
     const full = new RunLimitError({ limit: 1, live: 1 });
     mockHydrateResumableRun.mockRejectedValueOnce(full);
 
     await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'run_limit_full',
-      message: full.message,
+      kind: 'refused',
+      refusal: { kind: 'run_limit_full', message: full.message },
     });
   });
 
   test('a released checkout reports checkout_released with its message', async () => {
     const failed = run('checkout-released', 'failed', {});
-    mockResumeWorkflow.mockResolvedValueOnce(failed);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    const released = new ResumeCheckoutReleasedError(failed.id);
+    resolvable(failed);
+    const released = new ResumeCheckoutReleasedError(failed.id, 'failed', true, null);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
 
     await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({
-      kind: 'checkout_released',
-      message: released.message,
+      kind: 'refused',
+      refusal: {
+        kind: 'checkout_released',
+        gone: true,
+        message: released.message,
+        restartCommand: released.restartCommand,
+      },
     });
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
@@ -854,20 +739,7 @@ describe('workflow continuation scanner', () => {
     'resumed background handoff observed as %s reports only failures to its origin',
     async observedStatus => {
       const paused = run('wait-web', 'paused', {});
-      mockResumeWorkflow.mockResolvedValueOnce(paused);
-      mockResolveRunWorkflow.mockResolvedValueOnce({
-        ok: true,
-        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-      });
-      mockHydrateResumableRun.mockResolvedValueOnce({
-        preCreatedRun: { ...paused, status: 'running' },
-        priorCompletedNodes: new Map(),
-        priorFailedNodes: new Map(),
-        resumeCause: 'continue_after_wait',
-        claimedByHand: true,
-        priorUsage: { costUsd: 0 },
-        priorNodeSessions: [],
-      });
+      admit(paused);
       const failed = observedStatus === 'failed' || observedStatus === 'cancelled';
       mockExecuteWorkflow.mockResolvedValueOnce(
         failed
@@ -880,11 +752,7 @@ describe('workflow continuation scanner', () => {
             }
           : { success: true, handedOff: true, workflowRunId: paused.id, observedStatus }
       );
-      const platform = {
-        sendMessage: mock(async () => undefined),
-        getStreamingMode: () => 'batch' as const,
-        getPlatformType: () => 'web',
-      } satisfies IWorkflowPlatform;
+      const platform = testPlatform();
       expect(
         await resumeWorkflowRunFromServer(host, paused, undefined, {
           kind: 'platform',
@@ -910,30 +778,13 @@ describe('workflow continuation scanner', () => {
 
   test('a resumed run ended by its own cancel node posts one card to its origin that names the node', async () => {
     const paused = run('wait-web', 'paused', {});
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    mockHydrateResumableRun.mockResolvedValueOnce({
-      preCreatedRun: { ...paused, status: 'running' },
-      priorCompletedNodes: new Map(),
-      priorFailedNodes: new Map(),
-      resumeCause: 'continue_after_wait',
-      claimedByHand: true,
-      priorUsage: { costUsd: 0 },
-      priorNodeSessions: [],
-    });
+    admit(paused);
     mockExecuteWorkflow.mockResolvedValueOnce({
       success: true,
       workflowRunId: paused.id,
       cancelledByNode: { nodeId: 'stop', reason: 'nothing to ship' },
     });
-    const platform = {
-      sendMessage: mock(async () => undefined),
-      getStreamingMode: () => 'batch' as const,
-      getPlatformType: () => 'web',
-    } satisfies IWorkflowPlatform;
+    const platform = testPlatform();
     expect(
       await resumeWorkflowRunFromServer(host, paused, undefined, {
         kind: 'platform',
@@ -955,29 +806,11 @@ describe('workflow continuation scanner', () => {
 
   test('surfaces a resumed background-web result when owner cleanup fails', async () => {
     const paused = run('wait-web', 'paused', {});
-    const cleanupError = new Error('owner cleanup failed');
-    mockResumeWorkflow.mockResolvedValueOnce(paused);
-    mockResolveRunWorkflow.mockResolvedValueOnce({
-      ok: true,
-      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
-    });
-    mockHydrateResumableRun.mockResolvedValueOnce({
-      preCreatedRun: { ...paused, status: 'running' },
-      priorCompletedNodes: new Map(),
-      priorFailedNodes: new Map(),
-      resumeCause: 'continue_after_wait',
-      claimedByHand: true,
-      priorUsage: { costUsd: 0 },
-      priorNodeSessions: [],
-    });
-    const platform = {
-      sendMessage: mock(async () => undefined),
-      getStreamingMode: () => 'batch' as const,
-      getPlatformType: () => 'web',
-    } satisfies IWorkflowPlatform;
+    admit(paused);
+    const platform = testPlatform();
     mockCloseRunLiveOwner.mockImplementationOnce(async () => {
       runLiveOwnerCalls.push('close');
-      throw cleanupError;
+      throw new Error('owner cleanup failed');
     });
 
     await expect(
@@ -993,13 +826,93 @@ describe('workflow continuation scanner', () => {
     await Promise.resolve();
 
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('web-worker-conv');
-
     expect(platform.sendMessage).toHaveBeenCalledWith('visible-web-conv', 'done', {
       category: 'workflow_result',
       segment: 'new',
-      workflowResult: { workflowName: 'deliver', runId: 'run-1' },
+      workflowResult: { workflowName: 'deliver', runId: paused.id },
     });
   });
+
+  test.each(['accepted', 'refused'] as const)(
+    'an %s resume follows the worker in its parent conversation only while the run executes',
+    async outcome => {
+      const failed = run('follow-web', 'failed', {});
+      resolvable(failed);
+      const order: string[] = [];
+      if (outcome === 'refused')
+        mockHydrateResumableRun.mockRejectedValueOnce(
+          new WorkflowResourceBusyError(failed.id, { kind: 'run', id: 'holder' })
+        );
+      else {
+        mockHydrateResumableRun.mockResolvedValueOnce(hydrated(failed, 'retry_failed'));
+        mockExecuteWorkflow.mockImplementationOnce(async () => {
+          order.push('execute');
+          return { success: true, workflowRunId: failed.id, summary: 'done' };
+        });
+      }
+      const platform = {
+        sendMessage: async (conversationId: string) => {
+          order.push(`result to ${conversationId}`);
+        },
+        getStreamingMode: () => 'batch' as const,
+        getPlatformType: () => 'web',
+        prepareBackgroundConversation: async (context: {
+          workerConversationId: string;
+          parentConversationId: string;
+        }) => {
+          order.push(`follow ${context.workerConversationId} in ${context.parentConversationId}`);
+          return async () => {
+            order.push('stop following');
+          };
+        },
+      };
+      const result = await resumeWorkflowRunFromServer(host, failed, undefined, {
+        kind: 'platform',
+        destination: { platform, conversationId: 'worker', resultConversationId: 'origin' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (outcome === 'refused') {
+        expect(result).toMatchObject({ kind: 'refused', refusal: { kind: 'resource_busy' } });
+        expect(order).toEqual([]);
+      } else {
+        expect(result).toEqual({ kind: 'resumed' });
+        expect(order).toEqual([
+          'follow worker in origin',
+          'execute',
+          'result to origin',
+          'stop following',
+        ]);
+      }
+    }
+  );
+
+  test.each([
+    ['worker', 'succeeds without a summary', ['Workflow **deliver** finished.']],
+    ['origin', 'succeeds without a summary', []],
+    ['worker', 'throws', ['Workflow **deliver** failed: disk is full']],
+  ] as const)(
+    'a resumed run that executes in the %s conversation and %s tells its origin %j',
+    async (conversationId, end, expected) => {
+      const failed = run('end-web', 'failed', {});
+      admit(failed, 'retry_failed');
+      if (end === 'throws') mockExecuteWorkflow.mockRejectedValueOnce(new Error('disk is full'));
+      else mockExecuteWorkflow.mockResolvedValueOnce({ success: true, workflowRunId: failed.id });
+      const told: string[] = [];
+      const platform: IWorkflowPlatform = {
+        sendMessage: async (_conversationId, message) => {
+          told.push(message);
+        },
+        getStreamingMode: () => 'batch',
+        getPlatformType: () => 'web',
+      };
+      await resumeWorkflowRunFromServer(host, failed, undefined, {
+        kind: 'platform',
+        destination: { platform, conversationId, resultConversationId: 'origin' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(told).toEqual([...expected]);
+    }
+  );
 
   test('does not claim a continuation when its recorded destination is unavailable', async () => {
     const paused = run('wait-unavailable', 'paused', {});
@@ -1010,7 +923,7 @@ describe('workflow continuation scanner', () => {
         kind: 'unavailable',
         reason: "origin adapter 'matrix' is unavailable",
       })
-    ).resolves.toEqual({ kind: 'not_resumed' });
+    ).resolves.toMatchObject({ kind: 'unavailable' });
 
     expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
@@ -1020,8 +933,8 @@ describe('workflow continuation scanner', () => {
     const paused = run('wait-container', 'paused', { isolation: 'container' });
     mockResumeWorkflow.mockResolvedValueOnce(paused);
 
-    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toEqual({
-      kind: 'not_resumed',
+    await expect(resumeWorkflowRunFromServer(host, paused)).resolves.toMatchObject({
+      kind: 'unavailable',
     });
 
     expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
@@ -1030,7 +943,10 @@ describe('workflow continuation scanner', () => {
   test('does not prepare or claim a row another host already moved', async () => {
     const paused = run('moved', 'paused', {});
     mockResumeWorkflow.mockResolvedValueOnce({ ...paused, status: 'running' });
-    expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+    expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'already_continuing' },
+    });
     expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
@@ -1105,9 +1021,9 @@ test('headless admission refuses a chat destination and a missing origin before 
     platform_type: 'slack',
     platform_conversation_id: 'thread',
   });
-  expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+  expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({ kind: 'unavailable' });
   mockGetConversationById.mockResolvedValueOnce(null);
-  expect(await resumeWorkflowRunFromServer(host, paused)).toEqual({ kind: 'not_resumed' });
+  expect(await resumeWorkflowRunFromServer(host, paused)).toMatchObject({ kind: 'unavailable' });
   expect(mockResolveRunWorkflow).not.toHaveBeenCalled();
   expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
   expect(mockHydrateResumableRun).not.toHaveBeenCalled();

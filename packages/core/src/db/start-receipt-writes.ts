@@ -87,8 +87,22 @@ async function priorityTargets(
 }
 
 /**
+ * The starts a run's end causes, accepted inside the write that ends it: those this write
+ * recorded, not the replays.
+ */
+export async function insertCausedStarts(
+  query: Query,
+  receipts: readonly SourceReceiptAcceptance[]
+): Promise<SourceReceiptAcceptance[]> {
+  const written: SourceReceiptAcceptance[] = [];
+  for (const receipt of receipts)
+    if (!(await insertStartReceipt(query, receipt)).replay) written.push(receipt);
+  return written;
+}
+
+/**
  * Accept one receipt inside the caller's transaction: the one body behind
- * `acceptStartReceipt` and the run completion that causes starts, so the two cannot
+ * `acceptStartReceipt` and the run end that causes starts, so the two cannot
  * write a receipt differently. A delivery already recorded is a replay, or a conflict
  * when its content differs. `resolve`, when given, runs only once this write has claimed
  * the delivery and decides the bindings and outcome actually recorded.
@@ -170,7 +184,7 @@ async function insertReceiptBindings(
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
        (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key)
-       VALUES ($1,$2,$3,NULL,NULL,$4,$5,$6,$7)`,
+       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7)`,
       [
         recorded.receipt.id,
         evaluated.bindingId,
@@ -182,6 +196,7 @@ async function insertReceiptBindings(
           ? null
           : storedBindingRefusal(evaluated.refused?.reason ?? 'rejected_by_source'),
         evaluated.itemKey ?? null,
+        evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
       ]
     );
   }

@@ -1,3 +1,5 @@
+import { EndStalledTurns } from './EndStalledTurns';
+import { StuckRunReason } from './StuckRunActions';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -5,7 +7,7 @@ import { RunningDot } from './LiveDot';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { OperatorPauseHint } from './OperatorPauseHint';
 import { OriginBadge } from './OriginBadge';
-import { runPhaseStart, type Run } from '../primitives/run';
+import { runDetailPath, runPhaseStart, type Run, type StuckRun } from '../primitives/run';
 import {
   shortRunId,
   formatElapsed,
@@ -15,26 +17,35 @@ import {
   ensureUtc,
 } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
-import { useStallClock } from '../lib/use-now';
-import { isRunLive, runElapsedLabel, runStatusLabel, statusTextClass } from '../lib/run-status';
+import { useNow } from '../lib/use-now';
+import {
+  isRunLive,
+  isStalled,
+  runElapsedLabel,
+  runStatusLabel,
+  runTone,
+  statusTextClass,
+} from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
+import { StartWaitNote } from './StartWaitNote';
 
 interface RunDetailHeaderProps {
   run: Run;
+  /** Set when nothing moves the run: the header then says that in place of its status. */
+  stuck?: StuckRun;
   projectName: string;
   projectId: string | undefined;
 }
 
 export function RunDetailHeader({
   run,
+  stuck,
   projectName,
   projectId,
 }: RunDetailHeaderProps): ReactElement {
-  const isLive = isRunLive(run);
-  // One clock for the elapsed time, the status label and the stall notice. It keeps
-  // ticking while stall rows show even when the owner is unreachable or unknown, because
-  // the label and the notice both turn on how recent the run's activity is.
-  const now = useStallClock(run, isLive ? 1000 : null);
+  const isLive = stuck === undefined && isRunLive(run);
+  // Moves the elapsed time and a stall's times, which a run with an unknown owner can show too.
+  useNow(isLive || isStalled(run) ? 1000 : null);
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
@@ -82,17 +93,19 @@ export function RunDetailHeader({
 
       <div className="mx-1 h-4 w-px bg-border" aria-hidden />
 
-      {/* Status pill */}
-      <div className="flex items-center gap-2">
-        <RunStatusDot run={run} live={isLive} />
-        <span
-          className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[run.status]}`}
-        >
-          {runStatusLabel(run, now)}
-        </span>
-      </div>
+      <RunStatusPill run={run} stuck={stuck} live={isLive} />
+      <StartWaitNote run={run} />
 
-      <ToolCallAttentionSection run={run} now={now} allowEndTurn />
+      <ToolCallAttentionSection run={run} />
+      {/* Kept mounted when the stall clears, so the answer to a request stays readable. */}
+      <div className="w-full px-4 text-xs text-warning empty:hidden">
+        <EndStalledTurns
+          key={run.id}
+          runId={run.id}
+          stalled={isStalled(run)}
+          readRun={() => Promise.resolve(run)}
+        />
+      </div>
       <RunOutcomeBadge outcome={run.outcome} terminalRecord={run.terminalRecord} />
 
       {/* Workflow name */}
@@ -148,13 +161,19 @@ export function RunDetailHeader({
         ) : null}
       </div>
 
-      <OwnerObservationHint run={run} className="w-full" />
+      {stuck === undefined ? (
+        <OwnerObservationHint run={run} className="w-full" />
+      ) : (
+        <StuckRunReason stuck={stuck} />
+      )}
       <OperatorPauseHint run={run} className="w-full" />
 
       {/* Provenance sub-row: the input that started this run. `w-full` forces its
           own line in the flex-wrap header.
           TODO(#1882): add a "from chat →" link back to the originating
           conversation once the console chat route supports deep-linking. */}
+      <RunAdoptionLineage run={run} />
+
       {run.userMessage !== '' ? (
         <div className="flex w-full min-w-0 items-baseline gap-2 text-console-12">
           <span className="shrink-0 font-mono text-text-tertiary">input</span>
@@ -167,9 +186,67 @@ export function RunDetailHeader({
   );
 }
 
+function RunStatusPill({
+  run,
+  stuck,
+  live,
+}: Pick<RunDetailHeaderProps, 'run' | 'stuck'> & { live: boolean }): ReactElement {
+  const tone = stuck === undefined ? runTone(run) : 'failed';
+  return (
+    <div className="flex items-center gap-2">
+      {stuck === undefined ? (
+        <RunStatusDot run={run} live={live} />
+      ) : (
+        <span aria-hidden className="h-2 w-2 rounded-full bg-error" />
+      )}
+      <span
+        className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[tone]}`}
+      >
+        {stuck?.label ?? runStatusLabel(run)}
+      </span>
+    </div>
+  );
+}
+
+function RunAdoptionLineage({ run }: { run: Run }): ReactElement | null {
+  const fromRunId = run.continuedFromRunId ?? null;
+  const adopters = run.adoptedBy ?? [];
+  if (fromRunId === null && adopters.length === 0) return null;
+  return (
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 font-mono text-console-11">
+      {fromRunId !== null ? (
+        <span className="flex items-center gap-1.5 text-text-tertiary">
+          <span>Continued from</span>
+          <Link
+            to={runDetailPath({ id: fromRunId, projectId: run.projectId })}
+            className="text-accent-bright underline-offset-2 hover:underline"
+          >
+            {shortRunId(fromRunId)}
+          </Link>
+        </span>
+      ) : null}
+      {adopters.length > 0 ? (
+        <span className="flex flex-wrap items-center gap-1.5 text-text-tertiary">
+          <span>Continued by</span>
+          {adopters.map(adopterId => (
+            <Link
+              key={adopterId}
+              to={runDetailPath({ id: adopterId, projectId: run.projectId })}
+              className="text-accent-bright underline-offset-2 hover:underline"
+            >
+              {shortRunId(adopterId)}
+            </Link>
+          ))}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function RunStatusDot({ run, live }: { run: Run; live: boolean }): ReactElement {
-  const isRunning = run.status === 'running';
-  const isPaused = run.status === 'paused';
+  const tone = runTone(run);
+  const isRunning = tone === 'running';
+  const isPaused = tone === 'paused';
   return isRunning ? (
     <RunningDot live={live} />
   ) : isPaused ? (

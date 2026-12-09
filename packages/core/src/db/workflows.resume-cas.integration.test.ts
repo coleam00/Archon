@@ -25,19 +25,22 @@ import { getTerminalRecord } from '@archon/workflows/terminal-record';
 import type { TokenUsage } from '@archon/providers/types';
 import { isWorkflowWaitContext, readRunStopReason } from '@archon/workflows/schemas/workflow-run';
 import type { GateResolutionEvent } from './workflows';
+import { loggedText } from '../test/mocks/logger';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
+// Every other level, so a test can check that nothing logged carries metadata contents.
+const otherDiagnostics = mock((..._args: unknown[]) => {});
 
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
   createLogger: () => ({
-    info() {},
+    info: otherDiagnostics,
     warn: workflowWarnings,
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
+    error: otherDiagnostics,
+    debug: otherDiagnostics,
+    trace: otherDiagnostics,
+    fatal: otherDiagnostics,
   }),
   // Consumed by workflow-operations (gate-staging tests below).
   captureApprovalResolved: () => undefined,
@@ -88,9 +91,12 @@ const { signalWorkflowWait, deferWorkflowContinuation, listDueWorkflowContinuati
   createWorkflowStore();
 const workflowDb = await import('./workflows');
 const { createWorkflowOperations } = await import('../operations/workflow-operations');
+const { assertAnswerAdmissible, StaleGateAnswerError } = await import(
+  '../operations/workflow/answer-admission'
+);
 const { createIsolationStore } = await import('./isolation-environments');
 const { requestDetachedRunStop } = await import('../services/run-owner-stop');
-const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import('../services/run-live-owner');
+const { isRunOwnedByThisProcess, probeRunOwner } = await import('../services/run-live-owner');
 const operationDeps = {
   getUserRole: async () => undefined,
   store: {
@@ -107,7 +113,7 @@ const operationDeps = {
   hostStore: { isolation: createIsolationStore() },
   requestDetachedRunStop,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
   reclaimRunWorktree: async () => ({ warnings: [] }),
   reclaimContainerEnv: async () => {
     throw new Error('Unexpected container cleanup');
@@ -185,7 +191,7 @@ describe('resumeWorkflowRun — real SQLite (CAS + orphan recovery)', () => {
 });
 
 describe('cancelResumableRunsForConversation — real SQLite', () => {
-  test('cancels paused roots once across a running status gap (#2731 R4)', async () => {
+  test('cancels paused and failed runs once across a running status gap (#2731 R4)', async () => {
     await db.query(
       `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
        VALUES ('conv-reset-gap', 'web', 'conv-reset-gap-platform')`,
@@ -203,7 +209,7 @@ describe('cancelResumableRunsForConversation — real SQLite', () => {
          (id, workflow_name, conversation_id, user_message, status, started_at, metadata, parent_run_id)
        VALUES
          ('reset-b', 'wf', 'conv-reset-gap', 'msg', 'running', datetime('now', '-2 seconds'), '{}', 'reset-a'),
-         ('reset-c', 'wf', 'conv-reset-gap', 'msg', 'paused', datetime('now', '-1 second'), '{}', 'reset-b')`,
+         ('reset-c', 'wf', 'conv-reset-gap', 'msg', 'failed', datetime('now', '-1 second'), '{}', 'reset-b')`,
       []
     );
 
@@ -596,7 +602,8 @@ describe('terminal workflow transitions — real SQLite', () => {
     'malformed metadata does not prevent %s without a metadata merge',
     async status => {
       const runId = `terminal-malformed-${status}`;
-      const rawMetadata = '{"private":"must-not-be-logged"';
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      const rawMetadata = '{"private": leakmarker}';
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         rawMetadata,
@@ -619,55 +626,49 @@ describe('terminal workflow transitions — real SQLite', () => {
       );
       expect(stored.rows[0]?.metadata).toBe(rawMetadata);
       expect(workflowWarnings).toHaveBeenCalledWith(
-        { workflowRunId: runId, errorType: 'SyntaxError' },
-        'db.workflow_run_metadata_parse_failed'
+        { workflowRunId: runId },
+        'db.metadata_not_object'
       );
-      expect(JSON.stringify(workflowWarnings.mock.calls)).not.toContain('must-not-be-logged');
+      expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('leakmarker');
     }
   );
 
   test.each([
-    { label: 'object', raw: '{"kept":true}', expected: { kept: true }, warned: false },
+    { label: 'object', raw: '{"kept":true}', expected: { kept: true } },
     // A stored null is not rewritten, but reads as the empty object WorkflowRun promises.
-    // JSON that is not an object is unexpected and logged; SQL NULL stored nothing.
-    { label: 'JSON null', raw: 'null', expected: {}, warned: true },
-    { label: 'SQL null', raw: null, expected: {}, warned: false },
-  ])(
-    'preserves $label metadata when reading and terminating',
-    async ({ label, raw, expected, warned }) => {
-      const runId = `terminal-valid-${label}`;
-      workflowWarnings.mockClear();
-      await seed(runId, 'running', "datetime('now')");
-      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
-        raw,
-        runId,
-      ]);
-      const metadataBefore: unknown = (await getWorkflowRun(runId))?.metadata;
-      expect(metadataBefore).toEqual(expected);
-      await cancelWorkflowRun(runId);
-      const metadataAfter: unknown = (await getWorkflowRun(runId))?.metadata;
-      expect(metadataAfter).toEqual(expected);
-      expect((await terminalRecord(runId)).status).toBe('cancelled');
-      const stored = await db.query<{ metadata: string | null }>(
-        'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
-        [runId]
-      );
-      expect(stored.rows[0]?.metadata).toBe(raw);
-      const notObjectWarning = [
-        { workflowRunId: runId, valueType: 'object' },
-        'db.workflow_run_metadata_not_object',
-      ];
-      if (warned) expect(workflowWarnings).toHaveBeenCalledWith(...notObjectWarning);
-      else expect(workflowWarnings.mock.calls).not.toContainEqual(notObjectWarning);
-    }
-  );
+    { label: 'JSON null', raw: 'null', expected: {} },
+    { label: 'SQL null', raw: null, expected: {} },
+  ])('preserves $label metadata when reading and terminating', async ({ label, raw, expected }) => {
+    const runId = `terminal-valid-${label}`;
+    await seed(runId, 'running', "datetime('now')");
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      raw,
+      runId,
+    ]);
+    expect((await getWorkflowRun(runId))?.metadata).toEqual(expected);
+    await cancelWorkflowRun(runId);
+    expect((await getWorkflowRun(runId))?.metadata).toEqual(expected);
+    expect((await terminalRecord(runId)).status).toBe('cancelled');
+    const stored = await db.query<{ metadata: string | null }>(
+      'SELECT metadata FROM remote_agent_workflow_runs WHERE id = $1',
+      [runId]
+    );
+    expect(stored.rows[0]?.metadata).toBe(raw);
+  });
 
   test('commits completion and its matching event together', async () => {
-    await seed('terminal-complete', 'running', "datetime('now')");
+    await seed('terminal-complete', 'running', "datetime('now')", { kept: true });
+    const nodeCounts = { completed: 3, failed: 1, skipped: 0, total: 4 };
 
-    await completeWorkflowRun('terminal-complete', { duration_ms: 321 });
+    await completeWorkflowRun(
+      'terminal-complete',
+      { duration_ms: 321 },
+      { node_counts: nodeCounts }
+    );
 
-    expect((await getWorkflowRun('terminal-complete'))?.status).toBe('completed');
+    const run = await getWorkflowRun('terminal-complete');
+    expect(run?.status).toBe('completed');
+    expect(run?.metadata).toEqual({ kept: true, node_counts: nodeCounts });
     expect((await terminalRecord('terminal-complete')).status).toBe('completed');
     expect(await countEvents('terminal-complete', 'workflow_completed')).toBe(1);
     const event = await db.query<{ data: string }>(
@@ -683,7 +684,10 @@ describe('terminal workflow transitions — real SQLite', () => {
 
     await failWorkflowRun('terminal-fail', 'node exploded');
 
-    expect((await getWorkflowRun('terminal-fail'))?.status).toBe('failed');
+    const run = await getWorkflowRun('terminal-fail');
+    expect(run?.status).toBe('failed');
+    // No exit reason given, so no stop reason is recorded.
+    expect(readRunStopReason(run?.metadata)).toBeUndefined();
     expect(await terminalRecord('terminal-fail')).toMatchObject({
       status: 'failed',
       error: 'node exploded',
@@ -696,6 +700,19 @@ describe('terminal workflow transitions — real SQLite', () => {
       ['terminal-fail']
     );
     expect(JSON.parse(event.rows[0]?.data ?? '{}')).toMatchObject({ error: 'node exploded' });
+  });
+
+  test('refuses to fail a run that does not exist', async () => {
+    await expect(failWorkflowRun('ghost-fail', 'boom')).rejects.toThrow('not found');
+  });
+
+  test('a run created without an id gets a UUID, the shape resource admission requires', async () => {
+    const run = await workflowDb.createWorkflowRun({
+      workflow_name: 'wf',
+      origin: { conversationId: 'conv-1' },
+      user_message: 'msg',
+    });
+    expect(run.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
   });
 
   test('records a signal stop on the row while the event keeps its bare exit reason', async () => {
@@ -788,24 +805,34 @@ describe('terminal workflow transitions — real SQLite', () => {
     );
   });
 
-  test('rolls back both terminal transitions when the event table is unavailable', async () => {
-    await seed('terminal-complete-atomic', 'running', "datetime('now')");
-    await seed('terminal-fail-atomic', 'running', "datetime('now')");
+  test.each([
+    [
+      'completion',
+      (id: string) => completeWorkflowRun(id, { duration_ms: 9 }),
+      'Failed to complete workflow run',
+    ],
+    ['failure', (id: string) => failWorkflowRun(id, 'boom'), 'Failed to fail workflow run'],
+    ['cancellation', (id: string) => cancelWorkflowRun(id), 'Failed to cancel workflow run'],
+    [
+      'fan-out cancellation',
+      (id: string) => cancelFanOutRun(id, 'fan_out_orphan'),
+      'Failed to cancel fan-out run',
+    ],
+  ] as const)('rolls back %s when its event cannot be stored', async (label, write, refusal) => {
+    const runId = `terminal-atomic-${label}`;
+    await seed(runId, 'running', "datetime('now')", { existing: true });
 
     await db.query('ALTER TABLE remote_agent_workflow_events RENAME TO events_stash', []);
     try {
-      await expect(
-        completeWorkflowRun('terminal-complete-atomic', { duration_ms: 9 })
-      ).rejects.toThrow('Failed to complete workflow run');
-      await expect(failWorkflowRun('terminal-fail-atomic', 'boom')).rejects.toThrow(
-        'Failed to fail workflow run'
-      );
+      await expect(write(runId)).rejects.toThrow(refusal);
     } finally {
       await db.query('ALTER TABLE events_stash RENAME TO remote_agent_workflow_events', []);
     }
 
-    expect((await getWorkflowRun('terminal-complete-atomic'))?.status).toBe('running');
-    expect((await getWorkflowRun('terminal-fail-atomic'))?.status).toBe('running');
+    const run = await getWorkflowRun(runId);
+    expect(run?.status).toBe('running');
+    expect(run?.completed_at).toBeNull();
+    expect(run?.metadata).toEqual({ existing: true });
   });
 });
 
@@ -834,41 +861,46 @@ describe('workflow cancellation — real SQLite', () => {
     });
   });
 
-  test('rolls back cancellation when its event cannot be stored', async () => {
-    await seed('cancel-atomic', 'running', "datetime('now')");
+  test('a cancel node merges into the run metadata and its warnings reach the event whole', async () => {
+    await seed('cancel-node', 'running', "datetime('now')", { kept: true });
+    const warnings = [`${'Held output. '.repeat(30)}Use lsof on the checkout.`];
 
-    await db.query('ALTER TABLE remote_agent_workflow_events RENAME TO events_stash', []);
-    try {
-      await expect(cancelWorkflowRun('cancel-atomic')).rejects.toThrow(
-        'Failed to cancel workflow run'
-      );
-    } finally {
-      await db.query('ALTER TABLE events_stash RENAME TO remote_agent_workflow_events', []);
-    }
+    await cancelWorkflowRun('cancel-node', {
+      step_name: 'stop',
+      reason: 'rejected on purpose',
+      cancel_reason: 'halt_node',
+      warnings,
+    });
 
-    const run = await getWorkflowRun('cancel-atomic');
-    expect(run?.status).toBe('running');
-    expect(run?.completed_at).toBeNull();
+    expect((await getWorkflowRun('cancel-node'))?.metadata).toEqual({
+      kept: true,
+      cancelled_by_node: { node_id: 'stop', reason: 'rejected on purpose' },
+    });
+    const event = await db.query<{ data: string }>(
+      `SELECT data FROM remote_agent_workflow_events
+       WHERE workflow_run_id = $1 AND event_type = 'workflow_cancelled'`,
+      ['cancel-node']
+    );
+    expect(JSON.parse(event.rows[0]?.data ?? '{}')).toMatchObject({ warnings });
   });
-});
 
-describe('fan-out cancellation recovery — real SQLite', () => {
-  test('rolls back fan-out cancellation when its event cannot be stored', async () => {
-    await seed('fan-out-cancel-atomic', 'running', "datetime('now')", { existing: true });
+  test('a fan-out cancel tags its reason, and neither cancel touches a terminal run', async () => {
+    await seed('fan-out-tagged', 'running', "datetime('now')", { kept: true });
+    expect(await cancelFanOutRun('fan-out-tagged', 'fan_out_orphan')).toEqual({ cancelled: true });
+    expect((await getWorkflowRun('fan-out-tagged'))?.metadata).toEqual({
+      kept: true,
+      cancelled_reason: 'fan_out_orphan',
+    });
 
-    await db.query('ALTER TABLE remote_agent_workflow_events RENAME TO events_stash', []);
-    try {
-      await expect(cancelFanOutRun('fan-out-cancel-atomic', 'fan_out_orphan')).rejects.toThrow(
-        'Failed to cancel fan-out run'
-      );
-    } finally {
-      await db.query('ALTER TABLE events_stash RENAME TO remote_agent_workflow_events', []);
-    }
-
-    const run = await getWorkflowRun('fan-out-cancel-atomic');
-    expect(run?.status).toBe('running');
-    expect(run?.completed_at).toBeNull();
-    expect(run?.metadata).toEqual({ existing: true });
+    await seed('already-completed', 'completed', "datetime('now')");
+    expect(await cancelWorkflowRun('already-completed')).toEqual({ cancelled: false });
+    expect(await cancelFanOutRun('already-completed', 'fan_out_orphan')).toEqual({
+      cancelled: false,
+    });
+    const run = await getWorkflowRun('already-completed');
+    expect(run?.status).toBe('completed');
+    expect(run?.metadata).toEqual({});
+    expect(await countEvents('already-completed', 'workflow_cancelled')).toBe(0);
   });
 });
 
@@ -1131,6 +1163,80 @@ describe('durable wait continuation races — real SQLite', () => {
 });
 
 describe('stale gate actions — real SQLite', () => {
+  /**
+   * The gate is judged twice: `assertAnswerAdmissible` refuses a stale answer before any
+   * write (the CLI runs it as a read-only pre-flight), and the gate compare-and-swap decides
+   * the race. Both must call the same gates open, or an answer passes the pre-flight and is
+   * lost at the write, or is refused for a gate the write would have taken.
+   */
+  const pinGate = { nodeId: 'review', message: 'Choose', type: 'approval' };
+  const pinRows = [
+    { name: 'open', status: 'paused', approval: { ...pinGate, pauseId: 'p1' } },
+    {
+      name: 'open, resolved stored as null',
+      status: 'paused',
+      approval: { ...pinGate, pauseId: 'p1', resolved: null },
+    },
+    { name: 'open, legacy', status: 'paused', approval: pinGate },
+    {
+      name: 'resolved',
+      status: 'paused',
+      approval: { ...pinGate, pauseId: 'p1', resolved: 'approved' },
+    },
+    { name: 'not paused', status: 'running', approval: { ...pinGate, pauseId: 'p1' } },
+  ];
+  const pinExpectedGates = [
+    'review',
+    'other',
+    { nodeId: 'review', pauseId: 'p1' },
+    { nodeId: 'review', pauseId: 'p2' },
+    { nodeId: 'other', pauseId: 'p1' },
+  ];
+  type PinRun = Parameters<typeof assertAnswerAdmissible>[0];
+  type PinExpected = (typeof pinExpectedGates)[number];
+  const preflightAdmits = (run: PinRun, expectedGate: PinExpected): boolean => {
+    try {
+      assertAnswerAdmissible(run, { via: 'cli', expectedGate });
+      return true;
+    } catch (error) {
+      if (error instanceof StaleGateAnswerError) return false;
+      throw error;
+    }
+  };
+  test.each(
+    pinRows.flatMap((row, r) =>
+      pinExpectedGates.map((expectedGate, e) => ({
+        row,
+        expectedGate,
+        runId: `pin-${String(r)}-${String(e)}`,
+      }))
+    )
+  )(
+    'the answer pre-flight admits a gate exactly when the compare-and-swap resolves it (%#)',
+    async ({ row, expectedGate, runId }) => {
+      await seedPausedRun(runId, 'wf-pin', row.approval);
+      if (row.status !== 'paused')
+        await db.query('UPDATE remote_agent_workflow_runs SET status = $2 WHERE id = $1', [
+          runId,
+          row.status,
+        ]);
+      const run = await getWorkflowRun(runId);
+      if (!run) throw new Error(`run ${runId} was not seeded`);
+      const admitted = preflightAdmits(run, expectedGate);
+      const { resolved } = await resolveApprovalGate(
+        runId,
+        { approval: { ...row.approval, resolved: 'approved' } },
+        [],
+        expectedGate
+      );
+      expect({ row: row.name, expectedGate, admitted }).toEqual({
+        row: row.name,
+        expectedGate,
+        admitted: resolved,
+      });
+    }
+  );
+
   test.each(['resolve', 'cancel'] as const)(
     '%s requires the current pause occurrence',
     async mode => {

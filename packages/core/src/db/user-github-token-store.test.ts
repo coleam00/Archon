@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
@@ -32,7 +33,7 @@ import {
   getUserGithubNoreplyEmail,
   getUserGithubAuthor,
 } from './user-github-token-store';
-import type { UserGithubTokenRow } from '../schemas/user-github-token-row';
+import type { UserGithubTokenRow } from './user-github-token-store';
 
 function tokenRow(overrides: Partial<UserGithubTokenRow> = {}): UserGithubTokenRow {
   const key = getEncryptionKey();
@@ -95,6 +96,17 @@ describe('user-github-token-store', () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([tokenRow()]));
       expect(await getDecryptedAccessToken('user-1')).toBe('ghu_access');
       expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    test('masks the stored access token in every later redaction', async () => {
+      const key = getEncryptionKey();
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          tokenRow({ access_token_encrypted: encryptToken('stored-access-token-2468', key) }),
+        ])
+      );
+      await getDecryptedAccessToken('user-1');
+      expect(redactCredentialValues('push stored-access-token-2468')).toBe('push [REDACTED]');
     });
 
     test('returns null when the user has no token row', async () => {
@@ -196,8 +208,9 @@ describe('user-github-token-store', () => {
   describe('getUserGithubTokenRecord / deleteUserGithubToken', () => {
     test('getUserGithubTokenRecord returns the row', async () => {
       const row = tokenRow();
-      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-      expect(await getUserGithubTokenRecord('user-1')).toEqual(row);
+      // PostgreSQL returns the BIGINT `github_user_id` as a string; the record holds a number.
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ ...row, github_user_id: '42' }]));
+      expect(await getUserGithubTokenRecord('user-1')).toEqual({ ...row, github_user_id: 42 });
     });
 
     test('deleteUserGithubToken issues a DELETE', async () => {

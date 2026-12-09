@@ -1,13 +1,23 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { delimiter } from 'path';
-import { resolveWorkflowGithubEnvironment } from './run-credential-env';
+import { githubAppProject, resolveWorkflowGithubEnvironment } from './run-credential-env';
 const mockLogFn = mock(() => {});
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
   createLogger: () => ({ debug: mockLogFn, info: mockLogFn, warn: mockLogFn, error: mockLogFn }),
 }));
+
+/** The run's git asks Archon's helper, and no other, for the GitHub host. */
+const archonHelper = expect.stringMatching(
+  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
+);
+
+/** Without the server's port, a repository run's git asks for its own start-time token. */
+const startTokenHelper = expect.stringMatching(
+  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get \|\| exit 0; test -n "\$GH_TOKEN"/
+);
 
 describe('gh shim activation', () => {
   let previousPort: string | undefined;
@@ -19,9 +29,10 @@ describe('gh shim activation', () => {
     else process.env.ARCHON_PORT = previousPort;
   });
 
-  function githubDeps(perUser?: { token: string | undefined }): Parameters<
-    typeof resolveWorkflowGithubEnvironment
-  >[0] & {
+  function githubDeps(
+    perUser?: { token: string | undefined },
+    repositoryUrl = 'https://github.com/acme/demo'
+  ): Parameters<typeof resolveWorkflowGithubEnvironment>[0] & {
     githubApp: { installCliShim: ReturnType<typeof mock> };
   } {
     return {
@@ -29,7 +40,7 @@ describe('gh shim activation', () => {
         getCodebase: mock(async () => ({
           id: 'codebase-1',
           name: 'demo',
-          repository_url: 'https://github.com/acme/demo',
+          repository_url: repositoryUrl,
           default_cwd: '/tmp',
           kind: 'repo' as const,
         })),
@@ -37,6 +48,8 @@ describe('gh shim activation', () => {
       githubApp: {
         resolveInstallationToken: mock(async () => 'ghs_dispatch'),
         installCliShim: mock(() => '/archon/bin/gh-shim'),
+        folderHasTokenReach: async () => false,
+        installCredentialHelper: () => '/archon/bin/git-credential-archon',
       },
       isPerUserGitHubEnabled: () => perUser !== undefined,
       getUserGithubToken: mock(async () => perUser?.token),
@@ -52,15 +65,53 @@ describe('gh shim activation', () => {
         envVars: { PATH: '/run/bin' },
       });
       expect(environment.envVars).toEqual({
+        GIT_CONFIG_PARAMETERS: archonHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         PATH: `/archon/bin/gh-shim${delimiter}/run/bin`,
         ARCHON_PORT: '3090',
         ARCHON_GITHUB_APP_REPO: 'acme/demo',
+        ARCHON_GITHUB_APP_URL: 'https://github.com',
       });
-      expect(environment.protectedEnvKeys).toEqual(['GH_TOKEN', 'GITHUB_TOKEN']);
+      expect(environment.protectedEnvKeys).toEqual([
+        'GH_TOKEN',
+        'GITHUB_TOKEN',
+        'GIT_CONFIG_PARAMETERS',
+      ]);
     }
   );
+
+  it('on an Enterprise Server, mints for its repositories only and puts the token where gh reads it', async () => {
+    delete process.env.ARCHON_PORT;
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://github.example.com';
+    try {
+      const enterprise = githubDeps(undefined, 'git@github.example.com:acme/demo.git');
+      const environment = await resolveWorkflowGithubEnvironment(
+        enterprise,
+        'codebase-1',
+        undefined,
+        {}
+      );
+      expect(environment.envVars).toEqual({
+        GIT_CONFIG_PARAMETERS: startTokenHelper,
+        GH_TOKEN: 'ghs_dispatch',
+        GITHUB_TOKEN: 'ghs_dispatch',
+        GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
+        GITHUB_ENTERPRISE_TOKEN: 'ghs_dispatch',
+      });
+      expect(enterprise.githubApp.resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
+
+      // A github.com repository is not the App's host here, so it gets no App token.
+      const dotcom = githubDeps();
+      const inherited = await resolveWorkflowGithubEnvironment(dotcom, 'codebase-1', undefined, {});
+      expect(inherited.envVars).toEqual({});
+      expect(dotcom.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
+  });
 
   it.skipIf(process.platform === 'win32')(
     'keeps the dispatch token and warns once without ARCHON_PORT',
@@ -70,6 +121,7 @@ describe('gh shim activation', () => {
       mockLogFn.mockClear();
       const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {});
       expect(environment.envVars).toEqual({
+        GIT_CONFIG_PARAMETERS: startTokenHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
       });
@@ -79,7 +131,7 @@ describe('gh shim activation', () => {
       );
       expect(warnings).toEqual([
         [
-          { repo: 'acme/demo', reason: 'archon_port_unset' },
+          { remote: 'https://github.com/acme/demo', reason: 'archon_port_unset' },
           'workflow.gh_token_refresh_unavailable',
         ],
       ]);
@@ -120,5 +172,22 @@ describe('gh shim activation', () => {
       'GITHUB_ENTERPRISE_TOKEN',
       'COPILOT_GITHUB_TOKEN',
     ]);
+  });
+});
+
+describe('githubAppProject', () => {
+  it('names a folder project by its storage slug and a repository project by owner/repo', () => {
+    const base = { default_cwd: '/w' };
+    expect(
+      githubAppProject({ ...base, kind: 'folder', name: 'My Services', repository_url: null })
+    ).toEqual({ kind: 'folder', slug: 'my-services' });
+    expect(
+      githubAppProject({
+        ...base,
+        kind: 'repo',
+        name: 'acme/api',
+        repository_url: 'https://github.com/acme/api.git',
+      })
+    ).toEqual({ kind: 'repository', owner: 'acme', repo: 'api' });
   });
 });

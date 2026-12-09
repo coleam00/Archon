@@ -19,9 +19,7 @@ export type {
   UserRole,
   Codebase,
   Session,
-  SessionMetadata,
 } from '../schemas';
-export { sessionMetadataSchema, identityPlatformSchema } from '../schemas';
 
 /**
  * Custom error for when a conversation is not found during update operations
@@ -35,6 +33,7 @@ export class ConversationNotFoundError extends Error {
 }
 
 import type { RunActor } from '../operations/run-authorization';
+import type { LaunchReporter } from '../operations/workflow/launch-outcome';
 export type { RunActor } from '../operations/run-authorization';
 
 import type { IsolationHints } from '@archon/isolation';
@@ -86,6 +85,11 @@ export interface HandleMessageContext {
    * chat turn's provider call reads it; a workflow the turn dispatches is not stopped by it.
    */
   readonly abortSignal?: AbortSignal;
+  /**
+   * Set ONLY by the run route: told the run the start created or continued, or why it
+   * created none, before any node runs (`launch-outcome.ts`).
+   */
+  readonly onLaunchOutcome?: LaunchReporter;
 }
 
 export type WorkflowRequest =
@@ -122,7 +126,6 @@ export interface IPlatformAdapter {
   prepareBackgroundConversation?(context: {
     workerConversationId: string;
     parentConversationId: string;
-    conversationDbId: string;
   }): Promise<() => Promise<void>>;
 
   /**

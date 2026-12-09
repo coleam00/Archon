@@ -24,17 +24,26 @@ import {
 } from '@archon/workflows/attention-counts';
 import {
   listAttentionQueue,
-  parseAttentionLabelPairs,
-  parseAttentionQueueRequest,
   readAttentionQueueItem,
-  selectAttentionQueue,
   type AttentionQueueItem,
-  type AttentionQueueScope,
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
+import {
+  parseAttentionLabelPairs,
+  parseAttentionQueueRequest,
+  selectAttentionQueue,
+  type AttentionQueueScope,
+} from '@archon/workflows/attention-query';
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
 import { countWorkflowNotices, listWorkflowNotices } from '@archon/workflows/workflow-notice';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
+import {
+  describeHold,
+  describeHoldScope,
+  type HoldAllow,
+  type Holds,
+  type HoldScope,
+} from '@archon/workflows/schemas/hold';
 import {
   attentionItemLines,
   attentionListBlocks,
@@ -253,7 +262,8 @@ export async function workflowAttentionCommand(
       selectAttentionQueue(items, { scope, labels, order }),
       scope,
       opts.json,
-      reports
+      reports,
+      scopedHolds(await host.deps.store.listHolds(), scope)
     );
   } catch (error) {
     return attentionCommandFailure(error, runId, opts.json);
@@ -453,11 +463,28 @@ function recommendationText(totals: AttentionCountEntry['recommendations']): str
   return `  (${String(totals.asked)} with a recommendation: ${String(totals.answered)} answered, ${String(totals.followed)} as recommended)`;
 }
 
+/**
+ * The holds and allows that bear on `scope`: every one for the install, else the install hold
+ * and those on the project or its items. A hold is not an attention item, since it asks no
+ * question; it is listed beside them so an operator reading the queue sees what keeps work out.
+ */
+function scopedHolds(holds: Holds, scope: AttentionQueueScope): Holds {
+  if (scope.kind === 'all') return holds;
+  const inScope = (target: HoldScope | HoldAllow['target']) =>
+    target.scope === 'install' ||
+    (target.scope === 'project' ? target.projectKey : target.item.projectKey) === scope.project.key;
+  return {
+    holds: holds.holds.filter(hold => inScope(hold.target)),
+    allows: holds.allows.filter(allow => inScope(allow.target)),
+  };
+}
+
 async function renderAttentionItems(
   selected: AttentionQueueItem[],
   scope: AttentionQueueScope,
   json: boolean | undefined,
-  degraded: AttentionDegraded[]
+  degraded: AttentionDegraded[],
+  holds: Holds
 ): Promise<number> {
   if (json) {
     await writeJsonLine({
@@ -465,11 +492,18 @@ async function renderAttentionItems(
       action: 'attention',
       scope,
       items: selected,
+      holds: holds.holds,
+      allows: holds.allows,
       ...(degraded.length === 0 ? {} : { degraded }),
     });
     return 0;
   }
   printAttentionDegraded(degraded);
+  for (const hold of holds.holds) console.log(`Held: ${describeHold(hold)}`);
+  for (const allow of holds.allows)
+    console.log(
+      `Allowed: ${describeHoldScope(allow.target)} through ${describeHold(allow.excepts)}`
+    );
   const where = scope.kind === 'all' ? 'this install' : `project ${scope.project.name}`;
   if (selected.length === 0) {
     console.log(

@@ -2,7 +2,7 @@
 import { setPlatformPolicies } from '../platforms/registry';
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import type * as IsolationDb from '../db/isolation-environments';
-import type * as CleanupRunLock from '../services/cleanup/run-lock';
+import type { CheckoutHolder } from '@archon/isolation';
 
 beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-based' }]));
 
@@ -25,30 +25,32 @@ const mockListByCodebaseWithAge = mock<typeof IsolationDb.listByCodebaseWithAge>
   Promise.resolve([])
 );
 const mockListByCodebase = mock<typeof IsolationDb.listByCodebase>(() => Promise.resolve([]));
-const mockMarkWorktreeDestroyed = mock<typeof IsolationDb.markWorktreeDestroyed>(() =>
-  Promise.resolve()
+/** Retirement the removal claim performs; `holder` is what the claim's read finds. */
+const mockMarkDestroyed = mock((_id: string) => Promise.resolve());
+let holder: CheckoutHolder | null = null;
+const mockWithCheckoutRemoval = mock<typeof IsolationDb.withCheckoutRemoval>(
+  async (observed, _lease, remove) =>
+    holder
+      ? { kind: 'held', holder }
+      : { kind: 'claimed', result: await remove(() => mockMarkDestroyed(observed.id)) }
 );
 mock.module('../db/isolation-environments', () => ({
   listAllActiveWithCodebase: mockListAllActiveWithCodebase,
   listByCodebaseWithAge: mockListByCodebaseWithAge,
   listByCodebase: mockListByCodebase,
   updateStatus: mock(() => Promise.resolve()),
-  markWorktreeDestroyed: mockMarkWorktreeDestroyed,
+  withCheckoutRemoval: mockWithCheckoutRemoval,
 }));
 
-const mockGetUseBlocker = mock<typeof CleanupRunLock.getUseBlocker>(() => Promise.resolve(null));
 // Re-exported by the module under test; listing never sweeps.
 mock.module('../services/cleanup/merged-sweep', () => ({
   cleanupMergedWorktrees: mock(),
   recordCleanupRemoval: mock(),
 }));
 mock.module('../services/cleanup/run-lock', () => ({
-  getActiveUseBlocker: mock(async () => null),
   listRemoteTips: mock(),
   sweepRemoteTips: mock(),
   checkOnRemoteRemoval: mock(),
-  getUseBlocker: mockGetUseBlocker,
-  useBlockerLogFields: () => ({}),
   getCleanupRunLock: mock(),
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
@@ -117,9 +119,8 @@ describe('listEnvironments', () => {
     mockListByCodebaseWithAge.mockClear();
     mockLstat.mockReset();
     mockLstat.mockImplementation(() => Promise.resolve());
-    mockMarkWorktreeDestroyed.mockClear();
-    mockGetUseBlocker.mockClear();
-    mockGetUseBlocker.mockImplementation(() => Promise.resolve(null));
+    mockMarkDestroyed.mockClear();
+    holder = null;
   });
 
   test('returns empty result when no active environments', async () => {
@@ -143,7 +144,7 @@ describe('listEnvironments', () => {
     expect(result.codebases[0]?.environments[0]?.cleanupSkipReason).toContain(
       "platform 'removed-chat' is not registered"
     );
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockLstat).not.toHaveBeenCalled();
   });
 
@@ -155,7 +156,7 @@ describe('listEnvironments', () => {
     const result = await listEnvironments();
     expect(result.ghostsReconciled).toBe(0);
     expect(result.codebases[0]?.environments).toEqual([env]);
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockLstat).not.toHaveBeenCalled();
   });
 
@@ -171,33 +172,27 @@ describe('listEnvironments', () => {
 
     const result = await listEnvironments();
 
-    expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'env-ghost' })
-    );
+    expect(mockMarkDestroyed).toHaveBeenCalledWith('env-ghost');
     expect(result.ghostsReconciled).toBe(1);
     expect(result.totalEnvironments).toBe(0); // re-fetch returned empty
   });
 
-  // listEnvironments() runs ahead of the per-item live-run guard in the `isolation
-  // cleanup` commands, so ghosting a row here would hide it from that guard and
-  // invalidate the owning run's resume handle.
+  // Ghosting a row a run can still claim would invalidate its resume handle.
   test('leaves a missing worktree active when a run can still claim it', async () => {
     mockListAllActiveWithCodebase.mockResolvedValueOnce([makeActiveEnv()]);
     const env = makeEnvWithAge({ id: 'env-owned', working_path: '/worktrees/gone' });
     mockListByCodebaseWithAge.mockResolvedValueOnce([env]);
     mockLstat.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
-    mockGetUseBlocker.mockImplementation(() =>
-      Promise.resolve({
-        reason: 'live_run',
-        display: 'run run-abcd is failed',
-        runId: 'run-abcdef12',
-        runStatus: 'failed',
-      })
-    );
+    holder = {
+      reason: 'live_run',
+      display: 'run run-abcd is failed',
+      runId: 'run-abcdef12',
+      runStatus: 'failed',
+    };
 
     const result = await listEnvironments();
 
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(result.ghostsReconciled).toBe(0);
     // No re-fetch, and the env stays visible so the operator can act on it.
     expect(mockListByCodebaseWithAge).toHaveBeenCalledTimes(1);
@@ -211,7 +206,7 @@ describe('listEnvironments', () => {
 
     // Should not throw — error is swallowed per the try/catch in reconcileGhosts
     await expect(listEnvironments()).resolves.toBeDefined();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('returns live environments grouped by codebase', async () => {

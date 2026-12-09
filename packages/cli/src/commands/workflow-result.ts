@@ -6,7 +6,7 @@
  * run of any project by full id, so it is not that read.
  */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { projectRefForRun } from '@archon/workflows/attention-queue';
+import { projectRefForRun } from '@archon/workflows/project-ref';
 import { runResultOf } from '@archon/workflows/run-result-document';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';

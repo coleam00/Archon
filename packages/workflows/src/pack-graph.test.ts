@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { WorkflowNodeType } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { expandWorkflowIncludes } from './include-expander';
 import { mapOf, wf } from './include-expander.fixtures';
@@ -13,7 +14,7 @@ import {
   packGraphSchema,
   packWorkflowIdentities,
 } from './pack-graph';
-import { manifestBindingRefusals } from './pack-binding-rule';
+import { manifestBindingRefusals, selfStartRefusal } from './pack-binding-rule';
 import {
   packAsksSettledBindingSchema,
   packFireBindingSchema,
@@ -102,7 +103,7 @@ function graphOf(
 
 const plain = (id: string, dependsOn: string[] = []) => ({
   id,
-  kind: 'exec',
+  kind: 'bash' as WorkflowNodeType,
   dependsOn,
   loopGroup: null as string | null,
   blocks: [] as { include: string; workflow: string }[],
@@ -464,49 +465,6 @@ describe('a pack graph', () => {
     ]);
   });
 
-  test("an arrow names the workflow its binding's limit starts in its place, as the file installed it", () => {
-    const staged = stages(
-      stage('build', ['built']),
-      stage('check', ['again']),
-      stage('escalate', ['asked'])
-    );
-    const binding = packRunEndedBindingSchema.parse({
-      workflow: 'build',
-      resource: 'build',
-      overlap: 'queue',
-      run_ended: { workflow: 'check', outcome: 'again' },
-      limit: { starts: 2, at_limit: 'escalate' },
-    });
-    const declared = { 'build-again': binding };
-    const declaredOnly = graphOf(staged, { declared, installed: [] });
-    expect(declaredOnly.arrows.map(arrow => arrow.atLimit)).toEqual(['escalate']);
-    expect(declaredOnly.stages.find(entry => entry.name === 'escalate')?.inFlow).toBe(true);
-
-    const file = installed('check', 'again', 'build', 'build-again');
-    const withFallback = graphOf(staged, {
-      declared,
-      installed: [{ ...file, atLimit: 'escalate' }],
-    });
-    expect(withFallback.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([
-      [true, 'escalate'],
-    ]);
-    // A file that lost the fallback shows without it, and its stage is out of flow.
-    const lost = graphOf(staged, { declared, installed: [file] });
-    expect(lost.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([[true, undefined]]);
-    expect(lost.stages.find(entry => entry.name === 'escalate')?.inFlow).toBe(false);
-
-    // An entry binding has no arrow; its at-limit stage is in flow all the same.
-    const event = packEventBindingSchema.parse({
-      workflow: 'build',
-      resource: 'build',
-      overlap: 'queue',
-      event: { kind: 'issue.comment' },
-      limit: { starts: 2, at_limit: 'escalate' },
-    });
-    const entry = graphOf(staged, { declared: { opened: event }, installed: [] });
-    expect(entry.stages.find(stage => stage.name === 'escalate')?.inFlow).toBe(true);
-  });
-
   test('a linked trigger file is never the declared same-item arrow it shares stages with', () => {
     const graph = graphOf(stages(stage('a', ['ready']), stage('b', ['done'])), {
       declared: { 'b-after-a': runEnded('b', 'a', 'ready') },
@@ -684,6 +642,36 @@ describe('a pack graph', () => {
     ]);
   });
 
+  test("each node's kind names what it does, not the engine discriminator", () => {
+    const deliver = wf('deliver', [
+      { id: 'sh', bash: 'true' },
+      { id: 'ts', script: 'console.log(1)', runtime: 'bun' },
+      { id: 'ask', prompt: 'hi' },
+      { id: 'cmd', command: 'review' },
+      { id: 'gate', approval: { message: 'ok?' } },
+      { id: 'stop', cancel: 'done' },
+      { id: 'pause', depends_on: ['gate'], wait: { until: '2030-01-01T00:00:00Z' } },
+      { id: 'child', depends_on: ['pause'], workflow: 'other' },
+      {
+        id: 'rounds',
+        loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'body', bash: 'true' }] },
+      },
+    ]);
+    const graph = graphOf(stages(deliver), { declared: undefined, installed: [] });
+    expect(graph.stages[0]?.nodes.map(n => [n.id, n.kind])).toEqual([
+      ['sh', 'bash'],
+      ['ts', 'script'],
+      ['ask', 'prompt'],
+      ['cmd', 'command'],
+      ['gate', 'approval'],
+      ['stop', 'cancel'],
+      ['pause', 'wait'],
+      ['child', 'workflow'],
+      ['rounds', 'loop_group'],
+      ['rounds.body', 'bash'],
+    ]);
+  });
+
   test('a fan-out include stays one node, and its body is listed once under its workflow', () => {
     const fan = (id: string, include: string, dependsOn: string) => ({
       id,
@@ -706,7 +694,7 @@ describe('a pack graph', () => {
 
     const fanned = (id: string, dependsOn: string, workflow: string) => ({
       ...plain(id, [dependsOn]),
-      kind: 'compose_fan_out',
+      kind: 'compose_fan_out' as const,
       fanOut: { workflow },
     });
     expect(graph.stages[0]?.nodes).toEqual([
@@ -853,10 +841,10 @@ describe('bindingWorkflowNames', () => {
       resource: 'build',
       overlap: 'queue',
       event: { kind: 'issue.comment' },
-      limit: { starts: 2, reset_on: 'plan', at_limit: 'escalate' },
+      limit: { starts: 2, reset_on: 'plan' },
       wake: { workflow: 'review', wait: 'answer', about: 'subject.number' },
     });
-    expect(bindingWorkflowNames(event)).toEqual(['build', 'plan', 'escalate', 'review']);
+    expect(bindingWorkflowNames(event)).toEqual(['build', 'plan', 'review']);
     const settled = packAsksSettledBindingSchema.parse({
       workflow: 'build',
       resource: 'build',
@@ -892,8 +880,59 @@ describe("a pack's bindings checked against its manifest", () => {
     expect(await manifestBindingRefusals(dir)).toEqual({
       key: 'factory',
       refusals: [
-        "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
+        {
+          message:
+            "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
+          hint: expect.stringContaining('entrypoints its archon-plugin.json lists'),
+        },
       ],
     });
+  });
+
+  test('refuse a same-item restart of the workflow whose end fires it, once per outcome, but not a linked one', async () => {
+    const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-self-start-')));
+    await mkdir(join(dir, '.pack'));
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'factory',
+        description: 'd',
+        entrypoints: { land: 'land/land.yaml' },
+      })
+    );
+    const declare = (runEnded: string) =>
+      writeFile(
+        join(dir, '.pack', 'pack.yaml'),
+        `bindings:\n  land-after-land-moved:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
+      );
+    await declare('{ workflow: land, outcome: [moved, done] }');
+    expect(await manifestBindingRefusals(dir)).toEqual({
+      key: 'factory',
+      refusals: ['moved', 'done'].map(outcome => ({
+        hint: expect.stringContaining('run_ended.linked'),
+        message: `Binding 'land-after-land-moved' (outcome '${outcome}'): binding starts 'land', the workflow whose end fires it: each run that completes with '${outcome}' starts another on the same item`,
+      })),
+    });
+    await declare('{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }');
+    expect(await manifestBindingRefusals(dir)).toEqual({ key: 'factory', refusals: [] });
+  });
+});
+
+describe('selfStartRefusal', () => {
+  test('names the end or failure that fires a same-item restart, and spares a linked one', () => {
+    expect(
+      selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: false })
+    ).toBe(
+      "binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item"
+    );
+    expect(selfStartRefusal('land', 'land', { kind: 'run_failed' })).toBe(
+      "binding starts 'land', the workflow whose failure fires it: each run that fails starts another on the same item"
+    );
+    expect(
+      selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: true })
+    ).toBeUndefined();
+    expect(selfStartRefusal('land', 'plan', { kind: 'run_failed' })).toBeUndefined();
   });
 });

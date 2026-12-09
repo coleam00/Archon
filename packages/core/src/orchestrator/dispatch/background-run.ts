@@ -32,6 +32,8 @@ export interface WorkerCheckout {
   /** The registered environment whose worktree is `cwd`; absent when it runs in place. */
   worktreeEnvId?: string;
   baseBranch?: string;
+  /** The item's landing branch the run proposes against, over `baseBranch`. */
+  baseOverride?: string;
   resolveChildIsolation?: ReturnType<typeof createCodebaseChildResolver>;
 }
 
@@ -53,14 +55,13 @@ export interface BackgroundRun {
 
 /** Run the workflow in the worker conversation; resolves once it settles and is reported. */
 export async function runInBackground(run: BackgroundRun): Promise<void> {
-  const { ctx, workerPlatformId, workerConv } = run;
+  const { ctx, workerPlatformId } = run;
   let finalizeConversation: (() => Promise<void>) | undefined;
   try {
     try {
       finalizeConversation = await ctx.platform.prepareBackgroundConversation?.({
         workerConversationId: workerPlatformId,
         parentConversationId: ctx.conversationId,
-        conversationDbId: workerConv.id,
       });
       const result = await submitRun(run);
       await run.closeRunLiveOwner();
@@ -103,6 +104,7 @@ function submitRun(run: BackgroundRun): Promise<SubmitResult> {
       preparedAiConfiguration: run.preparedAiConfiguration,
       ...(checkout.cutFromCommit !== undefined ? { cutFromCommit: checkout.cutFromCommit } : {}),
       resolvedBaseBranch: checkout.resolvedBaseBranch,
+      ...(checkout.baseOverride ? { baseOverride: checkout.baseOverride } : {}),
       ownedWorktree: checkout.ownedWorktree,
       worktreeEnvId: checkout.worktreeEnvId,
       inputs: ctx.inputs,

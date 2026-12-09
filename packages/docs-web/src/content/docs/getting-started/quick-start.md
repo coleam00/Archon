@@ -36,7 +36,7 @@ Check the install:
 
 ```bash
 archon version
-archon doctor       # lists installed providers and their diagnostics
+archon doctor       # lists installed providers and diagnoses the ones in use
 ```
 
 Docker, source installs and older x64 CPUs without AVX2 are covered in [Installation](/getting-started/installation/).

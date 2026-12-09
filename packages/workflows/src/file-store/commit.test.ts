@@ -9,6 +9,7 @@ import { createFileWorkflowStore } from './store';
 import * as commitModule from './commit';
 import { readRunState } from './commit';
 import {
+  ResumeCheckoutReleasedError,
   WorkflowEventCursorError,
   WorkflowRunDeleteRefusedError,
   type WorkflowEventCursor,
@@ -97,6 +98,20 @@ test('a torn UTF-8 tail is ignored, repaired by a writer, and deleting the snaps
   await unlink(join(dir, 'run.json'));
   expect((await store.getWorkflowRun(run.id))?.status).toBe('running');
   expect(JSON.parse(await readFile(join(dir, 'run.json'), 'utf8')).seq).toBe(2);
+});
+test('a cancelled fan-out child on a released checkout is not recovered', async () => {
+  const root = roots(await mkdtemp(join(tmpdir(), 'file-commit-')));
+  let released = true;
+  const store = await createFileWorkflowStore({ root, isCheckoutReleased: async () => released });
+  const run = await store.createWorkflowRun({ workflow_name: 'child', user_message: '' });
+  released = false;
+  await store.claimPendingWorkflowRun(run.id);
+  await store.cancelFanOutRun(run.id, 'fan_out_sibling');
+  released = true;
+  await expect(store.recoverCancelledFanOutRun(run.id)).rejects.toBeInstanceOf(
+    ResumeCheckoutReleasedError
+  );
+  expect((await store.getWorkflowRun(run.id))?.status).toBe('cancelled');
 });
 test('retraction hides only cancelled fan-out events without rewriting the log', async () => {
   const { store, run, dir } = await fixture();

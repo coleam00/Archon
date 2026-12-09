@@ -178,8 +178,10 @@ export type ForgeAccessRefusalKind = (typeof forgeAccessRefusalKinds)[number];
 export function isForgeAccessRefusalKind(kind: string): kind is ForgeAccessRefusalKind {
   return (forgeAccessRefusalKinds as readonly string[]).includes(kind);
 }
+/** A forge plugin's name; discovery reads it from an `archon-forge-<name>` executable. */
+export const forgePluginNameSchema = z.string().regex(/^[a-z0-9-]+$/);
 export const pluginIdentitySchema = z.object({
-  name: z.string().regex(/^[a-z0-9-]+$/),
+  name: forgePluginNameSchema,
   version: z.string().min(1),
 });
 /** The most base64 characters a plugin's `display.icon` holds. */
@@ -580,6 +582,13 @@ export function forgeAuditResponse(response: ForgeResponse): ForgeAuditResponse 
     },
   });
 }
+/**
+ * The host's verdict on a body write that was applied: whether the body the forge stored, by
+ * the receipt's `bodyDigest`, is the requested one, or the forge stored it differently (it
+ * rewrote the Markdown, or the item was edited since a recovered create).
+ */
+export const bodyStoredSchema = z.enum(['as_requested', 'differently']);
+export type BodyStored = z.infer<typeof bodyStoredSchema>;
 export const forgeOperationAuditSchema = z.object({
   operationId: z.string().min(1),
   operation: z.enum(forgeRequestSchema.options.map(schema => schema.shape.op.value)),
@@ -589,6 +598,8 @@ export const forgeOperationAuditSchema = z.object({
   // How many times the host repeated a read that failed temporarily before `result`.
   retries: z.number().int().nonnegative(),
   durationMs: z.number().nonnegative(),
+  // Set for an applied body write only; a digest comparison, never the body.
+  bodyStored: bodyStoredSchema.optional(),
 });
 
 export function summarizeChecks(

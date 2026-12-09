@@ -402,31 +402,6 @@ export async function readProjectPackSettings(
   return readProjectValues(cwd, pack, pack.settings ?? {});
 }
 
-/** One declared setting, with the value the project sets for it when it sets one. */
-export interface PackSettingEntry {
-  readonly name: string;
-  readonly spec: PackSettingSpec;
-  /** The project's value; absent when the project leaves the setting to its default. */
-  readonly value?: string;
-}
-
-/**
- * A pack's settings in the order the pack declares them, each with its declaration
- * (description, default, section, file marker) and the project's value. This is the read
- * a host lists settings from.
- *
- * @throws PackSettingsError on an invalid project file, as {@link readProjectPackSettings}.
- */
-export async function readPackSettingEntries(
-  cwd: string,
-  pack: WorkflowPack
-): Promise<PackSettingEntry[]> {
-  const values = await readProjectPackSettings(cwd, pack);
-  return Object.entries(pack.settings ?? {}).map(([name, spec]) =>
-    Object.hasOwn(values, name) ? { name, spec, value: values[name] } : { name, spec }
-  );
-}
-
 /**
  * Check project values without requiring inputs that an invocation may supply, and that
  * each `file` setting the workflow reads names a file that exists. This is the file check

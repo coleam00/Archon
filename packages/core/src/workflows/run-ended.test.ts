@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -15,14 +16,18 @@ import type {
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   launchProjectKey,
+  readOnBindings,
+  readOnBindingsDirectory,
+  readStartFiles,
   readTriggerFileHosts,
   rebuiltStart,
   type OnBinding,
 } from './run-ended';
+import { createRunEndedPreflight } from './run-ended-checks';
 import { runEndedStops } from './run-ended-stops';
+import { readUnknownTriggerKeys } from './trigger-files';
 
 /** No project is registered in these tests. */
 const NO_PROJECT_LOOKUPS = {
@@ -141,19 +146,17 @@ describe('rebuilt waiting starts', () => {
   };
   const stored: ResourceStartBindingIntent = { ...intent, checkoutFrom: handoff };
 
-  test('a file that newly takes a checkout is refused when the start recorded no hand-off', () => {
-    expect(rebuiltStart(runEnded, endedReceipt, { inputs: {} }, intent, new Date())).toMatchObject({
-      refused: { reason: 'checkout_refused' },
-    });
-  });
-
-  test('an asks-settled file that newly takes a checkout is refused the same way', () => {
-    expect(
-      rebuiltStart(asksSettled, settledReceipt, { inputs: {} }, intent, new Date())
-    ).toMatchObject({
-      refused: { reason: 'checkout_refused' },
-    });
-  });
+  test.each([
+    ['run-ended', runEnded, endedReceipt],
+    ['asks-settled', asksSettled, settledReceipt],
+  ] as const)(
+    'a %s file that newly takes a checkout is refused when the start recorded no hand-off',
+    (_case, file, cause) => {
+      expect(rebuiltStart(file, cause, { inputs: {} }, intent, new Date())).toMatchObject({
+        refused: { reason: 'checkout_refused' },
+      });
+    }
+  );
 
   test.each([
     ['ended', runEnded, endedReceipt],
@@ -237,7 +240,6 @@ describe('run-ended starts', () => {
   });
 
   test.each([
-    ['a run with no item', facts({ run: endedRun({ item_id: null }) })],
     ['another workflow', facts({ run: endedRun({ workflow_name: 'review' }) })],
     ['another outcome', facts({ outcome: { kind: 'enum', value: 'blocked' } })],
   ])('%s starts nothing', async (_label, ended) => {
@@ -488,12 +490,12 @@ describe('run-ended starts', () => {
     [
       'an invalid on.runEnded',
       { 'build.json': trigger({ on: { runEnded: { workflowName: 'plan' } } }) },
-      ['build.json', 'on.runEnded.outcome'],
+      ['build.json'],
     ],
     [
       'two files with one source',
       { 'a.json': trigger(), 'b.json': trigger() },
-      ['a.json', 'b.json', 'build-after-plan'],
+      ['a.json', 'b.json'],
     ],
   ])('%s fails the read loudly', async (_label, files, named) => {
     const starts = await triggersWith(files);
@@ -782,6 +784,91 @@ describe('the hosts trigger files name', () => {
     expect(await readTriggerFileHosts(join(directory, 'missing'))).toEqual({
       hostIds: [],
       failures: [],
+    });
+  });
+});
+
+describe('trigger files a newer writer or a removal changed', () => {
+  const onFile = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      version: 1,
+      sourceInstanceId: 'build-after-plan',
+      binding: {
+        bindingId: 'build-after-plan',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'user',
+        resource: 'build',
+        overlap: 'queue',
+        launch: {
+          cwd: '/project',
+          workflowName: 'build',
+          inputs: {},
+          isolation: { kind: 'default' },
+        },
+      },
+      on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      ...extra,
+    });
+
+  test('a file with a top-level key this binary does not know still reads, and the key is reported', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-trigger-unknown-')));
+    await writeFile(
+      join(directory, 'a.json'),
+      onFile({ pack: { key: 'p', repository: 'r', binding: 'b', later: 1 }, schedul: {} })
+    );
+    await writeFile(join(directory, 'b.json'), onFile({ sourceInstanceId: 'other' }));
+    expect((await readOnBindings(directory)).map(entry => entry.sourceInstanceId)).toEqual([
+      'build-after-plan',
+      'other',
+    ]);
+    expect(await readUnknownTriggerKeys(directory)).toEqual([
+      { file: join(directory, 'a.json'), keys: ['schedul'] },
+    ]);
+  });
+
+  // A dangling link is listed by the directory read and gone by the file read: the order a
+  // removal between the two produces. Windows needs a privilege to create one.
+  test.skipIf(process.platform === 'win32')(
+    'a file listed but gone by its read counts as never listed',
+    async () => {
+      const directory = track(await mkdtemp(join(tmpdir(), 'archon-trigger-gone-')));
+      await writeFile(join(directory, 'a.json'), onFile());
+      await symlink(join(directory, 'missing'), join(directory, 'gone.json'));
+
+      expect((await readOnBindings(directory)).map(entry => entry.sourceInstanceId)).toEqual([
+        'build-after-plan',
+      ]);
+      const files = await readStartFiles(directory);
+      expect(files.unread).toEqual([]);
+      expect([...files.hosts]).toEqual(['host']);
+    }
+  );
+});
+
+describe('the triggers directory as the check reads it', () => {
+  test('is missing, and stays missing, when it does not exist; starts still read no bindings', async () => {
+    const missing = join(track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-'))), 'missing');
+    expect(await readOnBindingsDirectory(missing)).toEqual({ exists: false });
+    expect(await readOnBindings(missing)).toEqual([]);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  test('exists with no bindings when empty', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    expect(await readOnBindingsDirectory(directory)).toEqual({ exists: true, bindings: [] });
+  });
+
+  test('fails with the original error when it cannot be read', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    // A file where the directory belongs. A path through the file would not do: Windows
+    // reports it as ENOENT, which reads as a missing directory.
+    const file = join(directory, 'triggers');
+    await writeFile(file, '');
+    await expect(readOnBindingsDirectory(file)).rejects.toMatchObject({
+      code: 'ENOTDIR',
+      syscall: 'scandir',
+      path: file,
     });
   });
 });

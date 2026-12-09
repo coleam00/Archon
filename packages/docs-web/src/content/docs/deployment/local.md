@@ -27,10 +27,10 @@ From a source checkout, `bun run dev` starts the API on port 3090 and the Vite d
 Check it:
 
 ```bash
-curl http://localhost:3090/health               # {"status":"ok"}
-curl http://localhost:3090/health/db            # database connectivity
-curl http://localhost:3090/health/concurrency   # concurrency status
+curl http://localhost:3090/api/health   # {"status":"ok",...}
 ```
+
+`archon doctor` checks that the database is reachable.
 
 ## Choose a database
 

@@ -11,7 +11,7 @@ import {
   TERMINAL_RUN_EVENT_TYPES,
   type WorkflowRun,
 } from './schemas/workflow-run';
-import { telemetryNodeType } from './telemetry-node-type';
+import { nodeTypeName } from './node-type-name';
 import { firstFailedNodeEvent, getTerminalRecord, recordedFailureKind } from './terminal-record';
 
 /**
@@ -120,7 +120,7 @@ function failedNodeTelemetry(
   const failedNode = nodeDescriptorSchema.safeParse(failedData.node);
   return {
     ...(firstFailed ? { errorClass: recordedFailureKind(firstFailed) ?? 'unknown' } : {}),
-    ...(failedNode.success ? { failedNodeType: telemetryNodeType(failedNode.data) } : {}),
+    ...(failedNode.success ? { failedNodeType: nodeTypeName(failedNode.data) } : {}),
   };
 }
 

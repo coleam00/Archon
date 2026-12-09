@@ -70,7 +70,7 @@ function reportLines(report: TrackerPassReport): string {
         `that process runs one more pass. Only once you have confirmed it is gone, run: archon tracker release ${project}\n`
       );
     case 'misconfigured':
-      return `${project}: misconfigured (${[report.errorKind, ...(report.unsupported ?? [])].join(': ')})\n`;
+      return `${project}: misconfigured (${[report.errorKind, ...(report.unsupported ?? []), ...(report.message ? [report.message] : [])].join(': ')})\n`;
     case 'failed':
       return writeLines(`${project}: failed: ${report.error};`, report);
   }
@@ -79,6 +79,9 @@ function reportLines(report: TrackerPassReport): string {
 function writeLines(head: string, { posted, notPosted }: PassWrites): string {
   return [
     `${head} posted ${String(posted.length)}, not posted ${String(notPosted.length)}\n`,
+    ...posted
+      .filter(write => write.bodyStored === 'differently')
+      .map(write => `  ${write.item}: posted; the forge stored the comment differently\n`),
     ...notPosted.map(
       missed =>
         `  ${missed.item}: ${missed.errorKind}${missed.retried ? ', the next pass retries it' : ''}\n`

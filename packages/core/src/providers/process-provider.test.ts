@@ -509,7 +509,7 @@ test.each(['models', 'diagnose'] as const)(
   testTimeout(18_000)
 );
 
-test('Claude resume and fork retain per-query cost and model across fresh processes and factory lookups', async () => {
+test('Claude resume and fork retain per-query cost across fresh processes and factory lookups', async () => {
   const { descriptor: claude } = await import('@archon/providers/claude/descriptor');
   const directory = mkdtempSync(join(tmpdir(), 'claude-process-spend-'));
   const registration = () =>
@@ -538,17 +538,13 @@ test('Claude resume and fork retain per-query cost and model across fresh proces
     const fork = await resultOf(fresh.sessionId, true);
     expect(fork.sessionId).not.toBe(fresh.sessionId);
     expect(fork.cost).toBeCloseTo(0.22, 10);
-    expect(fork.resolvedModel).toEqual({ id: 'claude-sonnet-4-6' });
     const resumed = await resultOf(fresh.sessionId);
     expect(resumed.cost).toBeCloseTo(0.22, 10);
-    expect(resumed.resolvedModel).toEqual({ id: 'claude-sonnet-4-6' });
     expect(new Set([fresh.text, fork.text, resumed.text]).size).toBe(3);
     const child = await resultOf(fork.sessionId);
     expect(child.cost).toBe(0);
-    expect(child.resolvedModel).toBeUndefined();
     const unseen = await resultOf('20000000-0000-4000-8000-000000000001');
     expect(unseen.cost).toBeUndefined();
-    expect(unseen.resolvedModel).toBeUndefined();
     const invalidId = '20000000-0000-4000-8000-000000000002';
     writeFileSync(
       join(directory, 'projects', 'custom-project-slug', invalidId + '.jsonl'),
@@ -556,7 +552,6 @@ test('Claude resume and fork retain per-query cost and model across fresh proces
     );
     const invalid = await resultOf(invalidId);
     expect(invalid.cost).toBeUndefined();
-    expect(invalid.resolvedModel).toBeUndefined();
   } finally {
     await removeTempTree(directory);
   }

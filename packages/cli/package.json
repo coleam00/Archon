@@ -54,12 +54,6 @@
       "src/commands/plugin-chat.test.ts"
     ],
     [
-      "src/commands/inspect-chat-plugin.test.ts"
-    ],
-    [
-      "src/commands/inspect-chat-plugin.integration.test.ts"
-    ],
-    [
       "src/commands/publish-plugin.test.ts"
     ],
     [
@@ -202,6 +196,7 @@
       "src/help.test.ts",
       "src/default-cwd-canonicalization.test.ts",
       "src/utils/stdout.test.ts",
+      "src/utils/cli-user.test.ts",
       "src/utils/workflow-exit-code.test.ts",
       "src/utils/safe-console.test.ts",
       "src/utils/cli-start-telemetry.test.ts",
@@ -265,7 +260,7 @@
       "src/commands/auth.test.ts"
     ],
     [
-      "src/test-support/workflow-store.conformance.test.ts"
+      "src/test-support/workflow-host-store.test.ts"
     ],
     [
       "src/commands/state.test.ts",
@@ -273,6 +268,9 @@
     ],
     [
       "src/commands/workflow-run-definitions.test.ts"
+    ],
+    [
+      "src/commands/token-hygiene.test.ts"
     ]
   ]
 }

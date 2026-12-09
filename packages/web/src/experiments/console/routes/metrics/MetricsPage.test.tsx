@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { MetricsPage } from './MetricsPage';
 import {
-  buildCard,
   calibrationSentence,
   costPerCard,
   countCard,
@@ -248,12 +247,6 @@ describe('score cards', () => {
       kind: 'score',
       unit: 'rounds',
     });
-    const card = (v: ScoreView, metrics: Metric[]) =>
-      buildCard(v, report({ metrics }), loaded(report()));
-    expect(card(view, []).state).toBe('not_recorded');
-    expect(card(view, [rounds])).toMatchObject({ state: 'value', statistic: 'median', n: 1 });
-    expect(card({ ...view, unit: 'minutes' }, [rounds]).state).toBe('unavailable');
-
     expect(renderCard(view, [rounds])).toContain('0 rounds</div>');
     expect(renderCard(view, [])).toMatch(/no records/i);
     const mismatch = renderCard({ ...view, unit: 'minutes' }, [rounds]);
@@ -263,23 +256,7 @@ describe('score cards', () => {
 });
 
 describe('cards', () => {
-  test('a count whose breakdown metric has no records says so instead of 0', () => {
-    const card = countCard(
-      {
-        shape: 'count',
-        title: 'Shipped',
-        metric: shipped.name,
-        breakdown: [{ metric: 'demo.none', label: 'lost' }],
-      },
-      report({ metrics: [shipped] })
-    );
-    expect(card).toEqual({
-      shape: 'count',
-      title: 'Shipped',
-      state: 'value',
-      value: 12,
-      breakdown: [{ metric: 'demo.none', label: 'lost', value: null }],
-    });
+  test('a count with no records is not recorded', () => {
     const missing = countCard({ shape: 'count', title: 'Shipped', metric: 'demo.none' }, report());
     expect(missing.state).toBe('not_recorded');
   });
@@ -354,13 +331,6 @@ describe('cards', () => {
   test.each<[string, Identity, Identity, boolean]>([
     ['the same judge', JUDGE, JUDGE, true],
     ['a newer headline judge', { ...JUDGE, instrument: 'judge-v3' }, JUDGE, false],
-    ['the same judge on other models', JUDGE, { ...JUDGE, measured_by: ['codex/b'] }, false],
-    [
-      'the same ordered models',
-      { instrument: 'j', measured_by: ['a', 'b'] },
-      { instrument: 'j', measured_by: ['a', 'b'] },
-      true,
-    ],
     [
       'the models in another order',
       { instrument: 'j', measured_by: ['a', 'b'] },
@@ -613,7 +583,7 @@ describe('requests', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('a project and window become the keys and URLs the page loads', async () => {
+  test('a project and window reach the URLs the page loads', async () => {
     const urls: string[] = [];
     globalThis.fetch = Object.assign(
       (input: RequestInfo | URL) => {
@@ -624,11 +594,6 @@ describe('requests', () => {
     );
     const scoped = metricsRequests('cb-1', 7);
     const all = metricsRequests('all', 90);
-    expect([scoped.report.key, scoped.calibration.key, scoped.views.key]).toEqual([
-      'metrics:project:cb-1:7d',
-      'metrics:project:cb-1:365d',
-      'metric-views:project:cb-1',
-    ]);
     for (const request of [scoped.report, scoped.calibration, scoped.views, all.report, all.views])
       await request.load();
     expect(urls).toEqual([

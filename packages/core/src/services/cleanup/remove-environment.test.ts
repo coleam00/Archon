@@ -6,8 +6,9 @@ import {
   mockHasUncommittedChanges,
   mockWorktreeExists,
   mockDestroy,
-  mockMarkWorktreeDestroyed,
+  mockMarkDestroyed,
   mockGetById,
+  mockLiveRunOwner,
   selectedEnvironment,
   resetCleanupMocks,
 } from './test-harness';
@@ -17,10 +18,16 @@ beforeEach(resetCleanupMocks);
 describe('removeEnvironment', () => {
   test('refuses container removal even with force', async () => {
     mockGetById.mockResolvedValue(makeEnvironment({ provider: 'container' }));
-    const result = await removeEnvironment(await selectedEnvironment(), { force: true });
-    expect(result.skippedReason).toContain('not a worktree');
+    const result = await removeEnvironment(await selectedEnvironment(), {
+      discardUncommittedWork: true,
+      overrideHolders: true,
+    });
+    expect(result.outcome).toMatchObject({
+      kind: 'refused',
+      reason: expect.stringContaining('not a worktree'),
+    });
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('calls destroy with canonicalRepoPath even when directory is missing', async () => {
@@ -35,15 +42,13 @@ describe('removeEnvironment', () => {
     const result = await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).toHaveBeenCalledWith('/path/that/does/not/exist', {
-      force: undefined,
+      force: false,
       branchName: 'issue-187',
       canonicalRepoPath: '/workspace/repo',
     });
-    expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'env-1' })
-    );
+    expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-1' }));
     expect(result.worktreeRemoved).toBe(true);
-    expect(result.skippedReason).toBeUndefined();
+    expect(result.outcome).toEqual({ kind: 'removed' });
   });
 
   test('retains the active record when provider failure merely claims a missing path', async () => {
@@ -56,7 +61,7 @@ describe('removeEnvironment', () => {
     await expect(removeEnvironment(await selectedEnvironment())).rejects.toThrow(
       'No such file or directory'
     );
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test('returns warnings from partial destroy and still marks the record destroyed', async () => {
@@ -72,10 +77,13 @@ describe('removeEnvironment', () => {
 
     const result = await removeEnvironment(await selectedEnvironment());
 
-    expect(result).toEqual({ worktreeRemoved: true, branchDeleted: false, warnings: [warning] });
-    expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'env-1' })
-    );
+    expect(result).toEqual({
+      outcome: { kind: 'removed' },
+      worktreeRemoved: true,
+      branchDeleted: false,
+      warnings: [warning],
+    });
+    expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-1' }));
   });
 
   test.each([false, true])(
@@ -83,7 +91,8 @@ describe('removeEnvironment', () => {
     async force => {
       mockGetById.mockResolvedValue(makeEnvironment());
       const result = await removeEnvironment(await selectedEnvironment(), {
-        force,
+        discardUncommittedWork: force,
+        overrideHolders: force,
         deleteRemoteBranch: true,
       });
       expect(result.worktreeRemoved).toBe(true);
@@ -92,7 +101,7 @@ describe('removeEnvironment', () => {
         expect.any(String),
         expect.objectContaining({ deleteRemoteBranch: true })
       );
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalled();
+      expect(mockMarkDestroyed).toHaveBeenCalled();
     }
   );
 
@@ -114,15 +123,13 @@ describe('removeEnvironment', () => {
     await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).toHaveBeenCalledWith('/workspace/worktrees/operator-branch', {
-      force: undefined,
+      force: false,
       canonicalRepoPath: '/workspace/repo',
     });
-    expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'env-1' })
-    );
+    expect(mockMarkDestroyed).toHaveBeenCalledWith(expect.objectContaining({ id: 'env-1' }));
   });
 
-  test('returns skippedReason when worktree has uncommitted changes without force', async () => {
+  test('refuses when the worktree has uncommitted changes without force', async () => {
     mockGetById.mockResolvedValue(makeEnvironment());
     mockWorktreeExists.mockResolvedValue(true);
     mockHasUncommittedChanges.mockResolvedValue(true);
@@ -130,12 +137,12 @@ describe('removeEnvironment', () => {
     const result = await removeEnvironment(await selectedEnvironment());
 
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(result).toEqual({
+      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
       worktreeRemoved: false,
       branchDeleted: false,
       warnings: [],
-      skippedReason: 'has uncommitted changes',
     });
   });
 
@@ -147,15 +154,30 @@ describe('removeEnvironment', () => {
 
     await expect(removeEnvironment(await selectedEnvironment())).rejects.toBe(failure);
     expect(mockDestroy).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
-  test('skippedReason is a closed vocabulary callers can branch on', () => {
-    // Callers decide cleanup outcomes by comparing reasons, so an unlisted
-    // reason must fail type-check instead of silently missing those branches.
+  test('a refusal reason is a closed vocabulary callers can branch on', () => {
+    // Callers compare refusal reasons, so an unlisted one must fail type-check
+    // instead of silently missing those branches.
+    type RefusalReason = Extract<RemoveEnvironmentResult['outcome'], { kind: 'refused' }>['reason'];
     // @ts-expect-error -- not a reason removeEnvironment produces
-    const unknown: RemoveEnvironmentResult['skippedReason'] = 'already removed';
+    const unknown: RefusalReason = 'already removed';
     expect(unknown).toBeDefined();
+  });
+
+  test('keeps a checkout something holds when the claim reads it', async () => {
+    mockGetById.mockResolvedValue(makeEnvironment());
+    mockLiveRunOwner.mockResolvedValue({ id: 'run-late-holder', status: 'running' });
+
+    const result = await removeEnvironment(await selectedEnvironment());
+
+    expect(result.outcome).toEqual({
+      kind: 'held',
+      reason: 'run run-late is running; checkout kept',
+    });
+    expect(mockDestroy).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
   });
 
   test.each(['worktreeRemoved', 'directoryClean'] as const)(
@@ -171,8 +193,8 @@ describe('removeEnvironment', () => {
         [field]: false,
       });
       const result = await removeEnvironment(await selectedEnvironment());
-      expect(result.skippedReason).toContain('filesystem removal incomplete');
-      expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+      expect(result.outcome.kind).toBe('incomplete');
+      expect(mockMarkDestroyed).not.toHaveBeenCalled();
     }
   );
 });

@@ -44,8 +44,7 @@ export type ParsedField<T> = { readonly value: T | undefined } | { readonly erro
  *
  * The return type is inferred from the schema (`z.output<S>`), so
  * preprocess-based schemas still resolve to their parsed output type rather
- * than their input type. zod v4 removed `ZodTypeDef` as the middle type parameter, so the
- * old `z.ZodType<T, z.ZodTypeDef, unknown>` form no longer compiles.
+ * than their input type.
  */
 export function parseOptionalField<S extends z.ZodType>(
   raw: unknown,
@@ -158,9 +157,9 @@ export function parseDeprecation(raw: unknown): ParsedField<WorkflowDeprecation>
 }
 
 /**
- * Parse mutates_checkout — boolean, omitted means true (run the path-lock guard).
+ * Parse mutates_checkout — boolean, omitted means true (apply the checkout rule).
  * Invalid non-boolean values are dropped with a warning.
- * When false, the executor skips the path-lock guard and allows concurrent runs on the same checkout.
+ * When false, the executor skips the checkout rule and allows concurrent runs on the same checkout.
  */
 export function parseMutatesCheckout(raw: unknown, filename: string): boolean | undefined {
   if (raw === undefined) return undefined;
