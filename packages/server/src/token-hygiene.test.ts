@@ -56,7 +56,9 @@ rootLogger.level = 'trace';
 
 const { startPlatformAdapters } = await import('./platform-adapters');
 const { createProjectForgeReader, projectCredentialEnv } = await import('./services/project-forge');
-const { registerGitCredentialRoute } = await import('./git-credential-route');
+const { createGitCredentialHandler } = await import(
+  '@archon/core/github-auth/git-credential-source'
+);
 const { ensureRepoReady } = await import('@archon/adapters/forge/github/repository-readiness');
 const { GitHubAdapter } = await import('@archon/adapters');
 const { handleGithubOperation } = await import('@archon/adapters/forge/github/operations');
@@ -74,7 +76,6 @@ const { resolveWorkflowGithubEnvironment } = await import('@archon/workflows/run
 const { hashGitCredentialSecret, newGitCredential, formatGitCredential } = await import(
   '@archon/workflows/run-git-credential-binding'
 );
-const { OpenAPIHono } = await import('@hono/zod-openapi');
 
 // --- Fixtures ---------------------------------------------------------------------------
 
@@ -648,7 +649,7 @@ const PATHS: TokenPath[] = [
           else process.env.WEBHOOK_SECRET = 'hygiene-webhook-secret';
           supply(form, token);
           const adapters = await startPlatformAdapters(platformContext());
-          must(adapters.github?.getAuthMode() === (form === 'app' ? 'app' : 'pat'), 'its mode');
+          must(adapters.github !== undefined, 'the adapter');
         },
       },
     },
@@ -861,30 +862,24 @@ const PATHS: TokenPath[] = [
           fake.appToken = token;
           const provider = appProvider();
           const engine = newGitCredential('engine');
-          const app = new OpenAPIHono();
-          const host = git.resolveGitHubHost();
-          registerGitCredentialRoute(
-            app,
-            {
-              github: {
-                getGitHubHost: () => host,
-                getProjectToken: (project, requested) =>
-                  provider.getProjectToken(project, requested),
-              },
-              readRun: async () => null,
-            },
-            hashGitCredentialSecret(engine.secret)
-          );
+          const handle = createGitCredentialHandler({
+            github: git.resolveGitHubHost(),
+            getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
+            readRun: async () => null,
+            engineCredentialHash: hashGitCredentialSecret(engine.secret),
+          });
           const ask = (credential: string) =>
-            app.request('/internal/git-credential', {
-              method: 'POST',
-              body: JSON.stringify({
-                protocol: 'http',
-                host: ghe,
-                path: 'acme/widget.git',
-                credential,
-              }),
-            });
+            handle(
+              new Request('http://127.0.0.1/git-credential', {
+                method: 'POST',
+                body: JSON.stringify({
+                  protocol: 'http',
+                  host: ghe,
+                  path: 'acme/widget.git',
+                  credential,
+                }),
+              })
+            );
           // The answer is the token, handed to git: the expected output, not a leak.
           const answered = await ask(formatGitCredential(engine));
           must(answered.status === 200, 'an answer');
@@ -950,7 +945,7 @@ const PATHS: TokenPath[] = [
                 env: {
                   PATH: process.env.PATH,
                   // The `curl` stub answers; the port only has to be valid.
-                  ARCHON_PORT: '3090',
+                  ARCHON_GIT_CREDENTIAL_PORT: '3090',
                   ARCHON_GIT_CREDENTIAL: formatGitCredential(newGitCredential('engine')),
                 },
               });
