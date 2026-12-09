@@ -1,6 +1,6 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import { existsSync } from 'fs';
+import { statSync } from 'fs';
 import { lstat, mkdir, realpath, rm, unlink, writeFile } from 'fs/promises';
 import { basename, dirname, join } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
@@ -208,8 +208,9 @@ async function resolveProjectRoot(
 ): Promise<{ root: string } | { refused: CwdRefusal }> {
   if (!cwd) return { refused: 'CWD_REQUIRED' };
   const path = await canonicalPath(cwd);
-  // The resolver throws for a missing path; for a request that is bad input, not a 500.
-  if (!existsSync(path)) return { refused: 'INVALID_CWD' };
+  // The resolver runs git in `cwd` and throws for a missing path or a file; for a request
+  // that is bad input, not a 500.
+  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return { refused: 'INVALID_CWD' };
   const project = await registeredProjectForPath(path, codebaseDb);
   return project ? { root: project.default_cwd } : { refused: 'INVALID_CWD' };
 }

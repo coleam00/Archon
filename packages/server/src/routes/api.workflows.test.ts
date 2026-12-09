@@ -1642,9 +1642,16 @@ describe('cwd resolution', () => {
   test('every route that reads a cwd refuses one outside every registered project', async () => {
     const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
     try {
+      await writeFile(join(outside, 'README.md'), '# not a directory\n');
       const app = makeApp();
-      // An existing unregistered directory, a missing one, and a relative spelling.
-      for (const cwd of [outside, join(outside, 'missing'), 'tmp/project']) {
+      // An existing unregistered directory, a regular file in it, a missing path and a
+      // relative spelling.
+      for (const cwd of [
+        outside,
+        join(outside, 'README.md'),
+        join(outside, 'missing'),
+        'tmp/project',
+      ]) {
         const query = `?cwd=${encodeURIComponent(cwd)}`;
         for (const [path, init] of [
           [`/api/workflows${query}`, undefined],
@@ -1660,7 +1667,7 @@ describe('cwd resolution', () => {
           expect(await refusal(await app.request(path, init))).toEqual([400, 'INVALID_CWD']);
         }
       }
-      expect(await readdir(outside)).toEqual([]);
+      expect(await readdir(outside)).toEqual(['README.md']);
     } finally {
       await removeTempTree(outside);
     }
