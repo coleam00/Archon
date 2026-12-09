@@ -54,7 +54,7 @@ import { cliRunAsUser } from '../utils/cli-run-as';
 import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
-import { scheduleTimer } from './trigger-schedule';
+import { assertKnownRunAsUser, scheduleTimer } from './trigger-schedule';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -66,11 +66,6 @@ function mappedNames(inputs: Readonly<Record<string, unknown>> | undefined): str
 
 async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
-}
-
-async function assertKnownRunAsUser(host: WorkflowHost, config: TriggerConfig): Promise<void> {
-  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
-    throw new Error('Trigger binding names an unknown run-as user.');
 }
 
 export function drainHost(

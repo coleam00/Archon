@@ -105,10 +105,12 @@ export async function runPack({
     const value = values[name];
     return typeof value === 'string' ? value : undefined;
   };
-  // The graph resolves each run-ended file's project from the codebase records, and
-  // bindings without --run-as read the CLI user's record.
+  // The graph resolves each run-ended file's project from the codebase records, bindings
+  // without --run-as read the CLI user's record, and an apply that installs a timer checks
+  // its run-as user.
   const readsDatabase =
-    subcommand === 'graph' || (subcommand === 'bindings' && text('run-as') === undefined);
+    subcommand === 'graph' ||
+    (subcommand === 'bindings' && (text('run-as') === undefined || values.apply === true));
   const { packCommand } = await loadRoute(() => import('../commands/pack'), {
     database: readsDatabase && (await usesDatabaseStore()),
   });
@@ -125,6 +127,7 @@ export async function runPack({
     labellers: text('labellers'),
     force: values.force === true,
     apply: values.apply === true,
+    schedule: values.schedule === true,
     dryRun: values['dry-run'] === true,
     json,
   });

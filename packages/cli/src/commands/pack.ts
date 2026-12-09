@@ -10,13 +10,14 @@
  * config of their starts (an item in flight keeps its own) and where the pack's workflows
  * are discovered.
  *
- * Every file goes to `--out`, and every trigger file records which pack, repository and
- * binding it came from (`pack`). The operator still runs `archon trigger fire` and
- * `archon trigger schedule install` for a timer binding and adds an event binding to the
- * source plugin's configuration. A run-ended or asks-settled file is read from the triggers
- * directory: `trigger add` registers one, and `--apply` registers the pack's whole set for
- * the repository and removes the files of bindings it dropped (`pack-apply`). A fire-only
- * file is what a run or an operator passes to `archon trigger fire`.
+ * Every file goes to `--out`, and every file records which pack, repository and binding it
+ * came from (`pack`); an event file holds the plugin's binding under `binding`, which the
+ * operator adds to the source plugin's configuration. A timer is scheduled with
+ * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
+ * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
+ * operator passes to `archon trigger fire`. `--apply` brings the triggers directory, `--out`
+ * and the installed timers in step with the pack, and names the event bindings it dropped
+ * (`pack-apply`).
  *
  * One invalid run-ended or asks-settled file in the triggers directory fails item runs on
  * the whole install, so every such file is checked as `archon trigger check` checks it
@@ -84,13 +85,17 @@ import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { type Generated, nextSteps } from './pack-next-steps';
 import {
-  type ApplyPlan,
   appliedJson,
   assertApplyFlags,
-  executeApply,
+  executePackApply,
+  type PackApplyPlan,
   planLines,
   planPackApply,
 } from './pack-apply';
+import { assertKnownRunAsUser } from './trigger-schedule';
+import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import { createCliWorkflowHost } from '../utils/workflow-host';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
 import {
   defaultedLines,
@@ -292,13 +297,19 @@ function generate(
           kind: kinded.kind,
           path,
           ...(labellers === undefined ? {} : { labellers }),
+          // The plugin config is the operator's and its binding schema is strict, so the
+          // provenance sits beside the binding, in the file only.
           document: {
-            ...intent,
-            selector,
-            inputMapping: fields,
-            ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
-            ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
-            ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
+            version: 1,
+            pack: provenance(pack, target, id),
+            binding: {
+              ...intent,
+              selector,
+              inputMapping: fields,
+              ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
+              ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
+              ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
+            },
           },
         },
       ];
@@ -371,13 +382,13 @@ function assertLoadable(
   const result =
     kind !== 'event'
       ? triggerConfigSchema.safeParse(document)
-      : // The plugin reads a binding only inside its configuration, so the binding is checked
-        // there. The secret name is the operator's and is not part of what is written.
+      : // The plugin reads a binding only inside its configuration, so the file's binding is
+        // checked there. The secret name is the operator's and is not part of what is written.
         githubWebhookSourceConfigSchema.safeParse({
           version: 1,
           webhookSecretEnv: 'WEBHOOK_SECRET',
           host: target.repo.host,
-          bindings: [document],
+          bindings: [(document as { binding: unknown }).binding],
         });
   if (result.success) {
     if (!('on' in result.data)) return undefined;
@@ -622,7 +633,8 @@ async function writeGenerated(
   generated: readonly Generated[],
   outDir: string,
   replace: boolean,
-  plan: ApplyPlan | undefined
+  plan: PackApplyPlan | undefined,
+  schedules: NativeScheduleOptions
 ): Promise<void> {
   await checkReplacedFiles(generated, replace);
   await mkdir(outDir, { recursive: true });
@@ -632,25 +644,35 @@ async function writeGenerated(
       flag: replace ? 'w' : 'wx',
     });
   }
-  if (plan !== undefined) await executeApply(plan, getTriggersPath());
+  if (plan === undefined) return;
+  // The host is opened only when a timer is installed: its binding's user must be known.
+  let host: Promise<WorkflowHost> | undefined;
+  await executePackApply(plan, schedules, async config =>
+    assertKnownRunAsUser(await (host ??= createCliWorkflowHost()), config)
+  );
 }
 
 /** The line saying what was written, and applied when `--apply` was given. */
 function writtenLine(
   count: number,
   target: Target,
-  plan: ApplyPlan | undefined,
+  plan: PackApplyPlan | undefined,
   dryRun: boolean
 ): string {
   const files = `${count} binding file${count === 1 ? '' : 's'} for ${target.repo.host}/${target.repo.path}`;
   if (plan === undefined)
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
+  const applied = `its run-ended and asks-settled files to ${plan.triggers.directory}, its dropped files in ${target.outDir} and its timers`;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, and apply its run-ended and asks-settled files to ${getTriggersPath()}. Nothing was written:`
-    : `Wrote ${files} to ${target.outDir}, and applied its run-ended and asks-settled files to ${getTriggersPath()}:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, and apply ${applied}. Nothing was written or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, and applied ${applied}:`;
 }
 
-async function packBindings(packKey: string, options: PackBindingsOptions): Promise<void> {
+async function packBindings(
+  packKey: string,
+  options: PackBindingsOptions,
+  schedules: NativeScheduleOptions
+): Promise<void> {
   assertApplyFlags(options);
   const { target, defaulted } = await targetFrom(packKey, options);
   const { repo } = target;
@@ -672,8 +694,9 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
     ? await planPackApply(
         generated,
         { key: pack.key, repository: `${repo.host}/${repo.path}` },
-        options.force === true,
-        getTriggersPath()
+        { force: options.force === true, scheduleNew: options.schedule === true },
+        { triggers: getTriggersPath(), out: target.outDir },
+        schedules
       )
     : undefined;
   const dryRun = options.dryRun === true;
@@ -683,7 +706,8 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
       generated,
       target.outDir,
       options.force === true || plan !== undefined,
-      plan
+      plan,
+      schedules
     );
 
   if (options.json) {
@@ -699,7 +723,7 @@ async function packBindings(packKey: string, options: PackBindingsOptions): Prom
         ...(option === undefined ? {} : { option }),
         ...(labellers === undefined ? {} : { labellers }),
       })),
-      ...(plan === undefined ? {} : { applied: appliedJson(plan, dryRun, getTriggersPath()) }),
+      ...(plan === undefined ? {} : { applied: appliedJson(plan, dryRun) }),
     });
     return;
   }
@@ -780,10 +804,12 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
   else console.log(graphText(graph, workflowSource ?? cwd, workflowSource !== undefined));
 }
 
+/** `schedules` is the scheduler `bindings --apply` reads and changes; by default this host's. */
 export async function packCommand(
   subcommand: string | undefined,
   args: readonly string[],
-  options: PackBindingsOptions
+  options: PackBindingsOptions,
+  schedules: NativeScheduleOptions = {}
 ): Promise<void> {
   const [packKey] = args;
   if (subcommand === 'graph') {
@@ -792,5 +818,5 @@ export async function packCommand(
     return;
   }
   if (subcommand !== 'bindings' || !packKey || args.length !== 1) throw new Error(USAGE);
-  await packBindings(packKey, options);
+  await packBindings(packKey, options, schedules);
 }

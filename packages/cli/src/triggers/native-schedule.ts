@@ -130,6 +130,13 @@ export function scheduleLabel(id: string): string {
   return `${LABEL_PREFIX}${id}`;
 }
 
+/** The id `scheduleLabel` made `label` from, so a listed job is removed by what was listed. */
+export function scheduleId(label: string): string {
+  if (!label.startsWith(LABEL_PREFIX))
+    throw new Error(`'${label}' is not a native schedule label Archon wrote`);
+  return label.slice(LABEL_PREFIX.length);
+}
+
 /**
  * Every platform writes its job's output to the same place, and status reads it from there.
  * The path is joined by the target platform's rules, as the job's other paths are checked.

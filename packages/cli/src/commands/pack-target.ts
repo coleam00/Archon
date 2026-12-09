@@ -41,17 +41,19 @@ export interface PackBindingsOptions {
   labellers?: string;
   force?: boolean;
   /**
-   * `--apply`: after writing, make the triggers directory hold exactly the run-ended and
-   * asks-settled files this pack produces for `--repo` (see `pack-apply`).
+   * `--apply`: after writing, bring the triggers directory, `--out` and the installed timers
+   * in step with the bindings this pack produces for `--repo` (see `pack-apply`).
    */
   apply?: boolean;
+  /** `--schedule`, with `--apply` only: also install the timers the pack added. */
+  schedule?: boolean;
   /** `--dry-run`, with `--apply` only: print the plan and write nothing. */
   dryRun?: boolean;
   json?: boolean;
 }
 
 export const USAGE =
-  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--dry-run]]';
+  'Usage: archon pack bindings <pack> --repo <host>/<owner>/<name> [--host <host-id>] [--run-as <user-id>] [--cwd <checkout>] [--out <dir>] [--config <file>] [--workflow-source <dir>] [--only <id,...>] [--labellers <login,...>] [--force] [--apply [--schedule] [--dry-run]]';
 
 export interface Target {
   packKey: string;

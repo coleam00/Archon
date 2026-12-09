@@ -24,6 +24,9 @@ import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import { listNativeSchedules, type NativeScheduleOptions } from '../triggers/native-schedule';
+import { timerConfigPath } from '../triggers/timer-job';
+import { installTimer } from './trigger-schedule';
 
 const DECLARATION = `bindings:
   sweep:
@@ -197,6 +200,11 @@ async function readJson(name: string): Promise<unknown> {
   return JSON.parse(await readFile(join(out, name), 'utf8')) as unknown;
 }
 
+/** The plugin binding an event binding's file holds. */
+async function bindingOf(id: string): Promise<unknown> {
+  return ((await readJson(await fileFor(id))) as { binding: unknown }).binding;
+}
+
 /** The one written file for a binding id; its name carries a digest of the identity. */
 async function fileFor(id: string): Promise<string> {
   const [file, ...others] = (await readdir(out)).filter(name => name.includes(`-${id}-`));
@@ -308,12 +316,18 @@ describe('archon pack bindings', () => {
     );
 
     const file = await fileFor('opened');
-    const binding = await readJson(file);
+    const written = (await readJson(file)) as { binding: unknown; pack: unknown };
+    // The plugin's binding, with the provenance beside it in the file only.
+    expect(written.pack).toEqual({
+      key: 'fixture',
+      repository: 'github.com/acme/widgets',
+      binding: 'opened',
+    });
     const config = githubWebhookSourceConfigSchema.parse({
       version: 1,
       webhookSecretEnv: 'WEBHOOK_SECRET',
       host: 'github.com',
-      bindings: [binding],
+      bindings: [written.binding],
     });
     expect(config.bindings[0]).toMatchObject({
       bindingId: file.replace(/\.json$/, ''),
@@ -349,7 +363,7 @@ describe('archon pack bindings', () => {
       version: 1,
       webhookSecretEnv: 'WEBHOOK_SECRET',
       host: 'github.com',
-      bindings: [await readJson(await fileFor('checks-done'))],
+      bindings: [await bindingOf('checks-done')],
     }).bindings;
     expect(binding?.wake).toEqual({
       workflow: 'fixture-plan',
@@ -391,7 +405,7 @@ describe('archon pack bindings', () => {
       version: 1,
       webhookSecretEnv: 'WEBHOOK_SECRET',
       host: 'github.com',
-      bindings: [await readJson(await fileFor('checks-done'))],
+      bindings: [await bindingOf('checks-done')],
     }).bindings;
     expect(binding?.wake).toEqual({
       workflow: 'fixture-plan',
@@ -437,7 +451,7 @@ describe('archon pack bindings', () => {
       version: 1,
       webhookSecretEnv: 'WEBHOOK_SECRET',
       host: 'github.com',
-      bindings: [await readJson(await fileFor('inspect'))],
+      bindings: [await bindingOf('inspect')],
     }).bindings;
     expect(binding?.checkout).toBe('pr-head');
 
@@ -855,6 +869,223 @@ describe('archon pack bindings --apply', () => {
   });
 });
 
+describe('archon pack bindings --apply: --out, timers and event bindings', () => {
+  // Two timers and an event binding; the update drops `nightly` and `opened` and doubles the
+  // interval of `sweep`.
+  const PACK = `bindings:
+  sweep:
+    workflow: fixture-sweep
+    resource: sweep
+    overlap: skip
+    schedule: { interval_seconds: 300 }
+  nightly:
+    workflow: fixture-sweep
+    resource: nightly
+    overlap: skip
+    schedule: { interval_seconds: 600 }
+  opened:
+    workflow: fixture-sweep
+    resource: opened
+    overlap: queue
+    event:
+      kind: issue.lifecycle
+      actions: [opened]
+`;
+  const UPDATED = `bindings:
+  sweep:
+    workflow: fixture-sweep
+    resource: sweep
+    overlap: skip
+    schedule: { interval_seconds: 600 }
+`;
+  const originalSources = process.env.ARCHON_WEBHOOK_SOURCES;
+  afterEach(() => {
+    if (originalSources === undefined) delete process.env.ARCHON_WEBHOOK_SOURCES;
+    else process.env.ARCHON_WEBHOOK_SOURCES = originalSources;
+  });
+
+  /** A launchd backend in the scratch tree whose launchctl calls are recorded, not run. */
+  function scheduler() {
+    const calls: string[][] = [];
+    const agents = join(root, 'LaunchAgents');
+    const schedules: NativeScheduleOptions = {
+      platform: 'darwin',
+      uid: 501,
+      launchAgentsDirectory: agents,
+      runCommand: async (executable, args) => {
+        calls.push([executable, ...args]);
+      },
+    };
+    return { calls, agents, schedules };
+  }
+
+  /** Every file under `dir`, by name, with its bytes: what a dry run must leave as it was. */
+  async function tree(dir: string): Promise<Record<string, string>> {
+    if (!existsSync(dir)) return {};
+    const names = (await readdir(dir)).sort();
+    return Object.fromEntries(
+      await Promise.all(names.map(async name => [name, await readFile(join(dir, name), 'utf8')]))
+    );
+  }
+
+  /** The config file each installed timer job of the scratch home fires. */
+  async function firedFiles(schedules: NativeScheduleOptions): Promise<string[]> {
+    return (await listNativeSchedules(process.env.ARCHON_HOME ?? '', schedules)).flatMap(job =>
+      'programArguments' in job ? [timerConfigPath(job.programArguments) ?? ''] : []
+    );
+  }
+
+  it('unschedules and removes a dropped timer, reschedules a changed one, and names a dropped event binding, leaving hand-written ones', async () => {
+    const { calls, agents, schedules } = scheduler();
+    const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
+    const apply = (extra: Partial<PackBindingsOptions>) =>
+      packCommand(
+        'bindings',
+        ['fixture'],
+        options({ repo: 'github.com/acme/widgets', runAs: user?.id ?? '', apply: true, ...extra }),
+        schedules
+      );
+    await writePack(PACK);
+    await apply({ schedule: true });
+    const sweep = join(out, await fileFor('sweep'));
+    const nightly = join(out, await fileFor('nightly'));
+    const opened = join(out, await fileFor('opened'));
+    expect((await firedFiles(schedules)).sort()).toEqual([nightly, sweep].sort());
+
+    // A timer and a file in --out the operator wrote by hand: no provenance.
+    const handConfig = join(root, 'hand.json');
+    const hand = triggerConfigSchema.parse(JSON.parse(await readFile(sweep, 'utf8')));
+    const { pack: _pack, ...handDocument } = JSON.parse(await readFile(sweep, 'utf8')) as {
+      pack: unknown;
+    };
+    await writeFile(
+      handConfig,
+      JSON.stringify({
+        ...handDocument,
+        sourceInstanceId: 'hand',
+        binding: { ...hand.binding, bindingId: 'hand' },
+      })
+    );
+    await installTimer({
+      config: triggerConfigSchema.parse(JSON.parse(await readFile(handConfig, 'utf8'))),
+      configPath: handConfig,
+      schedules,
+      assertKnownRunAsUser: async () => {},
+    });
+    await writeFile(join(out, 'mine.json'), '{"hand":true}\n');
+    // The plugin config holds the event binding as the operator copied it.
+    const openedId = (
+      JSON.parse(await readFile(opened, 'utf8')) as { binding: { bindingId: string } }
+    ).binding.bindingId;
+    const sources = join(root, 'sources.json');
+    await writeFile(
+      sources,
+      JSON.stringify({
+        version: 1,
+        sources: [
+          {
+            sourceInstanceId: 'github',
+            module: 'archon:github',
+            config: { bindings: [{ bindingId: 'other' }, { bindingId: openedId }] },
+          },
+        ],
+      })
+    );
+    process.env.ARCHON_WEBHOOK_SOURCES = sources;
+
+    await writePack(UPDATED);
+    const before = { out: await tree(out), agents: await tree(agents) };
+    const callsBefore = calls.length;
+    logSpy.mockClear();
+    await apply({ dryRun: true });
+    expect(calls.length).toBe(callsBefore);
+    expect({ out: await tree(out), agents: await tree(agents) }).toEqual(before);
+    const planned = logSpy.mock.calls.flat().join('\n');
+    expect(planned).toContain(`unschedule ${join(agents, '')}`);
+    expect(planned).toContain(`(${nightly})`);
+    expect(planned).toContain(`reschedule ${sweep} (interval 300s -> 600s)`);
+    expect(planned).toContain(`remove (out) ${basename(nightly)}`);
+    expect(planned).toContain(`remove (out) ${basename(opened)}`);
+    expect(planned).toContain(
+      `event binding dropped: ${openedId} (${opened}) at ${sources} sources[0] ('github') config.bindings[1]`
+    );
+
+    // The job is taken off the scheduler while its file is still there.
+    const nightlyBootedOut: boolean[] = [];
+    const recording = schedules.runCommand;
+    schedules.runCommand = async (executable, args) => {
+      if (args[0] === 'bootout' && (await readFile(args[2] ?? '', 'utf8')).includes(nightly))
+        nightlyBootedOut.push(existsSync(nightly));
+      await recording?.(executable, args);
+    };
+    let json = '';
+    const write = spyOn(process.stdout, 'write').mockImplementation(((
+      chunk: string | Uint8Array,
+      ...rest: unknown[]
+    ) => {
+      json += typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk);
+      (rest.find(arg => typeof arg === 'function') as (() => void) | undefined)?.();
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await apply({ json: true });
+    } finally {
+      write.mockRestore();
+    }
+
+    expect(nightlyBootedOut).toEqual([true]);
+    expect(existsSync(nightly)).toBe(false);
+    expect(existsSync(opened)).toBe(false);
+    // What `trigger check` reads for timers: no job fires the dropped binding's file.
+    expect((await firedFiles(schedules)).sort()).toEqual([handConfig, sweep].sort());
+    const plists = await tree(agents);
+    expect(Object.values(plists).find(plist => plist.includes(sweep))).toContain(
+      '<integer>600</integer>'
+    );
+    const handPlist = Object.entries(before.agents).find(([, plist]) => plist.includes(handConfig));
+    expect(handPlist).toBeDefined();
+    expect(plists[handPlist?.[0] ?? '']).toBe(handPlist?.[1] ?? '');
+    expect(await readFile(join(out, 'mine.json'), 'utf8')).toBe('{"hand":true}\n');
+    const { applied } = JSON.parse(json.slice(json.lastIndexOf('\n{\n') + 1)) as {
+      applied: {
+        out: { removed: string[] };
+        timers: Record<string, string[]>;
+        events: { removed: { bindingId: string; file: string; location: string }[] };
+      };
+    };
+    expect(applied.out.removed.sort()).toEqual([basename(nightly), basename(opened)].sort());
+    expect(applied.timers).toEqual({
+      unscheduled: [nightly],
+      rescheduled: [sweep],
+      scheduled: [],
+      notScheduled: [],
+    });
+    expect(applied.events.removed).toEqual([
+      {
+        bindingId: openedId,
+        file: opened,
+        location: `${sources} sources[0] ('github') config.bindings[1]`,
+      },
+    ]);
+  });
+
+  it('reports a new timer without --schedule and installs nothing', async () => {
+    const { calls, agents, schedules } = scheduler();
+    await writePack(UPDATED);
+    await packCommand(
+      'bindings',
+      ['fixture'],
+      options({ repo: 'github.com/acme/widgets', apply: true }),
+      schedules
+    );
+    expect(calls).toEqual([]);
+    expect(existsSync(agents)).toBe(false);
+    expect(logSpy.mock.calls.flat().join('\n')).toContain(
+      `new timer, not scheduled: archon trigger schedule install --config '${join(out, await fileFor('sweep'))}'`
+    );
+  });
+});
+
 describe('archon pack bindings: asks-settled', () => {
   it("writes one trigger file that takes the asking run's checkout and its answers, and activates none", async () => {
     await writePack(ASKS_SETTLED_DECLARATION);
@@ -1013,8 +1244,11 @@ describe('archon pack bindings: --labellers', () => {
         )
       )
     );
+  // An event file holds the plugin's binding under `binding`.
+  const selectorOf = (document: Record<string, unknown> | undefined) =>
+    (document?.binding as { selector?: Record<string, unknown> } | undefined)?.selector;
   const predicatesOf = (document: Record<string, unknown> | undefined): unknown =>
-    (document?.selector as Record<string, unknown> | undefined)?.predicates;
+    selectorOf(document)?.predicates;
   /** `archon pack bindings fixture …` as the CLI parses and routes it. */
   const cli = async (...flags: string[]): Promise<void> => {
     const args = [
@@ -1066,9 +1300,12 @@ describe('archon pack bindings: --labellers', () => {
       const document = before[file] ?? {};
       expected[file] = {
         ...document,
-        selector: {
-          ...(document.selector as object),
-          predicates: [...((predicatesOf(document) as unknown[] | undefined) ?? []), actor],
+        binding: {
+          ...(document.binding as object),
+          selector: {
+            ...selectorOf(document),
+            predicates: [...((predicatesOf(document) as unknown[] | undefined) ?? []), actor],
+          },
         },
       };
     }

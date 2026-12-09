@@ -422,8 +422,9 @@ Registering a file starts runs, so ask first:
 
   On Linux or Windows, run the same `trigger fire` command from cron, systemd or Task
   Scheduler. If a queue is already scheduled another way, remove that schedule first.
-- **An event binding** is one entry for the GitHub source plugin's `bindings` array on
-  a running server with a webhook. See
+- **An event binding**'s file holds, under `binding`, one entry for the GitHub source
+  plugin's `bindings` array on a running server with a webhook; copy that entry, not the
+  whole file. See
   [Configure GitHub event starts](https://archon.diy/guides/workflow-triggers/#configure-github-event-starts).
   Until then, run intake by hand for each new issue. The merge stage's check
   binding needs the webhook subscribed to check runs and commit statuses; without them a
