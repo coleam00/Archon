@@ -32,7 +32,7 @@ import type {
 } from './schemas/resource-start';
 import type { RunCompletedOutcome } from './schemas';
 import type { JsonValue } from './output-ref';
-import type { UnreadTriggerFileReport } from './schemas/run-metadata';
+import type { TriggerFileReport } from './schemas/run-metadata';
 import type { OutcomeForm } from './completed-outcome';
 import type {
   IAgentProvider,
@@ -352,7 +352,7 @@ export interface RunFailedFacts {
 export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];
   linked: readonly LinkedRunEndedStart[];
-  unread: readonly UnreadTriggerFileReport[];
+  unread: readonly TriggerFileReport[];
 }
 
 export interface WorkflowDeps {

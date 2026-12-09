@@ -277,17 +277,33 @@ export const startRefusalReasonSchema = z.enum([
 export type StartRefusalReason = z.infer<typeof startRefusalReasonSchema>;
 
 /**
+ * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
+ * One that does not read at all (`handOffIncomplete`, `unread_trigger_files`), or a binding
+ * that reads but cannot start, such as one naming a workflow its project no longer has
+ * (`binding` on a refusal). `trigger-files.ts` in core writes every one.
+ */
+export const triggerFileReportSchema = z.object({
+  file: z.string(),
+  reason: z.string(),
+  fix: z.string(),
+});
+export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
+
+/**
  * A binding a run's end or settled asks refused at the hand-off: the workflow it would have
  * started and why, carried on the evaluated binding for the stop on that run. Not stored.
  */
 export const handoffRefusalSchema = z.object({
   workflow: z.string(),
   reason: startRefusalReasonSchema,
+  /** Set when the binding itself cannot start, such as one reading an undeclared input. */
+  binding: triggerFileReportSchema.optional(),
 });
 
 /**
  * A start refused before launch: its receipt and binding (`archon trigger inspect`), the
- * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`.
+ * workflow it was for, why, and when. `fileSetting` is set with `file_setting_missing`;
+ * `binding` when the binding itself cannot start, naming its file, why and the fix.
  */
 export const stoppedRefusalSchema = z.object({
   receiptId: z.string(),
@@ -296,20 +312,9 @@ export const stoppedRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   refusedAt: z.string(),
   fileSetting: fileSettingRefusalSchema.optional(),
+  binding: triggerFileReportSchema.optional(),
 });
 export type StoppedRefusal = z.infer<typeof stoppedRefusalSchema>;
-
-/**
- * A trigger file in `ARCHON_HOME/triggers` that does not read as a binding: the file, why
- * (naming the file), and the command that fixes it. Read by its own reader, which reports
- * it instead of failing what reads the other files.
- */
-export const unreadTriggerFileReportSchema = z.object({
-  file: z.string(),
-  reason: z.string(),
-  fix: z.string(),
-});
-export type UnreadTriggerFileReport = z.infer<typeof unreadTriggerFileReportSchema>;
 
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {
@@ -321,7 +326,7 @@ export interface ItemStopped {
    * The trigger files that did not read when the run completed and may have been bindings
    * of its end, so a start it should have caused may be missing.
    */
-  handOffIncomplete?: UnreadTriggerFileReport[];
+  handOffIncomplete?: TriggerFileReport[];
 }
 
 /** The metadata that marks a completed run as having stopped its item. */
@@ -341,7 +346,7 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
   // A newer binary may add keys or reasons; an entry that does not read is dropped, not refused.
   const readLimit = stoppedLimitSchema.safeParse(limit);
   const readRefused = readEntries(refused, stoppedRefusalSchema);
-  const readUnread = readEntries(handOffIncomplete, unreadTriggerFileReportSchema);
+  const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
   return {
     summary: typeof summary === 'string' ? summary : null,
     ...(readLimit.success ? { limit: readLimit.data } : {}),

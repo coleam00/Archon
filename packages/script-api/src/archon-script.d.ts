@@ -3094,6 +3094,11 @@ declare module 'archon:script' {
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        };
       }>;
       readonly handOffIncomplete?: ReadonlyArray<{
         readonly file: string;
@@ -3178,6 +3183,11 @@ declare module 'archon:script' {
           readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
           readonly itemKey?: string;
           readonly requestId?: string;
+        };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
         };
         readonly reasonText: string;
         readonly causedBy?: {
@@ -4159,6 +4169,11 @@ declare module 'archon:script' {
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
           };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
         }>;
         readonly handOffIncomplete?: ReadonlyArray<{
           readonly file: string;
@@ -4243,6 +4258,11 @@ declare module 'archon:script' {
             readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
             readonly itemKey?: string;
             readonly requestId?: string;
+          };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
           };
           readonly reasonText: string;
           readonly causedBy?: {

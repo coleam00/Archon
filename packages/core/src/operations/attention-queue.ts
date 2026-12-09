@@ -27,7 +27,7 @@ import {
   type UsageLimitedStartItemStore,
   unreadTriggerFilesItems,
 } from '@archon/workflows/queue-items-without-run';
-import type { UnreadTriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
@@ -132,7 +132,7 @@ export function attentionQueueSource<
  * item. A triggers directory that cannot be listed is itself the one entry: every run end
  * fails on it, and the rest of the queue still reads.
  */
-async function unreadTriggerFiles(): Promise<UnreadTriggerFileReport[]> {
+async function unreadTriggerFiles(): Promise<TriggerFileReport[]> {
   const directory = getTriggersPath();
   try {
     return (await readOnBindings(directory)).unread.map(({ file, reason, fix }) => ({

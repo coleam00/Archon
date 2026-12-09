@@ -36,7 +36,7 @@ import {
   type PackGraph,
 } from '@archon/workflows/pack-graph';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
-import type { UnreadTriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { asksSettledBindingCheck } from './asks-settled';
@@ -112,7 +112,7 @@ async function installedArrows(
   cwd: string,
   touches: (workflowName: string) => boolean,
   deps: GraphDeps
-): Promise<{ arrows: InstalledArrow[]; unread: UnreadTriggerFileReport[] }> {
+): Promise<{ arrows: InstalledArrow[]; unread: TriggerFileReport[] }> {
   deps = withOneDefinitionsRead(deps);
   const read = await readOnBindings(deps.triggersDirectory());
   const unread = read.unread

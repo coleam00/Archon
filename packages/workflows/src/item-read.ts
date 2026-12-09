@@ -72,7 +72,7 @@ import {
 import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
-import { readItemStopped, unreadTriggerFileReportSchema } from './schemas/run-metadata';
+import { readItemStopped, triggerFileReportSchema } from './schemas/run-metadata';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
@@ -155,7 +155,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * file, why, and the command that fixes it. Kept on the run, so the item read shows it after
    * a later step moved the item on and its stop no longer shows. Absent when there were none.
    */
-  handOffIncomplete: z.array(unreadTriggerFileReportSchema).optional(),
+  handOffIncomplete: z.array(triggerFileReportSchema).optional(),
 });
 export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 

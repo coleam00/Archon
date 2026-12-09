@@ -51,10 +51,18 @@ export interface CheckedFireBinding {
   /** The installed job that fires this file: its definition file, or null when none does. */
   timer: string | null;
   problems: string[];
+  /**
+   * With problems, for a file in the triggers directory: the command that fixes it, as for a
+   * binding with `on`. A timer's config elsewhere names its fix in its problem.
+   */
+  fix?: string;
 }
 
-/** A file in the triggers directory or a timer's config: its binding, or why it has none. */
-type FireBindingFile = { file: string; timer: string | null } & (
+/**
+ * A file in the triggers directory or a timer's config: its binding, or why it has none, and
+ * for a file in the triggers directory the command that fixes it.
+ */
+type FireBindingFile = { file: string; timer: string | null; fix?: string } & (
   | { config: TriggerConfig }
   | { problem: string }
 );
@@ -72,10 +80,10 @@ function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: s
  * opened may be of any form, so `readOnBindings` lists it under `unread` instead.
  */
 async function readDirectoryBindings(): Promise<FireBindingFile[]> {
-  return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value }) =>
+  return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value, fix }) =>
     value !== null && typeof value === 'object' && 'on' in value
       ? []
-      : [{ file: resolve(file), timer: null, ...readFireConfig(value) }]
+      : [{ file: resolve(file), timer: null, fix, ...readFireConfig(value) }]
   );
 }
 
@@ -170,6 +178,8 @@ export async function checkFireBindings(
   const readable: OnBindingFile[] = [];
   for (const entry of await readFireBindingFiles(schedules)) {
     const base = { file: entry.file, timer: entry.timer };
+    const fixed = (problems: string[]) =>
+      problems.length > 0 && entry.fix !== undefined ? { problems, fix: entry.fix } : { problems };
     if ('problem' in entry) {
       checked.push({
         ...base,
@@ -179,7 +189,7 @@ export async function checkFireBindings(
         workflowName: null,
         cwd: null,
         schedule: null,
-        problems: [entry.problem],
+        ...fixed([entry.problem]),
       });
       continue;
     }
@@ -199,7 +209,7 @@ export async function checkFireBindings(
       workflowName: launch.workflowName,
       cwd: launch.cwd,
       schedule: config.schedule ?? null,
-      problems: await fireBindingProblems(deps, config, timer ? { mapped: [] } : 'at-fire'),
+      ...fixed(await fireBindingProblems(deps, config, timer ? { mapped: [] } : 'at-fire')),
     });
   }
   return { checked, readable };

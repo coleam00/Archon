@@ -54,11 +54,7 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
-import {
-  readItemStopped,
-  type ItemStopped,
-  type UnreadTriggerFileReport,
-} from './schemas/run-metadata';
+import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
 import { recordedResumeRefusal } from './schemas/workflow-run';
@@ -655,9 +651,9 @@ export async function usageLimitedStartItems(
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that are still its newest step, as queue items,
- * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are; nothing
- * here changes them.
+ * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
+ * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
+ * those are; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
@@ -688,6 +684,7 @@ export async function refusedStartItems(
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
         ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
+        ...(refusal.binding === undefined ? {} : { binding: refusal.binding }),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });
@@ -724,7 +721,7 @@ export interface WakerAbsence {
  * nothing records when a file stopped reading; it closes once every file is fixed or removed.
  */
 export function unreadTriggerFilesItems(
-  files: readonly UnreadTriggerFileReport[]
+  files: readonly TriggerFileReport[]
 ): Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>[] {
   if (files.length === 0) return [];
   return [

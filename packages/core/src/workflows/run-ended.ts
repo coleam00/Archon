@@ -45,6 +45,7 @@ import { readCompletedRunResult } from '@archon/workflows/run-result';
 import {
   readSubrunMetadata,
   type StartRefusalReason,
+  type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
@@ -74,6 +75,7 @@ export {
   readAsksSettledBindings,
 } from './trigger-files';
 import {
+  bindingReport,
   readOnBindings,
   type OnBinding,
   type OnBindingFile,
@@ -248,14 +250,14 @@ export function createRunEndedStarts(
         candidate.runEnded.inputs,
         candidate.runEnded.workflowName,
         ended.declaredInputs
-      );
+      ).join('; ');
       const start =
-        problems.length > 0
+        problems !== ''
           ? {
               receipt: bindingReceipt(
                 candidate,
                 { deliveryId: run.id, sourceActor: runEndedActor(ended), itemKey: item.key },
-                { missing: problems.join('; ') },
+                { missing: problems, binding: bindingReport(candidate, problems) },
                 undefined,
                 now
               ),
@@ -634,8 +636,13 @@ export function bindingReceipt(
     sourceActor: NonNullable<SourceReceiptInput['sourceActor']>;
     itemKey: string;
   },
-  /** `link_refused` when the items the run links to could not be read or hold no such link. */
-  mapped: { inputs: Record<string, JsonValue> } | { missing: string; reason?: 'link_refused' },
+  /**
+   * `link_refused` when the items the run links to could not be read or hold no such link;
+   * `binding` when the binding itself cannot start (`bindingReport`).
+   */
+  mapped:
+    | { inputs: Record<string, JsonValue> }
+    | { missing: string; reason?: 'link_refused'; binding?: TriggerFileReport },
   checkout: EndedCheckout | undefined,
   now: Date
 ): SourceReceiptAcceptance {
@@ -675,7 +682,13 @@ export function bindingReceipt(
           bindingRevision,
           status: 'rejected',
           reason: refused,
-          refused: { workflow: candidate.binding.launch.workflowName, reason: refusal },
+          refused: {
+            workflow: candidate.binding.launch.workflowName,
+            reason: refusal,
+            ...('binding' in mapped && mapped.binding !== undefined
+              ? { binding: mapped.binding }
+              : {}),
+          },
           intent: { ...candidate.binding, bindingRevision },
         },
       ],

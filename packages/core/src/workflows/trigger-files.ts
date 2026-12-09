@@ -18,6 +18,7 @@ import {
   type RunFailedTrigger,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 
 /** `ARCHON_HOME/triggers`: where run-ended trigger files are read from. */
 export function getTriggersPath(): string {
@@ -148,23 +149,27 @@ function unreadFile(
   error: TriggerFileError,
   value: unknown
 ): TriggerFileRead {
-  const loose = looseIdentity(value);
-  const pack = isRecord(value) && isRecord(value.pack) ? value.pack : {};
-  const fix =
-    loose.bindingId === undefined
-      ? `fix the JSON in ${file} or delete it`
-      : triggerFix(loose.bindingId, {
-          key: stringOf(pack.key),
-          repository: stringOf(pack.repository),
-        });
   return {
     file,
     value,
     config,
     onFile,
     error,
-    unread: { file, reason: error.message, fix, loose },
+    unread: { file, reason: error.message, fix: fileFix(file, value), loose: looseIdentity(value) },
   };
+}
+
+/**
+ * The command that fixes the trigger file `file` holding `value`, valid or not: by the binding
+ * id and pack it names (`triggerFix`), or by hand when it names no id, such as when it is not
+ * JSON.
+ */
+function fileFix(file: string, value: unknown): string {
+  const { bindingId } = looseIdentity(value);
+  const pack = isRecord(value) && isRecord(value.pack) ? value.pack : {};
+  return bindingId === undefined
+    ? `fix the JSON in ${file} or delete it`
+    : triggerFix(bindingId, { key: stringOf(pack.key), repository: stringOf(pack.repository) });
 }
 
 /** What a file names, read without the schema: each field only when it has that type. */
@@ -202,6 +207,42 @@ function triggerFix(
 /** The command that fixes a binding with a problem, such as a started workflow that is gone. */
 export function bindingFix(file: OnBindingFile): string {
   return triggerFix(file.binding.bindingId, file.pack);
+}
+
+/**
+ * A binding that reads but cannot start, as every surface reports it: its file, why
+ * (`reason`, such as a workflow its project no longer has) and the command that fixes it.
+ */
+export function bindingReport(file: OnBindingFile, reason: string): TriggerFileReport {
+  return { file: file.file, reason, fix: bindingFix(file) };
+}
+
+/**
+ * The files in `directory` whose `binding.bindingId` is `bindingId`, read loosely, so a file
+ * that no longer validates still counts, each with the command that fixes it. A file that
+ * cannot be opened or is not JSON names no id, so it never stops the search for another.
+ */
+export async function triggerFilesWithBindingId(
+  directory: string,
+  bindingId: string
+): Promise<{ file: string; fix: string }[]> {
+  return ((await readTriggerFiles(directory)) ?? []).flatMap(({ file, value }) =>
+    looseIdentity(value).bindingId === bindingId ? [{ file, fix: fileFix(file, value) }] : []
+  );
+}
+
+/**
+ * What a start whose binding `bindingId` cannot start reports (`bindingReport`), when one
+ * file in `directory` holds that binding; undefined when none does, or several, since then
+ * no one file is the binding's.
+ */
+export async function bindingReportById(
+  directory: string,
+  bindingId: string,
+  reason: string
+): Promise<TriggerFileReport | undefined> {
+  const [only, ...others] = await triggerFilesWithBindingId(directory, bindingId);
+  return only === undefined || others.length > 0 ? undefined : { ...only, reason };
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -413,15 +454,16 @@ export async function readListedFile(file: string): Promise<string | undefined> 
 }
 
 /**
- * Every file in `directory` whose JSON parses, with its value, in file-name order: what the
- * readers of every form (`trigger check`'s fire-only pass, `readUnknownTriggerKeys`) read. A
- * file that does not parse or cannot be opened is left out; `readOnBindings` reports it.
+ * Every file in `directory` whose JSON parses, with its value and the command that fixes it
+ * (`fileFix`), in file-name order: what the readers of every form (`trigger check`'s
+ * fire-only pass, `readUnknownTriggerKeys`) read. A file that does not parse or cannot be
+ * opened is left out; `readOnBindings` reports it.
  */
 export async function readTriggerJson(
   directory: string
-): Promise<{ file: string; value: unknown }[]> {
+): Promise<{ file: string; value: unknown; fix: string }[]> {
   return ((await readTriggerFiles(directory)) ?? []).flatMap(({ file, value }) =>
-    value === undefined ? [] : [{ file, value }]
+    value === undefined ? [] : [{ file, value, fix: fileFix(file, value) }]
   );
 }
 

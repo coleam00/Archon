@@ -63,6 +63,7 @@ import {
   type ResourceStartDisposition,
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -89,6 +90,7 @@ import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
+import { bindingReportById } from './trigger-files';
 import {
   getTriggersPath,
   launchProjectKey,
@@ -149,7 +151,36 @@ function selectBindingWorkflow(
 ): ResolvedWorkflow {
   const started = selectStartedWorkflow(launch, discovered);
   if ('workflow' in started) return started.workflow;
-  throw new Error(`The binding starts nothing: ${started.refused}.`);
+  throw new BindingStartsNothingError(started.refused);
+}
+
+/**
+ * The report of a binding that cannot start, for its refusal. When the triggers directory
+ * cannot be listed the refusal still stands, with its stage and without the report; the
+ * listing error is logged.
+ */
+async function bindingReportOf(
+  bindingId: string,
+  problem: string
+): Promise<TriggerFileReport | undefined> {
+  try {
+    return await bindingReportById(getTriggersPath(), bindingId, problem);
+  } catch (error) {
+    log.warn({ err: error as Error, bindingId }, 'resource_start.binding_report_unread');
+    return undefined;
+  }
+}
+
+/**
+ * The binding names a workflow it cannot start, such as one its project no longer has. The
+ * refusal names the binding's file, this reason and the fix (`bindingReportById`); the text
+ * holds only names and paths, the same `trigger check` prints.
+ */
+class BindingStartsNothingError extends Error {
+  constructor(readonly problem: string) {
+    super(`The binding starts nothing: ${problem}.`);
+    this.name = 'BindingStartsNothingError';
+  }
 }
 
 async function assertBindingRequirements(
@@ -372,12 +403,17 @@ async function prepareClaimedBinding(
     // are the exceptions: they hold only remote names, typed reasons, project configuration
     // and text written to be shown. The original cause reaches the caller.
     try {
+      const binding =
+        error instanceof BindingStartsNothingError
+          ? await bindingReportOf(intent.bindingId, error.problem)
+          : undefined;
       await host.deps.store.failStartBindingPreparation({
         ...identity,
         retryable: false,
         error: preparationStageFailure(stage),
         ...preparationRefusal(error, stage),
         ...forgeRefusalOf(error, intent),
+        ...(binding === undefined ? {} : { binding }),
       });
     } catch (statusError) {
       throw new AggregateError(

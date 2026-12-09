@@ -36,7 +36,7 @@ import { workflowRunStatusSchema } from './schemas/run-status';
 import {
   stoppedLimitSchema,
   stoppedRefusalSchema,
-  unreadTriggerFileReportSchema,
+  triggerFileReportSchema,
 } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
@@ -148,7 +148,7 @@ const startCheckoutSchema = z.string().nullable();
  * its role or the item's state, until a later run of its workflow on the item, its resume or
  * abandon; or one on no item, until a later top-level run of its workflow on no item in the
  * same project, its resume or abandon;
- * `refused_start` is a start no run caused that was refused and is its item's newest step;
+ * `refused_start` is a refused start that no step on its item has answered since;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `usage_limited_start` is a queued
  * start a provider's usage limit (`resetAt`, the paused run `heldBy`) holds, which the first
@@ -261,7 +261,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
      * Set when trigger files that may bind the run's end did not read when it completed, so a
      * start it should have caused may be missing: each file, why, and the command that fixes it.
      */
-    handOffIncomplete: z.array(unreadTriggerFileReportSchema).optional(),
+    handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
@@ -292,10 +292,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     ...itemBase,
     /**
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
-     * run caused (a fire, a schedule, a webhook or a label), or that a run on another item
-     * caused (`causedBy`, a linked start; that run's stop shows it too). `pausedAt` is when
-     * it was refused. It takes no answer; a run on the item, or a later start of the same
-     * binding on it, closes it.
+     * run caused (a fire, a schedule, a webhook or a label), or that a run's end or settled
+     * asks caused before launch (`causedBy`; that run's stop shows it too). `binding` names
+     * the file, why and the fix when the binding itself cannot start. `pausedAt` is when it
+     * was refused. It takes no answer; a run on the item other than a sibling start of the
+     * same end, or a later start of the same binding on it, closes it.
      */
     start: z.object({
       receiptId: z.string(),
@@ -382,7 +383,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
      * it. Each refuses only the starts it would make; a run whose end it may bind records it
      * on its stop (`handOffIncomplete`).
      */
-    files: z.array(unreadTriggerFileReportSchema).min(1),
+    files: z.array(triggerFileReportSchema).min(1),
   }),
 ]);
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;

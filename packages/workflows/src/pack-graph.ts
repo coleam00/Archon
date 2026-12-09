@@ -23,7 +23,7 @@ import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
-import { unreadTriggerFileReportSchema } from './schemas/run-metadata';
+import { triggerFileReportSchema } from './schemas/run-metadata';
 import {
   outcomeDisplaySchema,
   outcomeWords,
@@ -285,7 +285,7 @@ export const packGraphSchema = z.object({
    * each names one of its workflows loosely, or names none a reader can tell. Such a file
    * draws no arrow and starts nothing, so a non-empty list means `arrows` may be incomplete.
    */
-  unreadTriggerFiles: z.array(unreadTriggerFileReportSchema),
+  unreadTriggerFiles: z.array(triggerFileReportSchema),
 });
 
 export type PackGraph = z.infer<typeof packGraphSchema>;

@@ -8,7 +8,7 @@ import type { JsonValue } from '../output-ref';
 import {
   asksResultMetadata,
   itemStoppedMetadata,
-  type UnreadTriggerFileReport,
+  type TriggerFileReport,
 } from '../schemas/run-metadata';
 import type { ReturnedResult, RunTerminalContext } from './run-terminal';
 
@@ -42,7 +42,7 @@ export function itemCompletion(
   { workflow, workflowRun }: Pick<RunTerminalContext, 'workflow' | 'workflowRun'>,
   { outcome, asks, waits }: ReturnedResult,
   result: JsonValue | undefined,
-  unread: readonly UnreadTriggerFileReport[]
+  unread: readonly TriggerFileReport[]
 ): ItemCompletion | undefined {
   if (workflowRun.parent_run_id !== null || workflowRun.item_id === null) return undefined;
   const fate = itemFate(workflow, outcome?.value, {

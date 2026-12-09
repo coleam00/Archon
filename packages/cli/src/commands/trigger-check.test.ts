@@ -495,9 +495,11 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   expect(clean.exitCode).toBe(0);
 
   await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
-  expect((await check()).bindings[0]?.problems).toEqual([
-    expect.stringContaining("does not declare input 'b'"),
-  ]);
+  // With a problem it carries the fix a binding with `on` does.
+  expect((await check()).bindings[0]).toMatchObject({
+    problems: [expect.stringContaining("does not declare input 'b'")],
+    fix: 'archon trigger remove timer',
+  });
 });
 
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
