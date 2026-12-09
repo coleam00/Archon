@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { GITHUB_APP_CREDENTIAL_KEYS } from '@archon/core/utils/github-auth-mode';
 import { getSourceWebDistDir } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 
@@ -45,7 +46,8 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        GITHUB_APP_ID: '',
+        // Every App credential, not only the id: a host private key alone selects App mode.
+        ...Object.fromEntries(GITHUB_APP_CREDENTIAL_KEYS.map(key => [key, ''])),
         LOG_LEVEL: 'info',
         ARCHON_TELEMETRY_DISABLED: '1',
       },
