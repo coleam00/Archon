@@ -10,6 +10,7 @@ import {
   forgeManifestSchema,
   type ChatManifest,
   type ChatReceipt,
+  pluginExecutableFile,
   pluginReleaseAsset,
   PLUGIN_MANIFEST_FILE,
   pluginManifestSchema,
@@ -201,6 +202,13 @@ describe('forge release asset', () => {
       'archon-forge-github-windows-x64.exe'
     );
     expect(() => pluginReleaseAsset('archon-forge-github', 'bun-freebsd-x64')).toThrow();
+  });
+
+  test('names the installed executable file for a platform', () => {
+    const executable = { executable: 'archon-provider-example' };
+    expect(pluginExecutableFile(executable, 'win32')).toBe('archon-provider-example.exe');
+    expect(pluginExecutableFile(executable, 'linux')).toBe('archon-provider-example');
+    expect(pluginExecutableFile(executable, 'darwin')).toBe('archon-provider-example');
   });
 });
 

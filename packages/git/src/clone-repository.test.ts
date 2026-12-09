@@ -345,15 +345,15 @@ describe('git utilities', () => {
         { credentials: { username: 'x-access-token', password: token } }
       );
 
-      expect(result.ok).toBe(false);
-      expect(JSON.stringify(result)).not.toContain(token);
-      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(token);
       expect(result).toEqual({
         ok: false,
-        error: { code: 'unknown', message: 'helper failed with ***\ncredential rejected: ***' },
+        error: {
+          code: 'unknown',
+          message: 'helper failed with [REDACTED]\ncredential rejected: [REDACTED]',
+        },
       });
       expect(mockLogger.error).toHaveBeenCalledTimes(1);
-      expect(JSON.stringify(mockLogger.error.mock.calls)).toContain('***');
+      expect(JSON.stringify(mockLogger.error.mock.calls)).toContain('[REDACTED]');
     });
 
     test.each(['', '\n', '\r\n'])(

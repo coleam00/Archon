@@ -185,6 +185,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         limit: 1,
       });
       expect(listed.runs.map(run => run.id)).toEqual([second.id]);
+      expect(listed.runs[0]?.codebase_name).toBe('conformance');
       expect(listed.total).toBe(2);
       expect(listed.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
       // A codebase alone scopes the counts too: the pending run outside it is not counted.
@@ -219,7 +220,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       });
       expect(
         await store.findWorkflowRunsByIdPrefix('abcdef00', CONFORMANCE_CODEBASE_ID)
-      ).toHaveLength(2);
+      ).toHaveLength(3);
       expect(await store.findWorkflowRunsByIdPrefix('abcdef00', crypto.randomUUID())).toEqual([]);
       for (const prefix of ['', '%', '_', 'not-a-uuid'])
         expect(await store.findWorkflowRunsByIdPrefix(prefix, CONFORMANCE_CODEBASE_ID)).toEqual([]);

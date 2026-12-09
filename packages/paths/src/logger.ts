@@ -23,11 +23,15 @@
  *   stdout by default; setLogDestination('stderr') moves every logger there
  *   Pretty-printed when the destination is a TTY and NODE_ENV !== 'production'
  *   Newline-delimited JSON otherwise (piped, redirected, or production)
+ *
+ * Every line is masked by `redactLogLine` before it is written, so a registered
+ * token or a secret env value never reaches a log, whatever the calling code logged.
  */
 
 import pino from 'pino';
 import type { DestinationStream, Logger } from 'pino';
 import pretty from 'pino-pretty';
+import { redactLogLine } from './credential-redaction';
 import { serializeLoggedError } from './log-error-serializer';
 
 export type { Logger } from 'pino';
@@ -54,10 +58,15 @@ function getInitialLevel(): string {
 export type LogDestination = 'stdout' | 'stderr';
 
 let destination: LogDestination = 'stdout';
-let logSink: ((line: string) => void) | undefined;
+/** Receives each log line and the stream it would have been written to. */
+type LogSink = (line: string, destination: LogDestination) => void;
+let logSink: LogSink | undefined;
 
-export function setLogSink(sink: ((line: string) => void) | undefined): void {
+/** Send every log line to `sink` instead of the stream; returns the sink it replaced. */
+export function setLogSink(sink: LogSink | undefined): LogSink | undefined {
+  const previous = logSink;
   logSink = sink;
+  return previous;
 }
 const streams: Partial<Record<LogDestination, DestinationStream>> = {};
 
@@ -116,12 +125,13 @@ function buildLogger(): Logger {
     { level: getInitialLevel(), serializers: { err: serializeLoggedError } },
     {
       write(line: string): void {
+        const safe = redactLogLine(line);
         if (logSink) {
-          logSink(line);
+          logSink(safe, destination);
           return;
         }
         const stream = (streams[destination] ??= buildStream(destination));
-        stream.write(line);
+        stream.write(safe);
       },
     }
   );

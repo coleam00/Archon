@@ -11,6 +11,7 @@ import { RunningDot } from './LiveDot';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, type Run } from '../primitives/run';
+import { startOriginLabel } from '../lib/start-origin';
 import { elapsedSince, formatClock, formatCost, formatElapsed, shortRunId } from '../lib/format';
 import { runElapsedLabel } from '../lib/run-status';
 import { runPosition, type RunActivity, type RunPosition } from '../lib/run-view';
@@ -74,7 +75,10 @@ function runHeadline(run: Run): { source: 'title' | 'key' | 'input'; text: strin
  * The run's headline (`runHeadline`). A title or an input sits on one line, truncated, with
  * the whole text as its tooltip. A key is shown whole and wraps: it is the run's subject, and
  * half of one identifies nothing. A title and a key are shown as recorded; neither is parsed,
- * and no forge is read.
+ * and no forge is read. A run with no message that a binding started also says why, under
+ * the headline, as the recent-run row does in the message's place; under a title, the item's
+ * key gets a line of its own above it, so runs of one lane on different items read apart. Both
+ * lines wrap rather than clip: the cause names the run it followed, and half of that is no use.
  */
 export function RunItemLine({
   run,
@@ -84,19 +88,45 @@ export function RunItemLine({
   className: string;
 }): ReactElement | null {
   const headline = runHeadline(run);
-  if (headline === null) return null;
-  const { source, text } = headline;
-  const referenceEnd = source === 'title' ? leadingReferenceEnd(text) : 0;
+  const origin =
+    run.userMessage === '' && run.startOrigin != null ? startOriginLabel(run.startOrigin) : null;
+  // Under a title the key is not shown, and the key is what tells a lane's runs apart.
+  const originKey =
+    origin !== null && headline?.source === 'title' && hasValue(run.itemKey) ? run.itemKey : null;
+  if (headline === null && origin === null) return null;
+  const referenceEnd = headline?.source === 'title' ? leadingReferenceEnd(headline.text) : 0;
   return (
-    <span
-      className={`block min-w-0 ${className} ${source === 'key' ? 'break-words font-mono font-medium' : 'truncate'}`}
-      title={text}
-    >
-      {referenceEnd > 0 ? (
-        <span className="font-normal text-text-tertiary">{text.slice(0, referenceEnd)}</span>
+    <>
+      {headline !== null ? (
+        <span
+          className={`block min-w-0 ${className} ${headline.source === 'key' ? 'break-words font-mono font-medium' : 'truncate'}`}
+          title={headline.text}
+        >
+          {referenceEnd > 0 ? (
+            <span className="font-normal text-text-tertiary">
+              {headline.text.slice(0, referenceEnd)}
+            </span>
+          ) : null}
+          {headline.text.slice(referenceEnd)}
+        </span>
       ) : null}
-      {text.slice(referenceEnd)}
-    </span>
+      {originKey !== null ? (
+        <span
+          data-start-origin-key
+          className="block min-w-0 break-words font-mono text-console-11 text-text-tertiary"
+        >
+          {originKey}
+        </span>
+      ) : null}
+      {origin !== null ? (
+        <span
+          data-start-origin
+          className="block min-w-0 break-words text-console-11 text-text-tertiary"
+        >
+          {origin}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -454,7 +484,7 @@ export function runFacts(run: Run): Partial<Record<RunFactKey, ReactNode>> {
       </span>
     );
   }
-  if (run.origin !== 'unknown') facts.origin = <OriginBadge origin={run.origin} />;
+  if (run.origin !== null) facts.origin = <OriginBadge origin={run.origin} />;
   const headline = runHeadline(run);
   if (headline !== null && headline.source !== 'input' && run.userMessage !== '') {
     facts.input = run.userMessage;

@@ -28,8 +28,10 @@ import {
   parseNodeInvocationKey,
   readNodeRecordData,
   readNodeRecordEvent,
+  readNodeRowData,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
+import { NODE_STATE_EVENT_TYPES, nodeStateOfEvent, type NodeStateEventType } from './store';
 import {
   nodeOutcomesListingSchema,
   type NodeOutcome,
@@ -55,7 +57,7 @@ import {
 export interface TerminalRecordEvent {
   event_type: string;
   step_name?: string | null;
-  data: unknown;
+  data?: unknown;
 }
 function withFanOutOutcome(
   state: RunNodeState,
@@ -115,26 +117,60 @@ function foldNodeEvents(
   if (graph)
     for (const nodeId of graph.node_ids)
       nodes.set(keyOf(nodeId, []), { node_id: nodeId, state: 'pending' });
+  const lastExecutionKey = new Map<string, string>();
   for (const [index, event] of events.entries()) {
     const nodeId = event.step_name;
-    if (!nodeId) continue;
+    const eventType = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
+    if (!nodeId || !eventType) continue;
+    const data = readNodeRowData(run.id, event);
+    if (data === undefined) {
+      foldUnreadableRecord(folded, nodeId, keyOf(nodeId, []), eventType);
+      continue;
+    }
     const record = readNodeRecordEvent({
       workflow_run_id: run.id,
       step_name: nodeId,
-      event_type: event.event_type,
-      data: event.data,
+      event_type: eventType,
+      data,
     });
-    if (!record) continue;
-    // A cache record carries no invocation, so it folds with no loop frames: a loop
-    // body re-runs in full each iteration and never replays from the resume cache.
-    foldNodeRecord(
-      folded,
-      record,
-      keyOf(nodeId, record.metadata?.invocation.loopPath ?? []),
-      index
-    );
+    if (record) foldNodeRecord(folded, record, recordKey(record, keyOf, lastExecutionKey), index);
   }
   return folded;
+}
+
+/**
+ * The key a record folds under. An execution record names its invocation, and becomes its
+ * path's latest execution. A retry row carries no invocation; it always follows its
+ * attempt's terminal row from the same retry loop, so it folds onto that invocation. A
+ * cache record carries no invocation either, so it folds with no loop frames: a loop body
+ * re-runs in full each iteration and never replays from the resume cache.
+ */
+function recordKey(
+  record: ReadNodeRecordEvent,
+  keyOf: (path: string, loopPath: NodeInvocation['loopPath']) => string,
+  lastExecutionKey: Map<string, string>
+): string {
+  if (record.metadata) {
+    const key = keyOf(record.path, record.metadata.invocation.loopPath);
+    lastExecutionKey.set(record.path, key);
+    return key;
+  }
+  if (record.eventType === 'node_retry_scheduled')
+    return lastExecutionKey.get(record.path) ?? keyOf(record.path, []);
+  return keyOf(record.path, []);
+}
+
+/** A node row whose data is not JSON says only its type: it sets the state and no detail. */
+function foldUnreadableRecord(
+  { nodes, outputs, failedOutputs, failureOrder }: Omit<NodeEventFold, 'graph'>,
+  nodeId: string,
+  key: string,
+  eventType: NodeStateEventType
+): void {
+  nodes.set(key, { node_id: nodeId, state: nodeStateOfEvent(eventType) });
+  outputs.delete(key);
+  failedOutputs.delete(key);
+  failureOrder.delete(key);
 }
 
 function foldTiming(
@@ -190,8 +226,7 @@ function foldNodeRecord(
   index: number
 ): void {
   const nodeId = record.path;
-  // Cache records (replay, reset, invalidation) carry no invocation or timing, and fold
-  // under the top-level key, which no loop round reads.
+  // Cache and retry records carry no invocation or timing; `recordKey` says where they fold.
   if (record.metadata) {
     foldTiming(timings, key, record.metadata);
     executions.set(key, {
@@ -200,26 +235,19 @@ function foldNodeRecord(
     });
   }
   failedOutputs.delete(key);
+  const state = nodeStateOfEvent(record.eventType);
   switch (record.eventType) {
     case 'node_started':
     case 'node_suspended':
+    case 'node_retry_scheduled':
     case 'node_always_run_reset':
     case 'node_prior_cache_invalidated':
-      nodes.set(key, {
-        node_id: nodeId,
-        state:
-          record.eventType === 'node_started' || record.eventType === 'node_suspended'
-            ? 'running'
-            : 'pending',
-      });
+      nodes.set(key, { node_id: nodeId, state });
       outputs.delete(key);
       failureOrder.delete(key);
       break;
     case 'node_completed':
-      nodes.set(
-        key,
-        withFanOutOutcome({ node_id: nodeId, state: 'completed' }, record.data.fan_out_outcome)
-      );
+      nodes.set(key, withFanOutOutcome({ node_id: nodeId, state }, record.data.fan_out_outcome));
       outputs.set(key, record.data);
       failureOrder.delete(key);
       break;
@@ -227,7 +255,7 @@ function foldNodeRecord(
       // A replayed node keeps the slot record its earlier completion wrote.
       nodes.set(
         key,
-        withFanOutOutcome({ node_id: nodeId, state: 'completed' }, nodes.get(key)?.fan_out_outcome)
+        withFanOutOutcome({ node_id: nodeId, state }, nodes.get(key)?.fan_out_outcome)
       );
       outputs.set(key, record.data);
       failureOrder.delete(key);
@@ -239,7 +267,7 @@ function foldNodeRecord(
         withFanOutOutcome(
           {
             node_id: nodeId,
-            state: 'failed',
+            state,
             ...(typeof data.error === 'string' ? { error: data.error } : {}),
             ...(data.failure_kind !== undefined ? { failure_kind: data.failure_kind } : {}),
           },
@@ -257,7 +285,7 @@ function foldNodeRecord(
       const cause = skipCauseSchema.safeParse(data.cause);
       nodes.set(key, {
         node_id: nodeId,
-        state: 'skipped',
+        state,
         ...(reason.success ? { reason: reason.data } : {}),
         ...(cause.success ? { cause: cause.data } : {}),
       });

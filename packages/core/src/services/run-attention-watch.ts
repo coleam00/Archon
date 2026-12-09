@@ -9,10 +9,12 @@ import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
 import type { StartExecutorObservation } from '@archon/workflows/schemas/start-executor';
 import {
+  isLiveRunStatus,
   isTerminalRunStatus,
   readStartExecutor,
   TOOL_CALL_ATTENTION_METADATA_KEY,
   type ExecutionOwnerRecord,
+  type LiveRunStatus,
   type StartExecutorRecord,
   type RunAttention,
   type WorkflowRun,
@@ -50,14 +52,9 @@ function getLog(): ReturnType<typeof createLogger> {
 
 export const DEFAULT_ATTENTION_POLL_INTERVAL_MS = 1000;
 
-export type NonTerminalWorkflowRunStatus = Exclude<
-  WorkflowRunStatus,
-  'completed' | 'failed' | 'cancelled'
->;
-
 export type RunWaitResult =
   | { kind: 'attention'; attention: RunAttention }
-  | { kind: 'owner_lost'; runId: string; observedStatus: NonTerminalWorkflowRunStatus }
+  | { kind: 'owner_lost'; runId: string; observedStatus: LiveRunStatus }
   | { kind: 'deadline'; runId: string; observedStatus: WorkflowRunStatus }
   | { kind: 'aborted'; runId: string }
   | { kind: 'not_found'; runId: string };
@@ -130,10 +127,6 @@ async function attachRunOwner(
 /** The executions an attached endpoint answers for; a later claim needs its own. */
 function executionsKey({ activeRuns }: OwnerRequired): string {
   return JSON.stringify(activeRuns.map(run => [run.id, executionClaim(run.metadata)]));
-}
-
-function isNonTerminalStatus(status: WorkflowRunStatus): status is NonTerminalWorkflowRunStatus {
-  return status !== 'completed' && status !== 'failed' && status !== 'cancelled';
 }
 
 type OwnerAttachmentKind = RunLiveOwnerWatchResult['kind'] | 'unknown';
@@ -307,7 +300,7 @@ function openAttentionWait(
       pendingWake = undefined;
       return undefined;
     }
-    if (ownerAttachment !== 'unreachable' || !isNonTerminalStatus(status)) return undefined;
+    if (ownerAttachment !== 'unreachable' || !isLiveRunStatus(status)) return undefined;
     controlHandoffUntil = undefined;
     return { kind: 'owner_lost', runId, observedStatus: status };
   };

@@ -28,6 +28,7 @@ import {
   providerInvocation,
   type ProviderInvocation,
 } from './capability-preflight';
+import type { NodeFate } from './replay-plan';
 import {
   createMockDeps,
   createMockStore,
@@ -699,6 +700,37 @@ describe('assertRunCapabilities', () => {
     expect(() =>
       assertRunCapabilities(providerRegistry, workflow, runStart('claude'), host)
     ).not.toThrow();
+  });
+
+  it('checks a continued run only on the nodes its replay plan can dispatch', () => {
+    const workflow: Pick<ResolvedWorkflow, 'name' | 'nodes'> = {
+      name: 'preflight',
+      nodes: [
+        {
+          id: 'work',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Do the work' },
+          skills: ['review'],
+        },
+      ],
+    };
+    const host = { kind: 'host' } as const;
+    const continued = (fate: NodeFate) => ({
+      plan: new Map([['work', fate]]),
+      nodeSessionHandles: new Map(),
+    });
+    expect(() =>
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), host, continued('reuse'))
+    ).not.toThrow();
+    expect(() =>
+      assertRunCapabilities(
+        providerRegistry,
+        workflow,
+        runStart('codex'),
+        host,
+        continued('may_run')
+      )
+    ).toThrow("Node 'work' (provider 'codex') names skills");
   });
 });
 

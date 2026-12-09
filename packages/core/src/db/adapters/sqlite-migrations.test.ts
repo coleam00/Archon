@@ -214,7 +214,10 @@ describe('provider-key vendor-id migration (#1955)', () => {
 
 test.each([
   ['idx_workflow_events_metrics', () => metricRecordsSql(sqliteDialect)],
-  ['idx_workflow_events_run_type', () => runEventsSql('*', 2, 2)],
+  [
+    'idx_workflow_events_run_type',
+    () => runEventsSql('*', [], ['run-a', 'run-b'], ['type-a', 'type-b']),
+  ],
 ])('%s serves its event read', async (index, sql) => {
   const path = await upgradeFixturePath();
   await new SqliteAdapter(path).close();
@@ -249,7 +252,7 @@ describe('dashboard run list indexes', () => {
     expect(listPlan.map(row => row.detail)).toContain(
       'SEARCH r USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
     );
-    // The agent-total subquery sorts its own few events; the page itself must not be sorted.
+    // The page itself must not be sorted.
     expect(
       listPlan.filter(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE'))
     ).toEqual([]);
@@ -480,7 +483,7 @@ describe('item run index', () => {
     expect(raw_indexes(path)).not.toContain('idx_workflow_runs_item');
 
     const plan = (
-      raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql()}`) as {
+      raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql([])}`) as {
         detail: string;
       }[]
     )
@@ -505,10 +508,11 @@ describe('item run index', () => {
     // item's last step through the steps index, whatever the history and however many are
     // named: an `IN` list beside the statuses lost to the status index at 20.
     for (const named of [1, 20, 2000]) {
+      const ids = Array.from({ length: named }, (_, i) => `id-${String(i)}`);
       const scoped = (
         raw_query(
           path,
-          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: named, items: named })}`
+          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql([], { runs: ids, items: ids })}`
         ) as { detail: string }[]
       )
         .map(row => row.detail)

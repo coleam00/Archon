@@ -26,6 +26,7 @@ import type {
   WorkflowRun,
 } from '../schemas';
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
+import type { ReplayPlan } from './replay-plan';
 import type { RunBudgetLedger } from '../run-budget';
 import {
   isExportedSessionKey,
@@ -247,6 +248,11 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * deletion still stop between layers, and unclaimed instances still cannot start.
    */
   claimedWorkPausePolicy?: ClaimedWorkPausePolicy;
+  /**
+   * What this pass does with each node of `layers`: reuse, replay a failure, run, or decide
+   * live. Run-start preflight checks the same plan, so a node it did not check never dispatches.
+   */
+  replayPlan: ReplayPlan;
   /** Resume cache: node ids that completed in a prior run (top-level only; undefined for body). */
   priorCompletedNodes?: Map<string, PersistedNodeOutput>;
   /**

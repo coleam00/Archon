@@ -237,6 +237,12 @@ describe('config file schema', () => {
     });
   });
 
+  test('only an entry naming the repository root itself is refused at load', async () => {
+    // `../outside` loads; copying refuses it at worktree creation.
+    files('', 'worktree:\n  copyFiles: [..cache, ../outside]\n');
+    expect((await loadRepoConfig('/repo')).worktree?.copyFiles).toEqual(['..cache', '../outside']);
+  });
+
   test('a block written with nothing under it sets nothing', async () => {
     files('streaming:\nconcurrency:\nretention:\n', 'commands:\ndefaults:\n');
     await expect(loadConfig('/repo')).resolves.toBeDefined();
@@ -297,6 +303,9 @@ describe('config file schema', () => {
         `copyFiles: [${token}]\n  linkFiles: [${token}, " ${token} "]`,
         ['linkFiles.0', 'linkFiles.1'],
       ],
+      // Checked before the overlap check, so it holds with no linkFiles at all.
+      ['a copied path naming the repository root', `copyFiles: [${token}, "./"]`, ['copyFiles.1']],
+      ['a linked path naming the repository root', `linkFiles: ["${token}/.."]`, ['linkFiles.0']],
     ])('%s in a repository worktree block', async (_case, setting, keys) => {
       files('', `worktree:\n  ${setting}\n`);
       const message = await refusal(() => loadRepoConfig('/repo'));

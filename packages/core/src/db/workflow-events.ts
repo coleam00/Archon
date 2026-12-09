@@ -27,8 +27,9 @@ import {
   type ProviderEventQuery,
   type ProviderEventRecord,
 } from '@archon/workflows/schemas/provider-event';
-import { toHydratedTimestamp } from './timestamps';
+import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { runEventsSql } from './run-events-sql';
+import { sqlInList } from './sql-in-list';
 import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
@@ -55,15 +56,19 @@ function getLog(): ReturnType<typeof createLogger> {
 export type { WorkflowEventRow } from '../schemas/workflow-event';
 
 /**
- * Parse a row's `data` JSON defensively. A single malformed row must not abort a
+ * Read a stored event row: `created_at` as ISO 8601 on both dialects, and `data` JSON
+ * parsed defensively. A single malformed row must not abort a
  * whole batch — for the dashboard poller that would freeze the cursor and stop
  * all live updates (the same query keeps re-throwing). Bad data degrades to `{}`.
  * The warning carries only the run and row ids: the parser's message quotes the text it
  * choked on, and event data can hold what a person or an agent wrote.
  */
 function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  if (typeof row.data !== 'string') return row;
-  return { ...row, data: parseEventData(row) as Record<string, unknown> };
+  return {
+    ...row,
+    created_at: toIsoTimestamp(row.created_at),
+    data: parseEventData(row) as Record<string, unknown>,
+  };
 }
 
 /** A row's `data`, parsed when the backend returns JSON text; `{}`, logged, when it does not parse. */
@@ -215,16 +220,15 @@ export async function listWorkflowEvents(
   options: { excludeEventTypes?: readonly string[] } = {}
 ): Promise<WorkflowEventRow[]> {
   const excluded = options.excludeEventTypes ?? [];
+  const params: unknown[] = [workflowRunId];
   const excludeClause =
-    excluded.length === 0
-      ? ''
-      : ` AND event_type NOT IN (${excluded.map((_, i) => `$${String(i + 2)}`).join(', ')})`;
+    excluded.length === 0 ? '' : ` AND event_type NOT IN (${sqlInList(params, excluded)})`;
   try {
     const result = await pool.query<WorkflowEventRow>(
       `SELECT * FROM remote_agent_workflow_events
        WHERE workflow_run_id = $1${excludeClause}
        ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-      [workflowRunId, ...excluded]
+      params
     );
     return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
@@ -253,8 +257,8 @@ export async function listProviderEvents(
   workflowRunId: string,
   query: ProviderEventQuery = {}
 ): Promise<ProviderEventRecord[]> {
-  const params: unknown[] = [workflowRunId, ...PROVIDER_EVENT_ROW_TYPES];
-  const typePlaceholders = PROVIDER_EVENT_ROW_TYPES.map((_, i) => `$${String(i + 2)}`).join(', ');
+  const params: unknown[] = [workflowRunId];
+  const typePlaceholders = sqlInList(params, PROVIDER_EVENT_ROW_TYPES);
   let stepClause = '';
   if (query.stepName !== undefined) {
     params.push(query.stepName);
@@ -274,11 +278,7 @@ export async function listProviderEvents(
     throw new Error(`Failed to list provider events: ${(error as Error).message}`);
   }
 
-  return readProviderEventRows(
-    workflowRunId,
-    rows.map(row => ({ ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() })),
-    query
-  );
+  return readProviderEventRows(workflowRunId, rows, query);
 }
 
 interface NodeActivityEventRow {
@@ -308,13 +308,15 @@ export async function listRunNodeActivity(
   const byRun = new Map(
     workflowRunIds.map(id => [id, { active: new Set<string>(), queued: new Map<string, string>() }])
   );
+  const params: unknown[] = [];
   const result = await pool.query<NodeActivityEventRow>(
     runEventsSql(
       'id, workflow_run_id, step_name, event_type, data',
-      workflowRunIds.length,
-      NODE_ACTIVITY_EVENT_TYPES.length
+      params,
+      workflowRunIds,
+      NODE_ACTIVITY_EVENT_TYPES
     ),
-    [...workflowRunIds, ...NODE_ACTIVITY_EVENT_TYPES]
+    params
   );
 
   for (const row of result.rows) {
@@ -348,10 +350,12 @@ class UnreadableEventDataError extends Error {
   }
 }
 
+/** `parseEventRow`, except that data which is not JSON fails the read. */
 function parseEventDataStrict(row: WorkflowEventRow): WorkflowEventRow {
-  if (typeof row.data !== 'string') return row;
+  const created_at = toIsoTimestamp(row.created_at);
+  if (typeof row.data !== 'string') return { ...row, created_at };
   try {
-    return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+    return { ...row, created_at, data: JSON.parse(row.data) as Record<string, unknown> };
   } catch {
     getLog().error(
       { runId: row.workflow_run_id, eventId: row.id },
@@ -378,9 +382,10 @@ export async function listEventsForRuns(
   if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
 
   try {
+    const params: unknown[] = [];
     const result = await pool.query<WorkflowEventRow>(
-      runEventsSql('*', workflowRunIds.length, eventTypes.length),
-      [...workflowRunIds, ...eventTypes]
+      runEventsSql('*', params, workflowRunIds, eventTypes),
+      params
     );
     for (const row of result.rows) {
       const parsed = options.strict ? parseEventDataStrict(row) : parseEventRow(row);
@@ -405,11 +410,12 @@ export async function listLatestEventTimes(
 ): Promise<Map<string, Date | null>> {
   const latest = new Map<string, Date | null>(workflowRunIds.map(id => [id, null]));
   if (workflowRunIds.length === 0) return latest;
+  const params: unknown[] = [];
   const result = await pool.query<{ workflow_run_id: string; latest: Date | string }>(
     `SELECT workflow_run_id, MAX(created_at) AS latest FROM remote_agent_workflow_events
-     WHERE workflow_run_id IN (${workflowRunIds.map((_, i) => `$${String(i + 1)}`).join(', ')})
+     WHERE workflow_run_id IN (${sqlInList(params, workflowRunIds)})
      GROUP BY workflow_run_id`,
-    [...workflowRunIds]
+    params
   );
   for (const row of result.rows) latest.set(row.workflow_run_id, toHydratedTimestamp(row.latest));
   return latest;
@@ -458,27 +464,22 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
      LIMIT 1`,
     [runId]
   );
-  const [record] = readProviderEventRows(
-    runId,
-    result.rows.map(row => ({
-      ...parseEventRow(row),
-      created_at: toHydratedTimestamp(row.created_at).toISOString(),
-    }))
-  );
+  const [record] = readProviderEventRows(runId, result.rows.map(parseEventRow));
   return record?.event.type === 'agent_message_chunk'
     ? { stepName: record.stepName, observedAt: record.observedAt, text: record.event.text }
     : null;
 }
 
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
+  const params: unknown[] = [];
   const result = await pool.query<{
     step_name: string | null;
     event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
     data: string | Record<string, unknown>;
-  }>(runEventsSql('step_name, event_type, data', 1, DAG_RESUME_EVENT_TYPES.length), [
-    workflowRunId,
-    ...DAG_RESUME_EVENT_TYPES,
-  ]);
+  }>(
+    runEventsSql('step_name, event_type, data', params, [workflowRunId], DAG_RESUME_EVENT_TYPES),
+    params
+  );
   return foldDagResumeSnapshot(result.rows, workflowRunId);
 }
 
@@ -492,11 +493,12 @@ export async function listAttentionNotices(
   query: IDatabase['query'] = pool.query
 ): Promise<AttentionNoticeRecord[]> {
   if (runIds.length === 0) return [];
+  const params: unknown[] = [];
   const result = await query<WorkflowEventRow>(
     `SELECT * FROM remote_agent_workflow_events
-    WHERE event_type = 'attention_notice_sent' AND workflow_run_id IN (${runIds.map((_, i) => `$${String(i + 1)}`).join(', ')})
+    WHERE event_type = 'attention_notice_sent' AND workflow_run_id IN (${sqlInList(params, runIds)})
     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-    [...runIds]
+    params
   );
   return result.rows.map(row => ({
     runId: row.workflow_run_id,
@@ -513,10 +515,11 @@ export async function listUndeliveredPauseNotices(
   query: IDatabase['query'] = pool.query
 ): Promise<Set<string>> {
   if (runIds.length === 0) return new Set();
+  const params: unknown[] = [];
   const result = await query<WorkflowEventRow>(
     `SELECT * FROM remote_agent_workflow_events
-    WHERE event_type = 'pause_notice_undelivered' AND workflow_run_id IN (${runIds.map((_, i) => `$${String(i + 1)}`).join(', ')})`,
-    [...runIds]
+    WHERE event_type = 'pause_notice_undelivered' AND workflow_run_id IN (${sqlInList(params, runIds)})`,
+    params
   );
   const keys = new Set<string>();
   for (const row of result.rows) {
@@ -548,11 +551,12 @@ export async function attentionConversationPlatforms(
   query: IDatabase['query'] = pool.query
 ): Promise<Map<string, string>> {
   if (runIds.length === 0) return new Map();
+  const params: unknown[] = [];
   const result = await query<{ run_id: string; platform_type: string }>(
     `
     WITH RECURSIVE ancestors AS (
       SELECT id AS run_id, id, parent_run_id, COALESCE(parent_conversation_id, NULLIF(conversation_id, '${WORKFLOW_ORIGIN_ANCHOR_ID}')) AS conversation_id
-      FROM remote_agent_workflow_runs WHERE id IN (${runIds.map((_, i) => `$${String(i + 1)}`).join(', ')})
+      FROM remote_agent_workflow_runs WHERE id IN (${sqlInList(params, runIds)})
       UNION
       SELECT a.run_id, r.id, r.parent_run_id, COALESCE(r.parent_conversation_id, NULLIF(r.conversation_id, '${WORKFLOW_ORIGIN_ANCHOR_ID}'))
       FROM ancestors a JOIN remote_agent_workflow_runs r ON r.id = a.parent_run_id
@@ -560,7 +564,7 @@ export async function attentionConversationPlatforms(
     )
     SELECT a.run_id, c.platform_type FROM ancestors a
     JOIN remote_agent_conversations c ON c.id = a.conversation_id`,
-    [...runIds]
+    params
   );
   return new Map(result.rows.map(row => [row.run_id, row.platform_type]));
 }

@@ -1,5 +1,6 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
-import { refuseStart, type LaunchReporter } from '../../operations/workflow/launch-outcome';
+import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 // Background dispatch: run a workflow in a hidden worker conversation, bridged to the
@@ -11,7 +12,6 @@ import type { IsolationHints } from '@archon/isolation';
 import { readWorktreeBaseBranch } from '@archon/isolation';
 import { toBranchName } from '@archon/git';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
-import { providerRegistry } from '@archon/providers';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import {
@@ -23,15 +23,11 @@ import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import {
-  prepareWorkflowSource,
-  withCapturedSource,
   type CapturedSourceOwner,
   type PreparedWorkflowSource,
 } from '@archon/workflows/run-source';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { resolveWorkflowName } from '@archon/workflows/router';
 import {
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   CONTINUATION_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedWorkflow, WorkflowSource } from '@archon/workflows/schemas/workflow';
@@ -42,8 +38,6 @@ import { adoptRegisteredWorktree, type AdoptionLane } from '../../operations/wor
 import * as db from '../../db/conversations';
 import { getCodebase } from '../../db/codebases';
 import { toError } from '../../utils/error';
-import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
-import { loadConfig } from '../../config/config-loader';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { createCodebaseChildResolver } from '../../workflows/child-isolation-resolver';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
@@ -56,6 +50,7 @@ import { startRunLiveOwner } from '../../services/run-live-owner';
 import { validateAndResolveIsolation } from './isolation-resolver';
 import { runInBackground, type BackgroundRun, type WorkerCheckout } from './background-run';
 import { prepareDispatchLanding, type DispatchLanding } from './landing';
+import type { CapturedSource } from './scope';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -118,7 +113,7 @@ export interface WorkflowRoutingContext {
    * the pre-created row below, and also passed to `executeWorkflow` for the fallback
    * path where pre-creation failed and the executor creates the row itself.
    */
-  readonly inputs?: Readonly<Record<string, string>>;
+  readonly inputs?: Readonly<Record<string, JsonValue>>;
   /** Sparse tier/@alias rebindings supplied by this invocation (#2481). */
   readonly modelOverrides?: RunModelOverrides;
   /** Validated sparse config content supplied by this fresh invocation. */
@@ -143,7 +138,7 @@ interface PreparedLaunch {
   preparedSource: PreparedWorkflowSource;
   preparedAiConfiguration: PreparedRunAiConfiguration;
   /** The caller's inputs, with those naming the repository the forge check judged. */
-  inputs: Readonly<Record<string, string>> | undefined;
+  inputs: Readonly<Record<string, JsonValue>> | undefined;
 }
 
 /** A background launch's estate: its project and, for a reuse adoption, the adopted worktree. */
@@ -153,43 +148,29 @@ interface LaunchEstate {
 }
 
 /**
- * Dispatch a workflow in the background, owning any capture it takes.
- *
- * Same owner as the CLI and chat. This path previously reclaimed with a manual dispose in
- * one catch, which covered that one branch and nothing else — three shapes for one
- * invariant is how the busiest surface ended up with none.
- */
-export async function dispatchBackgroundWorkflow(
-  ctx: WorkflowRoutingContext,
-  workflow: ResolvedWorkflow,
-  isolationContext?: IsolationContext
-): Promise<void> {
-  await withCapturedSource(owner =>
-    dispatchBackgroundWorkflowOwned(owner, ctx, workflow, isolationContext)
-  );
-}
-
-/**
  * Dispatch a workflow to run in a background worker conversation.
  * Creates a hidden worker conversation, sets up event bridging from worker to parent,
  * and fires-and-forgets the workflow execution.
+ *
+ * `captured` is the source the caller froze and judged, with the definition re-resolved
+ * from it; the run executes exactly that. `owner` already holds it and reclaims it unless
+ * the run adopts it, which happens before this returns.
  */
-async function dispatchBackgroundWorkflowOwned(
-  owner: CapturedSourceOwner,
+export async function dispatchBackgroundWorkflow(
   ctx: WorkflowRoutingContext,
-  requestedWorkflow: ResolvedWorkflow,
+  captured: CapturedSource,
+  owner: CapturedSourceOwner,
   isolationContext?: IsolationContext
 ): Promise<void> {
   const workflowDeps = createWorkflowDeps();
   const engine = new InProcessWorkflowEngine(workflowDeps);
-  const estate = await resolveLaunchEstate(ctx, requestedWorkflow);
-  const prepare = (preflightCwd: string): Promise<PreparedLaunch | undefined> =>
-    prepareLaunch(owner, ctx, requestedWorkflow, estate.codebase, workflowDeps, preflightCwd);
+  const estate = await resolveLaunchEstate(ctx, captured.workflow);
+  const prepare = (preflightCwd: string): Promise<PreparedLaunch> =>
+    prepareLaunch(ctx, captured, estate.codebase, workflowDeps, preflightCwd);
   const prepared =
     ctx.adoptionLane?.kind === 'checkout-branch'
       ? await withBranchLaunchSource(ctx.cwd, ctx.adoptionLane.taskBranch.branch, prepare)
       : await prepare(estate.adoptedEnvironment?.working_path ?? ctx.cwd);
-  if (!prepared) return;
   const { workflow, preparedAiConfiguration } = prepared;
   // Decided on the definition this path captured and the checkout it runs in, before the
   // run is published, so the run executes what the landing check judged.
@@ -310,28 +291,14 @@ async function resolveLaunchEstate(
   return { codebase, adoptedEnvironment };
 }
 
-/**
- * Capture the run's source and prepare its AI configuration; `undefined` when the
- * capture failed and the user was told nothing started.
- */
+/** Prepare the AI configuration, credentials and forge access a captured run launches with. */
 async function prepareLaunch(
-  owner: CapturedSourceOwner,
   ctx: WorkflowRoutingContext,
-  requestedWorkflow: ResolvedWorkflow,
+  { workflow, preparedSource }: CapturedSource,
   codebase: Codebase | null,
   workflowDeps: WorkflowDeps,
   preflightCwd: string
-): Promise<PreparedLaunch | undefined> {
-  const captured = await captureLaunchSource(
-    owner,
-    ctx,
-    requestedWorkflow,
-    workflowDeps,
-    preflightCwd
-  );
-  if (!captured) return undefined;
-  const { workflow, preparedSource } = captured;
-
+): Promise<PreparedLaunch> {
   // A fresh run reads repo config from the project's registered checkout, not from a
   // worktree the parent conversation holds, so uncommitted and gitignored config apply.
   // Adoption stays on its declared estate.
@@ -364,65 +331,6 @@ async function prepareLaunch(
   });
 
   return { workflow, preparedSource, preparedAiConfiguration, inputs };
-}
-
-async function captureLaunchSource(
-  owner: CapturedSourceOwner,
-  ctx: WorkflowRoutingContext,
-  requestedWorkflow: ResolvedWorkflow,
-  workflowDeps: WorkflowDeps,
-  preflightCwd: string
-): Promise<Pick<PreparedLaunch, 'workflow' | 'preparedSource'> | undefined> {
-  // Freeze this run's executable source, then re-resolve the workflow FROM the frozen
-  // copy so the definition executed and the commands and scripts beside it are one
-  // consistent set of bytes. This background path calls `executeWorkflow` directly, so
-  // without its own capture it would be the one surface still reading live source.
-  //
-  // Ordinary worktrees inherit workflow definitions from the canonical checkout.
-  // Adoption is different: the selected branch is the declared estate, so its
-  // workflow source must stay anchored to that exact checkout.
-  const workflowSourceRoot = ctx.adoptionLane
-    ? preflightCwd
-    : ((await resolveWorkflowSourceRoot(preflightCwd)) ?? preflightCwd);
-  let workflow = requestedWorkflow;
-  try {
-    const preparedSource = await prepareWorkflowSource(workflowDeps, {
-      sourceRoot: workflowSourceRoot,
-    });
-    // From here the owner reclaims it unless a run adopts it, whichever way we leave.
-    owner.hold(preparedSource);
-    // See `captureFreshSource` in workflow-dispatch.ts: an empty capture means the definition
-    // came from a binary's embedded bundled set, which has nothing on disk to re-read.
-    if (preparedSource.manifest.scopes.length > 0) {
-      const { workflows: capturedWorkflows } = await discoverWorkflowsWithConfig(
-        preflightCwd,
-        loadConfig,
-        providerRegistry,
-        preparedSource.roots
-      );
-      const reResolved = resolveWorkflowName(
-        workflow.name,
-        capturedWorkflows.map(w => w.workflow)
-      );
-      if (!reResolved) {
-        throw new Error(`workflow '${workflow.name}' is not present in the captured source`);
-      }
-      workflow = reResolved;
-    }
-    return { workflow, preparedSource };
-  } catch (error) {
-    const err = error as Error;
-    // Reclaim before returning: this branch is the console's default dispatch path, and
-    // leaving the tree behind here leaks one capture per failed dispatch.
-    getLog().error({ err, workflowName: workflow.name }, 'workflow.source_capture_failed');
-    await refuseStart(
-      { platform: ctx.platform, conversationId: ctx.conversationId, options: ctx },
-      'source_unavailable',
-      `Could not capture the workflow source for **${workflow.name}**: ${err.message}. ` +
-        'Nothing has been started.'
-    );
-    return undefined;
-  }
 }
 
 async function createWorkerConversation(
@@ -474,9 +382,7 @@ function preCreateRun(
       // Declared inputs supplied by this invocation (#2554). Stamped here because the
       // executor only writes them when IT creates the row, and this path hands it a
       // pre-created one.
-      ...(inputs && Object.keys(inputs).length > 0
-        ? { [SUBRUN_METADATA_KEYS.inputs]: { ...inputs } }
-        : {}),
+      ...(inputs && Object.keys(inputs).length > 0 ? runInputsMetadata({ ...inputs }) : {}),
       ...(ctx.declaredContinuation
         ? { [CONTINUATION_METADATA_KEY]: ctx.declaredContinuation.stamp }
         : {}),

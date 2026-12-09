@@ -24,7 +24,8 @@ import {
   resolveNodeModelScope,
 } from '../node-model-resolution';
 import { type ProviderInvocation, providerInvocation } from './provider-invocation';
-import type { RestoredRunState } from './resume-state';
+import type { SequentialSessionCursor } from './run-context';
+import { dispatches, type ReplayPlan } from './replay-plan';
 import {
   type ScopedCapability,
   scopedCapabilityMismatchMessage,
@@ -336,35 +337,42 @@ export function collectNamedResumeProblems(
 }
 
 /**
- * The providers a run start judges a named resume on. A node this pass reuses (an earlier
- * pass completed it and it is not `always_run`) is not dispatched unless a dependency's
- * value changed, so it is judged only at dispatch; as a source, its session is the
- * recorded one, or the resolved one if it runs again. Every other node dispatches on its
- * resolved provider.
+ * The providers a run start judges a named resume on. A consumer is judged only when its
+ * top-level node can dispatch this pass. A source's session is the one it recorded when the
+ * plan reuses it, its resolved provider when it runs, and either when it may run, since the
+ * walker can still reuse it once its dependencies' values are known.
  */
 function runStartResumeProviders(
   resolved: ReadonlyMap<DagNode, string>,
-  reused: ReusedRunState | undefined
+  continuation: RunContinuation | undefined
 ): NamedResumeProviders {
-  const isReused = (party: ResumeParty): boolean => reused?.nodeOutputs.has(party.root.id) === true;
+  const runs = (party: ResumeParty): boolean => runsThisPass(party.root, continuation);
   return {
-    consumer: ({ consumer }) => (isReused(consumer) ? undefined : resolved.get(consumer.node)),
+    consumer: ({ consumer }) => (runs(consumer) ? resolved.get(consumer.node) : undefined),
     source: ({ source }) => {
-      const current = source === undefined ? undefined : resolved.get(source.node);
-      if (source === undefined || current === undefined) return [];
-      if (!isReused(source)) return [current];
+      if (source === undefined) return [];
+      const fate = continuation?.plan.get(source.root.id) ?? 'run';
       // A body node's session lives under its group's export key, not its own id.
       const recorded =
-        source.root === source.node
-          ? reused?.nodeSessionHandles.get(source.node.id)?.provider
+        fate !== 'run' && source.root === source.node
+          ? continuation?.nodeSessionHandles.get(source.node.id)?.provider
           : undefined;
-      return recorded === undefined ? [] : [recorded, current];
+      const current = dispatches(fate) ? resolved.get(source.node) : undefined;
+      return [recorded, current].filter(provider => provider !== undefined);
     },
   };
 }
 
-/** What a continued run reuses from an earlier pass: completed outputs and their sessions. */
-export type ReusedRunState = Pick<RestoredRunState, 'nodeOutputs' | 'nodeSessionHandles'>;
+/** What a continued run starts from: the replay plan, and the sessions earlier passes recorded. */
+export interface RunContinuation {
+  plan: ReplayPlan;
+  nodeSessionHandles: ReadonlyMap<string, SequentialSessionCursor>;
+}
+
+/** True when a top-level node can dispatch this pass; without a continuation every node can. */
+function runsThisPass(node: DagNode, continuation: RunContinuation | undefined): boolean {
+  return dispatches(continuation?.plan.get(node.id) ?? 'run');
+}
 
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
@@ -375,24 +383,26 @@ export type ReusedRunState = Pick<RestoredRunState, 'nodeOutputs' | 'nodeSession
  * that cannot spawn in-container (no silent downgrade to the host: the user asked for
  * isolation and must get it or a clear error), or an AI node whose `output_format` a strict provider rejects at its first
  * turn (OpenAI/Codex requires explicit object properties and complete required coverage;
- * this applies on the host too). On a continued run, `reused` is what the earlier pass
- * left: a named resume is judged on the sessions those nodes recorded.
+ * this applies on the host too). On a continued run, `continuation.plan` says which nodes
+ * are checked: those it reuses or replays as failed never dispatch, and are judged only
+ * as the source of a named resume, on the session they recorded.
  */
 export function assertRunCapabilities(
   providers: ProviderRegistry,
   workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions'>,
   start: RunModelStart,
   execContext: ExecutionContext,
-  reused?: ReusedRunState
+  continuation?: RunContinuation
 ): void {
-  const capabilityMismatches = collectScopedCapabilityMismatches(providers, workflow.nodes, start);
+  const runs = workflow.nodes.filter(node => runsThisPass(node, continuation));
+  const capabilityMismatches = collectScopedCapabilityMismatches(providers, runs, start);
   if (capabilityMismatches.length > 0) {
     throw new Error(scopedCapabilityMismatchMessage(capabilityMismatches));
   }
 
   const resolvedProviders = new Map<DagNode, string>();
   walkProviderInvokingNodes(
-    workflow.nodes,
+    runs,
     { ...start, persistSessions: workflow.persist_sessions === true },
     ({ node, resolved, persistSessionsDefault }) => {
       const provider = resolved.ok ? resolved.resolution.provider : undefined;
@@ -411,12 +421,12 @@ export function assertRunCapabilities(
   const [resumeProblem] = collectNamedResumeProblems(
     workflow.nodes,
     providers,
-    runStartResumeProviders(resolvedProviders, reused)
+    runStartResumeProviders(resolvedProviders, continuation)
   );
   if (resumeProblem) throw new Error(resumeProblem.message);
 
   if (execContext.kind === 'container') {
-    const incompatible = collectContainerIncompatibleProviders(providers, workflow.nodes, start);
+    const incompatible = collectContainerIncompatibleProviders(providers, runs, start);
     if (incompatible.size > 0) {
       const list = [...incompatible].sort().join(', ');
       throw new Error(
@@ -427,7 +437,7 @@ export function assertRunCapabilities(
     }
   }
 
-  const violations = collectStrictSchemaViolations(providers, workflow.nodes, start);
+  const violations = collectStrictSchemaViolations(providers, runs, start);
   if (violations.length === 0) return;
   const [first] = violations;
   const more = violations.length > 1 ? ` (+${violations.length - 1} more)` : '';

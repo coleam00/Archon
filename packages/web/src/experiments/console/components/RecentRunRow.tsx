@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
+import { startOriginLabel } from '../lib/start-origin';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
@@ -110,6 +111,13 @@ export function RecentRunRow({
           >
             {run.userMessage}
           </span>
+        ) : run.startOrigin != null ? (
+          <span
+            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            title={startOriginLabel(run.startOrigin)}
+          >
+            {startOriginLabel(run.startOrigin)}
+          </span>
         ) : null}
         {/* The reason's first line; the whole reason is in the title and on the run's page. */}
         {ending !== null ? (
@@ -217,10 +225,7 @@ export function RecentRunRow({
           }}
           title={`Copy CLI command: archon workflow get ${shortRunId(run.id)}`}
           aria-label="Copy CLI command"
-          className="inline-flex items-center gap-1.5 rounded-md border bg-surface-elevated px-2.5 py-1.25 font-mono text-console-11 font-semibold text-text-secondary transition-colors hover:border-accent-bright/50 hover:text-text-primary"
-          // Inline because the console scope's wildcard border-color rule
-          // repaints Tailwind border utilities (see theme.css).
-          style={{ borderColor: 'var(--border-bright)' }}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border-bright bg-surface-elevated px-2.5 py-1.25 font-mono text-console-11 font-semibold text-text-secondary transition-colors hover:border-accent-bright/50 hover:text-text-primary"
         >
           <span aria-hidden className="text-console-10 leading-none">
             ❯_

@@ -178,6 +178,21 @@ afterEach(() => {
 });
 
 describe('installed packs in the catalog', () => {
+  // An installed entrypoint is addressed by its manifest key; its authored `name:` only names
+  // it inside the pack, so a name the HTTP routes would refuse does not drop it.
+  test('an entrypoint loads under its manifest name whatever its authored name', async () => {
+    const kit = reviewKit();
+    const files = { ...kit.files };
+    files['review/code-review.yaml'] = files['review/code-review.yaml'].replace(
+      'name: code-review',
+      'name: "v1..2"'
+    );
+    await install({ ...kit, files });
+    const catalog = await discover();
+    expect(catalog.errors).toEqual([]);
+    expect(names(catalog.workflows)).toContain(REVIEW);
+  });
+
   test('a broken pack affects only the workflows that name it, in the run and its children', async () => {
     await install(reviewKit());
     await writeFile(

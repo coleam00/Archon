@@ -31,10 +31,11 @@ the AI fields it applies, so `mcp:`, `skills:`, `plugins:`, `tools:` and `agents
 are dropped with a load-time warning and it runs instead of being refused. A node kind
 that never calls a provider ignores those fields instead, and the loader warns about
 each one it names. A `context.resume` node whose resolved provider cannot fork a
-session or differs from its source's fails the run before any node starts too. An
-`mcp:` declared
-`optional: true` instead runs the node without its servers and records why. A skill
-declared `{ name, optional: true }` runs the node without that skill and records why.
+session or differs from its source's fails the run before any node starts too. A resumed
+run checks only the nodes it may run again; a source it may reuse is judged on the
+provider it recorded. An `mcp:` declared `optional: true` instead runs the node without
+its servers and records why. A skill declared `{ name, optional: true }` runs the node
+without that skill and records why.
 
 The columns are the providers built from this repository. Release binaries install
 Claude, Codex and Pi as provider plugins, with the same capabilities. A third-party

@@ -4,7 +4,13 @@
  * dry run, chat, validation and doctor all build it here.
  */
 import { createLogger } from '@archon/paths';
-import { buildAiProfile, isTierName, TIER_NAMES, unusableExcept } from './model-validation';
+import {
+  ALIAS_NAME_RULE,
+  buildAiProfile,
+  isTierName,
+  TIER_NAMES,
+  unusableExcept,
+} from './model-validation';
 import type { RawAliasesConfig, RawTiersConfig, ResolvedAiProfile } from './schemas/model-binding';
 import type { WorkflowRunConfigLayer } from './schemas/run-config';
 
@@ -39,6 +45,15 @@ const PROBLEM_FIXES: Record<'unreadable' | StoredPart, string> = {
     'Set it again with `archon ai default <provider> [<model>] --scope user`.',
 };
 
+/**
+ * The rule a stored part breaks, stated without the stored key: an invalid key may be a
+ * value typed in the wrong place, so no stored key reaches this message or the log. The
+ * repair command the fix names prints the names it removes.
+ */
+const PART_RULES: Partial<Record<StoredPart, string>> = {
+  aliases: ` ${ALIAS_NAME_RULE}, and each alias names a provider and a model.`,
+};
+
 function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: string } {
   if (kind === 'unreadable') {
     return {
@@ -48,7 +63,7 @@ function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: stri
   }
   if (typeof kind === 'string') {
     return {
-      problem: `Your stored AI preferences are not valid: ${kind}.`,
+      problem: `Your stored AI preferences are not valid: ${kind}.${PART_RULES[kind] ?? ''}`,
       fix: PROBLEM_FIXES[kind],
     };
   }
