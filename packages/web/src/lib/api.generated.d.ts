@@ -5948,6 +5948,7 @@ export interface components {
                 resetAt?: string;
                 evidence: string;
               };
+              failureProvider?: string;
               exitCode?: number;
             }
           | {
@@ -7621,6 +7622,7 @@ export interface components {
                   resetAt?: string;
                   evidence: string;
                 };
+                failureProvider?: string;
                 exitCode?: number;
               }
             | {

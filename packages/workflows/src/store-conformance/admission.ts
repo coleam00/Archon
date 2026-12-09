@@ -678,6 +678,13 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
           runId: intent.launch.run.id,
         }))
       );
+
+      // A loop group's failure names the provider of the body failure it forwarded.
+      const forwarded = await pausedOnLimit({ failure_provider: 'pi', error: 'group failed' });
+      expect(await store.admitResourceStart(on('pi'))).toMatchObject({
+        status: 'queued',
+        blocker: { kind: 'run', id: forwarded.id },
+      });
     });
     test('release refuses another pause and a run that holds no slot', async () => {
       const id = await admitPaused(start());
