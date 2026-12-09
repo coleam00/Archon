@@ -1,6 +1,7 @@
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
 /** Shared handleMessage mocks and fixtures; importing registers the suites' module mocks. */
 import type { StartActor } from '../operations/run-authorization';
+import type { HandleMessageContext } from '../types';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, beforeEach } from 'bun:test';
 import {
@@ -71,7 +72,6 @@ import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRunResume from '@archon/workflows/run-resume';
 import type * as WorkflowAdoption from '../operations/workflow-adoption';
 import type * as IsolationResolver from '../orchestrator/dispatch/isolation-resolver';
-import type * as BackgroundDispatch from '../orchestrator/dispatch/background';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as Paths from '@archon/paths';
@@ -169,6 +169,7 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
+  getConversationById: async (id: string) => makeConversation({ id }),
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,
   touchConversation: mock(() => Promise.resolve()),
@@ -544,18 +545,12 @@ mock.module('../services/title-generator', () => ({
   generateAndSetTitle: mockGenerateAndSetTitle,
 }));
 
-export const mockDispatchBackgroundWorkflow = mock<
-  typeof BackgroundDispatch.dispatchBackgroundWorkflow
->(() => Promise.resolve());
 export const mockValidateAndResolveIsolation = mock<
   typeof IsolationResolver.validateAndResolveIsolation
 >(() => Promise.resolve({ cwd: '/test/cwd', status: 'none', env: null }));
 mock.module('../orchestrator/dispatch/isolation-resolver', () => ({
   ensureIsolationConfigured: mock(() => undefined),
   validateAndResolveIsolation: mockValidateAndResolveIsolation,
-}));
-mock.module('../orchestrator/dispatch/background', () => ({
-  dispatchBackgroundWorkflow: mockDispatchBackgroundWorkflow,
 }));
 
 export const mockResolveWorkflowAdoption = mock<typeof WorkflowAdoption.resolveWorkflowAdoption>(
@@ -701,6 +696,32 @@ beforeEach(() => {
 
 // ─── Helpers for handleMessage tests ─────────────────────────────────────────
 
+// Loaded after every module it reads is mocked. A fresh launch runs for real, but the default
+// mock returns only once the run it detaches settles, so a test reads the executor's calls
+// when `handleMessage` returns. `realLaunchRun` is taken before the mock replaces it.
+const realLaunch = await import('../orchestrator/dispatch/launch');
+export const realLaunchRun = realLaunch.launchRun;
+export const settlingLaunchRun: typeof realLaunchRun = async (scope, launch) => {
+  const runs = detachedRuns(scope.options?.onRunDetached);
+  await realLaunchRun({ ...scope, options: { ...scope.options, ...runs } }, launch);
+  await runs.settled();
+};
+export const mockLaunchRun = mock<typeof realLaunchRun>(settlingLaunchRun);
+mock.module('../orchestrator/dispatch/launch', () => ({ ...realLaunch, launchRun: mockLaunchRun }));
+
+type OnRunDetached = NonNullable<HandleMessageContext['onRunDetached']>;
+/** Collects the runs a dispatch detaches, passing each on, so a test can await them all. */
+export function detachedRuns(next?: OnRunDetached) {
+  const runs: Promise<void>[] = [];
+  return {
+    onRunDetached: (run: Parameters<OnRunDetached>[0]) => {
+      runs.push(run.settled);
+      next?.(run);
+    },
+    settled: async () => void (await Promise.all(runs)),
+  };
+}
+
 export function chatDispatchLogs(): Record<string, unknown>[] {
   return mockLogger.info.mock.calls
     .filter(c => c[1] === 'orchestrator.chat_dispatch_started')
@@ -733,7 +754,8 @@ export function resetDispatchMocks(): void {
   mockFailPreparedRun.mockReset();
   mockFailPreparedRun.mockResolvedValue({ failed: true });
   mockExecuteWorkflow.mockClear();
-  mockDispatchBackgroundWorkflow.mockClear();
+  mockLaunchRun.mockReset();
+  mockLaunchRun.mockImplementation(settlingLaunchRun);
   mockListResumableRunsByParentConversation.mockClear();
   mockHydrateResumableRun.mockClear();
   mockInspectResumableRun.mockReset();

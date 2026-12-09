@@ -242,7 +242,7 @@ test('a route whose plugin lacks the capability is misconfigured and activation 
       {
         descriptor: {
           ...descriptor,
-          capabilities: { defaultWorkflowDispatch: 'foreground' },
+          capabilities: {},
         },
         argv: [process.execPath],
       },

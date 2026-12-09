@@ -329,7 +329,7 @@ describe('chat manifests and receipts', () => {
     id: 'slack',
     displayName: 'Example',
     version: '1',
-    capabilities: { defaultWorkflowDispatch: 'background', resultFooter: true, runEvents: true },
+    capabilities: { resultFooter: true, runEvents: true },
     policy: { workspaceRetention: 'retain', streaming: { defaultMode: 'batch', envVar: 'STREAM' } },
     allowlist: { envVar: 'ALLOWED' },
     workflowCommand: { prefix: '/workflow ' },

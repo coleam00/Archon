@@ -13,7 +13,7 @@ const descriptor: ChatPluginDescriptor = {
   id: 'fixture',
   displayName: 'Fixture',
   version: '1',
-  capabilities: { defaultWorkflowDispatch: 'background' },
+  capabilities: {},
   policy: { workspaceRetention: 'retain' },
 };
 const sentinel = 'secret-message-and-token';

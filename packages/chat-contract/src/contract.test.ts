@@ -326,6 +326,25 @@ test('start failures retain typed retry policy and unclassified errors fail non-
   }
 });
 
+// The capability went when every chat start became a detached run (#6955). A plugin built
+// before then still declares it; the host ignores it.
+test('a plugin that still declares defaultWorkflowDispatch connects, and the host ignores it', async () => {
+  const legacy = {
+    ...descriptor,
+    capabilities: { ...descriptor.capabilities, defaultWorkflowDispatch: 'foreground' },
+  };
+  const pair = streamPair();
+  const peer = new PluginRpc(pair.provider);
+  peer.handle('initialize', () => legacy);
+  const chat = await connectChat(pair.host, legacy as typeof descriptor);
+  try {
+    expect(chat.descriptor.capabilities).toEqual(descriptor.capabilities);
+  } finally {
+    await chat.close();
+    await peer.close();
+  }
+});
+
 test('descriptor comparison checks policy, capabilities and command prefix regardless of key order', async () => {
   for (const changed of [
     { ...descriptor, version: '2' },
@@ -333,11 +352,11 @@ test('descriptor comparison checks policy, capabilities and command prefix regar
     { ...descriptor, policy: { workspaceRetention: 'retain' } },
     {
       ...descriptor,
-      capabilities: { defaultWorkflowDispatch: 'background', runEvents: true },
+      capabilities: { runEvents: true },
     },
     {
       ...descriptor,
-      capabilities: { defaultWorkflowDispatch: 'background', resultFooter: true },
+      capabilities: { resultFooter: true },
     },
   ]) {
     const pair = streamPair();
@@ -390,7 +409,7 @@ test('malformed reply payloads reject the call and leave the connection usable',
 
 test('optional capabilities are absent and cannot be invoked when undeclared', async () => {
   const pair = streamPair();
-  const basic = { ...descriptor, capabilities: { defaultWorkflowDispatch: 'foreground' as const } };
+  const basic = { ...descriptor, capabilities: {} };
   const stopped = serveChat(
     { descriptor: basic, async start() {}, async send() {} },
     pair.provider
