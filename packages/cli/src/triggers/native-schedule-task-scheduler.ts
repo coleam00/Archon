@@ -6,7 +6,7 @@
  */
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
 import {
   installedLabels,
@@ -158,6 +158,16 @@ function utf16le(value: string): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(value, 'utf16le')]);
 }
 
+/** The interval of the task XML `renderTaskDefinition` writes; undefined for any other file. */
+export function readTaskDefinitionInterval(definition: Buffer): number | undefined {
+  const bom = definition.subarray(0, 2).equals(Buffer.from([0xff, 0xfe]));
+  if (!bom) return undefined;
+  const minutes = /<Interval>PT(\d+)M<\/Interval>/.exec(
+    definition.subarray(2).toString('utf16le')
+  )?.[1];
+  return minutes === undefined ? undefined : Number(minutes) * 60;
+}
+
 function defaultUserId(): string {
   const { username } = userInfo();
   const domain = process.env.USERDOMAIN;
@@ -185,6 +195,7 @@ export function taskSchedulerBackend(
     scheduler: 'Task Scheduler',
     filePaths: label => [definitionPath(archonHome, label), wrapperPath(archonHome, label)],
     recorded,
+    readInterval: readTaskDefinitionInterval,
     render: job => [
       {
         path: definitionPath(archonHome, job.label),
@@ -192,7 +203,7 @@ export function taskSchedulerBackend(
           renderTaskDefinition(
             job,
             options.windowsUserId ?? defaultUserId(),
-            options.windowsLauncher ?? cliProgramArguments()
+            options.windowsLauncher ?? scheduledCliProgramArguments()
           )
         ),
       },

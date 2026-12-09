@@ -15,7 +15,7 @@ import {
   type NativeScheduleOptions,
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { writeJsonLine } from '../utils/stdout';
 
 export type ScheduleOperation = 'install' | 'remove' | 'status';
@@ -69,7 +69,7 @@ async function installTimer(request: ScheduleRequest, target: NativeScheduleTarg
       `Binding '${bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellQuote(configPath)}`
     );
   await request.assertKnownRunAsUser();
-  const [executable, ...prefix] = cliProgramArguments();
+  const [executable, ...prefix] = scheduledCliProgramArguments();
   await installNativeSchedule(
     {
       id: target.id,

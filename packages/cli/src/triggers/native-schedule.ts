@@ -44,7 +44,16 @@ export interface ScheduledJob extends NativeScheduleConfig {
   log: string;
 }
 
-export interface NativeScheduleStatus {
+/**
+ * The executable the job runs, from its recorded command; `null` when that file is missing or
+ * unreadable. `executableMissing`: it no longer exists, so the scheduler cannot start the job,
+ * as when it was installed by a versioned path an upgrade deleted.
+ */
+export type ScheduledExecutable =
+  | { executable: null; executableMissing: false }
+  | { executable: string; executableMissing: boolean };
+
+export type NativeScheduleStatus = ScheduledExecutable & {
   /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
   path: string;
   /** The scheduler has the job loaded and will fire it. */
@@ -52,7 +61,9 @@ export interface NativeScheduleStatus {
   log: string;
   /** The log's last write; `null` until the job has written to it. */
   lastRunAt: string | null;
-}
+  /** The interval the definition file holds; `null` when it is not a file Archon wrote. */
+  intervalSeconds: number | null;
+};
 
 export type RunCommand = (executable: string, args: readonly string[]) => Promise<void>;
 
@@ -96,6 +107,8 @@ export interface ScheduleBackend {
   filePaths(label: string): readonly [string, ...string[]];
   /** The owned file that records the job's command and ARCHON_HOME, and how to read it back. */
   recorded: { path(label: string): string; read(contents: string): InstalledJob | undefined };
+  /** The interval held by the definition file, `filePaths(label)[0]`; undefined for any other file. */
+  readInterval(definition: Buffer): number | undefined;
   /** The same paths as `filePaths`, in order. Throws for a job the scheduler cannot express. */
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
@@ -432,7 +445,32 @@ export async function inspectNativeSchedule(
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error;
   }
-  return { path: paths[0], registered: await backend.isRegistered(label), log, lastRunAt };
+  const definition = await readExisting(paths[0]);
+  const recorded = await readExisting(backend.recorded.path(label));
+  const executable =
+    recorded && backend.recorded.read(recorded.toString('utf8'))?.programArguments[0];
+  return {
+    path: paths[0],
+    registered: await backend.isRegistered(label),
+    log,
+    lastRunAt,
+    intervalSeconds: (definition && backend.readInterval(definition)) ?? null,
+    ...(executable
+      ? { executable, executableMissing: !(await pathExists(executable)) }
+      : { executable: null, executableMissing: false }),
+  };
+}
+
+/** ENOENT and ENOTDIR mean the path is gone; any other failure is not an answer. */
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
 }
 
 /**

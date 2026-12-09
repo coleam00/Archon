@@ -91,6 +91,14 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   return { archonHome: unescapeXml(home), programArguments };
 }
 
+/** The interval `renderMacosLaunchAgent` wrote; undefined for any other plist. */
+export function readMacosLaunchAgentInterval(definition: Buffer): number | undefined {
+  const seconds = /<key>StartInterval<\/key>\s*<integer>(\d+)<\/integer>/.exec(
+    definition.toString('utf8')
+  )?.[1];
+  return seconds === undefined ? undefined : Number(seconds);
+}
+
 export function launchdBackend(run: RunCommand, options: NativeScheduleOptions): ScheduleBackend {
   const uid = options.uid ?? process.getuid?.();
   if (uid === undefined) throw new Error('Cannot determine the macOS user launchd domain');
@@ -109,6 +117,7 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
     filePaths: label => [plistPath(label)],
     render: job => [{ path: plistPath(job.label), contents: renderMacosLaunchAgent(job) }],
     recorded,
+    readInterval: readMacosLaunchAgentInterval,
     isRegistered,
     register: job => run(LAUNCHCTL, ['bootstrap', domain, plistPath(job.label)]),
     installed: async () =>
