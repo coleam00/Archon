@@ -94,27 +94,21 @@ export interface TrackerUpsert {
 /**
  * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
  * installed plugins and, from a source checkout, the bundled GitHub plugin. The config is
- * kept (`keptForgeConfig`): a host whose check or write was refused reads it again next
- * time, so a project's fixed config is picked up without a restart.
+ * kept (`keptForgeConfig`): a host whose check or write failed reads it again next time, so
+ * a project's fixed config is picked up without a restart.
  */
 export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
   const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv: env });
   return {
-    check: request =>
-      use(
-        request.host,
-        options => checkForgeAccess(request, options),
-        checked => checked.ok
-      ),
-    upsertComment: request =>
-      use(
-        request.subject.ref.repo.host,
-        async options => {
-          const { response, audit } = await dispatchForge(request, options);
-          return { response, ...(audit.bodyStored ? { bodyStored: audit.bodyStored } : {}) };
-        },
-        upserted => upserted.response.ok
-      ),
+    check: request => use(request.host, options => checkForgeAccess(request, options)),
+    upsertComment: async request => {
+      const { response, bodyStored } = await use(request.subject.ref.repo.host, async options => {
+        const { response, audit } = await dispatchForge(request, options);
+        // The memo judges a write by the forge's answer.
+        return { ok: response.ok, response, bodyStored: audit.bodyStored };
+      });
+      return { response, ...(bodyStored ? { bodyStored } : {}) };
+    },
   };
 }
 
@@ -256,9 +250,24 @@ export class ItemTracker {
       this.now() - tracked.checkedAt < RECHECK_MS
     )
       return tracked;
-    const next = await this.settle(tracked.project, tracked.destination, tracked.problem);
-    this.tracked = this.tracked.map(entry => (entry === tracked ? next : entry));
-    return next;
+    const replace = (next: Tracked): Tracked => {
+      this.tracked = this.tracked.map(entry => (entry === tracked ? next : entry));
+      return next;
+    };
+    try {
+      return replace(await this.settle(tracked.project, tracked.destination, tracked.problem));
+    } catch (err) {
+      // The forge check passed and the baseline did not commit. The check time is still
+      // recorded, so the project is checked again after `RECHECK_MS`, not on every pass.
+      replace({
+        project: tracked.project,
+        destination: tracked.destination,
+        state: 'misconfigured',
+        problem: { errorKind: 'activation_failed' },
+        checkedAt: this.now(),
+      });
+      throw err;
+    }
   }
 
   /** The vendor's text is never kept: a thrown check returns only its name and code. */

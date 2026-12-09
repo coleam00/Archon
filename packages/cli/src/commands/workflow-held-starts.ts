@@ -1,29 +1,37 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
-import type { InstallHold } from '@archon/workflows/schemas/resource-start';
+import { describeHolds, type Hold, type Holds } from '@archon/workflows/schemas/hold';
 
-/** A start the install hold keeps: a trigger's or queued start, or a waiting hand start. */
-type StatusHeldStart = HeldStart | { kind: 'run'; runId: string; workflow: string };
+/** A start a hold keeps: a trigger's or queued start, or a waiting hand start. */
+export type StatusHeldStart =
+  | HeldStart
+  | { kind: 'run'; runId: string; workflow: string; holds: Hold[] };
 
 /**
- * The install hold and the starts it keeps, none while no hold is set. Trigger and queued
- * starts are listed install-wide: a binding has no project until it is prepared. A hand
- * start is a pending top-level run in scope that nothing admitted; it waits in its own
- * process until the lift.
+ * The holds and allows set, and the starts they keep now, none while no hold is set. Trigger
+ * and queued starts are listed install-wide, each placed by its own checkout or launch. A hand
+ * start is a pending top-level run in scope that nothing admitted; it waits in its own process
+ * until no hold keeps it.
  */
 export async function readHeldStarts(
   host: WorkflowHost,
   codebaseId: string | undefined
-): Promise<{ hold: InstallHold | null; heldStarts: StatusHeldStart[] }> {
-  const hold = await host.deps.store.getInstallHold();
-  if (!hold) return { hold: null, heldStarts: [] };
-  const runs = await listAllPendingRuns(host, codebaseId);
+): Promise<{ holds: Holds; heldStarts: StatusHeldStart[] }> {
+  const { store } = host.deps;
+  const holds = await store.listHolds();
+  if (holds.holds.length === 0) return { holds, heldStarts: [] };
   const handStarts: StatusHeldStart[] = [];
-  for (const run of runs) {
-    if (run.parent_run_id || (await host.deps.store.getResourceStartRequest(run.id))) continue;
-    handStarts.push({ kind: 'run', runId: run.id, workflow: run.workflow_name });
+  for (const run of await listAllPendingRuns(host, codebaseId)) {
+    if (run.parent_run_id || (await store.getResourceStartRequest(run.id))) continue;
+    const keeping = await store.holdsKeeping({
+      codebaseId: run.codebase_id,
+      itemId: run.item_id,
+    });
+    if (keeping.length > 0)
+      handStarts.push({ kind: 'run', runId: run.id, workflow: run.workflow_name, holds: keeping });
   }
-  return { hold, heldStarts: [...(await host.deps.store.listHeldStarts()), ...handStarts] };
+  const starts = (await store.listHeldStarts()).filter(start => start.holds.length > 0);
+  return { holds, heldStarts: [...starts, ...handStarts] };
 }
 
 /**
@@ -42,12 +50,13 @@ async function listAllPendingRuns(host: WorkflowHost, codebaseId: string | undef
 }
 
 export function heldStartLine(start: StatusHeldStart): string {
+  const by = `; held by ${describeHolds(start.holds)}`;
   switch (start.kind) {
     case 'trigger':
-      return `  ${start.workflow ?? '(binding unreadable)'}  receipt ${start.receiptId} binding ${start.bindingId}${start.itemKey === null ? '' : ` on ${start.itemKey}`}, received ${start.receivedAt}`;
+      return `  ${start.workflow ?? '(binding unreadable)'}  receipt ${start.receiptId} binding ${start.bindingId}${start.itemKey === null ? '' : ` on ${start.itemKey}`}, received ${start.receivedAt}${by}`;
     case 'queued':
-      return `  ${start.workflow ?? '(launch unreadable)'}  queued request ${start.requestId} on ${start.resource}, queued ${start.queuedAt}`;
+      return `  ${start.workflow ?? '(launch unreadable)'}  queued request ${start.requestId} on ${start.resource}, queued ${start.queuedAt}${by}`;
     case 'run':
-      return `  ${start.workflow}  run ${start.runId}, waiting in the process that started it`;
+      return `  ${start.workflow}  run ${start.runId}, waiting in the process that started it${by}`;
   }
 }

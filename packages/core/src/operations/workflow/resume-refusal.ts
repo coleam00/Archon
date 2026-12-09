@@ -1,6 +1,7 @@
+import type { Hold } from '@archon/workflows/schemas/hold';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
-  InstallHeldError,
+  StartHeldError,
   ResumeCheckoutHeldError,
   ResumeCheckoutMissingError,
   ResumeCheckoutReleasedError,
@@ -30,8 +31,8 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `item_held`: another run of the same workflow holds the run's item.
  * `checkout_held`: another run took the run's checkout after it failed.
  * `run_limit_full`: the install's run limit is full.
- * `install_held`: the install hold is set, and a failed run starts its work again only after
- *   it is lifted. A paused run, and a child, are never held.
+ * `held`: holds keep the run (`holds`), and a failed run starts its work again only after they
+ *   are lifted or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run can only be restarted from its record.
@@ -62,7 +63,7 @@ export type ResumeRefusal =
   | { kind: 'item_held'; message: string; holderRunId: string }
   | { kind: 'checkout_held'; message: string; holderRunId: string }
   | { kind: 'run_limit_full'; message: string }
-  | { kind: 'install_held'; message: string }
+  | { kind: 'held'; message: string; holds: readonly Hold[] }
   | { kind: 'run_files_retired'; message: string }
   | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
   | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
@@ -113,10 +114,11 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof ResumeCheckoutHeldError)
     return { kind: 'checkout_held', message: error.message, holderRunId: error.holderRunId };
   if (error instanceof RunLimitError) return { kind: 'run_limit_full', message: error.message };
-  if (error instanceof InstallHeldError)
+  if (error instanceof StartHeldError)
     return {
-      kind: 'install_held',
-      message: `${error.message} The run stays failed; resume it after \`archon hold lift\`.`,
+      kind: 'held',
+      message: `${error.message} The run stays failed; resume it once no hold keeps it (\`archon hold lift\` or \`archon hold allow\`).`,
+      holds: error.holds,
     };
   if (error instanceof RunFilesRetiredError)
     return { kind: 'run_files_retired', message: error.message };

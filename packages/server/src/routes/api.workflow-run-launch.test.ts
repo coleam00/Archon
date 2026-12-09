@@ -945,6 +945,37 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
 
+  test('refuses a bad alias name with the shared alias-name message', async () => {
+    const { app } = makeApp();
+    for (const [name, error] of [
+      ['planner', "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."],
+      ['@', "Alias name '@' must be '@' followed by a name (e.g. '@fast')."],
+      [
+        'small',
+        "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name.",
+      ],
+    ]) {
+      // The top-level map and inline run config are two ways to send the same aliases. Each
+      // locates the error its own way; the rule's message is the same.
+      for (const [fields, located] of [
+        [{ aliases: { [name]: 'x' } }, `aliases.${name}: ${error}`],
+        [
+          { config: { aliases: { [name]: { provider: 'claude', model: 'haiku' } } } },
+          `Invalid run config at 'aliases.${name}': ${error}`,
+        ],
+      ] as const) {
+        const response = await app.request('/api/workflows/bench/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', ...fields }),
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error: located });
+      }
+    }
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+  });
+
   for (const assistantField of ['assistant', 'defaultAssistant'] as const) {
     test.each(['json', 'multipart'])(
       `forwards schema-valid %s config using ${assistantField}`,

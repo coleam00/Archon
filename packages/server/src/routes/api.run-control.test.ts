@@ -585,8 +585,16 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       'the install hold',
       409,
       async () => {
-        const { InstallHeldError } = await import('@archon/workflows/store');
-        return new InstallHeldError({ setBy: 'operator', setAt: '2026-12-08T09:00:00.000Z' });
+        const { StartHeldError } = await import('@archon/workflows/store');
+        return new StartHeldError([
+          {
+            id: 'install',
+            target: { scope: 'install' },
+            setBy: 'operator',
+            setAt: '2026-12-08T09:00:00.000Z',
+            reason: null,
+          },
+        ]);
       },
     ],
   ] as const)(

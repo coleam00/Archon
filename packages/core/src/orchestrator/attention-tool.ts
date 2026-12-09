@@ -3,7 +3,7 @@ import { createLogger } from '@archon/paths';
 import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
-import { runFailedLines, stalledLines } from '@archon/workflows/attention-text';
+import { endItemCommand, runFailedLines, stalledLines } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { z } from 'zod';
 import {
@@ -247,7 +247,15 @@ function stoppedText(ref: string, item: Extract<AttentionQueueItem, { kind: 'sto
     count === 0
       ? 'and no step followed it'
       : `and ${count === 1 ? 'a start it caused was' : `${String(count)} starts it caused were`} refused`;
-  return `attention: item '${ref}' stopped: run ${runId} (${workflow}) ended${outcome === null ? '' : ` as '${outcome}'`}, ${after}.${item.summary === null ? '' : ` Summary: ${item.summary}`} It takes no answer: start a new step on the item to move it on (a workflow that observes the item does not).`;
+  const how =
+    item.cancelled === true
+      ? 'was cancelled'
+      : `ended${outcome === null ? '' : ` as '${outcome}'`}`;
+  const end =
+    item.item === undefined
+      ? ''
+      : `, or, when nothing more will happen on it, end it with ${endItemCommand({ ...item, item: item.item })}`;
+  return `attention: item '${ref}' stopped: run ${runId} (${workflow}) ${how}, ${after}.${item.summary === null ? '' : ` Summary: ${item.summary}`} It takes no answer: start a new step on the item to move it on (a workflow that observes the item does not)${end}.`;
 }
 
 /** Why the item `ref` names was not answered, in words the agent can act on. */

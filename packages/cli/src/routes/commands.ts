@@ -124,6 +124,8 @@ export async function runPack({
     only: text('only'),
     labellers: text('labellers'),
     force: values.force === true,
+    apply: values.apply === true,
+    dryRun: values['dry-run'] === true,
     json,
   });
   return 0;
@@ -286,6 +288,7 @@ export async function runHold({
   subcommand,
   values,
   forgeTrustedEnv,
+  effectiveCwd,
 }: CliRouteContext): Promise<number> {
   const { holdCommand } = await loadRoute(() => import('../commands/hold'), {
     database: await usesDatabaseStore(),
@@ -294,8 +297,18 @@ export async function runHold({
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   // Lifting prepares the held starts and admits them, as `trigger drain` does.
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  return await holdCommand(host, subcommand, { json: values.json === true }, (requestId, hostId) =>
-    spawnAdmitted(host, requestId, hostId)
+  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
+  return await holdCommand(
+    host,
+    subcommand,
+    {
+      json: values.json === true,
+      project: text('project'),
+      item: text('item'),
+      reason: text('reason'),
+      cwd: effectiveCwd,
+    },
+    (requestId, hostId) => spawnAdmitted(host, requestId, hostId)
   );
 }
 

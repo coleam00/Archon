@@ -550,7 +550,7 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
   }
   // `Started` must mean a queryable run, so the row is written before the fork and
   // the child executes it rather than creating its own. Modeled on the
-  // orchestrator's pre-created row (dispatchBackgroundWorkflowOwned), including
+  // orchestrator's pre-created row (dispatchBackgroundWorkflow), including
   // the stamps the executor only writes when IT creates the row. `working_path` is
   // the one field this process cannot know — the child cuts the worktree — so it
   // stays null until the child fills it in (write-once in the store).
