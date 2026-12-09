@@ -161,6 +161,48 @@ used for deployment; rebuilding and recreating the app loads the updated source.
 
 ## From source
 
+### Update with the update script
+
+A checkout that runs your install, such as a factory host or a checkout you
+dogfood on, can run the steps of
+[updating without breaking running work](#update-without-breaking-running-work)
+as one command, from the checkout:
+
+```bash
+bun run update:install --dry-run   # print the plan; changes nothing, not even a fetch
+bun run update:install             # update to origin/dev
+bun run update:install --ref origin/main --json
+```
+
+It refuses a checkout with local changes, or a target that is not a
+fast-forward, before it changes anything. Then it:
+
+1. Sets the [install hold](/reference/cli/#hold). A hold that is already set
+   stays as it is, and the update never lifts a hold it did not set.
+2. Waits for live runs to end on their own, up to `--wait-minutes` (60 by
+   default). It cancels nothing. A hand start waiting for the hold is not live:
+   it starts after the lift. Paused runs stay paused.
+3. Backs up a SQLite database into `ARCHON_HOME/backups` (or `--backup-dir`)
+   and runs `quick_check` on the copy. It does not back up PostgreSQL: take a
+   backup with `pg_dump` or your provider, then pass `--database-backed-up`.
+4. Fetches `--remote` (default `origin`), fast-forwards to `--ref` (default
+   `<remote>/dev`), and runs `bun install --frozen-lockfile`.
+5. Runs `archon doctor`, `archon trigger check`, and `archon validate workflows`
+   in the checkout and for each `--workflow-source <dir>` you name and each pack
+   source that a trigger file in `ARCHON_HOME/triggers` names in
+   `launch.discoveryCwd`.
+6. Waits for the [wake job](/reference/cli/#wake-timers) to pass again from a
+   new process. Its watch exits when the checkout's commit changes, and the
+   scheduler starts it on the new code, so the update leaves the job installed.
+7. Lifts the hold it set, only when every step passed.
+
+A failed step stops the update and leaves its hold set; the summary names the
+step and its output, and `--json` prints the same report as one object. The
+update does not restart a server or a watch you started yourself, because the
+engine has no supported way to: it lists them for you to restart.
+
+### Update by hand
+
 In your Archon checkout, first check for local changes:
 
 ```bash
@@ -174,7 +216,7 @@ development branch.
 The commands below use Bash syntax (`&&` and `\` line continuations). On native
 Windows, run them in Git Bash in the same checkout.
 
-### Follow releases
+#### Follow releases
 
 If `git branch --list main` prints nothing, your checkout has no local `main`
 yet. Create it once from origin's `main`, with origin's `main` as its upstream
@@ -200,7 +242,7 @@ git fetch origin main && \
 This fetches `main` by name, so it works on a clone made with
 `--single-branch` of `dev`, which never fetches `main` on its own.
 
-### Follow development
+#### Follow development
 
 Use this on a checkout whose `dev` branch tracks the repository's `dev`, as a
 normal clone does. A clone made with `--single-branch` of `main` has no `dev`;

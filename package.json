@@ -33,6 +33,7 @@
     "generate:script-api-types": "bun run scripts/generate-script-api-types.ts",
     "check:script-api-types": "bun run scripts/generate-script-api-types.ts --check",
     "check:schema-upgrades": "bun --no-env-file run scripts/check-schema-upgrades.ts",
+    "update:install": "bun --no-env-file run scripts/update-install.ts",
     "lens-yield": "bun run scripts/lens-yield.ts",
     "test:install": "bash scripts/test-install.sh",
     "test": "bun run scripts/repo-tests.ts",

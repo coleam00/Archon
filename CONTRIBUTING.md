@@ -24,6 +24,8 @@ export ARCHON_HOME="$(mktemp -d)"
 
 If `DATABASE_URL` is set, in your shell or in the checkout's `.env`, unset it or point it at a scratch database you create and drop. A scratch home does not change which database `DATABASE_URL` names. Copy `config.yaml` into the scratch home when the change needs your configuration; do not copy `archon.db` or credentials.
 
+A checkout that runs your own install, rather than a branch under work, updates with `bun run update:install`: it holds new starts, waits for live runs, backs up the database, fast-forwards, checks the install and lifts only the hold it set. `--dry-run` prints the plan. See [updating from source](packages/docs-web/src/content/docs/getting-started/updating.md#update-with-the-update-script).
+
 A build running from inside an Archon home's `workspaces/` (a run's worktree or a managed clone) refuses to open any database, SQLite or PostgreSQL, while `ARCHON_HOME` names that home, and prints this instruction. The check reads only the home: once `ARCHON_HOME` is a scratch directory, a `DATABASE_URL` is opened as given, live or not. Set a scratch home rather than routing around the refusal.
 
 ### Code Quality
