@@ -29,6 +29,7 @@ import {
   readContinuationMode,
   readRunDispatchMetadata,
   readSubrunMetadata,
+  type ContinuationMode,
   type RunDispatchMetadata,
 } from './schemas';
 import type { JsonValue } from './output-ref';
@@ -315,6 +316,23 @@ async function refuseContainerResumeWithoutBackend(
   return undefined;
 }
 
+/** A caller may restate a pre-created run's continuation, but never contradict it. */
+function assertCallerMatchesRecord(
+  opts: ExecuteWorkflowOptions,
+  preCreatedRun: NonNullable<ExecuteWorkflowOptions['preCreatedRun']>,
+  recordedMode: ContinuationMode
+): void {
+  if (
+    opts.adoptedFromRunId !== undefined &&
+    opts.adoptedFromRunId !== preCreatedRun.adopted_from_run_id
+  ) {
+    throw new Error('Caller ancestor conflicts with recorded continuation ancestor.');
+  }
+  if (opts.continuationMode !== undefined && opts.continuationMode !== recordedMode) {
+    throw new Error('Caller mode conflicts with recorded continuation mode.');
+  }
+}
+
 async function findAdoptedAiRun(
   deps: WorkflowDeps,
   opts: ExecuteWorkflowOptions,
@@ -323,32 +341,26 @@ async function findAdoptedAiRun(
 ) {
   const { preCreatedRun } = opts;
   const recordedMode = readContinuationMode(preCreatedRun?.metadata) ?? CONTINUATION_MODES.adopt;
-  if (preCreatedRun) {
-    if (
-      opts.adoptedFromRunId !== undefined &&
-      opts.adoptedFromRunId !== preCreatedRun.adopted_from_run_id
-    ) {
-      throw new Error('Caller ancestor conflicts with recorded continuation ancestor.');
-    }
-    if (opts.continuationMode !== undefined && opts.continuationMode !== recordedMode) {
-      throw new Error('Caller mode conflicts with recorded continuation mode.');
-    }
+  if (preCreatedRun) assertCallerMatchesRecord(opts, preCreatedRun, recordedMode);
+  if (isContinuation || recorded) return undefined;
+  // A restart replaying a run's record restores that run's AI configuration, whatever
+  // checkout it adopts.
+  if (opts.aiConfigurationRunId !== undefined) {
+    return await deps.store.getWorkflowRun(opts.aiConfigurationRunId);
   }
   const aiAncestorId = preCreatedRun ? preCreatedRun.adopted_from_run_id : opts.adoptedFromRunId;
   const aiContinuationMode = preCreatedRun
     ? recordedMode
     : (opts.continuationMode ?? CONTINUATION_MODES.adopt);
-  return !isContinuation &&
-    !recorded &&
-    aiAncestorId &&
-    continuationInheritsEstate(aiContinuationMode)
+  return aiAncestorId && continuationInheritsEstate(aiContinuationMode)
     ? await deps.store.getWorkflowRun(aiAncestorId)
     : undefined;
 }
 
 /**
- * A run with a recorded AI configuration restores it, and a fresh adoption inherits its
- * ancestor's; only otherwise does a caller-prepared configuration apply as is.
+ * A run with a recorded AI configuration restores it, a restart restores the one of the run
+ * it replays, and a fresh adoption inherits its ancestor's; only otherwise does a
+ * caller-prepared configuration apply as is.
  */
 async function prepareDispatchAiConfiguration(
   deps: WorkflowDeps,
@@ -375,7 +387,10 @@ async function prepareDispatchAiConfiguration(
     modelOverrideLayer: opts.modelOverrideLayer,
     ...(isContinuation ? { continuationRun: preCreatedRun } : {}),
     aiConfigurationRun: recorded ? preCreatedRun : (adoptedAiRun ?? undefined),
-    ...(recorded ? { inheritAiConfiguration: true } : {}),
+    // A restored record's own config layer is part of it, not an override.
+    ...(recorded || opts.aiConfigurationRunId !== undefined
+      ? { inheritAiConfiguration: true }
+      : {}),
   });
 }
 

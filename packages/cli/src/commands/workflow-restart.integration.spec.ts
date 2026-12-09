@@ -1,4 +1,6 @@
 // @archon-test-isolated
+// @archon-test-scheduled
+// Scheduled: its restarts run the CLI through sh and as detached children, past the 10 s budget.
 /**
  * A run that failed before its checkout was prepared, and a run that was abandoned, are
  * refused by `workflow resume` with a line that starts it again; abandon prints it too.
@@ -9,10 +11,18 @@
 import { afterEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import * as commands from './workflow';
 import { captureWorkflowCommand } from '../test-support/command';
 import { runWorkflowRun } from '../routes/workflow-run';
@@ -45,9 +55,7 @@ const OPERATOR_ENV = {
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
   ARCHON_TRIGGER_HOST: '',
-  GITHUB_TOKEN: '',
-  GH_TOKEN: '',
-  GITHUB_APP_ID: '',
+  ...Object.fromEntries([...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])),
 };
 
 interface Row {
@@ -117,11 +125,27 @@ async function archon(
 function readRows(archonHome: string): Row[] {
   const database = new Database(join(archonHome, 'archon.db'), { readonly: true });
   try {
+    // A detached child writes while a test polls; wait out its lock rather than fail.
+    database.exec('PRAGMA busy_timeout = 5000');
     return database
       .query<Row, []>(
         'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at'
       )
       .all();
+  } finally {
+    database.close();
+  }
+}
+
+/** End a run as `status` now, keeping its checkout. */
+function endRun(archonHome: string, id: string, status: string): void {
+  const database = new Database(join(archonHome, 'archon.db'));
+  try {
+    database
+      .query(
+        "UPDATE remote_agent_workflow_runs SET status = ?, completed_at = datetime('now') WHERE id = ?"
+      )
+      .run(status, id);
   } finally {
     database.close();
   }
@@ -168,11 +192,25 @@ function setUp() {
   return { root, repo, source, archonHome, rows };
 }
 
+/** A run config layer file, and what a restart of a run started with it records. */
+function restartConfig(root: string) {
+  const path = join(root, 'restart.yaml');
+  writeFileSync(path, 'env:\n  CONFIG_PROOF: restart\n');
+  const carried = (runId: string) => ({
+    source: { label: `run ${runId} (restart.yaml)` },
+    keys: ['env.CONFIG_PROOF'],
+  });
+  return { path, carried };
+}
+
 /** Start the probe, which ends paused at its only node with no live owner. */
 async function startProbe(
   { repo, source, archonHome, rows }: ReturnType<typeof setUp>,
   values: Record<string, unknown> = {}
 ): Promise<Row> {
+  const before = new Set(
+    existsSync(join(archonHome, 'archon.db')) ? rows().map(row => row.id) : []
+  );
   const first = await archon(archonHome, repo, ['run', '@restart-probe', 'the message'], {
     'no-worktree': true,
     'workflow-source': source,
@@ -180,9 +218,59 @@ async function startProbe(
     ...values,
   });
   expect(first.status, first.output).toBe(0);
-  const [started] = rows();
-  if (!started) throw new Error('The first run left no row');
+  const started = rows().find(row => !before.has(row.id));
+  if (!started) throw new Error('The probe left no row');
   return started;
+}
+
+/** Run a command line through `sh -c` in `cwd`, with this checkout's CLI as `archon`. */
+function pasteIntoSh(
+  { root, repo, archonHome }: ReturnType<typeof setUp>,
+  line: string,
+  cwd: string = repo
+) {
+  const bin = join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'archon'), `#!/bin/sh\nexec '${process.execPath}' '${CLI_PATH}' "$@"\n`);
+  chmodSync(join(bin, 'archon'), 0o755);
+  return Bun.spawnSync(['sh', '-c', line], {
+    cwd,
+    env: {
+      ...process.env,
+      ...OPERATOR_ENV,
+      DATABASE_URL: '',
+      ARCHON_HOME: archonHome,
+      ARCHON_TELEMETRY_DISABLED: '1',
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
+    },
+    stdin: 'ignore',
+  });
+}
+
+/** Run `archon workflow run --supersedes <id> --detach --json` through sh; the row it starts once paused. */
+async function detachedRestart(
+  setup: ReturnType<typeof setUp>,
+  runId: string,
+  cwd?: string
+): Promise<Row | undefined> {
+  const launched = pasteIntoSh(
+    setup,
+    `archon workflow run --supersedes ${runId} --detach --json`,
+    cwd
+  );
+  const stdout = launched.stdout.toString();
+  expect(launched.exitCode, launched.stderr.toString() + stdout).toBe(0);
+  const ack = JSON.parse(stdout) as { ok?: boolean; runId?: string };
+  expect(ack.ok).toBe(true);
+  expect(ack.runId).toBeString();
+  // The detached child runs on after the ack; it ends once the probe pauses at its node.
+  let next: Row | undefined;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    next = setup.rows().find(row => row.id === ack.runId);
+    if (next?.status === 'paused') break;
+    await Bun.sleep(100);
+  }
+  return next;
 }
 
 const restartLine = /with: (archon workflow run --supersedes \S+)$/m;
@@ -192,7 +280,9 @@ test.skipIf(process.platform === 'win32')(
   async () => {
     const setup = setUp();
     const { root, repo, source, archonHome, rows } = setup;
-    const started = await startProbe(setup);
+    // Started on a config and no item: only the run's own record holds the config.
+    const config = restartConfig(root);
+    const started = await startProbe(setup, { config: config.path });
     failBeforeCheckout(archonHome, started.id);
 
     const resume = await archon(archonHome, repo, ['resume', started.id]);
@@ -200,25 +290,7 @@ test.skipIf(process.platform === 'win32')(
     const line = restartLine.exec(resume.output)?.[1];
     expect(line).toBe(`archon workflow run --supersedes ${started.id}`);
 
-    const bin = join(root, 'bin');
-    mkdirSync(bin);
-    writeFileSync(
-      join(bin, 'archon'),
-      `#!/bin/sh\nexec '${process.execPath}' '${CLI_PATH}' "$@"\n`
-    );
-    chmodSync(join(bin, 'archon'), 0o755);
-    const restarted = Bun.spawnSync(['sh', '-c', line ?? ''], {
-      cwd: repo,
-      env: {
-        ...process.env,
-        ...OPERATOR_ENV,
-        DATABASE_URL: '',
-        ARCHON_HOME: archonHome,
-        ARCHON_TELEMETRY_DISABLED: '1',
-        PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
-      },
-      stdin: 'ignore',
-    });
+    const restarted = pasteIntoSh(setup, line ?? '');
     expect(restarted.exitCode, restarted.stderr.toString() + restarted.stdout.toString()).toBe(0);
 
     const next = rows().find(row => row.id !== started.id);
@@ -231,13 +303,122 @@ test.skipIf(process.platform === 'win32')(
       inputs?: Record<string, unknown>;
       continuation?: unknown;
       workflow_source?: { definitions?: unknown };
+      run_config?: unknown;
     };
     expect(metadata.inputs?.note).toBe(NOTE);
     expect(metadata.continuation).toEqual({ mode: 'supersede' });
     expect(metadata.workflow_source?.definitions).toEqual({ from: 'source', root: source });
+    expect(metadata.run_config).toMatchObject(config.carried(started.id));
     // The restart got the checkout the first start skipped: a worktree of its own.
     expect(next?.working_path).not.toBe(repo);
     expect(next?.working_path).toBeString();
+  },
+  60_000
+);
+
+test.skipIf(process.platform === 'win32')(
+  'the same line with --detach, run in another project, starts the run from its record in the background',
+  async () => {
+    const setup = setUp();
+    const { root, repo, source, archonHome } = setup;
+    const config = restartConfig(root);
+    const started = await startProbe(setup, { config: config.path });
+    failBeforeCheckout(archonHome, started.id);
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, 'readme.md'), 'elsewhere\n');
+    initRepo(elsewhere);
+    const added = await captureWorkflowCommand(
+      archonHome,
+      host =>
+        projectAddCommand(host, { path: elsewhere }).then(code => {
+          if (code !== 0) throw new Error(`project add exited ${String(code)}`);
+        }),
+      OPERATOR_ENV
+    );
+    expect(added.status, added.output).toBe(0);
+
+    const next = await detachedRestart(setup, started.id, elsewhere);
+    expect(next).toMatchObject({
+      workflow_name: '@restart-probe',
+      status: 'paused',
+      adopted_from_run_id: started.id,
+      codebase_id: started.codebase_id,
+    });
+    const metadata = JSON.parse(next?.metadata ?? '{}') as {
+      inputs?: Record<string, unknown>;
+      continuation?: unknown;
+      workflow_source?: { definitions?: unknown };
+      run_config?: unknown;
+    };
+    expect(metadata.inputs?.note).toBe(NOTE);
+    expect(metadata.continuation).toEqual({ mode: 'supersede' });
+    expect(metadata.workflow_source?.definitions).toEqual({ from: 'source', root: source });
+    expect(metadata.run_config).toMatchObject(config.carried(started.id));
+
+    const abandon = await archon(archonHome, repo, ['abandon', next?.id ?? '']);
+    expect(abandon.status, abandon.output).toBe(0);
+  },
+  60_000
+);
+test.skipIf(process.platform === 'win32')(
+  "a restart of a stage that continued an ended run's checkout keeps its recorded config, in both forms",
+  async () => {
+    const setup = setUp();
+    const { root, repo, archonHome, rows } = setup;
+    // The run whose checkout the stage continued, on another assistant than the stage:
+    // ended, its worktree still registered.
+    const donorLayer = join(root, 'donor.yaml');
+    writeFileSync(donorLayer, 'assistant: codex\n');
+    const donor = await startProbe(setup, { 'no-worktree': undefined, config: donorLayer });
+    const checkout = donor.working_path ?? '';
+    endRun(archonHome, donor.id, 'completed');
+    const handoff = {
+      checkout_handoff: {
+        runId: donor.id,
+        branch: git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD'),
+        commit: git(checkout, 'rev-parse', 'HEAD'),
+        lane: 'continue',
+      },
+    };
+    // The stage's layer sets AI keys: a restart replays it with the AI configuration the
+    // stage ran on, not the donor's.
+    const layer = join(root, 'handoff.yaml');
+    writeFileSync(layer, 'assistant: claude\nenv:\n  CONFIG_PROOF: handoff\n');
+    const failedStage = async (): Promise<Row> => {
+      const stage = await startProbe(setup, { config: layer });
+      failBeforeCheckout(archonHome, stage.id, handoff);
+      return stage;
+    };
+
+    const foreground = await failedStage();
+    const restarted = await archon(archonHome, repo, ['run'], { supersedes: foreground.id });
+    expect(restarted.status, restarted.output).toBe(0);
+    const detached = await failedStage();
+    const restarts = [
+      [foreground, rows().find(row => row.adopted_from_run_id === donor.id)],
+      [detached, await detachedRestart(setup, detached.id)],
+    ] as const;
+    for (const [stage, next] of restarts) {
+      expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: donor.id });
+      const metadata = JSON.parse(next?.metadata ?? '{}');
+      expect(metadata.run_config).toMatchObject({
+        source: { label: `run ${stage.id} (handoff.yaml)` },
+        keys: ['assistant', 'env.CONFIG_PROOF'],
+      });
+      expect(metadata.ai_configuration?.assistant).toBe('claude');
+    }
+
+    expect(JSON.parse(donor.metadata).ai_configuration?.assistant).toBe('codex');
+    // An explicit --config is a fresh choice, and an override of the adopted run's AI
+    // configuration.
+    const overridden = await failedStage();
+    const refused = await archon(archonHome, repo, ['run'], {
+      supersedes: overridden.id,
+      config: layer,
+    });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain('Cannot override AI configuration');
   },
   60_000
 );
@@ -374,12 +555,16 @@ async function twoRepos() {
     writeFileSync(join(repo, '.archon', 'workflows', 'probe.yaml'), PROBE);
     initRepo(repo);
   }
-  const added = await captureWorkflowCommand(archonHome, async host => {
-    for (const path of repos) {
-      const code = await projectAddCommand(host, { path });
-      if (code !== 0) throw new Error(`project add ${path} exited ${String(code)}`);
-    }
-  });
+  const added = await captureWorkflowCommand(
+    archonHome,
+    async host => {
+      for (const path of repos) {
+        const code = await projectAddCommand(host, { path });
+        if (code !== 0) throw new Error(`project add ${path} exited ${String(code)}`);
+      }
+    },
+    OPERATOR_ENV
+  );
   expect(added.status, added.output).toBe(0);
   const [app = '', other = ''] = repos;
   return { app, other, archonHome, rows: () => readRows(archonHome) };
