@@ -146,10 +146,12 @@ export interface UpdateEntry {
 class StepFailure extends Error {}
 
 const OUTPUT_TAIL_LINES = 40;
+// A `--json` check prints its report on one line, so lines alone do not bound the tail.
+const OUTPUT_TAIL_CHARS = 4000;
 
 function tail(result: CommandResult): string {
   const text = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n');
-  return text.split('\n').slice(-OUTPUT_TAIL_LINES).join('\n');
+  return text.split('\n').slice(-OUTPUT_TAIL_LINES).join('\n').slice(-OUTPUT_TAIL_CHARS);
 }
 
 const errorText = (error: unknown): string =>
