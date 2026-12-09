@@ -11,13 +11,7 @@ import { z } from 'zod';
 export const START_WAIT_METADATA_KEY = 'start_wait';
 
 /** What a waiting start waits for. */
-export const startWaitKinds = [
-  'checkout',
-  'resource',
-  'item',
-  'install_hold',
-  'run_limit',
-] as const;
+export const startWaitKinds = ['checkout', 'resource', 'item', 'hold', 'run_limit'] as const;
 
 // Not strict: a newer binary may add a field, and a kind this build does not know reads as none.
 export const startWaitSchema = z
