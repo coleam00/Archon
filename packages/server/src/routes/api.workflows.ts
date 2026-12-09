@@ -15,12 +15,13 @@ import {
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { readWorkflowOrigin } from '@archon/workflows/workflow-origin';
+import { parseAsDiscovered, readWorkflowOrigin } from '@archon/workflows/workflow-origin';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
-import { parseWorkflow } from '@archon/workflows/loader';
+import { parseWorkflow, type ParseResult } from '@archon/workflows/loader';
+import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import {
   findWorkflowLoadError,
   type WorkflowLoadError,
@@ -378,8 +379,9 @@ async function getWorkflowDefinition(
  * name would leave both files declaring the name, which discovery refuses as a duplicate.
  */
 type SaveDestination =
-  | { kind: 'update'; file: FileOrigin; content: string }
-  | { kind: 'create'; filename: string; path: string };
+  | { kind: 'update'; file: FileOrigin; pack: WorkflowPack | undefined; content: string }
+  | { kind: 'create'; filename: string; path: string }
+  | { kind: 'refused'; reason: string };
 
 async function saveDestination(
   found: WorkflowByName,
@@ -387,10 +389,34 @@ async function saveDestination(
   name: string
 ): Promise<SaveDestination> {
   const entry = found.kind === 'workflow' ? found.entry : undefined;
+  if (entry?.source === target.source && isShipped(entry)) {
+    return { kind: 'refused', reason: `Cannot overwrite bundled default workflow: ${name}` };
+  }
   const file = entry && targetFile(entry, target);
-  if (file) return { kind: 'update', file, content: await readWorkflowOrigin(file) };
+  if (file) {
+    const content = await readWorkflowOrigin(file);
+    return { kind: 'update', file, pack: entry?.workflow.pack, content };
+  }
+  // A packaged workflow's commands, scripts, schemas and $PACK_DIR resolve inside its
+  // pack; a copy outside it is not the same workflow, and discovery may refuse to load it.
+  if (entry?.workflow.pack !== undefined) {
+    return {
+      kind: 'refused',
+      reason: `Cannot copy packaged workflow '${name}' out of its pack into the ${target.source} scope`,
+    };
+  }
   const filename = entry ? basename(originOf(entry).relativePath) : `${name}.yaml`;
   return { kind: 'create', filename, path: join(target.dir, filename) };
+}
+
+/** Parse the saved text by the rules discovery will read it back with. */
+function parseSaved(
+  destination: Exclude<SaveDestination, { kind: 'refused' }>,
+  yaml: string
+): Promise<ParseResult> | ParseResult {
+  return destination.kind === 'update'
+    ? parseAsDiscovered(destination.file, destination.pack, yaml, providerRegistry)
+    : parseWorkflow(yaml, destination.filename, providerRegistry);
 }
 
 /** The YAML to save, serialized over `existing` so the file keeps its comments and anchors. */
@@ -419,7 +445,10 @@ function serializeForSave(
 }
 
 /** Write `yaml` to `destination`; false when a create finds its file already there. */
-async function writeSaved(destination: SaveDestination, yaml: string): Promise<boolean> {
+async function writeSaved(
+  destination: Exclude<SaveDestination, { kind: 'refused' }>,
+  yaml: string
+): Promise<boolean> {
   if (destination.kind === 'update') {
     if (yaml !== destination.content) await writeFile(destination.file.path, yaml, 'utf-8');
     return true;
@@ -445,10 +474,8 @@ async function saveWorkflowFile(
   if (found.kind === 'invalid') {
     return apiError(c, 500, 'Failed to save workflow', found.error.error);
   }
-  if (found.kind === 'workflow' && found.entry.source === target.source && isShipped(found.entry)) {
-    return apiError(c, 400, `Cannot overwrite bundled default workflow: ${name}`);
-  }
   const destination = await saveDestination(found, target, name);
+  if (destination.kind === 'refused') return apiError(c, 400, destination.reason);
   const yaml = serializeForSave(
     c,
     name,
@@ -457,7 +484,7 @@ async function saveWorkflowFile(
   );
   if (yaml instanceof Response) return yaml;
 
-  const parsed = parseWorkflow(yaml, `${name}.yaml`, providerRegistry);
+  const parsed = await parseSaved(destination, yaml);
   if (parsed.error) {
     return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
   }

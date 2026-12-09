@@ -265,6 +265,56 @@ test('a packaged workflow is edited in place, and DELETE removes its workflow fo
   );
 });
 
+test('editing only the description of a packaged workflow that names a pack schema saves it', async () => {
+  const packaged = '.archon/workflows/author-pack/check/check.yaml';
+  const authored = {
+    name: 'check',
+    description: 'Before',
+    provider: 'codex',
+    nodes: [{ id: 'check', prompt: 'Check.', output_format: 'verdict' }],
+  };
+  const dir = await project({
+    '.archon/workflows/author-pack/.shared/schemas/verdict.yaml': JSON.stringify({
+      type: 'object',
+      properties: { approved: { type: 'boolean' } },
+      required: ['approved'],
+      additionalProperties: false,
+    }),
+    [packaged]: JSON.stringify(authored),
+  });
+  const app = makeApp();
+  // The builder sends back what GET returned, with one field changed.
+  const fetched = (await (await app.request(`/api/workflows/check?cwd=${dir}`)).json()) as {
+    authored: Record<string, unknown>;
+  };
+  const saved = await app.request(
+    put('check', `cwd=${dir}`, { ...fetched.authored, description: 'After' })
+  );
+  expect(saved.status).toBe(200);
+  expect(await readFile(join(dir, packaged), 'utf-8')).toContain('After');
+  expect(await listedNames(app, dir)).toEqual(['check']);
+});
+
+test('saving a home packaged workflow that reads $PACK_DIR into a project is refused, and writes nothing', async () => {
+  await writeTree(home, {
+    'workflows/home-pack/reader/reader.yaml':
+      'name: reader\ndescription: Reads its pack\nnodes:\n  - id: read\n    bash: cat "$PACK_DIR/notes.md"\n',
+  });
+  const dir = await project({});
+  const app = makeApp();
+  expect(await listedNames(app, dir)).toContain('reader');
+
+  const saved = await app.request(
+    put('reader', `cwd=${dir}`, {
+      name: 'reader',
+      description: 'Copied',
+      nodes: [{ id: 'read', bash: 'cat "$PACK_DIR/notes.md"' }],
+    })
+  );
+  expect(saved.status).toBe(400);
+  expect(await exists(join(dir, '.archon', 'workflows'))).toBe(false);
+});
+
 test('a project that is itself a pack folder: fetch, save and delete act on its workflow', async () => {
   const dir = await project({
     'archon-plugin.json': JSON.stringify({
@@ -435,7 +485,7 @@ test('source=global saves and deletes the home file, even when a project file sh
   expect(await exists(join(home, 'workflows', 'home-flow.yml'))).toBe(false);
 });
 
-test('a bundled workflow opens read-only: GET returns it, DELETE refuses, PUT creates a project copy', async () => {
+test('a bundled workflow opens read-only: GET returns it, and DELETE and a project copy are refused', async () => {
   bundledRoot.mockReturnValue(realBundledWorkflowsPath);
   const dir = await project({});
   const app = makeApp();
@@ -455,13 +505,10 @@ test('a bundled workflow opens read-only: GET returns it, DELETE refuses, PUT cr
 
   expect((await app.request(del(name, `cwd=${dir}`))).status).toBe(400);
 
+  // Shipped workflows are packaged, and a packaged workflow is not copied out of its pack.
   const saved = await app.request(put(name, `cwd=${dir}`, { name, description, nodes: [NODE] }));
-  expect(saved.status).toBe(200);
-  // The copy takes the bundled file's name, so it overrides the bundled workflow.
-  expect(await saved.json()).toMatchObject({ filename: body.filename, source: 'project' });
-  expect(await exists(join(dir, '.archon', 'workflows', body.filename))).toBe(true);
-  const reopened = await app.request(`/api/workflows/${encodeURIComponent(name)}?cwd=${dir}`);
-  expect(await reopened.json()).toMatchObject({ source: 'project', filename: body.filename });
+  expect(saved.status).toBe(400);
+  expect(await exists(join(dir, '.archon', 'workflows', body.filename))).toBe(false);
 });
 
 test("in Archon's own source checkout, the shipped packs discovery lists as project read as bundled and cannot be changed", async () => {

@@ -63,6 +63,7 @@ linked fixes land. Canvas positions are UI state and never enter workflow YAML.
 Generated YAML normalizes key order. The builder opens and saves a workflow by
 its declared `name:`, the name the workflow list shows, whatever its file is
 called and whichever folder holds it. Saving an existing workflow writes the file
-it was read from; saving a bundled or home workflow into a project creates a
-project file of the same file name, which overrides it; saving a new one creates
-`<name>.yaml`.
+it was read from; saving a flat home workflow into a project creates a project
+file of the same file name, which overrides it; a packaged workflow, including
+every bundled one, is not copied out of its pack (the server refuses with 400);
+saving a new one creates `<name>.yaml`.

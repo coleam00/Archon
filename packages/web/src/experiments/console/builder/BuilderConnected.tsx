@@ -153,8 +153,8 @@ export function BuilderConnected(): ReactElement {
 
       {workflowOpen && readOnly ? (
         <div className="border-b border-border bg-warning/10 px-4 py-1.5 text-console-12 text-text-secondary">
-          Bundled workflow — read-only. <span className="font-semibold">Save as</span> writes a
-          project override that shadows the bundled default.
+          Bundled workflow — read-only. A packaged workflow is not copied out of its pack: its
+          commands, scripts and schemas resolve inside the pack.
         </div>
       ) : null}
 
