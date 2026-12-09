@@ -42,9 +42,11 @@ import {
   type ScopeFiles,
 } from './workflow-discovery/scopes';
 import { getLog } from './workflow-discovery/log';
+import type { ProposedFile } from './workflow-discovery/proposed-file';
 // Re-exported here because this is the module callers already import to discover with.
 export { liveSourceRoots } from './workflow-source';
 export type { WorkflowSourceRoots } from './workflow-source';
+export type { ProposedFile } from './workflow-discovery/proposed-file';
 
 export { isValidWorkflowFolderSegment } from './packaged-workflow';
 
@@ -85,9 +87,14 @@ export async function discoverWorkflows(
     envVarNames?: readonly string[];
     /** Continuing a run already admitted; see `DiscoveryContext.admittedRun`. */
     admittedRun?: boolean;
+    /** A file a writer proposes, read in place of the disk; see `ProposedFile`. */
+    proposed?: ProposedFile;
   }
 ): Promise<WorkflowLoadResult> {
   const roots = options.sourceRoots ?? liveSourceRoots(cwd);
+  if (options.proposed !== undefined && roots.kind === 'captured') {
+    throw new Error('A proposed workflow file cannot be read into a frozen source capture');
+  }
   const context: DiscoveryContext = {
     cwd,
     roots,
@@ -114,6 +121,7 @@ export async function discoverWorkflows(
     },
     allErrors: [],
     admittedRun: options.admittedRun,
+    proposed: options.proposed,
   };
   // Map of filename -> workflow + source + parse warnings, for deduplication.
   // A later scope's `set()` replaces all three together, so a clean project file
@@ -207,7 +215,7 @@ export async function discoverWorkflowsWithConfig(
    * when the capture was taken, not the target's.
    */
   sourceRoots?: WorkflowSourceRoots,
-  options: { admittedRun?: boolean } = {}
+  options: { admittedRun?: boolean; proposed?: ProposedFile } = {}
 ): Promise<WorkflowLoadResult> {
   const sourceConfig = sourceRoots && workflowSourceConfigForRoots(sourceRoots);
   let loadDefaults = sourceConfig?.load_default_workflows ?? true;
@@ -234,5 +242,6 @@ export async function discoverWorkflowsWithConfig(
     envVarNames,
     sourceRoots,
     admittedRun: options.admittedRun,
+    proposed: options.proposed,
   });
 }

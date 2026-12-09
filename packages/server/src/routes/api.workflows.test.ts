@@ -1,4 +1,4 @@
-import { clearRegistry, providerRegistry } from '@archon/providers';
+import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
@@ -282,11 +282,7 @@ describe('GET /api/workflows', () => {
     const response = await makeApp().request('/api/workflows');
     expect(response.status).toBe(200);
     const body = (await response.json()) as { recommended: string[] };
-    expect(mockDiscoverWorkflows).toHaveBeenLastCalledWith(
-      null,
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(mockDiscoverWorkflows.mock.lastCall?.[0]).toBeNull();
     // No project context → recommended is always empty
     expect(body.recommended).toEqual([]);
   });

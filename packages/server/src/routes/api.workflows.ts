@@ -8,32 +8,31 @@ import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-pref
 import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import {
   getWorkflowFolderSearchPaths,
-  getBundledWorkflowsPath,
   getHomeWorkflowsPath,
   isPathInside,
   getArchonHome,
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import {
-  parseAsDiscovered,
-  readWorkflowOrigin,
-  usesPackResources,
-} from '@archon/workflows/workflow-origin';
+  discoverWorkflowsWithConfig,
+  type ProposedFile,
+} from '@archon/workflows/workflow-discovery';
+import { readWorkflowOrigin } from '@archon/workflows/workflow-origin';
+import {
+  admitSave,
+  isShipped,
+  originOf,
+  saveDestination,
+  scopeFile,
+  workflowByName,
+  type SaveDestination,
+} from '@archon/workflows/workflow-save';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
-import { parseWorkflow, type ParseResult } from '@archon/workflows/loader';
-import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
-import {
-  findWorkflowLoadError,
-  type WorkflowLoadError,
-  type WorkflowLoadResult,
-  type WorkflowOrigin,
-  type WorkflowWithSource,
-} from '@archon/workflows/schemas/workflow';
-import { resolveWorkflowName } from '@archon/workflows/router';
+import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
+import { parseWorkflow } from '@archon/workflows/loader';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
@@ -220,64 +219,10 @@ async function resolveWorkflowTarget(
 /**
  * The workflows of a project, or with no project (`null`) the bundled and home ones.
  * The list and every by-name route read this one result, so a name resolves to what
- * the list shows.
+ * the list shows. A save passes the text it would write as `proposed`.
  */
-function discover(cwd: string | null): Promise<WorkflowLoadResult> {
-  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
-}
-
-/** What discovery holds for a name: its workflow, its load error, or nothing. */
-type WorkflowByName =
-  | { kind: 'workflow'; entry: WorkflowWithSource }
-  | { kind: 'invalid'; error: WorkflowLoadError }
-  | { kind: 'missing' };
-
-function workflowByName(result: WorkflowLoadResult, name: string): WorkflowByName {
-  const hit = resolveWorkflowName(
-    name,
-    result.workflows.map(entry => entry.workflow)
-  );
-  const entry = hit && result.workflows.find(candidate => candidate.workflow === hit);
-  if (entry) return { kind: 'workflow', entry };
-  const error = findWorkflowLoadError(result.errors, name);
-  return error ? { kind: 'invalid', error } : { kind: 'missing' };
-}
-
-/** Where discovery read `entry`. Discovery sets it on every workflow it loads. */
-function originOf(entry: WorkflowWithSource): WorkflowOrigin {
-  if (entry.origin === undefined) {
-    throw new Error(`Discovered workflow '${entry.workflow.name}' has no origin`);
-  }
-  return entry.origin;
-}
-
-/**
- * A workflow this Archon build ships: GET presents it as `bundled`, and PUT and DELETE
- * never change it. In Archon's own source checkout the project's workflow folder is the
- * bundled root, so discovery lists the shipped packs as `project`; their files are still
- * the build's, not the operator's.
- */
-function isShipped(entry: WorkflowWithSource): boolean {
-  if (entry.source === 'bundled') return true;
-  const origin = originOf(entry);
-  return (
-    entry.workflow.pack !== undefined &&
-    origin.kind === 'file' &&
-    isPathInside(getBundledWorkflowsPath(), origin.path)
-  );
-}
-
-type FileOrigin = Extract<WorkflowOrigin, { kind: 'file' }>;
-
-/** The file a PUT or DELETE may change: a workflow discovery found in the target's own scope. */
-function targetFile(entry: WorkflowWithSource, target: WorkflowTarget): FileOrigin | undefined {
-  if (entry.source !== target.source) return undefined;
-  const origin = originOf(entry);
-  // Project and home workflows are always read from a file; only bundled ones are embedded.
-  if (origin.kind !== 'file') {
-    throw new Error(`Workflow '${entry.workflow.name}' of a user scope has no file`);
-  }
-  return origin;
+function discover(cwd: string | null, proposed?: ProposedFile): Promise<WorkflowLoadResult> {
+  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry, undefined, { proposed });
 }
 
 /**
@@ -375,55 +320,6 @@ async function getWorkflowDefinition(
   });
 }
 
-/**
- * Where a PUT writes. A workflow of the target scope is updated in its own file. Any other
- * name gets a new file in the target scope: one discovery does not know is `<name>.yaml`;
- * one another scope holds keeps that workflow's file name, because discovery keys every
- * scope by bare file name and a higher scope's file of that name overrides it. A different
- * name would leave both files declaring the name, which discovery refuses as a duplicate.
- */
-type SaveDestination =
-  | { kind: 'update'; file: FileOrigin; pack: WorkflowPack | undefined; content: string }
-  | { kind: 'create'; filename: string; path: string }
-  | { kind: 'refused'; reason: string };
-
-async function saveDestination(
-  found: WorkflowByName,
-  target: WorkflowTarget,
-  name: string
-): Promise<SaveDestination> {
-  const entry = found.kind === 'workflow' ? found.entry : undefined;
-  if (entry?.source === target.source && isShipped(entry)) {
-    return { kind: 'refused', reason: `Cannot overwrite bundled default workflow: ${name}` };
-  }
-  const file = entry && targetFile(entry, target);
-  if (file) {
-    const content = await readWorkflowOrigin(file);
-    return { kind: 'update', file, pack: entry?.workflow.pack, content };
-  }
-  // A copy outside the pack of a workflow that uses its pack's commands, scripts, settings
-  // or $PACK_DIR is not the same workflow, or one discovery refuses to load. One that uses
-  // none of them, such as a prompt-only bundled default, is copied as an override.
-  if (entry !== undefined && usesPackResources(entry.workflow)) {
-    return {
-      kind: 'refused',
-      reason: `Cannot copy packaged workflow '${name}' out of its pack into the ${target.source} scope: it uses the pack's resources`,
-    };
-  }
-  const filename = entry ? basename(originOf(entry).relativePath) : `${name}.yaml`;
-  return { kind: 'create', filename, path: join(target.dir, filename) };
-}
-
-/** Parse the saved text by the rules discovery will read it back with. */
-function parseSaved(
-  destination: Exclude<SaveDestination, { kind: 'refused' }>,
-  yaml: string
-): Promise<ParseResult> | ParseResult {
-  return destination.kind === 'update'
-    ? parseAsDiscovered(destination.file, destination.pack, yaml, providerRegistry)
-    : parseWorkflow(yaml, destination.filename, providerRegistry);
-}
-
 /** The YAML to save, serialized over `existing` so the file keeps its comments and anchors. */
 function serializeForSave(
   c: Context,
@@ -455,7 +351,7 @@ async function writeSaved(
   yaml: string
 ): Promise<boolean> {
   if (destination.kind === 'update') {
-    if (yaml !== destination.content) await writeFile(destination.file.path, yaml, 'utf-8');
+    if (yaml !== destination.existing) await writeFile(destination.path, yaml, 'utf-8');
     return true;
   }
   await mkdir(dirname(destination.path), { recursive: true });
@@ -469,36 +365,52 @@ async function writeSaved(
   }
 }
 
+/**
+ * Discovery decides a save before anything is written: it plans where the save lands, then
+ * reads the new text at that path, and the file is written only when that read is the
+ * workflow of `name` in the target scope.
+ */
 async function saveWorkflowFile(
   c: Context,
   name: string,
   target: WorkflowTarget,
   definition: z.infer<typeof saveWorkflowBodySchema>['definition']
 ): Promise<Response> {
-  const found = workflowByName(await discover(target.discoveryCwd), name);
-  if (found.kind === 'invalid') {
-    return apiError(c, 500, 'Failed to save workflow', found.error.error);
+  const destination = await saveDestination(await discover(target.discoveryCwd), name, target);
+  if (destination.kind === 'refused') {
+    return apiError(c, destination.status, destination.reason, destination.detail);
   }
-  const destination = await saveDestination(found, target, name);
-  if (destination.kind === 'refused') return apiError(c, 400, destination.reason);
   const yaml = serializeForSave(
     c,
     name,
     definition,
-    destination.kind === 'update' ? destination.content : undefined
+    destination.kind === 'update' ? destination.existing : undefined
   );
   if (yaml instanceof Response) return yaml;
 
-  const parsed = await parseSaved(destination, yaml);
-  if (parsed.error) {
-    return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
+  const proposed = { path: destination.path, content: yaml };
+  const admitted = admitSave(
+    await discover(target.discoveryCwd, proposed),
+    name,
+    target,
+    destination
+  );
+  if (admitted.kind === 'refused') {
+    return apiError(c, 400, 'Workflow definition is invalid', admitted.detail);
   }
-  const filename =
-    destination.kind === 'update' ? destination.file.relativePath : destination.filename;
   if (!(await writeSaved(destination, yaml))) {
-    return apiError(c, 409, `Cannot create workflow '${name}': ${filename} already exists`);
+    return apiError(
+      c,
+      409,
+      `Cannot create workflow '${name}': ${destination.relativePath} already exists`
+    );
   }
-  return c.json({ workflow: parsed.workflow, filename, source: target.source });
+  const { entry } = admitted;
+  return c.json({
+    workflow: Object.assign({}, entry.workflow, entry.declared),
+    filename: destination.relativePath,
+    source: target.source,
+  });
 }
 
 async function deleteWorkflowFiles(
@@ -515,7 +427,7 @@ async function deleteWorkflowFiles(
   if (isShipped(entry)) {
     return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);
   }
-  const file = targetFile(entry, target);
+  const file = scopeFile(entry, target.source);
   if (file === undefined) return apiError(c, 404, `Workflow not found: ${name}`);
   // A packaged workflow is its whole `<pack>/<workflow>/` folder.
   if (entry.workflow.pack !== undefined) await rm(dirname(file.path), { recursive: true });

@@ -292,6 +292,6 @@ nodes:
     });
     expect(result.workflows.find(w => w.workflow.name === 'flat')).toBeUndefined();
     const error = result.errors.find(e => e.filename === 'flat.yaml');
-    expect(error?.error).toContain("Node 'reader' references $PACK_DIR");
+    expect(error?.error).toContain("Node 'reader' reads $PACK_DIR");
   });
 });

@@ -295,25 +295,56 @@ test('editing only the description of a packaged workflow that names a pack sche
   expect(await listedNames(app, dir)).toEqual(['check']);
 });
 
-test('saving a home packaged workflow that reads $PACK_DIR into a project is refused, and writes nothing', async () => {
-  await writeTree(home, {
-    'workflows/home-pack/reader/reader.yaml':
-      'name: reader\ndescription: Reads its pack\nnodes:\n  - id: read\n    bash: cat "$PACK_DIR/notes.md"\n',
-  });
-  const dir = await project({});
-  const app = makeApp();
-  expect(await listedNames(app, dir)).toContain('reader');
+// Nodes that read their pack's directory, or run a command of their pack.
+const PACK_DIR_READERS: Record<string, Record<string, unknown>> = {
+  template: { id: 'read', bash: 'test -f "$PACK_DIR/.shared/policy/triage.md"' },
+  braced: { id: 'read', bash: 'cat "${PACK_DIR}/notes.md"' },
+  'process.env': { id: 'read', script: 'console.log(process.env.PACK_DIR)', runtime: 'bun' },
+};
 
-  const saved = await app.request(
-    put('reader', `cwd=${dir}`, {
-      name: 'reader',
-      description: 'Copied',
-      nodes: [{ id: 'read', bash: 'cat "$PACK_DIR/notes.md"' }],
-    })
-  );
+async function expectRefusedSave(
+  app: OpenAPIHono,
+  dir: string,
+  name: string,
+  definition: Record<string, unknown>
+): Promise<void> {
+  const saved = await app.request(put(name, `cwd=${dir}`, definition));
   expect(saved.status).toBe(400);
   expect(await exists(join(dir, '.archon', 'workflows'))).toBe(false);
-});
+  const fetched = await app.request(`/api/workflows/${name}?cwd=${dir}`);
+  expect(await fetched.json()).toMatchObject({ source: 'global' });
+}
+
+test.each(Object.entries(PACK_DIR_READERS))(
+  'saving a home workflow into a project with a node reading $PACK_DIR (%s) is refused, and writes nothing',
+  async (_form, reader) => {
+    await writeTree(home, { 'workflows/deploy-v2.yaml': DEPLOY });
+    const dir = await project({});
+    const app = makeApp();
+    await expectRefusedSave(app, dir, 'deploy', {
+      ...deployDefinition('Project copy'),
+      nodes: [{ id: 'ship', bash: 'echo ship' }, reader],
+    });
+  }
+);
+
+test.each([
+  ...Object.entries(PACK_DIR_READERS),
+  ['a pack command', { id: 'read', command: 'review' }] as const,
+])(
+  'copying a home packaged workflow that uses its pack (%s) into a project is refused, and writes nothing',
+  async (_form, node) => {
+    const authored = { name: 'reader', description: 'Reads its pack', nodes: [node] };
+    await writeTree(home, {
+      'workflows/home-pack/reader/reader.yaml': JSON.stringify(authored),
+      'workflows/home-pack/reader/commands/review.md': 'Review.\n',
+    });
+    const dir = await project({});
+    const app = makeApp();
+    expect(await listedNames(app, dir)).toContain('reader');
+    await expectRefusedSave(app, dir, 'reader', { ...authored, description: 'Copied' });
+  }
+);
 
 test('a project that is itself a pack folder: fetch, save and delete act on its workflow', async () => {
   const dir = await project({

@@ -47,6 +47,7 @@ import { isPublishedAs, listInstalledPacks } from '../workflow-source/installed-
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { getLog } from './log';
+import { accessWorkflowFolder } from './proposed-file';
 
 /** Workflows by filename; a higher scope's file replaces a lower scope's of the same name. */
 export type ScopeFiles = Map<string, ScopeFile>;
@@ -286,7 +287,7 @@ export async function loadGlobalScope(context: DiscoveryContext, files: ScopeFil
   const homeWorkflowPath = context.roots.globalWorkflows;
   getLog().debug({ homeWorkflowPath }, 'searching_home_workflows');
   try {
-    await access(homeWorkflowPath);
+    await accessWorkflowFolder(context.proposed, homeWorkflowPath);
     const homeResult = await loadScopeDirectory(
       context,
       homeWorkflowPath,
@@ -357,7 +358,7 @@ async function loadRepoWorkflows(
   workflowPath: string
 ): Promise<DirLoadResult> {
   try {
-    await access(workflowPath);
+    await accessWorkflowFolder(context.proposed, workflowPath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code !== 'ENOENT') {

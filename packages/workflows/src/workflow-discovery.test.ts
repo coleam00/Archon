@@ -927,6 +927,64 @@ nodes:
     });
   });
 
+  describe('a proposed file is read in place of the disk', () => {
+    const flat = (node: string): string =>
+      `name: probe\ndescription: d\nnodes:\n  - id: a\n${node}`;
+
+    it('discovers a proposed file in a project folder that does not exist, and writes nothing', async () => {
+      const path = join(testDir, '.archon', 'workflows', 'probe-file.yaml');
+      const { workflows, errors } = await discoverWorkflows(testDir, {
+        proposed: { path, content: flat('    bash: echo a\n') },
+      });
+      expect(errors).toEqual([]);
+      expect(workflows.find(w => w.workflow.name === 'probe')?.origin).toEqual({
+        kind: 'file',
+        path,
+        relativePath: 'probe-file.yaml',
+      });
+      expect(await Bun.file(join(testDir, '.archon')).exists()).toBe(false);
+    });
+
+    it('parses a proposed edit of a packaged workflow with its pack schemas', async () => {
+      const packRoot = join(testDir, '.archon', 'workflows', 'author-pack');
+      const path = join(packRoot, 'check', 'check.yaml');
+      const authored = (description: string): string =>
+        `name: check\ndescription: ${description}\nprovider: codex\nnodes:\n  - id: a\n    prompt: Check.\n    output_format: verdict\n`;
+      await mkdir(join(packRoot, '.shared', 'schemas'), { recursive: true });
+      await writeFile(
+        join(packRoot, '.shared', 'schemas', 'verdict.yaml'),
+        JSON.stringify({ type: 'object', properties: { ok: { type: 'boolean' } } })
+      );
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, authored('Before'));
+
+      const { workflows, errors } = await discoverWorkflows(testDir, {
+        proposed: { path, content: authored('After') },
+      });
+      expect(errors).toEqual([]);
+      expect(workflows.find(w => w.workflow.name === 'check')?.workflow.description).toBe('After');
+      expect(await Bun.file(path).text()).toBe(authored('Before'));
+    });
+
+    it.each([
+      ['$PACK_DIR in a template', '    bash: test -f "$PACK_DIR/x"\n'],
+      ['${PACK_DIR} in a bash body', '    bash: cat "${PACK_DIR}/x"\n'],
+      [
+        'process.env.PACK_DIR in an inline script',
+        '    script: console.log(process.env.PACK_DIR)\n    runtime: bun\n',
+      ],
+    ])('refuses a flat workflow that reads %s', async (_form, node) => {
+      const path = join(testDir, '.archon', 'workflows', 'probe.yaml');
+      const { workflows, errors } = await discoverWorkflows(testDir, {
+        proposed: { path, content: flat(node) },
+      });
+      expect(workflows.some(w => w.workflow.name === 'probe')).toBe(false);
+      expect(errors).toEqual([
+        expect.objectContaining({ filename: 'probe.yaml', errorType: 'validation_error' }),
+      ]);
+    });
+  });
+
   describe('home-scoped workflows (~/.archon/workflows/)', () => {
     // Home-scope is read unconditionally by discovery — no caller option. Tests
     // redirect `getArchonHome()` to a temp dir via the `ARCHON_HOME` env var so
