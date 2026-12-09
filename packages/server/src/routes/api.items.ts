@@ -93,7 +93,10 @@ const listHoldsRoute = createRoute({
   description:
     'Read-only. A hold keeps new runs from starting on its scope; an allow excepts one project or item from one broader hold. Set and lift them with `archon hold`.',
   responses: {
-    200: { content: { 'application/json': { schema: holdsSchema } }, description: 'The holds' },
+    200: {
+      content: { 'application/json': { schema: holdsSchema.meta({ id: 'Holds' }) } },
+      description: 'The holds',
+    },
     500: jsonError('Server error'),
   },
 });

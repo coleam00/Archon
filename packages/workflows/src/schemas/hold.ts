@@ -22,45 +22,39 @@ export const holdScopeSchema = z.discriminatedUnion('scope', [
 ]);
 export type HoldScope = z.infer<typeof holdScopeSchema>;
 
-export const holdSchema = z
-  .object({
-    /** `install` for the install hold, else the hold's own id. */
-    id: z.string(),
-    target: holdScopeSchema,
-    /** The CLI identity that set it. */
-    setBy: z.string(),
-    setAt: z.string().datetime(),
-    reason: z.string().nullable(),
-  })
-  .meta({
-    id: 'Hold',
-    description:
-      'A hold on the install, a project or an item (and the items part_of it): no new run starts under it until it is lifted, unless an allow excepts it.',
-  });
+// No `meta({ id })` here: an id makes JSON Schema readers emit `$defs`, which the script API
+// type generator does not read. The server names these for OpenAPI (`api.items.ts`).
+/** A hold on the install, a project or an item: no new run starts under it until it is lifted, unless an allow excepts it. */
+export const holdSchema = z.object({
+  /** `install` for the install hold, else the hold's own id. */
+  id: z.string(),
+  target: holdScopeSchema,
+  /** The CLI identity that set it. */
+  setBy: z.string(),
+  setAt: z.string().datetime(),
+  reason: z.string().nullable(),
+});
 export type Hold = z.infer<typeof holdSchema>;
 
-export const holdAllowSchema = z
-  .object({
-    target: z.discriminatedUnion('scope', [
-      z.object({ scope: z.literal('project'), projectKey: z.string() }),
-      z.object({ scope: z.literal('item'), item: workflowItemSchema }),
-    ]),
-    setBy: z.string(),
-    setAt: z.string().datetime(),
-    reason: z.string().nullable(),
-    /** The broader hold this allow excepts; the allow ends when that hold is lifted. */
-    excepts: holdSchema,
-  })
-  .meta({
-    id: 'HoldAllow',
-    description:
-      'An exception for a project or item (and the items part_of it) to one broader hold. It ends when that hold is lifted.',
-  });
+/** An exception for a project or item (and the items part_of it) to one broader hold; it ends when that hold is lifted. */
+export const holdAllowSchema = z.object({
+  target: z.discriminatedUnion('scope', [
+    z.object({ scope: z.literal('project'), projectKey: z.string() }),
+    z.object({ scope: z.literal('item'), item: workflowItemSchema }),
+  ]),
+  setBy: z.string(),
+  setAt: z.string().datetime(),
+  reason: z.string().nullable(),
+  /** The broader hold this allow excepts; the allow ends when that hold is lifted. */
+  excepts: holdSchema,
+});
 export type HoldAllow = z.infer<typeof holdAllowSchema>;
 
-export const holdsSchema = z
-  .object({ holds: z.array(holdSchema), allows: z.array(holdAllowSchema) })
-  .meta({ id: 'Holds', description: 'Every hold set on the install and every allow.' });
+/** Every hold set on the install and every allow. */
+export const holdsSchema = z.object({
+  holds: z.array(holdSchema),
+  allows: z.array(holdAllowSchema),
+});
 export type Holds = z.infer<typeof holdsSchema>;
 
 /** A scope an operator names to set, allow or lift: an item by its key in its project. */

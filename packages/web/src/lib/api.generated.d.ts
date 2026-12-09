@@ -9584,7 +9584,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      holds: components['schemas']['Hold'][];
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -10691,62 +10717,83 @@ export interface components {
         };
       };
     };
-    /** @description A hold on the install, a project or an item (and the items part_of it): no new run starts under it until it is lifted, unless an allow excepts it. */
-    Hold: {
-      id: string;
-      target:
-        | {
-            /** @enum {string} */
-            scope: 'install';
-          }
-        | {
-            /** @enum {string} */
-            scope: 'project';
-            projectKey: string;
-          }
-        | {
-            /** @enum {string} */
-            scope: 'item';
-            item: {
-              id: string;
-              projectKey: string;
-              key: string;
-              title?: string | null;
-            };
-          };
-      setBy: string;
-      /** Format: date-time */
-      setAt: string;
-      reason: string | null;
-    };
-    /** @description Every hold set on the install and every allow. */
     Holds: {
-      holds: components['schemas']['Hold'][];
-      allows: components['schemas']['HoldAllow'][];
-    };
-    /** @description An exception for a project or item (and the items part_of it) to one broader hold. It ends when that hold is lifted. */
-    HoldAllow: {
-      target:
-        | {
-            /** @enum {string} */
-            scope: 'project';
-            projectKey: string;
-          }
-        | {
-            /** @enum {string} */
-            scope: 'item';
-            item: {
-              id: string;
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
               projectKey: string;
-              key: string;
-              title?: string | null;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
             };
-          };
-      setBy: string;
-      /** Format: date-time */
-      setAt: string;
-      reason: string | null;
-      excepts: components['schemas']['Hold'];
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
     };
     ItemWindow: {
       window: {
@@ -10935,7 +10982,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      holds: components['schemas']['Hold'][];
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -12931,7 +13004,33 @@ export interface components {
         | 'checkout_released'
         | 'checkout_missing';
       holderRunId?: string;
-      holds?: components['schemas']['Hold'][];
+      holds?: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
     };
     GateRefusal: components['schemas']['Error'] & {
       childRunId?: string;
