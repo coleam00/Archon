@@ -20,6 +20,7 @@ import {
 import { cliResumeRefusalError, getLog } from './workflow-shared';
 import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
+import { replaysRecordedConfig } from './workflow-run-admission';
 import {
   destroyRunContainer,
   readUnresolvedWriteback,
@@ -418,6 +419,7 @@ function submitRun(
       ? { modelOverrideLayer: { kind: 'raw' as const, overrides: modelOverrides } }
       : {}),
     ...(runConfig ? { runConfig } : {}),
+    ...(replaysRecordedConfig(request, admission) ? { inheritAiConfiguration: true } : {}),
     preparedAiConfiguration: launch.preparedAiConfiguration,
     // The frozen source this run executes, captured before the workflow was even
     // selected. A resume ignores it and loads the source recorded on its own row.

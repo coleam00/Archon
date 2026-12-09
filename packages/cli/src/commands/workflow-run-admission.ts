@@ -692,6 +692,23 @@ export async function prepareLaneAiConfiguration(
   });
 }
 
+/**
+ * A restart replaying the config layer its own run recorded (see `applyRestartLane`) does
+ * not override the AI configuration an adopting restart inherits: the adopted run's AI
+ * configuration governs and the rest of the layer applies. An explicit --config or --model
+ * is an override and is still refused.
+ */
+export function replaysRecordedConfig(
+  { options }: OwnedRunRequest,
+  { modelOverrides }: OwnedRunAdmission
+): boolean {
+  return (
+    options.restartOf !== undefined &&
+    options.configFromRun === options.restartOf &&
+    modelOverrides === undefined
+  );
+}
+
 async function prepareCredentialPreflight(
   request: OwnedRunRequest,
   admission: OwnedRunAdmission,
@@ -714,7 +731,9 @@ async function prepareCredentialPreflight(
     configRoot: preparedSourceConfigRoot(admission.preparedSource, configCwd),
     codebaseId,
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
-    ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
+    ...(preCreatedRun || replaysRecordedConfig(request, admission)
+      ? { inheritAiConfiguration: true }
+      : {}),
     userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }

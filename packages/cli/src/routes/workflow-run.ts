@@ -299,8 +299,8 @@ async function supersededRun(route: WorkflowRoute, codebaseId: string | undefine
 }
 
 /**
- * Set the lane the record gives a restart: adopt a continue hand-off, else supersede on
- * the run's recorded config.
+ * Set the config and lane the record gives a restart: the run's recorded config, then adopt
+ * a continue hand-off, else supersede.
  */
 async function applyRestartLane(
   host: WorkflowRoute['host'],
@@ -308,6 +308,10 @@ async function applyRestartLane(
   restart: RunRestart,
   failed: WorkflowRun
 ): Promise<void> {
+  // The config layer the run recorded, read as `--config-from-run` reads it, rather than the
+  // item's latest, on either lane. An adopting restart still takes the adopted run's AI
+  // configuration (see `prepareCredentialPreflight`). An explicit config flag wins.
+  if (options.configPath === undefined) options.configFromRun ??= failed.id;
   const { lane } = restart;
   if (lane.kind === 'adopt') {
     options.adoptRunId = lane.runId;
@@ -319,10 +323,6 @@ async function applyRestartLane(
     return;
   }
   options.supersedesRunId = lane.runId;
-  // The config layer the run recorded, read as `--config-from-run` reads it, rather than the
-  // item's latest. An adoption inherits the adopted run's AI configuration instead, as any
-  // adoption does (`itemLaunchRunConfig`). An explicit config flag wins.
-  if (options.configPath === undefined) options.configFromRun ??= failed.id;
   options.fromBranch = lane.copyHandoff?.commit;
   options.checkoutHandoff = lane.copyHandoff;
   // An explicit --base wins; --no-worktree runs in place, where a base has no effect.

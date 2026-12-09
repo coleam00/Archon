@@ -184,6 +184,46 @@ describe('recorded launch AI configuration', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    'direct adoption with a run config that sets AI keys refuses it unless it inherits (inherit: %p)',
+    async inherit => {
+      const deps = makeDeps();
+      deps.sealRunConfig = () => ({
+        version: 1,
+        source: { kind: 'cli', label: 'replay' },
+        ciphertext: 'sealed',
+        keys: ['assistant'],
+      });
+      const workflow = makeWorkflow();
+      const launch = await prepareRunAiConfiguration(deps, workflow, '/tmp');
+      const ancestor = makeRun({
+        id: 'ancestor',
+        status: 'completed',
+        output_root: join(WS, 'workspaces', 'acme', 'widget'),
+        metadata: { ai_configuration: launch.aiConfigurationSnapshot },
+      });
+      deps.store.getWorkflowRun = mock(async id =>
+        id === 'ancestor' ? ancestor : makeRun({ status: 'completed' })
+      );
+      const started = startWorkflow({
+        deps,
+        workflow,
+        options: {
+          adoptedFromRunId: 'ancestor',
+          runConfig: { layer: { assistant: 'codex' }, source: { kind: 'cli', label: 'replay' } },
+          ...(inherit ? { inheritAiConfiguration: true } : {}),
+          preparedAiConfiguration: launch,
+        },
+      });
+      if (inherit) {
+        expect((await started).success).toBe(true);
+      } else {
+        await expect(started).rejects.toThrow('Cannot override AI configuration');
+        expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('records fresh policy and never backfills a legacy continuation', async () => {
     const updateRun = mock<IWorkflowStore['updateWorkflowRun']>(async () => {});
     const createRun = mock<IWorkflowStore['createWorkflowRun']>(async () => makeRun());

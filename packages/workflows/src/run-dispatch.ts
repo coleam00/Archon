@@ -375,7 +375,7 @@ async function prepareDispatchAiConfiguration(
     modelOverrideLayer: opts.modelOverrideLayer,
     ...(isContinuation ? { continuationRun: preCreatedRun } : {}),
     aiConfigurationRun: recorded ? preCreatedRun : (adoptedAiRun ?? undefined),
-    ...(recorded ? { inheritAiConfiguration: true } : {}),
+    ...(recorded || opts.inheritAiConfiguration ? { inheritAiConfiguration: true } : {}),
   });
 }
 

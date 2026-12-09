@@ -251,6 +251,11 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /** Validated sparse config supplied by a fresh CLI/HTTP workflow invocation. */
   runConfig?: WorkflowRunConfigInput;
   /**
+   * `runConfig` replays a recorded run's layer rather than overriding the AI configuration
+   * this run inherits from the run it adopts (see `RunAiConfigurationOptions`).
+   */
+  inheritAiConfiguration?: boolean;
+  /**
    * The frozen source this run executes, from {@link prepareWorkflowSource}.
    *
    * Callers that run a workflow read off disk MUST prepare one and discover the workflow

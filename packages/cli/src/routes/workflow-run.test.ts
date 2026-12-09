@@ -537,8 +537,7 @@ test.each([false, true])(
       adoptRunId: 'landed-run',
       supersedesRunId: undefined,
       item: 'item-7',
-      // An adoption inherits the adopted run's AI configuration, not the failed run's layer.
-      configFromRun: undefined,
+      configFromRun: failedRun({}).id,
     });
   }
 );
