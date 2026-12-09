@@ -481,9 +481,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       expect(await settledEvents(harness, runId)).toEqual([{ answered: 0, withdrawn: 2 }]);
       expect(
         await answerAttentionItem(deps, one ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toEqual({
-        kind: 'none',
-      });
+      ).toEqual({ kind: 'none', closedAs: 'withdrawn' });
 
       const mixed = await completeWithAsks(harness, [ask('A?'), ask('B?')], { item: 'issue-2' });
       const [a, b] = await openRefs(harness);

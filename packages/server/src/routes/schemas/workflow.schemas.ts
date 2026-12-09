@@ -516,7 +516,7 @@ export const attentionStreamLineResponseSchema = classifiedAttentionStreamLineSc
 export const runsNeedingAttentionResponseSchema = z
   .object({
     runs: z.array(dashboardWorkflowRunSchema),
-    items: z.array(attentionQueueItemSchema.meta({ id: 'AttentionQueueItem' })),
+    items: z.array(attentionQueueItemSchema),
     /**
      * Each listed item's ref the caller may not answer, with the reason, by the rule the
      * answer route enforces. A ref absent here is one the caller may answer.
@@ -639,46 +639,6 @@ export const labelAttentionBodySchema = z
     unset: z.array(attentionLabelKeySchema).optional(),
   })
   .openapi('LabelAttentionBody');
-
-/**
- * POST /api/attention/answer body: the item's ref as the queue lists it, and the answer in
- * its form. The ref is in the body because it is opaque and may hold a ':'.
- */
-export const answerAttentionItemBodySchema = z
-  .object({
-    ref: z.string().min(1),
-    choose: z.array(z.string().min(1)).optional(),
-    recommended: z.literal(true).optional(),
-    text: z.string().optional(),
-  })
-  .refine(body => !(body.recommended === true && (body.choose?.length ?? 0) > 0), {
-    message: 'Use choose or recommended, not both',
-  })
-  .openapi('AnswerAttentionItemBody');
-
-/** POST /api/attention/withdraw body: the ref of an ask a completed run left. */
-export const withdrawAttentionItemBodySchema = z
-  .object({ ref: z.string().min(1) })
-  .openapi('WithdrawAttentionItemBody');
-
-/**
- * POST /api/attention/answer and /api/attention/withdraw response. `settled` is set when
- * the write closed the last open ask of its set, and `nothingStarted` when that settlement
- * started no trigger binding; `unchanged` when the item already had
- * this answer or was already withdrawn; `runId` names the paused run an answer went to.
- */
-export const attentionItemActionResponseSchema = z
-  .object({
-    ref: z.string(),
-    action: z.enum(['answer', 'withdraw']),
-    unchanged: z.boolean(),
-    settled: z.boolean().optional(),
-    nothingStarted: z.literal(true).optional(),
-    runId: z.string().optional(),
-    continues: z.boolean().optional(),
-    cancelled: z.boolean().optional(),
-  })
-  .openapi('AttentionItemActionResponse');
 
 /** POST /api/runs/{runId}/attention/labels response. */
 export const labelAttentionResponseSchema = z

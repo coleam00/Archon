@@ -220,7 +220,12 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     expect(text).toContain(`${first.ref}  open ask`);
     expect(text).toContain('item issue-1');
     expect(text).not.toContain('paused');
-    const one = await runCli(fixture, route.attention, ['workflow', 'attention', first.ref]);
+    const one = await runCli(fixture, route.attention, [
+      'workflow',
+      'attention',
+      '--ref',
+      first.ref,
+    ]);
     expect(one.exitCode).toBe(0);
     expect(one.stdout).toContain('Keep it?');
     for (const item of items)
@@ -245,7 +250,10 @@ test('a run on an item opens its asks when it completes; they are listed, answer
       ok: true,
       ref: first.ref,
       action: 'answer',
+      unchanged: false,
+      item: expect.objectContaining({ ref: first.ref }),
       settled: false,
+      starts: [],
     });
     expect(
       await watch.next('resolved', line => line.type === 'resolved' && line.ref === first.ref)
@@ -266,8 +274,11 @@ test('a run on an item opens its asks when it completes; they are listed, answer
       'drop',
       '--json',
     ]);
-    expect(differently.exitCode).toBe(1);
-    expect(JSON.parse(differently.stdout)).toMatchObject({ ok: false, error: 'already_answered' });
+    expect(differently.exitCode).toBe(2);
+    expect(JSON.parse(differently.stdout)).toMatchObject({
+      ok: false,
+      refusal: { code: 'already_answered' },
+    });
     const again = await runCli(fixture, route.answer, [
       'workflow',
       'answer',
@@ -279,10 +290,10 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     ]);
     expect(JSON.parse(again.stdout)).toMatchObject({ ok: true, unchanged: true });
 
-    const withdrawn = await runCli(fixture, route.answer, [
+    const withdrawn = await runCli(fixture, route.withdraw, [
       'workflow',
-      'answer',
-      '--withdraw',
+      'withdraw',
+      '--ref',
       second.ref,
       '--json',
     ]);

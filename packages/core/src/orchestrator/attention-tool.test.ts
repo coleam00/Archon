@@ -110,6 +110,7 @@ function harness(
       getItemPriority: async () => null,
       listEventsForRuns: async () => new Map(),
       getItemAsk: async id => asks.find(candidate => candidate.id === id) ?? null,
+      getStartReceipt: async () => null,
       answerItemAsk,
       withdrawItemAsk: async () => {
         throw new Error('not used');

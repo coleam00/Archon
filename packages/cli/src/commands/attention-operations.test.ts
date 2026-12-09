@@ -1,0 +1,65 @@
+import { describe, expect, test } from 'bun:test';
+import type { AttentionStart } from '@archon/core/operations/attention-operations';
+import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
+import { settlementText, startsText } from './attention-operations';
+
+const ITEM = {
+  kind: 'attention',
+  ref: 'ask:a1',
+  item: { id: 'item-1', projectKey: 'acme/widgets', key: 'issue-7' },
+} as AttentionQueueItem;
+
+const store = { getWorkflowRun: async () => null };
+const served = async (): Promise<ReadonlySet<string>> => new Set(['factory-host']);
+
+const start = (fields: Partial<AttentionStart>): AttentionStart => ({
+  receiptId: 'receipt-1',
+  outcome: 'matched',
+  bindings: [],
+  ...fields,
+});
+
+describe('the starts a settling close reports', () => {
+  test('a start whose state could not be read names its receipt, without failing the answer', async () => {
+    const text = await startsText(
+      { item: ITEM, starts: [start({ unread: 'receipt read unavailable' })] },
+      store,
+      served
+    );
+    expect(text).toContain('receipt read unavailable');
+    expect(text).toContain('archon trigger inspect receipt-1');
+  });
+
+  test('a start waiting for its host says whether this install drains that host', async () => {
+    const waiting = start({
+      bindings: [
+        {
+          bindingId: 'build',
+          hostId: 'factory-host',
+          workflow: 'build',
+          status: 'pending',
+          error: null,
+        },
+      ],
+    });
+    const text = await startsText({ item: ITEM, starts: [waiting] }, store, served);
+    expect(text).toContain("waits on host 'factory-host'");
+    expect(text).toContain('Receipt receipt-1');
+  });
+
+  test('a refused binding is not started and says how to start the stage by hand', async () => {
+    const refused = start({ outcome: 'unmatched', reason: 'no binding names drop' });
+    const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
+    expect(text).toContain('The next stage was not started: no binding names drop');
+    expect(text).toContain('--item issue-7');
+  });
+});
+
+describe('a settling close that starts nothing', () => {
+  test('says nothing was started, so a choice no binding names reads as a stop', () => {
+    expect(settlementText({ settled: true, nothingStarted: true }, '')).toContain(
+      'nothing was started'
+    );
+    expect(settlementText({ settled: true }, '')).not.toContain('nothing was started');
+  });
+});

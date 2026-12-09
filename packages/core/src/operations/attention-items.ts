@@ -17,7 +17,7 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { waitQueueItem, askQueueItem } from '@archon/workflows/queue-items-without-run';
-import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
+import type { ItemAskClosure, StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
@@ -32,6 +32,7 @@ import {
   AttentionAnswerInvalidError,
   expectedGateForOccurrence,
   RecommendationRefusedError,
+  StaleGateAnswerError,
   type AttentionAnswerRequest,
   type WorkflowOperations,
 } from './workflow-operations';
@@ -42,7 +43,7 @@ export interface AttentionItemDeps {
     store: AttentionQueueSource['store'] &
       Pick<
         IWorkflowStore,
-        'getItemAsk' | 'answerItemAsk' | 'withdrawItemAsk' | 'withdrawItemWaits'
+        'getItemAsk' | 'answerItemAsk' | 'withdrawItemAsk' | 'withdrawItemWaits' | 'getStartReceipt'
       >;
   };
   operations: Pick<
@@ -57,8 +58,8 @@ type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting
 export type AttentionItemAnswerResult =
   /** Nothing the actor may answer has this ref: no such item, or one they may not answer. */
   | { kind: 'unknown' }
-  /** The item is no longer open. */
-  | { kind: 'none' }
+  /** The item is no longer open; `closedAs` says how, for an ask. */
+  | { kind: 'none'; closedAs?: ItemAskClosure }
   /** The pause the ref named is over; its run now holds `item`. */
   | { kind: 'moved'; item: AttentionQueueItem }
   | {
@@ -230,6 +231,25 @@ export async function answerAttentionItem(
     item.kind === 'owner_lost'
   )
     return { kind: 'takes_no_answer', item };
+  try {
+    return await answerHeldItem(deps, item, holder, answer, actor, via);
+  } catch (error) {
+    // The run left the pause between the read above and the answer: say where it is now.
+    if (!(error instanceof StaleGateAnswerError)) throw error;
+    const again = await readAttentionQueueItemByRef(deps.queue, ref);
+    return again.kind === 'moved' ? again : { kind: 'none' };
+  }
+}
+
+/** Answer the pause `item` stands for, held by run `holder`. */
+async function answerHeldItem(
+  deps: AttentionItemDeps,
+  item: Answerable,
+  holder: WorkflowRun,
+  answer: AttentionAnswerRequest,
+  actor: RunActor,
+  via: RecordSurface
+): Promise<AttentionItemAnswerResult> {
   const { id, occurrence } = item.run;
   const origin = { via, expectedGate: expectedGateForOccurrence(holder, occurrence) };
   // Judged on the run as it was answered: a host may already have continued it afterwards.
@@ -249,6 +269,40 @@ export async function answerAttentionItem(
     cancelled: 'cancelled' in result && result.cancelled === true,
     continues,
   };
+}
+
+/** What reading the item a ref names found, as `actor` may see it. */
+export type AttentionItemReadResult =
+  | { kind: 'found'; item: AttentionQueueItem }
+  /** Nothing the actor may see has this ref. */
+  | { kind: 'unknown' }
+  /** The item is no longer open; `closedAs` says how, for an ask. */
+  | { kind: 'none'; closedAs?: ItemAskClosure }
+  /** The pause the ref named is over; its run now holds `item`. */
+  | { kind: 'moved'; item: AttentionQueueItem };
+
+/**
+ * Read the item `ref` names, held to the rule an answer is: an item the actor may not
+ * answer reads as `unknown`, as it does for an answer. A closed ask says how it closed.
+ */
+export async function readAttentionItem(
+  deps: AttentionItemDeps,
+  ref: string,
+  actor: RunActor
+): Promise<AttentionItemReadResult> {
+  const read = await readAttentionQueueItemByRef(deps.queue, ref);
+  if (read.kind === 'unknown') return read;
+  if (read.kind === 'none') {
+    const askId = askIdOfRef(ref);
+    if (askId === undefined) return read;
+    // A closed ask is no longer listed: read it by id, held to its run's rule.
+    const found = await answerableAsk(deps, askId, actor);
+    if (found === undefined) return { kind: 'unknown' };
+    return found.ask.closed === null ? read : { kind: 'none', closedAs: found.ask.closed.as };
+  }
+  const visible = await visibleAttentionItem(deps, read.item, actor);
+  if (visible === undefined) return { kind: 'unknown' };
+  return { kind: read.kind, item: visible.item };
 }
 
 /** The ask `askId` names and its queue item, when `actor` may answer it. */
@@ -310,7 +364,7 @@ async function answerAsk(
     case 'refused':
       return result.ask.closed?.as === 'answered'
         ? { kind: 'refused', reason: 'already_answered' }
-        : { kind: 'none' };
+        : { kind: 'none', ...(result.ask.closed ? { closedAs: result.ask.closed.as } : {}) };
   }
 }
 

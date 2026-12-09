@@ -2890,8 +2890,9 @@ What the engine does with them:
   `archon workflow end`), its open asks stay open and out of the attention queue.
 - **They are answered by ref.** Open asks are listed in the attention queue with no run behind
   them, next to paused runs, and answered or withdrawn by their ref (`archon workflow answer
-  --ref`/`--withdraw`, `POST /api/attention/answer`, `POST /api/attention/withdraw`, or the chat
-  agent's `attention` tool). Who may answer is the rule of the run that left the ask: its starter, or an admin.
+  --ref`, `archon workflow withdraw --ref`, `POST /api/attention/answer`,
+  `POST /api/attention/withdraw`, or the chat agent's `attention` tool). Who may answer is the
+  rule of the run that left the ask: its starter, or an admin.
 - **An ask may carry no recommendation.** One whose `recommendation` is `null`, or names no
   option, shows as having none in `archon workflow attention`, in the console and in the
   item's tracker comment. The stage's reason for recommending none (the `why` of a
@@ -2978,7 +2979,7 @@ What the engine does with them:
 - **The deadline raises attention and wakes nothing.** An open set past the deadline of any of
   its waits is listed in the attention queue as an `overdue_wait` item with ref `wait:<run-id>`,
   naming each wait's event and `about` and when it opened. It stays open: a late event still
-  meets it. It takes no answer; withdraw it with `archon workflow answer --withdraw wait:<run-id>`
+  meets it. It takes no answer; withdraw it with `archon workflow withdraw --ref wait:<run-id>`
   (held to the rule of the run that left it), or run the waiting workflow on the item again.
   `archon workflow runs --item <key>` lists the item's open waits under `Waiting for`.
 - **The run stays while its waits are open.** Deleting a run that left open waits is refused,

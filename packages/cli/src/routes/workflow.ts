@@ -8,6 +8,7 @@ import type { ItemTarget } from '../commands/item-target';
 import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
+import { runAttentionGet, runAttentionOperation } from './attention-operations';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 
 export type WorkflowCommands = typeof import('../commands/workflow');
@@ -444,9 +445,8 @@ export async function runWorkflowRespond(route: WorkflowRoute): Promise<number> 
 
 export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
-  const ref = values.ref as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  if (ref !== undefined || withdraw !== undefined) return await runWorkflowAnswerByRef(route);
+  if (values.ref !== undefined || values['data-file'] !== undefined)
+    return await runAttentionOperation(route, 'answer');
   const answerRunId = positionals[2];
   const answerOccurrence = values.occurrence as string | undefined;
   const choose = (values.choose as string[] | undefined) ?? [];
@@ -474,35 +474,15 @@ export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
   );
 }
 
-/** `workflow answer --ref <ref>` or `--withdraw <ref>`: an item named by its queue ref. */
-async function runWorkflowAnswerByRef(route: WorkflowRoute): Promise<number> {
-  const { positionals, values, json, commands } = route;
-  const ref = values.ref as string | undefined;
-  const withdraw = values.withdraw as string | undefined;
-  const choose = (values.choose as string[] | undefined) ?? [];
-  const recommended = values.recommended === true;
-  const text = values.text as string | undefined;
-  const as = values.as as string | undefined;
-  const extra = positionals[2] !== undefined || values.occurrence !== undefined;
-  const request =
-    withdraw !== undefined && ref === undefined && choose.length === 0 && !recommended && !extra
-      ? text === undefined
-        ? { withdraw, as }
-        : undefined
-      : ref !== undefined && withdraw === undefined && !extra && !(recommended && choose.length > 0)
-        ? { ref, selection: recommended ? { recommended: true as const } : { choose }, text, as }
-        : undefined;
-  if (request === undefined) return await fail(json, commands.WORKFLOW_ANSWER_REF_USAGE);
-  return await commands.workflowAnswerRefCommand(route.host, request, json);
-}
-
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
   if (positionals[2] === 'label') return await runWorkflowAttentionLabel(route);
+  if (values.ref !== undefined || values['data-file'] !== undefined)
+    return await runAttentionGet(route);
   if (positionals[3] !== undefined) {
     return await fail(
       json,
-      'Usage: archon workflow attention [<run-id>|ask:<id>] [--project <id|name|key> | --all] [--label k=v]... [--sort age|label:<key>] [--count-by project|label:<key>|answerer [--since <40m|24h|7d|2w|ISO>]] [--notices --since <40m|24h|7d|2w|ISO>] [--watch [--notices | --protocol [--after <cursor>]]] [--json]'
+      'Usage: archon workflow attention [<run-id> | --ref <ref>] [--project <id|name|key> | --all] [--label k=v]... [--sort age|label:<key>] [--count-by project|label:<key>|answerer [--since <40m|24h|7d|2w|ISO>]] [--notices --since <40m|24h|7d|2w|ISO>] [--watch [--notices | --protocol [--after <cursor>]]] [--json]'
     );
   }
   return await route.commands.workflowAttentionCommand(route.host, effectiveCwd, positionals[2], {
@@ -835,6 +815,6 @@ export async function runUnknownWorkflowSubcommand({
       : `Unknown workflow subcommand: ${subcommand}`;
   return await fail(
     json,
-    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
+    `${problem}\nAvailable: list, run, test, types, status, get, artifacts, logs, wait, runs, pause, resume, cancel, abandon, end-turn, approve, reject, respond, answer, withdraw, attention, rule, end, link, items, result, merged, landing, change, title, priority, cleanup, reset-sessions, event, notice, wake, signal`
   );
 }

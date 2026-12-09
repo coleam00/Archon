@@ -1593,7 +1593,7 @@ archon workflow attention --json --all --count-by label:class
 archon workflow attention --json --count-by label:class --since 30d
 archon workflow attention --json --count-by answerer --since 30d
 archon workflow attention <run-id> --json                          # one item
-archon workflow attention ask:<id> --json                          # one ask a completed run left
+archon workflow attention --ref <ref> --json                       # one open item, by the ref the queue gave it
 archon workflow attention --watch --json --all                     # what needs someone, as it happens
 archon workflow attention --watch --json --label stage=merge       # one queue's questions
 archon workflow attention --watch --notices --json                 # also runs that ended or resumed, and notices
@@ -1620,9 +1620,15 @@ origin data can instead make a single read fail. Batch lists omit a parent block
 unreadable paused descendant and report that child through `degraded`; if the descendant
 is not paused, they report the affected paused parent instead. An absent parent does not
 mean its block has cleared. An unknown run id prints `error: "not_found"` and
-exits `1`. With an ask's ref (`ask:<id>`) it prints `{ ok, action, ref, item }`: the open
-ask, or null once it was answered, withdrawn or replaced; an unknown ref prints
-`error: "not_found"` and exits `1`. The item shape is described in the [Operate page](/getting-started/operate/#queue-items).
+exits `1`. The item shape is described in the [Operate page](/getting-started/operate/#queue-items).
+
+`--ref <ref>` reads the open item the queue lists under that ref, from any directory, held to
+the rule an answer is: an item the caller may not answer reads as unknown. It is the `get`
+attention operation, so it prints and exits as [answering by ref](#answering-by-ref) does:
+`{ ok: true, item }`, or a refusal with exit `2`: `unknown_ref`, `item_closed` (with
+`closedAs` for an ask: `answered`, `withdrawn` or `replaced`) or `item_moved` (the pause the
+ref named is over; `movedTo` is the ref of what its run asks now). `--data-file <path|->`
+takes `{ "ref": "<ref>" }` instead. A ref takes no other `workflow attention` flag.
 
 Batch list and count reads add an optional `degraded` array when a paused row or a descendant
 needed to project its attention item cannot be read. Each entry has the shape
@@ -2212,20 +2218,25 @@ place of `choose`.
 #### Answering by ref
 
 `--ref <ref>` answers the item the [attention queue](#workflow-attention) lists under that
-`ref`, through the same answer operation the API and the chat tool use. It is the only way to answer an
+`ref`, through the attention operations the API and the chat tool call. It is the only way to answer an
 [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run
 left, which has no paused run to name. For an item a paused run holds the ref works too, and
-the run is not continued from here. `--withdraw <ref>` closes an ask unanswered, or, with a
-`wait:<run-id>` ref, the [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon)
-that run left open, which then start nothing.
+the run is not continued from here. A ref names its item in the whole install, so an answer by
+ref runs from any directory. [`workflow withdraw`](#workflow-withdraw) closes an ask, or the
+waits a run left, unanswered.
 
 ```bash
 archon workflow answer --ref ask:<id> --choose keep --as planner --json   # answer an ask
 archon workflow answer --ref ask:<id> --recommended --text "Agreed"       # accept its recommendation
 archon workflow answer --ref ask:<id> --choose other --text "Split it"   # none of its options
-archon workflow answer --withdraw ask:<id> --json                         # withdraw an ask
-archon workflow answer --withdraw wait:<run-id>                           # withdraw overdue waits
+archon workflow answer --data-file answer.json --json                     # the same, as the operation's JSON
 ```
+
+`--data-file <path|->` reads the answer as the operation's JSON input, from a file or, for
+`-`, from stdin: `{ "ref": "<ref>", "choose": ["<id>"], "recommended": true, "text": "<text>" }`,
+with `choose` or `recommended` and optional `text`. It takes the place of `--ref`, `--choose`,
+`--recommended` and `--text`, so text with quotes or parentheses never passes through a shell.
+`--as` stays a flag: it names who answers, not what the answer is.
 
 An ask is a `select` question that also offers `other`, answered with text. `--recommended` is refused
 on an ask that has no recommendation, and the ask stays open: choose one of its options. Who may answer or
@@ -2247,26 +2258,67 @@ the start the same way, but the server prepares only starts on its trigger host:
 `pack bindings` defaults to. A start on any other host waits for that host's next drain. See
 [who prepares the start](/guides/workflow-triggers/#who-prepares-the-start).
 
-`--json` prints `{ ok: true, ref, action, settled?, nothingStarted?, unchanged?, waiting?, notStarted?, startsUnread? }`:
-`action` is `answer` or `withdraw`, `settled` is true when this write settled the set,
-`nothingStarted: true` when it settled the set and no binding matched, so nothing was started
-(the text says so too), `unchanged: true` when nothing changed, `waiting` lists `{ receiptId, bindingId, hostId, servedHere }` for
-each start left for its host's drain, where `servedHere` is true when a trigger file on this install names the host, so this install's next run end or `workflow wake` pass drains it, and `notStarted` lists `{ receiptId, bindingId, reason }`
-for each binding the settlement matched that could not start. When the starts were recorded
-but could not be read back, `startsUnread` holds `{ receiptIds, error }` instead; the answer
-still stands, and `archon trigger inspect <receipt>` shows each start. An answer to a run-held item prints `runId`, `cancelled` and `continues`
-instead of `settled`. A refusal exits 1 and prints `{ ok: false, error, message }`, where
-`error` is `unknown` (nothing the caller may answer has the ref), `closed`, `moved`,
-`takes_no_answer` (an overdue wait is withdrawn, not answered), `already_answered`,
-`already_replaced`, `already_met` (waits an event already met), `not_an_ask` (a
-`--withdraw` of any other item, which cannot be withdrawn) or `error`. Withdrawing an ask or waits that are
-already withdrawn is not a refusal: it exits 0 with `{ ok: true, action: "withdraw",
-unchanged: true }`. The HTTP equivalents are
-`POST /api/attention/answer` and `POST /api/attention/withdraw`.
+`--json` prints `{ ok: true, ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`,
+the answer operation's result, the same on every surface: `item` is the item the answer went to,
+as it was read; `unchanged: true` when it already had this answer; `settled` is true when this
+write settled the set, and `nothingStarted: true` when it settled the set and no binding
+matched, so nothing was started (the text says so too). `starts` lists each start the
+settlement wrote, as `{ receiptId, outcome, reason?, bindings, unread? }`: `outcome` is
+`matched` when a binding matched, and otherwise `reason` says why not; each binding is
+`{ bindingId, hostId, workflow, status, error }`, with `status` where its preparation stood when
+the answer returned: `complete` (prepared), `pending` or `preparing` (waiting for its host's next
+drain), or `failed`, `rejected` or `unmatched` (not started, `error` says why). The CLI prepares
+the starts on its own install's hosts before it returns; a server prepares only those on its
+trigger host, so through the API a start on another host reads `pending`. `unread` holds the
+error when a start was written but where it stands could not be read back; the answer still
+stands, and `archon trigger inspect <receipt>` shows it. An answer to a run-held item adds
+`runId`, `cancelled` and `continues`, and has no `settled`. The text names, for each start
+waiting on a host, whether a trigger file on this install names that host, and for each one not
+started, how to start the stage by hand.
+
+A refusal exits `2` and prints `{ ok: false, refusal: { code, message, ... } }`; scripts branch
+on `code`, never on `message`:
+
+| `code` | Meaning |
+| --- | --- |
+| `unknown_ref` | Nothing the caller may see has the ref |
+| `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
+| `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
+| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop); `item` is the item, with what does |
+| `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
+| `already_answered` | The ask was answered differently; that answer stands |
+| `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
+
+Exit `1` is a usage error, such as both `--data-file` and an answer flag, or input the
+operation's schema refuses (`{ ok: false, error }`), or a failure of Archon's own. The HTTP
+equivalents are `GET /api/attention/item`, `POST /api/attention/answer` and
+`POST /api/attention/withdraw`, which answer the same refusal with an HTTP status.
 
 `approve`, `reject` and `respond <option>` also answer an attention wait, as shorthand:
 `approve [text]` answers a `message` wait with its text, and otherwise each verb chooses
 the option of the same id.
+
+### `workflow withdraw`
+
+Withdraw an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a
+completed run left: it closes unanswered and settles its set as an answer does. With a
+`wait:<run-id>` ref it withdraws the
+[waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) that run
+left open, which then start nothing. Held to the rule an answer is, and runs from any
+directory.
+
+```bash
+archon workflow withdraw --ref ask:<id> --json           # withdraw an ask
+archon workflow withdraw --ref wait:<run-id>             # withdraw overdue waits
+echo '{"ref":"ask:<id>"}' | archon workflow withdraw --data-file - --json
+```
+
+`--json` prints `{ ok: true, ref, action: "withdraw", unchanged, item, settled?, nothingStarted?, starts }`,
+as [answering by ref](#answering-by-ref) does. Withdrawing what is
+already withdrawn exits `0` with `unchanged: true`. A refusal exits `2` with
+`{ ok: false, refusal }`: `unknown_ref`, `item_closed` (an ask answered or replaced, or waits
+already met or replaced, with `closedAs`) or `not_withdrawable` (any other item). The HTTP
+equivalent is `POST /api/attention/withdraw`.
 
 ### `workflow approve`
 
@@ -3926,7 +3978,7 @@ archon trigger schedule install --binding "$BINDING"
 
 ### `forge`
 
-`archon forge <operation> --data <json>` runs one forge operation through the installed forge plugin; `archon forge --help` lists the operations, and `archon forge <operation> --help` prints that operation's request fields and one or more template `--data` values. Reads return structured observations. Writes report whether they were applied and verified, refused, applied but unverified, or left with an unknown outcome. Pass a request that carries authored text with `--data-file <path>` so it stays out of argv. Called from a workflow node, a call the forge refused as `rate_limited` without applying anything is waited out and sent once more, so the command can block for up to 65 minutes; any other call answers the refusal, with `retryAt` when the forge reported one, at once. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries). `archon forge metadata --data '{"host":"github.com"}' --json` inspects the selected plugin's capabilities without credentials or a forge operation.
+`archon forge <operation> --data <json>` runs one forge operation through the installed forge plugin; `archon forge --help` lists the operations, and `archon forge <operation> --help` prints that operation's request fields and one or more template `--data` values. Reads return structured observations. Writes report whether they were applied and verified, refused, applied but unverified, or left with an unknown outcome. Pass a request that carries authored text with `--data-file <path>`, or `--data-file -` to read it from stdin, so it stays out of argv. Called from a workflow node, a call the forge refused as `rate_limited` without applying anything is waited out and sent once more, so the command can block for up to 65 minutes; any other call answers the refusal, with `retryAt` when the forge reported one, at once. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries). `archon forge metadata --data '{"host":"github.com"}' --json` inspects the selected plugin's capabilities without credentials or a forge operation.
 
 `archon forge check --data '{"host":"github.com","operations":["pr.view","pr.merge"]}' --json` answers, before a workflow spends on agents, whether a plugin serves the host, supports every named operation and has a credential. Pass `remote` (a git remote URL) instead of `host` to select the plugin a `resolve` of that remote would, or `repo` (`{"host":…,"path":…}`) to name a repository. A `host` check runs no forge operation; a `remote` or `repo` check whose plugin advertises `pr.view` also makes one read with the credential, a `pr.view` by head that needs pull-request read on the repository, and refuses `authorization` for a credential the forge rejects or that lacks that permission and `not_found` for a repository it cannot see. It exits 1 with a typed reason and, for a reason the operator fixes, a `remedy`. The engine runs it at the start of every run of a pack that declares forge needs. See [Check forge access before a run spends](/reference/forge/#check-forge-access-before-a-run-spends).
 

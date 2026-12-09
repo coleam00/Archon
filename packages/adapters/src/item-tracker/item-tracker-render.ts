@@ -162,7 +162,7 @@ export function renderAsk(ask: StoredItemAsk): TrackerComment {
           : `No recommendation: ${line(no_recommendation)}`
         : `Recommended: \`${recommendation.option}\`. ${line(recommendation.why)}`,
       '',
-      `Answer with \`archon workflow answer --ref ${ref} --choose <option>\`, or in your own words with \`--choose other --text "<answer>"\`. Withdraw it with \`archon workflow answer --withdraw ${ref}\`.`,
+      `Answer with \`archon workflow answer --ref ${ref} --choose <option>\`, or in your own words with \`--choose other --text "<answer>"\`. Withdraw it with \`archon workflow withdraw --ref ${ref}\`.`,
       '',
     ].join('\n'),
   };

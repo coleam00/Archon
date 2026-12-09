@@ -415,7 +415,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
       const second = await completePlan(harness, [ask('C?')]);
       expect(
         await answerAttentionItem(deps, b ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toEqual({ kind: 'none' });
+      ).toEqual({ kind: 'none', closedAs: 'replaced' });
       expect(await withdrawAttentionItem(deps, b ?? '', operator, 'cli')).toMatchObject({
         kind: 'refused',
       });

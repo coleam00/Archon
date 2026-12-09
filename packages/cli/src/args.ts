@@ -148,7 +148,7 @@ export const cliArgOptions: CliArgOptions = {
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
-  // `workflow rule --withdraw <ruling-id>` and `workflow answer --withdraw <ref>`.
+  // `workflow rule --withdraw <ruling-id>`.
   withdraw: { type: 'string' },
   // `workflow merged --change <ref> --at <ISO> --commit <sha>`: the merge the forge reported;
   // `workflow change --change <ref>`: the change proposed for the item.
@@ -159,7 +159,7 @@ export const cliArgOptions: CliArgOptions = {
   kind: { type: 'string' },
   to: { type: 'string' },
   end: { type: 'string' },
-  // `workflow answer --ref <ref>`: answer an attention item by the ref the queue gives it.
+  // `workflow attention|answer|withdraw --ref <ref>`: the attention item the queue gave that ref.
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },

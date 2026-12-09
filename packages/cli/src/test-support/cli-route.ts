@@ -19,6 +19,7 @@ import {
   runWorkflowWait,
   type WorkflowRoute,
 } from '../routes/workflow';
+import { runWorkflowWithdraw } from '../routes/attention-operations';
 import { runWorkflowRun } from '../routes/workflow-run';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
@@ -48,6 +49,7 @@ export const route = {
   resume: workflowRoute(runWorkflowResume),
   attention: workflowRoute(runWorkflowAttention),
   answer: workflowRoute(runWorkflowAnswer),
+  withdraw: workflowRoute(runWorkflowWithdraw),
   link: workflowRoute(runWorkflowLink),
   landing: workflowRoute(runWorkflowLanding),
   wake: (ctx: CliRouteContext) => runWorkflowContinuation(ctx, 'wake'),

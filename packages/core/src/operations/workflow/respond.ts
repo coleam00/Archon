@@ -10,7 +10,13 @@ import {
   lostGateError,
   type GateAnswerOrigin,
 } from './answer-admission';
-import { answerRun, assertAnswerable, attentionAnswerFor, attentionSugarRequest } from './answer';
+import {
+  AttentionAnswerInvalidError,
+  answerRun,
+  assertAnswerable,
+  attentionAnswerFor,
+  attentionSugarRequest,
+} from './answer';
 import {
   approveWorkflow,
   assertApprovableContext,

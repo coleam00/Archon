@@ -1,19 +1,21 @@
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
-import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
+import {
+  isHeldByRun,
+  listAttentionQueue,
+  type AttentionQueueItem,
+} from '@archon/workflows/attention-queue';
 import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
 import { endItemCommand, runFailedLines, stalledLines } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { z } from 'zod';
 import {
-  answerAttentionItem,
   visibleAttentionItem,
   NOTHING_STARTED,
-  settledWithNothingStarted,
-  type AttentionItemAnswerResult,
   type AttentionItemDeps,
 } from '../operations/attention-items';
+import { attentionOperations, type AttentionRefusal } from '../operations/attention-operations';
 import type { RunActor } from '../operations/run-authorization';
 import {
   workflowOperationErrorMessage,
@@ -22,6 +24,11 @@ import {
 } from '../operations/workflow-operations';
 
 const log = createLogger('orchestrator.attention_tool');
+
+type AnswerRefusal = Extract<
+  AttentionRefusal,
+  { code: (typeof attentionOperations.answer.refusals)[number] }
+>;
 
 /** The surface an answer from this tool is recorded under. */
 const SURFACE = 'attention_tool';
@@ -85,7 +92,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
  * the answer operations every other surface uses.
  *
  * An item is addressed by its `ref`, which this tool hands out and takes back without
- * reading: the answer operation (`answerAttentionItem`) reads it. A list hands every item to
+ * reading: the answer operation (`attentionOperations.answer`) reads it. A list hands every item to
  * the agent as the queue describes it, so a field the queue adds reaches the agent without
  * a change here.
  *
@@ -259,57 +266,72 @@ function stoppedText(ref: string, item: Extract<AttentionQueueItem, { kind: 'sto
 }
 
 /** Why the item `ref` names was not answered, in words the agent can act on. */
-function notAnswered(
-  ref: string,
-  result: Exclude<AttentionItemAnswerResult, { kind: 'answered' | 'ask_answered' }>
-): string {
-  switch (result.kind) {
-    case 'unknown':
+function notAnswered(ref: string, refusal: AnswerRefusal): string {
+  switch (refusal.code) {
+    case 'unknown_ref':
       return `attention: nothing matches item '${ref}'. Call action=list and copy an item's ref.`;
-    case 'none':
+    case 'item_closed':
       return `attention: item '${ref}' is no longer open.`;
-    case 'moved':
-      return `attention: item '${ref}' is over; its run now asks something else, as item '${result.item.ref}'. Call action=list and answer what it asks now.`;
+    case 'item_moved':
+      return `attention: item '${ref}' is over; its run now asks something else, as item '${refusal.movedTo}'. Call action=list and answer what it asks now.`;
     case 'takes_no_answer':
-      switch (result.item.kind) {
-        case 'usage_limit':
-          return `attention: item '${ref}' waits for a usage limit and continues by itself at ${result.item.resetAt}. It takes no answer.`;
-        case 'stalled':
-          return `attention: item '${ref}' is a stalled run and takes no answer. ${stalledLines(result.item).join('. ')}.`;
-        case 'unreadable':
-          return `attention: item '${ref}' cannot be read (${result.item.reason}: ${result.item.detail}). Someone has to look at its run; it takes no answer.`;
-        case 'owner_lost':
-          return result.item.start === undefined
-            ? `attention: run ${result.item.run.id} lost its owner and still holds what it took (its item, its resource slot). It takes no answer: ${result.item.observedStatus === 'pending' ? 'abandon' : 'resume or abandon'} the run.`
-            : `attention: run ${result.item.run.id} was admitted but no process runs it, and it still holds what it took. It takes no answer: start it once with archon trigger execute ${result.item.start.requestId} --host ${result.item.start.hostId}, or abandon the run.`;
-        case 'overdue_wait':
-          return `attention: item '${ref}' waits for ${result.item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${result.item.deadline}. It takes no answer: the event meets it, a new run of ${result.item.waitingIn.workflow} on the item replaces it, or \`archon workflow answer --withdraw ${ref}\` closes it.`;
-        case 'stopped':
-          return stoppedText(ref, result.item);
-        case 'run_failed':
-          return `attention: item '${ref}' is a failed run and takes no answer. ${runFailedLines(result.item).join('. ')}.`;
-        case 'no_waker':
-          return `attention: item '${ref}' is ${String(result.item.continuations.length)} due continuation(s) (${result.item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${result.item.wakeWith.join(' or ')}.`;
-        case 'unread_trigger_files':
-          return `attention: item '${ref}' is ${String(result.item.files.length)} trigger file(s) that do not read (${result.item.files.map(file => `${file.file}: ${file.fix}`).join('; ')}). It takes no answer: fix or remove each file.`;
-      }
-      return result.item satisfies never;
-    case 'refused':
-      switch (result.reason) {
-        case 'gate_has_no_recommendation':
-          return 'attention: a gate has no recommendation. Pass choose with one decision.';
-        case 'gate_takes_one_decision':
-          return 'attention: a gate takes exactly one decision in choose, e.g. ["approve"].';
-        case 'already_answered':
-          return `attention: item '${ref}' was already answered differently; that answer stands.`;
-      }
-      break;
-    case 'unchanged':
-      return `attention: item '${ref}' already has this answer; nothing changed.`;
+      return takesNoAnswer(ref, refusal.item) ?? `attention: ${refusal.message}`;
+    case 'already_answered':
+      return `attention: item '${ref}' was already answered differently; that answer stands.`;
+    case 'answer_invalid':
+      return `attention: ${refusal.message}`;
   }
 }
 
-/** Answer the item the agent named, through the one answer operation, and say what follows. */
+/** What moves an item that takes no answer, or undefined for a kind that never says so. */
+function takesNoAnswer(ref: string, item: AttentionQueueItem): string | undefined {
+  switch (item.kind) {
+    case 'usage_limit':
+      return `attention: item '${ref}' waits for a usage limit and continues by itself at ${item.resetAt}. It takes no answer.`;
+    case 'stalled':
+      return `attention: item '${ref}' is a stalled run and takes no answer. ${stalledLines(item).join('. ')}.`;
+    case 'unreadable':
+      return `attention: item '${ref}' cannot be read (${item.reason}: ${item.detail}). Someone has to look at its run; it takes no answer.`;
+    case 'owner_lost':
+      return item.start === undefined
+        ? `attention: run ${item.run.id} lost its owner and still holds what it took (its item, its resource slot). It takes no answer: ${item.observedStatus === 'pending' ? 'abandon' : 'resume or abandon'} the run.`
+        : `attention: run ${item.run.id} was admitted but no process runs it, and it still holds what it took. It takes no answer: start it once with archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or abandon the run.`;
+    case 'overdue_wait':
+      return `attention: item '${ref}' waits for ${item.waits.map(wait => `'${wait.event}' about ${wait.about}`).join(' or ')}, due ${item.deadline}. It takes no answer: the event meets it, a new run of ${item.waitingIn.workflow} on the item replaces it, or \`archon workflow withdraw --ref ${ref}\` closes it.`;
+    case 'stopped':
+      return stoppedText(ref, item);
+    case 'run_failed':
+      return `attention: item '${ref}' is a failed run and takes no answer. ${runFailedLines(item).join('. ')}.`;
+    case 'no_waker':
+      return `attention: item '${ref}' is ${String(item.continuations.length)} due continuation(s) (${item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${item.wakeWith.join(' or ')}.`;
+    case 'unread_trigger_files':
+      return `attention: item '${ref}' is ${String(item.files.length)} trigger file(s) that do not read (${item.files.map(file => `${file.file}: ${file.fix}`).join('; ')}). It takes no answer: fix or remove each file.`;
+    default:
+      return undefined;
+  }
+}
+
+/** What the tool says of an answered ask: what it asked, and whether its set settled. */
+function askAnswered(
+  ref: string,
+  item: Extract<AttentionQueueItem, { kind: 'attention' }>,
+  answer: AttentionAnswerRequest,
+  result: { settled?: boolean; nothingStarted?: true }
+): string {
+  log.info({ ref, settled: result.settled }, 'attention_tool.ask_answered');
+  const left =
+    item.askedIn === undefined
+      ? ''
+      : `, which run ${item.askedIn.runId} (${item.askedIn.workflow}) left,`;
+  const settled =
+    result.settled === true
+      ? `That was the last open ask of its set; the set is settled.${result.nothingStarted === true ? ` ${NOTHING_STARTED}` : ''}`
+      : 'Other asks of its set are still open.';
+  // Nothing continues from an ask: its run completed. Settling the set is recorded.
+  return `Answered ${ref}${left} with ${describe(answer)}. It asked:\n> ${item.message.replace(/\n/g, '\n> ')}\n${settled}`;
+}
+
+/** Answer the item the agent named, through the answer operation, and say what follows. */
 async function answerItem(
   ctx: AttentionToolContext,
   input: Record<string, unknown>
@@ -319,22 +341,25 @@ async function answerItem(
     return "attention: action=answer requires item, the item's ref as list reports it.";
   const answer = answerFrom(input);
   if (typeof answer === 'string') return answer;
-  const result = await answerAttentionItem(ctx, ref, answer, ctx.actor, SURFACE);
-  if (result.kind === 'ask_answered') {
-    const { item } = result;
-    log.info({ ref, settled: result.settled }, 'attention_tool.ask_answered');
-    // Nothing continues from an ask: its run completed. Settling the set is recorded.
-    return `Answered ${ref}${item.askedIn === undefined ? '' : `, which run ${item.askedIn.runId} (${item.askedIn.workflow}) left,`} with ${describe(answer)}. It asked:\n> ${item.message.replace(/\n/g, '\n> ')}\n${result.settled ? `That was the last open ask of its set; the set is settled.${settledWithNothingStarted(result) ? ` ${NOTHING_STARTED}` : ''}` : 'Other asks of its set are still open.'}`;
-  }
-  if (result.kind !== 'answered') return notAnswered(ref, result);
+  const request =
+    'recommended' in answer ? { ref, ...answer } : { ref, ...answer, choose: [...answer.choose] };
+  const outcome = await attentionOperations.answer.run(ctx, request, ctx.actor, SURFACE);
+  if (!outcome.ok) return notAnswered(ref, outcome.refusal);
+  const { result } = outcome;
   const { item } = result;
+  // An answer is only ever accepted by an ask, an attention wait or a gate.
+  if (item.kind !== 'attention' && item.kind !== 'awaiting_response')
+    throw new Error(`An answer was recorded on a ${item.kind} item`);
+  if (result.unchanged) return `attention: item '${ref}' already has this answer; nothing changed.`;
+  if (!isHeldByRun(item)) return askAnswered(ref, item, answer, result);
   const subject = `run ${item.run.id} (${item.run.workflow})`;
-  if (result.cancelled)
+  if (result.cancelled === true)
     return `Answered ${subject} with ${describe(answer)}. The gate has no rework path, so the run is cancelled and nothing further runs.`;
   log.info({ runId: item.run.id, kind: item.kind }, 'attention_tool.answered');
-  const continues = result.continues
-    ? `The run continues on its own while an Archon server is running; \`archon workflow resume ${item.run.id}\` continues it otherwise.`
-    : `It does not continue from here: run \`archon workflow resume ${item.run.id}\` from the CLI in its project.`;
+  const continues =
+    result.continues === true
+      ? `The run continues on its own while an Archon server is running; \`archon workflow resume ${item.run.id}\` continues it otherwise.`
+      : `It does not continue from here: run \`archon workflow resume ${item.run.id}\` from the CLI in its project.`;
   // The result repeats what was asked, so the user sees at once what the answer went to.
   return `Answered ${subject} with ${describe(answer)}. It asked:\n> ${item.message.replace(/\n/g, '\n> ')}\n${continues}`;
 }
