@@ -801,12 +801,14 @@ describe('the triggers directory as the check reads it', () => {
 
   test('fails with the original error when it cannot be read', async () => {
     const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
-    await writeFile(join(directory, 'file'), '');
-    const through = join(directory, 'file', 'triggers');
-    await expect(readOnBindingsDirectory(through)).rejects.toMatchObject({
+    // A file where the directory belongs. A path through the file would not do: Windows
+    // reports it as ENOENT, which reads as a missing directory.
+    const file = join(directory, 'triggers');
+    await writeFile(file, '');
+    await expect(readOnBindingsDirectory(file)).rejects.toMatchObject({
       code: 'ENOTDIR',
       syscall: 'scandir',
-      path: through,
+      path: file,
     });
   });
 });
