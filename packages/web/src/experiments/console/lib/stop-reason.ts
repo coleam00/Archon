@@ -72,5 +72,9 @@ export function stopSteps({ stop, item }: Pick<StoppedEntry, 'stop' | 'item'>): 
       does: `Run the next step on it${checkout === null ? ", from the item's project" : ''}`,
       command: `archon workflow run ${workflow} --item ${shellWord(item.key)}${cwd}`,
     },
+    {
+      does: `Or end the item, when nothing more will happen on it${checkout === null ? ", from the item's project" : ''}`,
+      command: `archon workflow end --item ${shellWord(item.key)}${cwd} -- <reason>`,
+    },
   ];
 }

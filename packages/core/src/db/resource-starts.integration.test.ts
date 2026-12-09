@@ -551,7 +551,10 @@ describe('durable resource starts', () => {
         bindings: [],
       })
     ).rejects.toBeInstanceOf(SourceReceiptDigestConflictError);
-    expect((await getStartReceipt(receipt.id))?.deliveryId).toBe('delivery-1');
+    const inspected = await getStartReceipt(receipt.id);
+    expect(inspected?.deliveryId).toBe('delivery-1');
+    // Stored without an occurrence time: it reads back as null, not as a string.
+    expect(inspected?.occurredAt).toBeNull();
   });
 
   test('keeps every unkeyed receipt from one source', async () => {

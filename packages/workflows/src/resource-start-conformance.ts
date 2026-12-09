@@ -161,12 +161,15 @@ export function describeForeignCheckoutAdmission(
           status: guard === false ? 'admitted' : 'queued',
         });
         if (guard === false) {
-          const local = start('queue', 'host', 3, shared);
-          local.launch.run.metadata.admission_checkout_guard = false;
-          expect(await store.admitResourceStart(local)).toMatchObject({
+          // A start that may mutate waits for the admitted read-only one; a read-only start
+          // joins it.
+          expect(await store.admitResourceStart(start('queue', 'host', 3, shared))).toMatchObject({
             status: 'queued',
             blocker: { kind: 'run', id: incoming.launch.run.id },
           });
+          const local = start('queue', 'host', 3, shared);
+          local.launch.run.metadata.admission_checkout_guard = false;
+          expect(await store.admitResourceStart(local)).toMatchObject({ status: 'admitted' });
         }
         await store.cancelWorkflowRun(manual.id);
         if (guard !== false)

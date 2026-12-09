@@ -144,6 +144,16 @@ test('a stop names the limit or the refusal that caused it', () => {
   for (const reason of [limited, refused]) expect(reason).not.toContain('nothing followed');
 });
 
+test('a cancelled run says it was cancelled, not that it ended', () => {
+  const reason = reasonFor({
+    kind: 'stopped',
+    stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
+    summary: null,
+    cancelled: true,
+  });
+  expect(reason).toBe('build was cancelled and nothing followed');
+});
+
 test('an item whose run no host continues says what the server says about it', () => {
   const detail = 'the worktree it runs in was removed. Abandon it, then start it again.';
   expect(

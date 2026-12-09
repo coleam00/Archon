@@ -8,7 +8,7 @@
  *
  * SECURITY — the apply is the ONE place the live root is written, and the overlay
  * contents are attacker-controlled (a compromised in-container agent). The walk
- * scripts are therefore hardened against adversarial overlays:
+ * script is therefore hardened against adversarial overlays:
  *  - whiteout names are decoded and REJECTED when empty / `.` / `..` / containing a
  *    slash (a `.wh.` → empty name would `rm -rf` the parent; `.wh...` → `..`);
  *  - every write/delete target is confined under the destination via a
@@ -21,11 +21,13 @@
  *    by CONTENTS ONLY (no `cp -a`, so ownership/xattrs — incl. `security.*` caps —
  *    are dropped);
  *  - symlinks whose target escapes the project root are REFUSED (a secret-exfil /
- *    foothold vector) and flagged in the summary so the approver sees them.
+ *    foothold vector) and listed as skipped in the summary so the approver sees them.
+ * The summary and the apply are ONE walk run in two modes (`buildWalkScript`), so
+ * every refusal above is decided once and the summary lists exactly what apply does.
  * Both helper containers run with `--cap-drop ALL --network none --security-opt
  * no-new-privileges` as defense-in-depth around the script logic.
  *
- * The scripts are parameterized (`$1`=upperdir, `$2`=lower/dest, `$3`=project root)
+ * The script is parameterized (`$1`=upperdir, `$2`=live root, `$3`=project root)
  * and use only portable POSIX tools (no `stat -c` / `realpath -m`) so they run
  * identically in the debian runner image AND under `bash` in the unit tests.
  *
@@ -76,7 +78,7 @@ export interface OverlayHelperTarget {
   image: string;
 }
 
-/** A decoded record emitted by the walk scripts (`<TAG>\t<field>[\t<field>…]`). */
+/** A decoded record emitted by the walk script (`<TAG>\t<field>[\t<field>…]`). */
 interface WalkRecord {
   tag: string;
   fields: string[];
@@ -118,7 +120,7 @@ export async function summarizeOverlayChanges(
       `${target.hostRoot}:/lower:ro`,
       target.image,
       '-c',
-      buildSummaryScript(),
+      buildWalkScript('summary'),
       'archon-overlay',
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/lower',
@@ -138,7 +140,7 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
   const added: string[] = [];
   const modified: string[] = [];
   const deleted: string[] = [];
-  const symlinks: { path: string; target: string; escapes: boolean }[] = [];
+  const symlinks: { path: string; target: string }[] = [];
   const skipped: { path: string; reason: string }[] = [];
   let total = 0;
 
@@ -159,7 +161,7 @@ function summarizeRecords(records: WalkRecord[]): OverlayChangeSummary {
         break;
       case 'L':
         total++;
-        pushCapped(symlinks, { path, target: fields[1] ?? '', escapes: fields[2] === '1' });
+        pushCapped(symlinks, { path, target: fields[1] ?? '' });
         break;
       case 'S':
         pushCapped(skipped, { path, reason: fields[1] ?? 'skipped' });
@@ -205,7 +207,7 @@ export async function applyOverlayChanges(
       `${target.hostRoot}:/dest`,
       target.image,
       '-c',
-      buildApplyScript(),
+      buildWalkScript('apply'),
       'archon-overlay',
       `/upper/${UPPER_DATA_SUBPATH}`,
       '/dest',
@@ -221,9 +223,7 @@ export async function applyOverlayChanges(
       typeof processError.stdout === 'string'
         ? processError.stdout
         : '';
-    const completed = parseRecords(partial).filter(
-      r => r.tag === 'W' || r.tag === 'K' || r.tag === 'D'
-    ).length;
+    const completed = parseRecords(partial).filter(r => COMPLETED_TAGS.has(r.tag)).length;
     throw new Error(
       `Write-back apply failed partway (${completed} path(s) confirmed completed on the live ` +
         `root; the failing path may already have changed; inspect and reconcile manually): ${detail}`,
@@ -235,8 +235,8 @@ export async function applyOverlayChanges(
   let filesDeleted = 0;
   const warnings: string[] = [];
   for (const { tag, fields } of parseRecords(stdout)) {
-    if (tag === 'W' || tag === 'K') filesApplied++;
-    else if (tag === 'D') filesDeleted++;
+    if (tag === 'D') filesDeleted++;
+    else if (COMPLETED_TAGS.has(tag)) filesApplied++;
     else if (tag === 'S') warnings.push(`skipped ${fields[0] ?? ''}: ${fields[1] ?? 'refused'}`);
   }
   // The helper also prints refusals/skips to stderr for the operator log.
@@ -245,14 +245,22 @@ export async function applyOverlayChanges(
   return { filesApplied, filesDeleted, warnings };
 }
 
+/**
+ * Apply-mode records that mean the path was changed on the live root: the walk
+ * prints them only after the write succeeds. Read by both the success count and
+ * the partial-failure count so the two cannot disagree.
+ */
+const COMPLETED_TAGS: ReadonlySet<string> = new Set(['A', 'M', 'L', 'D']);
+
 function pushCapped<T>(list: T[], entry: T): void {
   if (list.length < SUMMARY_ENTRY_CAP) list.push(entry);
 }
 
 // ---------------------------------------------------------------------------
-// Shell scripts. Parameterized ($1=upperdir, $2=lower|dest, $3=project root) and
-// portable (no `stat -c` / `realpath -m`) so they run in the runner image AND under
-// bash in the unit tests. NUL-delimited, TAB-separated records. `set -f` disables
+// The walk script. Parameterized ($1=upperdir, $2=live root, mounted read-only for
+// the summary and read-write for apply, $3=project root) and portable (no
+// `stat -c` / `realpath -m`) so it runs in the runner image AND under bash in the
+// unit tests. NUL-delimited, TAB-separated records. `set -f` disables
 // globbing so adversarial filenames can't expand.
 //
 // Path splitting uses `${…}` parameter expansion, escaped as `\${…}` so TypeScript
@@ -261,16 +269,20 @@ function pushCapped<T>(list: T[], entry: T): void {
 // not merely the cheaper one: `$(…)` strips trailing newlines, so a filename ending
 // in one used to decode to a different name and act on the wrong file. Do not
 // reintroduce command substitution here. The escaping is parser-enforced: an
-// unescaped `${…}` in these template literals is a TypeScript syntax error.
+// unescaped `${…}` in this template literal is a TypeScript syntax error.
 // ---------------------------------------------------------------------------
 
 /**
- * Shared classification + safety helpers, identical in the summary and apply
- * scripts so the summary faithfully predicts what apply does (M1).
+ * Classification + safety helpers for the one walk. The summary predicts apply
+ * exactly (M1) because both modes run the same classification against the same
+ * live root, and apply's own writes never change a later decision: it creates real
+ * directories only where nothing existed, and the symlinks it plants and the paths
+ * it deletes are leaves (an upper symlink or whiteout has no children for the walk
+ * to reach later).
  */
 const SHELL_HELPERS = `
 set -uf
-UP="$1"; OTHER="$2"; WS="$3"
+UP="$1"; ROOT="$2"; WS="$3"
 TAB_CHAR="	"
 
 # Reject a decoded whiteout name that could escape or wipe: empty, '.'/'..', or
@@ -283,9 +295,10 @@ valid_name() {
   esac
 }
 
-# Confinement: every parent component of DEST/<rel> that already exists must be a
-# REAL directory, never a symlink — blocks dest-symlink traversal. Returns 0 (safe)
-# or 1 (refuse). Portable (test -L), no realpath.
+# Confinement: every parent component of ROOT/<rel> that already exists must be a
+# REAL directory, never a symlink — blocks dest-symlink traversal — and never a
+# file, which apply could not write under. Returns 0 (safe) or 1 (refuse).
+# Portable (test -L), no realpath.
 safe_parent() {
   _rel="$1"; _cur="$2"; _oldifs="$IFS"; IFS='/'
   case "$_rel" in
@@ -295,7 +308,9 @@ safe_parent() {
   for _seg in $_parent; do
     [ -z "$_seg" ] && continue
     case "$_seg" in .|..) IFS="$_oldifs"; return 1 ;; esac
-    if [ -L "$_cur/$_seg" ]; then IFS="$_oldifs"; return 1; fi
+    if [ -L "$_cur/$_seg" ] || { [ -e "$_cur/$_seg" ] && [ ! -d "$_cur/$_seg" ]; }; then
+      IFS="$_oldifs"; return 1
+    fi
     _cur="$_cur/$_seg"
   done
   IFS="$_oldifs"; return 0
@@ -304,12 +319,12 @@ safe_parent() {
 # Records are TAB-separated and decoded POSITIONALLY (parseRecords), so a TAB in ANY
 # variable-width field shifts every later one. Both such fields are attacker
 # controlled and both must be checked:
-#   name:   'a<TAB>b'                  -> ["L","a","b",target,esc]
-#   target: 'ok.ts<TAB>../../etc/pw'   -> ["L",name,"ok.ts","../../etc/pw",esc]
-# In the second the consumer reads a benign target and a PATH where the escape flag
-# belongs, so an escaping symlink reaches the approval gate rendered as safe — the
-# name-only check missed it. Refuse rather than emit an undecodable record, and
-# render the TAB as '?' so the refusal itself decodes. Builtins only, no fork.
+#   name:   'a<TAB>b'                  -> ["L","a","b",target]
+#   target: 'ok.ts<TAB>../../etc/pw'   -> ["L",name,"ok.ts","../../etc/pw"]
+# In the second the consumer reads a benign target, so a symlink reaches the
+# approval gate rendered as something it is not — the name-only check missed it.
+# Refuse rather than emit an undecodable record, and render the TAB as '?' so the
+# refusal itself decodes. Builtins only, no fork.
 has_tab() {
   case "$1" in *"$TAB_CHAR"*) return 0 ;; *) return 1 ;; esac
 }
@@ -340,9 +355,21 @@ symlink_escapes() {
 }
 `;
 
-export function buildSummaryScript(): string {
-  // Read-only: classify each upper entry vs OTHER (=lower). Emits A/M/D/L/S records.
+/** Which half of the one walk runs: `summary` only classifies, `apply` also writes. */
+export type OverlayWalkMode = 'summary' | 'apply';
+
+/**
+ * The one overlay walk. Both modes classify every entry identically and print the
+ * same records; `apply` additionally performs each write before printing its
+ * record, so a partial stdout lists only paths confirmed completed. Records:
+ * `A`/`M` file added/modified (`A` also lists a created directory, ending in `/`),
+ * `L` in-project symlink (`path`, `target`), `D` delete, `S` skipped (`path`,
+ * `reason`). A directory that already exists prints nothing.
+ */
+export function buildWalkScript(mode: OverlayWalkMode): string {
   return `${SHELL_HELPERS}
+MODE='${mode}'
+applying() { [ "$MODE" = apply ]; }
 [ -d "$UP" ] || exit 0
 cd "$UP"
 find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
@@ -372,66 +399,8 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   if [ "$is_wh" = "1" ]; then
     if ! valid_name "$whname"; then printf 'S\\t%s\\tunsafe-whiteout-name\\0' "$rel"; continue; fi
     if [ -n "$dir" ]; then trel="$dir/$whname"; else trel="$whname"; fi
-    printf 'D\\t%s\\0' "$trel"
-    continue
-  fi
-
-  # --- symlink (check BEFORE -d/-f so a symlink-to-dir is not misclassified) ---
-  if [ -L "$UP/$rel" ]; then
-    ltarget="$(readlink "$UP/$rel")"
-    if has_tab "$ltarget"; then
-      printf 'S\\t%s\\tunsafe-record-target\\0' "\${rel//"$TAB_CHAR"/?}"
-      continue
-    fi
-    if symlink_escapes "$ltarget"; then esc=1; else esc=0; fi
-    printf 'L\\t%s\\t%s\\t%s\\0' "$rel" "$ltarget" "$esc"
-    continue
-  fi
-  if [ -d "$UP/$rel" ]; then continue; fi   # directories are implied by their contents
-  if [ -f "$UP/$rel" ]; then
-    if [ -e "$OTHER/$rel" ]; then printf 'M\\t%s\\0' "$rel"; else printf 'A\\t%s\\0' "$rel"; fi
-    continue
-  fi
-  printf 'S\\t%s\\tspecial-file\\0' "$rel"
-done
-`;
-}
-
-export function buildApplyScript(): string {
-  // Writes to OTHER (=dest, rw). Fails loud (exit non-zero) on a genuine write error.
-  return `${SHELL_HELPERS}
-DEST="$OTHER"
-[ -d "$UP" ] || exit 0
-cd "$UP"
-find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
-  # Builtins, not sed/basename/dirname — see the note above SHELL_HELPERS in
-  # overlay.ts for why (#2558). \${rel%/*} is NOT dirname: with no slash it
-  # returns rel unchanged, so the no-slash case is branched explicitly.
-  rel="\${p#./}"
-  base="\${rel##*/}"
-  case "$rel" in
-    */*) dir="\${rel%/*}" ;;
-    *) dir="" ;;
-  esac
-  if has_tab "$rel"; then
-    printf 'S\\t%s\\tunsafe-record-name\\0' "\${rel//"$TAB_CHAR"/?}"
-    continue
-  fi
-
-  # --- whiteout markers → deletion ---
-  is_wh=0; whname=""
-  case "$base" in
-    .wh..wh..opq) printf 'S\\t%s\\topaque-dir-marker\\0' "$rel"; continue ;;
-    .wh.*) is_wh=1; whname="\${base#.wh.}" ;;
-  esac
-  if [ "$is_wh" = "0" ] && [ -c "$UP/$rel" ]; then
-    if is_whiteout_char "$UP/$rel"; then is_wh=1; whname="$base"; else printf 'S\\t%s\\tspecial-char-device\\0' "$rel"; continue; fi
-  fi
-  if [ "$is_wh" = "1" ]; then
-    if ! valid_name "$whname"; then printf 'S\\t%s\\tunsafe-whiteout-name\\0' "$rel"; continue; fi
-    if [ -n "$dir" ]; then trel="$dir/$whname"; else trel="$whname"; fi
-    if ! safe_parent "$trel" "$DEST"; then printf 'S\\t%s\\tescaping-delete\\0' "$trel"; continue; fi
-    rm -rf "$DEST/$trel" || { printf 'ERR rm %s\\n' "$trel" >&2; exit 3; }
+    if ! safe_parent "$trel" "$ROOT"; then printf 'S\\t%s\\tescaping-delete\\0' "$trel"; continue; fi
+    if applying; then rm -rf "$ROOT/$trel" || { printf 'ERR rm %s\\n' "$trel" >&2; exit 3; }; fi
     printf 'D\\t%s\\0' "$trel"
     continue
   fi
@@ -444,25 +413,42 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
       continue
     fi
     if symlink_escapes "$ltarget"; then printf 'S\\t%s\\tescaping-symlink\\0' "$rel"; continue; fi
-    if ! safe_parent "$rel" "$DEST"; then printf 'S\\t%s\\tescaping-symlink-path\\0' "$rel"; continue; fi
-    mkdir -p "$DEST/$dir" 2>/dev/null || true
-    rm -rf "$DEST/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
-    ln -s "$ltarget" "$DEST/$rel" || { printf 'ERR ln %s\\n' "$rel" >&2; exit 3; }
-    printf 'K\\t%s\\0' "$rel"
+    if ! safe_parent "$rel" "$ROOT"; then printf 'S\\t%s\\tescaping-symlink-path\\0' "$rel"; continue; fi
+    if applying; then
+      mkdir -p "$ROOT/$dir" 2>/dev/null || true
+      rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
+      ln -s "$ltarget" "$ROOT/$rel" || { printf 'ERR ln %s\\n' "$rel" >&2; exit 3; }
+    fi
+    printf 'L\\t%s\\t%s\\0' "$rel" "$ltarget"
     continue
   fi
   if [ -d "$UP/$rel" ]; then
-    if ! safe_parent "$rel" "$DEST"; then printf 'S\\t%s\\tescaping-dir\\0' "$rel"; continue; fi
-    mkdir -p "$DEST/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }
+    if ! safe_parent "$rel" "$ROOT"; then printf 'S\\t%s\\tescaping-dir\\0' "$rel"; continue; fi
+    # An existing directory needs nothing. A symlink to one is left too: safe_parent
+    # refuses everything under it, in both modes.
+    if [ -d "$ROOT/$rel" ]; then continue; fi
+    # Any other live entry is never replaced by a directory: the live file is kept,
+    # and safe_parent refuses everything under it, in both modes.
+    if [ -e "$ROOT/$rel" ] || [ -L "$ROOT/$rel" ]; then
+      printf 'S\\t%s\\tlive-path-not-directory\\0' "$rel"
+      continue
+    fi
+    if applying; then mkdir "$ROOT/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }; fi
+    printf 'A\\t%s/\\0' "$rel"
     continue
   fi
   if [ -f "$UP/$rel" ]; then
-    if ! safe_parent "$rel" "$DEST"; then printf 'S\\t%s\\tescaping-file\\0' "$rel"; continue; fi
-    mkdir -p "$DEST/$dir" 2>/dev/null || true
-    rm -rf "$DEST/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
-    cp "$UP/$rel" "$DEST/$rel" || { printf 'ERR cp %s\\n' "$rel" >&2; exit 3; }
-    chmod u-s,g-s,o-t "$DEST/$rel" 2>/dev/null || true
-    printf 'W\\t%s\\0' "$rel"
+    if ! safe_parent "$rel" "$ROOT"; then printf 'S\\t%s\\tescaping-file\\0' "$rel"; continue; fi
+    # Decided before the write replaces it, so both modes report the same tag. -L
+    # too: apply replaces a dangling symlink, which -e alone would call absent.
+    if [ -e "$ROOT/$rel" ] || [ -L "$ROOT/$rel" ]; then existed=1; else existed=0; fi
+    if applying; then
+      mkdir -p "$ROOT/$dir" 2>/dev/null || true
+      rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
+      cp "$UP/$rel" "$ROOT/$rel" || { printf 'ERR cp %s\\n' "$rel" >&2; exit 3; }
+      chmod u-s,g-s,o-t "$ROOT/$rel" 2>/dev/null || true
+    fi
+    if [ "$existed" = 1 ]; then printf 'M\\t%s\\0' "$rel"; else printf 'A\\t%s\\0' "$rel"; fi
     continue
   fi
   printf 'S\\t%s\\tspecial-file\\0' "$rel"

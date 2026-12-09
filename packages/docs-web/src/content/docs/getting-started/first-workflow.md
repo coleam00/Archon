@@ -302,7 +302,7 @@ BRIEF
 )"
 ```
 
-The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused — waiting for approval.` and returns. Read the plan and answer:
+The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused.` with the gate's question and the commands that answer it, and returns. Read the plan and answer:
 
 ```bash
 archon workflow attention                       # paused runs that need you, with their IDs

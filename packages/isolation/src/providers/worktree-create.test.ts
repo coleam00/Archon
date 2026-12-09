@@ -1417,6 +1417,16 @@ describe('file copying', () => {
     }
   );
 
+  test('refuses an entry that names this checkout through its parent, before any git work', async () => {
+    const error = await rejection(
+      withConfig({ copyFiles: ['.env', '../repo'] }).create(issueRequest)
+    );
+
+    expect(error.message).toContain('worktree.copyFiles.1 names the repository root');
+    expect(worktreeAdds()).toEqual([]);
+    expect(copyWorktreeFilesSpy).not.toHaveBeenCalled();
+  });
+
   test('does not fail worktree creation if file copying fails', async () => {
     copyWorktreeFilesSpy.mockRejectedValue(new Error('Copy failed'));
 

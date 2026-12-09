@@ -1,0 +1,12 @@
+// Refuses a `$n` placeholder built inside a `.map` or `Array.from` callback: an IN list in the
+// database layer takes its placeholders from sqlInList (sql-in-list.ts). Applied to
+// packages/core/src/db by biome.jsonc.
+language js
+
+or {
+  `$list.map($builder)`,
+  `Array.from($list, $builder)`
+} as $call where {
+  $builder <: r"(?s).*`\$\$\{.*",
+  register_diagnostic(span=$call, message="Build IN-list placeholders with sqlInList(params, values) from sql-in-list.ts.")
+}

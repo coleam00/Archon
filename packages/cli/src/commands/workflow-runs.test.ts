@@ -61,6 +61,8 @@ describe('workflowRunsCommand', () => {
         workflow_name: 'work',
         status: 'failed',
         metadata: {},
+        user_message: '',
+        start_origin: null,
         started_at: new Date(),
         completed_at: new Date(),
         active_nodes: [],
@@ -531,6 +533,8 @@ describe('workflowRunsCommand', () => {
       runs: [
         {
           id: 'r1-contradictory',
+          user_message: '',
+          start_origin: null,
           workflow_name: 'review',
           status: 'completed',
           outcome: 'failed',
@@ -563,6 +567,8 @@ describe('workflowRunsCommand', () => {
       runs: [
         {
           id: 'r1-queued',
+          user_message: '',
+          start_origin: null,
           workflow_name: 'review',
           status: 'running',
           active_nodes: ['plan', 'review'],
@@ -601,6 +607,8 @@ describe('workflowRunsCommand', () => {
         status: 'running',
         item_id: itemId,
         parent_run_id: null,
+        user_message: '',
+        start_origin: null,
         active_nodes: [],
         queued_nodes: [],
         started_at: new Date(),
@@ -688,6 +696,71 @@ describe('workflowRunsCommand', () => {
         expect(warn.mock.calls[0]?.[0]).toMatchObject({ runId: 'run-fail' });
       } finally {
         warn.mockRestore();
+      }
+    });
+
+    it('names why a binding started a run with no message, and a hand run by its message', async () => {
+      const keys = Array.from({ length: 9 }, (_, n) => `acme/web#${String(n + 1)}`);
+      for (const [n, key] of keys.entries())
+        ITEMS[`lane-${String(n)}`] = { id: `lane-${String(n)}`, projectKey: 'acme', key };
+      try {
+        const lane = keys.map((_, n) =>
+          listedRun(`lane-r${String(n)}`, 'wiz-lane-research', `lane-${String(n)}`, {
+            start_origin: {
+              bindingId: 'wiz-lane-research',
+              cause: {
+                kind: 'receipt',
+                receiptId: `receipt-${String(n)}`,
+                sourceInstanceId: 'wiz-lane-research',
+              },
+            },
+          })
+        );
+        const { rows } = await listing([
+          ...lane,
+          listedRun('run-hand', 'assist', null, {
+            user_message: 'Fix the login redirect\nwith more detail below',
+          }),
+          listedRun('run-both', 'review', null, {
+            user_message: 'Retry the flaky build',
+            start_origin: {
+              bindingId: 'nightly',
+              cause: { kind: 'receipt', receiptId: 'r-y', sourceInstanceId: 'cron-nightly' },
+            },
+          }),
+          listedRun('run-noit', 'review', null, {
+            start_origin: {
+              bindingId: 'nightly',
+              cause: { kind: 'receipt', receiptId: 'r-x', sourceInstanceId: 'cron-nightly' },
+            },
+          }),
+          listedRun('run-next', 'review', null, {
+            start_origin: {
+              bindingId: 'after-plan',
+              cause: { kind: 'run_ended', runId: '1a2b3c4d-ffff', sourceInstanceId: 'after-plan' },
+            },
+          }),
+        ]);
+
+        const laneRows = keys.map((_, n) => rowOf(rows, `lane-r${String(n)}`));
+        expect(new Set(laneRows.map(row => row.replace(/\(.*\)$/, ''))).size).toBe(9);
+        for (const [n, row] of laneRows.entries()) {
+          expect(row).toContain(keys[n] ?? '');
+          // A trigger named like its binding is not repeated.
+          expect(row).toContain('wiz-lane-research · binding wiz-lane-research  (');
+        }
+        expect(rowOf(rows, 'run-hand')).toContain('assist · "Fix the login redirect"');
+        // A run with a message shows it, even when a binding started it.
+        expect(rowOf(rows, 'run-both')).toContain('review · "Retry the flaky build"');
+        expect(rowOf(rows, 'run-both')).not.toContain('binding');
+        expect(rowOf(rows, 'run-noit')).toContain(
+          'review · binding nightly · trigger cron-nightly'
+        );
+        expect(rowOf(rows, 'run-next')).toContain(
+          'review · binding after-plan · after run 1a2b3c4d ended'
+        );
+      } finally {
+        for (const n of keys.keys()) delete ITEMS[`lane-${String(n)}`];
       }
     });
 

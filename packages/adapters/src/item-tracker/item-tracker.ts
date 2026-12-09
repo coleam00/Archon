@@ -20,6 +20,7 @@ import {
   forgeOperationAuditSchema,
   repoRefSchema,
   temporaryErrorKinds,
+  type BodyStored,
   type ForgeResponse,
   type ForgeSubjectRef,
   type RepoRef,
@@ -81,30 +82,33 @@ export interface ItemTrackerForge {
     subject: ForgeSubjectRef;
     marker: string;
     body: string;
-  }): Promise<ForgeResponse>;
+  }): Promise<TrackerUpsert>;
+}
+
+/** The forge's answer to an upsert, with the host's verdict on how the comment body was stored. */
+export interface TrackerUpsert {
+  response: ForgeResponse;
+  bodyStored?: BodyStored;
 }
 
 /**
  * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
  * installed plugins and, from a source checkout, the bundled GitHub plugin. The config is
- * kept (`keptForgeConfig`): a host whose check or write was refused reads it again next
- * time, so a project's fixed config is picked up without a restart.
+ * kept (`keptForgeConfig`): a host whose check or write failed reads it again next time, so
+ * a project's fixed config is picked up without a restart.
  */
 export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
   const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv: env });
   return {
-    check: request =>
-      use(
-        request.host,
-        options => checkForgeAccess(request, options),
-        checked => checked.ok
-      ),
-    upsertComment: request =>
-      use(
-        request.subject.ref.repo.host,
-        async options => (await dispatchForge(request, options)).response,
-        response => response.ok
-      ),
+    check: request => use(request.host, options => checkForgeAccess(request, options)),
+    upsertComment: async request => {
+      const { response, bodyStored } = await use(request.subject.ref.repo.host, async options => {
+        const { response, audit } = await dispatchForge(request, options);
+        // The memo judges a write by the forge's answer.
+        return { ok: response.ok, response, bodyStored: audit.bodyStored };
+      });
+      return { response, ...(bodyStored ? { bodyStored } : {}) };
+    },
   };
 }
 
@@ -125,6 +129,11 @@ export interface TrackerWrite {
   marker: string;
 }
 
+/** A comment a pass wrote; `bodyStored: "differently"` when the forge rewrote its body. */
+export interface TrackerPostedWrite extends TrackerWrite {
+  bodyStored?: BodyStored;
+}
+
 /** A comment a pass owed and did not write; `retried` when a later pass tries it again. */
 export interface TrackerMissedWrite extends TrackerWrite {
   errorKind: string;
@@ -133,7 +142,7 @@ export interface TrackerMissedWrite extends TrackerWrite {
 
 /** What one pass did for one tracked project. */
 export type TrackerPassReport = { project: string } & (
-  | { outcome: 'scanned'; posted: TrackerWrite[]; notPosted: TrackerMissedWrite[] }
+  | { outcome: 'scanned'; posted: TrackerPostedWrite[]; notPosted: TrackerMissedWrite[] }
   /** Another process runs the project's pass; it was asked for one more when requested. */
   | { outcome: 'held'; heldBy: ProcessOwner; since: string }
   | ({ outcome: 'misconfigured' } & TrackerProblem)
@@ -156,7 +165,7 @@ type Tracked = {
 
 /** The writes of one pass over one project. */
 export interface PassWrites {
-  posted: TrackerWrite[];
+  posted: TrackerPostedWrite[];
   notPosted: TrackerMissedWrite[];
 }
 
@@ -241,9 +250,24 @@ export class ItemTracker {
       this.now() - tracked.checkedAt < RECHECK_MS
     )
       return tracked;
-    const next = await this.settle(tracked.project, tracked.destination, tracked.problem);
-    this.tracked = this.tracked.map(entry => (entry === tracked ? next : entry));
-    return next;
+    const replace = (next: Tracked): Tracked => {
+      this.tracked = this.tracked.map(entry => (entry === tracked ? next : entry));
+      return next;
+    };
+    try {
+      return replace(await this.settle(tracked.project, tracked.destination, tracked.problem));
+    } catch (err) {
+      // The forge check passed and the baseline did not commit. The check time is still
+      // recorded, so the project is checked again after `RECHECK_MS`, not on every pass.
+      replace({
+        project: tracked.project,
+        destination: tracked.destination,
+        state: 'misconfigured',
+        problem: { errorKind: 'activation_failed' },
+        checkedAt: this.now(),
+      });
+      throw err;
+    }
   }
 
   /** The vendor's text is never kept: a thrown check returns only its name and code. */
@@ -485,17 +509,17 @@ export class ItemTracker {
       writes.notPosted.push({ ...written, errorKind: refusedKind, retried: false });
       return false;
     }
-    const response = await this.upsert(tracked, subject, comment);
+    const { response, bodyStored } = await this.upsert(tracked, subject, comment);
     if (!response.ok) {
       const retried = this.reportFailure(tracked, item.itemId, write, response);
       writes.notPosted.push({ ...written, errorKind: response.error.kind, retried });
       return false;
     }
     this.log.info(
-      { destination: tracked.destination, itemId: item.itemId },
+      { destination: tracked.destination, itemId: item.itemId, bodyStored },
       'item_tracker.comment_written'
     );
-    writes.posted.push(written);
+    writes.posted.push({ ...written, ...(bodyStored ? { bodyStored } : {}) });
     return true;
   }
 
@@ -503,7 +527,7 @@ export class ItemTracker {
     tracked: Tracked,
     subject: ForgeSubjectRef,
     { marker, body }: TrackerComment
-  ): Promise<ForgeResponse> {
+  ): Promise<TrackerUpsert> {
     const operationId = randomUUID();
     try {
       return await this.forge.upsertComment({
@@ -520,9 +544,11 @@ export class ItemTracker {
         'item_tracker.dispatch_failed'
       );
       return {
-        operationId,
-        ok: false,
-        error: { kind: 'process_failed', message: 'forge dispatch threw' },
+        response: {
+          operationId,
+          ok: false,
+          error: { kind: 'process_failed', message: 'forge dispatch threw' },
+        },
       };
     }
   }

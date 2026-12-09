@@ -244,16 +244,18 @@ mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mock(() => Promise.resolve({})),
 }));
 
-// Command handler mock
-const mockHandleCommand = mock<typeof CommandHandler.handleCommand>(() =>
-  Promise.resolve({ message: '', modified: false, success: true })
-);
+// Routing reads the real chat command table, and the real handler runs unless a
+// test stubs a reply; only parsing is replaced.
+const realCommandHandler = await import('../handlers/command-handler');
+const realHandleCommand = realCommandHandler.handleCommand;
+const mockHandleCommand = mock(realHandleCommand);
 const mockParseCommand = mock<typeof CommandHandler.parseCommand>((message: string) => {
   const parts = message.split(/\s+/);
   return { command: parts[0].substring(1), args: parts.slice(1) };
 });
 
 mock.module('../handlers/command-handler', () => ({
+  ...realCommandHandler,
   handleCommand: mockHandleCommand,
   parseCommand: mockParseCommand,
 }));
@@ -705,7 +707,8 @@ function clearAllMocks(): void {
   mockUpdateSession.mockClear();
   mockDeactivateSession.mockClear();
   mockTransitionSession.mockClear();
-  mockHandleCommand.mockClear();
+  mockHandleCommand.mockReset();
+  mockHandleCommand.mockImplementation(realHandleCommand);
   mockParseCommand.mockClear();
   mockGetAgentProvider.mockClear();
   mockGetProviderCapabilities.mockClear();
@@ -797,6 +800,33 @@ describe('orchestrator-agent handleMessage', () => {
       );
       expect(mockDiscoverWorkflows).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).toHaveBeenCalled();
+    });
+
+    test('routes every in-conversation chat command to the command handler, not the agent', async () => {
+      const commands = realCommandHandler.CHAT_COMMANDS.filter(c => c.phase === 'conversation');
+      expect(commands.map(c => c.name)).toContain('commands');
+      mockHandleCommand.mockResolvedValue({ success: true, message: 'handled' });
+
+      for (const { name } of commands) {
+        mockHandleCommand.mockClear();
+        await handleMessage(platform, 'chat-456', `/${name}`, { actor: operator });
+        expect(mockHandleCommand).toHaveBeenCalledWith(
+          expect.anything(),
+          `/${name}`,
+          operator,
+          platform
+        );
+      }
+      expect(mockGetAgentProvider).not.toHaveBeenCalled();
+    });
+
+    test('runs /detach-project before any conversation row is created', async () => {
+      await handleMessage(platform, 'chat-456', '/detach-project "my-app"', { actor: operator });
+
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      expect(mockHandleCommand).not.toHaveBeenCalled();
+      expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+      expect(mockGetAgentProvider).not.toHaveBeenCalled();
     });
 
     test('non-deterministic commands go to AI orchestrator', async () => {

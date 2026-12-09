@@ -12,8 +12,10 @@ type PullRequestHead = Pick<PullRequestData['head'], 'ref' | 'sha'> & {
   repo: Pick<NonNullable<PullRequestData['head']['repo']>, 'full_name'> | null;
 };
 
-/** The Octokit REST surface the conversational adapter calls. */
+/** The Octokit REST and GraphQL surface the conversational adapter calls. */
 export interface GitHubApi {
+  /** Octokit's GraphQL call. Its response is untyped: the caller owns the query's shape. */
+  graphql(query: string, parameters: Record<string, unknown>): Promise<unknown>;
   rest: {
     issues: {
       createComment(args: CreateCommentArgs): Promise<unknown>;

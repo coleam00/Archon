@@ -539,7 +539,11 @@ function resumeRefused(c: Context, refusal: ResumeRefusal): Response {
   const holderRunId = refusalHolder(refusal);
   const body: ResumeWorkflowRunError = {
     error: refusal.message,
-    refusal: { kind: refusal.kind, ...(holderRunId === undefined ? {} : { holderRunId }) },
+    refusal: {
+      kind: refusal.kind,
+      ...(holderRunId === undefined ? {} : { holderRunId }),
+      ...(refusal.kind === 'held' ? { holds: [...refusal.holds] } : {}),
+    },
   };
   return c.json(body, RESUME_REFUSAL_STATUS[refusal.kind]);
 }

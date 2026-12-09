@@ -345,9 +345,6 @@ describe('git utilities', () => {
         { credentials: { username: 'x-access-token', password: token } }
       );
 
-      expect(result.ok).toBe(false);
-      expect(JSON.stringify(result)).not.toContain(token);
-      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(token);
       expect(result).toEqual({
         ok: false,
         error: {

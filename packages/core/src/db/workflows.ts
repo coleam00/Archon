@@ -9,7 +9,11 @@ export {
   WorkflowResourceBusyError,
   type GateResolutionEvent,
 } from '@archon/workflows/store';
-export type { DashboardWorkflowRun, DashboardRunsResult } from '../schemas/workflow-run';
+export type {
+  DashboardWorkflowRun,
+  DashboardRunsResult,
+  ListedWorkflowRun,
+} from '../schemas/workflow-run';
 export {
   getWorkflowRun,
   getWorkflowRunsByIds,

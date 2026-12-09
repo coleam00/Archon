@@ -43,12 +43,12 @@ import {
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
-  readInstallHold,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
+import { readHoldCover } from './holds';
 import { drainAdmits } from './run-room';
 import { newStartRunLimitFact, runLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
@@ -75,8 +75,8 @@ export {
 } from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
-import { toHydratedTimestamp } from './timestamps';
-import { InstallHeldError, RunLimitError } from '@archon/workflows/store';
+import { toIsoTimestamp } from './timestamps';
+import { StartHeldError, RunLimitError } from '@archon/workflows/store';
 
 /** Start requests are the run holder's durable FIFO waiters for a resource slot. */
 async function admitExisting(
@@ -234,7 +234,11 @@ export async function admitPendingRun(input: {
       status: string;
       item_id: string | null;
       parent_run_id: string | null;
-    }>('SELECT status, item_id, parent_run_id FROM remote_agent_workflow_runs WHERE id = $1', [id]);
+      codebase_id: string | null;
+    }>(
+      'SELECT status, item_id, parent_run_id, codebase_id FROM remote_agent_workflow_runs WHERE id = $1',
+      [id]
+    );
     const status = run.rows[0]?.status;
     // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
@@ -242,9 +246,14 @@ export async function admitPendingRun(input: {
     const itemId = run.rows[0]?.item_id;
     const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
     const held = decideStart({
-      // A child belongs to a parent that already runs: the hold keeps it out of no slot, as the
+      // A child belongs to a parent that already runs: no hold keeps it out of a slot, as the
       // claim lets it through (`decideClaim`).
-      hold: topLevel ? await readInstallHold(query) : null,
+      holds: topLevel
+        ? await (await readHoldCover(query)).keeping({
+            codebaseId: run.rows[0]?.codebase_id ?? null,
+            itemId: itemId == null ? null : String(itemId),
+          })
+        : [],
       resource: {
         slot: await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
         launch,
@@ -254,8 +263,8 @@ export async function admitPendingRun(input: {
       // A sub-run of a counted tree passes.
       runLimit: await runLimitFact(query, id),
     });
-    // The hold and the limit are thrown: the caller waits for them, not for a resource.
-    if (held?.holds === 'install') throw new InstallHeldError(held.hold);
+    // Holds and the limit are thrown: the caller waits for them, not for a resource.
+    if (held?.holds === 'hold') throw new StartHeldError(held.by);
     if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
     if (held) return held;
     await query(
@@ -270,9 +279,10 @@ export async function admitPendingRun(input: {
 }
 
 /**
- * Admit this host's queued requests that fit the slot and the run limit; none under the hold.
- * One whose named branch was promised to another start while it waited goes back to
- * preparation, whose own admission refuses it on its receipt (`promisedBranch`).
+ * Admit this host's queued requests that fit the slot and the run limit; none a hold keeps
+ * (`resourceStartOccupancy` leaves those out of the queue). One whose named branch was
+ * promised to another start while it waited goes back to preparation, whose own admission
+ * refuses it on its receipt (`promisedBranch`).
  */
 export async function drainResourceStarts(options: {
   resource: string;
@@ -281,7 +291,6 @@ export async function drainResourceStarts(options: {
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
     const { capacity } = await lockResourceSlotForAdmission(query, options.resource);
-    if (await readInstallHold(query)) return [];
     const slot = await resourceStartOccupancy(query, options.resource, capacity);
     const decided: (ResourceStartDisposition | ReturnedQueuedStart)[] = [];
     for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
@@ -442,7 +451,7 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
     role: launchRunsStep(row.launch),
     resource: row.resource_key,
     hostId: row.host_id,
-    queuedAt: toHydratedTimestamp(row.created_at).toISOString(),
+    queuedAt: toIsoTimestamp(row.created_at),
     // Postgres returns COUNT(*) as a string.
     ahead: Number(row.ahead),
     blockedBy:
@@ -503,10 +512,14 @@ export async function completeStartBindingPreparation(
     const row = binding.rows[0];
     if (!row?.intent) return null;
     await lockAdmission(query);
-    const hold = await readInstallHold(query);
-    if (hold) {
+    // Read by key, so a held start writes no item: the item is written once it is admitted.
+    const holds = await (await readHoldCover(query)).keeping({
+      codebaseId: input.launch.run.codebase_id,
+      itemKey: await namedItemKey(query, input, row.item_key),
+    });
+    if (holds.length > 0) {
       await resetStartBindingPreparation(input, query);
-      return { status: 'held', hold };
+      return { status: 'held', holds };
     }
     // Thrown, so nothing is written here; the host records the refusal on the binding.
     const promised = await promisedBranch(query, input.launch);
@@ -556,13 +569,23 @@ async function namedItem(
   input: PreparedBindingInput,
   bindingItemKey: string | null
 ): Promise<{ id: string; key: string } | null> {
+  const key = await namedItemKey(query, input, bindingItemKey);
+  if (!key) return null;
+  return { id: await ensureItem(query, input.launch.run.codebase_id, key), key };
+}
+
+/** The key of the item `namedItem` writes, without writing it. */
+async function namedItemKey(
+  query: Query,
+  input: PreparedBindingInput,
+  bindingItemKey: string | null
+): Promise<string | null> {
+  if (bindingItemKey) return bindingItemKey;
   const receipt = await query<{ item_key: string | null }>(
     'SELECT item_key FROM remote_agent_start_receipts WHERE id = $1',
     [input.receiptId]
   );
-  const key = bindingItemKey ?? receipt.rows[0]?.item_key;
-  if (!key) return null;
-  return { id: await ensureItem(query, input.launch.run.codebase_id, key), key };
+  return receipt.rows[0]?.item_key ?? null;
 }
 
 export { failStartBindingPreparation } from './refused-preparation';
