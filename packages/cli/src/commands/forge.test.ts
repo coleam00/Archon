@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { sourceForgePlugins } from '@archon/forge/host-plugins';
 import { renderHelp } from '../help';
 import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
-import type { dispatchForge, ForgeOperationAudit } from '@archon/forge/dispatch';
+import { dispatchForge, type ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
   contentDigest,
   forgeAuditResponse,
@@ -470,6 +470,83 @@ test('new work-item mutations use file requests and record content-free verified
     for (const secret of ['Private title', 'Private body', 'Private description', marker])
       expect(JSON.stringify(audits)).not.toContain(secret);
   }
+});
+
+describe('a merge the forge refused as rate limited', () => {
+  const ref = { repo: { host: 'forge.example', path: 'a/b' }, number: 42 };
+  const retryAt = '2099-01-01T00:00:00.000Z';
+  /** `archon forge pr.merge` against a plugin that refuses the first merge as rate limited. */
+  async function merge(env: NodeJS.ProcessEnv) {
+    const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-limit-cli-')));
+    const calls = join(directory, 'calls');
+    const output: unknown[] = [];
+    const audits: ForgeOperationAudit[] = [];
+    const waits: number[] = [];
+    const code = await forgeCommand(
+      'pr.merge',
+      { data: JSON.stringify({ ref, method: 'squash', conditions: { head: 'headsha' } }) },
+      {
+        readConfig: async () => ({
+          scanPath: false,
+          plugins: [
+            {
+              plugin: 'mutator',
+              command: process.execPath,
+              args: [
+                join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts'),
+                ...['--mode', 'temporary', '--calls', calls, '--fail', '1'],
+                ...['--kind', 'rate_limited', '--outcome', 'refused', '--retry-at', retryAt],
+              ],
+            },
+          ],
+        }),
+        // The real dispatch, with a clock that puts the reset 30 minutes ahead and no sleep.
+        dispatch: (request, options) =>
+          dispatchForge(request, {
+            ...options,
+            now: () => Date.parse(retryAt) - 30 * 60_000,
+            sleep: async ms => {
+              waits.push(ms);
+            },
+          }),
+        env: { HOME: directory, ARCHON_HOME: directory, ...env },
+        write: async value => {
+          output.push(value);
+        },
+        audit: async value => {
+          audits.push(value);
+        },
+        recordMerge: async () => 'no_item',
+      }
+    );
+    return { code, output, audits, waits, calls: readFileSync(calls, 'utf8').length };
+  }
+
+  test('in a run, it is waited out and lands on the resend, with the wait recorded first', async () => {
+    const { code, output, audits, waits, calls } = await merge({ WORKFLOW_ID: 'limited-run' });
+    expect(code).toBe(0);
+    expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
+    expect(calls).toBe(2);
+    expect(waits).toEqual([30 * 60_000 + 2_000]);
+    // The refused attempt, with when it is resent, then the merge: same operation, two rows.
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({
+      operation: 'pr.merge',
+      result: { ok: false, error: { kind: 'rate_limited', retryAt } },
+      limitWait: { until: '2099-01-01T00:00:02.000Z' },
+    });
+    expect(audits[1]).toMatchObject({ operation: 'pr.merge', result: { ok: true } });
+    expect(audits[1].limitWait).toBeUndefined();
+    expect(audits[0].operationId).toBe(audits[1].operationId);
+  });
+
+  test('outside a run, the refusal is answered at once with its reset', async () => {
+    const { code, output, waits, calls } = await merge({ WORKFLOW_ID: '' });
+    expect(code).toBe(1);
+    expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
+  });
 });
 
 test('reviews retain bodies in stdout and digest them through the CLI audit boundary', async () => {

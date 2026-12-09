@@ -1,0 +1,103 @@
+/**
+ * When the host sends a forge call again. A call is repeated only when repeating is safe:
+ * a read that failed `unavailable`, and, for a run-owned caller, a call refused as
+ * `rate_limited` that applied nothing. A write is never repeated past any other failure.
+ */
+import type { z } from 'zod';
+import {
+  isMutationRequest,
+  type forgeOperationAuditSchema,
+  type ForgeMutationRequest,
+  type ForgeRequest,
+  type ForgeResponse,
+} from './operations';
+
+/** The longest the host waits out a rate limit: GitHub's primary window is one hour, plus skew. */
+const LIMIT_WAIT_CAP_MS = 65 * 60_000;
+/**
+ * The wait when the forge reported no reset: GitHub documents one minute for a secondary
+ * limit without a header. Up to as much again is added at random, so runs that share a
+ * token do not resend in lockstep.
+ */
+const LIMIT_BACKOFF_MS = 60_000;
+/** Added to a reported reset: `x-ratelimit-reset` has one-second granularity, and the host's clock can trail the forge's. */
+const LIMIT_RESEND_MARGIN_MS = 2_000;
+
+/**
+ * When the host may resend a call the forge refused as `rate_limited`, in epoch ms, or
+ * undefined when it must not. A refused call applied nothing, so it is the only unit proven
+ * safe to resend: a read, or a write whose `mutation.outcome` is `refused`. A write whose
+ * outcome is `outcome_unknown`, `verification_failed` or missing is never resent. A wait
+ * past {@link LIMIT_WAIT_CAP_MS} is not taken: the call fails at once with the refusal.
+ */
+function limitWaitUntil(
+  request: ForgeRequest,
+  response: ForgeResponse,
+  now: number
+): number | undefined {
+  if (response.ok || response.error.kind !== 'rate_limited') return undefined;
+  if (isMutationRequest(request) && response.mutation?.outcome !== 'refused') return undefined;
+  const reset =
+    response.error.retryAt === undefined
+      ? Number.NaN
+      : Date.parse(response.error.retryAt) + LIMIT_RESEND_MARGIN_MS;
+  const deadline = reset > now ? reset : now + LIMIT_BACKOFF_MS * (1 + Math.random());
+  return deadline - now > LIMIT_WAIT_CAP_MS ? undefined : deadline;
+}
+
+/** The waits before each repeat of a read; their count is the number of repeats. */
+const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+
+/**
+ * Run a read, repeating it from its start while it fails `unavailable`. A read changes
+ * nothing, so a repeat is safe. A `rate_limited` read is not repeated here: a few seconds
+ * never outlast a forge limit and each repeat spends the limited token; a run-owned caller
+ * waits it out instead ({@link limitWaitUntil}). The request type excludes every mutation,
+ * so a write cannot be passed here.
+ */
+export async function retryRead(
+  read: Exclude<ForgeRequest, ForgeMutationRequest>,
+  run: (read: Exclude<ForgeRequest, ForgeMutationRequest>) => Promise<ForgeResponse>,
+  sleep: (ms: number) => Promise<unknown>
+): Promise<{ response: ForgeResponse; retries: number }> {
+  for (let retries = 0; ; retries++) {
+    const response = await run(read);
+    const delay = READ_RETRY_DELAYS_MS[retries];
+    if (response.ok || response.error.kind !== 'unavailable' || delay === undefined)
+      return { response, retries };
+    await sleep(delay);
+  }
+}
+
+/**
+ * The answer to a call once any rate limit it hit is waited out: `first` itself, unless
+ * `onLimitWait` is given and {@link limitWaitUntil} allows a resend. Then the refused
+ * attempt is handed to `onLimitWait` before the wait (a wait it cannot record is not
+ * taken), and the result of one resend is the answer: a second refusal waits no more.
+ */
+export async function waitOutLimit<
+  R extends { response: ForgeResponse; audit: z.infer<typeof forgeOperationAuditSchema> },
+>(
+  request: ForgeRequest,
+  first: R,
+  options: {
+    onLimitWait?: (refused: R['audit']) => Promise<void>;
+    now?: () => number;
+    sleep?: (ms: number) => Promise<unknown>;
+  },
+  resend: () => Promise<R>
+): Promise<R> {
+  const { onLimitWait, now = Date.now, sleep = Bun.sleep } = options;
+  if (!onLimitWait) return first;
+  const deadline = limitWaitUntil(request, first.response, now());
+  if (deadline === undefined) return first;
+  try {
+    await onLimitWait({ ...first.audit, limitWait: { until: new Date(deadline).toISOString() } });
+  } catch {
+    // Not swallowed: the caller gets the refusal and records it as any answer, failing
+    // loudly there (`archon forge` exits 2) when the record still cannot be written.
+    return first;
+  }
+  await sleep(Math.max(0, deadline - now()));
+  return resend();
+}

@@ -418,8 +418,12 @@ else {
   const applied = (): unknown =>
     Object.hasOwn(appliedReplies, input.op) ? appliedReplies[input.op]() : editReply();
 
-  // `temporary`: each call adds a line to `--calls`; the first `--fail` of them fail.
+  // `temporary`: each call adds a line to `--calls`; the first `--fail` of them fail with
+  // `--kind`, a write with `--outcome` (default `outcome_unknown`), and `--retry-at` when given.
   const callsFile = args[args.indexOf('--calls') + 1];
+  const option = (name: string): string | undefined =>
+    args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  const retryAt = option('--retry-at');
   if (mode === 'temporary') appendFileSync(callsFile, '\n');
   if (
     mode === 'temporary' &&
@@ -429,14 +433,34 @@ else {
       JSON.stringify({
         operationId: input.operationId,
         ok: false,
-        error: { kind: args[args.indexOf('--kind') + 1], message: 'the forge is down' },
+        error: {
+          kind: args[args.indexOf('--kind') + 1],
+          message: 'the forge is down',
+          ...(retryAt ? { retryAt } : {}),
+        },
         ...(input.op === 'pr.view'
           ? {}
-          : { mutation: { op: input.op, target: ref, outcome: 'outcome_unknown' } }),
+          : {
+              mutation: {
+                op: input.op,
+                target: ref,
+                outcome: option('--outcome') ?? 'outcome_unknown',
+                ...(input.op === 'pr.merge'
+                  ? { merge: { method: input.method, conditions: input.conditions } }
+                  : {}),
+                ...(option('--outcome') === 'verification_failed'
+                  ? { leaveBehind: 'a merge that may have landed' }
+                  : {}),
+              },
+            }),
       })
     );
     process.exit(1);
-  } else if (mode === 'view-content' || mode === 'closed' || mode === 'temporary') {
+  } else if (
+    mode === 'view-content' ||
+    mode === 'closed' ||
+    (mode === 'temporary' && input.op === 'pr.view')
+  ) {
     process.stdout.write(
       JSON.stringify({
         operationId: input.operationId,

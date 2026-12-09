@@ -803,12 +803,15 @@ describe('temporary failures at the dispatch boundary', () => {
     op: 'pr.view',
     selector: { kind: 'number', ref },
   } satisfies ForgeRequest;
+  const in30 = '2026-12-09T12:30:00.000Z';
 
   /** Dispatch against a plugin whose first `fail` calls fail with `kind`. */
   async function temporary(
     request: ForgeRequest,
     fail: number,
-    kind = 'unavailable'
+    kind = 'unavailable',
+    extraArgs: string[] = [],
+    options: Parameters<typeof dispatchForge>[1] = {}
   ): Promise<{
     result: Awaited<ReturnType<typeof dispatchForge>>;
     calls: number;
@@ -831,6 +834,7 @@ describe('temporary failures at the dispatch boundary', () => {
               String(fail),
               '--kind',
               kind,
+              ...extraArgs,
             ],
           },
         ],
@@ -843,6 +847,7 @@ describe('temporary failures at the dispatch boundary', () => {
       sleep: async ms => {
         waits.push(ms);
       },
+      ...options,
     });
     return { result, calls: readFileSync(calls, 'utf8').length, waits };
   }
@@ -855,23 +860,137 @@ describe('temporary failures at the dispatch boundary', () => {
     expect(waits).toEqual([1_000]);
   });
 
-  test.each(['unavailable', 'rate_limited'])(
-    'a read that stays %s stops at the bound and names its operation and subject',
-    async kind => {
-      const { result, calls, waits } = await temporary(view, 99, kind);
-      expect(result.response).toEqual({
-        operationId: 'view-1',
+  test('a read that stays unavailable stops at the bound and names its operation and subject', async () => {
+    const { result, calls, waits } = await temporary(view, 99);
+    expect(result.response).toEqual({
+      operationId: 'view-1',
+      ok: false,
+      error: {
+        kind: 'unavailable',
+        message: 'the forge is down (pr.view on forge.example/a/b#42, retried 3 times)',
+      },
+    });
+    expect(result.audit.retries).toBe(3);
+    expect(calls).toBe(4);
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+  });
+
+  test('a rate-limited read is not repeated within seconds, and nothing waits without a run', async () => {
+    const { result, calls, waits } = await temporary(view, 99, 'rate_limited', [
+      '--retry-at',
+      in30,
+    ]);
+    expect(result.response).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt: in30 },
+    });
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
+  });
+
+  describe('a run-owned call waits out a rate limit and resends once', () => {
+    const now = Date.parse('2026-12-09T12:00:00.000Z');
+    /** Dispatch as a run would, recording what the host was told before it waited. */
+    async function limited(
+      request: ForgeRequest,
+      fail: number,
+      args: string[],
+      onLimitWait?: (refused: Awaited<ReturnType<typeof dispatchForge>>['audit']) => Promise<void>
+    ) {
+      const told: Awaited<ReturnType<typeof dispatchForge>>['audit'][] = [];
+      const run = await temporary(request, fail, 'rate_limited', args, {
+        now: () => now,
+        onLimitWait:
+          onLimitWait ??
+          (async refused => {
+            told.push(refused);
+          }),
+      });
+      return { ...run, told };
+    }
+
+    test('a refused merge waits until the reported reset and lands on the resend', async () => {
+      const { result, calls, waits, told } = await limited(merge, 1, [
+        '--outcome',
+        'refused',
+        '--retry-at',
+        in30,
+      ]);
+      expect(result.response).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
+      expect(calls).toBe(2);
+      expect(waits).toEqual([30 * 60_000 + 2_000]);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({
+        operationId: 'merge',
+        result: { ok: false, error: { kind: 'rate_limited', retryAt: in30 } },
+        limitWait: { until: new Date(now + 30 * 60_000 + 2_000).toISOString() },
+      });
+    });
+
+    test.each(['outcome_unknown', 'verification_failed'])(
+      'a rate-limited write whose outcome is %s is not resent',
+      async outcome => {
+        const { result, calls, waits, told } = await limited(merge, 1, [
+          '--outcome',
+          outcome,
+          '--retry-at',
+          in30,
+        ]);
+        expect(result.response).toMatchObject({ ok: false, mutation: { outcome } });
+        expect(calls).toBe(1);
+        expect(waits).toEqual([]);
+        expect(told).toEqual([]);
+      }
+    );
+
+    test('a rate-limited read without a reset waits one to two minutes, once', async () => {
+      const { result, calls, waits } = await limited(view, 1, []);
+      expect(result.response).toMatchObject({ ok: true });
+      expect(calls).toBe(2);
+      expect(waits).toHaveLength(1);
+      expect(waits[0]).toBeGreaterThanOrEqual(60_000);
+      expect(waits[0]).toBeLessThanOrEqual(120_000);
+    });
+
+    test('a reset past the cap fails at once with the reset', async () => {
+      const late = new Date(now + 66 * 60_000).toISOString();
+      const { result, calls, waits } = await limited(view, 1, ['--retry-at', late]);
+      expect(result.response).toMatchObject({
         ok: false,
-        error: {
-          kind,
-          message: 'the forge is down (pr.view on forge.example/a/b#42, retried 3 times)',
+        error: { kind: 'rate_limited', retryAt: late },
+      });
+      expect(calls).toBe(1);
+      expect(waits).toEqual([]);
+    });
+
+    test('a wait that cannot be recorded is not taken', async () => {
+      const { result, calls, waits } = await limited(view, 1, ['--retry-at', in30], async () => {
+        throw new Error('the store is down');
+      });
+      expect(result.response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
+      expect(calls).toBe(1);
+      expect(waits).toEqual([]);
+    });
+
+    test('a second refusal is the answer, with no second wait', async () => {
+      const { result, calls, waits, told } = await limited(view, 2, ['--retry-at', in30]);
+      expect(result.response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
+      expect(calls).toBe(2);
+      expect(waits).toHaveLength(1);
+      expect(told).toHaveLength(1);
+    });
+
+    test('an unavailable read keeps its short repeats', async () => {
+      const { result, waits } = await temporary(view, 1, 'unavailable', [], {
+        now: () => now,
+        onLimitWait: async () => {
+          throw new Error('not called');
         },
       });
-      expect(result.audit.retries).toBe(3);
-      expect(calls).toBe(4);
-      expect(waits).toEqual([1_000, 2_000, 4_000]);
-    }
-  );
+      expect(result.response).toMatchObject({ ok: true });
+      expect(waits).toEqual([1_000]);
+    });
+  });
 
   test('a mutation that fails temporarily runs once and keeps its outcome', async () => {
     const { result, calls, waits } = await temporary(edit, 99);
