@@ -208,7 +208,7 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     expect(await readFile(f.configPath, 'utf8')).toBe(config);
   });
 
-  test('PAT helper cleanup follows the server GitHub auth mode for every App/PAT combination', async () => {
+  test('PAT helper cleanup follows the server App credentials for every App/PAT/webhook combination', async () => {
     const names = [
       'GITHUB_APP_ID',
       'GITHUB_APP_PRIVATE_KEY',
@@ -221,7 +221,9 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     function expectAgreement(env: NodeJS.ProcessEnv) {
       f.git('config', '--global', '--replace-all', helperKey, patHelper);
       f.start(env);
-      const kind = selectGitHubAuthMode(env).kind;
+      // The server's App credentials ignore WEBHOOK_SECRET, which gates only the webhook
+      // adapter: they are selectGitHubAuthMode's App decision with the secret taken as set.
+      const kind = selectGitHubAuthMode({ ...env, WEBHOOK_SECRET: 'set' }).kind;
       expect(f.helpers(), `${kind}: ${JSON.stringify(env)}`).toEqual(
         kind === 'app' ? [] : [patHelper]
       );
