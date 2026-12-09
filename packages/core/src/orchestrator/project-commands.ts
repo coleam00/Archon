@@ -10,7 +10,6 @@ import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import * as commandHandler from '../handlers/command-handler';
 import { deleteProject, projectRemovalRefusalOf } from '../operations/project-delete';
 import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
@@ -134,7 +133,7 @@ function ambiguousRegistration(
  * Updates the path for an existing registered project.
  */
 export async function handleUpdateProject(message: string): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 2) {
     return 'Usage: /update-project <id|name> <new-path>';
   }
@@ -191,7 +190,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
  * refusing while something holds one of them.
  */
 export async function handleRemoveProject(message: string): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return 'Usage: /remove-project <id|name>';
   }
@@ -234,7 +233,7 @@ export async function handleSetProject(
   message: string,
   conversation: Conversation
 ): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return 'Usage: /setproject <id|name>';
   }

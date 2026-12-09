@@ -304,7 +304,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     // a busy resource.
     case 'item_held':
     case 'checkout_held':
-    case 'install_held':
+    case 'held':
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':

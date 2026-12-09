@@ -1,0 +1,333 @@
+/**
+ * Holds on a project or an item, and allows through them, on both SQL stores, at each
+ * admission boundary: a binding start once prepared, the drain of queued starts, a hand
+ * start's claim and slot, and the resume of a failed run. Called from each backend's
+ * conformance test with its harness factory.
+ */
+import { expect, test } from 'bun:test';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import { HoldRefusedError, StartHeldError, type IWorkflowStore } from '@archon/workflows/store';
+import type { HoldTarget } from '@archon/workflows/schemas/hold';
+import {
+  CONFORMANCE_CONVERSATION_ID,
+  resourceStartFixtures,
+  type WorkflowStoreHarness,
+} from '@archon/workflows/store-conformance';
+import type { IDatabase } from './adapters/types';
+
+type Harness = WorkflowStoreHarness & { db: IDatabase };
+const byCli = { via: 'cli', by: null, fromRun: null } as const;
+const INSTALL: HoldTarget = { scope: 'install' };
+
+/** A registered project: its key, and launches of starts in it. */
+async function project(db: IDatabase, name: string) {
+  const id = crypto.randomUUID();
+  const cwd = `/holds/${name}`;
+  await db.query('INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, $2, $3)', [
+    id,
+    name,
+    cwd,
+  ]);
+  return {
+    id,
+    key: projectKeyForCodebase({ name, default_cwd: cwd }, cwd),
+    launch: resourceStartFixtures(id, CONFORMANCE_CONVERSATION_ID).launch,
+  };
+}
+type Project = Awaited<ReturnType<typeof project>>;
+
+/** A binding start on `item` of `site`, accepted and not prepared yet. */
+async function fire(store: IWorkflowStore, item: string, resource = 'pool'): Promise<string> {
+  const receiptId = crypto.randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'holds',
+      deliveryId: null,
+      contentDigest: receiptId,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+      itemKey: item,
+    },
+    outcome: 'matched',
+    bindings: [
+      {
+        bindingId: 'stage',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource,
+        capacity: 1,
+        overlap: 'queue',
+        launch: {
+          cwd: '/holds',
+          workflowName: 'stage',
+          inputs: {},
+          isolation: { kind: 'in-place' },
+        },
+      },
+    ],
+  });
+  return receiptId;
+}
+
+/** Prepare the receipt's binding in `site`, as a host's drain does; its disposition. */
+async function prepare(store: IWorkflowStore, receiptId: string, site: Project) {
+  const identity = { receiptId, bindingId: 'stage', ownerId: crypto.randomUUID() };
+  expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+  return store.completeStartBindingPreparation({ ...identity, launch: site.launch() });
+}
+
+/** A binding start on `item` in `site`, accepted and prepared at once. */
+async function start(store: IWorkflowStore, site: Project, item: string, resource = 'pool') {
+  return prepare(store, await fire(store, item, resource), site);
+}
+
+const holdOn = (store: IWorkflowStore, target: HoldTarget, setBy = 'operator') =>
+  store.setHold({ target, setBy, reason: null });
+
+export function describeHoldConformance(makeHarness: () => Promise<Harness>): void {
+  const withStore = async (body: (store: IWorkflowStore, db: IDatabase) => Promise<void>) => {
+    const harness = await makeHarness();
+    try {
+      await body(harness.store, harness.db);
+    } finally {
+      await harness.close();
+    }
+  };
+
+  test('a held project keeps its starts and not another project’s; the lift starts them', async () => {
+    await withStore(async (store, db) => {
+      const archon = await project(db, 'archon');
+      const sasha = await project(db, 'sasha');
+      const { hold } = await holdOn(store, { scope: 'project', projectKey: archon.key });
+
+      expect(await start(store, sasha, 'review-1')).toMatchObject({ status: 'admitted' });
+      const held = await fire(store, 'issue-1', 'other');
+      expect(await prepare(store, held, archon)).toEqual({ status: 'held', holds: [hold] });
+
+      expect(await store.liftHold({ scope: 'project', projectKey: archon.key })).toMatchObject({
+        lifted: 'hold',
+        hold,
+      });
+      expect(await prepare(store, held, archon)).toMatchObject({ status: 'admitted' });
+    });
+  });
+
+  test('a held work order keeps the new starts of its members at any depth, until the lift', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'orders');
+      const link = (from: string, to: string) =>
+        store.recordItemLink({
+          projectKey: site.key,
+          fromKey: from,
+          toKey: to,
+          kind: 'part_of',
+          ...byCli,
+        });
+      // Held before any member names it.
+      const order = { scope: 'item', projectKey: site.key, key: 'wo' } as const;
+      const { hold } = await holdOn(store, order);
+      await link('member', 'wo');
+      await link('task', 'member');
+
+      expect(await start(store, site, 'task', 'a')).toEqual({ status: 'held', holds: [hold] });
+      expect(await start(store, site, 'member', 'b')).toEqual({ status: 'held', holds: [hold] });
+      expect(await start(store, site, 'loose', 'c')).toMatchObject({ status: 'admitted' });
+      expect(await store.holdsKeeping({ projectKey: site.key, itemKey: 'task' })).toEqual([hold]);
+
+      await store.liftHold(order);
+      expect(await start(store, site, 'task', 'd')).toMatchObject({ status: 'admitted' });
+    });
+  });
+
+  test('a start two holds keep waits for both, and each read names the one still set', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'twice');
+      const item = { scope: 'item', projectKey: site.key, key: 'issue-2' } as const;
+      const scope = { scope: 'project', projectKey: site.key } as const;
+      const { hold: onItem } = await holdOn(store, item);
+      const { hold: onProject } = await holdOn(store, scope);
+      const receiptId = await fire(store, 'issue-2');
+      const both = await prepare(store, receiptId, site);
+      expect(both?.status === 'held' && both.holds.map(hold => hold.id).sort()).toEqual(
+        [onItem.id, onProject.id].sort()
+      );
+
+      await store.liftHold(item);
+      expect(await prepare(store, receiptId, site)).toEqual({
+        status: 'held',
+        holds: [onProject],
+      });
+      await store.liftHold(scope);
+      expect(await prepare(store, receiptId, site)).toMatchObject({ status: 'admitted' });
+    });
+  });
+
+  test('a queued start a hold keeps does not stall another project’s start behind it', async () => {
+    await withStore(async (store, db) => {
+      const archon = await project(db, 'archon');
+      const sasha = await project(db, 'sasha');
+      const holder = await start(store, sasha, 'holder');
+      if (holder?.status !== 'admitted') throw new Error('Expected the holder admitted');
+      const first = await start(store, archon, 'issue-1');
+      const second = await start(store, sasha, 'review-1');
+      expect([first?.status, second?.status]).toEqual(['queued', 'queued']);
+      const scope = { scope: 'project', projectKey: archon.key } as const;
+      await holdOn(store, scope);
+      await store.claimPendingWorkflowRun(holder.runId);
+      await store.completeWorkflowRun(holder.runId, { duration_ms: 1 });
+
+      if (second?.status !== 'queued') throw new Error('Expected the second start queued');
+      expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toMatchObject([
+        { status: 'admitted', requestId: second.requestId },
+      ]);
+      expect(await store.listHeldStarts()).toMatchObject([
+        { kind: 'queued', holds: [{ target: scope }] },
+      ]);
+      await store.liftHold(scope);
+      expect(await store.listHeldStarts()).toMatchObject([{ kind: 'queued', holds: [] }]);
+    });
+  });
+
+  test('a hand start, its slot and a failed run’s resume are held in a held project only', async () => {
+    await withStore(async (store, db) => {
+      const held = await project(db, 'held');
+      const free = await project(db, 'free');
+      const scope = { scope: 'project', projectKey: held.key } as const;
+      const failed = await store.createWorkflowRun({
+        workflow_name: 'hand',
+        user_message: '',
+        codebase_id: held.id,
+      });
+      await store.claimPendingWorkflowRun(failed.id);
+      await store.failWorkflowRun(failed.id, 'boom');
+      const paused = await store.createWorkflowRun({
+        workflow_name: 'hand',
+        user_message: '',
+        codebase_id: held.id,
+      });
+      await store.claimPendingWorkflowRun(paused.id);
+      await store.pauseWorkflowRun(paused.id, {
+        nodeId: 'review',
+        message: 'Choose',
+        type: 'approval',
+        pauseId: 'first',
+      });
+      const { hold } = await holdOn(store, scope);
+
+      const handId = crypto.randomUUID();
+      const hand = await store.createWorkflowRun({
+        id: handId,
+        workflow_name: 'hand',
+        user_message: '',
+        codebase_id: held.id,
+      });
+      const refused = await store.claimPendingWorkflowRun(hand.id).catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(StartHeldError);
+      expect((refused as StartHeldError).holds).toEqual([hold]);
+      const slot = held.launch(handId);
+      await expect(
+        store.admitPendingRun({ resource: 'hand', capacity: 1, launch: slot })
+      ).rejects.toBeInstanceOf(StartHeldError);
+      await expect(store.resumeWorkflowRun(failed.id)).rejects.toBeInstanceOf(StartHeldError);
+      // A paused run continuing is not a start.
+      expect((await store.resumeWorkflowRun(paused.id)).status).toBe('running');
+
+      const other = await store.createWorkflowRun({
+        workflow_name: 'hand',
+        user_message: '',
+        codebase_id: free.id,
+      });
+      expect(await store.claimPendingWorkflowRun(other.id)).toMatchObject({ status: 'running' });
+
+      await store.liftHold(scope);
+      expect(
+        await store.admitPendingRun({ resource: 'hand', capacity: 1, launch: slot })
+      ).toBeNull();
+      expect((await store.resumeWorkflowRun(failed.id)).status).toBe('running');
+    });
+  });
+
+  test('an allow lets a project through the install hold, and ends with that hold', async () => {
+    await withStore(async (store, db) => {
+      const archon = await project(db, 'archon');
+      const sasha = await project(db, 'sasha');
+      const allowSasha = { scope: 'project', projectKey: sasha.key } as const;
+      const { hold } = await holdOn(store, INSTALL);
+      const { allows } = await store.allowHold({
+        target: allowSasha,
+        setBy: 'lead',
+        reason: 'reviews',
+      });
+      expect(allows).toMatchObject([{ target: allowSasha, excepts: hold, reason: 'reviews' }]);
+
+      expect(await start(store, sasha, 'review-1', 'a')).toMatchObject({ status: 'admitted' });
+      expect(await start(store, archon, 'issue-1', 'b')).toEqual({ status: 'held', holds: [hold] });
+
+      expect(await store.liftHold(INSTALL)).toMatchObject({ lifted: 'hold', hold, allows });
+      expect((await store.listHolds()).allows).toEqual([]);
+      // A new install hold is another hold: the allow of the old one does not carry over.
+      const { hold: again } = await holdOn(store, INSTALL);
+      expect(await start(store, sasha, 'review-2', 'c')).toEqual({
+        status: 'held',
+        holds: [again],
+      });
+    });
+  });
+
+  test('an item allowed through its project’s hold runs, with its members; the rest wait', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'archon');
+      const scope = { scope: 'project', projectKey: site.key } as const;
+      const { hold } = await holdOn(store, scope);
+      const allowed = { scope: 'item', projectKey: site.key, key: 'hotfix' } as const;
+      await store.allowHold({ target: allowed, setBy: 'lead', reason: null });
+      await store.recordItemLink({
+        projectKey: site.key,
+        fromKey: 'part',
+        toKey: 'hotfix',
+        kind: 'part_of',
+        ...byCli,
+      });
+
+      expect(await start(store, site, 'hotfix', 'a')).toMatchObject({ status: 'admitted' });
+      expect(await start(store, site, 'part', 'b')).toMatchObject({ status: 'admitted' });
+      expect(await start(store, site, 'other', 'c')).toEqual({ status: 'held', holds: [hold] });
+
+      // Lifting the allow holds the item again; lifting the hold would have ended the allow.
+      expect(await store.liftHold(allowed)).toMatchObject({ lifted: 'allow' });
+      expect(await start(store, site, 'hotfix', 'd')).toEqual({ status: 'held', holds: [hold] });
+    });
+  });
+
+  test('an allow needs a broader hold, and a scope is held or allowed, not both', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'scopes');
+      const scope = { scope: 'project', projectKey: site.key } as const;
+      const item = { scope: 'item', projectKey: site.key, key: 'issue-1' } as const;
+      const refusal = (call: Promise<unknown>) =>
+        call.then(
+          () => undefined,
+          (error: unknown) => (error instanceof HoldRefusedError ? error.code : error)
+        );
+      expect(await refusal(store.allowHold({ target: scope, setBy: 'x', reason: null }))).toBe(
+        'not_held'
+      );
+      // A hold on the item itself is not broader than the item.
+      await holdOn(store, item);
+      expect(await refusal(store.allowHold({ target: item, setBy: 'x', reason: null }))).toBe(
+        'held'
+      );
+      await store.liftHold(item);
+      await holdOn(store, scope);
+      await store.allowHold({ target: item, setBy: 'x', reason: null });
+      expect(await refusal(holdOn(store, item))).toBe('allowed');
+      expect(await store.allowHold({ target: item, setBy: 'x', reason: null })).toMatchObject({
+        alreadySet: true,
+      });
+      expect((await store.listHolds()).allows).toHaveLength(1);
+    });
+  });
+}

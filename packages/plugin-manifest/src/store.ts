@@ -22,6 +22,7 @@ import {
   describeIssues,
   isPluginId,
   isMaintainedProviderPlugin,
+  pluginExecutableFile,
   pluginReceiptSchema,
   providerReceiptSchema,
   type PluginReceipt,
@@ -184,7 +185,7 @@ function incompatibleProviderReceipt(
   const command = maintained
     ? `archon provider add ${descriptor.id}`
     : `archon plugin update ${id}`;
-  const fileName = provider.manifest.executable + (process.platform === 'win32' ? '.exe' : '');
+  const fileName = pluginExecutableFile(provider.manifest, process.platform);
   const executable = join(pluginsDir, fileName);
   const upgradeable = isOlderMaintainedProviderReceipt(provider, fileName);
   const repair =

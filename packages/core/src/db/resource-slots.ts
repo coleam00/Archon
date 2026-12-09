@@ -11,13 +11,12 @@ import {
 } from '@archon/workflows/resource-start-store';
 import {
   preparedWorkflowLaunchSchema,
-  type InstallHold,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
+import { readHoldCover } from './holds';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
  *
@@ -44,6 +43,7 @@ import { loadResourceCapacities, loadRunLimit } from '../config/concurrency-conf
 import { getDatabase, getDatabaseType, getDialect } from './connection';
 import { normalizeMetadata } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
+import { sqlInList } from './sql-in-list';
 import {
   isOwnerProvablyGone,
   parseProcessOwner,
@@ -113,24 +113,6 @@ export async function liveItemRuns(
     status: row.status,
     admitted: Boolean(row.admitted),
   }));
-}
-
-// One hold per install. The key leaves room for a scoped hold without a table change.
-export const INSTALL_HOLD_ID = 'install';
-
-interface InstallHoldRow {
-  set_by: string;
-  set_at: string | Date;
-}
-
-export async function readInstallHold(query: TransactionQuery): Promise<InstallHold | null> {
-  const row = (
-    await query<InstallHoldRow>(
-      'SELECT set_by, set_at FROM remote_agent_install_hold WHERE id = $1',
-      [INSTALL_HOLD_ID]
-    )
-  ).rows[0];
-  return row ? { setBy: row.set_by, setAt: toIsoTimestamp(row.set_at) } : null;
 }
 
 /**
@@ -542,11 +524,19 @@ export async function resourceStartOccupancy(
       }
     });
   const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
+  // A queued start a hold keeps is out of the queue while it does: it is neither admitted nor
+  // ahead of a start no hold keeps, so a held project does not stall another on the resource.
+  const cover = await readHoldCover(query);
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
   for (const row of queued.rows) {
     try {
-      queue.push(parseQueuedResourceStart(row, resource));
+      const start = parseQueuedResourceStart(row, resource);
+      const holds = await cover.keeping({
+        codebaseId: start.launch.run.codebase_id,
+        itemId: start.itemId,
+      });
+      if (holds.length === 0) queue.push(start);
     } catch (error) {
       if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
       queueError = new Error(`Invalid queued request '${String(row.id)}'`, { cause: error });
@@ -609,7 +599,8 @@ export async function listSlotOccupancy(
 ): Promise<ReadonlyMap<string, { capacity: number; held: number }>> {
   const slots = new Map<string, { capacity: number; held: number }>();
   if (resources.length === 0) return slots;
-  const named = resources.map((_, index) => `$${String(index + 1)}`).join(', ');
+  const params: unknown[] = [];
+  const named = sqlInList(params, resources);
   const result = await getDatabase().query<{
     resource_key: string;
     capacity: number;
@@ -620,7 +611,7 @@ export async function listSlotOccupancy(
               WHERE h.resource_key = s.resource_key AND h.holder_kind = 'run'
                 AND ${liveRunHolderCondition('h')}) AS held
        FROM remote_agent_resource_slots s WHERE s.resource_key IN (${named})`,
-    [...resources]
+    params
   );
   for (const row of result.rows)
     slots.set(row.resource_key, { capacity: Number(row.capacity), held: Number(row.held) });

@@ -6,7 +6,7 @@
  */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
-import { recordedStartWait, runStartWait, type StartWait } from '../lib/start-wait';
+import { knownStartWait, recordedStartWait, runStartWait, type StartWait } from '../lib/start-wait';
 import { runDetailPath, type Run } from '../primitives/run';
 import { useBoardItems } from '../factory/useBoardItems';
 
@@ -19,7 +19,8 @@ export function StartWaitNote({
 }): ReactElement | null {
   const { projectId, startWait } = run;
   if (run.waitingToStart !== true || projectId === null) return null;
-  if (startWait != null)
+  // A kind a newer binary recorded that this console cannot word falls back to the item read.
+  if (startWait != null && knownStartWait(startWait.kind))
     return (
       <WaitText wait={recordedStartWait(startWait)} projectId={projectId} className={className} />
     );

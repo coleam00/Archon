@@ -67,7 +67,7 @@ const runWorkflowRoute = createRoute({
     'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
-    'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the ' +
+    "return HTTP 400 before queuing; an ambiguous prefix's error names up to five matching run IDs, newest first, and counts the rest. Execution rechecks targets after queuing. If the " +
     'conversation holds a run of the same workflow that dispatch would continue, or several ' +
     'it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, ' +
     'and execution refuses it again before any of those runs is resumed. ' +

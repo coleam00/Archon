@@ -11,9 +11,7 @@ import { lstat, mkdir, readlink, stat, symlink, unlink } from 'fs/promises';
 import { dirname, join } from 'path';
 
 import { execFileAsync } from '@archon/git';
-import { createLogger } from '@archon/paths';
-
-import { isPathWithinRoot } from './worktree-copy';
+import { createLogger, isPathInside } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -70,15 +68,15 @@ async function linkWorktreeFile(
   worktreePath: string,
   entry: string
 ): Promise<boolean> {
-  if (!isPathWithinRoot(canonicalRepoPath, entry) || !isPathWithinRoot(worktreePath, entry)) {
+  const source = join(canonicalRepoPath, entry);
+  const destination = join(worktreePath, entry);
+  if (!isPathInside(canonicalRepoPath, source) || !isPathInside(worktreePath, destination)) {
     getLog().error(
-      { entry, canonicalRepoPath, worktreePath, reason: 'Link path escapes its root' },
+      { entry, canonicalRepoPath, worktreePath, reason: 'Link path is not inside its root' },
       'path_traversal_blocked'
     );
     return false;
   }
-  const source = join(canonicalRepoPath, entry);
-  const destination = join(worktreePath, entry);
 
   try {
     // Never replace what is already there: a checked-out path, an earlier link,

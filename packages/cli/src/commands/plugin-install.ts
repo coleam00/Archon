@@ -1,4 +1,4 @@
-import { isBinaryReceipt, type PluginReceipt } from '@archon/plugin-manifest';
+import { isBinaryReceipt, pluginExecutableFile, type PluginReceipt } from '@archon/plugin-manifest';
 import { scanReceipts, type BrokenReceipt } from '@archon/plugin-manifest/store';
 import { parsePluginRef, resolveSource, type PluginRef } from './plugin-source';
 import { brokenReceiptNote, type PluginEnvironment } from './plugin-common';
@@ -69,7 +69,7 @@ export async function installPlugin(
     source.kind !== 'workflow-pack' &&
     canUpgradeProvider(
       ref.id,
-      source.manifest.executable + ((env.platform ?? process.platform) === 'win32' ? '.exe' : ''),
+      pluginExecutableFile(source.manifest, env.platform ?? process.platform),
       broken
     )
   ) {

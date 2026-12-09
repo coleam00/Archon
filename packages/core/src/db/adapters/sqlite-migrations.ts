@@ -202,6 +202,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_install_hold_reason_column_failed',
+    apply: addInstallHoldReasonColumn,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
 
@@ -667,6 +673,13 @@ function addCompletedOutcomeColumn(db: Database): void {
 function addFilesRetiredAtColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('files_retired_at')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN files_retired_at TEXT');
+  }
+}
+
+// Why the install hold was set; see migrations/000_combined.sql.
+function addInstallHoldReasonColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_install_hold').has('reason')) {
+    db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN reason TEXT');
   }
 }
 
