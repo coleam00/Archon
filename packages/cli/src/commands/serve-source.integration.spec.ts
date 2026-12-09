@@ -46,7 +46,7 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        // Every App credential, not only the id: a host private key alone selects App mode.
+        // Any App credential the shell carries would make startup demand a full App config.
         ...Object.fromEntries(GITHUB_APP_CREDENTIAL_KEYS.map(key => [key, ''])),
         LOG_LEVEL: 'info',
         ARCHON_TELEMETRY_DISABLED: '1',

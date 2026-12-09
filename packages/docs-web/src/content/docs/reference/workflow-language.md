@@ -296,7 +296,7 @@ nodes:
 
 The node reads, in order:
 
-1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node.
+1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two, or a structured-output correction in it, continues after the failed attempt rather than from where round two started.
 2. **Otherwise, the run's item.** The newest session this workflow and node left on the run's item, in whichever run, is forked. The earlier run's session stays as it was, so two runs never append to one session. The node's path names it (`deliver.build` inside the group above), so a differently named node, or the same name in another workflow, never shares it.
 3. **Otherwise, a fresh session.** This includes a run with no item, and every run on the file store, which has no items. Inside a loop, such a node still continues between rounds.
 
@@ -2326,7 +2326,7 @@ and then removed from the definition, so nothing can fall back to an outer file'
 
 | Field | Composed behaviour |
 |---|---|
-| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes. A node's own value always wins. |
+| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes that reach a provider: agent and loop nodes, `loop_group` nodes, and an approval gate's rework turn. `persist_sessions` goes only to agent nodes outside a `loop_group` body that are not `context: same`, so a rework turn never gets it. A `bash:`, `script:` or other node that takes no AI turn gets none of them. A node's own value always wins. `archon validate` and the builder judge this same collapsed graph; a finding about a field that travelled tells you to change it at workflow level. |
 | `requires` | **Unions** into the composing workflow, so a missing capability refuses the run at invocation instead of failing mid-block. |
 | `inputs`, `returns` | **Consumed** by composition: `inputs:` validates the caller's `with:`, `returns:` selects `$includeId.output`. |
 | `returns.outcome` | **Owned by the workflow being run.** An included workflow's declaration does not propagate to its composer. A top-level composer may declare its own outcome in its own `returns:`; an include alias is rebound before that contract is validated. |

@@ -37,7 +37,7 @@ const descriptor = {
   id: 'slack',
   displayName: 'Fixture chat',
   version: '1',
-  capabilities: { defaultWorkflowDispatch: 'background', resultFooter: true, runEvents: true },
+  capabilities: { resultFooter: true, runEvents: true },
   policy: { workspaceRetention: 'age-based' },
   allowlist: { envVar: 'FIXTURE_ALLOWED' },
   workflowCommand: { prefix: '/fixture ' },

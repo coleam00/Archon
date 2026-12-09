@@ -22,7 +22,8 @@ platform messages. Maps messages to slash commands (via command-handler) or AI e
 the lazy logger pattern and MAX_BATCH constants.
 
 Read `packages/core/src/orchestrator/dispatch/isolation-resolver.ts` — `validateAndResolveIsolation` —
-and the top of `packages/core/src/orchestrator/dispatch/background.ts` — `dispatchBackgroundWorkflow`.
+and the top of `packages/core/src/orchestrator/dispatch/launch.ts` — `launchRun`, which every fresh
+workflow start from a conversation goes through, with its detached half in `detached-run.ts`.
 
 Read `packages/core/src/orchestrator/prompt-builder.ts` first 40 lines — how system prompts
 are assembled with codebase context.

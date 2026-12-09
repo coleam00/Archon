@@ -125,6 +125,9 @@ declare module 'archon:script' {
           readonly revision: string;
         } | {
           readonly kind: 'default_branch';
+        } | {
+          readonly kind: 'branch';
+          readonly name: string;
         };
       };
       readonly result: {
@@ -162,6 +165,36 @@ declare module 'archon:script' {
         };
         readonly branch: string | null;
         readonly revision: string;
+        readonly required?: {
+          readonly units: ReadonlyArray<{
+            readonly unit: {
+              readonly kind: 'check' | 'commit_status';
+              readonly id: string;
+              readonly name: string;
+            };
+            readonly nativeState: string;
+            readonly phase: 'pending' | 'running' | 'completed' | 'unknown';
+            readonly nativeResult: string | null;
+            readonly result: 'success' | 'failure' | 'neutral' | 'cancelled' | 'skipped' | 'timed_out' | 'action_required' | 'stale' | 'startup_failure' | 'unknown' | null;
+            readonly state: 'pending' | 'green' | 'red' | 'gated' | 'unknown';
+            readonly rerun?: {
+              readonly id: string;
+              readonly attempt: number;
+            } | null;
+          }>;
+          readonly summary: {
+            readonly state: 'none' | 'pending' | 'green' | 'red' | 'gated' | 'unknown';
+            readonly counts: {
+              readonly total: number;
+              readonly green: number;
+              readonly red: number;
+              readonly pending: number;
+              readonly gated: number;
+              readonly unknown: number;
+            };
+          };
+        } | null;
+        readonly requiredUnknownReason?: string | null;
         readonly approvalPending?: boolean | null;
         readonly runsPending?: boolean | null;
       };
