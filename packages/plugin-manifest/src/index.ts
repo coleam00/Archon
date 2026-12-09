@@ -323,3 +323,15 @@ export function describeIssues(error: z.ZodError): string {
 export function pluginReleaseAsset(executable: string, bunTarget: string): string {
   return releaseAsset(executable, bunTarget);
 }
+
+/**
+ * The file a plugin's executable is installed as on `platform`:
+ * `<executable>.exe` on Windows, `<executable>` elsewhere. Installers write
+ * it and loaders require a receipt to own exactly it.
+ */
+export function pluginExecutableFile(
+  manifest: { executable: string },
+  platform: NodeJS.Platform
+): string {
+  return platform === 'win32' ? `${manifest.executable}.exe` : manifest.executable;
+}

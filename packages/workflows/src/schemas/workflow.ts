@@ -358,7 +358,7 @@ export const workflowResultContractSchema = z.strictObject({
 
 export type WorkflowResultContract = z.infer<typeof workflowResultContractSchema>;
 
-const workflowDefinitionObjectSchema = workflowBaseSchema.extend({
+export const workflowDefinitionObjectSchema = workflowBaseSchema.extend({
   nodes: z.array(dagNodeSchema),
   /**
    * What the engine reads from the `returns:` node's output, from the object form of

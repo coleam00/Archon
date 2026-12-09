@@ -16,7 +16,7 @@ import { githubPages, githubRequest, location, type Fetch } from './api';
 import { applied, refused, unreadable, unverified, type Submit } from './mutation-outcome';
 
 import { namesRepository } from './api-url';
-import { readIssue, subjectRecord } from './workitems';
+import { firstLine, readIssue, subjectRecord } from './workitems';
 import { actor, userSchema } from './actor';
 
 const commentSchema = z.object({
@@ -79,6 +79,7 @@ export async function upsertComment(
       changed: false,
       ...subject,
       comment: commentRecord(ref, previous),
+      markerDigest: contentDigest(firstLine(previous.body)),
     });
   }
   submit('submitted');
@@ -126,7 +127,12 @@ export async function upsertComment(
       comment,
     });
   }
-  return applied(request, { changed: true, ...subject, comment });
+  return applied(request, {
+    changed: true,
+    ...subject,
+    comment,
+    markerDigest: contentDigest(firstLine(observed.body)),
+  });
 }
 
 export async function handleGithubWorkItemComments(

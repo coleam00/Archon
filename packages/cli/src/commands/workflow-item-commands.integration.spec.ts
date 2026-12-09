@@ -759,7 +759,7 @@ test.serial(
         await invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv))
       );
     const waiting = await seedEnded('item-waiting', 'stopped');
-    // A refused start needs someone whatever the item waits on.
+    // A stop that names a refused start waits on the blocker too: one dependency rule.
     const refused = await seedEnded('item-refused', 'stopped', {
       refused: [
         {
@@ -779,8 +779,13 @@ test.serial(
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([
       { item: { key: 'item-blocker' }, state: 'open' },
     ]);
-    expect(await stoppedRefs()).not.toContain(`stopped:${waiting}`);
-    expect(await stoppedRefs()).toContain(`stopped:${refused}`);
+    for (const [key, runId] of [
+      ['item-waiting', waiting],
+      ['item-refused', refused],
+    ] as const) {
+      expect(await stoppedRefs()).not.toContain(`stopped:${runId}`);
+      expect((await readItemJson(key)).standing).toMatchObject({ state: 'waiting' });
+    }
 
     // The blocker is ended and nothing starts on the waiting item: it is stopped again.
     succeeded(
@@ -804,9 +809,68 @@ test.serial(
     expect((await readItemJson('item-blocker')).workOrder).toMatchObject({ state: 'open' });
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([{ state: 'ended' }]);
     expect(await stoppedRefs()).toContain(`stopped:${waiting}`);
-    // Standing's rule is stricter than attention's: an operator's end says nothing more happens
-    // on the blocker, not that it delivered, so the board keeps the item waiting (`item-parts.ts`).
-    expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'waiting' });
+    expect(await stoppedRefs()).toContain(`stopped:${refused}`);
+    // Standing reads the same rule as attention (`waitsOn`): an operator's end on the blocker
+    // releases the item, and nothing moves it now but a decision.
+    expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'stopped' });
+  }
+);
+
+test.serial(
+  'workflow cancel --item and abandon --item leave the item stopped: a run cancel decides nothing about it',
+  async () => {
+    const pending = async (key: string) => {
+      let id = '';
+      const result = await captureWorkflowCommand(archonHome, async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The seed run did not register the project');
+        id = (
+          await host.deps.store.createWorkflowRun({
+            workflow_name: 'item-proof',
+            user_message: 'go',
+            codebase_id: codebase.id,
+            working_path: projectRoot,
+            item_key: key,
+          })
+        ).id;
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return id;
+    };
+    const stops = async () =>
+      (
+        succeeded(
+          await invoke(host =>
+            workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
+          )
+        ) as { items: { kind: string; ref: string; cancelled?: true }[] }
+      ).items.filter(item => item.kind === 'stopped');
+
+    const cancelled = await pending('item-cancel');
+    const abandoned = await pending('item-abandon');
+    expect(await stops()).toEqual([]);
+    succeeded(
+      await invoke(host =>
+        workflowCommands.workflowCancelItemCommand(host, 'item-cancel', projectRoot, {
+          json: true,
+        })
+      )
+    );
+    succeeded(
+      await invoke(host =>
+        workflowCommands.workflowAbandonItemCommand(host, 'item-abandon', projectRoot, {
+          json: true,
+        })
+      )
+    );
+    const listed = await stops();
+    expect(listed).toHaveLength(2);
+    for (const runId of [cancelled, abandoned])
+      expect(listed).toContainEqual(
+        expect.objectContaining({ ref: `stopped:${runId}`, cancelled: true })
+      );
+    for (const key of ['item-cancel', 'item-abandon'])
+      expect((await readItemJson(key)).standing.state).toBe('stopped');
   }
 );
 

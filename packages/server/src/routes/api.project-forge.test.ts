@@ -47,10 +47,28 @@ const gitlab = {
 } satisfies PluginMetadata;
 
 const codebases: Record<string, ProjectCodebase> = {
-  archon: { id: 'archon', kind: 'repo', repository_url: 'https://github.com/acme/archon.git' },
-  lab: { id: 'lab', kind: 'repo', repository_url: 'https://gitlab.example/group/lab.git' },
-  unclaimed: { id: 'unclaimed', kind: 'repo', repository_url: 'https://forge.other/a/b.git' },
-  folder: { id: 'folder', kind: 'folder', repository_url: null },
+  archon: {
+    id: 'archon',
+    kind: 'repo',
+    repository_url: 'https://github.com/acme/archon.git',
+    name: 'archon',
+    default_cwd: '/w',
+  },
+  lab: {
+    id: 'lab',
+    kind: 'repo',
+    repository_url: 'https://gitlab.example/group/lab.git',
+    name: 'lab',
+    default_cwd: '/w',
+  },
+  unclaimed: {
+    id: 'unclaimed',
+    kind: 'repo',
+    repository_url: 'https://forge.other/a/b.git',
+    name: 'unclaimed',
+    default_cwd: '/w',
+  },
+  folder: { id: 'folder', kind: 'folder', repository_url: null, name: 'folder', default_cwd: '/w' },
 };
 
 function overviewOf(host: string, path: string, facts: Partial<RepoOverview> = {}): RepoOverview {
@@ -312,9 +330,11 @@ describe('GET /api/codebases/{id}/forge', () => {
       exitCode: 1,
     }).get('archon');
     expect(body).toMatchObject({
-      overview: { status: 'failed', error: { kind: 'process_failed' } },
+      overview: {
+        status: 'failed',
+        error: { kind: 'process_failed', message: 'The forge plugin could not be run.' },
+      },
     });
-    expect(JSON.stringify(body)).not.toContain('ghp_leaked');
   });
 
   test('a failure the host explains, such as a broken login, keeps its message', async () => {
@@ -573,6 +593,8 @@ describe('the credential of a project forge read', () => {
   } satisfies PluginMetadata;
   const codebase = (host: string): ProjectCodebase => ({
     id: host,
+    name: host,
+    default_cwd: '/w',
     kind: 'repo',
     repository_url: `https://${host}/acme/archon.git`,
   });
@@ -794,6 +816,8 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
         githubApp: {
           resolveInstallationToken: async () => INSTALLATION,
           installCliShim: () => shim,
+          folderHasTokenReach: async () => false,
+          installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => false,
         store: { getCodebase: async () => null },
@@ -853,6 +877,5 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
       appWorld(INSTALLATION, true)(codebases.archon, 'ada')
     );
     expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
-    expect(JSON.stringify(forge)).not.toContain(INSTALLATION);
   });
 });

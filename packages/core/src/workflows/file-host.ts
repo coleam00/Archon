@@ -156,10 +156,6 @@ export async function createFileWorkflowHost(
             })
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
-      findCodebaseByName: async name =>
-        (await readPublicCodebases())
-          .filter(row => row.name === name)
-          .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())[0] ?? null,
       findCodebaseByRepoUrl: async url => {
         const rows = await readPublicCodebases();
         return rows.find(row => row.repository_url === url) ?? findRemoteOwner(rows, url);

@@ -1,6 +1,7 @@
 /** What POST /api/workflows/runs/:runId/resume answers when the run does not continue. */
 import { z } from '@hono/zod-openapi';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import { holdSchema } from '@archon/workflows/schemas/hold';
 import { errorSchema } from './common.schemas';
 
 /**
@@ -23,7 +24,7 @@ export const RESUME_REFUSAL_STATUS = {
   item_held: 409,
   checkout_held: 409,
   run_limit_full: 409,
-  install_held: 409,
+  held: 409,
   checkout_released: 409,
   checkout_missing: 409,
 } as const satisfies Record<ResumeRefusal['kind'], 400 | 409>;
@@ -42,6 +43,8 @@ export const resumeWorkflowRunErrorSchema = z
         kind: resumeRefusalKindSchema,
         /** The run that holds the item, checkout or resource. */
         holderRunId: z.string().optional(),
+        /** For `held`: every hold that keeps the run. */
+        holds: z.array(holdSchema).optional(),
       })
       .openapi('ResumeRefusal')
       .optional(),

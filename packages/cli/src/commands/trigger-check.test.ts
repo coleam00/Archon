@@ -309,6 +309,22 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     ]);
   });
 
+  test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const file = join(archonHome, 'triggers', 'fire-only.json');
+    // A misspelled `schedule` leaves a fire-only binding; it must stay visible.
+    await writeFile(file, JSON.stringify({ ...config({ a: 1 }, false), schedul: {} }));
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(0);
+    expect((checked as unknown as { unknownKeys: unknown }).unknownKeys).toEqual([
+      { file, keys: ['schedul'] },
+    ]);
+    expect(checked.stderr).toContain(`warning: ${file} has top-level key 'schedul'`);
+  });
+
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
     const { check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
@@ -441,6 +457,34 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   expect((await check()).bindings[0]?.problems).toEqual([
     expect.stringContaining("does not declare input 'b'"),
   ]);
+});
+
+test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
+  const { root, archonHome, config, check } = await fixture();
+  await writeFile(
+    join(root, 'project', '.archon', 'workflows', 'other.yaml'),
+    WORKFLOW.replace('name: stage', 'name: other')
+  );
+  const path = join(archonHome, 'triggers', 'retry.json');
+  const retry = async (workflowName: string) => {
+    const file = config({ a: 1 }, false);
+    file.binding.launch.workflowName = workflowName;
+    await writeFile(
+      path,
+      JSON.stringify({ ...file, on: { runFailed: { workflowName: 'stage' } } })
+    );
+    const { exitCode, ...listed } = (await check()) as {
+      runFailed?: { file: string; problems: string[] }[];
+      exitCode: number;
+    };
+    return { problems: listed.runFailed?.find(entry => entry.file === path)?.problems, exitCode };
+  };
+
+  // Otherwise valid: starting another workflow on the failure is no problem.
+  expect(await retry('other')).toEqual({ problems: [], exitCode: 0 });
+  const restart = await retry('stage');
+  expect(restart.problems).toHaveLength(1);
+  expect(restart.exitCode).toBe(1);
 });
 
 test('reports the outcomes after which a stage a fire-only file starts would stop its item', async () => {

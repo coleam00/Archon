@@ -245,6 +245,13 @@ describe('attention tool', () => {
     ).toEqual(['run-api']);
   });
 
+  test('a padded project selector reaches the resolver as typed and selects nothing', async () => {
+    const { tool } = harness([webAsk, apiAsk], WEB.id);
+    const out = await tool.handler({ action: 'list', project: ` ${API.id} ` });
+    expect(out).toContain(`No project matches ' ${API.id} '`);
+    expect(out).not.toContain('run-api');
+  });
+
   test('a list shows a user only the items they may answer, and counts the rest', async () => {
     const mine = { ...webAsk, user_id: 'user-1' };
     const theirs = { ...apiAsk, user_id: 'user-2' };
@@ -403,6 +410,32 @@ describe('attention tool', () => {
     const answered = await tool.handler({ action: 'answer', item: failed.ref, choose: '["x"]' });
     expect(answered).toContain('takes no answer');
     expect(answered).toContain(`archon workflow run --supersedes ${mine.id}`);
+  });
+
+  test("a stopped item's end command names the item's checkout and quotes its key", async () => {
+    const mine = { ...webGate, user_id: 'user-1' };
+    const stopped: AttentionQueueItemWithoutRun = {
+      kind: 'stopped',
+      ref: `stopped:${mine.id}`,
+      project: null,
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'release 1' },
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      stoppedIn: { runId: mine.id, workflow: 'build', outcome: null },
+      summary: null,
+      cancelled: true,
+      checkout: '/srv/acme web',
+    };
+    const { tool } = harness([mine], null, operator, [stopped]);
+    const answered = await tool.handler({ action: 'answer', item: stopped.ref, choose: '["x"]' });
+    expect(answered).toContain('takes no answer');
+    expect(answered).toContain('(build) was cancelled');
+    // An item key is unique only within its project: the command ends it in its own.
+    expect(answered).toContain(
+      "archon workflow end --item 'release 1' --cwd '/srv/acme web' -- <reason>"
+    );
   });
 
   // The install's due continuations are each a run's: an actor sees only their own.

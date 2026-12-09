@@ -1,5 +1,5 @@
 import { listCheckoutPaths } from '../db/isolation-env-users';
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -30,6 +30,7 @@ import type {
 import * as refusedStartsDb from '../db/refused-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
+import * as holdsDb from '../db/holds';
 import * as itemLinksDb from '../db/item-links';
 import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
@@ -90,6 +91,7 @@ import {
 import { createEndedCheckout } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import {
+  CheckoutCodebaseAmbiguousError,
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
@@ -169,11 +171,25 @@ function collectOAuthCredentialValues(
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
+/**
+ * The project a waiting binding's holds are read in. A checkout that matches more than one
+ * registered project is logged and read in none, so one such checkout cannot fail every read
+ * of the waiting starts; its preparation refuses it, and only then can it start.
+ */
+async function heldStartProjectKey(cwd: string): Promise<string | null> {
+  try {
+    return await launchProjectKeyOf(cwd);
+  } catch (error) {
+    if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
+    getLog().warn({ err: error, cwd }, 'held_start.project_ambiguous');
+    return null;
+  }
+}
+
+const listHeldStarts = () => installHold.listHeldStarts(heldStartProjectKey);
+
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
-const heldStarts = heldStartReads({
-  listHeldStarts: () => installHold.listHeldStarts(),
-  projectKeyOf: launchProjectKeyOf,
-});
+const heldStarts = heldStartReads({ listHeldStarts, projectKeyOf: launchProjectKeyOf });
 
 /** The held binding starts on item `itemId`: those naming its key whose checkout is in its project. */
 async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
@@ -204,12 +220,13 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 
 /**
  * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back. An unprepared start holds the stop back whoever caused it:
- * it names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when
- * the stopped run caused it (its end, its settled asks or one of its nodes) and it is not an
- * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
- * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
+ * on the item still holds back, whoever caused it: the item waits for that start, not for a
+ * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
+ * names the item and waits for preparation, so the item is one thing to read, under the
+ * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
+ * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
+ * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
+ * closes it.
  */
 async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
@@ -227,14 +244,7 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    const heldBack = (await read).some(
-      start =>
-        start.phase === 'unprepared' ||
-        (start.role !== 'observer' &&
-          start.cause !== null &&
-          'runId' in start.cause &&
-          start.cause.runId === run.id)
-    );
+    const heldBack = (await read).some(startMovesItem);
     if (!heldBack) stopped.push(run);
   }
   return stopped;
@@ -312,10 +322,12 @@ export function createWorkflowStore(): IWorkflowStore {
   return {
     ...createSqlStateDocumentStore(getDatabase),
     setToolCallAttention: workflowDb.setToolCallAttention,
-    getInstallHold: installHold.getInstallHold,
-    setInstallHold: installHold.setInstallHold,
-    liftInstallHold: installHold.liftInstallHold,
-    listHeldStarts: installHold.listHeldStarts,
+    listHolds: holdsDb.listHolds,
+    setHold: holdsDb.setHold,
+    allowHold: holdsDb.allowHold,
+    liftHold: holdsDb.liftHold,
+    holdsKeeping: holdsDb.holdsKeeping,
+    listHeldStarts,
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,

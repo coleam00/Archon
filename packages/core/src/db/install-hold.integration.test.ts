@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { InstallHeldError } from '@archon/workflows/store';
+import { StartHeldError } from '@archon/workflows/store';
 import type {
   PreparedWorkflowLaunch,
   ResourceStartBindingIntent,
@@ -125,17 +125,27 @@ afterEach(async () => {
 describe('install hold', () => {
   test('is kept as first set until lifted, and outlives the connection that set it', async () => {
     const store = createWorkflowStore();
-    const { hold, alreadySet } = await store.setInstallHold({ setBy: 'first' });
+    const { hold, alreadySet } = await store.setHold({
+      target: { scope: 'install' },
+      setBy: 'first',
+      reason: null,
+    });
     expect(alreadySet).toBe(false);
-    expect(await store.setInstallHold({ setBy: 'second' })).toEqual({ hold, alreadySet: true });
+    expect(
+      await store.setHold({ target: { scope: 'install' }, setBy: 'second', reason: null })
+    ).toEqual({ hold, alreadySet: true });
 
     await closeDatabase();
     resetDatabase();
-    expect(await store.getInstallHold()).toEqual(hold);
+    expect((await store.listHolds()).holds).toEqual([hold]);
 
-    expect(await store.liftInstallHold()).toEqual(hold);
-    expect(await store.getInstallHold()).toBeNull();
-    expect(await store.liftInstallHold()).toBeNull();
+    expect(await store.liftHold({ scope: 'install' })).toEqual({
+      lifted: 'hold',
+      hold,
+      allows: [],
+    });
+    expect((await store.listHolds()).holds).toEqual([]);
+    expect(await store.liftHold({ scope: 'install' })).toEqual({ lifted: null });
   });
 
   test('a binding prepared under the hold is pending again, and is admitted once after the lift', async () => {
@@ -143,12 +153,16 @@ describe('install hold', () => {
     const receiptId = await accept(store, binding('/tmp/test'));
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
     expect(await store.claimStartBindingPreparation(identity)).toBe(true);
-    const { hold } = await store.setInstallHold({ setBy: 'operator' });
+    const { hold } = await store.setHold({
+      target: { scope: 'install' },
+      setBy: 'operator',
+      reason: null,
+    });
 
     const held = launch();
     expect(await store.completeStartBindingPreparation({ ...identity, launch: held })).toEqual({
       status: 'held',
-      hold,
+      holds: [hold],
     });
     expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
     expect(await store.getResourceStartRequest(held.run.id)).toBeNull();
@@ -157,7 +171,7 @@ describe('install hold', () => {
       { kind: 'trigger', receiptId, bindingId: 'binding', hostId: 'host', workflow: 'held' },
     ]);
 
-    await store.liftInstallHold();
+    await store.liftHold({ scope: 'install' });
     const again = { ...identity, ownerId: 'after-lift' };
     expect(await store.claimStartBindingPreparation(again)).toBe(true);
     const admitted = launch();
@@ -169,7 +183,7 @@ describe('install hold', () => {
     expect(await store.claimStartBindingPreparation(again)).toBe(false);
   });
 
-  test('a stop is held back while its item waits for a start to be prepared, and returns once queued', async () => {
+  test('a stop is held back while its item waits for a start to be prepared, and while it is queued', async () => {
     const project = join(await realpath(root), 'stop-project');
     await mkdir(project, { recursive: true });
     const host = createSqlWorkflowHost();
@@ -210,24 +224,24 @@ describe('install hold', () => {
     // Waiting before preparation, the start names the item: the item reads once, as held, not
     // a held start beside the stale stop. Preparing it keeps that true.
     const receiptId = await accept(store, binding(project), 'issue-2');
-    await store.setInstallHold({ setBy: 'operator' });
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
     expect(await stopped()).toEqual([]);
     expect(await bindingStatus(receiptId)).toEqual({ status: 'pending', owner: null });
 
-    await store.liftInstallHold();
+    await store.liftHold({ scope: 'install' });
     const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
     await store.claimStartBindingPreparation(identity);
     expect(await stopped()).toEqual([]);
 
-    // Prepared on the item's own project with the resource held, it is a queued start nothing
-    // linked to a run caused: the old stop is what the item needs again until that start's run
-    // exists.
+    // Prepared on the item's own project with the resource held, it is a queued step start that
+    // no run caused: the item waits for it and stands `queued`, so the old stop stays held back
+    // until that start's run exists, which closes it.
     const prepared = launch({ codebaseId: codebase.id, cwd: project });
     expect(
       await store.completeStartBindingPreparation({ ...identity, launch: prepared })
     ).toMatchObject({ status: 'queued', requestId: prepared.run.id });
     expect(await store.getWorkflowRun(prepared.run.id)).toBeNull();
-    expect(await stopped()).toEqual([run.id]);
+    expect(await stopped()).toEqual([]);
   });
 
   test('a queued request is not drained under the hold, and is after the lift', async () => {
@@ -244,7 +258,7 @@ describe('install hold', () => {
     const queued = launch();
     await start(holder);
     expect(await start(queued)).toMatchObject({ status: 'queued' });
-    await store.setInstallHold({ setBy: 'operator' });
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
     // Admitted before the hold, so its claim is not new work.
     expect(await store.claimPendingWorkflowRun(holder.run.id)).toMatchObject({
       status: 'running',
@@ -255,7 +269,7 @@ describe('install hold', () => {
     expect(await store.listHeldStarts()).toMatchObject([
       { kind: 'queued', requestId: queued.run.id, resource: 'pool', workflow: 'test' },
     ]);
-    await store.liftInstallHold();
+    await store.liftHold({ scope: 'install' });
     expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toEqual([
       { status: 'admitted', requestId: queued.run.id, runId: queued.run.id },
     ]);
@@ -283,11 +297,15 @@ describe('install hold', () => {
       user_message: '',
       parent_run_id: parent.id,
     });
-    const { hold } = await store.setInstallHold({ setBy: 'operator' });
+    const { hold } = await store.setHold({
+      target: { scope: 'install' },
+      setBy: 'operator',
+      reason: null,
+    });
 
     const refused = await store.claimPendingWorkflowRun(hand.id).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(InstallHeldError);
-    expect((refused as InstallHeldError).hold).toEqual(hold);
+    expect(refused).toBeInstanceOf(StartHeldError);
+    expect((refused as StartHeldError).holds).toEqual([hold]);
     expect((await store.getWorkflowRun(hand.id))?.status).toBe('pending');
     const waiting = launch();
     waiting.run.id = hand.id;
@@ -295,7 +313,7 @@ describe('install hold', () => {
       await store
         .admitPendingRun({ resource: 'other', capacity: 1, launch: waiting })
         .catch((error: unknown) => error)
-    ).toBeInstanceOf(InstallHeldError);
+    ).toBeInstanceOf(StartHeldError);
     expect(await store.getResourceStartRequest(hand.id)).toBeNull();
 
     expect(await store.claimPendingWorkflowRun(child.id)).toMatchObject({ status: 'running' });
@@ -303,7 +321,7 @@ describe('install hold', () => {
       status: 'running',
     });
 
-    await store.liftInstallHold();
+    await store.liftHold({ scope: 'install' });
     expect(await store.claimPendingWorkflowRun(hand.id)).toMatchObject({ status: 'running' });
   });
 
@@ -314,7 +332,7 @@ describe('install hold', () => {
       workflow_name: 'test',
       user_message: '',
     });
-    await store.setInstallHold({ setBy: 'operator' });
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
     await store.cancelWorkflowRun(hand.id);
     const waiting = launch();
     waiting.run.id = hand.id;
@@ -323,7 +341,7 @@ describe('install hold', () => {
       .admitPendingRun({ resource: 'other', capacity: 1, launch: waiting })
       .catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(Error);
-    expect(refused).not.toBeInstanceOf(InstallHeldError);
+    expect(refused).not.toBeInstanceOf(StartHeldError);
   });
 
   test('a hand start waits at its claim for the lift, or is refused under --no-wait', async () => {
@@ -365,21 +383,21 @@ describe('install hold', () => {
         undefined,
         { codebaseId: CODEBASE_ID, noWait }
       );
-    await store.setInstallHold({ setBy: 'operator' });
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
 
     const refused = await start(true);
     if (refused.success) throw new Error('the start was not refused');
-    expect(refused.error).toContain('New runs are held on this install (set by operator');
+    expect(refused.error).toContain('held by the hold on the install (set by operator');
     expect((await store.getWorkflowRun(String(refused.workflowRunId)))?.status).toBe('cancelled');
 
     const waited = start(false);
     try {
-      for (let tries = 0; !messages.some(m => m.includes('the install hold')); tries++) {
+      for (let tries = 0; !messages.some(m => m.includes('the hold on the install')); tries++) {
         if (tries > 100) throw new Error('the start did not wait for the hold');
         await Bun.sleep(50);
       }
     } finally {
-      await store.liftInstallHold();
+      await store.liftHold({ scope: 'install' });
     }
     expect(await waited).toMatchObject({ success: true });
   });
@@ -414,7 +432,11 @@ describe('install hold', () => {
       const older = launch();
       expect(await direct(older)).toMatchObject({ status: 'queued' });
 
-      const { hold } = await store.setInstallHold({ setBy: 'operator' });
+      const { hold } = await store.setHold({
+        target: { scope: 'install' },
+        setBy: 'operator',
+        reason: null,
+      });
       const receiptId = await accept(
         store,
         binding(project, { overlap: 'skip', capacity }),
@@ -453,16 +475,16 @@ describe('install hold', () => {
         );
       };
       expect(await item()).toMatchObject({
-        hold,
+        holds: [hold],
         held: [{ receiptId, bindingId: 'binding', workflow: 'held' }],
       });
 
-      await store.liftInstallHold();
+      await store.liftHold({ scope: 'install' });
       await pass();
       await pass();
       const disposition = (await store.getStartReceipt(receiptId))?.bindings[0]?.disposition;
       expect(disposition?.status).toBe(outcome);
-      expect(await item()).toMatchObject({ hold: null, held: [] });
+      expect(await item()).toMatchObject({ holds: [], held: [] });
       expect(started).toEqual(
         outcome === 'admitted' && disposition
           ? [older.run.id, disposition.requestId]
