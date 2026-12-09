@@ -585,10 +585,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 
 Fresh CLI runs do not create a chat conversation, message history, or title. Execution output stays in stdout and the run's transcript, events, and artifacts. Resuming a run with an existing chat origin keeps recording into that conversation.
 
-A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. Two exceptions are refused at once instead, because the wait would block what has to free the checkout:
-
-- A foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors: the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
-- A start typed in chat that runs in the foreground, inside its conversation's lock: Slack threads, GitHub comments and `archon chat`. An answer to the holder typed in the same conversation would queue behind it. The refusal says how to answer the holder. Web and API starts run in the background and wait.
+A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it, so a start typed in a chat thread can be released by an answer typed in the same thread. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
 
 #### Where the run executes
 
@@ -2363,9 +2360,11 @@ surface (this command, `/workflow cancel` in chat, the Web UI's Cancel action,
   lock and checks the run is still pending before it prepares a checkout, so the start
   never runs and its resource slot frees. Cancel stops no process and prints no
   host-command or checkout warning. A checkout an earlier, failed start already prepared
-  is left in place. A pending run that a live process is starting, or one that starts
+  is left in place. A pending run that a live process is still preparing, or one that starts
   while cancel records it, is refused and left unchanged; cancel it again once it is
-  running. A start still `queued` for its resource has no run yet;
+  running. A pending run that is waiting for its turn (its checkout, resource, item,
+  install hold or run limit, recorded in `metadata.start_wait`) is cancelled though a
+  process waits with it: the waiter sees the cancel and never starts it. A start still `queued` for its resource has no run yet;
   withdraw it with `archon trigger withdraw <request-id>`.
 
   The owner lock and endpoint cancel checks live on this machine. A starter on another

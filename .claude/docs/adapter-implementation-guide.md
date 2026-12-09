@@ -13,7 +13,7 @@ Defined at `packages/core/src/types/index.ts` — search for `export interface I
 
 | Method | Signature | Required |
 |--------|-----------|----------|
-| `capabilities` | `{ messagePersistence: 'core' \| 'adapter'; defaultWorkflowDispatch: 'foreground' \| 'background' }` (readonly property) | Yes |
+| `capabilities` | `{ messagePersistence: 'core' \| 'adapter'; canDetachProject?: true }` (readonly property) | Yes |
 | `sendMessage` | `(conversationId: string, message: string, metadata?: MessageMetadata): Promise<void>` | Yes |
 | `ensureThread` | `(originalConversationId: string, messageContext?: unknown): Promise<string>` | Yes |
 | `getStreamingMode` | `(): 'stream' \| 'batch'` | Yes |
@@ -22,7 +22,7 @@ Defined at `packages/core/src/types/index.ts` — search for `export interface I
 | `stop` | `(): void` | Yes |
 | `sendStructuredEvent` | `(conversationId: string, event: MessageChunk): Promise<void>` | Optional |
 | `emitRetract` | `(conversationId: string): Promise<void>` | Optional |
-| `prepareBackgroundConversation` | `(context: { workerConversationId; parentConversationId; conversationDbId }): Promise<() => Promise<void>>` — runs before a background worker starts; core awaits the returned finalizer when dispatch setup or the worker ends | Optional |
+| `prepareBackgroundConversation` | `(context: { workerConversationId; parentConversationId }): Promise<() => Promise<void>>` — implement it only if the platform shows worker conversations (the web does): each run it starts then gets a hidden worker conversation and a worktree of its own, and core awaits the returned finalizer when the run settles. Without it, a run lives in the conversation that started it. | Optional |
 
 `WebAdapter` (`packages/server/src/adapters/web.ts`) adds web-only methods such as `setConversationDbId` and `emitLockEvent`. The server holds the concrete `WebAdapter` and calls them directly; core sees only `IPlatformAdapter`.
 

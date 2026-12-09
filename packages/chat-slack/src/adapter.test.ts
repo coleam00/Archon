@@ -78,17 +78,17 @@ test('mention normalization preserves prose and normalizes Slack links and reset
   expect(stripBotMention(' ReSeT ')).toBe('/reset');
   expect(stripBotMention('please reset the repository')).toBe('please reset the repository');
 });
-test('mentions carry display names and retain the triggering message', async () => {
+test('mentions carry display names and name the message', async () => {
   await start();
   await slack.events.get('app_mention')!({ event });
   expect(inbound).toHaveBeenCalledWith({
     conversationId: 'C1:1',
+    messageId: '1',
     text: 'hello https://archon.diy',
     sender: { platformUserId: 'U1', displayName: 'Alice' },
     parentConversationId: undefined,
     threadContext: undefined,
   });
-  expect(adapter.getTriggeringMessage('C1:1')).toEqual({ channel: 'C1', ts: '1' });
 });
 test('thread context excludes the current message by timestamp, even when replies follow it', async () => {
   await start();
@@ -138,12 +138,11 @@ test('thread history failure leaves inbound usable and observable', async () => 
   expect(inbound).toHaveBeenCalledTimes(1);
   expect(logs).toHaveBeenCalled();
 });
-test('host rejection is silent and clears trigger state; the plugin has no local allowlist', async () => {
+test('host rejection is silent; the plugin has no local allowlist', async () => {
   await start();
   inbound.mockResolvedValue({ status: 'rejected', reason: 'not_allowed' });
   await adapter.receive(event);
   expect(inbound).toHaveBeenCalledTimes(1);
-  expect(adapter.getTriggeringMessage('C1:1')).toBeUndefined();
   expect(slack.posts).toHaveLength(0);
 });
 test('RPC failure gives a generic delivery error without message or identity logs', async () => {
@@ -281,17 +280,6 @@ test('footers are informational and no-op without cost or usage', async () => {
   slack.failPost = new Error('footer failure');
   await plugin.resultFooter({ conversationId: 'C1:1', cost: 0.01 });
   expect(logs).toHaveBeenCalled();
-});
-
-test('trigger tracking caps distinct conversations and refreshing a thread does not evict another', async () => {
-  await start();
-  for (let i = 0; i < 1000; i++) await adapter.receive({ ...event, ts: String(i) });
-  await adapter.receive({ ...event, ts: '999' });
-  expect(adapter.getTriggeringMessage('C1:0')).toBeDefined();
-  await adapter.receive({ ...event, ts: '1000' });
-  expect(adapter.getTriggeringMessage('C1:0')).toBeUndefined();
-  expect(adapter.getTriggeringMessage('C1:1')).toBeDefined();
-  expect(adapter.getTriggeringMessage('C1:1000')).toBeDefined();
 });
 
 test('workflow registration and slash text follow the descriptor prefix', async () => {
