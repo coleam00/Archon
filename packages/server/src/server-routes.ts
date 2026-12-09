@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, IGitHubAppAuthProvider } from '@archon/core';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
@@ -26,6 +26,8 @@ export interface ServerRouteDeps {
     tracker: ItemTracker | undefined;
   };
   adapters: PlatformAdapters;
+  /** Present whenever GitHub App credentials are configured, webhooks or not. */
+  githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
   requestResourceStartDrain: () => void;
   webDistPath: string | undefined;
@@ -51,7 +53,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.lockManager,
     deps.activePlatforms,
     deps.attention,
-    { githubAppAuth: adapters.githubAppAuthProvider ?? undefined },
+    { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
     deps.webhookSources?.observing
   );

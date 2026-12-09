@@ -39,6 +39,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
+import type { PlatformAdapterContext } from './platform-adapters';
 import { rootLogger } from '@archon/paths';
 import {
   assertTokenAbsent,
@@ -62,7 +63,8 @@ const { createGitCredentialHandler } = await import(
 const { ensureRepoReady } = await import('@archon/adapters/forge/github/repository-readiness');
 const { GitHubAdapter } = await import('@archon/adapters');
 const { handleGithubOperation } = await import('@archon/adapters/forge/github/operations');
-const { ConversationLockManager, createGitHubAppAuthProvider } = await import('@archon/core');
+const { ConversationLockManager, createGitHubAppAuthProvider, initializeWorkflowGitHubAppAuth } =
+  await import('@archon/core');
 const { buildIsolationHints } = await import('@archon/adapters/forge/github/webhook-intake');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
@@ -458,7 +460,7 @@ function adapter(form: GitHubTokenForm, token: string) {
   );
 }
 
-function platformContext() {
+function platformContext(): PlatformAdapterContext {
   return {
     lockManager: new ConversationLockManager(),
     botName: 'archon',
@@ -648,8 +650,13 @@ const PATHS: TokenPath[] = [
           if (form === 'app') appEnv();
           else process.env.WEBHOOK_SECRET = 'hygiene-webhook-secret';
           supply(form, token);
-          const adapters = await startPlatformAdapters(platformContext());
-          must(adapters.github !== undefined, 'the adapter');
+          // As startServer does: App credentials give the provider, which starts App mode.
+          const context = platformContext();
+          await startPlatformAdapters(context, initializeWorkflowGitHubAppAuth());
+          must(
+            context.registry.activePlatforms.includes(form === 'app' ? 'GitHub (App)' : 'GitHub'),
+            'its mode'
+          );
         },
       },
     },

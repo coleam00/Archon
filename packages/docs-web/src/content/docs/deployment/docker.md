@@ -303,8 +303,8 @@ docker compose exec -u appuser -e HOME=/home/appuser app gh auth login
 ```
 
 - With `GH_TOKEN` set and GitHub App mode off, every start resets Git's `https://github.com` credential helper to one that uses `GH_TOKEN`. A helper written by `gh auth login` applies only without `GH_TOKEN`.
-- In [GitHub App mode](/adapters/github-app-setup/) (`GITHUB_APP_ID`, a private key and `WEBHOOK_SECRET` set, `GH_TOKEN` and `GITHUB_TOKEN` unset), startup removes only the PAT helper that the entrypoint wrote earlier. An incomplete App configuration leaves it in place. Other helpers are yours and stay.
-- The entrypoint reads these variables from the container environment, not from `/.archon/.env`. Keep `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`, `WEBHOOK_SECRET`, `GITHUB_TOKEN` and `GH_TOKEN` in the compose `.env`. If they are only in `/.archon/.env`, the server runs in App mode while clones keep using the old PAT.
+- In [GitHub App mode](/adapters/github-app-setup/) (`GITHUB_APP_ID` and a private key set, `GH_TOKEN` and `GITHUB_TOKEN` unset; `WEBHOOK_SECRET` is not needed), startup removes only the PAT helper that the entrypoint wrote earlier. An incomplete App configuration leaves it in place. Other helpers are yours and stay.
+- The entrypoint reads these variables from the container environment, not from `/.archon/.env`. Keep `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`, `WEBHOOK_SECRET`, `GITHUB_TOKEN` and `GH_TOKEN` in the compose `.env`. If they are only in `/.archon/.env`, the entrypoint does not see App mode and keeps the PAT helper it wrote on an earlier start.
 - Delete an empty `GH_TOKEN=` line to use the container's `gh` login. The forge refuses an empty `GH_TOKEN` when `GITHUB_TOKEN` is unset, rather than fall back to the stored login.
 
 ## Plugins

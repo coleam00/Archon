@@ -97,7 +97,7 @@ Add the following to `~/.archon/.env` for the install or `<cwd>/.archon/.env` fo
 ```dotenv
 GITHUB_APP_ID=123456                 # numeric App ID, visible on the App settings page
 GITHUB_APP_PRIVATE_KEY_PATH=/etc/archon/github-app.pem
-WEBHOOK_SECRET=<same value as on the GitHub side>
+WEBHOOK_SECRET=<same value as on the GitHub side>   # only for the server's webhook adapter
 
 # Optional:
 # GITHUB_APP_SLUG=archon-bot         # defaults to 'archon'; set this if you named your App
@@ -107,6 +107,8 @@ WEBHOOK_SECRET=<same value as on the GitHub side>
 ```
 
 CLI workflow run, `--detach`, resume, wake, and signal use `GITHUB_APP_ID` plus either private-key setting. They do not require `WEBHOOK_SECRET`; that setting is required for the server's webhook adapter. Each detached child initializes its own provider from the inherited configuration.
+
+The server works the same way. With `GITHUB_APP_ID` and a private key, it mints run tokens, starts the [git credential source](#who-the-credential-source-answers) and installs the [credential helper](#long-running-workflow-git-push) on clones, with or without `WEBHOOK_SECRET`. `WEBHOOK_SECRET` only turns on the webhook adapter, which receives @mentions and other GitHub events. Without it the server logs `github_adapter_skipped` with `reason: webhook_secret_unset` and runs without webhooks, for example behind NAT or driven by the CLI. Incomplete App settings, or App settings beside `GH_TOKEN` or `GITHUB_TOKEN`, stop the server at startup.
 
 Incomplete App settings, malformed App or installation IDs, an unusable RSA private key, and a malformed per-user encryption key fail before workflow execution. App/key correspondence and installation access are checked remotely when resolving the repository token. A resolution failure fails the run before any node executes; it cannot fall back to another credential. With no App settings, CLI behavior is unchanged. CLI runs follow the same per-user policy as server runs: connected user credentials override the bot, and unconnected users have GitHub credentials scrubbed unless org fallback is explicitly enabled.
 

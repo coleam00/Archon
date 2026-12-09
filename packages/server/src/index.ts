@@ -69,6 +69,7 @@ import {
   loadConfig,
   logConfig,
   getPort,
+  initializeWorkflowGitHubAppAuth,
   isPerUserGitHubEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
@@ -214,10 +215,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
 
+  // App credentials are a server credential, not part of the webhook adapter: they feed
+  // the git credential source and API clones with or without WEBHOOK_SECRET. Incomplete
+  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
+  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+
   // Platform adapters (skipped in CLI serve mode or when not configured)
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
-  else adapters = await startPlatformAdapters(adapterContext);
+  else adapters = await startPlatformAdapters(adapterContext, githubAppAuthProvider);
 
   // Fail fast on a misconfigured web-auth secret before binding a socket: when
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
@@ -225,7 +236,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   assertWebAuthAtBoot();
   // In App mode, runs and the server's own git get their tokens from a loopback-only
   // source, never from the public listener below.
-  if (adapters.githubAppAuthProvider) startGitCredentialSource(adapters.githubAppAuthProvider);
+  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider);
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
@@ -236,6 +247,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     activePlatforms: registry.activePlatforms,
     attention: { webPush: chat.webPush, router: chat.router, tracker },
     adapters,
+    githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
