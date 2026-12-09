@@ -90,7 +90,28 @@ test('foreign observations retain the first holder and match registration workfl
     )
   ).toBeNull();
 });
-test('drains reserve local checkouts even for read-only admissions and pass over other hosts', () => {
+test('a read-only holder holds only against starts that may mutate, and an older one that may mutate holds against all', () => {
+  const holders = heldCheckouts([
+    { id: 'reader', launch: launch(false) },
+    { id: 'writer', launch: launch() },
+  ]);
+  expect(newStartBlocker({ ...slot(), heldCheckouts: holders }, launch(), 'host', null)).toEqual({
+    kind: 'run',
+    id: 'reader',
+  });
+  expect(
+    newStartBlocker({ ...slot(), heldCheckouts: holders }, launch(false), 'host', null)
+  ).toEqual({ kind: 'run', id: 'writer' });
+  const reader = heldCheckouts([{ id: 'reader', launch: launch(false) }]);
+  expect(newStartBlocker({ ...slot(), heldCheckouts: reader }, launch(), 'host', null)).toEqual({
+    kind: 'run',
+    id: 'reader',
+  });
+  expect(
+    newStartBlocker({ ...slot(), heldCheckouts: reader }, launch(false), 'host', null)
+  ).toBeNull();
+});
+test('drains admit read-only starts together, hold a start that may mutate behind them, and pass over other hosts', () => {
   const readonly = launch(false),
     guarded = launch();
   const start = (id: string, launch: PreparedWorkflowLaunch, hostId = 'host') => ({
@@ -99,12 +120,22 @@ test('drains reserve local checkouts even for read-only admissions and pass over
     hostId,
     itemId: null,
   });
+  const queue = [start('readonly', readonly), start('guarded', guarded), start('second', readonly)];
+  expect(drainableStarts({ ...slot(), queue }, 'host').map(start => start.id)).toEqual([
+    'readonly',
+    'second',
+  ]);
+  // Readers share the checkout, not the slot: one unit admits only the first.
+  expect(drainableStarts({ ...slot(), capacity: 1, queue }, 'host').map(start => start.id)).toEqual(
+    ['readonly']
+  );
+  // A foreign holder holds only the start that may mutate.
   const occupied = {
     ...slot(),
     foreignHeldCheckouts: heldCheckouts([{ id: 'foreign', working_path: '/shared' }], []),
-    queue: [start('guarded', guarded), start('readonly', readonly), start('second', readonly)],
+    queue,
   };
-  expect(drainableStarts(occupied, 'host').map(start => start.id)).toEqual(['readonly']);
+  expect(drainableStarts(occupied, 'host').map(start => start.id)).toEqual(['readonly', 'second']);
   // Another host's start waits only for its own drain and blocks this one.
   expect(
     drainableStarts(
@@ -182,13 +213,19 @@ for (const guard of ['false', null]) {
     const logs: string[] = [];
     setLogSink(line => logs.push(line));
     try {
-      for (const occupied of [
-        slot(),
-        { ...slot(), heldCheckouts: heldCheckouts([{ id: 'local', launch: malformed }]) },
-      ])
+      const corruptHolder = {
+        ...slot(),
+        heldCheckouts: heldCheckouts([{ id: 'local', launch: malformed }]),
+      };
+      for (const occupied of [slot(), corruptHolder])
         expect(() => newStartBlocker(occupied, malformed, 'host', null)).toThrow(
           'expected a boolean'
         );
+      // A holder whose declaration is corrupt keeps holding, also against a read-only start.
+      expect(newStartBlocker(corruptHolder, launch(false), 'host', null)).toEqual({
+        kind: 'run',
+        id: 'local',
+      });
       expect(drainableStarts({ ...slot(), queue }, 'host')).toEqual([queue[1]!]);
       expect(newStartBlocker({ ...slot(), queue }, launch(), 'host', null)).toEqual({
         kind: 'request',
@@ -197,16 +234,20 @@ for (const guard of ['false', null]) {
       expect(
         resumeBlocker({ ...slot(), queue }, { id: 'failed', metadata: {}, status: 'failed' })
       ).toEqual({ kind: 'request', id: valid.run.id });
-      expect(logs).toHaveLength(3);
-      for (const line of logs) {
-        const entry = JSON.parse(line);
+      const entries = logs.map(line => JSON.parse(line));
+      expect(entries).toHaveLength(4);
+      expect(entries[0]).toMatchObject({
+        level: 50,
+        runId: 'local',
+        msg: 'resource_start.invalid_holder_guard',
+      });
+      for (const entry of entries.slice(1))
         expect(entry).toMatchObject({
           level: 50,
           requestId: malformed.run.id,
           msg: 'resource_start.invalid_queued_admission_metadata',
         });
-        expect(entry.err.message).toContain('expected a boolean');
-      }
+      for (const entry of entries) expect(entry.err.message).toContain('expected a boolean');
     } finally {
       setLogSink(undefined);
     }
@@ -252,6 +293,7 @@ test('drains reserve registered aliases in both orders, including read-only and 
         drainableStarts(
           {
             ...slot(),
+            capacity: queue.length,
             reusableCheckouts: [
               { codebaseId: 'codebase', branch: 'reusable', workingPath: '/shared' },
             ],
@@ -259,7 +301,12 @@ test('drains reserve registered aliases in both orders, including read-only and 
           },
           'host'
         ).map(start => start.id)
-      ).toEqual([ordered[0]!.run.id, independent.run.id, different.run.id]);
+      ).toEqual(
+        // Read-only starts share a checkout; one that may mutate holds it against the rest.
+        guard
+          ? [ordered[0]!.run.id, independent.run.id, different.run.id]
+          : queue.map(start => start.id)
+      );
     }
   }
 });

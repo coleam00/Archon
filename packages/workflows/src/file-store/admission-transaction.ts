@@ -34,6 +34,7 @@ import {
   capacityWaiters,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
+  checkoutKeys,
   heldCheckouts,
   type ReusableCheckout,
   type QueuedStart,
@@ -179,7 +180,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     local: boolean,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     try {
@@ -206,18 +207,18 @@ export function createAdmissionTransaction(
     resource: string,
     raw: unknown,
     envelope: z.infer<typeof requestEnvelopeSchema> | null,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ): boolean {
     if (!envelope && run.working_path) {
-      const held = heldCheckouts([run], reusable);
-      if (![...held.keys()].some(key => checkouts.has(key))) return true;
+      const held = checkoutKeys(undefined, run.working_path, reusable);
+      if (![...held].some(key => checkouts.has(key))) return true;
     }
     if (envelope && (envelope.resource !== resource || capacityWaiters([run]).length === 0)) {
       const row = requestSchema.safeParse(raw);
       if (row.success && row.data.id === run.id && row.data.launch.run.id === run.id) {
-        const held = heldCheckouts([{ ...run, launch: row.data.launch }], reusable);
-        if (held.size > 0 && ![...held.keys()].some(key => checkouts.has(key))) return true;
+        const held = checkoutKeys(row.data.launch, run.working_path, reusable);
+        if (held.size > 0 && ![...held].some(key => checkouts.has(key))) return true;
       }
     }
     return false;
@@ -226,7 +227,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     raw: unknown,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     const envelope = raw === undefined ? null : requestEnvelopeSchema.parse(raw);
@@ -306,9 +307,12 @@ export function createAdmissionTransaction(
     const queued = await queuedStarts(resource, row.queue);
     const { queue } = queued;
     const reusable = await listReusableCheckouts();
-    const checkouts = heldCheckouts(
-      launch ? [...queue, { id: launch.run.id, launch }] : queue,
-      reusable
+    // Only the keys: which runs could overlap the queue or the incoming launch. Whether a
+    // queued declaration reads is `validQueuedStarts`' to report, not this probe's.
+    const checkouts = new Set(
+      (launch ? [...queue, { launch }] : queue).flatMap(start => [
+        ...checkoutKeys(start.launch, undefined, reusable),
+      ])
     );
     const admittedRuns: (WorkflowRun & { launch: Request['launch'] })[] = [];
     const foreign: (WorkflowRun & { launch?: Request['launch'] })[] = [];

@@ -318,7 +318,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       expect(await store.admitResourceStart(start())).toMatchObject({ status: 'admitted' });
       expect(await drain()).toEqual([]);
     });
-    test('a start on a checkout a paused run holds keeps its place while the slot goes on', async () => {
+    test('a start on a checkout a paused run that may mutate holds keeps its place while the slot goes on', async () => {
       const shared = { cwd: '/conformance/shared' };
       const paused = await admitPaused(start('queue', 'host', 1, shared));
       const first = start('queue', 'host', 1, shared),
@@ -345,6 +345,34 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       ]);
       expect(await store.listQueuedResourceStartsForHost('host')).toMatchObject([
         { id: later.launch.run.id },
+      ]);
+    });
+    test('a paused read-only run holds its checkout only against starts that may mutate', async () => {
+      const shared = { cwd: '/conformance/shared' };
+      const readOnly = (overlap: 'queue' | 'skip'): ResourceStartIntent => {
+        const intent = start(overlap, 'host', 1, shared);
+        intent.launch.run.metadata.admission_checkout_guard = false;
+        return intent;
+      };
+      const paused = await admitPaused(readOnly('queue'));
+      expect(await store.releasePausedRunSlot(paused, gateCursor)).toEqual({ released: true });
+      // A start that may mutate is skipped behind the paused run, though the slot is free.
+      expect(await store.admitResourceStart(start('skip', 'host', 1, shared))).toMatchObject({
+        status: 'skipped',
+        blocker: { kind: 'run', id: paused },
+      });
+      // A read-only start takes the free slot beside the paused run.
+      const next = readOnly('skip');
+      expect(await store.admitResourceStart(next)).toMatchObject({ status: 'admitted' });
+      const queued = readOnly('queue');
+      expect(await store.admitResourceStart(queued)).toMatchObject({
+        status: 'queued',
+        blocker: { kind: 'run', id: next.launch.run.id },
+      });
+      await end(next.launch.run.id);
+      // The paused run still holds the checkout; the queued read-only start takes the slot.
+      expect(await drain()).toEqual([
+        { status: 'admitted', requestId: queued.launch.run.id, runId: queued.launch.run.id },
       ]);
     });
     test('a start waits for its checkout until the run holding it ends, at any capacity', async () => {
