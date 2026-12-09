@@ -2,7 +2,7 @@
 
 A change that our checks approved and the host cleared lands without an ask when all of these hold. When any one does not, or you cannot establish it, it is an ask.
 
-- **Checks.** Every project check at the head commit passed or was skipped by design, and the head is the commit our checks approved.
+- **Checks.** Every project check at the head commit passed or was skipped by design, and the head is the commit our checks approved, or differs from it only by merges of `dev` that leave the change's own lines unchanged.
 - **It merges.** It merges cleanly with the branch it targets.
 - **Size and reach.** Small enough that one reader can hold the whole change, and it touches one concern. Judge it by what the change does and how many places it reaches, not by a line count. From changes that landed here:
   - Small: one condition fixed in one Console component, with its tests (PR 6485). One more place a resolver looks, plus the docs pages that name the lookup order (PR 6531). A helper applied at eight call sites with their tests.
@@ -31,7 +31,7 @@ The install is the tree's own: a borrowed `node_modules` links `@archon/*` to an
 
 The macOS job and a small Windows set run on a push to `dev`, on purpose, so a change is proved there only after it lands. The full Windows test suite (`test-windows`, `test-scripts-windows`, `test-pack-windows`) does not run on that push: it runs once a day on `dev`, on a push to `main`, and when someone dispatches the test workflow with `windows-full-suite`. So a change whose point is Windows behaviour, such as a fix for a Windows-only test failure, is not proved by the `dev` run after landing. Say so in the ask, and name the dispatch as what proves it.
 
-- **What must hold.** The `Test Suite` run for the push to `dev` at the commit the change landed as finishes green.
+- **What must hold.** The newest finished `Test Suite` push run on `dev` that contains the merge commit finishes green. That is the run at the merge commit, or at a later push when CI cancelled or replaced the run there; a cancelled or replaced run is not a failure.
 - **A flake gets one look, not a rerun by you.** A failed job whose failing test the change did not touch, and that passes and fails across recent `dev` commits, is a flake: report it, do not fix it on this item.
 - **The response is fix forward.** A failure this change caused starts a fix as new work on the same item. `dev` is not released, so nothing is rolled back unless an operator says so.
 - **Several merges in one run.** When the failing run covers more than one landed change, ask, and name them.

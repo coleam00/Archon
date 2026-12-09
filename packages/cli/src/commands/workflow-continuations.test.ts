@@ -1465,10 +1465,21 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
       },
     })
   );
-  const drained = mock(async () => ({ setBy: 'operator', setAt: '2026-11-22T00:00:00.000Z' }));
+  const drained = mock(async () => ({
+    holds: [
+      {
+        id: 'install',
+        target: { scope: 'install' as const },
+        setBy: 'operator',
+        setAt: '2026-11-22T00:00:00.000Z',
+        reason: null,
+      },
+    ],
+    allows: [],
+  }));
   const drainingHost = {
     ...host,
-    deps: { store: { getWorkflowRun: getRun, getInstallHold: drained } },
+    deps: { store: { getWorkflowRun: getRun, listHolds: drained } },
   } as unknown as typeof host;
   let finish: (result: { success: true; workflowRunId: string }) => void = () => undefined;
   resume.mockImplementationOnce(async () => ({

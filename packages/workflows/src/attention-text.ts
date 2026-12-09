@@ -1,8 +1,12 @@
 /**
- * What an attention queue item no run holds, or a stall, says, for every surface that shows
- * it: the CLI prints these lines under the item's heading, and the server serves them so the
- * Web UI shows the same text and the same next step. Commands are spelled for the CLI, since that
- * is where an operator runs them.
+ * What a run's attention says, and what an attention queue item no run holds, or a stall,
+ * says, for every surface that shows it.
+ *
+ * `runAttentionLines` is what a run needs and how to answer it, with commands spelled for the
+ * surface passed in: chat `/workflow get` and `/workflow status`, the `manage_run` tool and the
+ * CLI's `workflow status`, `workflow get` and paused print all render it. The queue-item
+ * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
+ * serves them so the Web UI shows the same text and the same next step.
  */
 import { formatAge } from '@archon/paths/duration';
 import type {
@@ -10,14 +14,26 @@ import type {
   RefusedStartQueueItem,
   RunAttentionQueueItem,
 } from './attention-queue';
-import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from './deps';
+import {
+  attentionAnswerLines,
+  CLI_WORKFLOW_SURFACE,
+  spellWorkflowCommand,
+  type WorkflowCommandSurface,
+} from './deps';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
 import {
   checkoutRelease,
   type BindingRefusalReason,
   type CheckoutHeld,
 } from './schemas/binding-refusal';
+import {
+  authoredGateDecisions,
+  isApprovalContext,
+  type ApprovalContext,
+} from './schemas/approval-context';
+import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
+import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
 import type { StoppedRefusal } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
@@ -310,6 +326,127 @@ export function stalledLines(item: Extract<AttentionQueueItem, { kind: 'stalled'
     ),
     stallActionsLine(id),
   ];
+}
+
+/** One line per stalled call: its step, provider and tool, and how long it ran without progress. */
+export function stalledCallLines(
+  attention: Extract<RunAttention, { kind: 'stalled_tool_calls' }>
+): string[] {
+  const seconds = (ms: number): string => `${String(Math.floor(ms / 1000))}s`;
+  return attention.calls.map(
+    call =>
+      `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${seconds(call.elapsedMs)}; no progress ${seconds(call.stalledForMs)})`
+  );
+}
+
+/**
+ * How a gate is answered on `surface`: each decision its author declared, else approve and
+ * reject. The commands are unformatted; a caller adds its own markup. With `occurrence`, each
+ * command is pinned to that pause and refused once the run has moved to another one; only a
+ * surface that parses `--occurrence` (the CLI) may pass it.
+ */
+export function gateAnswerChoices(
+  surface: WorkflowCommandSurface,
+  runId: string,
+  approval: ApprovalContext | undefined,
+  occurrence?: string
+): { choice: string; command: string }[] {
+  const spell = (text: string): string => spellWorkflowCommand(surface, text);
+  const pin = occurrence === undefined ? '' : ` --occurrence ${occurrence}`;
+  const declared = approval === undefined ? undefined : authoredGateDecisions(approval);
+  if (declared !== undefined)
+    return declared.map(d => ({
+      choice: d.label === undefined ? d.id : `${d.label} (${d.id})`,
+      command: spell(`respond ${runId} ${d.id}${pin} [text]`),
+    }));
+  return [
+    { choice: 'Approve', command: spell(`approve ${runId}${pin} [text]`) },
+    { choice: 'Reject', command: spell(`reject ${runId}${pin} <reason>`) },
+  ];
+}
+
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * What a run needs from outside and how to answer it, one line each, with commands spelled
+ * for `surface`. Empty when it needs nothing. `end-turn` and `logs` exist only in the CLI, so
+ * a stall's next steps are CLI-spelled on every surface.
+ *
+ * An operator pause is read from the run because `runAttention` reports none for it. A run an
+ * operator paused needs only a resume: any gate beside the pause is history.
+ *
+ * `pinGateAnswers` pins a gate's answer commands to the pause shown (see `gateAnswerChoices`),
+ * for a caller that printed that one pause and whose reader may act on it later.
+ */
+export function runAttentionLines(
+  surface: WorkflowCommandSurface,
+  run: RunAttentionInput,
+  options: { pinGateAnswers?: boolean } = {}
+): string[] {
+  const cmd = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
+  const pause = operatorPause(run);
+  if (pause?.state === 'paused')
+    return [capitalize(describeOperatorPause(pause)), `Resume: ${cmd(`resume ${run.id}`)}`];
+  const lines = pause === null ? [] : [capitalize(describeOperatorPause(pause))];
+  const attention = runAttention(run);
+  switch (attention?.kind) {
+    case undefined:
+    case 'terminal':
+      return lines;
+    case 'stalled_tool_calls':
+      return [
+        ...lines,
+        'Tool calls need attention; work remains running.',
+        ...stalledCallLines(attention),
+        `Inspect: \`${command(`logs ${run.id}`)}\``,
+        capitalize(stallActionsLine(run.id)),
+      ];
+    case 'awaiting_response': {
+      const approval = run.metadata?.approval;
+      return [
+        ...lines,
+        `Waiting for a response at gate '${attention.respondTo.nodeId}': ${oneLine(attention.message)}`,
+        ...gateAnswerChoices(
+          surface,
+          attention.respondTo.runId,
+          isApprovalContext(approval) ? approval : undefined,
+          options.pinGateAnswers === true ? attention.occurrence : undefined
+        ).map(({ choice, command: answer }) => `${choice}: \`${answer}\``),
+      ];
+    }
+    case 'attention':
+      return [
+        ...lines,
+        `Needs attention: ${oneLine(attention.message)}`,
+        ...attentionAnswerLines(surface, attention),
+        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+      ];
+    case 'usage_limit':
+      return [
+        ...lines,
+        `Waiting out a provider usage or rate limit at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
+        `Retry sooner: ${cmd(`resume ${run.id}`)}`,
+        `Stop it: ${cmd(`abandon ${run.id}`)}`,
+      ];
+    case 'blocked_on_child':
+      return [
+        ...lines,
+        `Waiting on sub-run ${attention.childRunId} at '${attention.nodeId}'; continues when that run finishes`,
+        `Show the sub-run: ${cmd(`get ${attention.childRunId}`)}`,
+      ];
+    case 'blocked_on_children':
+      return [
+        ...lines,
+        `Waiting on sub-runs ${attention.childRunIds.join(', ')} at '${attention.nodeId}'; continues when they finish`,
+      ];
+    case 'unreadable':
+      return [
+        ...lines,
+        `Needs a look: ${attention.detail}`,
+        `Resume: ${cmd(`resume ${run.id}`)}`,
+        `Abandon: ${cmd(`abandon ${run.id}`)}`,
+      ];
+  }
 }
 
 /** An item `isHeldByRun` turned away: no run holds it. */

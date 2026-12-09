@@ -534,7 +534,13 @@ describe('aiAliasSetCommand', () => {
 
   it('missing @ prefix → 1, no write', async () => {
     expect(await aiAliasSetCommand('fast', 'claude', 'haiku', undefined, undefined)).toBe(1);
-    expect(out()).toContain("must start with '@'");
+    expect(out()).toContain("Alias name 'fast' must be '@' followed by a name (e.g. '@fast').");
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('@ alone → 1, no write', async () => {
+    expect(await aiAliasSetCommand('@', 'claude', 'haiku', undefined, undefined)).toBe(1);
+    expect(out()).toContain("Alias name '@' must be '@' followed by a name (e.g. '@fast').");
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 

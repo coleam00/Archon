@@ -1,4 +1,5 @@
 import { OpenAPIHono, z } from '@hono/zod-openapi';
+import { aliasNameError } from '@archon/workflows/model-validation';
 import { workflowRunConfigLayerSchema } from '@archon/workflows/schemas/run-config';
 import { MAX_FILES_PER_MESSAGE, MAX_UPLOAD_BYTES } from '../api-message-dispatch';
 import {
@@ -49,13 +50,21 @@ export const workflowRunLaunchConfigSchema = z.unknown().openapi('WorkflowRunLau
 });
 
 const modelSpecSchema = z.string().trim().min(1);
+// Keys are checked by the engine's alias-name rule on the map, not the key schema: a key
+// schema's own message is replaced by zod's generic 'Invalid key in record'.
+const aliasesSchema = z.record(z.string(), modelSpecSchema).superRefine((aliases, ctx) => {
+  for (const name of Object.keys(aliases)) {
+    const error = aliasNameError(name);
+    if (error !== null) ctx.addIssue({ code: 'custom', path: [name], message: error });
+  }
+});
 const sharedLaunchSchema = z.object({
   conversationId: z.string().min(1),
   // May be empty, as on the CLI: the workflow's declared inputs decide what a start needs.
   message: z.string(),
   inputs: z.record(z.string(), z.string()).nullable().optional(),
   tiers: z.object(tierFields(modelSpecSchema.optional())).strict().nullable().optional(),
-  aliases: z.record(z.string().regex(/^@/), modelSpecSchema).nullable().optional(),
+  aliases: aliasesSchema.nullable().optional(),
   config: workflowRunLaunchConfigSchema.optional(),
   adopt_run_id: z.string().min(1).optional(),
   supersedes_run_id: z.string().min(1).optional(),

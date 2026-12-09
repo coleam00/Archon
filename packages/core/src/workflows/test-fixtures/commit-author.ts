@@ -3,7 +3,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
-import { prepareWorkflowSource, preparedWorkflowSourceRecord } from '@archon/workflows/run-source';
+import {
+  prepareWorkflowSource,
+  preparedWorkflowSourceRecord,
+  withCapturedSource,
+} from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { createWorkflowDeps } from '../store-adapter';
 import { startAdmittedResourceStart } from '../resource-start-host';
@@ -15,6 +19,7 @@ import { admitResourceStart } from '../../db/resource-starts';
 import { getDatabase, closeDatabase } from '../../db/connection';
 import { loadConfig } from '../../config/config-loader';
 import { dispatchBackgroundWorkflow } from '../../orchestrator/dispatch/background';
+import { captureFreshSource } from '../../orchestrator/dispatch/source';
 import { setPlatformPolicies } from '../../platforms/registry';
 import type { IPlatformAdapter } from '../../types';
 
@@ -172,19 +177,27 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
       });
       if (!result.success) throw new Error(JSON.stringify(result));
     } else {
-      await dispatchBackgroundWorkflow(
-        {
+      await withCapturedSource(async owner => {
+        const captured = await captureFreshSource(owner, project, workflow, {
           platform,
           conversationId: conversation.id,
-          conversationDbId: conversation.id,
-          cwd: project,
-          originalMessage: 'Commit proof',
-          codebaseId: codebase.id,
-          availableWorkflows: [workflow],
-          userId: user.id,
-        },
-        workflow
-      );
+        });
+        if (!captured) throw new Error('Not captured');
+        await dispatchBackgroundWorkflow(
+          {
+            platform,
+            conversationId: conversation.id,
+            conversationDbId: conversation.id,
+            cwd: project,
+            originalMessage: 'Commit proof',
+            codebaseId: codebase.id,
+            availableWorkflows: [captured.workflow],
+            userId: user.id,
+          },
+          captured,
+          owner
+        );
+      });
       const deadline = Date.now() + 15_000;
       while (true) {
         const rows = await getDatabase().query<{ status: string; working_path: string }>(

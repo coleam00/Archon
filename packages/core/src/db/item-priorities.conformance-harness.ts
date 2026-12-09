@@ -282,7 +282,7 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
     const site = await checkoutProject(harness.db);
     try {
       const { store } = harness;
-      await store.setInstallHold({ setBy: 'operator' });
+      await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
       const held = await fireOn(store, site.launch, {
         resource: 'held',
         capacity: 1,
@@ -298,7 +298,7 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
       ).toEqual({
         priority: null,
       });
-      await store.liftInstallHold();
+      await store.liftHold({ scope: 'install' });
       expect((await prepare(store, held.receiptId, site.launch())).status).toBe('admitted');
       expect(await store.getItemPriority(heldId)).toBeNull();
     } finally {

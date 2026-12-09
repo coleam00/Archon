@@ -50,6 +50,7 @@ Archon refuses to start with **both** modes configured. Pick one set of env vars
 | ---------------- | ------------ | ------------------------------------------------- |
 | Actions          | Read & Write | Observing GitHub Actions workflow runs and rerunning failed CI |
 | Checks           | Read         | Waking workflow CI waits when a check concludes   |
+| Commit statuses  | Read         | Reading CI states that report as commit statuses |
 | Contents         | Read & Write | Cloning, reading repo metadata, pushing branches, and merging pull requests |
 | Workflows        | Read & Write | Required only when runs create or change files under `.github/workflows/` |
 | Issues           | Read & Write | `createComment` + `listComments`                  |
@@ -70,7 +71,7 @@ Subscribe to:
 - Pull request
 - Issues (used for `closed` cleanup)
 
-Existing installations must accept the added Checks permission before check-run wake-ups work. If a check-run webhook is unavailable, delivery still progresses after the wait's five-minute deadline and probes CI again.
+Existing installations must accept the added Checks and Commit statuses permissions. Without Commit statuses, GitHub answers 403 when Archon reads a pull request's commit statuses, so Archon cannot read the pull request's CI and a delivery that needs it fails. Without Checks, check-run wake-ups do not arrive. If a check-run webhook is unavailable, delivery still progresses after the wait's five-minute deadline and probes CI again.
 
 ## Step 4: Generate a private key
 
@@ -94,7 +95,7 @@ Add the following to `~/.archon/.env` for the install or `<cwd>/.archon/.env` fo
 ```dotenv
 GITHUB_APP_ID=123456                 # numeric App ID, visible on the App settings page
 GITHUB_APP_PRIVATE_KEY_PATH=/etc/archon/github-app.pem
-WEBHOOK_SECRET=<same value as on the GitHub side>
+WEBHOOK_SECRET=<same value as on the GitHub side>   # only for the server's webhook adapter
 
 # Optional:
 # GITHUB_APP_SLUG=archon-bot         # defaults to 'archon'; set this if you named your App
@@ -104,6 +105,8 @@ WEBHOOK_SECRET=<same value as on the GitHub side>
 ```
 
 CLI workflow run, `--detach`, resume, wake, and signal use `GITHUB_APP_ID` plus either private-key setting. They do not require `WEBHOOK_SECRET`; that setting is required for the server's webhook adapter. Each detached child initializes its own provider from the inherited configuration.
+
+The server works the same way. With `GITHUB_APP_ID` and a private key, it mints run tokens, serves `/internal/git-credential` and installs the [credential helper](#long-running-workflow-git-push) on clones, with or without `WEBHOOK_SECRET`. `WEBHOOK_SECRET` only turns on the webhook adapter, which receives @mentions and other GitHub events. Without it the server logs `github_adapter_skipped` with `reason: webhook_secret_unset` and runs without webhooks, for example behind NAT or driven by the CLI. Incomplete App settings, or App settings beside `GH_TOKEN` or `GITHUB_TOKEN`, stop the server at startup.
 
 Incomplete App settings, malformed App or installation IDs, an unusable RSA private key, and a malformed per-user encryption key fail before workflow execution. App/key correspondence and installation access are checked remotely when resolving the repository token. A resolution failure fails the run before any node executes; it cannot fall back to another credential. With no App settings, CLI behavior is unchanged. CLI runs follow the same per-user policy as server runs: connected user credentials override the bot, and unconnected users have GitHub credentials scrubbed unless org fallback is explicitly enabled.
 
@@ -200,6 +203,8 @@ Workflows that span >1h need a fresh token to push from the cloned worktree. In 
 
 A run's git, and the git an App-mode server runs itself in a clone where Archon registered its helper (sync, cleanup, repository setup), use Archon's helper and no other for the GitHub host. After a push, git offers the credential it used to every helper in its list so that each can store it, and Apple's git lists the macOS keychain in its system config. So each run's environment, and each fetch or push of Archon's own in such a clone, sets `GIT_CONFIG_PARAMETERS` (which applies to those commands only) to clear the inherited helpers for GitHub URLs, such as the keychain and `gh auth git-credential`, before adding Archon's. No installation token is stored by those helpers. When Archon's helper gets no token for such a command, it says why on stderr and stops git there, so git asks no askpass program (such as an editor's) or terminal either. When Archon's helper cannot answer, as in a CLI run without `ARCHON_PORT`, a repository project's run falls back to its own start-time `GH_TOKEN`, never to your keychain or `gh` login; a folder project's run has no such fallback. Nothing is written to disk, and helpers for other hosts keep working. A checkout without Archon's helper keeps using your own credentials. A run of a connected user under per-user GitHub identity clears them the same way and stores nothing.
 
+Archon registers its helper only in repositories it sets up itself: clones it makes, and existing repositories it sets up for webhook handling or when a codebase is added by URL. It leaves the git config of a clone you made by hand to you, so `git` from your own shell there uses your own login or an SSH remote. The git that `archon workflow run` does in such a clone before the run starts gets its credential from the engine; a CLI run's credential is tracked in issue 7289.
+
 The helper is embedded in compiled binaries. Each setup replaces an outdated managed script and registers the helper and GitHub path forwarding in the repository's local Git config. Existing repositories are refreshed on their next setup, not swept at server startup. If helper installation or registration fails, repository setup stops before URL registration, sync, or workflow dispatch; a later setup retries registration and repairs partial config.
 
 ### Long-running workflow `gh`
@@ -232,7 +237,7 @@ This binds a token request to the run that makes it. It is not isolation: agents
 
 The credential-helper backend is exposed at `POST /internal/git-credential` and hands out live installation access tokens. **It MUST NOT be reachable from outside the Archon host.**
 
-Archon enforces this at startup: with App mode active and the server bound to a non-loopback interface (e.g. `0.0.0.0`), the process **refuses to start** and exits with `github_app.internal_endpoint_public_bind_rejected`. Two correct configurations:
+Archon enforces this at startup: with App credentials configured (with or without `WEBHOOK_SECRET`) and the server bound to a non-loopback interface (e.g. `0.0.0.0`), the process **refuses to start** and exits with `github_app.internal_endpoint_public_bind_rejected`. Two correct configurations:
 
 1. **Recommended (bare-metal / systemd) — bind Archon to `127.0.0.1`** (`HOST=127.0.0.1`) and put a reverse proxy in front. Configure the proxy to drop `/internal/*` paths.
 2. **Opt-in escape hatch — `ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1`** combined with `HOST=0.0.0.0` (or unset). Use ONLY when your reverse proxy already drops `/internal/*` AND your deployment topology genuinely requires the upstream to bind non-loopback (e.g. a container network where loopback isn't reachable from the proxy). **Docker / docker-compose deployments fall here** — the app container *must* bind `0.0.0.0` inside the container for docker-proxy to forward traffic, so option 1 isn't directly usable. See the [Canonical Docker setup](#canonical-docker-setup) below. Startup logs `github_app.internal_endpoint_exposed_acknowledged` so the choice is auditable.
@@ -283,7 +288,7 @@ Caddy evaluates `handle` blocks by path specificity, so `/internal/*` (more spec
 ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1
 ```
 
-Without this flag, Archon refuses to start in App mode and exits with `github_app.internal_endpoint_public_bind_rejected`.
+Without this flag, Archon refuses to start with App credentials configured and exits with `github_app.internal_endpoint_public_bind_rejected`.
 
 **Apply + verify:**
 
@@ -358,7 +363,7 @@ A webhook-secret mismatch causes `github.signature_mismatch` / `github.signature
 
 ### Server refused to start: `github_app.internal_endpoint_public_bind_rejected`
 
-- App mode is active but the server is bound to a non-loopback interface. This is a fail-fast guard — the `/internal/git-credential` endpoint hands out live installation access tokens and would leak credentials to the network. Either set `HOST=127.0.0.1` (bare-metal / systemd), or, if you're on Docker, follow the [Canonical Docker setup](#canonical-docker-setup) above (port→127.0.0.1 binding + Caddy `/internal/*` drop + `ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1`).
+- GitHub App credentials are configured but the server is bound to a non-loopback interface. This is a fail-fast guard — the `/internal/git-credential` endpoint hands out live installation access tokens and would leak credentials to the network. Either set `HOST=127.0.0.1` (bare-metal / systemd), or, if you're on Docker, follow the [Canonical Docker setup](#canonical-docker-setup) above (port→127.0.0.1 binding + Caddy `/internal/*` drop + `ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1`).
 
 ### Server log shows `github_app.internal_endpoint_exposed_acknowledged`
 

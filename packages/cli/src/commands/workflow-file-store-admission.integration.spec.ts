@@ -8,6 +8,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { getArchonConfigPath } from '@archon/paths';
 import {
   attempt,
   fixture,
@@ -74,10 +75,10 @@ test('a broken capacity config ends a waiting hand start instead of leaving it p
       await until(() => existsSync(join(f.project, 'held-started')));
       const waiting = run();
       await waitingForSlot(f, 'held');
-      writeFileSync(join(f.home, 'config.yaml'), config.replace('build: 1', 'build: 0'));
+      writeFileSync(getArchonConfigPath(f.home), config.replace('build: 1', 'build: 0'));
       refused = await waiting;
     } finally {
-      writeFileSync(join(f.home, 'config.yaml'), config);
+      writeFileSync(getArchonConfigPath(f.home), config);
       writeFileSync(join(f.project, 'release'), '');
       holder = await held;
     }
