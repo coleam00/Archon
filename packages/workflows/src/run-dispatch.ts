@@ -379,6 +379,17 @@ async function prepareDispatchAiConfiguration(
   });
 }
 
+/**
+ * The remote a run reads its landing branch from: the configured `worktree.remote`, else the
+ * repository's default remote. Null when the repository has none to choose. Throws on a git error.
+ */
+export async function resolveRunRemote(
+  config: Pick<WorkflowConfig, 'remote'>,
+  cwd: string
+): Promise<string | null> {
+  return config.remote ?? (await getDefaultRemote(toRepoPath(cwd)));
+}
+
 async function resolveBaseBranch(
   deps: WorkflowDeps,
   cwd: string,
@@ -406,7 +417,7 @@ async function resolveBaseBranch(
   if (await isFolderCodebase(deps, opts.codebaseId)) return '';
   try {
     const repoPath = toRepoPath(cwd);
-    const remote = config.remote ?? (await getDefaultRemote(repoPath));
+    const remote = await resolveRunRemote(config, cwd);
     // No remote to detect from is the normal state of a local repository. A CLI or trigger
     // worktree run already has its base from creation (`resolvedBaseBranch` above);
     // otherwise, like a folder project, $BASE_BRANCH stays unresolved.

@@ -47,6 +47,7 @@ export type {
 // Branch operations
 export {
   getDefaultBranch,
+  landingBranchRef,
   getUniqueCommitCount,
   getCurrentBranch,
   getCurrentBranchStrict,

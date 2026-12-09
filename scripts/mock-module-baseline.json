@@ -1859,6 +1859,7 @@
       "isSameWorktreePath",
       "isWorktreePath",
       "isWorktreeRegistered",
+      "landingBranchRef",
       "listChildRepos",
       "listWorktrees",
       "localBranchExists",

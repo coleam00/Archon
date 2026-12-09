@@ -3,8 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { measureChangeSize } from './change-size';
-import type { WorkflowRun } from './schemas/workflow-run';
+import { type ChangeLanding, measureChangeSize } from './change-size';
 
 const trackTempRoot = trackTempRoots();
 
@@ -18,8 +17,12 @@ function lines(count: number): string {
   return Array.from({ length: count }, (_, index) => `line ${index}\n`).join('');
 }
 
-/** A repository with one commit, which the work is cut from. */
-function repo(): { dir: string; cutFrom: string } {
+/**
+ * A repository whose `main` has one commit, the remote's `main` (modelled by its
+ * remote-tracking ref, no remote repository needed) at the same commit, and the work
+ * branch cut from it and checked out.
+ */
+function repo(): { dir: string; cutFrom: string; landing: ChangeLanding } {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'change-size-')));
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.email', 'test@example.com');
@@ -27,74 +30,44 @@ function repo(): { dir: string; cutFrom: string } {
   git(dir, 'config', 'commit.gpgsign', 'false');
   writeFileSync(join(dir, 'moved.txt'), lines(30));
   writeFileSync(join(dir, 'old.txt'), lines(2));
-  return { dir, cutFrom: commit(dir) };
+  const cutFrom = commit(dir);
+  git(dir, 'update-ref', 'refs/remotes/origin/main', cutFrom);
+  git(dir, 'checkout', '-q', '-b', 'archon/task-1');
+  return { dir, cutFrom, landing: { cwd: dir, baseBranch: 'main', config: { remote: 'origin' } } };
 }
 
-function commit(dir: string): string {
+function commit(dir: string, message = 'change'): string {
   git(dir, 'add', '-A');
-  git(dir, 'commit', '-q', '-m', 'change');
+  git(dir, 'commit', '-q', '-m', message);
   return git(dir, 'rev-parse', 'HEAD');
 }
 
-type Run = Pick<
-  WorkflowRun,
-  'id' | 'status' | 'item_id' | 'checkout_baseline' | 'metadata' | 'adopted_from_run_id'
->;
-
-function itemRun(
-  id: string,
-  cutFromCommit?: string,
-  metadata: Run['metadata'] = {},
-  adoptedFrom: string | null = null
-): Run {
-  return {
-    id,
-    status: 'completed',
-    item_id: 'item-1',
-    metadata,
-    adopted_from_run_id: adoptedFrom,
-    checkout_baseline: {
-      kind: 'git',
-      sampledAt: '2026-11-25T10:00:00.000Z',
-      commit: null,
-      tree: null,
-      worktree: { status: 'clean' },
-      ...(cutFromCommit === undefined ? {} : { cutFromCommit }),
-    },
-  };
+/** Land `file` on the remote's `main` only, leaving the local `main` behind it. */
+function advanceRemoteMain(dir: string, file: string, count: number): string {
+  const work = git(dir, 'rev-parse', '--abbrev-ref', 'HEAD');
+  git(dir, 'checkout', '-q', '-b', 'upstream', 'refs/remotes/origin/main');
+  writeFileSync(join(dir, file), lines(count));
+  const landed = commit(dir, `land ${file}`);
+  git(dir, 'update-ref', 'refs/remotes/origin/main', landed);
+  git(dir, 'checkout', '-q', work);
+  git(dir, 'branch', '-q', '-D', 'upstream');
+  return landed;
 }
 
-/** A run started on `source`'s checkout, as a binding with `checkout: ended-run` starts it. */
-function handedOn(
-  id: string,
-  source: Run,
-  commit: string,
-  lane: 'copy' | 'continue',
-  cutFromCommit?: string
-): Run {
-  return itemRun(id, cutFromCommit, {
-    checkout_handoff: { runId: source.id, branch: 'archon/task-1', commit, lane },
-  });
-}
-
-/** A store that reads back the given runs. */
-function store(runs: Run[]) {
-  return {
-    getWorkflowRun: async (id: string) => (runs.find(run => run.id === id) as WorkflowRun) ?? null,
-  };
-}
+const run = { id: 'run-1', item_id: 'item-1' };
 
 describe('measureChangeSize', () => {
-  test('counts the change from the cut-from commit, with renames, deletions and binary files', async () => {
-    const { dir, cutFrom } = repo();
+  test('counts the change over its landing branch, with renames, deletions and binary files', async () => {
+    const { dir, cutFrom, landing } = repo();
     git(dir, 'mv', 'moved.txt', 'renamed.txt');
     git(dir, 'rm', '-q', 'old.txt');
     writeFileSync(join(dir, 'a.txt'), lines(40));
     writeFileSync(join(dir, 'image.bin'), Buffer.from([0, 1, 2, 0, 255]));
     const head = commit(dir);
-    const run = itemRun('run-1', cutFrom);
+    // The landing branch moved on, unmerged: the change measures from its cut, as before.
+    advanceRemoteMain(dir, 'upstream.txt', 10);
 
-    expect(await measureChangeSize(store([run]), run, dir, head)).toEqual({
+    expect(await measureChangeSize(run, landing, head)).toEqual({
       base: cutFrom,
       commit: head,
       // The rename is one file with no lines; the deletion removes two.
@@ -104,34 +77,83 @@ describe('measureChangeSize', () => {
     });
   });
 
+  test('a merge of the landing branch into the change adds nothing to it', async () => {
+    const { dir, landing } = repo();
+    writeFileSync(join(dir, 'a.txt'), lines(4));
+    commit(dir);
+    const landed = advanceRemoteMain(dir, 'upstream.txt', 100);
+    git(dir, 'merge', '-q', '--no-edit', 'refs/remotes/origin/main');
+    writeFileSync(join(dir, 'b.txt'), lines(3));
+    const head = commit(dir);
+
+    // The local `main` is still at the cut: the remote-tracking ref is the one measured against.
+    expect(await measureChangeSize(run, landing, head)).toEqual({
+      base: landed,
+      commit: head,
+      files: 2,
+      added: 7,
+      removed: 0,
+    });
+  });
+
+  test('without a remote the change measures against the local landing branch', async () => {
+    const { dir } = repo();
+    git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
+    writeFileSync(join(dir, 'a.txt'), lines(4));
+    commit(dir);
+    git(dir, 'checkout', '-q', 'main');
+    writeFileSync(join(dir, 'upstream.txt'), lines(100));
+    const landed = commit(dir);
+    git(dir, 'checkout', '-q', 'archon/task-1');
+    git(dir, 'merge', '-q', '--no-edit', 'main');
+    const head = git(dir, 'rev-parse', 'HEAD');
+
+    expect(
+      await measureChangeSize(run, { cwd: dir, baseBranch: 'main', config: {} }, head)
+    ).toEqual({ base: landed, commit: head, files: 1, added: 4, removed: 0 });
+  });
+
+  test('an end commit the landing branch already holds measures nothing', async () => {
+    const { dir, landing } = repo();
+    writeFileSync(join(dir, 'a.txt'), lines(4));
+    const head = commit(dir);
+    git(dir, 'update-ref', 'refs/remotes/origin/main', head);
+
+    expect(await measureChangeSize(run, landing, head)).toEqual({
+      base: head,
+      commit: head,
+      files: 0,
+      added: 0,
+      removed: 0,
+    });
+  });
+
   test('counts a submodule pointer when the repository ignores submodules', async () => {
     const submodule = repo();
-    const { dir } = repo();
+    const { dir, landing } = repo();
     git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', submodule.dir, 'sub');
     const withSubmodule = commit(dir);
+    git(dir, 'update-ref', 'refs/remotes/origin/main', withSubmodule);
     git(dir, 'config', 'diff.ignoreSubmodules', 'all');
 
     writeFileSync(join(dir, 'a.txt'), lines(4));
     const ordinaryChange = commit(dir);
-    const ordinaryRun = itemRun('ordinary-1', withSubmodule);
-    expect(await measureChangeSize(store([ordinaryRun]), ordinaryRun, dir, ordinaryChange)).toEqual(
-      {
-        base: withSubmodule,
-        commit: ordinaryChange,
-        files: 1,
-        added: 4,
-        removed: 0,
-      }
-    );
+    expect(await measureChangeSize(run, landing, ordinaryChange)).toEqual({
+      base: withSubmodule,
+      commit: ordinaryChange,
+      files: 1,
+      added: 4,
+      removed: 0,
+    });
 
+    git(dir, 'update-ref', 'refs/remotes/origin/main', ordinaryChange);
     writeFileSync(join(submodule.dir, 'next.txt'), 'next\n');
     const submoduleHead = commit(submodule.dir);
     git(join(dir, 'sub'), 'fetch', '-q', 'origin');
     git(join(dir, 'sub'), 'checkout', '-q', submoduleHead);
     const pointerChange = commit(dir);
-    const pointerRun = itemRun('pointer-1', ordinaryChange);
 
-    expect(await measureChangeSize(store([pointerRun]), pointerRun, dir, pointerChange)).toEqual({
+    expect(await measureChangeSize(run, landing, pointerChange)).toEqual({
       base: ordinaryChange,
       commit: pointerChange,
       files: 1,
@@ -140,61 +162,19 @@ describe('measureChangeSize', () => {
     });
   });
 
-  test('a run on a handed-on checkout measures from where the build it took was cut', async () => {
-    const { dir, cutFrom } = repo();
-    writeFileSync(join(dir, 'a.txt'), lines(40));
+  test('records no size, not zero and not a size from the cut, when no landing base is known', async () => {
+    const { dir, landing } = repo();
+    writeFileSync(join(dir, 'a.txt'), lines(4));
     const head = commit(dir);
-    const build = itemRun('build-1', cutFrom);
-    // A read-only check works on its own copy, cut at the build's commit.
-    const check = handedOn('check-1', build, head, 'copy', head);
-    const runs = store([build, check]);
 
-    expect(await measureChangeSize(runs, check, dir, head)).toMatchObject({
-      base: cutFrom,
-      added: 40,
-    });
-    // A later stage takes the size the run before it recorded as its base.
-    const recorded = itemRun('build-2', undefined, {
-      change_size: { base: cutFrom, commit: head, files: 1, added: 40, removed: 0 },
-    });
-    const land = handedOn('land-1', recorded, head, 'continue');
-    expect(await measureChangeSize(store([recorded, land]), land, dir, head)).toMatchObject({
-      base: cutFrom,
-      added: 40,
-    });
-  });
-
-  test('an adopting run keeps the base of the run it adopted; a supersession does not', async () => {
-    const { dir, cutFrom } = repo();
-    writeFileSync(join(dir, 'a.txt'), lines(40));
-    const head = commit(dir);
-    const build = itemRun('build-1', cutFrom);
-    const adopted = itemRun('review-1', undefined, { continuation: { mode: 'adopt' } }, build.id);
-    const superseding = itemRun(
-      'build-2',
-      undefined,
-      { continuation: { mode: 'supersede' } },
-      build.id
-    );
-    const runs = store([build, adopted, superseding]);
-
-    expect(await measureChangeSize(runs, adopted, dir, head)).toMatchObject({
-      base: cutFrom,
-      added: 40,
-    });
-    expect(await measureChangeSize(runs, superseding, dir, head)).toBeNull();
-  });
-
-  test('records no size, not zero, without an item, a clean end commit or a cut-from', async () => {
-    const { dir, cutFrom } = repo();
-    const own = itemRun('run-1', cutFrom);
-    // A run in place, or on a checkout reused outside a hand-off, has no cut-from.
-    const inPlace = itemRun('run-2');
-
-    expect(
-      await measureChangeSize(store([own]), { ...own, item_id: null }, dir, cutFrom)
-    ).toBeNull();
-    expect(await measureChangeSize(store([own]), own, dir, null)).toBeNull();
-    expect(await measureChangeSize(store([inPlace]), inPlace, dir, cutFrom)).toBeNull();
+    expect(await measureChangeSize({ ...run, item_id: null }, landing, head)).toBeNull();
+    expect(await measureChangeSize(run, landing, null)).toBeNull();
+    expect(await measureChangeSize(run, { ...landing, baseBranch: '' }, head)).toBeNull();
+    expect(await measureChangeSize(run, { ...landing, baseBranch: 'missing' }, head)).toBeNull();
+    // A landing branch that shares no commit with the change.
+    const emptyTree = git(dir, 'hash-object', '-t', 'tree', '/dev/null');
+    const orphan = git(dir, 'commit-tree', emptyTree, '-m', 'orphan');
+    git(dir, 'update-ref', 'refs/remotes/origin/main', orphan);
+    expect(await measureChangeSize(run, landing, head)).toBeNull();
   });
 });

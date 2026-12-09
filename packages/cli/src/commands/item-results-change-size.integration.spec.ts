@@ -1,7 +1,8 @@
 // @archon-test-isolated
 /**
- * Each run that ended at a commit records the size of its change from where its work was
- * cut, and the item read shows it without running a diff.
+ * Each run that ended at a commit records the size of its change over its landing branch,
+ * from their merge base, so a merge of the landing branch adds nothing; the item read shows
+ * it without running a diff.
  * Real SQLite, every command in this process through its CLI route.
  */
 import { expect, test } from 'bun:test';
@@ -35,6 +36,15 @@ nodes:
       if [ -n "$INPUTS_FAIL" ]; then exit 1; fi
 `;
 
+// Merges the landing branch into the change to keep it up to date.
+const MERGE = `name: merge
+description: Merge main into the change.
+nodes:
+  - id: merge
+    bash: |
+      git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null merge -q --no-edit main
+`;
+
 // Returns each earlier run's size as \`item()\` reads it.
 const SIZES = `name: sizes
 description: Read the item's change sizes.
@@ -49,9 +59,10 @@ nodes:
     output_format: { type: object, properties: { sizes: { type: array } }, required: [sizes] }
 `;
 
-test('each run that ended at a commit shows the size of its change from where the work was cut', async () => {
+test('each run that ended at a commit shows the size of its own change over the landing branch', async () => {
   const fixture = await makeFixture(track, 'change-size', {
     build: BUILD,
+    merge: MERGE,
     review: REVIEW,
     sizes: SIZES,
   });
@@ -84,7 +95,13 @@ test('each run that ended at a commit shows the size of its change from where th
   // A run that adopts the first build's estate changes nothing and keeps its size.
   const [first] = await itemRuns(fixture);
   expect((await inWorktree('review', [], ['--adopt', String(first?.id)])).exitCode).toBe(0);
-  // A run in place has no cut-from to measure from, so it shows no size.
+  // The landing branch moves on and the change merges it in: the merge adds nothing.
+  writeFileSync(join(root, 'landed.txt'), `${'landed\n'.repeat(500)}`);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'landed');
+  const landed = git('rev-parse', 'HEAD');
+  expect((await inWorktree('merge', [], ['--adopt', String(first?.id)])).exitCode).toBe(0);
+  // A run in place on main measures against main itself: nothing of its own.
   await fixture.cli(route.run, run('review'));
 
   const runs = await itemRuns(fixture);
@@ -95,7 +112,8 @@ test('each run that ended at a commit shows the size of its change from where th
     ['build', 'failed', { ...failed, commit: expect.any(String) }],
     ['sizes', 'completed', { base: cutFrom, commit: cutFrom, files: 0, added: 0, removed: 0 }],
     ['review', 'completed', runs[0]?.changeSize],
-    ['review', 'completed', null],
+    ['merge', 'completed', { ...built, base: landed, commit: expect.any(String) }],
+    ['review', 'completed', { base: landed, commit: landed, files: 0, added: 0, removed: 0 }],
   ]);
   // A script's item() read carries the sizes the earlier runs recorded.
   expect((await detail(fixture, runs[2]?.id)).terminal_record.returns.value).toEqual({
@@ -117,4 +135,5 @@ test('each run that ended at a commit shows the size of its change from where th
       .find(line => line.trim().startsWith('change:')) ?? '';
   expect(sizeLine(runs[0]?.id)).toContain('2 files, +40 -1');
   expect(sizeLine(runs[1]?.id)).toContain('+7 -0');
+  expect(sizeLine(runs[4]?.id)).toContain('2 files, +40 -1');
 });
