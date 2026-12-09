@@ -31,8 +31,8 @@ export async function listRuns(
     query: {
       codebaseId: opts.codebaseId,
       status: opts.status,
-      limit: opts.limit?.toString(),
-      offset: opts.offset?.toString(),
+      limit: opts.limit,
+      offset: opts.offset,
     },
   });
   return {

@@ -18,7 +18,7 @@ import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { BuilderWorkflowDefinition } from '../builder/types';
 import type { WireWorkflowDefinition } from '../builder/types/wire';
 
-export async function listWorkflows(cwd?: string): Promise<WorkflowListResult> {
+export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   return { workflows: res.workflows.map(toWorkflow), recommended: res.recommended ?? [] };
 }
@@ -32,7 +32,7 @@ export async function listWorkflows(cwd?: string): Promise<WorkflowListResult> {
  * carry the full DAG, so this trades one extra row of JSON for correctness
  * across subfoldered workflows.
  */
-export async function getWorkflowGraph(name: string, cwd?: string): Promise<WorkflowGraphNode[]> {
+export async function getWorkflowGraph(name: string, cwd: string): Promise<WorkflowGraphNode[]> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   const match = res.workflows.find(w => w.workflow.name === name);
   if (match === undefined) {
