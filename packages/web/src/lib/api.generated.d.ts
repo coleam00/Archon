@@ -2365,6 +2365,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/holds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Every hold on the install, a project or an item, and every allow through one
+     * @description Read-only. A hold keeps new runs from starting on its scope; an allow excepts one project or item from one broader hold. Set and lift them with `archon hold`.
+     */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The holds */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Holds'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/items/window': {
     parameters: {
       query?: never;
@@ -7975,7 +8023,7 @@ export interface components {
     /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
-      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
       heldBy?: string;
       /** Format: date-time */
       since: string;
@@ -9536,11 +9584,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -10647,6 +10717,84 @@ export interface components {
         };
       };
     };
+    Holds: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
+    };
     ItemWindow: {
       window: {
         /** Format: date-time */
@@ -10834,11 +10982,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -12830,10 +13000,37 @@ export interface components {
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
-        | 'install_held'
+        | 'held'
         | 'checkout_released'
         | 'checkout_missing';
       holderRunId?: string;
+      holds?: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
     };
     GateRefusal: components['schemas']['Error'] & {
       childRunId?: string;

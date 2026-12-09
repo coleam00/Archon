@@ -176,14 +176,16 @@ lists the non-prose files no check reads. On a pull request, `workspaceTestInput
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
 root `scripts/` files that no package test or CI entry point reads skips them, the
 `test-scripts` job still runs, and the `test-suite` check accepts the skip because the gate
-said so. A push to `dev` or `main` skips its jobs only when
-a pull request run already passed every job on the same tree, the ones that wait for the push
-included, and otherwise runs them, so a prose change's test-visible effects are checked on `dev`.
+said so. A push to `dev` or `main` always runs its jobs, so a prose change's test-visible
+effects are checked on `dev`. Pushes to `dev` queue: one run goes at a time, the newest push waits
+behind it, and a newer push replaces the waiting one. One `dev` run can therefore verify several
+merges, so a merge's result is the newest finished `dev` run whose commit contains it, not
+necessarily a run of the merge commit itself.
 
 The tests under `.archon/scripts/` (the SDLC pack's script tests) and the workflow fixtures
 run in the `test-pack` job (and `test-pack-windows` when it runs, which a push does only on
-`main` and the daily schedule does on `dev`) when a pull request or an unproven push changes the pack or a
-contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
+`main` and the daily schedule does on `dev`) on every push, and on a pull request that changes
+the pack or a contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
 those paths. Run them locally with `bun run test --plan pack` and
 `bun run validate --only workflow-fixtures`; a single test file runs with
 `bun run test .archon/scripts/__tests__/<file>.test.ts`. To run them in CI on a branch

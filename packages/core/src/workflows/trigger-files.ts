@@ -8,6 +8,7 @@ import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
 import {
   triggerConfigSchema,
+  unknownTriggerKeys,
   type AsksSettledTrigger,
   type RunEndedTrigger,
   type RunFailedTrigger,
@@ -150,7 +151,9 @@ export async function readStartFiles(directory: string): Promise<StartFiles> {
     const file = join(directory, name);
     let value: unknown;
     try {
-      value = JSON.parse(await readFile(file, 'utf8')) as unknown;
+      const text = await readListedFile(file);
+      if (text === undefined) continue;
+      value = JSON.parse(text) as unknown;
     } catch (error) {
       read.unread.push(
         new TriggerFileError(
@@ -207,11 +210,60 @@ export async function readAsksSettledBindings(directory: string): Promise<AsksSe
   return (await readOnBindings(directory)).filter(binding => 'asksSettled' in binding);
 }
 
-/** One trigger file as a binding with `on`, or undefined when it has none. */
+/**
+ * A file the directory listing named, or undefined when it is gone by the time it is read:
+ * `archon trigger remove` (or an operator) unregistered it in between, which is the same as
+ * it never having been listed. Every other read error is the caller's to report.
+ */
+export async function readListedFile(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Every file in `directory` with top-level keys this binary does not read
+ * (`unknownTriggerKeys`), with those keys, in file-name order. A file that is not JSON, or
+ * not an object, has none to report: the readers above report it.
+ */
+export async function readUnknownTriggerKeys(
+  directory: string
+): Promise<{ file: string; keys: string[] }[]> {
+  let names: string[];
+  try {
+    names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const found: { file: string; keys: string[] }[] = [];
+  for (const name of names) {
+    const file = join(directory, name);
+    const text = await readListedFile(file);
+    if (text === undefined) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(text) as unknown;
+    } catch {
+      // Not JSON: `trigger check` already reports the file as unreadable.
+      continue;
+    }
+    const keys = unknownTriggerKeys(value);
+    if (keys.length > 0) found.push({ file, keys });
+  }
+  return found;
+}
+
+/** One trigger file as a binding with `on`, or undefined when it has none or is gone. */
 async function readOnFile(file: string): Promise<OnBinding | undefined> {
   let value: unknown;
   try {
-    value = JSON.parse(await readFile(file, 'utf8')) as unknown;
+    const text = await readListedFile(file);
+    if (text === undefined) return undefined;
+    value = JSON.parse(text) as unknown;
   } catch (error) {
     throw new TriggerFileError(
       `Trigger file ${file} is not readable JSON: ${(error as Error).message}`,
