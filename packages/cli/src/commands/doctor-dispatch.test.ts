@@ -59,8 +59,17 @@ test('normal doctor dispatch renders registered diagnostics and fails on their f
   });
   try {
     process.chdir(root);
+    // git stays reachable: the folder-project check runs it, and Windows has no default
+    // search path when PATH is gone. Read through the live env, which matches `Path` too.
+    const gitEnv = Object.fromEntries(
+      (['PATH', 'SYSTEMROOT'] as const).flatMap(key => {
+        const value = process.env[key];
+        return value === undefined ? [] : [[key, value]];
+      })
+    );
     for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, {
+      ...gitEnv,
       HOME: root,
       USERPROFILE: root,
       ARCHON_HOME: root,

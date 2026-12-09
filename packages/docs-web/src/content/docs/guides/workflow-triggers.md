@@ -417,7 +417,7 @@ The file lives in `ARCHON_HOME/triggers/` (`~/.archon/triggers/` by default), fo
 }
 ```
 
-A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it.
+A workflow pack can declare this hand-off as a [`run_ended:` binding](/reference/workflow-language/#pack-bindings); [`archon pack bindings`](/reference/cli/#pack-bindings) writes it, checked, to its `--out` directory for one repository; `archon trigger add` registers it, and `pack bindings --apply` registers the pack's whole set and removes the files of bindings a pack update dropped.
 
 ```bash
 archon trigger add build-after-plan.json
@@ -425,7 +425,7 @@ archon trigger add build-after-plan.json
 
 `trigger add` copies the file into `ARCHON_HOME/triggers/` under a `.tmp` name and then renames it to its own name, replacing a file of that name. Every process that completes a run reads each `*.json` there, and a file that is not complete JSON fails that run, in any project on the install. The engine reads only names ending in `.json`, so a run that completes during the copy sees the old file or the whole new one, never part of one. To change a registered file, edit a copy elsewhere and add it again; do not edit it in place. `trigger add` does not check what the file says: run `archon trigger check` after it. A file that is completely written but invalid still fails the run that reads it.
 
-Every process that completes a run reads each `*.json` file in that directory that has `on`, at each completion, so a new file applies to the next run that ends and removing it turns the binding off. Archon reads these files only from the install's home, never from a repository. Bindings do not belong in workflow YAML. `archon trigger check` lists every run-ended binding that is active and checks it against the workflows of the project it launches in.
+Every process that completes a run reads each `*.json` file in that directory that has `on`, at each completion, so a new file applies to the next run that ends, and removing it with `archon trigger remove <binding-id>` turns the binding off; starts it already made keep running. Archon reads these files only from the install's home, never from a repository. Bindings do not belong in workflow YAML. `archon trigger check` lists every run-ended binding that is active and checks it against the workflows of the project it launches in.
 
 A binding starts once for an ended run that meets all of these:
 
@@ -932,7 +932,7 @@ A start that names an [item](/reference/cli/#items) is not admitted while anothe
 
 A run holds its item from admission until it completes, fails, or is cancelled, including while it is paused. A hand start that is still waiting holds nothing, so a waiting process that dies strands nothing. Starts of the workflow on another item, starts of another workflow on the item, and runs on no item are admitted as before. `archon workflow runs --item <key>` shows each waiting or skipped start and the run it is held behind, and says when that run's owner is gone, with `archon workflow resume <run-id>` and `archon workflow abandon <run-id>`; the engine never ends the holding run by itself.
 
-Guarded starts also wait behind live runs outside the resource, including manual runs and runs on other resources, when they hold the same directory or registered reusable worktree. The holding run is named in inspection. Workflows declaring `mutates_checkout: false` can proceed beside these foreign holders; same-resource checkout serialization still applies. The resolved declaration is captured during preparation, so later workflow edits do not change a queued request. Older stored requests without that declaration are treated as guarded. Admission observes holders without changing their state. Foreign pending runs hold their checkout only during the executor's five-minute dispatch window; running and paused holders keep blocking until they end. Expiry releases only foreign checkout occupancy, leaving the pending run and any resource admission unchanged.
+Guarded starts also wait behind live runs outside the resource, including manual runs and runs on other resources, when they hold the same directory or registered reusable worktree. The holding run is named in inspection. Workflows declaring `mutates_checkout: false` can proceed beside these foreign holders. On their own resource they wait only for a run that may change the checkout, and run beside other runs that declared `mutates_checkout: false` there, paused ones included; a start that may change the checkout waits for every run of the resource holding it. The resolved declaration is captured during preparation, so later workflow edits do not change a queued request. Older stored requests without that declaration are treated as guarded. Admission observes holders without changing their state. Foreign pending runs hold their checkout only during the executor's five-minute dispatch window; running and paused holders keep blocking until they end. Expiry releases only foreign checkout occupancy, leaving the pending run and any resource admission unchanged.
 
 A drain processes untouched queued requests assigned to one host and admits them while the resource has free capacity.
 
@@ -994,21 +994,32 @@ archon hold set    # nothing new starts
 archon hold lift   # start what was held
 ```
 
-The hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only `archon hold lift` removes it. While it is set, no new run is admitted from any source, and nothing that would have started is lost:
+To hold only part of the install, name a project or an item. An item hold also holds every item `part_of` it, so holding a work order holds its members:
+
+```bash
+archon hold set --project archon --reason "App-mode switch"
+archon hold set --item WO-12
+archon hold allow --project sasha    # let sasha through the install hold
+archon hold list
+```
+
+An allow is an exception to the broader holds that keep its scope when it is set, and it ends when the hold it excepts is lifted: hold the install again later and the project is held again. See the [CLI reference](/reference/cli/#hold) for the rule that decides which holds keep a start.
+
+A hold is a fact of the install's database: every process that uses it sees it, it survives restarts, and only `archon hold lift` removes it. While a hold keeps a start, it is not admitted from any source, and nothing that would have started is lost:
 
 - **Timers, `trigger fire`, webhooks and polls.** The receipt is recorded as usual, but its binding is not prepared. It stays pending, so no source is captured and no request is admitted, queued or skipped.
 - **Run-ended and asks-settled hand-offs.** A run that ends while the hold is set finishes normally and writes the start it owes; that start stays pending like a fired one. The same holds for a settlement of asks.
 - **Ended items.** A start the hold keeps has no role yet, step or observer, because only preparation records one. It does not reopen an ended item or refuse `archon workflow end`; after the lift, once it is prepared and queued as a step, it opens the end as any new step does. It does hold back the stop of the run that caused it.
-- **Queued requests.** Requests already waiting for capacity, their item or their checkout keep their places and are not admitted.
-- **Hand starts** (`archon workflow run`, chat, Web or API). The start creates its `pending` run and waits in its own process, printing `Waiting for the install hold`, then starts after the lift. `--no-wait` refuses it instead. A waiting start dies with its process, as one waiting for a full resource does.
+- **Queued requests.** Requests already waiting for capacity, their item or their checkout keep their places and are not admitted. A held request does not keep a start behind it that no hold keeps from being admitted.
+- **Hand starts** (`archon workflow run`, chat, Web or API). The start creates its `pending` run and waits in its own process, printing `Waiting for the hold on ...`, then starts once no hold keeps it. `--no-wait` refuses it instead. A waiting start dies with its process, as one waiting for a full resource does.
 
-Runs already running or paused are not touched: they finish, pause at their gates and waits, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start and take their resource slot. A failed top-level run is not resumed while the hold is set, by hand or by a scheduled retry: it stays `failed`, and resumes after the lift.
+Runs already running or paused are not touched: they finish, pause at their gates and waits, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start and take their resource slot. A failed top-level run is not resumed while a hold keeps it, by hand or by a scheduled retry: it stays `failed`, and resumes after the lift.
 
 To update Archon, you do not need to wait for running runs to end: a run that ends after the update leaves its next start to the installed version ([after an update](#start-a-stage-when-a-run-on-an-item-ends)). A waiting start a run's end or settled asks caused also follows its trigger file when you register it again ([check bindings after an update](#check-bindings-after-an-update)).
 
-`archon workflow status`, `archon trigger list`, the `trigger fire` output and `archon workflow runs --item <key>` say that the hold is set, who set it and when, and which starts it keeps; with `--json` they carry `hold` and the held starts ([CLI reference](/reference/cli/#hold)).
+`archon hold list`, `archon workflow status`, `archon workflow attention`, `archon trigger list`, the `trigger fire` output and `archon workflow runs --item <key>` say which holds are set, who set them, when and why, and which starts they keep; with `--json` they carry `holds` and the held starts ([CLI reference](/reference/cli/#hold)). `GET /api/holds` returns the holds and allows.
 
-`archon hold lift` drains each host this install serves ([who drains](#start-a-stage-when-a-run-on-an-item-ends)). Held starts on a host no trigger file on this install names stay held for that host's own drain; the lift names those hosts. Held bindings are prepared in the order they arrived, with the workflow source and run configuration as they are at the lift, and then admitted, queued or skipped by their `overlap` as at any other time. An `overlap: skip` start is therefore skipped only if capacity, its item or its checkout blocks it after the lift, never because of the hold. Requests that were already queued go first, so the held starts do not jump them. Each start is admitted at most once. A frequent timer on an `overlap: queue` binding builds up one start per tick during a long hold; withdraw the ones you do not want with `archon trigger withdraw` after they queue. Every process on the install must run a version that knows the hold: an older one does not read it.
+`archon hold lift` drains each host this install serves; a start another hold still keeps stays held, and the lift names that hold ([who drains](#start-a-stage-when-a-run-on-an-item-ends)). Held starts on a host no trigger file on this install names stay held for that host's own drain; the lift names those hosts. Held bindings are prepared in the order they arrived, with the workflow source and run configuration as they are at the lift, and then admitted, queued or skipped by their `overlap` as at any other time. An `overlap: skip` start is therefore skipped only if capacity, its item or its checkout blocks it after the lift, never because of the hold. Requests that were already queued go first, so the held starts do not jump them. Each start is admitted at most once. A frequent timer on an `overlap: queue` binding builds up one start per tick during a long hold; withdraw the ones you do not want with `archon trigger withdraw` after they queue. Every process on the install must run a version that knows the holds it uses: an older one does not read the install hold, and one that predates project and item holds admits past them.
 
 ## Configure GitHub event starts
 

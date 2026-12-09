@@ -478,7 +478,7 @@ describe('workflowRunCommand — detach', () => {
           detach: true,
           adoptRunId: 'run-missing',
         })
-      ).rejects.toThrow(/Cannot adopt: no workflow run 'run-missing' exists/);
+      ).rejects.toThrow("No workflow run 'run-missing' in this project.");
       expect(spawnSpy).not.toHaveBeenCalled();
     } finally {
       process.argv = savedArgv;
