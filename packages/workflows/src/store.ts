@@ -513,7 +513,7 @@ export interface IWorkflowStore
    * created without one and records it (`CheckoutUse`), with the calling process as the run's
    * execution owner (`currentExecutionOwner`). Each refusal writes nothing: with items, it
    * throws `WorkflowItemHeldError` while another run of the workflow holds the run's item
-   * (`holdsItem`); with the install hold, `InstallHeldError` while the hold is set and nothing
+   * (`holdsItem`); with a hold, `StartHeldError` while a hold keeps it and nothing
    * admitted the run (a top-level run with no start request); and `CheckoutHeldError` while
    * another run holds the checkout (`decideCheckout`). An admitted run holds the one it recorded.
    */

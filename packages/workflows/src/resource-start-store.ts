@@ -1,8 +1,13 @@
 import type { ItemStart } from './schemas/item-role';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
-import { checkoutHolder, type ReusableCheckout } from './checkout-keys';
-export { checkoutKeys, heldCheckouts, type ReusableCheckout } from './checkout-keys';
+import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
+export {
+  checkoutKeys,
+  heldCheckouts,
+  type CheckoutHolders,
+  type ReusableCheckout,
+} from './checkout-keys';
 import { createLogger } from '@archon/paths';
 import {
   AdmissionCheckoutGuardError,
@@ -14,10 +19,10 @@ import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
+import type { AllowTarget, Hold, HoldAllow, Holds, HoldStart, HoldTarget } from './schemas/hold';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
   ForgeRefusal,
-  InstallHold,
   PreparedWorkflowLaunch,
   QueuedItemStart,
   ResourceStartBindingIntent,
@@ -146,13 +151,13 @@ export interface SkippedItemStart {
 }
 
 /**
- * A start the install hold keeps from admission, oldest first. `trigger` is a receipt
- * binding not yet prepared: its workflow source, project and item are resolved, and
- * admission or its `overlap` decides it, only after the lift. `queued` is a request that
- * was already waiting for capacity, its item or its checkout. `workflow`, `cwd` and
- * `itemKey` are null when the stored intent does not read.
+ * A start waiting to start, oldest first, with the holds that keep it now (`holds`, empty when
+ * none does). `trigger` is a receipt binding not yet prepared: its workflow source, project and
+ * item are resolved, and admission or its `overlap` decides it, only once no hold keeps it.
+ * `queued` is a request waiting for capacity, its item, its checkout or a hold. `workflow`,
+ * `cwd` and `itemKey` are null when the stored intent does not read.
  */
-export type HeldStart =
+export type HeldStart = { holds: Hold[] } & (
   | {
       kind: 'trigger';
       receiptId: string;
@@ -170,7 +175,8 @@ export type HeldStart =
       resource: string;
       workflow: string | null;
       queuedAt: string;
-    };
+    }
+);
 
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
@@ -232,11 +238,17 @@ export interface ReturnedQueuedStart {
   launch: PreparedWorkflowLaunch;
 }
 
-/** A binding preparation the install hold turned back: the binding is pending again. */
+/** A binding preparation holds turned back (`keepingHolds`): the binding is pending again. */
 export interface HeldPreparation {
   status: 'held';
-  hold: InstallHold;
+  holds: Hold[];
 }
+
+/** What `liftHold` removed: the scope's hold with the allows that excepted it, its allows, or nothing. */
+export type HoldLift =
+  | { lifted: 'hold'; hold: Hold; allows: HoldAllow[] }
+  | { lifted: 'allow'; allows: HoldAllow[] }
+  | { lifted: null };
 
 /**
  * A binding start admission refused at its binding's start limit on the item (`limit`), or
@@ -390,8 +402,8 @@ export interface ResourceSlotOccupancy {
   /** Damage at the next queue position prevents admitting successors. */
   queueError?: Error;
   /** Checkouts requiring local serialization, including holders not provably foreign. */
-  heldCheckouts: ReadonlyMap<string, string>;
-  foreignHeldCheckouts: ReadonlyMap<string, string>;
+  heldCheckouts: ReadonlyMap<string, CheckoutHolders>;
+  foreignHeldCheckouts: ReadonlyMap<string, CheckoutHolders>;
   /** Oldest foreign holder whose missing or corrupt launch and absent path hide its checkout. */
   unknownForeignCheckoutHolder?: string;
   reusableCheckouts: readonly ReusableCheckout[];
@@ -489,13 +501,31 @@ export interface DamagedStartReceipt {
 export type PendingStartBindingInspection = StartBindingInspection | DamagedStartReceipt;
 
 export interface IResourceStartStore {
-  /** The install hold, or null when none is set. A store without it reports none. */
-  getInstallHold(): Promise<InstallHold | null>;
-  /** Set the install hold; a hold already set is kept as it was. */
-  setInstallHold(input: { setBy: string }): Promise<{ hold: InstallHold; alreadySet: boolean }>;
-  /** Lift the install hold: the hold that was lifted, or null when none was set. */
-  liftInstallHold(): Promise<InstallHold | null>;
-  /** Every start the hold would keep: unprepared bindings, then queued requests. */
+  /** Every hold and allow set. A store without holds reports none. */
+  listHolds(): Promise<Holds>;
+  /**
+   * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
+   * scope an allow opens: lift the allow first.
+   */
+  setHold(input: {
+    target: HoldTarget;
+    setBy: string;
+    reason: string | null;
+  }): Promise<{ hold: Hold; alreadySet: boolean }>;
+  /**
+   * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
+   * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
+   */
+  allowHold(input: {
+    target: AllowTarget;
+    setBy: string;
+    reason: string | null;
+  }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
+  /** Remove what the scope has set: its hold, with the allows that except it, or its allows. */
+  liftHold(target: HoldTarget): Promise<HoldLift>;
+  /** The holds that keep a new start in its project on its item now (`keepingHolds`). */
+  holdsKeeping(start: HoldStart): Promise<Hold[]>;
+  /** Every start waiting to start: unprepared bindings, then queued requests, with what holds each. */
   listHeldStarts(): Promise<HeldStart[]>;
   /** The unprepared binding starts on item `itemId`. A store without items returns none. */
   listHeldItemStarts(itemId: string): Promise<HeldItemStart[]>;

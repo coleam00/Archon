@@ -18,6 +18,7 @@ import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
+import { triggerProvenanceSchema } from './trigger-provenance';
 import {
   DEFAULT_RESOURCE_CAPACITY,
   declaredCapacitySchema,
@@ -225,20 +226,6 @@ export const queuedItemStartSchema = z.object({
   blockedBy: z.string().nullable(),
 });
 export type QueuedItemStart = z.infer<typeof queuedItemStartSchema>;
-/**
- * The install hold: while it is set, admission admits no new run from any source, and
- * every start it holds back waits for the lift. `setBy` is the CLI identity that set it.
- */
-export const installHoldSchema = z.object({
-  setBy: z.string(),
-  setAt: z.string().datetime(),
-});
-export type InstallHold = z.infer<typeof installHoldSchema>;
-
-export function describeInstallHold(hold: InstallHold): string {
-  return `set by ${hold.setBy} at ${hold.setAt}`;
-}
-
 export const resourceStartRequestStatusSchema = z.union([
   ...resourceStartDispositionSchema.options.map(option => option.shape.status),
   z.literal('withdrawn'),
@@ -717,51 +704,64 @@ export const asksSettledTriggerSchema = z
   });
 export type AsksSettledTrigger = z.infer<typeof asksSettledTriggerSchema>;
 
+const triggerConfigShape = {
+  version: z.literal(1),
+  sourceInstanceId: z.string().min(1),
+  binding: resourceStartBindingIntentSchema.omit({
+    eventInputs: true,
+    checkoutFrom: true,
+    checkoutPr: true,
+    itemKey: true,
+    wake: true,
+    // A binding file cannot choose the config and models of its starts.
+    startOverrides: true,
+  }),
+  item: itemMappingSchema.optional(),
+  schedule: z
+    .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
+    .strict()
+    .optional(),
+  on: z
+    .object({
+      runEnded: runEndedTriggerSchema.optional(),
+      runFailed: runFailedTriggerSchema.optional(),
+      asksSettled: asksSettledTriggerSchema.optional(),
+    })
+    .strict()
+    .refine(
+      on =>
+        [on.runEnded, on.runFailed, on.asksSettled].filter(form => form !== undefined).length === 1,
+      { message: 'on has exactly one of runEnded, runFailed or asksSettled' }
+    )
+    .optional(),
+  pack: triggerProvenanceSchema.optional(),
+};
+
+/**
+ * The top-level keys of a trigger file this binary does not read. A reader that refused one
+ * would fail every item run once a newer writer added a key, so readers drop them and
+ * `archon trigger check` reports each, keeping a typo such as `schedul` visible.
+ */
+export function unknownTriggerKeys(value: unknown): string[] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
+  return Object.keys(value).filter(key => !Object.hasOwn(triggerConfigShape, key));
+}
+
 /**
  * A trigger file: the binding, and what starts it. With `schedule` a clock fires it; with
  * `on` the end of a run (`runEnded`) or the settling of a run's asks (`asksSettled`) does,
  * exactly one of them; with neither it is fire-only, and nothing but `trigger fire` starts
  * it. A `schedule` or `on` that is present must be complete, so a half-written one is
- * never fire-only.
+ * never fire-only. Unknown top-level keys are dropped (`unknownTriggerKeys`); everything
+ * inside `binding`, `schedule` and `on` stays strict, because a key there may change what
+ * a start does.
  *
  * `item` names a fire-only binding's item from a field of the fire's `--inputs`. It sits
  * beside `binding`, not in it, because the launch intent is what the store persists. A
  * timer tick, a run's end and a settled set are about no event the file could map.
  */
 export const triggerConfigSchema = z
-  .object({
-    version: z.literal(1),
-    sourceInstanceId: z.string().min(1),
-    binding: resourceStartBindingIntentSchema.omit({
-      eventInputs: true,
-      checkoutFrom: true,
-      checkoutPr: true,
-      itemKey: true,
-      wake: true,
-      // A binding file cannot choose the config and models of its starts.
-      startOverrides: true,
-    }),
-    item: itemMappingSchema.optional(),
-    schedule: z
-      .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
-      .strict()
-      .optional(),
-    on: z
-      .object({
-        runEnded: runEndedTriggerSchema.optional(),
-        runFailed: runFailedTriggerSchema.optional(),
-        asksSettled: asksSettledTriggerSchema.optional(),
-      })
-      .strict()
-      .refine(
-        on =>
-          [on.runEnded, on.runFailed, on.asksSettled].filter(form => form !== undefined).length ===
-          1,
-        { message: 'on has exactly one of runEnded, runFailed or asksSettled' }
-      )
-      .optional(),
-  })
-  .strict()
+  .object(triggerConfigShape)
   .refine(config => config.schedule === undefined || config.on === undefined, {
     message: 'A trigger has either a schedule or on, not both',
     path: ['on'],
