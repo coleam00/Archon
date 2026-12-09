@@ -18,7 +18,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Which plugin serves a repository | The host matches the remote's `host[:port]` with the hosts your metadata claims and the operator's `forge.hosts`. |
 | Which credential to use | The host reads the variables named in your `token_env`, and passes the value as `ARCHON_FORGE_TOKEN`. If the operator's config sets `token_env` for the plugin or the host, the host reads only that variable; the host's setting wins. |
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
-| Whether to retry | The host repeats a read that fails with `unavailable`. In a run it waits out a `rate_limited` call that applied nothing (a read, or a write you report as `refused`) until your `retryAt` and sends it once more. It never repeats any other failed write. |
+| Whether to retry | The host repeats a read that fails with `unavailable`. For a workflow node's call it waits out a `rate_limited` call that applied nothing (a read, or a write you report as `refused`) until your `retryAt` and sends it once more. It never repeats any other failed write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
 | Timeouts, audit records and token redaction | The host applies them to every operation. |
 

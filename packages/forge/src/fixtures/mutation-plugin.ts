@@ -418,16 +418,18 @@ else {
   const applied = (): unknown =>
     Object.hasOwn(appliedReplies, input.op) ? appliedReplies[input.op]() : editReply();
 
-  // `temporary`: each call adds a line to `--calls`; the first `--fail` of them fail with
-  // `--kind`, a write with `--outcome` (default `outcome_unknown`), and `--retry-at` when given.
+  // `temporary`: each call adds its request as a JSON line to `--calls`; the first `--fail`
+  // of them fail with `--kind`, a write with `--outcome` (default `outcome_unknown`), and
+  // `--retry-at` when given. `--message` replaces the error message.
   const callsFile = args[args.indexOf('--calls') + 1];
   const option = (name: string): string | undefined =>
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
   const retryAt = option('--retry-at');
-  if (mode === 'temporary') appendFileSync(callsFile, '\n');
+  if (mode === 'temporary') appendFileSync(callsFile, `${JSON.stringify(input)}\n`);
   if (
     mode === 'temporary' &&
-    readFileSync(callsFile, 'utf8').length <= Number(args[args.indexOf('--fail') + 1])
+    readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).length <=
+      Number(args[args.indexOf('--fail') + 1])
   ) {
     process.stdout.write(
       JSON.stringify({
@@ -435,7 +437,7 @@ else {
         ok: false,
         error: {
           kind: args[args.indexOf('--kind') + 1],
-          message: 'the forge is down',
+          message: option('--message') ?? 'the forge is down',
           ...(retryAt ? { retryAt } : {}),
         },
         ...(input.op === 'pr.view'

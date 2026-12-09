@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { RATE_LIMIT_BACKOFF_MS } from '@archon/paths/rate-limit-backoff';
 import { discoverPlugins } from './discovery';
 import { dispatchForge } from './dispatch';
 import {
@@ -815,6 +816,7 @@ describe('temporary failures at the dispatch boundary', () => {
   ): Promise<{
     result: Awaited<ReturnType<typeof dispatchForge>>;
     calls: number;
+    requests: unknown[];
     waits: number[];
   }> {
     const calls = join(root, crypto.randomUUID());
@@ -849,7 +851,11 @@ describe('temporary failures at the dispatch boundary', () => {
       },
       ...options,
     });
-    return { result, calls: readFileSync(calls, 'utf8').length, waits };
+    const requests = readFileSync(calls, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as unknown);
+    return { result, calls: requests.length, requests, waits };
   }
 
   test('a read that fails once and then succeeds returns the result and records the retry', async () => {
@@ -910,14 +916,20 @@ describe('temporary failures at the dispatch boundary', () => {
     }
 
     test('a refused merge waits until the reported reset and lands on the resend', async () => {
-      const { result, calls, waits, told } = await limited(merge, 1, [
-        '--outcome',
-        'refused',
-        '--retry-at',
-        in30,
+      // A message that says nothing of a limit: only `kind` and `retryAt` decide.
+      const { result, calls, requests, waits, told } = await limited(merge, 1, [
+        ...['--outcome', 'refused', '--retry-at', in30, '--message', 'request declined'],
       ]);
       expect(result.response).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
       expect(calls).toBe(2);
+      // The resend is the refused request itself: same target, method and approved head.
+      expect(requests[1]).toEqual(requests[0]);
+      expect(requests[0]).toMatchObject({
+        operationId: 'merge',
+        ref,
+        method: 'squash',
+        conditions: { head: 'headsha' },
+      });
       expect(waits).toEqual([30 * 60_000 + 2_000]);
       expect(told).toHaveLength(1);
       expect(told[0]).toMatchObject({
@@ -943,13 +955,40 @@ describe('temporary failures at the dispatch boundary', () => {
       }
     );
 
-    test('a rate-limited read without a reset waits one to two minutes, once', async () => {
+    test.each(['conflict', 'authorization', 'not_found'])(
+      'a refused merge of kind %s is not waited on or resent',
+      async kind => {
+        const told: unknown[] = [];
+        const { result, calls, waits } = await temporary(
+          merge,
+          1,
+          kind,
+          ['--outcome', 'refused', '--retry-at', in30],
+          {
+            now: () => now,
+            onLimitWait: async refused => {
+              told.push(refused);
+            },
+          }
+        );
+        expect(result.response).toMatchObject({
+          ok: false,
+          error: { kind },
+          mutation: { outcome: 'refused' },
+        });
+        expect(calls).toBe(1);
+        expect(waits).toEqual([]);
+        expect(told).toEqual([]);
+      }
+    );
+
+    test('a rate-limited read without a reset waits the rate-limit backoff, once', async () => {
       const { result, calls, waits } = await limited(view, 1, []);
       expect(result.response).toMatchObject({ ok: true });
       expect(calls).toBe(2);
       expect(waits).toHaveLength(1);
-      expect(waits[0]).toBeGreaterThanOrEqual(60_000);
-      expect(waits[0]).toBeLessThanOrEqual(120_000);
+      expect(waits[0]).toBeGreaterThanOrEqual(RATE_LIMIT_BACKOFF_MS / 2);
+      expect(waits[0]).toBeLessThanOrEqual((RATE_LIMIT_BACKOFF_MS * 3) / 2);
     });
 
     test('a reset past the cap fails at once with the reset', async () => {

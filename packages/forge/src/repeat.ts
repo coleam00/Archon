@@ -4,6 +4,7 @@
  * `rate_limited` that applied nothing. A write is never repeated past any other failure.
  */
 import type { z } from 'zod';
+import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import {
   isMutationRequest,
   type forgeOperationAuditSchema,
@@ -14,12 +15,6 @@ import {
 
 /** The longest the host waits out a rate limit: GitHub's primary window is one hour, plus skew. */
 const LIMIT_WAIT_CAP_MS = 65 * 60_000;
-/**
- * The wait when the forge reported no reset: GitHub documents one minute for a secondary
- * limit without a header. Up to as much again is added at random, so runs that share a
- * token do not resend in lockstep.
- */
-const LIMIT_BACKOFF_MS = 60_000;
 /** Added to a reported reset: `x-ratelimit-reset` has one-second granularity, and the host's clock can trail the forge's. */
 const LIMIT_RESEND_MARGIN_MS = 2_000;
 
@@ -41,7 +36,8 @@ function limitWaitUntil(
     response.error.retryAt === undefined
       ? Number.NaN
       : Date.parse(response.error.retryAt) + LIMIT_RESEND_MARGIN_MS;
-  const deadline = reset > now ? reset : now + LIMIT_BACKOFF_MS * (1 + Math.random());
+  // With no reported reset, the same jittered backoff a provider rate limit waits.
+  const deadline = reset > now ? reset : rateLimitBackoffUntil(now);
   return deadline - now > LIMIT_WAIT_CAP_MS ? undefined : deadline;
 }
 

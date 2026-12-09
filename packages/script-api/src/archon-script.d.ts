@@ -4706,7 +4706,7 @@ declare module 'archon:script' {
    * {@link HostCommandError} when it gives no answer, in which case a write may or may not
    * have happened. The host validates the request and the result against the forge contract.
    *
-   * In a run, a call the forge refused as `rate_limited` without applying anything (a read,
+   * In a workflow node, a call the forge refused as `rate_limited` without applying anything (a read,
    * or a write whose outcome is `refused`) is resent once by the host after the limit ends,
    * waiting at most 65 minutes, so `forge()` can block that long. A {@link ForgeError} with
    * kind `rate_limited` means the limit outlasted that wait, or the resend was refused too.

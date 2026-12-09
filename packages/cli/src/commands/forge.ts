@@ -243,19 +243,21 @@ async function dispatchRequest(
   const { attempt, operationId } = context;
   attempt.request = forgeRequestSchema.parse({ ...supplied, operationId, op });
   attempt.dispatched = true;
-  const runId = context.env.WORKFLOW_ID;
+  // Only a node's own call waits: the engine hands ARCHON_NODE_EXECUTION to node processes
+  // alone, and blanks it for the run-owned calls it makes itself (`forgeThroughCli`).
+  const waitingRun = context.env.ARCHON_NODE_EXECUTION ? context.env.WORKFLOW_ID : undefined;
   const result = await (context.dependencies.dispatch ?? dispatchForge)(attempt.request, {
     ...input.discovery,
     // Repo scope may supply the credential named by trusted user config. It
     // cannot replace executable discovery or the plugin's runtime identity.
     credentialEnv: context.env,
-    // In a run, a call refused by a rate limit is waited out and resent once; the refused
-    // attempt is recorded first, so the run shows what it waits on. Outside a run the
-    // refusal is answered at once: whoever is at the terminal decides whether to wait.
-    ...(runId
+    // A node's call refused by a rate limit is waited out and resent once; the refused
+    // attempt is recorded first, so the run shows what it waits on. Any other call gets the
+    // refusal at once: whoever is at the terminal decides whether to wait.
+    ...(waitingRun
       ? {
           onLimitWait: (refused: ForgeOperationAudit) =>
-            (context.dependencies.audit ?? persistAudit)(refused, runId),
+            (context.dependencies.audit ?? persistAudit)(refused, waitingRun),
         }
       : {}),
   });

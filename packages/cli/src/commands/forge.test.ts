@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { sourceForgePlugins } from '@archon/forge/host-plugins';
+import * as connection from '@archon/core/db/connection';
+import * as workflowEvents from '@archon/core/db/workflow-events';
 import { renderHelp } from '../help';
 import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
@@ -475,62 +477,85 @@ test('new work-item mutations use file requests and record content-free verified
 describe('a merge the forge refused as rate limited', () => {
   const ref = { repo: { host: 'forge.example', path: 'a/b' }, number: 42 };
   const retryAt = '2099-01-01T00:00:00.000Z';
-  /** `archon forge pr.merge` against a plugin that refuses the first merge as rate limited. */
+  const node = JSON.stringify({ runId: 'limited-run', path: 'land' });
+  /**
+   * `archon forge pr.merge` against a plugin that refuses the first merge as rate limited.
+   * Without `audit`, the real persistAudit writes through a spied persistWorkflowEvent, so
+   * what the run stores is what is checked; `sleep` records what was stored before it.
+   */
   async function merge(env: NodeJS.ProcessEnv) {
     const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-limit-cli-')));
     const calls = join(directory, 'calls');
     const output: unknown[] = [];
-    const audits: ForgeOperationAudit[] = [];
+    const stored: { data?: Record<string, unknown> }[] = [];
+    const storedBeforeWait: number[] = [];
     const waits: number[] = [];
-    const code = await forgeCommand(
-      'pr.merge',
-      { data: JSON.stringify({ ref, method: 'squash', conditions: { head: 'headsha' } }) },
-      {
-        readConfig: async () => ({
-          scanPath: false,
-          plugins: [
-            {
-              plugin: 'mutator',
-              command: process.execPath,
-              args: [
-                join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts'),
-                ...['--mode', 'temporary', '--calls', calls, '--fail', '1'],
-                ...['--kind', 'rate_limited', '--outcome', 'refused', '--retry-at', retryAt],
-              ],
-            },
-          ],
-        }),
-        // The real dispatch, with a clock that puts the reset 30 minutes ahead and no sleep.
-        dispatch: (request, options) =>
-          dispatchForge(request, {
-            ...options,
-            now: () => Date.parse(retryAt) - 30 * 60_000,
-            sleep: async ms => {
-              waits.push(ms);
-            },
-          }),
-        env: { HOME: directory, ARCHON_HOME: directory, ...env },
-        write: async value => {
-          output.push(value);
-        },
-        audit: async value => {
-          audits.push(value);
-        },
-        recordMerge: async () => 'no_item',
+    const persist = spyOn(workflowEvents, 'persistWorkflowEvent').mockImplementation(
+      async event => {
+        stored.push(event as { data?: Record<string, unknown> });
       }
     );
-    return { code, output, audits, waits, calls: readFileSync(calls, 'utf8').length };
+    const close = spyOn(connection, 'closeDatabase').mockImplementation(async () => {});
+    try {
+      const code = await forgeCommand(
+        'pr.merge',
+        { data: JSON.stringify({ ref, method: 'squash', conditions: { head: 'headsha' } }) },
+        {
+          readConfig: async () => ({
+            scanPath: false,
+            plugins: [
+              {
+                plugin: 'mutator',
+                command: process.execPath,
+                args: [
+                  join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts'),
+                  ...['--mode', 'temporary', '--calls', calls, '--fail', '1'],
+                  ...['--kind', 'rate_limited', '--outcome', 'refused', '--retry-at', retryAt],
+                ],
+              },
+            ],
+          }),
+          // The real dispatch, with a clock that puts the reset 30 minutes ahead and no sleep.
+          dispatch: (request, options) =>
+            dispatchForge(request, {
+              ...options,
+              now: () => Date.parse(retryAt) - 30 * 60_000,
+              sleep: async ms => {
+                waits.push(ms);
+                storedBeforeWait.push(stored.length);
+              },
+            }),
+          env: { HOME: directory, ARCHON_HOME: directory, ...env },
+          write: async value => {
+            output.push(value);
+          },
+          recordMerge: async () => 'no_item',
+        }
+      );
+      const audits = stored.map(event => event.data ?? {});
+      return { code, output, audits, waits, storedBeforeWait, calls: callLines(calls) };
+    } finally {
+      persist.mockRestore();
+      close.mockRestore();
+    }
   }
+  const callLines = (file: string): number =>
+    readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
 
-  test('in a run, it is waited out and lands on the resend, with the wait recorded first', async () => {
-    const { code, output, audits, waits, calls } = await merge({ WORKFLOW_ID: 'limited-run' });
+  test("a node's call is waited out and lands on the resend, with the wait stored first", async () => {
+    const { code, output, audits, waits, storedBeforeWait, calls } = await merge({
+      WORKFLOW_ID: 'limited-run',
+      ARCHON_NODE_EXECUTION: node,
+    });
     expect(code).toBe(0);
     expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
     expect(calls).toBe(2);
     expect(waits).toEqual([30 * 60_000 + 2_000]);
-    // The refused attempt, with when it is resent, then the merge: same operation, two rows.
+    // The refused attempt, with when it is resent, was stored before the wait began.
+    expect(storedBeforeWait).toEqual([1]);
     expect(audits).toHaveLength(2);
     expect(audits[0]).toMatchObject({
+      integration: 'forge',
       operation: 'pr.merge',
       result: { ok: false, error: { kind: 'rate_limited', retryAt } },
       limitWait: { until: '2099-01-01T00:00:02.000Z' },
@@ -540,8 +565,14 @@ describe('a merge the forge refused as rate limited', () => {
     expect(audits[0].operationId).toBe(audits[1].operationId);
   });
 
-  test('outside a run, the refusal is answered at once with its reset', async () => {
-    const { code, output, waits, calls } = await merge({ WORKFLOW_ID: '' });
+  test.each([
+    ['outside a run', { WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' }],
+    [
+      "in the engine's own call for a run",
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: '' },
+    ],
+  ])('%s, the refusal is answered at once with its reset', async (_label, env) => {
+    const { code, output, waits, calls } = await merge(env);
     expect(code).toBe(1);
     expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
     expect(calls).toBe(1);
