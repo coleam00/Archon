@@ -1064,7 +1064,9 @@ const CASES = PATHS.flatMap(path =>
   )
 );
 
-describe('no GitHub token path prints a token', () => {
+// The `git`, `gh`, `curl` and plugin stand-ins are shell scripts Windows cannot run, and there a
+// failure branch passes without the echo it exists to catch. The paths are platform-neutral code.
+describe.skipIf(process.platform === 'win32')('no GitHub token path prints a token', () => {
   /** Written by the `git` stub when a fixture-host call carried no token or another one. */
   const mismatch = (): string => join(fixtureDir, 'git-credential-mismatch');
   test.each(CASES)('$where', async ({ where, form, run }) => {
