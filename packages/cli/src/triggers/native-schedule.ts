@@ -96,6 +96,8 @@ export interface ScheduleBackend {
   filePaths(label: string): readonly [string, ...string[]];
   /** The owned file that records the job's command and ARCHON_HOME, and how to read it back. */
   recorded: { path(label: string): string; read(contents: string): InstalledJob | undefined };
+  /** The owned file that records the job's interval in seconds, and how to read it back. */
+  interval: { path(label: string): string; read(contents: Buffer): number | undefined };
   /** The same paths as `filePaths`, in order. Throws for a job the scheduler cannot express. */
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
@@ -379,6 +381,26 @@ async function existingPaths(paths: readonly string[]): Promise<string[]> {
 }
 
 /**
+ * The job and the files install would write, without touching the host: throws, as install
+ * does, for a job this host's scheduler cannot express.
+ */
+function renderNativeSchedule(config: NativeScheduleConfig, options: NativeScheduleOptions) {
+  const platform = options.platform ?? process.platform;
+  const job = scheduledJob(config, platform);
+  const backend = backendFor(platform, job.archonHome, options);
+  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
+  return { job, backend, files: backend.render(job) };
+}
+
+/** Throws why install would refuse `config` before it reaches the scheduler; changes nothing. */
+export function checkNativeSchedule(
+  config: NativeScheduleConfig,
+  options: NativeScheduleOptions = {}
+): void {
+  renderNativeSchedule(config, options);
+}
+
+/**
  * Idempotent: an identical, loaded job is left alone, an identical job the scheduler has not
  * loaded is loaded, and a different one is refused with the remove command.
  */
@@ -386,11 +408,7 @@ export async function installNativeSchedule(
   config: NativeScheduleConfig,
   options: NativeScheduleOptions = {}
 ): Promise<{ path: string; log: string }> {
-  const platform = options.platform ?? process.platform;
-  const job = scheduledJob(config, platform);
-  const backend = backendFor(platform, job.archonHome, options);
-  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
-  const files = backend.render(job);
+  const { job, backend, files } = renderNativeSchedule(config, options);
   if (backend.probe) {
     try {
       await backend.probe();
@@ -452,6 +470,16 @@ export function nativeScheduleDefinition(
 ): string | undefined {
   const backend = backendFor(options.platform ?? process.platform, target.archonHome, options);
   return backend?.filePaths(scheduleLabel(target.id))[0];
+}
+
+/** The interval an installed job fires at, as its scheduler's files record it; undefined when unreadable. */
+export async function installedScheduleInterval(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<number | undefined> {
+  const { interval } = requireBackend(target, options);
+  const contents = await readExisting(interval.path(scheduleLabel(target.id)));
+  return contents === undefined ? undefined : interval.read(contents);
 }
 
 /** Removes the job and the files install created; keeps the log. `false` when not installed. */

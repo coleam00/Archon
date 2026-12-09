@@ -120,7 +120,7 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--force',
           description:
-            'Replace binding files that already exist; with --apply, also hand-written trigger files at the paths the pack writes',
+            'Replace binding files that already exist; with --apply, also hand-written files at the paths the pack writes',
         },
       ],
     },

@@ -18,6 +18,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
+  installedScheduleInterval,
   scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
@@ -601,6 +602,9 @@ describe('reading installed jobs back', () => {
       expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL, archonHome, programArguments }),
       ]);
+      expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, scheduler)).toBe(
+        37
+      );
       // A job an older version recorded under another spelling of the home is still listed.
       expect(await listNativeSchedules(`${archonHome}/`, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL }),
@@ -641,6 +645,7 @@ describe('reading installed jobs back', () => {
         programArguments: [...programArguments],
       }),
     ]);
+    expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, win32)).toBe(300);
   });
 
   itOnPosixHost('keeps a job file it cannot read, as unreadable', async () => {

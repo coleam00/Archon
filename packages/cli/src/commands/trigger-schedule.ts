@@ -10,6 +10,7 @@ import { archonHomeIdentity } from '@archon/paths/home-identity';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
+  checkNativeSchedule,
   inspectNativeSchedule,
   installNativeSchedule,
   type InstalledJob,
@@ -17,6 +18,7 @@ import {
   removeNativeSchedule,
   scheduleId,
   shellQuote,
+  type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
@@ -82,30 +84,41 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
   await writeJsonLine({ bindingId, schedule: operation });
 }
 
-/** Installs the binding's timer; an identical one is left alone and a different one refused. */
-export async function installTimer(request: TimerRequest): Promise<void> {
-  const { config, configPath, schedules } = request;
-  const bindingId = config.binding.bindingId;
+/** The job a timer binding is installed as; throws for a fire-only binding, which has none. */
+function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
   if (!config.schedule)
     throw new Error(
-      `Binding '${bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellQuote(configPath)}`
+      `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellQuote(configPath)}`
     );
-  await request.assertKnownRunAsUser();
   const target = timerTarget(config);
-  await installNativeSchedule(
-    {
-      id: target.id,
-      programArguments: timerProgramArguments(configPath),
-      workingDirectory: config.binding.launch.cwd,
-      archonHome: target.archonHome,
-      path: process.env.PATH ?? '',
-      schedule: config.schedule,
-      output: 'log',
-      removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
-      installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
-    },
-    schedules
-  );
+  return {
+    id: target.id,
+    programArguments: timerProgramArguments(configPath),
+    workingDirectory: config.binding.launch.cwd,
+    archonHome: target.archonHome,
+    path: process.env.PATH ?? '',
+    schedule: config.schedule,
+    output: 'log',
+    removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
+    installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
+  };
+}
+
+/**
+ * Throws why `installTimer` would refuse the binding, without touching the scheduler, so a
+ * caller can refuse before it removes the timer this one replaces.
+ */
+export async function checkTimer(request: TimerRequest): Promise<void> {
+  const schedule = timerSchedule(request);
+  await request.assertKnownRunAsUser();
+  checkNativeSchedule(schedule, request.schedules);
+}
+
+/** Installs the binding's timer; an identical one is left alone and a different one refused. */
+export async function installTimer(request: TimerRequest): Promise<void> {
+  const schedule = timerSchedule(request);
+  await request.assertKnownRunAsUser();
+  await installNativeSchedule(schedule, request.schedules);
 }
 
 /**

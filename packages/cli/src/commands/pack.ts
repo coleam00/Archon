@@ -73,7 +73,7 @@ import {
 import { listInstalledPacks, liveSourceRoots } from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
 import { writeJsonLine } from '../utils/stdout';
-import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
 import type {
   AsksSettledInputSource,
@@ -406,6 +406,14 @@ function assertLoadable(
   throw new Error(`Binding '${id}' does not generate a valid ${reader} (${issues}).`);
 }
 
+/**
+ * The config every read of `pack bindings` uses. It writes files only where it is told to,
+ * so a missing ~/.archon/config.yaml stays missing, also under `--dry-run`.
+ */
+function readConfig(cwd?: string) {
+  return loadConfig(cwd, { readOnly: true });
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     await access(path);
@@ -448,24 +456,18 @@ async function findPack(
   packKey: string,
   explicitSource: boolean
 ): Promise<DeclaredPack> {
-  const discovered = await loadWorkflows(cwd);
+  const discovered = await loadWorkflows(cwd, readConfig);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
+  // A pack that declares no bindings has an empty set: what an apply brings the files to.
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
-  if (scope === undefined)
-    throw new Error(
-      [
-        `Pack '${packKey}' declares no bindings in its .pack/pack.yaml.`,
-        ...copyLines(packKey, copies, cwd, explicitSource),
-      ].join('\n')
-    );
   const version = await installedVersion(cwd, copies.loaded);
   return {
     key: packKey,
     copies,
-    bindings: scope.bindings,
-    workflowNames: scope.names,
+    bindings: scope?.bindings ?? {},
+    workflowNames: scope?.names ?? [],
     workflows: workflows.map(entry => entry.workflow),
     ...(version === undefined ? {} : { version }),
   };
@@ -531,7 +533,7 @@ async function assertRunEndedChecks(
     // Without the install's codebase records each checkout is its own project: a duplicate
     // of an installed file, or one in another checkout, is left to `archon trigger check`.
     withOneDefinitionsRead({
-      loadConfig,
+      loadConfig: readConfig,
       providers: providerRegistry,
       projectKeyOf: async () => null,
       // The base is the one a start reads: the binding's, else the registered default.
@@ -561,7 +563,7 @@ async function assertAsksSettledChecks(
     asks.map(item => item.check),
     // As for run-ended bindings, a duplicate among installed files is left to `trigger check`.
     withOneDefinitionsRead({
-      loadConfig,
+      loadConfig: readConfig,
       providers: providerRegistry,
       projectKeyOf: async () => null,
       // The base is the one a start reads: the binding's, else the registered default.
@@ -634,7 +636,8 @@ async function writeGenerated(
   outDir: string,
   replace: boolean,
   plan: PackApplyPlan | undefined,
-  schedules: NativeScheduleOptions
+  schedules: NativeScheduleOptions,
+  knownRunAsUser: (config: TriggerConfig) => Promise<void>
 ): Promise<void> {
   await checkReplacedFiles(generated, replace);
   await mkdir(outDir, { recursive: true });
@@ -644,12 +647,7 @@ async function writeGenerated(
       flag: replace ? 'w' : 'wx',
     });
   }
-  if (plan === undefined) return;
-  // The host is opened only when a timer is installed: its binding's user must be known.
-  let host: Promise<WorkflowHost> | undefined;
-  await executePackApply(plan, schedules, async config =>
-    assertKnownRunAsUser(await (host ??= createCliWorkflowHost()), config)
-  );
+  if (plan !== undefined) await executePackApply(plan, schedules, knownRunAsUser);
 }
 
 /** The line saying what was written, and applied when `--apply` was given. */
@@ -662,10 +660,10 @@ function writtenLine(
   const files = `${count} binding file${count === 1 ? '' : 's'} for ${target.repo.host}/${target.repo.path}`;
   if (plan === undefined)
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
-  const applied = `its run-ended and asks-settled files to ${plan.triggers.directory}, its dropped files in ${target.outDir} and its timers`;
+  const triggers = plan.triggers.directory;
   return dryRun
-    ? `Dry run: would write ${files} to ${target.outDir}, and apply ${applied}. Nothing was written or scheduled:`
-    : `Wrote ${files} to ${target.outDir}, and applied ${applied}:`;
+    ? `Dry run: would write ${files} to ${target.outDir}, apply its run-ended and asks-settled files to ${triggers}, and bring ${target.outDir} and its timers in step. Nothing was written or scheduled:`
+    : `Wrote ${files} to ${target.outDir}, applied its run-ended and asks-settled files to ${triggers}, and brought ${target.outDir} and its timers in step:`;
 }
 
 async function packBindings(
@@ -678,11 +676,17 @@ async function packBindings(
   const { repo } = target;
   // A bad run config path fails here, not at the first start that loads it.
   if (target.configSource !== undefined) await loadWorkflowRunConfigFile(target.configSource);
-  const pack = await findPack(
-    target.discoveryCwd ?? target.cwd,
-    packKey,
-    target.discoveryCwd !== undefined
-  );
+  const source = target.discoveryCwd ?? target.cwd;
+  const explicitSource = target.discoveryCwd !== undefined;
+  const pack = await findPack(source, packKey, explicitSource);
+  // Writing nothing is a mistake, but applying nothing retires every binding the pack dropped.
+  if (Object.keys(pack.bindings).length === 0 && !options.apply)
+    throw new Error(
+      [
+        `Pack '${packKey}' declares no bindings in its .pack/pack.yaml.`,
+        ...copyLines(packKey, pack.copies, source, explicitSource),
+      ].join('\n')
+    );
   const generated = await generateChecked(pack, selectIds(pack, options.only), target);
   const limited = generated.filter(item => item.labellers !== undefined);
   if (target.labellers !== undefined && limited.length === 0)
@@ -690,13 +694,18 @@ async function packBindings(
       `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
     );
 
+  // The host is opened only when a timer is installed: its binding's user must be known.
+  let host: Promise<WorkflowHost> | undefined;
+  const knownRunAsUser = async (config: TriggerConfig) =>
+    assertKnownRunAsUser(await (host ??= createCliWorkflowHost()), config);
   const plan = options.apply
     ? await planPackApply(
         generated,
         { key: pack.key, repository: `${repo.host}/${repo.path}` },
         { force: options.force === true, scheduleNew: options.schedule === true },
         { triggers: getTriggersPath(), out: target.outDir },
-        schedules
+        schedules,
+        knownRunAsUser
       )
     : undefined;
   const dryRun = options.dryRun === true;
@@ -707,7 +716,8 @@ async function packBindings(
       target.outDir,
       options.force === true || plan !== undefined,
       plan,
-      schedules
+      schedules,
+      knownRunAsUser
     );
 
   if (options.json) {
