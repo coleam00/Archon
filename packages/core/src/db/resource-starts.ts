@@ -280,8 +280,9 @@ export async function admitPendingRun(input: {
 
 /**
  * Admit this host's queued requests that fit the slot and the run limit; none a hold keeps
- * (`resourceStartOccupancy` leaves those out of the queue). One whose named branch was promised to another start while it waited goes back to
- * preparation, whose own admission refuses it on its receipt (`promisedBranch`).
+ * (`resourceStartOccupancy` leaves those out of the queue). One whose named branch was
+ * promised to another start while it waited goes back to preparation, whose own admission
+ * refuses it on its receipt (`promisedBranch`).
  */
 export async function drainResourceStarts(options: {
   resource: string;

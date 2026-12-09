@@ -125,7 +125,8 @@ export async function newStartRunLimitFact(
  * the claim's write misses it.
  *
  * Holds apply to a pending top-level run that nothing admitted (it has no start request); a run
- * admitted before a hold, and a child of a running parent, are not new work and are never held. This owns how a claim takes the admission lock. A hand start of a
+ * admitted before a hold, and a child of a running parent, are not new work and are never
+ * held. This owns how a claim takes the admission lock. A hand start of a
  * `mutates_checkout: false` workflow with no item, on an install with no run limit, is decided
  * by holds alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do
  * not queue behind each other, and hold writers take it exclusive, so none commits after a hold
