@@ -96,6 +96,8 @@ export type OwnedChild = {
  * `terminateTree` sends its signal before its first `await`. Once the exit is observed the PID
  * may already belong to another process, of this user or another, so nothing is signalled:
  * descendants a leader left behind are then not stopped, which beats stopping someone else's.
+ * On Windows the same unobserved exit means the spawner's handle still holds the child's
+ * process object, so the tree stop can identify a root that has already left the table.
  *
  * One signal is sent. On macOS a child the leader is starting while that signal goes out can
  * join the group after it and survive; closing that window needs an owner that outlives the
