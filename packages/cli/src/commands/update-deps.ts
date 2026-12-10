@@ -22,15 +22,8 @@ import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import { createCliWorkflowHost } from '../utils/workflow-host';
 import { drainFailureAdvice } from './hold';
-import type {
-  CommandResult,
-  InstallHold,
-  InstallWrites,
-  Restart,
-  Store,
-  UpdateDeps,
-  WorkflowSource,
-} from './update';
+import type { CommandResult, InstallWrites, Store, UpdateDeps, WorkflowSource } from './update';
+import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
 import { listLiveRuns } from './workflow-held-starts';
 

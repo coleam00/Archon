@@ -28,16 +28,8 @@ import {
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
-import {
-  refusal,
-  updateInstall,
-  type CommandResult,
-  type InstallHold,
-  type UpdateDeps,
-  type UpdateFlags,
-  type UpdateReport,
-  type UpdateResult,
-} from './update';
+import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
+import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
 import { backupSqlite, readServices } from './update-deps';
 import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
 import { listLiveRuns } from './workflow-held-starts';
@@ -102,21 +94,27 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
   let head = FROM;
   const ok = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
   const no = (stderr = ''): CommandResult => ({ code: 1, stdout: '', stderr });
+  // What the fake checkout's git answers: an exact command first, then a command prefix.
+  const gitExact: Record<string, () => CommandResult> = {
+    'rev-parse HEAD': () => ok(head),
+    '--no-optional-locks status --porcelain': () => ok(install.dirty),
+    'rev-parse --path-format=absolute --git-common-dir': () => ok('/repo/.git'),
+    'symbolic-ref --quiet HEAD': () => (install.upstream ? ok('refs/heads/dev') : no()),
+    'rev-parse --verify @{upstream}^{commit}': () => ok(UPSTREAM),
+    'rev-parse --verify --quiet main^{commit}': () => ok(CHOSEN),
+  };
+  const gitPrefixed: [string, () => CommandResult][] = [
+    ['for-each-ref', () => ok('origin\0refs/heads/dev')],
+    ['ls-remote', () => ok(`${UPSTREAM}\trefs/heads/dev`)],
+    ['rev-parse --verify --quiet', () => no()],
+    ['merge-base', () => (install.fastForward ? ok() : no())],
+  ];
   const answerGit = (args: string[]): CommandResult => {
     const command = args.join(' ');
-    if (command === 'rev-parse HEAD') return ok(head);
-    if (command === '--no-optional-locks status --porcelain') return ok(install.dirty);
-    if (command === 'rev-parse --path-format=absolute --git-common-dir') return ok('/repo/.git');
-    if (command === 'symbolic-ref --quiet HEAD')
-      return install.upstream ? ok('refs/heads/dev') : no();
-    if (command.startsWith('for-each-ref')) return ok('origin\0refs/heads/dev');
-    if (command.startsWith('ls-remote')) return ok(`${UPSTREAM}\trefs/heads/dev`);
-    if (command === 'rev-parse --verify @{upstream}^{commit}') return ok(UPSTREAM);
-    if (command === 'rev-parse --verify --quiet main^{commit}') return ok(CHOSEN);
-    if (command.startsWith('rev-parse --verify --quiet')) return no();
-    if (command.startsWith('merge-base')) return install.fastForward ? ok() : no();
     if (command.startsWith('merge --ff-only')) head = args.at(-1) ?? head;
-    return ok();
+    const answer =
+      gitExact[command] ?? gitPrefixed.find(([prefix]) => command.startsWith(prefix))?.[1];
+    return answer ? answer() : ok();
   };
   const deps: UpdateDeps = {
     exec: async (argv, cwd, env) => {
