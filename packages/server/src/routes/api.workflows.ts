@@ -209,8 +209,17 @@ async function resolveProjectRoot(
   if (!cwd) return { refused: 'CWD_REQUIRED' };
   const path = await canonicalPath(cwd);
   // The resolver runs git in `cwd` and throws for a missing path or a file; for a request
-  // that is bad input, not a 500.
-  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return { refused: 'INVALID_CWD' };
+  // that is bad input, not a 500. A path beneath a regular file stats as ENOTDIR, which
+  // throwIfNoEntry does not suppress, so it folds into the same refusal; other stat
+  // failures (EACCES, ELOOP) still surface.
+  let isDirectory = false;
+  try {
+    isDirectory = statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOTDIR') throw error;
+  }
+  if (!isDirectory) return { refused: 'INVALID_CWD' };
   const project = await registeredProjectForPath(path, codebaseDb);
   return project ? { root: project.default_cwd } : { refused: 'INVALID_CWD' };
 }

@@ -1644,11 +1644,12 @@ describe('cwd resolution', () => {
     try {
       await writeFile(join(outside, 'README.md'), '# not a directory\n');
       const app = makeApp();
-      // An existing unregistered directory, a regular file in it, a missing path and a
-      // relative spelling.
+      // An existing unregistered directory, a regular file in it, a path beneath that
+      // file, a missing path and a relative spelling.
       for (const cwd of [
         outside,
         join(outside, 'README.md'),
+        join(outside, 'README.md', 'sub'),
         join(outside, 'missing'),
         'tmp/project',
       ]) {
