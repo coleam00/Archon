@@ -317,34 +317,47 @@ export async function terminateWindowsTree(
 ): Promise<void> {
   const before = await deps.list();
   const listed = before.rows.find(row => row.pid === pid);
-  let created: bigint | null;
-  let killFailure: string | undefined;
-  let listing = before;
-  if (listed) {
-    created = listed.created;
-    // `taskkill /T` does most of the work in one call; its exit code is evidence only.
-    try {
-      await deps.taskkill(pid);
-    } catch (error) {
-      killFailure = message(error);
-    }
-    listing = await deps.list();
-  } else {
+  if (!listed) {
     const claimants = before.rows.filter(row => row.parentPid === pid).map(row => row.pid);
     if (claimants.length === 0) return;
-    created = rootHeld ? deps.created(pid) : null;
+    const created = rootHeld ? deps.created(pid) : null;
     if (created === null)
       throw new Error(
         `Could not confirm process tree ${String(pid)} ended: its root was already gone, ` +
           `its identity is unknown, and processes ${named(claimants, before)} name it as ` +
           'their parent'
       );
+    await confirmEnded(pid, WindowsProcessTree.fromRoot({ pid, created }, before), before, deps);
+    return;
   }
-  const tree = WindowsProcessTree.fromRoot({ pid, created }, before);
+  const tree = WindowsProcessTree.fromRoot(listed, before);
+  // `taskkill /T` does most of the work in one call; its exit code is evidence only.
+  let killFailure: string | undefined;
+  try {
+    await deps.taskkill(pid);
+  } catch (error) {
+    killFailure = message(error);
+  }
+  await confirmEnded(pid, tree, await deps.list(), deps, killFailure);
+}
+
+/**
+ * Kill each member `listing` and the reads after it show, by exact PID, until a read shows
+ * none. Throws, naming the survivors, at the deadline.
+ */
+async function confirmEnded(
+  pid: number,
+  tree: WindowsProcessTree,
+  first: WindowsProcessListing,
+  deps: WindowsTreeStopDeps,
+  taskkillFailure?: string
+): Promise<void> {
   // Read until the table shows no member, so a normal stop costs one read or a few. Each
   // member is killed at most once; a later read, never a kill's result, decides.
   const deadline = deps.now() + CONFIRM_DEADLINE_MS;
   const killed = new Set<number>();
+  let killFailure = taskkillFailure;
+  let listing = first;
   let survivors = tree.observe(listing);
   while (survivors.length > 0 && deps.now() < deadline) {
     const fresh = survivors.filter(survivor => !killed.has(survivor));
