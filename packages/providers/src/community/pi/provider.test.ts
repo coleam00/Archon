@@ -6,6 +6,7 @@ import {
   type MockModelRuntime,
   mockModelRuntimeCreate,
   mockCatalog,
+  runtimeOverrides,
   mockCatalogError,
   createMockModel,
   mockSessionList,
@@ -15,6 +16,7 @@ import {
   readEnv,
   scriptedAgentEnd,
 } from './provider-test-fixture';
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { overStreams } from '../../test/plugin';
 import { createProvider, descriptor } from './index';
 import { readFileSync } from 'node:fs';
@@ -317,19 +319,33 @@ describe('PiProvider contract', () => {
     ).toEqual({ state: 'failed', reason: 'Failed to parse models.json' });
   });
 
-  test("Pi user listing offers only the delivered backends' models, with their thinking levels", async () => {
-    // The host's own key for another backend must not add its models to the user's list.
-    process.env.GEMINI_API_KEY = 'host-backend-secret';
-    mockCatalog.mockImplementationOnce(() => [
-      createMockModel('google', 'gemini-2.5-pro'),
-      { ...createMockModel('openai', 'gpt-5'), reasoning: true },
-    ]);
-    const catalog = await createProvider().listModels({
-      scope: 'user',
-      env: {},
-      userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'sk-user-key' }],
-      signal: new AbortController().signal,
-    });
+  /** Runs `body` with the mock runtimes reporting `models` as Pi's catalog. */
+  async function withCatalog<T>(models: Model<Api>[], body: () => Promise<T>): Promise<T> {
+    mockCatalog.mockImplementation(() => models);
+    try {
+      return await body();
+    } finally {
+      mockCatalog.mockImplementation(() => [createMockModel('google', 'gemini-2.5-pro')]);
+    }
+  }
+
+  test('Pi user listing offers only what Pi accepts for the delivered backends, with their thinking levels', async () => {
+    // Pi counts the host's own Gemini key as available; it must not reach the user's list.
+    runtimeOverrides.google = 'host-backend-secret';
+    runtimeOverrides.openai = 'sk-user-key';
+    const catalog = await withCatalog(
+      [
+        createMockModel('google', 'gemini-2.5-pro'),
+        { ...createMockModel('openai', 'gpt-5'), reasoning: true },
+      ],
+      () =>
+        createProvider().listModels({
+          scope: 'user',
+          env: {},
+          userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'sk-user-key' }],
+          signal: new AbortController().signal,
+        })
+    );
     expect(catalog).toEqual({
       state: 'models',
       models: [
@@ -342,6 +358,21 @@ describe('PiProvider contract', () => {
     });
     // The runtime reads the delivered credentials, never the host's auth.json.
     expect(mockModelRuntimeCreate.mock.calls.at(-1)?.[0]?.credentials).toBeDefined();
+  });
+
+  test('a delivered credential Pi does not accept is failed, never an empty list', async () => {
+    const catalog = await withCatalog([createMockModel('anthropic', 'claude-opus')], () =>
+      createProvider().listModels({
+        scope: 'user',
+        env: {},
+        userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'sk-rejected-key' }],
+        signal: new AbortController().signal,
+      })
+    );
+    expect(catalog).toEqual({
+      state: 'failed',
+      reason: 'Pi does not accept the connected credential for anthropic.',
+    });
   });
 
   test('Pi user listing with no delivered credential answers not_connected', async () => {

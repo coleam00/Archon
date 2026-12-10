@@ -215,7 +215,8 @@ export const mockModelRuntimeCreate = mock(
       return models.filter((_model, index) => auth[index] !== undefined);
     },
     getError: () => mockCatalogError(),
-    getModels: () => mockCatalog(),
+    getModels: (providerId?: string) =>
+      mockCatalog().filter(model => providerId === undefined || model.provider === providerId),
     setRuntimeApiKey: mockSetRuntimeApiKey,
     getAuth: mockGetAuth,
     hasConfiguredAuth: mockHasConfiguredAuth,

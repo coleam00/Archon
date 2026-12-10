@@ -64,11 +64,14 @@ function getLog(): ReturnType<typeof createLogger> {
  */
 export class PiProvider implements IAgentProvider {
   /**
-   * The install scope lists the models Pi's own login (auth.json, models.json, the env)
-   * makes available. The user scope lists the catalogued models of the backends the
-   * delivered credentials serve, read from a runtime over only those credentials, so the
-   * host's env and auth.json never decide what a user's connection offers. Listing reads
-   * the catalog and runs no model request.
+   * Both scopes list what Pi itself resolves as available: the install scope over Pi's own
+   * login (auth.json, models.json, the env), the user scope over a runtime holding only the
+   * delivered credentials, kept to the backends they serve so the host's env never adds a
+   * backend to a user's list. A delivered backend Pi does not accept is `failed`.
+   *
+   * Listing runs no model request. Pi's built-in backends have static catalogs and Pi
+   * checks only that a credential is configured, so a key the vendor has revoked still
+   * lists until a turn uses it.
    */
   async listModels(
     request: Parameters<IAgentProvider['listModels']>[0]
@@ -98,19 +101,30 @@ export class PiProvider implements IAgentProvider {
         undefined
       );
       try {
-        let models;
-        if (delivered) {
-          models = runtime.getModels().filter(model => delivered.entries[model.provider]);
-        } else {
-          // A turn's env key overrides Pi's stored login; the listing sees the same keys.
+        // A turn's env key overrides Pi's stored login; the install listing sees the same
+        // keys. A delivered credential is authoritative, so no env key overrides it.
+        if (!delivered)
           for (const backend of Object.keys(PI_PROVIDER_ENV_VARS))
             await applyPiEnvOverride(runtime, backend, authEnv, false);
-          models = await runtime.getAvailable(undefined, { signal });
-        }
+        const available = await runtime.getAvailable(undefined, { signal });
         // Pi records a catalog it could not load (models.json, provider composition, an
         // availability check) here rather than throwing, and leaves the list short or empty.
         const catalogError = runtime.getError();
         if (catalogError) throw new Error(catalogError);
+        const models = delivered
+          ? available.filter(model => delivered.entries[model.provider])
+          : available;
+        if (delivered) {
+          const rejected = Object.keys(delivered.entries).filter(
+            backend =>
+              runtime.getModels(backend).length > 0 &&
+              !models.some(model => model.provider === backend)
+          );
+          if (rejected.length > 0)
+            throw new Error(
+              `Pi does not accept the connected credential for ${rejected.join(', ')}.`
+            );
+        }
         if (!delivered && models.length === 0) return { state: 'not_connected' };
         return {
           state: 'models',
