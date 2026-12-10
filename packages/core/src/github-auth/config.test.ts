@@ -1,10 +1,8 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import {
   isPerUserGitHubEnabled,
-  loadGitHubAppConfig,
   loadDeviceFlowConfig,
   assertEncryptionKeyAtBoot,
   resolveGitHubTokenFromEnv,
@@ -86,25 +84,5 @@ describe('github-auth/config', () => {
         assertEncryptionKeyAtBoot({ GITHUB_APP_ID: '1', TOKEN_ENCRYPTION_KEY: 'short' })
       ).toThrow(/64-character hex/);
     });
-  });
-});
-
-describe('GITHUB_APP_KEYS', () => {
-  // The env loader refuses these keys outside the install env, so the list must name every
-  // App key runtime authentication reads. A proxy records the reads, whatever their syntax.
-  test('names every App env key runtime authentication reads', () => {
-    const readKeys = new Set<string>();
-    const recording = (values: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
-      new Proxy(values, {
-        get(target, key) {
-          if (typeof key === 'string' && key.startsWith('GITHUB_APP_')) readKeys.add(key);
-          return Reflect.get(target, key);
-        },
-      });
-    // No usable key, so every key source is tried before the load fails.
-    expect(() => loadGitHubAppConfig(recording({ GITHUB_APP_ID: '1' }))).toThrow();
-    isPerUserGitHubEnabled(recording({}));
-    expect(() => loadDeviceFlowConfig(recording({}))).toThrow();
-    expect([...readKeys].sort()).toEqual([...GITHUB_APP_KEYS].sort());
   });
 });

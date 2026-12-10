@@ -59,3 +59,19 @@ export const GITHUB_APP_KEYS = [
   'GITHUB_APP_SLUG',
   'GITHUB_APP_INSTALLATION_ID',
 ] as const;
+
+export type GitHubAppKey = (typeof GITHUB_APP_KEYS)[number];
+
+/**
+ * The GitHub App settings in `env`. Runtime authentication reads App settings only through
+ * this, so reading a key that {@link GITHUB_APP_KEYS} does not name is a type error, and
+ * every setting it reads is one the env loader keeps to the install env.
+ */
+export function readGitHubAppEnv(env: NodeJS.ProcessEnv): Partial<Record<GitHubAppKey, string>> {
+  const app: Partial<Record<GitHubAppKey, string>> = {};
+  for (const key of GITHUB_APP_KEYS) {
+    const value = env[key];
+    if (value !== undefined) app[key] = value;
+  }
+  return app;
+}

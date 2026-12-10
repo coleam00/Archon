@@ -106,7 +106,7 @@ WEBHOOK_SECRET=<same value as on the GitHub side>   # only for the server's webh
 #                                    # Repository tokens still verify the repository installation.
 ```
 
-App settings belong to the install: the CLI, the server and every run the server executes read them from the same place. A repository's `.archon/.env` that sets any `GITHUB_APP_*` key, even to an empty value, stops Archon at start with a message naming the file and the key; so does the checkout `.env` of a server run from source, and `archon setup` refuses such a project file before writing. To serve two GitHub accounts, install one App on both, or run one Archon install per account.
+App settings belong to the install: the CLI, the server and every run the server executes read them from the same place. A repository's `.archon/.env` that sets any `GITHUB_APP_*` key, even to an empty value, stops Archon at start with a message naming the file and the key. A server run from source ignores `GITHUB_APP_*` keys that its Archon checkout's env files name, and `archon setup` refuses a project file that sets them before writing. To serve two GitHub accounts, install one App on both, or run one Archon install per account.
 
 CLI workflow run, `--detach`, resume, wake, and signal use `GITHUB_APP_ID` plus either private-key setting. They do not require `WEBHOOK_SECRET`; that setting is required for the server's webhook adapter. Each detached child initializes its own provider from the inherited configuration.
 
