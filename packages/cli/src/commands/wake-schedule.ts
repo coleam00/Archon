@@ -21,7 +21,7 @@ import {
 import { getArchonHome } from '@archon/paths';
 import { WAKE_SCHEDULE_INSTALL_COMMAND } from '@archon/workflows/queue-items-without-run';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import {
@@ -68,7 +68,7 @@ export function workflowWakeScheduleConfig(
   intervalSeconds = defaultWakeIntervalSeconds()
 ): NativeScheduleConfig {
   const { id, archonHome } = workflowWakeScheduleTarget();
-  const [executable, ...prefix] = cliProgramArguments();
+  const [executable, ...prefix] = scheduledCliProgramArguments();
   // The job sets only ARCHON_HOME and PATH, so a sources file only this shell names travels
   // as an argument. Otherwise the job could read it only from ARCHON_HOME/.env, which every
   // process on the install loads, a server included, and which wins over a process's own
@@ -172,19 +172,33 @@ async function status(config: NativeScheduleConfig): Promise<Outcome> {
   const passPath = wakeLastPassPath(config);
   const recorded = await readWakeLastPass(passPath);
   const lastPass = recorded.kind === 'read' ? recorded.pass : undefined;
+  const { path, registered, intervalSeconds, executable, executableMissing } = installed;
   const result = {
     installed: true,
-    path: installed.path,
-    registered: installed.registered,
+    path,
+    registered,
+    intervalSeconds,
+    executable,
+    executableMissing,
     ...(lastPass ? { lastPass } : {}),
     ...(recorded.kind === 'unreadable' ? { lastPassUnreadable: recorded.reason } : {}),
   };
-  if (!installed.registered)
+  const reinstall =
+    intervalSeconds === null
+      ? WAKE_SCHEDULE_INSTALL_COMMAND
+      : `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval ${String(intervalSeconds)}`;
+  // Install refuses a definition that differs from the installed one, which an older
+  // job's executable can, so the repair is always remove, then install.
+  const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
+  if (executableMissing)
     return {
       result,
-      text:
-        `The wake watcher job is installed, but the scheduler has not loaded it: ${installed.path}. ` +
-        'Install it again with the same --interval to load it, or remove it.',
+      text: `The wake watcher job runs ${executable}, which no longer exists, so the scheduler cannot start it: ${path}. ${repair}`,
+    };
+  if (!registered)
+    return {
+      result,
+      text: `The wake watcher job is installed, but the scheduler has not loaded it: ${path}. ${repair}`,
     };
   const last =
     recorded.kind === 'unreadable'
@@ -192,7 +206,9 @@ async function status(config: NativeScheduleConfig): Promise<Outcome> {
       : lastPass
         ? ` ${describeWakeLastPass(lastPass)}`
         : ' No watcher has recorded a pass yet.';
-  return { result, text: `The wake watcher job is installed: ${installed.path}.${last}` };
+  const every =
+    intervalSeconds === null ? '' : ` (restarted within ${String(intervalSeconds)}s when it exits)`;
+  return { result, text: `The wake watcher job is installed${every}: ${path}.${last}` };
 }
 
 const OPERATIONS = { install, remove, status } satisfies Record<

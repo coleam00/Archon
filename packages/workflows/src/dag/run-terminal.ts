@@ -32,6 +32,7 @@ import {
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { keepHandedOff } from './handed-off-worktree';
+import { retryCommand } from '../attention-text';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
@@ -239,7 +240,7 @@ async function reportUnstartedStages(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Fix what it names, then start the stage again: for a binding that maps inputs, with archon trigger fire --item <key>; for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
+      `\u26a0\ufe0f The next stage was not started: ${accepted.reason ?? 'its binding was rejected'}. Receipt ${accepted.receipt.id} records it (archon trigger inspect ${accepted.receipt.id}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(accepted.receipt.id)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand: with archon trigger fire --item <key>, or for one that takes this run's checkout (on.runEnded.checkout), which a fire refuses, run '${ctx.workflow.name}' again on the item in a worktree, and its end starts the stage.`,
       { workflowId: ctx.workflowRun.id }
     );
   }

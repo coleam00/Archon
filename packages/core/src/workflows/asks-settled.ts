@@ -290,8 +290,8 @@ export function createAsksCheckout(
 ): (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined> {
   return async (run, { waits }) => {
     if (!run.item_id) return undefined;
-    const recorded = async (): Promise<AsksCheckout> =>
-      withWorktree(run, await dependencies.endedCheckout(run), dependencies.getRun);
+    const recorded = (): Promise<AsksCheckout> =>
+      askingCheckoutNow(run, dependencies.endedCheckout, dependencies.getRun);
     if (waits) return recorded();
     const candidates = (
       await readAsksSettledBindings(dependencies.triggersDirectory())
@@ -307,6 +307,18 @@ export function createAsksCheckout(
       if ((await bindingProjectKey(candidate, dependencies)) === item.projectKey) return recorded();
     return undefined;
   };
+}
+
+/**
+ * The checkout `run` leaves now, with the worktree that holds it, as its completion records
+ * it on `asks_checkout`; a retry of a start it refused reads it again (`retry-start.ts`).
+ */
+export async function askingCheckoutNow(
+  run: WorkflowRun,
+  endedCheckout: (run: WorkflowRun) => Promise<EndedCheckout>,
+  getRun: (id: string) => Promise<WorkflowRun | null>
+): Promise<AsksCheckout> {
+  return withWorktree(run, await endedCheckout(run), getRun);
 }
 
 /**

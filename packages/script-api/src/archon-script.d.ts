@@ -3082,6 +3082,7 @@ declare module 'archon:script' {
         readonly used: number;
         readonly bindingId: string;
         readonly workflow: string;
+        readonly receiptId?: string;
       };
       readonly refused?: ReadonlyArray<{
         readonly receiptId: string;
@@ -3172,6 +3173,7 @@ declare module 'archon:script' {
           readonly used: number;
           readonly bindingId: string;
           readonly workflow: string;
+          readonly receiptId?: string;
         };
         readonly fileSetting?: {
           readonly setting: string;
@@ -3194,6 +3196,7 @@ declare module 'archon:script' {
           readonly runId: string;
           readonly workflow: string;
         };
+        readonly retryable: boolean;
       };
     } | {
       readonly kind: 'preparation_lost';
@@ -4157,6 +4160,7 @@ declare module 'archon:script' {
           readonly used: number;
           readonly bindingId: string;
           readonly workflow: string;
+          readonly receiptId?: string;
         };
         readonly refused?: ReadonlyArray<{
           readonly receiptId: string;
@@ -4247,6 +4251,7 @@ declare module 'archon:script' {
             readonly used: number;
             readonly bindingId: string;
             readonly workflow: string;
+            readonly receiptId?: string;
           };
           readonly fileSetting?: {
             readonly setting: string;
@@ -4269,6 +4274,7 @@ declare module 'archon:script' {
             readonly runId: string;
             readonly workflow: string;
           };
+          readonly retryable: boolean;
         };
       } | {
         readonly kind: 'preparation_lost';

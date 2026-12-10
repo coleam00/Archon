@@ -126,6 +126,8 @@ export interface StartReceiptInspection {
   occurredAt: string | null;
   sourceActor: SourceReceiptInput['sourceActor'];
   itemKey: string | null;
+  /** The refused receipt this one retries (`archon trigger retry`), or null. */
+  retries: string | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];
@@ -199,6 +201,8 @@ export interface RefusedStart {
   refusal: BindingRefusal;
   refusedAt: string;
   causedBy: RefusalCause | null;
+  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  retryable: boolean;
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
 }

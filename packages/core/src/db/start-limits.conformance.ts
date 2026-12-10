@@ -232,7 +232,15 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const run = await store.getWorkflowRun(ended);
       expect(readItemStopped(run?.metadata ?? {})).toEqual({
         summary: null,
-        limit: { ...limit, granted: 0, used: 1, bindingId: 'binding', workflow: 'w' },
+        // The receipt it names is the one `archon trigger retry` takes.
+        limit: {
+          ...limit,
+          granted: 0,
+          used: 1,
+          bindingId: 'binding',
+          workflow: 'w',
+          receiptId: refused.receiptId,
+        },
       });
     } finally {
       await harness.close();
@@ -258,7 +266,14 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         );
         const refused = await start('s', { limit }, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
         expect(refused.result?.status).toBe('refused');
-        const stopped = { ...limit, granted: 0, used: 1, bindingId: 'binding', workflow: 'w' };
+        const stopped = {
+          ...limit,
+          granted: 0,
+          used: 1,
+          bindingId: 'binding',
+          workflow: 'w',
+          receiptId: refused.receiptId,
+        };
         // Recorded at once, whatever the run left open.
         const run = await store.getWorkflowRun(ended);
         expect(readItemStopped(run?.metadata ?? {})?.limit).toEqual(stopped);
