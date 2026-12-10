@@ -7,8 +7,10 @@ import {
   drainResourceStartHost,
   findOrRegisterCodebase,
   ResourceStartDrainError,
+  type ResourceStartHost,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { firedSource } from '@archon/core/workflows/trigger-files';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -71,12 +73,14 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  fired?: ResourceStartHost['fired']
 ): Promise<void> {
   return drainResourceStartHost({
     ...host,
     hostId,
     startAdmitted: requestId => dispatch(requestId, hostId),
+    ...(fired === undefined ? {} : { fired }),
   });
 }
 
@@ -371,7 +375,18 @@ async function triggerFire(
         );
       throw error;
     });
-  await drainReceipt(host, receipt.receiptId, dispatch);
+  // A replay keeps the binding of its first acceptance, which this file may not have made.
+  await drainReceipt(
+    host,
+    receipt.receiptId,
+    dispatch,
+    receipt.replay
+      ? undefined
+      : {
+          receiptId: receipt.receiptId,
+          source: firedSource({ file: bindingFile, ...config }),
+        }
+  );
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }
@@ -461,7 +476,8 @@ function admittedStartNote(disposition: StartBindingInspection['disposition']): 
 async function drainReceipt(
   host: WorkflowHost,
   receiptId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  fired?: ResourceStartHost['fired']
 ): Promise<void> {
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
@@ -471,7 +487,7 @@ async function drainReceipt(
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;
     });
-    for (const hostId of new Set(hostIds)) await drainHost(host, hostId, dispatch);
+    for (const hostId of new Set(hostIds)) await drainHost(host, hostId, dispatch, fired);
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(

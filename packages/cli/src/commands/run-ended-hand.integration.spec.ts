@@ -479,9 +479,10 @@ bindings:
     ]);
   });
 
-  // A start fired from a file outside the triggers directory has no registered file. Its
-  // refusal names none, so it never names a registration of the same binding id elsewhere.
-  test('a fired file outside the registry that names a missing stage leaves the registration of its id alone', async () => {
+  // A start fired from a file outside the triggers directory reports that file: the fire
+  // hands it to its own preparation. Its fix repairs that file and leaves the registration
+  // of the same binding id alone.
+  test('a fired file outside the registry that names a missing stage is reported with its own fix', async () => {
     const fixture = await makeFixture(track, 'external-fire');
     const healthy = fixture.fireConfig('one', 'stage-b', 'r', undefined, 'other-host', true);
     const external = fixture.fireConfig('one', 'missing-stage', 'r');
@@ -495,12 +496,16 @@ bindings:
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
     ) as { items: { kind: string; start?: Record<string, unknown> }[] };
     const refused = attention.items.find(item => item.kind === 'refused_start');
+    const fix = `fix ${external}, then fire it again: archon trigger fire --binding ${external}`;
     expect(refused?.start).toMatchObject({
       bindingId: 'one',
       reason: 'launch_preparation_failed',
+      binding: { file: external, reason: expect.stringContaining('missing-stage'), fix },
     });
-    expect(refused?.start?.binding).toBeUndefined();
-    expect(readdirSync(join(fixture.archonHome, 'triggers'))).toEqual(['one.json']);
+    expect(String(refused?.start?.binding && JSON.stringify(refused.start.binding))).not.toContain(
+      'trigger remove'
+    );
     expect(healthy).toBe(join(fixture.archonHome, 'triggers', 'one.json'));
+    expect(readdirSync(join(fixture.archonHome, 'triggers'))).toEqual(['one.json']);
   });
 });

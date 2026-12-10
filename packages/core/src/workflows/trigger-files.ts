@@ -7,7 +7,7 @@
  * (`readStartFiles`).
  */
 import { readdir, readFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
 import {
@@ -214,7 +214,33 @@ export function bindingFix(file: OnBindingFile): string {
  * (`reason`, such as a workflow its project no longer has) and the command that fixes it.
  */
 export function bindingReport(file: OnBindingFile, reason: string): TriggerFileReport {
-  return { file: file.file, reason, fix: bindingFix(file) };
+  return { ...bindingSource(file), reason };
+}
+
+/**
+ * The file that made a start and the command that fixes it, which the writer that made the
+ * start hands on, so a refusal of that start reports this file and never another.
+ */
+export type BindingSource = Omit<TriggerFileReport, 'reason'>;
+
+/** A registered trigger file as the source of the starts it makes (`bindingFix`). */
+export function bindingSource(file: OnBindingFile): BindingSource {
+  return { file: file.file, fix: bindingFix(file) };
+}
+
+/**
+ * The file `trigger fire --binding` fired. One in the triggers directory is a registration,
+ * fixed as one (`bindingSource`). Any other file, such as a timer's config, is fixed in place
+ * and fired again: `trigger remove` would reach a registration of the same binding id
+ * instead.
+ */
+export function firedSource(file: OnBindingFile): BindingSource {
+  const path = resolve(file.file);
+  if (dirname(path) === resolve(getTriggersPath())) return bindingSource({ ...file, file: path });
+  return {
+    file: path,
+    fix: `fix ${path}, then fire it again: archon trigger fire --binding ${path}`,
+  };
 }
 
 function stringOf(value: unknown): string | undefined {

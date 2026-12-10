@@ -89,7 +89,7 @@ import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { leaveForInstalledEngine } from './installed-engine-preparation';
 import { releaseQueuedLaunchSource } from './queued-launch-source';
-import { bindingReport } from './trigger-files';
+import { bindingSource, type BindingSource } from './trigger-files';
 import {
   getTriggersPath,
   launchProjectKey,
@@ -156,8 +156,8 @@ function selectBindingWorkflow(
 
 /**
  * The binding names a workflow it cannot start, such as one its project no longer has. When
- * the start's own trigger file is known (`startFile`), the refusal names it, this reason and
- * the fix (`bindingReport`); the text holds only names and paths, as `trigger check` prints.
+ * the file that made the start is known (`FollowedStart.source`), the refusal names it, this
+ * reason and its fix; the text holds only names and paths, as `trigger check` prints.
  */
 class BindingStartsNothingError extends Error {
   constructor(readonly problem: string) {
@@ -359,7 +359,7 @@ async function prHeadLane(
 
 async function prepareClaimedBinding(
   host: ResourceStartHost,
-  { intent, file }: FollowedStart,
+  { intent, source }: FollowedStart,
   identity: BindingIdentity
 ): Promise<PreparationResult> {
   let stage: PreparationStage = 'run_as_user';
@@ -387,8 +387,8 @@ async function prepareClaimedBinding(
     // and text written to be shown. The original cause reaches the caller.
     try {
       const binding =
-        error instanceof BindingStartsNothingError && file !== undefined
-          ? bindingReport(file, error.problem)
+        error instanceof BindingStartsNothingError && source !== undefined
+          ? { ...source, reason: error.problem }
           : undefined;
       await host.deps.store.failStartBindingPreparation({
         ...identity,
@@ -413,6 +413,11 @@ export interface ResourceStartHost extends WorkflowHost {
   hostId: string;
   /** Start one admitted request: the CLI detaches it, the server runs it in-process unawaited. */
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
+  /**
+   * The receipt a `trigger fire` in this process accepted, and the file it fired, so a refusal
+   * of that receipt's binding names that file (`firedSource`). Absent for every other drain.
+   */
+  fired?: { receiptId: string; source: BindingSource };
   /**
    * Whether the installed engine changed since this process loaded its code. A failed
    * preparation is then left pending for a current process (`leaveForInstalledEngine`).
@@ -555,12 +560,14 @@ async function waitingStartOf(
 }
 
 /**
- * A claimed start as it prepares: its intent, and the trigger file that made it when that is
- * known (`startFile`), so a refusal of the binding names its own file and never another.
+ * A claimed start as it prepares: its intent, and the file that made it when that is known,
+ * so a refusal of the binding names its own file and never another. That is the registered
+ * file `startFile` matches by the receipt's source, host and revision, or the file this
+ * process fired for this receipt (`ResourceStartHost.fired`). No file is looked up by id.
  */
 interface FollowedStart {
   intent: ResourceStartBindingIntent;
-  file?: OnBinding;
+  source?: BindingSource;
 }
 
 /**
@@ -576,16 +583,17 @@ async function followedStart(
   binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
 ): Promise<FollowedStart | undefined> {
   const { store } = host.deps;
+  const fired = host.fired?.receiptId === binding.receiptId ? host.fired.source : undefined;
+  const unchanged = (source: BindingSource | undefined): FollowedStart =>
+    source === undefined ? { intent: binding.intent } : { intent: binding.intent, source };
   let fate: RebuiltStart;
   let file: OnBinding | undefined;
   try {
     const start = await waitingStartOf(host, binding);
     const found = start && startFile(start, await pass.files());
-    if (!start || !found) return { intent: binding.intent };
+    if (!start || !found) return unchanged(fired);
     if ('keep' in found)
-      return found.keep === undefined
-        ? { intent: binding.intent }
-        : { intent: binding.intent, file: found.keep };
+      return unchanged(found.keep === undefined ? fired : bindingSource(found.keep));
     if ('unknown' in found) throw found.unknown;
     if ('changed' in found) {
       file = found.changed;
@@ -601,7 +609,9 @@ async function followedStart(
     throw error;
   }
   if ('intent' in fate)
-    return file === undefined ? { intent: fate.intent } : { intent: fate.intent, file };
+    return file === undefined
+      ? { intent: fate.intent }
+      : { intent: fate.intent, source: bindingSource(file) };
   return await refuseByFile(host, identity, fate);
 }
 
