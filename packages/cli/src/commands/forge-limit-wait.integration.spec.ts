@@ -1,12 +1,13 @@
 // @archon-test-isolated
 /**
  * A node's forge call refused by a rate limit is waited out and sent again, on the file
- * store too: the real CLI runs a workflow against a plugin that refuses calls until the
- * reset, so a resend sent early is refused again. The host records the refused attempt and a
- * notice on the run before it waits, through the store the install selects. A script node's
- * call, and an agent's call from its shell, are then sent once more and the run completes. A
- * bash node's call that receives SIGTERM during the wait, as an agent's shell tool sends at
- * its timeout, answers with the refusal instead, and the run is told the wait ended.
+ * store too: the real CLI runs a workflow against a plugin that fixes its reset at the first
+ * call and refuses every call before it, so neither startup nor an early resend can pass. The
+ * host records the refused attempt and a notice on the run before it waits, through the store
+ * the install selects. A script node's call, and an agent's call from its shell, are then
+ * sent once more, no sooner than announced. An agent's shell does not wait past a minute. A
+ * bash node's call that receives SIGTERM during the wait, as a node's timeout sends it,
+ * answers with the refusal instead, and the run is told the wait ended.
  */
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -27,17 +28,26 @@ interface RunEvent {
   data: Record<string, unknown>;
 }
 
+interface LimitedRun {
+  root: string;
+  /** The reset the plugin fixed at the first call. */
+  retryAt: string;
+  /** When each call reached the plugin, in epoch ms. */
+  arrivals: number[];
+  events: RunEvent[];
+}
+
 /**
  * A project whose one workflow, `limited`, runs `node`, against a file-store home whose forge
- * plugin refuses the first call, and any call before `retryAt`, as rate limited until
- * `retryAt`. With `agentCommand`, an agent node's shell runs that command. Returns the run's
- * forge audits and notices, in order, once the workflow has run.
+ * plugin fixes a reset `resetInMs` after the first call and refuses every call before it as
+ * rate limited. With `agentCommand`, an agent node's shell runs that command. Returns the
+ * run's forge audits and notices, in order, once the workflow has run.
  */
 async function runLimited(
   node: string,
-  retryAt: string,
+  resetInMs: number,
   agentCommand?: string
-): Promise<{ root: string; calls: number; events: RunEvent[] }> {
+): Promise<LimitedRun> {
   const root = track(await mkdtemp(join(tmpdir(), 'forge-limit-wait-')));
   const project = join(root, 'project');
   const home = join(root, 'home');
@@ -45,7 +55,7 @@ async function runLimited(
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
   await mkdir(home, { recursive: true });
   const args = [plugin, '--mode', 'temporary', '--calls', calls, '--fail', '1']
-    .concat(['--kind', 'rate_limited', '--retry-at', retryAt, '--until-reset'])
+    .concat(['--kind', 'rate_limited', '--reset-in', String(resetInMs)])
     .map(value => JSON.stringify(value));
   await writeFile(
     join(home, 'config.yaml'),
@@ -73,6 +83,7 @@ ${node.replaceAll('ROOT', root)}`
     DATABASE_URL: '',
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
+    ARCHON_AGENT_SHELL: '',
     ARCHON_TELEMETRY_DISABLED: '1',
     ARCHON_TEST_AGENT_SHELL: 'agent-shell-command',
     ARCHON_TEST_AGENT_COMMAND: agentCommand?.replaceAll('ROOT', root) ?? '',
@@ -109,30 +120,24 @@ ${node.replaceAll('ROOT', root)}`
   const events = (JSON.parse(got.stdout) as { events: RunEvent[] }).events.filter(event =>
     ['integration_operation', 'workflow_notice'].includes(event.event_type)
   );
-  const called = (await readFile(calls, 'utf8')).split('\n').filter(Boolean).length;
-  return { root, calls: called, events };
+  return {
+    root,
+    retryAt: await readFile(`${calls}.reset`, 'utf8'),
+    arrivals: (await readFile(`${calls}.at`, 'utf8')).split('\n').filter(Boolean).map(Number),
+    events,
+  };
 }
 
 const view = JSON.stringify({
   selector: { kind: 'number', ref: { repo: { host: 'forge.example', path: 'a/b' }, number: 42 } },
 });
 
-test('on the file store, a rate-limited forge read is announced, waited out and sent again', async () => {
-  // Whole seconds, as GitHub reports a reset; the host waits until it plus two seconds.
-  const retryAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 2_000).toISOString();
-  const { calls, events } = await runLimited(
-    `  - id: read
-    runtime: bun
-    script: |
-      import { forge } from 'archon:script';
-      forge('pr.view', ${view});
-`,
-    retryAt
-  );
-  // The plugin saw the refused call and the one sent after the reset.
-  expect(calls).toBe(2);
+/**
+ * The run was told of the wait before it began, and the one resend reached the forge no
+ * sooner than the announced time, the reset plus two seconds, and was answered.
+ */
+function expectWaitedOut({ retryAt, arrivals, events }: LimitedRun, node: string): void {
   const resendAt = new Date(Date.parse(retryAt) + 2_000).toISOString();
-  // Before the wait, the refused attempt and the notice; after it, the resend's answer.
   expect(events.map(event => event.event_type)).toEqual([
     'integration_operation',
     'workflow_notice',
@@ -144,49 +149,67 @@ test('on the file store, a rate-limited forge read is announced, waited out and 
     limitWait: { until: resendAt },
   });
   expect(events[1].data).toMatchObject({
-    node: 'read',
+    node,
     text: `Waiting on a forge rate limit (pr.view); archon forge sends it again at ${resendAt}.`,
   });
   expect(events[2].data).toMatchObject({ operation: 'pr.view', result: { ok: true } });
   expect(events[2].data.operationId).toBe(events[0].data.operationId);
+  expect(arrivals).toHaveLength(2);
+  expect(arrivals[1]).toBeGreaterThanOrEqual(Date.parse(resendAt));
+}
+
+test('on the file store, a rate-limited forge read is announced, waited out and sent again', async () => {
+  const run = await runLimited(
+    `  - id: read
+    runtime: bun
+    script: |
+      import { forge } from 'archon:script';
+      forge('pr.view', ${view});
+`,
+    2_000
+  );
+  expectWaitedOut(run, 'read');
 }, 60_000);
 
 test("an agent's own archon forge call is waited out and sent again after the reset", async () => {
-  const retryAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 2_000).toISOString();
-  const { root, calls, events } = await runLimited(
+  const run = await runLimited(
     `  - id: review
     prompt: Read the pull request.
 `,
-    retryAt,
+    2_000,
     `archon forge pr.view --data '${view}' > ROOT/answer.json`
   );
-  // The plugin refuses any call before the reset, so an answer that is not a refusal was sent
-  // after it.
-  expect(calls).toBe(2);
-  expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
+  expectWaitedOut(run, 'review');
+  expect(JSON.parse(await readFile(join(run.root, 'answer.json'), 'utf8'))).toMatchObject({
     ok: true,
     result: { op: 'pr.view' },
   });
-  expect(events.map(event => event.event_type)).toEqual([
-    'integration_operation',
-    'workflow_notice',
-    'integration_operation',
-  ]);
-  expect(events[0].data).toMatchObject({
-    result: { ok: false, error: { kind: 'rate_limited', retryAt } },
-    limitWait: { until: new Date(Date.parse(retryAt) + 2_000).toISOString() },
+}, 60_000);
+
+test("an agent's shell gets a reset past a minute as the refusal at once", async () => {
+  const { root, retryAt, arrivals, events } = await runLimited(
+    `  - id: review
+    prompt: Read the pull request.
+`,
+    90_000,
+    `archon forge pr.view --data '${view}' > ROOT/answer.json; echo $? > ROOT/exit`
+  );
+  expect((await readFile(join(root, 'exit'), 'utf8')).trim()).toBe('1');
+  expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
+    ok: false,
+    error: { kind: 'rate_limited', retryAt },
   });
-  expect(events[1].data).toMatchObject({ node: 'review' });
-  expect(events[2].data).toMatchObject({ operation: 'pr.view', result: { ok: true } });
-  expect(events[2].data.operationId).toBe(events[0].data.operationId);
+  expect(arrivals).toHaveLength(1);
+  // No wait was announced: the one event is the refusal as the call's answer.
+  expect(events).toHaveLength(1);
+  expect(events[0].data).toMatchObject({ result: { ok: false } });
+  expect(events[0].data.limitWait).toBeUndefined();
 }, 60_000);
 
 test('a termination signal during the wait answers the refusal and tells the run', async () => {
-  // A reset a minute ahead: the signal, not the reset, ends this wait.
-  const retryAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 60_000).toISOString();
-  // The process an agent's shell spawns for `archon forge`, stopped as a shell tool stops it at
-  // its timeout: once its stderr says it waits, it receives SIGTERM.
-  const { root, calls, events } = await runLimited(
+  // The signal, not the reset a minute ahead, ends this wait. The process stands for a node's
+  // `archon forge` stopped by its timeout: once its stderr says it waits, it receives SIGTERM.
+  const { root, retryAt, arrivals, events } = await runLimited(
     `  - id: read
     bash: |
       archon forge pr.view --data '${view}' > ROOT/answer.json 2> ROOT/answer.err &
@@ -197,14 +220,14 @@ test('a termination signal during the wait answers the refusal and tells the run
       wait "$pid" || code=$?
       echo "$code" > ROOT/exit
 `,
-    retryAt
+    60_000
   );
   expect((await readFile(join(root, 'exit'), 'utf8')).trim()).toBe('1');
   expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
     ok: false,
     error: { kind: 'rate_limited', retryAt },
   });
-  expect(calls).toBe(1);
+  expect(arrivals).toHaveLength(1);
   expect(events.map(event => event.event_type)).toEqual([
     'integration_operation',
     'workflow_notice',

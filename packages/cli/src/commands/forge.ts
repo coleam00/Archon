@@ -114,6 +114,13 @@ async function announceLimitWaitEnded(
 }
 
 /**
+ * The longest rate-limit wait an agent's shell hosts. A shell tool ends a command after
+ * minutes (Claude Code's Bash tool after 2 by default), and a command it ends may get no
+ * signal it can answer, so a longer wait answers the refusal and its `retryAt` at once.
+ */
+const AGENT_SHELL_LIMIT_WAIT_CAP_MS = 60_000;
+
+/**
  * The signals that end a command and can be answered: a shell tool's or a node's timeout,
  * Ctrl-C, a closed terminal.
  */
@@ -359,6 +366,9 @@ async function dispatchRequest(
     // timeout) ends it, and the answer is the refusal, recorded and printed like any other.
     ...(waitingRun
       ? {
+          ...(context.env.ARCHON_AGENT_SHELL
+            ? { limitWaitCapMs: AGENT_SHELL_LIMIT_WAIT_CAP_MS }
+            : {}),
           onLimitWait: (refused: ForgeOperationAudit) =>
             announceLimitWait(refused, waitingRun, context),
           waitForLimit: async (ms: number): Promise<LimitWaitEnd> => {

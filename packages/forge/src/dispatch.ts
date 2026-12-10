@@ -188,6 +188,11 @@ interface DispatchOptions {
    */
   waitForLimit?: (ms: number) => Promise<LimitWaitEnd>;
   /**
+   * The longest rate-limit wait the caller can host, 65 minutes by default. A longer wait
+   * is not taken: the call answers with the refusal at once.
+   */
+  limitWaitCapMs?: number;
+  /**
    * Given only by a run-owned caller. Its presence turns the rate-limit wait on. It
    * receives the refused attempt's audit, with `limitWait.until` set, before the host
    * waits. If it throws, the host does not wait and answers with the refusal, because a

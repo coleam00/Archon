@@ -74,6 +74,8 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
     ARCHON_RUN_ENV_KEYS: '',
     ARCHON_NODE_EXECUTION:
       context.nodeExecution === null ? '' : nodeExecutionEnvValue(context.nodeExecution),
+    // Blanked so a run started from an agent's shell does not hand its exec nodes the mark.
+    ARCHON_AGENT_SHELL: '',
   };
   env.ARCHON_RUN_ENV_KEYS = JSON.stringify([...Object.keys(env), ...context.inputEnvKeys]);
   return env;
@@ -93,6 +95,8 @@ function nodeExecutionEnvValue(execution: NodeExecutionIdentity): string {
  * write from the agent's shell records this run and node (#4059). Spread after the
  * configured project env so none of these keys can be shadowed by it. `cliEnv` is
  * {@link hostCliEnvironment}'s bag: which engine `archon` reaches from the agent's shell.
+ * `ARCHON_AGENT_SHELL` marks the process as an agent's shell, whose shell tool ends a
+ * command after minutes, so `archon forge` there waits out only a short rate limit.
  */
 export function buildAiNodeEnvironment(
   execution: NodeExecutionIdentity,
@@ -101,6 +105,7 @@ export function buildAiNodeEnvironment(
   return {
     WORKFLOW_ID: execution.runId,
     ARCHON_NODE_EXECUTION: nodeExecutionEnvValue(execution),
+    ARCHON_AGENT_SHELL: '1',
     ...cliEnv,
   };
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 interface PluginRef {
   repo: { host: string; path: string };
@@ -431,18 +431,27 @@ else {
 
   // `temporary`: each call adds its request as a JSON line to `--calls`; the first `--fail`
   // of them fail with `--kind`, a write with `--outcome` (default `outcome_unknown`), and
-  // `--retry-at` when given. `--message` replaces the error message. With `--until-reset`,
-  // a call also fails while the clock is before `--retry-at`, as a forge's limit holds.
+  // `--retry-at` when given. `--message` replaces the error message. `--reset-in <ms>`
+  // instead holds a limit from the first call: that call fixes the reset `ms` later, in
+  // `<calls>.reset`, and every call until it is refused with it as `retryAt`. Each call's
+  // arrival time, in epoch ms, is a line of `<calls>.at`.
   const callsFile = args[args.indexOf('--calls') + 1];
   const option = (name: string): string | undefined =>
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
-  const retryAt = option('--retry-at');
+  const resetIn = option('--reset-in');
+  const resetFile = `${callsFile}.reset`;
+  if (mode === 'temporary' && resetIn !== undefined) {
+    appendFileSync(`${callsFile}.at`, `${String(Date.now())}\n`);
+    if (!existsSync(resetFile))
+      writeFileSync(resetFile, new Date(Date.now() + Number(resetIn)).toISOString());
+  }
+  const retryAt = resetIn === undefined ? option('--retry-at') : readFileSync(resetFile, 'utf8');
   if (mode === 'temporary') appendFileSync(callsFile, `${JSON.stringify(input)}\n`);
   if (
     mode === 'temporary' &&
     (readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).length <=
       Number(args[args.indexOf('--fail') + 1]) ||
-      (args.includes('--until-reset') && Date.now() < Date.parse(retryAt ?? '')))
+      (resetIn !== undefined && Date.now() < Date.parse(retryAt ?? '')))
   ) {
     process.stdout.write(
       JSON.stringify({

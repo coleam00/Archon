@@ -14,7 +14,7 @@ import {
 } from './operations';
 
 /** The longest the host waits out a rate limit: GitHub's primary window is one hour, plus skew. */
-const LIMIT_WAIT_CAP_MS = 65 * 60_000;
+export const LIMIT_WAIT_CAP_MS = 65 * 60_000;
 /** Added to a reported reset: `x-ratelimit-reset` has one-second granularity, and the host's clock can trail the forge's. */
 const LIMIT_RESEND_MARGIN_MS = 2_000;
 
@@ -23,12 +23,13 @@ const LIMIT_RESEND_MARGIN_MS = 2_000;
  * undefined when it must not. A refused call applied nothing, so it is the only unit proven
  * safe to resend: a read, or a write whose `mutation.outcome` is `refused`. A write whose
  * outcome is `outcome_unknown`, `verification_failed` or missing is never resent. A wait
- * past {@link LIMIT_WAIT_CAP_MS} is not taken: the call fails at once with the refusal.
+ * past `capMs` is not taken: the call fails at once with the refusal.
  */
 function limitWaitUntil(
   request: ForgeRequest,
   response: ForgeResponse,
-  now: number
+  now: number,
+  capMs: number
 ): number | undefined {
   if (response.ok || response.error.kind !== 'rate_limited') return undefined;
   if (isMutationRequest(request) && response.mutation?.outcome !== 'refused') return undefined;
@@ -38,7 +39,7 @@ function limitWaitUntil(
       : Date.parse(response.error.retryAt) + LIMIT_RESEND_MARGIN_MS;
   // With no reported reset, the same jittered backoff a provider rate limit waits.
   const deadline = reset > now ? reset : rateLimitBackoffUntil(now);
-  return deadline - now > LIMIT_WAIT_CAP_MS ? undefined : deadline;
+  return deadline - now > capMs ? undefined : deadline;
 }
 
 /** The waits before each repeat of a read; their count is the number of repeats. */
@@ -74,7 +75,9 @@ export type LimitWaitEnd = 'elapsed' | 'interrupted';
  * attempt is handed to `onLimitWait` before the wait (a wait it cannot record is not
  * taken), and the result of one resend is the answer: a second refusal waits no more.
  * A wait that `waitForLimit` reports `interrupted` answers with `first`, the refusal, so
- * a caller stopped mid-wait still gets the typed limit; nothing was sent twice.
+ * a caller stopped mid-wait still gets the typed limit; nothing was sent twice. A wait
+ * longer than `limitWaitCapMs` ({@link LIMIT_WAIT_CAP_MS} unless the caller can host less)
+ * is not taken.
  */
 export async function waitOutLimit<
   R extends { response: ForgeResponse; audit: z.infer<typeof forgeOperationAuditSchema> },
@@ -85,12 +88,18 @@ export async function waitOutLimit<
     onLimitWait?: (refused: R['audit']) => Promise<void>;
     now?: () => number;
     waitForLimit?: (ms: number) => Promise<LimitWaitEnd>;
+    limitWaitCapMs?: number;
   },
   resend: () => Promise<R>
 ): Promise<R> {
-  const { onLimitWait, now = Date.now, waitForLimit = sleepOut } = options;
+  const {
+    onLimitWait,
+    now = Date.now,
+    waitForLimit = sleepOut,
+    limitWaitCapMs = LIMIT_WAIT_CAP_MS,
+  } = options;
   if (!onLimitWait) return first;
-  const deadline = limitWaitUntil(request, first.response, now());
+  const deadline = limitWaitUntil(request, first.response, now(), limitWaitCapMs);
   if (deadline === undefined) return first;
   try {
     await onLimitWait({ ...first.audit, limitWait: { until: new Date(deadline).toISOString() } });
