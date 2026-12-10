@@ -204,21 +204,24 @@ describe('git utilities', () => {
       expect(await git.getCurrentBranch('/workspace/repo' as Git.RepoPath)).toBe(branch('main'));
       expect(execSpy).toHaveBeenCalledWith(
         'git',
-        ['-C', '/workspace/repo', 'symbolic-ref', '--short', 'HEAD'],
+        ['-C', '/workspace/repo', 'symbolic-ref', '--quiet', '--short', 'HEAD'],
         { timeout: 10000 }
       );
     });
 
-    test('returns null for whitespace-only stdout', async () => {
-      execSpy.mockResolvedValue(output('   \n'));
-
+    test('returns null only for detached HEAD', async () => {
+      execSpy.mockRejectedValue(Object.assign(new Error('not a symbolic ref'), { code: 1 }));
       expect(await git.getCurrentBranch('/workspace/repo' as Git.RepoPath)).toBeNull();
     });
 
-    test('returns null on any git error (detached HEAD, ENOENT, not a git repo)', async () => {
-      execSpy.mockRejectedValue(new git.GitFailure('not_repository', 'arbitrary wording'));
-
-      expect(await git.getCurrentBranch('/workspace/repo' as Git.RepoPath)).toBeNull();
+    test.each([
+      ['a git failure', () => execSpy.mockRejectedValue(new git.GitFailure('not_repository', 'x'))],
+      ['whitespace-only stdout', () => execSpy.mockResolvedValue(output('   \n'))],
+    ])('throws on %s', async (_label, arrange) => {
+      arrange();
+      await expect(git.getCurrentBranch('/workspace/repo' as Git.RepoPath)).rejects.toThrow(
+        '/workspace/repo'
+      );
     });
   });
 

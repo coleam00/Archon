@@ -24,7 +24,6 @@ import {
   mockHandleCommand,
   mockHydrateResumableRun,
   mockListCodebases,
-  mockParseCommand,
   mockResolveContinuationWorkflow,
   mockUpdateConversation,
   mockValidateAndResolveIsolation,
@@ -46,7 +45,6 @@ export function registerNoProjectTests() {
     beforeEach(() => {
       mockGetOrCreateConversation.mockReset();
       mockListCodebases.mockReset();
-      mockParseCommand.mockReset();
       mockHandleCommand.mockReset();
       mockUpdateConversation.mockClear();
       mockLaunchRun.mockClear();
@@ -59,7 +57,6 @@ export function registerNoProjectTests() {
     });
 
     test('asks for a project even when only one is registered', async () => {
-      mockParseCommand.mockReturnValueOnce({ command: 'workflow', args: ['run', 'assist'] });
       mockHandleCommand.mockReturnValueOnce(
         Promise.resolve({
           success: true,
@@ -88,7 +85,6 @@ export function registerNoProjectTests() {
 
     test('asks for a project before resuming when only one is registered', async () => {
       const run = makeRun({ id: 'paused-run', workflow_name: 'assist', status: 'paused' });
-      mockParseCommand.mockReturnValueOnce({ command: 'workflow', args: ['resume', run.id] });
       mockHandleCommand.mockResolvedValueOnce({
         success: true,
         message: 'Resume requested.',
@@ -122,7 +118,6 @@ export function registerStartNoticesTests() {
     beforeEach(() => {
       mockGetOrCreateConversation.mockReset();
       mockGetCodebase.mockReset();
-      mockParseCommand.mockReset();
       mockHandleCommand.mockReset();
       mockLaunchRun.mockClear();
 
@@ -133,7 +128,6 @@ export function registerStartNoticesTests() {
     });
 
     function runsWorkflow(definition: ResolvedWorkflow, parseWarnings?: string[]): void {
-      mockParseCommand.mockReturnValueOnce({ command: 'workflow', args: ['run', definition.name] });
       mockHandleCommand.mockReturnValueOnce(
         Promise.resolve({
           success: true,

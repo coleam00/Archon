@@ -1709,7 +1709,6 @@
       "createWorkflowStore",
       "deleteUserGithubToken",
       "deleteUserProviderKey",
-      "generateAndSetTitle",
       "generateTitleForUser",
       "getDatabaseType",
       "getDbNotificationListener",

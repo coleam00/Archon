@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { readListedFile } from '@archon/core/workflows/trigger-files';
 
@@ -21,15 +21,28 @@ export async function addTriggerFile(file: string, directory: string): Promise<s
     );
   await mkdir(directory, { recursive: true });
   const placed = join(directory, name);
-  const partial = `${placed}.${randomUUID()}.tmp`;
+  await placeFile(placed, partial => copyFile(file, partial));
+  return placed;
+}
+
+/**
+ * Writes `contents` to `path` the way `addTriggerFile` places a file: staged under a `.tmp`
+ * name and renamed into place, so a reader, such as a timer's tick, sees the old file or the
+ * whole new one.
+ */
+export async function writeTriggerFile(path: string, contents: string): Promise<void> {
+  await placeFile(path, partial => writeFile(partial, contents));
+}
+
+async function placeFile(path: string, stage: (partial: string) => Promise<void>): Promise<void> {
+  const partial = `${path}.${randomUUID()}.tmp`;
   try {
-    await copyFile(file, partial);
-    await rename(partial, placed);
+    await stage(partial);
+    await rename(partial, path);
   } catch (error) {
     await rm(partial, { force: true });
     throw error;
   }
-  return placed;
 }
 
 /**
