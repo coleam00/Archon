@@ -291,6 +291,23 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   );
 
+  test.each(['7', '\"hello\"', '[1]', 'null', null])(
+    'claiming a pending run whose stored JSONB is %p starts it and clears the start wait',
+    async stored => {
+      const id = await seed('pending', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      const claimed = await workflows.claimPendingWorkflowRun(id);
+
+      expect(claimed?.status).toBe('running');
+      expect(await storedMetadata(id)).not.toHaveProperty('start_wait');
+      expect((await workflows.getWorkflowRun(id))?.status).toBe('running');
+    }
+  );
+
   test('releasing a write-back claim removes the key and lets it be claimed again', async () => {
     const id = await seed('running', {});
 
