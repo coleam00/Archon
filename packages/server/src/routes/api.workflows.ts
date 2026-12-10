@@ -530,7 +530,7 @@ async function deleteWorkflowFiles(
   }
   const file = scopeFile(entry, target.source);
   if (file === undefined) return apiError(c, 404, `Workflow not found: ${name}`);
-  // A packaged workflow is its whole `<pack>/<workflow>/` folder.
+  // A packaged workflow is its whole `<pack>/[<group>/]<workflow>/` folder.
   const removed = entry.workflow.pack !== undefined ? dirname(file.path) : file.path;
   // The folder holding what is removed: removing a link itself never reaches its target.
   if (!(await staysInProjectWorkflows(target, dirname(removed))))

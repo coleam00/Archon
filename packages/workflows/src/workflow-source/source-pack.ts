@@ -26,6 +26,8 @@ export interface SourcePackFolder {
   readonly owner?: string;
   /** The folder itself, holding `archon-plugin.json`. */
   readonly dir: string;
+  /** The manifest's entrypoints: public name by pack-relative workflow file path. */
+  readonly entrypoints: Readonly<Record<string, string>>;
 }
 
 /**
@@ -86,12 +88,12 @@ export async function sourcePackFolder(
     return null;
   const parsed = workflowPackManifestSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Invalid ${file}: ${describeIssues(parsed.error)}`);
-  const { name, owner } = parsed.data;
+  const { name, owner, entrypoints } = parsed.data;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
   if (!isReservedScopeDirName(name) && (await holdsDirectory(files, nested)))
     throw new AmbiguousSourcePackError(name, file, nested);
-  return { name, dir, ...(owner !== undefined ? { owner } : {}) };
+  return { name, dir, entrypoints, ...(owner !== undefined ? { owner } : {}) };
 }
 
 async function holdsDirectory(files: WorkflowFiles, path: string): Promise<boolean> {
@@ -146,12 +148,16 @@ export async function sourcePackFiles(
     return listingOf(dir, [PLUGIN_MANIFEST_FILE], skip);
   }
   if (pack === null) return null;
-  const relPaths = hasGitMarker(dir)
-    ? [
-        ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path)),
-        ...(await scanPackLookup(directoryPackFiles(dir))).found.map(file => file.packPath),
-      ]
-    : (await listTree(dir, skip)).files.map(file => file.relPath);
+  let relPaths: string[];
+  if (hasGitMarker(dir)) {
+    const lookup = await scanPackLookup(directoryPackFiles(dir));
+    relPaths = [
+      ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path, lookup.workflows)),
+      ...lookup.found.map(file => file.packPath),
+    ];
+  } else {
+    relPaths = (await listTree(dir, skip)).files.map(file => file.relPath);
+  }
   return listingOf(
     dir,
     [...new Set(relPaths.map(path => join(path)))].filter(
