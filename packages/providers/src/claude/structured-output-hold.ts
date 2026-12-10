@@ -54,6 +54,9 @@ const HOLD_TIMEOUT_SECONDS = 24 * 60 * 60;
  * its helpers' work never reaches (#5923). This Stop hook holds the main agent's turn end
  * while the stream reports a subtask open, then sends the agent back to read the helpers'
  * results and answer. The agent sees the CLI's request for the result only after the hold.
+ * The release asks for a tool call before the result: Claude Code attaches the helpers'
+ * queued task notifications only after a tool result, and its own enforcement asks for
+ * the result in the same block, so an agent that answers first answers without them (#7401).
  *
  * The hold never refuses a StructuredOutput call: Claude Code counts every call toward its
  * structured-output retry limit, refused or not, and ends the query with
@@ -72,7 +75,7 @@ export function holdTurnEndWhileSubtasksRun(subtasks: OpenSubtasks): HookCallbac
         return {
           decision: 'block',
           reason:
-            'The background work you started has finished. Read its results and continue your task. Give your result when the task is done; a result you give now replaces any earlier one.',
+            "The background work you started has finished, but its results have not reached this conversation yet. They arrive after your next tool call. Before you give your result, make one tool call that reads that work's output, such as reading a helper's output file. Then finish your task and give your result. A result you give replaces any earlier one.",
         };
       }) as HookCallback,
     ],

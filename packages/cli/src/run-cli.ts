@@ -369,6 +369,8 @@ const NO_GIT_COMMANDS = [
   'tracker',
   'trigger',
   'hold',
+  // The update acts on the checkout this CLI runs from, never the working directory.
+  'update',
   'version',
   'help',
   'setup',
@@ -506,6 +508,8 @@ async function dispatchGatedCommand(ctx: CliRouteContext): Promise<number> {
       return await routes.runTrigger(ctx);
     case 'hold':
       return await routes.runHold(ctx);
+    case 'update':
+      return await routes.runUpdate(ctx);
     case 'version':
       return await routes.runVersion();
     case 'help':

@@ -58,6 +58,7 @@ layout below. Existing projects keep their names and storage.
 │           ├── store/<key>/        # One frozen workflow source, shared by every run that captured the same bytes
 │           └── runs/<run-id>/      # The source one run executes: a link into store/ (a copy for runs from before the store)
 ├── workflows/  commands/  scripts/ # Home-scoped ("global") definitions
+├── backups/                        # SQLite copies `archon update` takes before it updates (archon-<time>-<commit>.db)
 ├── temp/                           # Ephemeral scratch (per-simulation dry-run dirs; removed when the run ends)
 ├── worktrees/                      # Worktrees older versions left; no longer created
 ├── vendor/codex/                   # Codex native binary (binary builds, user-placed)

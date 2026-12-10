@@ -1,0 +1,929 @@
+import { describe, expect, it } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { spawnSync } from 'node:child_process';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { writeServerRecord } from '@archon/paths/server-discovery';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import {
+  wakeLastPassPath,
+  writeWakeLastPass,
+  type WakeLastPass,
+} from '@archon/core/workflows/wake-last-pass';
+import type { Hold } from '@archon/workflows/schemas/hold';
+import type { HeldStart } from '@archon/workflows/resource-start-store';
+import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
+import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
+import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
+import { backupSqlite, readServices } from './update-deps';
+import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
+import { listLiveRuns } from './workflow-held-starts';
+
+const track = trackTempRoots();
+const tempDir = (): string => track(mkdtempSync(join(tmpdir(), 'archon-update-')));
+
+const FROM = 'a'.repeat(40);
+const UPSTREAM = 'b'.repeat(40);
+const CHOSEN = 'c'.repeat(40);
+const CHECKOUT = '/repo';
+
+interface Install {
+  dirty: string;
+  upstream: boolean;
+  fastForward: boolean;
+  hold: InstallHold | null;
+  /** Live runs per read; the last value repeats. */
+  live: number[];
+  failing: Set<string>;
+  backupVerdict: string;
+  wake: WakeJob;
+}
+
+/** The wake pass the wake job's new watch makes after the code changed; `null` makes none. */
+type Restarted = (at: string) => WakePass | null;
+
+/** A wake pass as `readWakeJob` reports it. */
+type WakePass = { pid: number; at: string; ok: boolean };
+const pass = (pid: number, at: string, ok = true): WakePass => ({ pid, at, ok });
+
+/**
+ * A fake source install: git answers as git does, the engine deps answer from `install`, and
+ * every command (with its directory) and dep call is recorded, so a test can say what was
+ * and was not done.
+ */
+function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at => pass(200, at)) {
+  const install: Install = {
+    dirty: '',
+    upstream: true,
+    fastForward: true,
+    hold: null,
+    live: [0],
+    failing: new Set(),
+    backupVerdict: 'ok',
+    wake: {
+      installed: true,
+      path: '/home/job.plist',
+      registered: true,
+      intervalSeconds: 60,
+      executable: '/bin/bun',
+      executableMissing: false,
+      lastPass: { at: '2026-12-09T09:59:00.000Z', pid: 100, ok: true, parts: {} },
+      lastWakePass: pass(100, '2026-12-09T09:59:00.000Z'),
+    },
+    ...overrides,
+  };
+  const ran: string[] = [];
+  const cwds: Record<string, string> = {};
+  const envs: Record<string, Record<string, string> | undefined> = {};
+  const calls: string[] = [];
+  const setIds = new WeakMap<InstallHold, string>();
+  let clock = Date.parse('2026-12-09T10:00:00.000Z');
+  let runReads = 0;
+  let head = FROM;
+  const ok = (stdout = ''): CommandResult => ({ code: 0, stdout, stderr: '' });
+  const no = (stderr = ''): CommandResult => ({ code: 1, stdout: '', stderr });
+  // What the fake checkout's git answers: an exact command first, then a command prefix.
+  const gitExact: Record<string, () => CommandResult> = {
+    'rev-parse HEAD': () => ok(head),
+    '--no-optional-locks status --porcelain': () => ok(install.dirty),
+    'rev-parse --path-format=absolute --git-common-dir': () => ok('/repo/.git'),
+    'symbolic-ref --quiet HEAD': () => (install.upstream ? ok('refs/heads/dev') : no()),
+    'rev-parse --verify @{upstream}^{commit}': () => ok(UPSTREAM),
+    'rev-parse --verify --quiet main^{commit}': () => ok(CHOSEN),
+  };
+  const gitPrefixed: [string, () => CommandResult][] = [
+    ['for-each-ref', () => ok('origin\0refs/heads/dev')],
+    ['ls-remote', () => ok(`${UPSTREAM}\trefs/heads/dev`)],
+    ['rev-parse --verify --quiet', () => no()],
+    ['merge-base', () => (install.fastForward ? ok() : no())],
+  ];
+  const answerGit = (args: string[]): CommandResult => {
+    const command = args.join(' ');
+    if (command.startsWith('merge --ff-only')) head = args.at(-1) ?? head;
+    const answer =
+      gitExact[command] ?? gitPrefixed.find(([prefix]) => command.startsWith(prefix))?.[1];
+    return answer ? answer() : ok();
+  };
+  const deps: UpdateDeps = {
+    exec: async (argv, cwd, env) => {
+      const command = argv.join(' ').replace(/^bun cli /, 'archon ');
+      ran.push(command);
+      cwds[command] = cwd;
+      envs[command] = env;
+      if (argv[0] === 'git') return answerGit(argv.slice(1));
+      const name = command.replace(/^archon /, '').split(' --')[0] ?? '';
+      if (install.failing.has(name)) return { code: 1, stdout: '', stderr: `${name} failed` };
+      return ok();
+    },
+    archon: (...args) => ['bun', 'cli', ...args],
+    store: { kind: 'sqlite', path: '/home/archon.db', exists: true },
+    currentHold: async () => {
+      calls.push('currentHold');
+      return install.hold;
+    },
+    runs: async () => {
+      calls.push('runs');
+      const live = install.live[Math.min(runReads++, install.live.length - 1)] ?? 0;
+      return { live: Array.from({ length: live }, (_, index) => `r${index}`), paused: 0 };
+    },
+    wakeJob: async () => install.wake,
+    services: async () => [{ kind: 'serve', pid: 42, port: 3090 }],
+    discoverSources: async () => [{ source: '/packs/factory', cwd: '/projects/site' }],
+    openForWrites: async () => {
+      calls.push('openForWrites');
+      return {
+        setHold: async () => {
+          calls.push('setHold');
+          if (install.hold !== null) return { hold: install.hold, alreadySet: true };
+          install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString() };
+          const setId = crypto.randomUUID();
+          setIds.set(install.hold, setId);
+          return { hold: install.hold, alreadySet: false, setId };
+        },
+        liftIfSet: async setId => {
+          calls.push('liftIfSet');
+          // Only the set this id names: a hold set again, even at the same time, has another.
+          if (!install.hold || setIds.get(install.hold) !== setId) return false;
+          install.hold = null;
+          return true;
+        },
+        startHeld: async () => {
+          calls.push('startHeld');
+          return [];
+        },
+      };
+    },
+    backupSqlite: async () => {
+      calls.push('backupSqlite');
+      return install.backupVerdict;
+    },
+    archonOnPath: () => null,
+    sleep: async ms => {
+      clock += ms;
+      // The wake job's scheduler starts a new watch once the old one saw the new commit.
+      if (head !== FROM && install.wake.installed) {
+        const recorded = restarted(new Date(clock).toISOString());
+        if (recorded) install.wake = { ...install.wake, lastWakePass: recorded };
+      }
+    },
+    now: () => new Date(clock),
+  };
+  return { install, ran, cwds, envs, calls, deps };
+}
+
+function flags(overrides: Partial<UpdateFlags> = {}): UpdateFlags {
+  return {
+    dryRun: false,
+    backupDir: tempDir(),
+    waitMinutes: 5,
+    pollSeconds: 30,
+    restartSeconds: 60,
+    databaseBackedUp: false,
+    workflowSources: [],
+    ...overrides,
+  };
+}
+
+/** Update a source install through `deps`, invoked from its checkout. */
+async function update(deps: UpdateDeps, overrides: Partial<UpdateFlags> = {}) {
+  const result = await updateInstall(flags(overrides), {
+    installKind: 'source',
+    checkout: CHECKOUT,
+    invokedFrom: CHECKOUT,
+    connect: async () => deps,
+  });
+  if (result.installKind !== 'source') throw new Error('a source install was refused');
+  return result;
+}
+
+/** Commands that change the checkout, its refs or its dependencies, or run the checks. */
+const writes = (ran: string[]) =>
+  ran.filter(
+    command =>
+      /^git (merge |checkout|reset|update-ref)/.test(command) ||
+      (/^git fetch/.test(command) && !command.includes('--refmap=')) ||
+      / install --frozen-lockfile$/.test(command) ||
+      command.startsWith('archon ')
+  );
+const stepOf = (report: UpdateReport, name: string) =>
+  report.steps.find(step => step.name === name);
+const steps = (report: UpdateReport) => report.steps.map(step => [step.name, step.status]);
+
+describe('archon update on a source install', () => {
+  it('holds, drains, backs up, moves to the upstream, checks and lifts the hold it set', async () => {
+    const { install, ran, cwds, envs, calls, deps } = fakeInstall({ live: [0, 2, 0] });
+    const report = await update(deps);
+    expect(report.ok).toBe(true);
+    expect(steps(report)).toEqual([
+      ['preflight', 'done'],
+      ['hold', 'done'],
+      ['drain', 'done'],
+      ['backup', 'done'],
+      ['fast-forward', 'done'],
+      ['install', 'done'],
+      ['doctor', 'done'],
+      ['trigger-check', 'done'],
+      ['validate', 'done'],
+      ['validate', 'done'],
+      ['wake-restart', 'done'],
+      ['lift', 'done'],
+      ['start-held', 'done'],
+    ]);
+    expect(report.targetRef).toBe('origin/dev');
+    expect(report.target).toBe(UPSTREAM);
+    // Preflight fetches into a scratch object directory and checks the fast-forward there; the
+    // checkout gets the objects and its remote-tracking ref only with the merge.
+    const git = ran.filter(command => command.startsWith('git '));
+    const quarantined =
+      'git fetch --quiet --no-write-fetch-head --no-auto-maintenance --refmap= origin refs/heads/dev';
+    expect(git.indexOf('git ls-remote --exit-code origin refs/heads/dev')).toBeLessThan(
+      git.indexOf(quarantined)
+    );
+    const scratch = envs[quarantined];
+    expect(scratch).toMatchObject({ GIT_ALTERNATE_OBJECT_DIRECTORIES: '/repo/.git/objects' });
+    expect(envs[`git merge-base --is-ancestor ${FROM} ${UPSTREAM}`]).toEqual(scratch);
+    expect(envs['git fetch --quiet origin refs/heads/dev']).toBeUndefined();
+    expect(git.slice(-2)).toEqual([
+      'git fetch --quiet origin refs/heads/dev',
+      `git merge --ff-only --quiet ${UPSTREAM}`,
+    ]);
+    // Dependencies are installed after the merge, in the checkout.
+    const installAt = ran.findIndex(command => command.endsWith(' install --frozen-lockfile'));
+    expect(installAt).toBeGreaterThan(ran.indexOf(`git merge --ff-only --quiet ${UPSTREAM}`));
+    expect(cwds[ran[installAt] ?? '']).toBe(CHECKOUT);
+    // The checkout is validated in itself, each pack source in its binding's project.
+    expect(cwds['archon validate workflows --json']).toBe(CHECKOUT);
+    expect(cwds['archon validate workflows --workflow-source /packs/factory --json']).toBe(
+      '/projects/site'
+    );
+    expect(report.restart).toEqual([
+      { kind: 'serve', pid: 42, port: 3090 },
+      { kind: 'hand-started' },
+    ]);
+    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(calls.indexOf('liftIfSet')).toBeLessThan(calls.indexOf('startHeld'));
+    expect(install.hold).toBeNull();
+  });
+
+  it('moves to a commit the checkout knows with --ref, without reading the remote', async () => {
+    const { ran, deps } = fakeInstall();
+    const report = await update(deps, { ref: 'main' });
+    expect(report.ok).toBe(true);
+    expect(report.target).toBe(CHOSEN);
+    expect(ran).toContain(`git merge --ff-only --quiet ${CHOSEN}`);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+  });
+
+  it('refuses a --ref the checkout does not know before holding anything', async () => {
+    const { ran, calls, deps } = fakeInstall();
+    const report = await update(deps, { ref: 'origin/elsewhere' });
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining('fetch it first'),
+      }),
+    ]);
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
+  });
+
+  it('keeps a hold someone else set and never tries to lift it', async () => {
+    const owner = { setBy: 'owner', setAt: '2026-12-08T19:13:51.000Z' };
+    const { install, calls, deps } = fakeInstall({ hold: owner });
+    const report = await update(deps);
+    expect(report.ok).toBe(true);
+    expect(report.hold).toEqual({
+      before: owner,
+      setByThisUpdate: null,
+      liftedByThisUpdate: false,
+    });
+    expect(calls).not.toContain('liftIfSet');
+    expect(stepOf(report, 'lift')?.status).toBe('skipped');
+    expect(install.hold).toEqual(owner);
+  });
+
+  it('keeps the hold when it is no longer the one this update set', async () => {
+    const { install, deps } = fakeInstall();
+    let replaced: InstallHold | undefined;
+    // Someone lifts this update's hold and sets their own, recorded at the same time.
+    const exec = deps.exec;
+    deps.exec = async (argv, cwd) => {
+      if (argv[1] === 'install' && install.hold)
+        install.hold = replaced = { setBy: 'owner', setAt: install.hold.setAt };
+      return exec(argv, cwd);
+    };
+    const report = await update(deps);
+    expect(stepOf(report, 'lift')).toMatchObject({
+      status: 'skipped',
+      summary: expect.stringContaining('no longer the one this update set'),
+    });
+    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(replaced).toBeDefined();
+    expect(install.hold).toBe(replaced ?? null);
+  });
+
+  it('waits for a live run to end on its own and cancels nothing', async () => {
+    const { ran, calls, deps } = fakeInstall({ live: [1, 1, 1, 0] });
+    const report = await update(deps);
+    expect(report.ok).toBe(true);
+    expect(calls.filter(call => call === 'runs').length).toBeGreaterThanOrEqual(4);
+    expect(ran.some(command => /cancel|abandon|delete/.test(command))).toBe(false);
+  });
+
+  it('ends a drain that times out with its hold still set and nothing cancelled', async () => {
+    const { install, ran, deps } = fakeInstall({ live: [1] });
+    const report = await update(deps, { waitMinutes: 2 });
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'drain', status: 'failed' });
+    expect(report.message).toContain('archon hold lift');
+    expect(install.hold?.setBy).toBe('updater');
+    expect(ran.some(command => /cancel|abandon|merge --ff-only/.test(command))).toBe(false);
+  });
+
+  it('keeps its hold when a check fails, after running every check', async () => {
+    const { install, ran, calls, deps } = fakeInstall({ failing: new Set(['doctor']) });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(ran).toContain('archon trigger check --json');
+    expect(ran).toContain('archon validate workflows --workflow-source /packs/factory --json');
+    expect(calls).not.toContain('liftIfSet');
+    expect(install.hold?.setBy).toBe('updater');
+    expect(stepOf(report, 'doctor')?.status).toBe('failed');
+    // The checkout moved: what is left to run is named before the lift, not the lift alone.
+    expect(report.message).toContain('run in the checkout: archon doctor.');
+    expect(report.message).toContain('archon hold lift');
+  });
+
+  it('keeps its hold when a pack source does not validate', async () => {
+    const { install, calls, deps } = fakeInstall({ failing: new Set(['validate workflows']) });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps.filter(step => step.name === 'validate').map(step => step.status)).toEqual([
+      'failed',
+      'failed',
+    ]);
+    expect(calls).not.toContain('liftIfSet');
+    expect(install.hold?.setBy).toBe('updater');
+  });
+
+  it('names every step left when the install fails after the checkout moved', async () => {
+    const { install, deps } = fakeInstall();
+    const exec = deps.exec;
+    deps.exec = async (argv, cwd, env) =>
+      argv[1] === 'install' ? { code: 1, stdout: '', stderr: 'lockfile' } : exec(argv, cwd, env);
+    const report = await update(deps);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'install', status: 'failed' });
+    expect(report.message).toContain(
+      'bun install --frozen-lockfile; archon doctor; archon trigger check; archon validate workflows, in the checkout; archon validate workflows --workflow-source /packs/factory, in /projects/site; archon workflow wake schedule status'
+    );
+    expect(install.hold?.setBy).toBe('updater');
+  });
+
+  it('keeps its hold when an engine read throws mid-update', async () => {
+    const { install, deps } = fakeInstall();
+    const runs = deps.runs;
+    let reads = 0;
+    deps.runs = async () => {
+      if (++reads > 2) throw new Error('database is locked');
+      return runs();
+    };
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'unexpected', status: 'failed' });
+    expect(report.message).toContain('still set');
+    expect(install.hold?.setBy).toBe('updater');
+  });
+
+  it('stops before the merge when the backup copy does not pass quick_check', async () => {
+    const { install, ran, deps } = fakeInstall({ backupVerdict: '*** in database main ***' });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ name: 'backup', status: 'failed' });
+    expect(ran.some(command => command.startsWith('git merge --ff-only'))).toBe(false);
+    // The checkout did not move: lift, then run the update again.
+    expect(report.message).toContain('archon hold lift');
+    expect(report.message).toContain('run `archon update` again');
+    expect(install.hold?.setBy).toBe('updater');
+  });
+
+  it('refuses a dirty checkout before reading the remote or holding anything', async () => {
+    const { ran, calls, deps } = fakeInstall({ dirty: ' M package.json' });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps).toEqual([
+      expect.objectContaining({ name: 'preflight', status: 'failed' }),
+    ]);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
+  });
+
+  it('refuses a target that is not a fast-forward and moves no ref', async () => {
+    const { ran, calls, deps } = fakeInstall({ fastForward: false });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.steps[0]?.summary).toContain('origin/dev is not a fast-forward');
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
+  });
+
+  it('refuses a branch with no upstream unless --ref names the target', async () => {
+    const refused = fakeInstall({ upstream: false });
+    const report = await update(refused.deps);
+    expect(report.steps[0]?.summary).toContain('--ref');
+    expect(writes(refused.ran)).toEqual([]);
+    const named = await update(fakeInstall({ upstream: false }).deps, { ref: 'main' });
+    expect(named.ok).toBe(true);
+  });
+
+  it('refuses PostgreSQL without the backup confirmation before any network or write', async () => {
+    const { ran, calls, deps } = fakeInstall();
+    deps.store = { kind: 'postgresql' };
+    const refused = await update(deps);
+    expect(refused.steps[0]?.summary).toContain('pg_dump');
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
+    const confirmed = fakeInstall();
+    confirmed.deps.store = { kind: 'postgresql' };
+    const updated = await update(confirmed.deps, { databaseBackedUp: true });
+    expect(updated.ok).toBe(true);
+    expect(stepOf(updated, 'backup')?.status).toBe('skipped');
+  });
+
+  it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
+    const { calls, deps } = fakeInstall({
+      wake: {
+        installed: true,
+        path: '/home/job.plist',
+        registered: false,
+        intervalSeconds: 60,
+        executable: '/bin/bun',
+        executableMissing: false,
+      },
+    });
+    const report = await update(deps);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining('archon workflow wake schedule install'),
+      }),
+    ]);
+    expect(calls).not.toContain('openForWrites');
+  });
+
+  it('refuses when invoked from outside the checkout, before opening the install', async () => {
+    let connected = false;
+    const result = await updateInstall(flags(), {
+      installKind: 'source',
+      checkout: CHECKOUT,
+      invokedFrom: '/projects/site',
+      connect: async () => {
+        connected = true;
+        return fakeInstall().deps;
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(connected).toBe(false);
+    expect(result.message).toContain(`cd ${CHECKOUT}`);
+  });
+
+  it('reports a lift whose drain failed as lifted, with what to run', async () => {
+    const { install, deps } = fakeInstall();
+    const open = deps.openForWrites;
+    deps.openForWrites = async () => ({
+      ...(await open()),
+      startHeld: async () => ['Retry with: archon trigger drain --host factory'],
+    });
+    const report = await update(deps);
+    expect(report.ok).toBe(false);
+    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(install.hold).toBeNull();
+    expect(stepOf(report, 'lift')?.status).toBe('done');
+    expect(stepOf(report, 'start-held')).toMatchObject({
+      status: 'failed',
+      output: expect.stringContaining('archon trigger drain --host factory'),
+    });
+    expect(report.message).toContain('is lifted');
+    expect(report.message).not.toContain('still set');
+  });
+
+  it('reports a lift as lifted when starting what it kept throws', async () => {
+    const { deps } = fakeInstall();
+    const open = deps.openForWrites;
+    deps.openForWrites = async () => ({
+      ...(await open()),
+      startHeld: async () => {
+        throw new Error('trigger file unreadable');
+      },
+    });
+    const report = await update(deps);
+    expect(report.hold.liftedByThisUpdate).toBe(true);
+    expect(stepOf(report, 'start-held')?.output).toContain('archon trigger drain');
+    expect(report.message).not.toContain('still set');
+  });
+
+  it('plans every step in a dry run and writes nothing, not even a fetch', async () => {
+    const { ran, calls, deps } = fakeInstall();
+    const report = await update(deps, { dryRun: true });
+    expect(report.ok).toBe(true);
+    expect(steps(report)).toEqual([
+      ['preflight', 'done'],
+      ['hold', 'planned'],
+      ['drain', 'planned'],
+      ['backup', 'planned'],
+      ['fast-forward', 'planned'],
+      ['install', 'planned'],
+      ['doctor', 'planned'],
+      ['trigger-check', 'planned'],
+      ['validate', 'planned'],
+      ['validate', 'planned'],
+      ['wake-restart', 'planned'],
+      ['lift', 'planned'],
+    ]);
+    expect(report.target).toBe(UPSTREAM);
+    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    expect(writes(ran)).toEqual([]);
+    expect(calls).not.toContain('openForWrites');
+    expect(calls).not.toContain('backupSqlite');
+  });
+});
+
+describe('the wake job on the new code', () => {
+  /** A wake job installed for a scratch home, read through `readWakeJob` as the update reads it. */
+  async function scratchWakeJob() {
+    const archonHome = tempDir();
+    const config = { ...workflowWakeScheduleConfig(), id: 'workflow-wake-update-test', archonHome };
+    const scheduler: NativeScheduleOptions = {
+      platform: 'darwin',
+      uid: 501,
+      launchAgentsDirectory: tempDir(),
+      // The scheduler loads every job and answers every query.
+      runCommand: async () => undefined,
+    };
+    await installNativeSchedule(config, scheduler);
+    mkdirSync(join(archonHome, 'schedules'), { recursive: true });
+    const record = (recorded: WakeLastPass) =>
+      writeWakeLastPass(wakeLastPassPath(config), recorded);
+    await record(wakeRecord(100, '2026-12-09T09:59:00.000Z'));
+    return { read: () => readWakeJob(config, scheduler), record };
+  }
+
+  /** A record as a watch writes it: `parts` names the loops that ran, a wake pass by default. */
+  const wakeRecord = (
+    pid: number,
+    at: string,
+    ok = true,
+    parts: WakeLastPass['parts'] = { wake: { at, ok, errors: ok ? [] : ['wake failed'] } }
+  ): WakeLastPass => ({ at, pid, ok, parts });
+
+  /** Update with the wake job's watch recording `next` after the code changed. */
+  async function updateWith(next: (at: string) => WakeLastPass) {
+    const job = await scratchWakeJob();
+    const { install, deps } = fakeInstall();
+    deps.wakeJob = job.read;
+    const sleep = deps.sleep;
+    deps.sleep = async ms => {
+      await sleep(ms);
+      if (install.hold) await job.record(next(deps.now().toISOString()));
+    };
+    return { report: await update(deps), install };
+  }
+
+  it('passes on a successful wake pass from a new process after the install', async () => {
+    const { report, install } = await updateWith(at => wakeRecord(200, at));
+    expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
+    expect(install.hold).toBeNull();
+  });
+
+  it.each([
+    ['a failed wake pass from the new process', (at: string) => wakeRecord(200, at, false)],
+    ['a pass from the same process', (at: string) => wakeRecord(100, at)],
+    ['a pass from before the install', () => wakeRecord(200, '2026-12-09T09:00:00.000Z')],
+    [
+      'a record from the new process before its first wake pass (retention only)',
+      (at: string) =>
+        wakeRecord(200, at, true, {
+          retention: { at, ok: true, errors: [], runs: 0, bytes: 0, kept: [], unlocated: [] },
+        }),
+    ],
+  ])('keeps the hold on %s', async (_, next) => {
+    const { report, install } = await updateWith(next);
+    expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
+    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(install.hold?.setBy).toBe('updater');
+  });
+});
+
+describe('archon update on another install kind', () => {
+  it('names the commands that update each kind', () => {
+    const follow = [
+      'archon provider add <the providers you use>',
+      'archon plugin update coleam00/Archon/plugins/forge-github   # if you installed it',
+    ];
+    const docker = refusal('docker').instead;
+    expect(docker[0]).toStartWith('docker compose pull && docker compose up -d');
+    expect(docker[1]).toStartWith('docker pull ghcr.io/coleam00/archon:latest');
+    expect(refusal('docker').message).toContain('recreate the container');
+    expect(refusal('homebrew').instead).toEqual(['brew update', 'brew upgrade archon', ...follow]);
+    expect(refusal('quick-installer', 'darwin').instead).toEqual([
+      'curl -fsSL https://archon.diy/install | bash',
+      ...follow,
+    ]);
+    expect(refusal('quick-installer', 'win32').instead).toEqual([
+      'irm https://archon.diy/install.ps1 | iex',
+      ...follow,
+    ]);
+  });
+
+  it.each(['docker', 'homebrew', 'quick-installer'] as const)('refuses %s', async kind => {
+    const result: UpdateResult = await updateInstall(flags(), { installKind: kind });
+    expect(result).toEqual(refusal(kind));
+  });
+});
+
+describe('the update command line', () => {
+  const source = realpathSync(join(import.meta.dir, '..', '..', '..', '..'));
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  const git = (cwd: string, ...args: string[]): string => {
+    const run = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitEnv });
+    if (run.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+
+  /** The links under `from` (not the files; not the package store), recreated under `to`. */
+  function linkTree(from: string, to: string): void {
+    mkdirSync(to, { recursive: true });
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      if (entry.name === '.bun') continue;
+      if (entry.isSymbolicLink())
+        symlinkSync(readlinkSync(join(from, entry.name)), join(to, entry.name));
+      else if (entry.isDirectory()) linkTree(join(from, entry.name), join(to, entry.name));
+    }
+  }
+
+  /**
+   * A clean scratch checkout of this one, its uncommitted work committed, whose branch `work`
+   * tracks `work` on a bare scratch remote. Clones share objects, so nothing is copied twice;
+   * the dependencies are this checkout's, linked in.
+   */
+  function scratchInstall() {
+    const root = realpathSync(tempDir());
+    const checkout = join(root, 'checkout');
+    const remote = join(root, 'remote.git');
+    git(root, 'clone', '--quiet', '--shared', source, checkout);
+    const changed = spawnSync(
+      'git',
+      ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      { cwd: source, encoding: 'utf8' }
+    ).stdout;
+    for (const entry of changed.split('\0').filter(Boolean)) {
+      const path = entry.slice(3);
+      if (existsSync(join(source, path))) {
+        mkdirSync(dirname(join(checkout, path)), { recursive: true });
+        copyFileSync(join(source, path), join(checkout, path));
+      } else rmSync(join(checkout, path), { force: true });
+    }
+    appendFileSync(join(checkout, '.git', 'info', 'exclude'), 'node_modules\n');
+    // The installed dependencies, linked as this checkout links them: the workspace links are
+    // relative, so `@archon/*` resolves to the scratch checkout's own packages.
+    for (const dir of [
+      '.',
+      ...readdirSync(join(source, 'packages')).map(name => `packages/${name}`),
+    ])
+      if (existsSync(join(source, dir, 'node_modules')))
+        linkTree(join(source, dir, 'node_modules'), join(checkout, dir, 'node_modules'));
+    symlinkSync(join(source, 'node_modules', '.bun'), join(checkout, 'node_modules', '.bun'));
+    git(checkout, 'checkout', '--quiet', '-B', 'work');
+    git(checkout, 'add', '-A');
+    git(checkout, 'commit', '--quiet', '--allow-empty', '-m', 'work in progress');
+    git(root, 'clone', '--quiet', '--bare', '--shared', checkout, remote);
+    git(checkout, 'remote', 'set-url', 'origin', remote);
+    git(checkout, 'fetch', '--quiet', 'origin');
+    git(checkout, 'branch', '--quiet', '--set-upstream-to=origin/work');
+    return { root, checkout, remote };
+  }
+
+  /** `archon update` from the scratch checkout's own CLI, on an empty scratch home. */
+  function update(
+    checkout: string,
+    args: string[],
+    env: Record<string, string> = {},
+    cwd = checkout
+  ) {
+    const home = tempDir();
+    const result = spawnSync(
+      process.execPath,
+      [join(checkout, 'packages', 'cli', 'src', 'cli.ts'), 'update', ...args, '--json'],
+      {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 15_000,
+        // Only what the CLI needs, so this machine's forge or database settings stay out.
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: process.env.HOME ?? home,
+          TMPDIR: process.env.TMPDIR ?? '',
+          ARCHON_HOME: home,
+          ARCHON_USER_ID: 'operator',
+          ...env,
+        },
+      }
+    );
+    if (result.status === null)
+      throw new Error(`archon update ${args.join(' ')} did not end: ${result.stderr}`);
+    // The whole of stdout is the one report.
+    return {
+      status: result.status,
+      report: JSON.parse(result.stdout) as UpdateResult,
+      home: readdirSync(home),
+    };
+  }
+
+  /** Everything a read could change: HEAD, refs, the index file, the objects and FETCH_HEAD. */
+  function state(checkout: string) {
+    return {
+      head: git(checkout, 'rev-parse', 'HEAD'),
+      refs: git(checkout, 'for-each-ref', '--format=%(refname) %(objectname)'),
+      index: readFileSync(join(checkout, '.git', 'index')).toString('base64'),
+      objects: git(checkout, 'count-objects', '-v'),
+      fetchHead: existsSync(join(checkout, '.git', 'FETCH_HEAD')),
+    };
+  }
+
+  it('plans, refuses a diverged upstream, a run from elsewhere and Docker, and changes nothing', () => {
+    const { root, checkout } = scratchInstall();
+    // The upstream is one commit ahead.
+    git(checkout, 'commit', '--quiet', '--allow-empty', '-m', 'next');
+    git(checkout, 'push', '--quiet', 'origin', 'work');
+    const next = git(checkout, 'rev-parse', 'HEAD');
+    git(checkout, 'reset', '--quiet', '--hard', 'HEAD~1');
+    // New stat data on a tracked file: a status that refreshes the index would rewrite it.
+    const touched = new Date(Date.now() + 60_000);
+    utimesSync(join(checkout, 'package.json'), touched, touched);
+
+    const before = state(checkout);
+    const planned = update(checkout, ['--dry-run']);
+    expect(planned.status).toBe(0);
+    if (planned.report.installKind !== 'source') throw new Error('a source checkout was refused');
+    expect(planned.report).toMatchObject({
+      ok: true,
+      dryRun: true,
+      target: next,
+      targetRef: 'origin/work',
+    });
+    expect(planned.report.steps.find(step => step.name === 'fast-forward')).toMatchObject({
+      status: 'planned',
+      summary: 'git merge --ff-only origin/work',
+    });
+    expect(planned.home).toEqual([]);
+    expect(state(checkout)).toEqual(before);
+
+    // Someone rewrites the upstream: its commit is one this checkout does not have.
+    const other = join(root, 'other');
+    git(root, 'clone', '--quiet', '--shared', join(root, 'remote.git'), other);
+    // Off the checkout's parent, so the checkout's HEAD is not its ancestor.
+    git(other, 'checkout', '--quiet', '-B', 'work', 'origin/work~2');
+    git(other, 'commit', '--quiet', '--allow-empty', '-m', 'diverged');
+    git(other, 'push', '--quiet', '--force', 'origin', 'work');
+    const diverged = git(other, 'rev-parse', 'HEAD');
+    const refused = update(checkout, []);
+    expect(refused.status).toBe(1);
+    expect(refused.report.ok).toBe(false);
+    expect(refused.report.message).toContain('origin/work is not a fast-forward');
+    expect(refused.home).toEqual([]);
+    expect(state(checkout)).toEqual(before);
+    expect(spawnSync('git', ['cat-file', '-e', diverged], { cwd: checkout }).status).not.toBe(0);
+
+    const elsewhere = update(checkout, ['--dry-run'], {}, realpathSync(tempDir()));
+    expect(elsewhere.status).toBe(1);
+    expect(elsewhere.report.message).toContain(`cd ${checkout}`);
+    expect(elsewhere.home).toEqual([]);
+
+    // A store that cannot open: the Docker refusal must not reach it.
+    const docker = update(checkout, [], {
+      ARCHON_INSTALL_KIND: 'docker',
+      DATABASE_URL: `postgresql://nobody@localhost/none?host=${join(root, 'no-socket')}`,
+    });
+    expect(docker.status).toBe(1);
+    expect(docker.report).toEqual(refusal('docker'));
+    expect(docker.home).toEqual([]);
+    expect(state(checkout)).toEqual(before);
+  }, 60_000);
+});
+
+describe('live runs', () => {
+  const hold: Hold = {
+    id: 'install',
+    target: { scope: 'install' },
+    setBy: 'owner',
+    setAt: '2026-12-09T10:00:00.000Z',
+    reason: null,
+  };
+  const queued: HeldStart = {
+    kind: 'queued',
+    requestId: 'queued-run',
+    hostId: 'host',
+    resource: 'pool',
+    workflow: 'stage',
+    queuedAt: '2026-12-09T10:00:00.000Z',
+    holds: [hold],
+  };
+
+  it('does not count a queued start or a hand start a hold keeps as live', async () => {
+    const runs = {
+      running: [{ id: 'running-run' }],
+      pending: [
+        { id: 'queued-run', item_id: null },
+        { id: 'hand-run', item_id: 'held-item' },
+        { id: 'starting-run', item_id: null },
+      ],
+      paused: [{ id: 'paused-run' }],
+    };
+    const host = {
+      deps: {
+        store: {
+          listHolds: async () => ({ holds: [hold], allows: [] }),
+          listWorkflowRuns: async ({ status }: { status?: string[] } = {}) => ({
+            runs: (status ?? []).flatMap(name => runs[name as keyof typeof runs] ?? []),
+          }),
+          // The queued start has its request; the other pending runs have none.
+          getResourceStartRequest: async (id: string) => (id === 'queued-run' ? {} : null),
+          // Only the hand start's item is held.
+          holdsKeeping: async ({ itemId }: { itemId: string | null }) =>
+            itemId === 'held-item' ? [hold] : [],
+          listHeldStarts: async () => [queued],
+        },
+      },
+      // Only the store reads `listLiveRuns` makes.
+    } as unknown as WorkflowHost;
+    expect(await listLiveRuns(host)).toEqual({
+      live: ['running-run', 'starting-run'],
+      paused: 1,
+    });
+  });
+});
+
+describe('the processes the update names', () => {
+  it('names the serve this home records, by its pid and port', () => {
+    const home = tempDir();
+    const saved = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    try {
+      expect(readServices()).toEqual([]);
+      writeServerRecord({
+        pid: process.pid,
+        port: 3090,
+        host: '127.0.0.1',
+        version: 'dev',
+        startedAt: new Date().toISOString(),
+        storeId: 'store',
+      });
+      expect(readServices()).toEqual([{ kind: 'serve', pid: process.pid, port: 3090 }]);
+    } finally {
+      if (saved === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = saved;
+    }
+  });
+});
+
+describe('the SQLite backup', () => {
+  it('copies a live WAL database and the copy passes quick_check', async () => {
+    const dir = tempDir();
+    const path = join(dir, 'archon.db');
+    const live = new Database(path);
+    live.run('PRAGMA journal_mode = WAL');
+    live.run('CREATE TABLE runs (id TEXT)');
+    live.run("INSERT INTO runs VALUES ('r1')");
+    const dest = join(dir, 'backup.db');
+    expect(await backupSqlite(path, dest)).toBe('ok');
+    live.close();
+    const copy = new Database(dest, { readonly: true });
+    expect(copy.query('SELECT id FROM runs').values()).toEqual([['r1']]);
+    copy.close();
+  });
+});

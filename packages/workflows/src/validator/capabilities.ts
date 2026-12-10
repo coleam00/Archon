@@ -15,6 +15,7 @@ import {
 } from '../dag/provider-resolution';
 import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
@@ -31,6 +32,8 @@ const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => str
     'Remove the plugins field or switch to a provider whose plugins capability is true',
   nativeTools: () =>
     'Remove the tools field or switch to a provider whose nativeTools capability is true',
+  costControl: () =>
+    'Remove maxBudgetUsd or switch to a provider whose costControl capability is true; for a run-wide ceiling use budget.max_spend_usd on a provider that reports cost',
 };
 
 /** The node field a scoped capability is named by. */
@@ -39,6 +42,7 @@ const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
   skills: 'skills',
   plugins: 'plugins',
   nativeTools: 'tools',
+  costControl: 'maxBudgetUsd',
 };
 
 /** Where to change an ignored field, by where the node got it. */
@@ -103,6 +107,22 @@ export function validateProviderCapabilities(
       message: scopedCapabilityMismatchMessage([
         { nodeId, provider: invocation.provider, capabilities: [capability] },
       ]),
+    });
+  }
+  // Named by the authored node, as run start names it: a gate, not its rework turn.
+  const spendProblem = spendCeilingCapabilityProblem(
+    validation.budget,
+    node.id,
+    invocation.provider,
+    capabilities
+  );
+  if (spendProblem !== undefined) {
+    issues.push({
+      level: 'error',
+      nodeId: node.id,
+      field: 'budget',
+      message: spendProblem,
+      hint: 'Run the node on a provider whose costReporting capability is true, or drop budget.max_spend_usd and keep budget.max_work_units',
     });
   }
   const session = sessionCapabilityProblem(

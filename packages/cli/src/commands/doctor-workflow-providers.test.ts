@@ -32,6 +32,7 @@ mock.module('./doctor-connected-providers', () => ({
   checkConnectedProviders: hostCheck,
 }));
 mock.module('./doctor-install', () => ({
+  checkInstallKind: hostCheck,
   checkWorkspaceWritable: hostCheck,
   checkBundledDefaults: hostCheck,
   checkTelemetry: hostCheck,
