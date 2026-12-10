@@ -10,10 +10,13 @@
  * creation time), which takes milliseconds: the stop returns only once no member of the tree
  * is listed.
  *
- * A root already gone from the table is identified through its process object, which Windows
- * keeps, with its PID and creation time, while any handle to it is open: its spawner holds one
- * until it observes the exit. A console host the root started can outlive it and still name
- * it as parent; that identity tells such a descendant from an earlier holder's orphan.
+ * A root already gone from the table can still be identified through its process object,
+ * which Windows keeps, with its PID and creation time, while any handle to it is open. Only
+ * the caller can say that the object holding the PID is its own child: a spawner that has not
+ * observed the child's exit still holds its handle (`rootHeld`). A PID alone says nothing,
+ * since the object now holding it may belong to a later holder. A console host the root
+ * started can outlive it and still name it as parent; the held root's creation time tells
+ * such a descendant from an earlier holder's orphan.
  */
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { execFile } from 'node:child_process';
@@ -287,20 +290,29 @@ function killSurvivors(
   return failure;
 }
 
+export interface WindowsTreeRoot {
+  /**
+   * The caller holds an open handle to the root's process object, so the object holding
+   * `pid` is its own child even after the child left the table: a spawner that has not
+   * observed the child's exit. The stop reads the root's identity before the event loop can
+   * report that exit, since its reads before then are synchronous.
+   */
+  readonly rootHeld: boolean;
+}
+
 /**
  * End the tree rooted at `pid` and return only once a listing shows no member of it.
  * Throws, naming what still runs, when that cannot be shown.
  *
  * A root already gone before the stop, with processes still naming it as their parent, is
- * identified through its process object while one still holds `pid` (see the module
- * header). Its descendants are then ended by exact PID, without `taskkill`, which cannot
- * walk from a gone root and could reach a new holder of the PID. When no object holds `pid`,
- * or one created after the listing does, the root's identity is unknown: the claimants may
- * be its orphans or children of an earlier holder of the PID, and nothing is killed on that
- * guess.
+ * identified through its process object when the caller holds it (`rootHeld`). Its
+ * descendants are then ended by exact PID, without `taskkill`, which cannot walk from a gone
+ * root. Otherwise the root's identity is unknown: the claimants may be its orphans or children
+ * of another holder of the PID, and nothing is killed on that guess.
  */
 export async function terminateWindowsTree(
   pid: number,
+  { rootHeld }: WindowsTreeRoot,
   deps: WindowsTreeStopDeps = defaultDeps
 ): Promise<void> {
   const before = await deps.list();
@@ -320,12 +332,12 @@ export async function terminateWindowsTree(
   } else {
     const claimants = before.rows.filter(row => row.parentPid === pid).map(row => row.pid);
     if (claimants.length === 0) return;
-    created = deps.created(pid);
-    if (created === null || created > before.takenAt)
+    created = rootHeld ? deps.created(pid) : null;
+    if (created === null)
       throw new Error(
         `Could not confirm process tree ${String(pid)} ended: its root was already gone, ` +
-          `its identity could not be read, and processes ${named(claimants, before)} name ` +
-          'it as their parent'
+          `its identity is unknown, and processes ${named(claimants, before)} name it as ` +
+          'their parent'
       );
   }
   const tree = WindowsProcessTree.fromRoot({ pid, created }, before);

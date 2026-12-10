@@ -67,6 +67,9 @@ const eperm = (): never => {
   });
 };
 
+const unheld = { rootHeld: false };
+const held = { rootHeld: true };
+
 const taskkillFails = (): Promise<never> =>
   Promise.reject(Object.assign(new Error('taskkill exited 128'), { code: 128 }));
 
@@ -75,7 +78,7 @@ describe('terminateWindowsTree', () => {
     const root = row(10, 1, 100);
     for (const taskkill of [async () => undefined, taskkillFails]) {
       const stop = scripted([listing(200, [root]), listing(300, [])], taskkill);
-      await terminateWindowsTree(10, stop.deps);
+      await terminateWindowsTree(10, unheld, stop.deps);
       expect(stop.taskkilled).toEqual([10]);
       expect(stop.killed).toEqual([]);
       // One read before taskkill, one after; no wait.
@@ -95,7 +98,7 @@ describe('terminateWindowsTree', () => {
       taskkillFails,
       eperm
     );
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, unheld, stop.deps);
     // Each is killed once, not once per read.
     expect(stop.killed).toEqual([11, 12]);
   });
@@ -107,7 +110,7 @@ describe('terminateWindowsTree', () => {
       [listing(200, [root, child]), listing(300, [child]), listing(400, [])],
       taskkillFails
     );
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, unheld, stop.deps);
     expect(stop.killed).toEqual([11]);
   });
 
@@ -120,7 +123,7 @@ describe('terminateWindowsTree', () => {
       async () => undefined,
       eperm
     );
-    await expect(terminateWindowsTree(10, stop.deps)).rejects.toThrow(
+    await expect(terminateWindowsTree(10, unheld, stop.deps)).rejects.toThrow(
       'processes 12 (p12.exe) are still running after 1500 ms (kill() failed: EPERM'
     );
     expect(stop.killed).toEqual([12]);
@@ -136,7 +139,7 @@ describe('terminateWindowsTree', () => {
       [listing(200, [root]), listing(300, []), listing(400, [reused, reusersChild])],
       taskkillFails
     );
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, unheld, stop.deps);
     expect(stop.killed).toEqual([]);
   });
 
@@ -147,20 +150,20 @@ describe('terminateWindowsTree', () => {
       [listing(200, [root, unreadable]), listing(300, [unreadable]), listing(400, [])],
       taskkillFails
     );
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, unheld, stop.deps);
     expect(stop.killed).toEqual([11]);
   });
 
   test('resolves for a root already gone with nothing naming it as parent', async () => {
     const stop = scripted([listing(200, [row(99, 1, 100)])], taskkillFails);
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, unheld, stop.deps);
     expect(stop.taskkilled).toEqual([]);
   });
 
   test('rejects, killing nothing, when a root already gone is still named as a parent', async () => {
     const stop = scripted([listing(200, [row(11, 10, 150)])], taskkillFails);
-    await expect(terminateWindowsTree(10, stop.deps)).rejects.toThrow(
-      'its identity could not be read, and processes 11 (p11.exe) name it as their parent'
+    await expect(terminateWindowsTree(10, unheld, stop.deps)).rejects.toThrow(
+      'its identity is unknown, and processes 11 (p11.exe) name it as their parent'
     );
     expect(stop.taskkilled).toEqual([]);
     expect(stop.killed).toEqual([]);
@@ -170,7 +173,7 @@ describe('terminateWindowsTree', () => {
   // its console host still running: what a failed chat plugin left in Windows CI (7448).
   const exitedRoot = (pid: number) => (pid === 10 ? 100n : null);
 
-  test('ends the descendants of a root already gone by exact PID, when its identity is readable', async () => {
+  test('ends the descendants of a held root already gone by exact PID', async () => {
     const host = row(11, 10, 150, 'conhost.exe');
     const stop = scripted(
       [listing(200, [host]), listing(300, [])],
@@ -178,20 +181,21 @@ describe('terminateWindowsTree', () => {
       undefined,
       exitedRoot
     );
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, held, stop.deps);
     expect(stop.taskkilled).toEqual([]);
     expect(stop.killed).toEqual([11]);
   });
 
   test('leaves an orphan of an earlier holder of the PID alone', async () => {
     const stop = scripted([listing(200, [row(11, 10, 50)])], taskkillFails, undefined, exitedRoot);
-    await terminateWindowsTree(10, stop.deps);
+    await terminateWindowsTree(10, held, stop.deps);
     expect(stop.killed).toEqual([]);
   });
 
-  test('rejects, killing nothing, when the PID was taken after the listing', async () => {
-    const stop = scripted([listing(200, [row(11, 10, 150)])], taskkillFails, undefined, () => 250n);
-    await expect(terminateWindowsTree(10, stop.deps)).rejects.toThrow(
+  test('rejects, killing nothing, for a root it does not hold, even when the PID can be read', async () => {
+    // The object holding PID 10 may be a later holder that also exited before the listing.
+    const stop = scripted([listing(200, [row(11, 10, 150)])], taskkillFails, undefined, exitedRoot);
+    await expect(terminateWindowsTree(10, unheld, stop.deps)).rejects.toThrow(
       'processes 11 (p11.exe) name it as their parent'
     );
     expect(stop.taskkilled).toEqual([]);
@@ -227,7 +231,7 @@ describe.skipIf(process.platform !== 'win32')('readWindowsProcesses', () => {
 // `taskkill /T` can no longer reach through the root. The stop must not report it stopped.
 describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real processes', () => {
   test(
-    'never resolves while a child of a root that exited before the stop still runs',
+    'rejects when the root exited before the stop and its child still runs',
     async () => {
       // PowerShell starts the child, as bash or a plugin would: a child a Bun root started
       // ended with that root in this fixture, so it could not show the orphan.
@@ -262,20 +266,15 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
           root.pid
         );
 
-        // When the root's process object is still held, here likely by its console host, the
-        // stop identifies the tree and must end the child; otherwise it must refuse, naming
-        // the child among the claimants.
-        const stop = await terminateWindowsTree(root.pid).then(
-          () => undefined,
+        // The child must be among the claimants named, not the only one: another process
+        // of the PowerShell root, likely its console host, can outlive it as well.
+        const stop = await terminateWindowsTree(root.pid, unheld).then(
+          () => new Error('the stop resolved'),
           (error: unknown) => error
         );
-        if (stop === undefined) {
-          expect(readWindowsProcesses().rows.some(entry => entry.pid === childPid)).toBe(false);
-        } else {
-          const claimants = /processes (.+) name it as their parent/.exec(String(stop))?.[1];
-          const pids = [...(claimants ?? '').matchAll(/(\d+)(?: \([^)]*\))?(?:, |$)/g)];
-          expect(pids.map(match => match[1])).toContain(String(childPid));
-        }
+        const claimants = /processes (.+) name it as their parent/.exec(String(stop))?.[1] ?? '';
+        const pids = [...claimants.matchAll(/(\d+)(?: \([^)]*\))?(?:, |$)/g)];
+        expect(pids.map(match => match[1])).toContain(String(childPid));
       } finally {
         try {
           process.kill(childPid);

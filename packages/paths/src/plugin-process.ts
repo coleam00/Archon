@@ -96,8 +96,8 @@ export type OwnedChild = {
  * `terminateTree` sends its signal before its first `await`. Once the exit is observed the PID
  * may already belong to another process, of this user or another, so nothing is signalled:
  * descendants a leader left behind are then not stopped, which beats stopping someone else's.
- * On Windows the same unobserved exit means the spawner's handle still holds the child's
- * process object, so the tree stop can identify a root that has already left the table.
+ * On Windows the same unobserved exit means this process still holds the child's process
+ * object, so the tree stop can identify a root that has already left the table (`rootHeld`).
  *
  * One signal is sent. On macOS a child the leader is starting while that signal goes out can
  * join the group after it and survive; closing that window needs an owner that outlives the
@@ -105,7 +105,8 @@ export type OwnedChild = {
  */
 export async function stopOwnedGroup(child: OwnedChild): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  await terminateTree(child.pid);
+  if (process.platform === 'win32') await terminateWindowsTree(child.pid, { rootHeld: true });
+  else await terminateTree(child.pid);
 }
 
 /**
@@ -132,7 +133,8 @@ export async function terminateTree(
   listGroups: () => Promise<string> = listPosixProcessGroupStates
 ): Promise<void> {
   if (process.platform === 'win32') {
-    await terminateWindowsTree(pid);
+    // A PID alone does not show that the object holding it is the caller's child.
+    await terminateWindowsTree(pid, { rootHeld: false });
     return;
   }
   try {
