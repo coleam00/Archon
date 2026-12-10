@@ -6,6 +6,11 @@
  * the refused one (`retries`); the refused receipt keeps its refusal.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import type {
+  StartBindingInspection,
+  StartReceiptInspection,
+} from '@archon/workflows/resource-start-store';
+import { retryCommand } from '@archon/workflows/attention-text';
 import type { WorkflowHost } from './host-store';
 import {
   asksCheckoutMetadata,
@@ -30,35 +35,35 @@ import {
 import { formOfSource, rebuildStart, registeredStartFile } from './waiting-start';
 
 /**
- * Retry the refused start of receipt `receiptId`. Accepted as a receipt keyed by the refused
- * receipt's id, so a second or concurrent retry of the same receipt is a replay and one retry
- * prepares at most one start. The new receipt is matched when the start builds now, or
- * refused again with the current reason, which the causing run's stop then shows in place of
- * the old one. Throws, writing nothing, when there is nothing to retry: the receipt refused no
- * start, another cause made it, or its trigger file was removed or changed since.
+ * Retry the refused start of binding `bindingId` of receipt `receiptId`, or of its one refused
+ * binding when none is named. Accepted as a receipt keyed by the refused receipt and binding,
+ * so a second or concurrent retry of the same start is a replay and one retry prepares at most
+ * one start. The new receipt is matched when the start builds now, or refused again with the
+ * current reason, which the causing run's stop then shows in place of the old one. Throws,
+ * writing nothing, when there is nothing to retry: no refused binding, several and none named,
+ * a cause other than a run (which has its own route), or a trigger file removed or changed.
  */
 export async function retryRefusedStart(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
-  receiptId: string
+  receiptId: string,
+  bindingId?: string
 ): Promise<{ receiptId: string; replay: boolean }> {
   const { store } = host.deps;
   const receipt = await store.getStartReceipt(receiptId);
   if (!receipt) throw new Error(`Receipt ${receiptId} is not recorded.`);
-  const binding = receipt.bindings.find(entry => entry.status === 'rejected');
-  if (!binding)
-    throw new Error(
-      `Receipt ${receiptId} has no refused start: ${receipt.bindings.map(entry => `binding ${entry.bindingId} is ${entry.status}`).join(', ') || 'it has no binding'}.`
-    );
+  const binding = refusedBinding(receipt, bindingId);
   const source = receipt.sourceActor?.source;
   if (formOfSource(source) === undefined)
     throw new Error(
-      `Receipt ${receiptId} was made by ${source === undefined ? 'a source with no actor' : `'${source}'`}, not by a run's end, failure or settled asks, so there is no recorded cause to rebuild it from: fire it again, or for a source event, its next delivery starts it.`
+      `Binding ${binding.bindingId} of receipt ${receiptId} was refused for ${source === undefined ? 'a fire or schedule' : `source '${source}'`}, not for a run's end, failure or settled asks, so there is no recorded run to rebuild it from: fire the binding again, or let its source deliver the event again (a webhook, a label or a wake).`
     );
-  const { intent } = binding;
-  if (!intent)
+  if (!binding.intent)
     throw new Error(
       `Binding ${binding.bindingId} of receipt ${receiptId} recorded no start (an older Archon refused it), so there is nothing to rebuild.`
     );
+  // A linked start refused on the ended run's item records the item it was for here.
+  const { itemKey: named, ...intent } = binding.intent;
+  const itemKey = named ?? receipt.itemKey;
   const found = registeredStartFile({ receipt, intent }, await readStartFiles(getTriggersPath()));
   if ('none' in found)
     throw new Error(
@@ -75,11 +80,11 @@ export async function retryRefusedStart(
   const retry: SourceReceiptInput = {
     id: randomUUID(),
     sourceInstanceId: receipt.sourceInstanceId,
-    // The once-key: a retry of the same receipt replays. The link is `retries`, which is
-    // what readers read; this stays an idempotency key, as every source's delivery id is.
-    deliveryId: receipt.id,
-    // Stable across retries of one receipt, so a replay never reads as a digest conflict
-    // when the checkout read again differs.
+    // The once-key: a retry of the same start replays. The link is `retries`, which is what
+    // readers read; this stays an idempotency key, as every source's delivery id is.
+    deliveryId: `${receipt.id}:${binding.bindingId}`,
+    // Stable across retries of one start, so a replay never reads as a digest conflict when
+    // the checkout read again differs.
     contentDigest: createHash('sha256')
       .update(JSON.stringify([receipt.id, binding.bindingId]))
       .digest('hex'),
@@ -87,7 +92,7 @@ export async function retryRefusedStart(
     occurredAt: null,
     // The same cause, so the stop, the rebuild and the item read it as the refused start's.
     sourceActor: receipt.sourceActor,
-    ...(receipt.itemKey === null ? {} : { itemKey: receipt.itemKey }),
+    ...(itemKey === null ? {} : { itemKey }),
     retries: receipt.id,
   };
   // A start refused at the hand-off recorded none; read the source run's checkout again.
@@ -106,7 +111,7 @@ export async function retryRefusedStart(
     const rebuilt = await rebuildStart(
       file,
       {
-        receipt,
+        receipt: { ...receipt, itemKey },
         bindingRevision: binding.bindingRevision,
         intent: withCheckoutFrom(intent, handoff),
       },
@@ -122,6 +127,34 @@ export async function retryRefusedStart(
         : refusedAcceptance(file, retry, rebuilt.refused);
   }
   return store.acceptStartReceipt(acceptance);
+}
+
+/** The refused binding a retry is for: the one named, or the receipt's only refused one. */
+function refusedBinding(
+  receipt: StartReceiptInspection,
+  bindingId: string | undefined
+): StartBindingInspection {
+  const statuses = receipt.bindings
+    .map(entry => `binding ${entry.bindingId} is ${entry.status}`)
+    .join(', ');
+  if (bindingId !== undefined) {
+    const named = receipt.bindings.find(entry => entry.bindingId === bindingId);
+    if (named?.status === 'rejected') return named;
+    throw new Error(
+      `Binding ${bindingId} of receipt ${receipt.id} was not refused: ${named === undefined ? `the receipt has no such binding (${statuses || 'it has none'})` : `it is ${named.status}`}.`
+    );
+  }
+  const refused = receipt.bindings.filter(entry => entry.status === 'rejected');
+  const [only] = refused;
+  if (only === undefined)
+    throw new Error(
+      `Receipt ${receipt.id} has no refused start: ${statuses || 'it has no binding'}.`
+    );
+  if (refused.length > 1)
+    throw new Error(
+      `Receipt ${receipt.id} refused ${String(refused.length)} starts (${refused.map(entry => entry.bindingId).join(', ')}); name the one to retry: ${retryCommand(receipt.id, '<binding-id>')}`
+    );
+  return only;
 }
 
 /**

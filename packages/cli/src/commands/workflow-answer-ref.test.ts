@@ -39,7 +39,6 @@ describe('the starts a settling answer reports', () => {
         getStartReceipt: async () => {
           throw new Error('receipt read unavailable');
         },
-        getWorkflowRun: async () => null,
       },
       async () => new Set()
     );
@@ -47,6 +46,23 @@ describe('the starts a settling answer reports', () => {
       startsUnread: { receiptIds: [CAUSED.receipt.id], error: 'receipt read unavailable' },
     });
     expect(starts.text).toContain(CAUSED.receipt.id);
+  });
+});
+
+describe('a start the settlement refused', () => {
+  test('names the retry that starts it once its cause is fixed', async () => {
+    const refused: SourceReceiptAcceptance = {
+      ...CAUSED,
+      outcome: 'unmatched',
+      reason: "the asking run's worktree is on 'work'",
+      bindings: [],
+    };
+    const starts = await startsOf(
+      [refused],
+      { getStartReceipt: async () => null },
+      async () => new Set()
+    );
+    expect(starts.text).toContain(`archon trigger retry ${CAUSED.receipt.id}`);
   });
 });
 

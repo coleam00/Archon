@@ -356,8 +356,9 @@ test('a refused start names its item, its reason and what moves it on', () => {
     'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
   );
   expect(provider).toContain('or when binding build fires again and starts it');
-  // A fire has no recorded cause to rebuild from, so no retry is offered.
-  expect(provider).not.toContain('archon trigger retry');
+  // A fire has no recorded cause to rebuild from, and the text says so.
+  expect(provider).toContain('archon trigger retry does not apply: no recorded run caused it');
+  expect(provider).not.toContain('archon trigger retry r-1');
   const limited = lines('start_limit', {
     name: 'rounds',
     starts: 1,

@@ -228,7 +228,7 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'trigger',
       subcommand: 'retry',
-      spec: 'trigger retry <receipt-id>',
+      spec: 'trigger retry <receipt-id> [<binding-id>]',
       description:
         'Start a refused run-ended, run-failed or asks-settled start again once its cause is fixed',
     },

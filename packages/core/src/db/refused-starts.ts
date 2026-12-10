@@ -53,7 +53,9 @@ export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.hos
         AND COALESCE(b.item_key, r.item_key) IS NOT NULL
         -- A retried refusal is listed as its retry, not beside it.
         AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts rr
-                         WHERE rr.retries_receipt_id = b.receipt_id)
+                          JOIN remote_agent_start_receipt_bindings rb ON rb.receipt_id = rr.id
+                         WHERE rr.retries_receipt_id = b.receipt_id
+                           AND rb.binding_id = b.binding_id)
       ORDER BY b.updated_at, b.binding_id`;
 
 export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {

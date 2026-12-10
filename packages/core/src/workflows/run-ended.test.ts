@@ -378,6 +378,8 @@ describe('run-ended starts', () => {
       expect(first?.unlinked).toMatchObject({
         outcome: 'unmatched',
         receipt: { itemKey: ITEM.key, deliveryId: `${endedRun().id}:unlinked:m1` },
+        // The item it was for, which a retry rebuilds it toward.
+        evaluatedBindings: [{ status: 'rejected', itemKey: 'm1' }],
       });
       expect(first?.unlinked.reason).toContain(
         `item 'm1' is named at linked.items '/start' but holds no active part_of link (holder: from) to '${ITEM.key}'`

@@ -8,6 +8,7 @@ import {
   findOrRegisterCodebase,
   ResourceStartDrainError,
   startAdmittedResourceStart,
+  startReceiptBindings,
 } from '@archon/core/workflows/resource-start-host';
 import { checkoutHeldText, retryCommand } from '@archon/workflows/attention-text';
 import { retryRefusedStart } from '@archon/core/workflows/retry-start';
@@ -372,15 +373,16 @@ async function triggerFire(
         );
       throw error;
     });
-  await drainReceipt(host, receipt.receiptId, dispatch);
+  await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }
 
 /**
- * `trigger retry <receipt-id>`: start a refused start again from its receipt
- * (`retryRefusedStart`), then prepare it as `fire` does. A receipt already retried replays
- * that retry. Fails, after printing the receipt, when the retry was refused again.
+ * `trigger retry <receipt-id> [<binding-id>]`: start a refused start again from its receipt
+ * (`retryRefusedStart`), then prepare that start alone and report it as `fire` does. A start
+ * already retried replays that retry. Fails, after printing the receipt, when the retry was
+ * refused again.
  */
 async function retryTrigger(
   host: WorkflowHost,
@@ -388,16 +390,26 @@ async function retryTrigger(
   dispatch: TriggerDispatch,
   wait: PreparationWait
 ): Promise<void> {
-  const [refusedId, ...rest] = args;
+  const [refusedId, bindingId, ...rest] = args;
   if (refusedId === undefined || rest.length > 0)
-    throw new Error('Usage: archon trigger retry <receipt-id>');
-  const receipt = await retryRefusedStart(host, refusedId);
+    throw new Error('Usage: archon trigger retry <receipt-id> [<binding-id>]');
+  const receipt = await retryRefusedStart(host, refusedId, bindingId);
   if (receipt.replay)
     process.stderr.write(`Receipt ${refusedId} was already retried as ${receipt.receiptId}.\n`);
   const retained = await host.deps.store.getStartReceipt(receipt.receiptId);
-  // A retry refused at the hand-off has no binding to prepare.
+  // A retry refused at the hand-off has no binding to prepare. Only the retry's own binding
+  // is prepared: recovering one start must not prepare or dispatch other work on its host.
   if (retained?.outcome === 'matched') {
-    await drainReceipt(host, receipt.receiptId, dispatch);
+    await drainReceipt(host, receipt.receiptId, hostId =>
+      startReceiptBindings(
+        {
+          ...host,
+          hostId,
+          startAdmitted: requestId => dispatch(requestId, hostId),
+        },
+        new Set([receipt.receiptId])
+      )
+    );
     await awaitOthersPreparation(host, receipt, wait);
   }
   await writeFiredReceipt(host, receipt.receiptId);
@@ -492,10 +504,11 @@ function admittedStartNote(disposition: StartBindingInspection['disposition']): 
   return null;
 }
 
+/** Run `drain` on each host the receipt's bindings name, failing for this receipt's failures. */
 async function drainReceipt(
   host: WorkflowHost,
   receiptId: string,
-  dispatch: TriggerDispatch
+  drain: (hostId: string) => Promise<void>
 ): Promise<void> {
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
@@ -505,7 +518,7 @@ async function drainReceipt(
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;
     });
-    for (const hostId of new Set(hostIds)) await drainHost(host, hostId, dispatch);
+    for (const hostId of new Set(hostIds)) await drain(hostId);
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(

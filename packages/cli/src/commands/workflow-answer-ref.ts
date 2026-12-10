@@ -15,12 +15,8 @@ import {
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import type { AttentionAnswerRequest } from '@archon/core/operations/workflow-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { existsSync } from 'node:fs';
-import {
-  ASKS_SETTLED_SOURCE_ACTOR,
-  readAsksCheckout,
-  type SourceReceiptAcceptance,
-} from '@archon/workflows/schemas/resource-start';
+import { retryCommand } from '@archon/workflows/attention-text';
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { cliActor } from '../utils/calling-node';
 import { servedHosts } from '../utils/install-hosts';
@@ -47,7 +43,8 @@ const NO_STARTS: SettledStarts = { text: '', json: {} };
  * What a settling close says about the starts it caused, read back from each receipt after
  * this process tried to start them: a matched receipt is only a start that was written, so
  * each binding is reported by where its preparation stands. A binding that matched but
- * could not start is printed with its receipt and how to start the stage by hand.
+ * could not start is printed with its receipt and the retry that starts it once its cause is
+ * fixed.
  */
 async function settledStarts(
   receipts: readonly SourceReceiptAcceptance[],
@@ -77,7 +74,6 @@ async function settledStarts(
       ? [{ receiptId: state.receiptId, bindingId: state.bindingId, reason: state.reason }]
       : []
   );
-  const recovery = notStarted.length > 0 ? await checkoutRecovery(receipts, store, itemKey) : '';
   const lines = [
     ...(prepared.length > 0
       ? [
@@ -90,8 +86,8 @@ async function settledStarts(
         : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
     ),
     ...notStarted.map(
-      ({ receiptId, reason }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Fix what it names, then start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ receiptId, bindingId, reason }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(receiptId, bindingId ?? undefined)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand with the inputs the binding should have passed.`
     ),
   ];
   return {
@@ -103,29 +99,7 @@ async function settledStarts(
   };
 }
 
-type AnswerStore = Pick<IWorkflowStore, 'getStartReceipt' | 'getWorkflowRun'>;
-
-/**
- * How to start a stage that takes the asking run's checkout by hand, from what that run
- * recorded: adopt the run whose worktree holds the checkout (the asking run, or for a
- * read-only asking stage the run whose checkout it was given, never its deleted copy), or
- * run the asking workflow again when no checkout is left to hand over.
- */
-async function checkoutRecovery(
-  receipts: readonly SourceReceiptAcceptance[],
-  store: AnswerStore,
-  itemKey: string
-): Promise<string> {
-  const actor = receipts.find(
-    accepted => accepted.receipt.sourceActor?.source === ASKS_SETTLED_SOURCE_ACTOR
-  )?.receipt.sourceActor;
-  const asking = actor ? await store.getWorkflowRun(actor.id) : null;
-  const recorded = asking ? readAsksCheckout(asking) : undefined;
-  if (recorded === undefined || !('handoff' in recorded) || !existsSync(recorded.worktree))
-    return `the checkout it left is gone or was never recorded, so run ${asking ? `'${asking.workflow_name}'` : 'the asking workflow'} again on the item.`;
-  const holder = recorded.handoff.runId;
-  return `run archon workflow run <stage> --adopt ${holder} --item ${itemKey} with an --input <name>=<value> for each input the binding maps, since --adopt carries the checkout and not the answers. Run ${holder} holds the checkout${holder === asking?.id ? '' : `, which the read-only asking run ${asking?.id ?? ''} was given`}; adoption continues its branch as it is now.`;
-}
+type AnswerStore = Pick<IWorkflowStore, 'getStartReceipt'>;
 
 type StartState =
   | { kind: 'prepared' }

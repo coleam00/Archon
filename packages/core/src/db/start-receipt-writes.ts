@@ -8,7 +8,7 @@ import { getDatabase } from './connection';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
-import { recordRefusedHandoffStops } from './item-stops';
+import { dropRetriedRefusal, recordRefusedHandoffStops } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
 
 /**
@@ -60,8 +60,13 @@ export async function acceptStartReceipt(
           query,
           await ensureItemInProject(query, target.projectKey, target.key)
         );
-      // A retry refused again at the hand-off (`retry-start.ts`) shows on its causing run's
-      // stop, as the write that completes a run or settles asks records it.
+      // A retry (`retry-start.ts`) replaces the refusal it retries on its causing run's stop:
+      // refused again at the hand-off, its own refusal shows there, as the write that
+      // completes a run or settles asks records one.
+      const { retries } = input.receipt;
+      if (retries !== undefined)
+        for (const { bindingId } of [...input.bindings, ...(input.evaluatedBindings ?? [])])
+          await dropRetriedRefusal(query, { receiptId: retries, bindingId });
       await recordRefusedHandoffStops(query, [input]);
     }
     return accepted;

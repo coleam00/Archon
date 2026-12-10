@@ -516,11 +516,26 @@ function namedLinkedStart(
         undefined,
         now
       ),
-      unlinked: refusal(
-        `${ended.run.id}:unlinked:${key}`,
-        `item '${key}' is named at linked.items '${link.items}' but holds no active ${link.kind} link (holder: ${link.holder}) to '${item.key}'`
+      unlinked: namingItem(
+        refusal(
+          `${ended.run.id}:unlinked:${key}`,
+          `item '${key}' is named at linked.items '${link.items}' but holds no active ${link.kind} link (holder: ${link.holder}) to '${item.key}'`
+        ),
+        key
       ),
     })),
+  };
+}
+
+/**
+ * A refusal on the ended run's item that records the linked item it was for on its binding
+ * (`itemKey`): the stop shows it on the ended run, the item it names lists it, and a retry
+ * (`retry-start.ts`) rebuilds the start for that item once it holds the link.
+ */
+function namingItem(refused: SourceReceiptAcceptance, key: string): SourceReceiptAcceptance {
+  return {
+    ...refused,
+    evaluatedBindings: refused.evaluatedBindings?.map(binding => ({ ...binding, itemKey: key })),
   };
 }
 
