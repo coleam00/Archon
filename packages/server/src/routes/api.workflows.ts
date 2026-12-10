@@ -12,11 +12,10 @@ import { getWorkflowFolderSearchPaths, getHomeWorkflowsPath, isPathInside } from
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { readWorkflowOrigin } from '@archon/workflows/workflow-origin';
+import { parseAsDiscovered, readWorkflowOrigin } from '@archon/workflows/workflow-origin';
 import { AmbiguousSourcePackError, sourcePackFolder } from '@archon/workflows/workflow-source';
 import {
   isShipped,
-  judgeSave,
   originOf,
   saveDestination,
   scopeFile,
@@ -380,16 +379,23 @@ async function getWorkflowDefinition(
     return apiError(c, 500, `Workflow file is invalid: ${found.error.error}`);
   }
   const { entry } = found;
-  const workflow = Object.assign({}, entry.workflow, entry.declared);
   // An installed workflow is read through its pack and edited there, not in the builder.
   if (entry.source === 'installed') {
+    const workflow = Object.assign({}, entry.workflow, entry.declared);
     return c.json({ workflow, filename: entry.workflow.name, source: entry.source });
   }
   const origin = originOf(entry);
   const content = await readWorkflowOrigin(origin);
+  // The file's own definition, as the builder edits it: includes as written, no plan.
+  const parsed = await parseAsDiscovered(entry, content, providerRegistry);
+  if (parsed.error) {
+    // Discovery loaded this file, so a parse failure here is a defect, not bad input.
+    getLog().error({ name, error: parsed.error.error }, 'workflow.fetch_reparse_failed');
+    return apiError(c, 500, `Workflow file is invalid: ${parsed.error.error}`);
+  }
   const shipped = isShipped(entry);
   return c.json({
-    workflow,
+    workflow: parsed.workflow,
     authored: authoredForm(content),
     // A shipped workflow is reported under its bare file name, as bundled defaults always were.
     filename: shipped ? basename(origin.relativePath) : origin.relativePath,
@@ -443,9 +449,8 @@ async function writeSaved(
 }
 
 /**
- * Discovery decides a save before anything is written: it plans where the save lands, then
- * reads a scratch capture of the source holding the new text at that path, and the file is
- * written only when that capture loads it as the workflow of `name` in the target scope.
+ * Discovery picks the file a save acts on (`saveDestination`). The new text is parsed by the
+ * rule discovery reads that file with, and a create never replaces a file.
  */
 async function saveWorkflowFile(
   c: Context,
@@ -468,17 +473,13 @@ async function saveWorkflowFile(
   );
   if (yaml instanceof Response) return yaml;
 
-  const admitted = await judgeSave({
-    cwd: target.discoveryCwd,
-    loadConfig,
-    providers: providerRegistry,
-    name,
-    scope: target,
-    destination,
-    content: yaml,
-  });
-  if (admitted.kind === 'refused') {
-    return apiError(c, 400, 'Workflow definition is invalid', admitted.detail);
+  // A create is always a flat or grouped file of the scope, parsed alone.
+  const parsed =
+    destination.kind === 'update'
+      ? await parseAsDiscovered(destination.entry, yaml, providerRegistry)
+      : parseWorkflow(yaml, basename(destination.relativePath), providerRegistry);
+  if (parsed.error) {
+    return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
   }
   if (!(await writeSaved(destination, yaml))) {
     return apiError(
@@ -487,9 +488,8 @@ async function saveWorkflowFile(
       `Cannot create workflow '${name}': ${destination.relativePath} already exists`
     );
   }
-  const { entry } = admitted;
   return c.json({
-    workflow: Object.assign({}, entry.workflow, entry.declared),
+    workflow: parsed.workflow,
     filename: destination.relativePath,
     source: target.source,
   });

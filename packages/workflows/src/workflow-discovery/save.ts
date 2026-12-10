@@ -1,11 +1,11 @@
 /**
- * Saving a workflow by name, decided by discovery. `saveDestination` plans where a save of
- * a name into a scope lands from what discovery found; `judgeSave` then runs discovery on a
- * scratch capture of the source with the new text in place, and passes only when that
- * discovery reads the file as the workflow of that name. The writer writes nothing until
- * both have passed, and no rule of discovery is restated here.
+ * Acting on a workflow by name, decided by discovery. `workflowByName` reads one discovery
+ * result for the file, load error or nothing a name resolves to, and `saveDestination`
+ * plans where a save of a name into a scope lands from it. A save is parsed by the rule
+ * discovery reads that file with (`parseAsDiscovered`); nothing re-reads the tree after
+ * writing.
  */
-import { basename, join, resolve } from 'path';
+import { basename, join } from 'path';
 import * as archonPaths from '@archon/paths';
 import type {
   WorkflowLoadError,
@@ -15,14 +15,6 @@ import type {
 } from '../schemas';
 import { findWorkflowLoadError } from '../schemas/workflow';
 import { resolveWorkflowName } from '../router';
-import type { ProviderRegistry } from '@archon/provider-contract';
-import type { WorkflowConfig } from '../deps';
-import { discoverWorkflowsWithConfig } from '../workflow-discovery';
-import {
-  DEFAULT_WORKFLOW_SOURCE_CONFIG,
-  scratchCapture,
-  workflowSourceConfigFrom,
-} from '../workflow-source';
 import { readWorkflowOrigin } from './origin';
 import { usesPackResources } from './pack-dependency';
 
@@ -93,7 +85,14 @@ export interface SaveScope {
  * name. A name no scope holds gets `<name>.yaml`.
  */
 export type SaveDestination =
-  | { kind: 'update'; path: string; relativePath: string; existing: string }
+  | {
+      kind: 'update';
+      path: string;
+      relativePath: string;
+      existing: string;
+      /** The workflow discovery found there, whose parse rule the new text is held to. */
+      entry: WorkflowWithSource;
+    }
   | { kind: 'create'; path: string; relativePath: string }
   | { kind: 'refused'; status: 400 | 500; reason: string; detail?: string };
 
@@ -126,7 +125,7 @@ export async function saveDestination(
   const file = scopeFile(entry, scope.source);
   if (file) {
     const existing = await readWorkflowOrigin(file);
-    return { kind: 'update', path: file.path, relativePath: file.relativePath, existing };
+    return { kind: 'update', path: file.path, relativePath: file.relativePath, existing, entry };
   }
   if (usesPackResources(entry.workflow)) {
     return {
@@ -137,83 +136,4 @@ export async function saveDestination(
   }
   const relativePath = basename(originOf(entry).relativePath);
   return { kind: 'create', path: join(scope.dir, relativePath), relativePath };
-}
-
-export type SaveAdmission =
-  | { kind: 'admitted'; entry: WorkflowWithSource }
-  | { kind: 'refused'; detail: string };
-
-/**
- * Judge a save before anything is written: capture the workflow source as a run start
- * would, with `content` laid in at the destination, run discovery on that capture, and
- * admit the save only when it loads that file as the workflow of `name` in the scope.
- */
-export async function judgeSave(input: {
-  cwd: string | null;
-  loadConfig: (cwd: string) => Promise<WorkflowConfig>;
-  providers: ProviderRegistry;
-  name: string;
-  scope: SaveScope;
-  destination: Exclude<SaveDestination, { kind: 'refused' }>;
-  content: string;
-}): Promise<SaveAdmission> {
-  const { cwd, loadConfig, providers, name, scope } = input;
-  const sourceConfig =
-    cwd === null ? DEFAULT_WORKFLOW_SOURCE_CONFIG : workflowSourceConfigFrom(await loadConfig(cwd));
-  const scratch = await scratchCapture({
-    sourceRoot: cwd,
-    sourceConfig,
-    file: { scope: scope.source, path: input.destination.path, content: input.content },
-  });
-  try {
-    if (scratch.file === undefined) throw new Error('The capture did not record the saved file');
-    const result = await discoverWorkflowsWithConfig(cwd, loadConfig, providers, scratch.roots);
-    return admitSave(result, name, scope, scratch.file);
-  } finally {
-    await scratch.dispose();
-  }
-}
-
-/**
- * Whether discovery of a capture holding the saved file at `file` reads that file as the
- * workflow of `name` in the scope. A refusal carries discovery's own error for the file or
- * the name, or names the file of the scope that holds the same file name.
- */
-function admitSave(
-  result: WorkflowLoadResult,
-  name: string,
-  scope: SaveScope,
-  file: string
-): SaveAdmission {
-  const found = workflowByName(result, name);
-  if (found.kind === 'workflow') {
-    const origin = found.entry.origin;
-    if (
-      found.entry.source === scope.source &&
-      origin?.kind === 'file' &&
-      resolve(origin.path) === resolve(file)
-    ) {
-      return { kind: 'admitted', entry: found.entry };
-    }
-  }
-  const filename = basename(file);
-  const error =
-    result.errors.find(candidate => candidate.filename === filename) ??
-    (found.kind === 'invalid' ? found.error : undefined);
-  if (error !== undefined) return { kind: 'refused', detail: error.error };
-  // Discovery keys a scope by bare file name, so another file of that name can win it.
-  const holder = result.workflows.find(
-    entry =>
-      entry.source === scope.source &&
-      entry.origin?.kind === 'file' &&
-      resolve(entry.origin.path) !== resolve(file) &&
-      basename(entry.origin.relativePath) === filename
-  );
-  return {
-    kind: 'refused',
-    detail:
-      holder?.origin !== undefined
-        ? `'${holder.origin.relativePath}' holds the file name '${filename}' in the ${scope.source} scope, so the saved file would not load as the workflow '${name}'.`
-        : `The saved file would not load as the workflow '${name}' of the ${scope.source} scope.`,
-  };
 }

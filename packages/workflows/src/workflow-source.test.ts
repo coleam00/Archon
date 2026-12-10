@@ -37,7 +37,6 @@ import {
   WorkflowSourceUnavailableError,
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
   isSourceReadFailure,
-  scratchCapture,
 } from './workflow-source';
 import {
   WORKFLOW_SOURCE_METADATA_KEY,
@@ -349,54 +348,6 @@ describe('captureWorkflowSource', () => {
     expect(await readFile(join(captureRoot, 'project/.archon/commands/new.md'), 'utf-8')).toBe(
       'new'
     );
-  });
-});
-
-describe('a scratch capture with a proposed file', () => {
-  const probe = (description: string): string =>
-    `name: probe\ndescription: ${description}\nnodes:\n  - id: a\n    bash: echo a\n`;
-
-  /** Capture `project` with `content` at `path`, run discovery on it, then dispose. */
-  async function judge(project: string, path: string, content: string) {
-    const scratch = await scratchCapture({
-      sourceRoot: project,
-      sourceConfig: DEFAULT_WORKFLOW_SOURCE_CONFIG,
-      file: { scope: 'project', path, content },
-    });
-    try {
-      if (scratch.file === undefined) throw new Error('the capture recorded no file');
-      expect(await readFile(scratch.file, 'utf-8')).toBe(content);
-      const { workflows } = await discoverWorkflows(project, {
-        providers: providerRegistry,
-        sourceRoots: scratch.roots,
-      });
-      return { file: scratch.file, entry: workflows.find(w => w.workflow.name === 'probe') };
-    } finally {
-      await scratch.dispose();
-      await expect(stat(dirname(scratch.roots.anchor.root))).rejects.toMatchObject({
-        code: 'ENOENT',
-      });
-    }
-  }
-
-  test('a create is discovered in the capture, and nothing is written to the project', async () => {
-    const project = join(await createTempRoot(), 'project');
-    await mkdir(project);
-    const path = join(project, '.archon', 'workflows', 'probe.yaml');
-    const { file, entry } = await judge(project, path, probe('New'));
-    expect(entry?.origin).toEqual({ kind: 'file', path: file, relativePath: 'probe.yaml' });
-    await expect(stat(join(project, '.archon'))).rejects.toMatchObject({ code: 'ENOENT' });
-  });
-
-  test('an update is discovered with the new text, and the real file and folder are unchanged', async () => {
-    const project = join(await createTempRoot(), 'project');
-    const folder = join(project, '.archon', 'workflows');
-    await mkdir(folder, { recursive: true });
-    await writeFile(join(folder, 'probe.yaml'), probe('Before'));
-    const { entry } = await judge(project, join(folder, 'probe.yaml'), probe('After'));
-    expect(entry?.workflow.description).toBe('After');
-    expect(await readFile(join(folder, 'probe.yaml'), 'utf-8')).toBe(probe('Before'));
-    expect(await readdir(folder)).toEqual(['probe.yaml']);
   });
 });
 

@@ -135,17 +135,21 @@ async function listedNames(app: OpenAPIHono, cwd: string): Promise<string[]> {
   return body.workflows.map(entry => entry.workflow.name);
 }
 
-/** A fresh GET and list both show `name` from `filename` in `source`, with no load error. */
+/**
+ * A fresh GET and list both show `name` from `filename` in `source`, with `description`,
+ * and no load error.
+ */
 async function expectServed(
   app: OpenAPIHono,
   dir: string,
   name: string,
   filename: string,
+  description: string,
   source = 'project'
 ): Promise<void> {
   const fetched = await app.request(`/api/workflows/${encodeURIComponent(name)}?cwd=${dir}`);
   expect(fetched.status).toBe(200);
-  expect(await fetched.json()).toMatchObject({ filename, source });
+  expect(await fetched.json()).toMatchObject({ filename, source, workflow: { description } });
   const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
     workflows: { workflow: { name: string }; source: string }[];
     errors?: unknown[];
@@ -198,20 +202,16 @@ describe('a workflow whose file name differs from its name, or sits in a group f
 
   test('PUT updates the discovered file and creates no second file', async () => {
     const dir = await project(files);
-    const response = await makeApp().request(
-      put('deploy', `cwd=${dir}`, deployDefinition('After'))
-    );
+    const app = makeApp();
+    const response = await app.request(put('deploy', `cwd=${dir}`, deployDefinition('After')));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       workflow: { name: 'deploy', description: 'After' },
       filename: 'deploy-v2.yaml',
       source: 'project',
     });
-    const workflows = join(dir, '.archon', 'workflows');
-    expect(await readFile(join(workflows, 'deploy-v2.yaml'), 'utf-8')).toContain(
-      'description: After'
-    );
-    expect(await exists(join(workflows, 'deploy.yaml'))).toBe(false);
+    await expectServed(app, dir, 'deploy', 'deploy-v2.yaml', 'After');
+    expect(await exists(join(dir, '.archon', 'workflows', 'deploy.yaml'))).toBe(false);
   });
 
   test('DELETE removes the discovered file, and the list no longer shows the name', async () => {
@@ -233,7 +233,7 @@ test('PUT of a name discovery does not know creates <name>.yaml in the project w
   );
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ filename: 'fresh.yaml', source: 'project' });
-  await expectServed(app, dir, 'fresh', 'fresh.yaml');
+  await expectServed(app, dir, 'fresh', 'fresh.yaml', 'd');
 });
 
 test('PUT of a namespaced name in a project with no workflow folder creates it in its group folder', async () => {
@@ -242,21 +242,38 @@ test('PUT of a namespaced name in a project with no workflow folder creates it i
   const definition = { name: 'triage/review', description: 'd', nodes: [NODE] };
   const response = await app.request(put('triage/review', `cwd=${dir}`, definition));
   expect(response.status).toBe(200);
-  await expectServed(app, dir, 'triage/review', 'triage/review.yaml');
+  await expectServed(app, dir, 'triage/review', 'triage/review.yaml', 'd');
   expect((await app.request(del('triage/review', `cwd=${dir}`))).status).toBe(200);
   expect(await listedNames(app, dir)).not.toContain('triage/review');
 });
 
-test('PUT of a new name is refused when another file of the scope holds its file name', async () => {
-  // team/deploy.yaml keys the file name deploy.yaml, and the sorted walk reads it last.
-  const sub = 'name: sub\ndescription: Grouped\nnodes:\n  - id: a\n    bash: echo a\n';
-  const dir = await project({ '.archon/workflows/team/deploy.yaml': sub });
+test('GET and PUT serve the file definition: an include as written, and no plan', async () => {
+  const outer = 'name: outer\ndescription: Outer\nnodes:\n  - id: base\n    include: base\n';
+  const dir = await project({
+    '.archon/workflows/base.yaml':
+      'name: base\ndescription: Base\nnodes:\n  - id: a\n    bash: echo a\n',
+    '.archon/workflows/outer.yaml': outer,
+  });
   const app = makeApp();
-  const saved = await app.request(put('deploy', `cwd=${dir}`, deployDefinition('New')));
-  expect(saved.status).toBe(400);
-  expect(((await saved.json()) as { detail?: string }).detail).toContain('team/deploy.yaml');
-  expect(await exists(join(dir, '.archon', 'workflows', 'deploy.yaml'))).toBe(false);
-  expect(await listedNames(app, dir)).toEqual(['sub']);
+  const fetched = (await (await app.request(`/api/workflows/outer?cwd=${dir}`)).json()) as {
+    workflow: Record<string, unknown>;
+  };
+  expect(fetched.workflow.plan).toBeUndefined();
+  expect(fetched.workflow.nodes).toEqual([
+    expect.objectContaining({ id: 'base', include: 'base' }),
+  ]);
+
+  const saved = (await (
+    await app.request(
+      put('outer', `cwd=${dir}`, {
+        name: 'outer',
+        description: 'Outer',
+        nodes: [{ id: 'base', include: 'base' }],
+      })
+    )
+  ).json()) as { workflow: Record<string, unknown> };
+  expect(saved.workflow.plan).toBeUndefined();
+  expect(saved.workflow.nodes).toEqual([expect.objectContaining({ id: 'base', include: 'base' })]);
 });
 
 test('PUT of a new name never replaces a file another workflow occupies', async () => {
@@ -317,7 +334,7 @@ test('a packaged workflow is edited in place, and DELETE removes its workflow fo
   expect(await saved.json()).toMatchObject({
     filename: 'author-pack/release-flow/definition.yaml',
   });
-  expect(await readFile(join(dir, packaged), 'utf-8')).toContain('description: After');
+  await expectServed(app, dir, 'release', 'author-pack/release-flow/definition.yaml', 'After');
   expect(await exists(join(dir, '.archon', 'workflows', 'release.yaml'))).toBe(false);
 
   expect((await app.request(del('release', `cwd=${dir}`))).status).toBe(200);
@@ -352,7 +369,7 @@ test('editing only the description of a packaged workflow that names a pack sche
     put('check', `cwd=${dir}`, { ...fetched.authored, description: 'After' })
   );
   expect(saved.status).toBe(200);
-  expect(await readFile(join(dir, packaged), 'utf-8')).toContain('After');
+  await expectServed(app, dir, 'check', 'author-pack/check/check.yaml', 'After');
   expect(await listedNames(app, dir)).toEqual(['check']);
 });
 
@@ -375,19 +392,6 @@ async function expectRefusedSave(
   const fetched = await app.request(`/api/workflows/${name}?cwd=${dir}`);
   expect(await fetched.json()).toMatchObject({ source: 'global' });
 }
-
-test.each(Object.entries(PACK_DIR_READERS))(
-  'saving a home workflow into a project with a node reading $PACK_DIR (%s) is refused, and writes nothing',
-  async (_form, reader) => {
-    await writeTree(home, { 'workflows/deploy-v2.yaml': DEPLOY });
-    const dir = await project({});
-    const app = makeApp();
-    await expectRefusedSave(app, dir, 'deploy', {
-      ...deployDefinition('Project copy'),
-      nodes: [{ id: 'ship', bash: 'echo ship' }, reader],
-    });
-  }
-);
 
 test.each([
   ...Object.entries(PACK_DIR_READERS),
@@ -431,7 +435,7 @@ test('a project that is itself a pack folder: fetch, save and delete act on its 
     put('one', `cwd=${dir}`, { name: 'one', description: 'After', nodes: [NODE] })
   );
   expect(saved.status).toBe(200);
-  expect(await readFile(join(dir, 'one', 'one.yaml'), 'utf-8')).toContain('description: After');
+  await expectServed(app, dir, 'one', 'demo-pack/one/one.yaml', 'After');
   expect(await exists(join(dir, '.archon', 'workflows', 'one.yaml'))).toBe(false);
 
   expect((await app.request(del('one', `cwd=${dir}`))).status).toBe(200);
@@ -497,6 +501,28 @@ describe('a name discovery reports as a load error', () => {
     ).toBe(reader);
   });
 
+  test('a flat and a packaged file of one file name: each name reports the collision', async () => {
+    const packaged = SUB.replace('Grouped', 'Packaged');
+    const dir = await project({
+      '.archon/workflows/deploy-v2.yaml': DEPLOY,
+      '.archon/workflows/pk/x/deploy-v2.yaml': packaged,
+    });
+    const app = makeApp();
+    for (const name of ['deploy', 'sub']) {
+      const fetched = await app.request(`/api/workflows/${name}?cwd=${dir}`);
+      expect(fetched.status).toBe(500);
+      expect(((await fetched.json()) as { error: string }).error).toContain('filename collision');
+    }
+    expect((await app.request(del('deploy', `cwd=${dir}`))).status).toBe(500);
+    expect((await app.request(put('deploy', `cwd=${dir}`, deployDefinition('x')))).status).toBe(
+      500
+    );
+    const workflows = join(dir, '.archon', 'workflows');
+    expect(await readFile(join(workflows, 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
+    expect(await readFile(join(workflows, 'pk', 'x', 'deploy-v2.yaml'), 'utf-8')).toBe(packaged);
+    expect(await exists(join(workflows, 'deploy.yaml'))).toBe(false);
+  });
+
   test('two files declaring one name: GET reports the duplicate, PUT and DELETE change nothing', async () => {
     const dir = await project({
       '.archon/workflows/deploy-a.yaml': DEPLOY,
@@ -557,19 +583,7 @@ test('saving a home workflow into a project overrides it under its file name, le
   expect(await exists(join(workflows, 'deploy.yaml'))).toBe(false);
   expect(await readFile(join(home, 'workflows', 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
 
-  const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
-    workflows: { workflow: { name: string }; source: string }[];
-    errors?: unknown[];
-  };
-  expect(listed.errors).toBeUndefined();
-  expect(listed.workflows.filter(entry => entry.workflow.name === 'deploy')).toEqual([
-    expect.objectContaining({ source: 'project' }),
-  ]);
-  const fetched = await app.request(`/api/workflows/deploy?cwd=${dir}`);
-  expect(await fetched.json()).toMatchObject({
-    source: 'project',
-    authored: { description: 'Project copy' },
-  });
+  await expectServed(app, dir, 'deploy', 'deploy-v2.yaml', 'Project copy');
 });
 
 test('source=global saves and deletes the home file, even when a project file shadows it', async () => {
@@ -588,6 +602,7 @@ test('source=global saves and deletes the home file, even when a project file sh
   );
   expect(saved.status).toBe(200);
   expect(await saved.json()).toMatchObject({ filename: 'home-flow.yml', source: 'global' });
+  // The project file shadows the home one in every listing, so the home file is read back.
   expect(await readFile(join(home, 'workflows', 'home-flow.yml'), 'utf-8')).toContain(
     'description: Home after'
   );
@@ -637,15 +652,7 @@ test('a bundled workflow saves into a project as an override unless it uses its 
   const saved = await app.request(put('plain', `cwd=${dir}`, plain));
   expect(saved.status).toBe(200);
   expect(await saved.json()).toMatchObject({ filename: 'plain.yaml', source: 'project' });
-  expect(await readFile(join(workflows, 'plain.yaml'), 'utf-8')).toContain('Project copy');
-  const listed = (await (await app.request(`/api/workflows?cwd=${dir}`)).json()) as {
-    workflows: { workflow: { name: string }; source: string }[];
-    errors?: unknown[];
-  };
-  expect(listed.errors).toBeUndefined();
-  expect(listed.workflows.filter(entry => entry.workflow.name === 'plain')).toEqual([
-    expect.objectContaining({ source: 'project' }),
-  ]);
+  await expectServed(app, dir, 'plain', 'plain.yaml', 'Project copy');
 
   // Its command resolves only inside the pack: a project copy would run another command.
   const coded = { name: 'coded', description: 'Copy', nodes: [{ id: 'a', command: 'review' }] };

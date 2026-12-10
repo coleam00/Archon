@@ -86,8 +86,7 @@ export {
   sourcePackFolder,
   type SourcePackFolder,
 } from './workflow-source/source-pack';
-export { captureWorkflowSource, type CaptureFile } from './workflow-source/capture';
-export { scratchCapture, type ScratchCapture } from './workflow-source/scratch';
+export { captureWorkflowSource } from './workflow-source/capture';
 export {
   publishCapture,
   unreferencedEntries,

@@ -24,7 +24,6 @@ import {
   isYamlFile,
   readPackWorkflowFolders,
   readScopePacks,
-  sorted,
   type PackWorkflowLocation,
 } from './pack-layout';
 
@@ -89,20 +88,30 @@ export interface PackLoad extends WorkflowParseContext {
 
 export function mergeScopeResults(base: DirLoadResult, packaged: DirLoadResult): DirLoadResult {
   for (const [filename, parsed] of packaged.workflows) {
-    if (!base.workflows.has(filename)) {
+    const flat = base.workflows.get(filename);
+    if (flat === undefined) {
       base.workflows.set(filename, parsed);
       continue;
     }
 
     base.workflows.delete(filename);
-    base.errors.push({
-      filename,
-      error: `Workflow filename collision within one scope: '${filename}'. Workflow filenames must be unique across flat and packaged folders.`,
-      errorType: 'validation_error',
-    });
+    // One error per dropped workflow, under its declared name, so a lookup by either
+    // name finds why it did not load.
+    const error = `Workflow filename collision within one scope: '${filename}'. Workflow filenames must be unique across flat and packaged folders.`;
+    for (const dropped of [flat, parsed]) {
+      base.errors.push(collisionError(filename, dropped, error));
+    }
   }
   base.errors.push(...packaged.errors);
   return base;
+}
+
+function collisionError(
+  filename: string,
+  dropped: ParsedWorkflowFile,
+  error: string
+): WorkflowLoadError {
+  return { filename, workflowName: dropped.workflow.name, error, errorType: 'validation_error' };
 }
 
 /** A scope directory's flat workflows and its packaged workflows, merged. */
@@ -178,9 +187,7 @@ export async function loadWorkflowsFromDir(
     return result;
   }
 
-  // Files are keyed by bare filename and the last one read wins, so the walk runs in sorted
-  // order, not `readdir` order: a run's capture of this tree must pick the same file.
-  for (const entry of sorted(entries)) {
+  for (const entry of entries) {
     const entryPath = join(dirPath, entry);
     try {
       await loadDirEntry(context, result, dirPath, entry, depth, relativeDir);
@@ -399,14 +406,16 @@ export async function addPackToScope(
   );
   result.errors.push(...loaded.errors);
   for (const { filename, parsed } of loaded.files) {
-    if (result.workflows.has(filename) || collided.has(filename)) {
+    const kept = result.workflows.get(filename);
+    if (kept !== undefined || collided.has(filename)) {
       result.workflows.delete(filename);
       collided.add(filename);
-      result.errors.push({
-        filename,
-        error: `Workflow filename collision across packaged folders: '${filename}'. Workflow filenames must be unique within a scope.`,
-        errorType: 'validation_error',
-      });
+      // One error per dropped workflow, under its declared name: the one loaded earlier
+      // on its first collision, and each later one.
+      const error = `Workflow filename collision across packaged folders: '${filename}'. Workflow filenames must be unique within a scope.`;
+      for (const dropped of kept === undefined ? [parsed] : [kept, parsed]) {
+        result.errors.push(collisionError(filename, dropped, error));
+      }
       continue;
     }
     result.workflows.set(filename, parsed);

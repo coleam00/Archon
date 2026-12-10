@@ -49,7 +49,7 @@ Shared commands/scripts and legacy grouped workflows support one grouping folder
         └── personal.yaml       # exactly one direct YAML is required
 ```
 
-Workflows of one scope are keyed by file name, so a top-level `deploy.yaml` and a grouped `team/deploy.yaml` hold the same key: the one later in sorted path order (`team/deploy.yaml`) loads, and the other does not. Give each file a unique name.
+Workflows of one scope are keyed by file name, so a top-level `deploy.yaml` and a grouped `team/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name.
 
 YAML nested below the workflow folder is not loaded. Inside a pack, a folder with no direct YAML (tests, docs, assets) and any dot directory (`.shared`, `.github`) are not workflow folders and are skipped. A folder with two or more direct YAML files is reported as invalid rather than ignored silently.
 

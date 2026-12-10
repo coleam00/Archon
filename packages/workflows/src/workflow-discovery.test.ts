@@ -932,12 +932,25 @@ nodes:
     const probe = (name: string, node = '    bash: echo a\n'): string =>
       `name: ${name}\ndescription: d\nnodes:\n  - id: a\n${node}`;
 
-    it('a root file and a grouped file of one file name: the later in sorted order wins', async () => {
-      // Written grouped-first, so creation order is not the order the walk keys by.
-      await writeWorkflowFile(testDir, 'team/deploy.yaml', probe('grouped'));
-      await writeWorkflowFile(testDir, 'deploy.yaml', probe('root'));
-      const { workflows } = await discoverWorkflows(testDir, { loadDefaults: false });
-      expect(workflows.map(w => w.workflow.name)).toEqual(['grouped']);
+    it('a flat and a packaged file of one file name: each dropped workflow is reported under its name', async () => {
+      await writeWorkflowFile(testDir, 'deploy-v2.yaml', probe('deploy'));
+      await writeWorkflowFile(testDir, 'pk/x/deploy-v2.yaml', probe('sub'));
+      const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows).toEqual([]);
+      for (const name of ['deploy', 'sub']) {
+        expect(findWorkflowLoadError(errors, name)?.error).toContain('filename collision');
+      }
+    });
+
+    it('two packs of one scope with one file name: each dropped workflow is reported under its name', async () => {
+      await writeWorkflowFile(testDir, 'pa/x/deploy-v2.yaml', probe('deploy'));
+      await writeWorkflowFile(testDir, 'pb/y/deploy-v2.yaml', probe('sub'));
+      await writeWorkflowFile(testDir, 'pc/z/deploy-v2.yaml', probe('third'));
+      const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows).toEqual([]);
+      for (const name of ['deploy', 'sub', 'third']) {
+        expect(findWorkflowLoadError(errors, name)?.error).toContain('filename collision');
+      }
     });
 
     it.each([
