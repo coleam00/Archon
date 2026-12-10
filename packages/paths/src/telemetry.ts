@@ -74,8 +74,11 @@ export function captureArchonActive(props: ArchonStartedProperties): void {
   sendEvent('archon_active', () => archonSurfaceEventProperties(props));
 }
 
-/** Agent-reported no-fit decisions only; no request text or workflow names leave the install. */
-export function captureWorkflowNoMatch(transport: 'native_tool' | 'cli'): void {
+/**
+ * Agent-reported no-fit decisions only; no request text or workflow names leave the install.
+ * The CLI's `archon telemetry no-match` is the one transport.
+ */
+export function captureWorkflowNoMatch(transport: 'cli'): void {
   if (isTelemetryDisabled()) return;
   sendEvent('workflow_no_match', () => ({ schema_version: TELEMETRY_SCHEMA_VERSION, transport }));
 }

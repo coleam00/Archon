@@ -368,7 +368,7 @@ It exits 0 when the checkout was updated and every step passed, or was already a
 
 - `telemetry status` shows whether anonymous telemetry is enabled, the opt-out reason if not, the install UUID, the PostHog host and the key source. Use it to confirm that an opt-out such as `DO_NOT_TRACK=1`, `ARCHON_TELEMETRY_DISABLED=1`, `CI=true` or `POSTHOG_API_KEY=off` is picked up. It never creates a `telemetry-id` file while you are opted out.
 - `telemetry reset` rotates the anonymous install UUID in `ARCHON_HOME/telemetry-id`. The old ID is overwritten and cannot be recovered. It exits 1 when the file cannot be written.
-- `telemetry no-match` records an agent's decision that the user asked for work and no available workflow fits. Chat agents on native-tool providers use `report_workflow_no_match`; CLI providers call this command. It emits the anonymous `workflow_no_match` event, respects opt-out and launches nothing. Ordinary questions and missing project or input details are not no-match decisions.
+- `telemetry no-match` records an agent's decision that the user asked for work and no available workflow fits. Chat agents on CLI-channel providers call this command; native-tool chats record no no-match decision. It emits the anonymous `workflow_no_match` event, respects opt-out and launches nothing. Ordinary questions and missing project or input details are not no-match decisions.
 
 ## Workflows
 

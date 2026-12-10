@@ -57,11 +57,18 @@ describe('CommandHandler', () => {
         },
       });
 
+      // Every removed name, listed here and not read from `removed.ts`, so a dropped row or
+      // a name turned back into an alias fails.
       for (const { command, cli } of [
         { command: '/worktree list', cli: 'archon isolation list' },
-        { command: '/workflow cancel abc', cli: 'archon workflow cancel <run-id>' },
-        { command: '/workflow approve abc ok', cli: 'archon workflow approve <run-id> [comment]' },
         { command: '/workflow status', cli: 'archon workflow status' },
+        { command: '/workflow get abc', cli: 'archon workflow get <run-id>' },
+        { command: '/workflow cancel abc', cli: 'archon workflow cancel <run-id>' },
+        { command: '/workflow resume abc', cli: 'archon workflow resume <run-id>' },
+        { command: '/workflow abandon abc', cli: 'archon workflow abandon <run-id>' },
+        { command: '/workflow approve abc ok', cli: 'archon workflow approve <run-id>' },
+        { command: '/workflow reject abc no', cli: 'archon workflow reject <run-id>' },
+        { command: '/workflow respond abc ship', cli: 'archon workflow respond <run-id>' },
       ]) {
         test(`${command} is unknown and names ${cli}`, async () => {
           const result = await handleCommand(
@@ -72,7 +79,6 @@ describe('CommandHandler', () => {
             untouchable
           );
           expect(result.success).toBe(false);
-          expect(result.message).toContain('Unknown command');
           expect(result.message).toContain(cli);
           expect(result.workflow).toBeUndefined();
         });

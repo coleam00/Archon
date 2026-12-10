@@ -17,7 +17,6 @@ import {
   makeSession,
   mockAddMessage,
   mockCaptureApprovalResolved,
-  mockCaptureWorkflowNoMatch,
   mockCreateWorkflowEvent,
   mockDiscoverWorkflowsWithConfig,
   mockLaunchRun,
@@ -507,34 +506,8 @@ describe('typed chat tools', () => {
     ]);
   });
 
-  test('a typed no-match decision emits one distinct event; ordinary replies emit none', async () => {
-    mockCaptureWorkflowNoMatch.mockClear();
-    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
-    expect(mockCaptureWorkflowNoMatch).not.toHaveBeenCalled();
-    mockSendQuery.mockImplementationOnce(async function* () {
-      const options = mockSendQuery.mock.calls.at(-1)?.[3] as { nativeTools: NativeTool[] };
-      const report = options.nativeTools.find(tool => tool.name === 'report_workflow_no_match')!;
-      await report.handler({});
-      await report.handler({});
-      yield {
-        type: 'agent_message_chunk' as const,
-        text: 'No workflow fits. Here are the alternatives.',
-      };
-      yield { type: 'result' as const, sessionId: 'session-1' };
-    });
-    await handleMessage(makePlatform(), 'conv-1', 'please do this work', { actor: operator });
-    expect(mockCaptureWorkflowNoMatch).toHaveBeenCalledTimes(1);
-    expect(mockCaptureWorkflowNoMatch).toHaveBeenCalledWith('native_tool');
-    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-  });
-
   test('scoped and unscoped chats get the same tools, and none controls a run', async () => {
-    const chatTools = [
-      'invoke_workflow',
-      'register_project',
-      'report_workflow_no_match',
-      'attention',
-    ];
+    const chatTools = ['invoke_workflow', 'register_project', 'attention'];
     await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
     expect(turnToolNames()).toEqual(chatTools);
 

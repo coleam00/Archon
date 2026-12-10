@@ -5,12 +5,15 @@
  * thread, and a start on its held checkout waits for it. Chat has no command that operates a
  * run, so the tests answer, cancel and abandon through the operations every surface calls.
  */
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import type { IAgentProvider, NativeTool } from '@archon/providers/types';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { findOrCreateUserByPlatformIdentity } from '../../db/users';
 import type { RunActor } from '../../operations/run-authorization';
 import { createSqlWorkflowOperations } from '../../workflows/sql-host';
+import { createWorkflowDeps } from '../../workflows/store-adapter';
+import * as providerAdmission from '../../services/provider-admission';
 import {
   inThread,
   openThread,
@@ -48,6 +51,58 @@ test("a thread run's questions reach the thread", async () => {
   await thread.settled();
   await operations.abandonWorkflow(run.id, starter(thread.userId));
   expect(await status(run.id)).toBe('cancelled');
+}, 60_000);
+
+/**
+ * The real provider with its turn scripted, standing in for the model: every turn lists the
+ * attention queue through the chat's `attention` tool and approves the first item.
+ */
+function agentApprovingFirstItem(replies: string[]): IAgentProvider {
+  const provider = providerAdmission.getAgentProvider('claude');
+  spyOn(provider, 'sendQuery').mockImplementation(
+    async function* (_prompt, _cwd, _session, options) {
+      const tool = options?.nativeTools?.find((t: NativeTool) => t.name === 'attention');
+      if (!tool) throw new Error('the chat turn has no attention tool');
+      const listed = await tool.handler({ action: 'list' });
+      replies.push(listed);
+      const ref = /"ref": "([^"]+)"/.exec(listed)?.[1];
+      if (ref === undefined) throw new Error(`no attention item listed: ${listed}`);
+      replies.push(await tool.handler({ action: 'answer', item: ref, choose: '["approve"]' }));
+      yield { type: 'agent_message_chunk', text: 'Approved.' };
+      yield { type: 'result', sessionId: 'session-1' };
+    }
+  );
+  return provider;
+}
+
+test("the run's starter answers its gate through the chat's attention tool", async () => {
+  const thread = await openThread();
+  await thread.type('/workflow run gated');
+  const run = await runOf('gated');
+  await paused(run.id, 'review');
+
+  const replies: string[] = [];
+  const provider = spyOn(providerAdmission, 'getAgentProvider').mockReturnValue(
+    agentApprovingFirstItem(replies)
+  );
+  try {
+    await thread.type('approve the plan');
+  } finally {
+    provider.mockRestore();
+  }
+
+  // Answered as the thread's user, at the pause the run is on, through the shared operation.
+  expect(replies.at(-1)).not.toContain('attention error');
+  const approval = (await createWorkflowDeps().store.getWorkflowRun(run.id))?.metadata.approval as
+    | { nodeId?: string; resolved?: string; answeredVia?: string }
+    | undefined;
+  expect(approval).toMatchObject({
+    nodeId: 'review',
+    resolved: 'approved',
+    answeredVia: 'attention_tool',
+  });
+  await thread.settled();
+  await operations.abandonWorkflow(run.id, starter(thread.userId));
 }, 60_000);
 
 test('a start on the checkout a paused run holds waits, says how to answer it, and runs once the holder ends', async () => {

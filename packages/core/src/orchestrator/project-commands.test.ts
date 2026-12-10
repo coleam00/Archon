@@ -688,12 +688,6 @@ describe('chat adapter project selection and capability transport', () => {
           nativeTools ? 'tools' : 'cli'
         );
         if (nativeTools) expect(mockLaunchRun).toHaveBeenCalled();
-        const options = mockSendQuery.mock.calls.at(-1)?.[3];
-        expect(options?.nativeTools?.map(t => t.name) ?? []).toEqual(
-          nativeTools
-            ? ['invoke_workflow', 'register_project', 'report_workflow_no_match', 'attention']
-            : []
-        );
       } finally {
         caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
       }

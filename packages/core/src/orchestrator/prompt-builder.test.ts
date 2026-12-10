@@ -10,7 +10,6 @@ import {
   formatProjectSection,
   type LaunchChannel,
 } from './prompt-builder';
-import { buildReportWorkflowNoMatchTool } from './chat-tools';
 import { join } from 'node:path';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
@@ -21,9 +20,7 @@ describe('buildRoutingRulesWithProject', () => {
   test.each(['tools', 'cli'] as const)('%s gives useful options when no workflow fits', channel => {
     const rules = buildRoutingRulesWithProject(channel);
     expect(rules).toContain('no listed workflow fits');
-    expect(rules).toContain(
-      channel === 'tools' ? buildReportWorkflowNoMatchTool().name : 'archon telemetry no-match'
-    );
+    if (channel === 'cli') expect(rules).toContain('archon telemetry no-match');
     expect(rules).toContain('Do not report no match for ordinary questions');
     expect(rules).toContain('closest available option and its limits');
     expect(rules).toContain('author a workflow for repeatable work');
