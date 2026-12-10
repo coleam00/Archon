@@ -1,43 +1,16 @@
-import { execFileAsync } from '@archon/git';
 import type { DagNode } from '../schemas';
 import { isExecNode } from '../schemas';
-import type { ScriptRuntime } from '../script-discovery';
+import {
+  SCRIPT_RUNTIME_INSTALL_HINTS,
+  type ScriptRuntime,
+  scriptRuntimeOnHostPath,
+} from '../script-runtime';
 import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
 import { isInlineScript } from '../executor-shared';
 import type { ResourceValidation } from './context';
 import type { ScriptValidationResult, ValidationIssue } from './types';
 
-/** Installation hints per runtime */
-const RUNTIME_INSTALL_HINTS: Record<ScriptRuntime, string> = {
-  bun: 'Install bun: https://bun.sh — or run: curl -fsSL https://bun.sh/install | bash',
-  uv: 'Install uv: https://docs.astral.sh/uv/getting-started/installation/ — or run: curl -LsSf https://astral.sh/uv/install.sh | sh',
-};
-
-const runtimeCache = new Map<string, boolean>();
-
-/** Clear the runtime availability cache (exposed for testing). */
-export function clearRuntimeCache(): void {
-  runtimeCache.clear();
-}
-
-/**
- * Check whether a runtime binary (bun or uv) is available on PATH.
- * Results are memoized per runtime name to avoid repeated subprocess spawns.
- */
-export async function checkRuntimeAvailable(runtime: ScriptRuntime): Promise<boolean> {
-  const cached = runtimeCache.get(runtime);
-  if (cached !== undefined) return cached;
-  try {
-    await execFileAsync('which', [runtime]);
-    runtimeCache.set(runtime, true);
-    return true;
-  } catch {
-    runtimeCache.set(runtime, false);
-    return false;
-  }
-}
-
-/** A script node's named script exists and its runtime is on PATH. */
+/** A script node's named script exists and its runtime is found for a host run. */
 export async function validateScriptNode(
   validation: ResourceValidation,
   node: DagNode
@@ -69,15 +42,13 @@ export async function validateScriptNode(
     }
   }
 
-  // Runtime availability: warn if binary not on PATH
-  const runtimeAvailable = await checkRuntimeAvailable(node.runtime);
-  if (!runtimeAvailable) {
+  if (!scriptRuntimeOnHostPath(node.runtime, validation.config?.env)) {
     issues.push({
       level: 'warning',
       nodeId: node.id,
       field: 'runtime',
       message: `Runtime '${node.runtime}' is not available on PATH`,
-      hint: RUNTIME_INSTALL_HINTS[node.runtime],
+      hint: SCRIPT_RUNTIME_INSTALL_HINTS[node.runtime],
     });
   }
 
@@ -107,11 +78,13 @@ export async function discoverAvailableScripts(
 }
 
 /**
- * Validate a single named script: file exists and runtime is available.
+ * Validate a single named script: file exists and its runtime is found for a host run,
+ * given the project's `env:` (`envVars`).
  */
 export async function validateScript(
   scriptName: string,
-  cwd: string
+  cwd: string,
+  envVars?: Readonly<Record<string, string>>
 ): Promise<ScriptValidationResult> {
   const issues: ValidationIssue[] = [];
 
@@ -133,14 +106,12 @@ export async function validateScript(
     return { scriptName, valid: false, issues };
   }
 
-  // Check runtime availability
-  const runtimeAvailable = await checkRuntimeAvailable(detectedRuntime);
-  if (!runtimeAvailable) {
+  if (!scriptRuntimeOnHostPath(detectedRuntime, envVars)) {
     issues.push({
       level: 'warning',
       field: 'runtime',
       message: `Runtime '${detectedRuntime}' is not available on PATH`,
-      hint: RUNTIME_INSTALL_HINTS[detectedRuntime],
+      hint: SCRIPT_RUNTIME_INSTALL_HINTS[detectedRuntime],
     });
   }
 
@@ -155,7 +126,11 @@ export async function validateScript(
 async function validateToolScripts(validation: ResourceValidation, node: DagNode): Promise<void> {
   if (node.kind !== 'agent') return;
   for (const [name, tool] of Object.entries(node.tools ?? {})) {
-    const { issues } = await validateScript(tool.script, validation.sourceRoot);
+    const { issues } = await validateScript(
+      tool.script,
+      validation.sourceRoot,
+      validation.config?.env
+    );
     validation.issues.push(
       ...issues.map(issue => ({ ...issue, nodeId: node.id, field: `tools.${name}.script` }))
     );

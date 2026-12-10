@@ -16,6 +16,7 @@ import {
 } from '@archon/workflows/run-preflight';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
+import { checkScriptRuntimes, scriptRuntimesSkipped } from './doctor-script-runtimes';
 
 /**
  * Each selected provider id, mapped to the distinct models named for it. A node that selects
@@ -74,6 +75,11 @@ interface WorkflowChecks {
    * resolves, whether workflows can select a provider.
    */
   providers: CheckResult;
+  /**
+   * Whether a run on this host finds each script runtime (bun, uv) the workflows that loaded
+   * need; one warning per missing runtime.
+   */
+  scriptRuntimes: CheckResult | CheckResult[];
   allowEmptyProviderInventory: boolean;
   selection: ProviderSelectionResult;
 }
@@ -84,7 +90,10 @@ const providers = (status: CheckResult['status'], message: string): CheckResult 
   message,
 });
 
-/** Discovers workflows once so the file and provider checks cannot disagree about what loaded. */
+/**
+ * Discovers workflows once so the file, provider and script runtime checks cannot disagree
+ * about what loaded.
+ */
 export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowChecks> {
   const files = (status: CheckResult['status'], message: string): CheckResult => ({
     label: 'Workflow files',
@@ -98,6 +107,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     return {
       files: files('skip', 'config did not load'),
       providers: providers('skip', 'config did not load'),
+      scriptRuntimes: scriptRuntimesSkipped('config did not load'),
       allowEmptyProviderInventory: false,
       selection: { models: new Map(), unresolved: ['config did not load'] },
     };
@@ -110,6 +120,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     return {
       files: files('fail', message),
       providers: providers('skip', 'workflows were not discovered'),
+      scriptRuntimes: scriptRuntimesSkipped('workflows were not discovered'),
       allowEmptyProviderInventory: false,
       selection: { models: new Map(), unresolved: [`workflows were not discovered: ${message}`] },
     };
@@ -124,6 +135,8 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     errors.length > 0
       ? [`workflow files did not load (${errors.map(error => error.filename).join(', ')})`]
       : [];
+  // Reports on the workflows that loaded; the files row names any that did not.
+  const scriptRuntimes = checkScriptRuntimes(workflows, config.envVars);
   const withProviders = (
     check: CheckResult,
     selection: ProviderSelectionResult,
@@ -131,6 +144,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   ): WorkflowChecks => ({
     files: filesCheck,
     providers: check,
+    scriptRuntimes,
     allowEmptyProviderInventory,
     selection,
   });

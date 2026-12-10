@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, clearConfigCache } from '@archon/core';
@@ -268,6 +268,62 @@ test('script and bash workflows, or no workflows, pass with no providers; broken
     );
     expect(unavailable.status).toBe('fail');
   }
+});
+
+test('Script runtimes warns once per runtime a host run would not find, counting workflows', async () => {
+  clearRegistry();
+  const folder = join(project, '.archon/workflows');
+  const write = (name: string, nodes: string) =>
+    writeFile(
+      join(folder, `${name}.yaml`),
+      `name: ${name}\ndescription: Doctor fixture\nnodes:\n${nodes}`
+    );
+  const bunNode = (id: string, indent = '  ') =>
+    `${indent}- id: ${id}\n${indent}  script: console.log(1)\n${indent}  runtime: bun\n`;
+  await write('two-bun', bunNode('a') + bunNode('b'));
+  await write(
+    'grouped',
+    `  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n${bunNode('inner', '        ')}` +
+      '  - id: py\n    script: print(1)\n    runtime: uv\n'
+  );
+  await write('shell', '  - id: sh\n    bash: "true"\n');
+  const withPath = async (path: string) => {
+    await writeFile(
+      join(project, '.archon/config.yaml'),
+      `${configText}env:\n  PATH: ${JSON.stringify(path)}\n`
+    );
+    clearConfigCache();
+    return focusedDoctor();
+  };
+
+  const empty = await withPath('');
+  expect(empty.scriptRuntimes).toEqual([
+    expect.objectContaining({
+      status: 'warn',
+      message: expect.stringMatching(
+        /^`bun` was not found on this host's PATH; 2 workflow\(s\).*https:\/\/bun\.sh/
+      ),
+    }),
+    expect.objectContaining({
+      status: 'warn',
+      message: expect.stringMatching(
+        /^`uv` was not found on this host's PATH; 1 workflow\(s\).*astral\.sh/
+      ),
+    }),
+  ]);
+  expect(empty.printed).toContain("! Script runtimes: `bun` was not found on this host's PATH");
+  expect(empty.printed).not.toMatch(/container|image/i);
+  // A warning only: the run of a workflow that needs neither is not at risk.
+  expect(empty.exit).toBe(0);
+
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  await writeFile(join(bin, 'bun'), '#!/bin/sh\nexit 0\n');
+  await chmod(join(bin, 'bun'), 0o755);
+  const withBun = await withPath(bin);
+  expect(withBun.scriptRuntimes).toEqual([
+    expect.objectContaining({ status: 'warn', message: expect.stringMatching(/^`uv`/) }),
+  ]);
 });
 
 test('a workflow file that does not load fails Workflow files with or without a default provider', async () => {

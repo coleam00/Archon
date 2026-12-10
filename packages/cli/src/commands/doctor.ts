@@ -39,6 +39,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
+    Promise.resolve(workflows.scriptRuntimes),
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
     // When doctor cannot tell everything that is selected, every provider is diagnosed;
     // diagnosisFor says with which models.

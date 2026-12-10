@@ -3,7 +3,7 @@ import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-
 import { providerRegistry } from '@archon/providers';
 import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
-import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
+import { chmod, mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { clearRegistry } from '@archon/providers';
@@ -26,6 +26,7 @@ import {
   validateWorkflowResources,
   validateCommand,
   discoverAvailableCommands,
+  scriptRuntimesOf,
 } from './validator';
 import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
@@ -863,6 +864,47 @@ describe('validateWorkflowResources — script nodes', () => {
         issues.filter(issue => issue.level === 'error' && issue.field === 'script')
       ).toHaveLength(expectedErrors);
     }
+  });
+  test("the runtime warning follows the PATH the project's env gives a run", async () => {
+    const binDir = join(tmpDir, 'bin');
+    await mkdir(binDir);
+    await writeFile(join(binDir, 'bun'), '#!/bin/sh\nexit 0\n');
+    await chmod(join(binDir, 'bun'), 0o755);
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [{ id: 'run', script: 'console.log(1)', runtime: 'bun' }],
+    });
+    const runtimeIssues = async (PATH: string) =>
+      (await validateWorkflowResources(workflow, tmpDir, providerRegistry, { env: { PATH } }))
+        .filter(issue => issue.field === 'runtime')
+        .map(issue => issue.message);
+    expect(await runtimeIssues('')).toEqual(["Runtime 'bun' is not available on PATH"]);
+    expect(await runtimeIssues(binDir)).toEqual([]);
+  });
+});
+
+describe('scriptRuntimesOf', () => {
+  test('collects each runtime once, through loop_group bodies, and skips bash', () => {
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'a', script: 'console.log(1)', runtime: 'bun' },
+        { id: 'b', script: 'console.log(2)', runtime: 'bun' },
+        { id: 'sh', bash: 'echo hi' },
+        {
+          id: 'group',
+          loop_group: {
+            until: 'DONE',
+            max_iterations: 1,
+            nodes: [{ id: 'py', script: 'print(1)', runtime: 'uv' }],
+          },
+        },
+      ],
+    });
+    expect([...scriptRuntimesOf(workflow)]).toEqual(['bun', 'uv']);
+    expect(
+      scriptRuntimesOf(makeTestWorkflow({ name: 'bash', nodes: [{ id: 'sh', bash: 'echo' }] })).size
+    ).toBe(0);
   });
 });
 
