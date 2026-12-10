@@ -468,7 +468,6 @@ export async function inspectNativeSchedule(
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error;
   }
-  const definition = await readExisting(backend.interval.path(label));
   const recorded = await readExisting(backend.recorded.path(label));
   const executable =
     recorded && backend.recorded.read(recorded.toString('utf8'))?.programArguments[0];
@@ -477,7 +476,7 @@ export async function inspectNativeSchedule(
     registered: await backend.isRegistered(label),
     log,
     lastRunAt,
-    intervalSeconds: (definition && backend.interval.read(definition)) ?? null,
+    intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,
     ...(executable
       ? { executable, executableMissing: !(await pathExists(executable)) }
       : { executable: null, executableMissing: false }),
