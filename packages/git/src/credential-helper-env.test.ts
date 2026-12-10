@@ -50,7 +50,7 @@ describe("Archon's own git in a process hosting the credential source", () => {
     const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-repo-')));
     spawnSync('git', ['init', '-q', repo], { env });
     if (managed) {
-      const helper = credentialHelperCommand(archonCredentialHelperPath());
+      const helper = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
       spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
         env,
       });
@@ -76,6 +76,10 @@ describe("Archon's own git in a process hosting the credential source", () => {
 
     const fetchEnv = await engineGitEnv(['fetch', 'origin'], { cwd: repo, env });
     expect(fetchEnv.GIT_CONFIG_PARAMETERS).toStartWith("'credential.https://github.com.helper='");
+    // The chain registers Archon's helper to stop git when it cannot answer.
+    expect(fetchEnv.GIT_CONFIG_PARAMETERS).toContain(
+      "git-credential-archon'\\'' --stop-on-failure'"
+    );
     const pushEnv = await engineGitEnv(['-C', repo, 'push', 'origin', 'main'], { env });
     expect(pushEnv.GIT_CONFIG_PARAMETERS).toBe(fetchEnv.GIT_CONFIG_PARAMETERS);
 
@@ -90,7 +94,7 @@ describe("Archon's own git in a process hosting the credential source", () => {
     expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
 
     // Another process registers the helper; nothing in this one is told.
-    const helper = credentialHelperCommand(archonCredentialHelperPath());
+    const helper = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
     spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
       env,
     });

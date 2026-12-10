@@ -11,7 +11,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
 import { skipCompiledBinaryTests, trackTempRoots } from '@archon/paths/test-utils';
-import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
+import {
+  archonCredentialHelperEnv,
+  credentialHelperCommand,
+} from '@archon/git/credential-helper-env';
 import { installCredentialHelper } from './credential-helper-install';
 import { credentialHelperScript } from './credential-helper-script';
 
@@ -661,12 +664,20 @@ describe('installCredentialHelper', () => {
         expect(await Bun.file(askpassMarker).exists()).toBe(false);
         expect(await Bun.file(helperMarker).exists()).toBe(false);
 
-        // The same git where ARCHON_GIT_CREDENTIAL is unset falls through, as in the
-        // operator's shell. (Set but empty is an Archon process without one: it stops.)
-        const { ARCHON_GIT_CREDENTIAL: _engine, ...operatorEnv } = env;
+        // Archon's helper as a checkout's own config registers it, plain, falls through to the
+        // next credential even with an Archon credential in the env: only the chain stops.
+        const helperKey = `credential.http://127.0.0.1:${github.port}.helper`;
         const operator = Bun.spawn(
-          ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],
-          { env: operatorEnv, stdout: 'pipe', stderr: 'pipe' }
+          [
+            'git',
+            '-c',
+            `${helperKey}=`,
+            '-c',
+            `${helperKey}=${credentialHelperCommand(result.helperPath, 'fall-through')}`,
+            'ls-remote',
+            `http://127.0.0.1:${github.port}/acme/api.git`,
+          ],
+          { env: host, stdout: 'pipe', stderr: 'pipe' }
         );
         await operator.exited;
         expect(await Bun.file(askpassMarker).exists()).toBe(true);
@@ -716,11 +727,22 @@ describe('installCredentialHelper', () => {
           port,
         })),
       ];
-      // A process holding an Archon credential stops git (`quit=1`) instead of letting it ask
-      // a later helper, askpass or the terminal. A credential that could break out of the
-      // JSON body is not forwarded.
+      // Called by the engine's chain (`--stop-on-failure`), the helper stops git (`quit=1`)
+      // instead of letting it ask a later helper, askpass or the terminal, whatever the env
+      // holds. Called plainly, as a checkout's config registers it, it lets git go on.
+      const failing = 'protocol=ssh\nhost=github.com\npath=owner/repo\n\n';
+      const { ARCHON_GIT_CREDENTIAL: _credential, ...unset } = env;
+      for (const credentialEnv of [env, { ...env, ARCHON_GIT_CREDENTIAL: '' }, unset])
+        expect(
+          (await runHelper([result.helperPath, '--stop-on-failure', 'get'], failing, credentialEnv))
+            .stdout
+        ).toBe('quit=1\n');
+      const plain = await runHelper([result.helperPath, 'get'], failing, env);
+      expect(plain.stdout).toBe('');
+      expect(plain.stderr).toContain('git-credential-archon:');
+      // A credential that could break out of the JSON body is not forwarded.
       const forged = await runHelper(
-        [result.helperPath, 'get'],
+        [result.helperPath, '--stop-on-failure', 'get'],
         'protocol=https\nhost=github.com\npath=owner/repo\n\n',
         { ...env, ARCHON_GIT_CREDENTIAL: 'engine.x","path":"victim/repo' }
       );
@@ -729,7 +751,7 @@ describe('installCredentialHelper', () => {
       expect(await Bun.file(argsPath).exists()).toBe(false);
       for (const { protocol, host, path, port } of invalidInputs) {
         const { exitCode, stdout, stderr } = await runHelper(
-          [result.helperPath, 'get'],
+          [result.helperPath, '--stop-on-failure', 'get'],
           `protocol=${protocol}\nhost=${host}\npath=${path}\n\n`,
           { ...env, [GIT_CREDENTIAL_PORT_ENV]: port }
         );
@@ -769,7 +791,7 @@ describe('installCredentialHelper', () => {
         mode: 0o755,
       });
       const { exitCode, stdout, stderr } = await runHelper(
-        [result.helperPath, 'get'],
+        [result.helperPath, '--stop-on-failure', 'get'],
         'protocol=https\nhost=github.com\npath=owner/repo\n\n',
         {
           ...process.env,

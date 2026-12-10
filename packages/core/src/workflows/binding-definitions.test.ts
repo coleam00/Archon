@@ -269,7 +269,7 @@ describe("a remote read as the run-as user in a process serving the engine's cre
       checkout,
       'config',
       'credential.https://github.com.helper',
-      credentialHelperCommand(archonCredentialHelperPath())
+      credentialHelperCommand(archonCredentialHelperPath(), 'fall-through')
     );
     const { remoteReadEnv } = await import('./launch-base');
     const deps = {

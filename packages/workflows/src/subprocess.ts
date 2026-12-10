@@ -395,7 +395,8 @@ export async function runSubprocess(
  * Archon git credential (the engine's, which reaches any repository the App does) never
  * crosses: workflow code holds only the credential its managed env delivers, the run's
  * (`layerRunCredentials`), or none, as worktree setup has none before the run binds one.
- * Empty, not deleted, so a Bun child's `.env` loading cannot restore it.
+ * Empty, not deleted, so a Bun child's `.env` loading cannot restore it. This only strips the
+ * credential; whether Archon's git helper stops git comes from the chain that registered it.
  */
 function hostSubprocessEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...process.env, [GIT_CREDENTIAL_ENV_KEY]: '', ...env };

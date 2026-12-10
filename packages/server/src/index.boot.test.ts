@@ -1059,6 +1059,8 @@ describe('server platform composition', () => {
               ARCHON_HOME: root,
               GIT_CONFIG_GLOBAL: '/dev/null',
               GIT_CONFIG_SYSTEM: '/dev/null',
+              // The launcher's own command-scoped git config must not add helpers here.
+              GIT_CONFIG_PARAMETERS: '',
               GIT_TERMINAL_PROMPT: '0',
             },
             stdin: 'pipe',

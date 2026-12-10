@@ -336,7 +336,7 @@ describe('GitHub credentials', () => {
       expect(envVars).not.toHaveProperty('GH_TOKEN');
       expect(envVars?.ARCHON_GIT_CREDENTIAL).toStartWith(`${makeRun().id}.`);
       expect(envVars?.GIT_CONFIG_PARAMETERS).toContain(
-        "'credential.https://github.com.helper=!'\\''/archon/bin/git-credential-archon'\\'''"
+        "'credential.https://github.com.helper=!'\\''/archon/bin/git-credential-archon'\\'' --stop-on-failure'"
       );
       expect(dagCall()?.config.protectedEnvKeys).toContain('GIT_CONFIG_PARAMETERS');
     });

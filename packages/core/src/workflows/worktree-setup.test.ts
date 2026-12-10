@@ -489,7 +489,14 @@ test.each([false, true])(
  * setup worktree is a managed clone, beside the operator's own askpass program, global git
  * helper and `gh`, each of which records that it was reached.
  */
-async function appModeSetup({ appMode = true }: { appMode?: boolean } = {}) {
+async function appModeSetup({
+  appMode = true,
+  managedClone = appMode,
+}: {
+  appMode?: boolean;
+  /** Archon's helper is in the checkout's config, as `installCredentialHelper` registers it. */
+  managedClone?: boolean;
+} = {}) {
   const keys = [
     'ARCHON_GIT_CREDENTIAL',
     GIT_CREDENTIAL_PORT_ENV,
@@ -541,10 +548,9 @@ async function appModeSetup({ appMode = true }: { appMode?: boolean } = {}) {
     : undefined;
   const helper = installCredentialHelperScript();
   expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
-  // In App mode the worktree is a managed clone: Archon's helper is registered for the host.
-  if (appMode)
+  if (managedClone)
     for (const [key, value] of [
-      ['credential.https://github.com.helper', credentialHelperCommand(helper)],
+      ['credential.https://github.com.helper', credentialHelperCommand(helper, 'fall-through')],
       ['credential.https://github.com.useHttpPath', 'true'],
     ])
       expect(Bun.spawnSync(['git', '-C', root, 'config', key, value]).exitCode).toBe(0);
@@ -662,6 +668,23 @@ test.skipIf(process.platform === 'win32')(
       expect(await readFile(join(root, 'own'), 'utf8')).toContain('password=operator');
       expect(await app.reached('helper')).toBe(true);
       expect(await app.reached('askpass')).toBe(false);
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  "setup outside App mode in a checkout still holding Archon's helper falls through to the operator's",
+  async () => {
+    // App mode was turned off, but the clone kept Archon's helper in its config. With no
+    // global helper, the operator's askpass program is the next credential after it.
+    const app = await appModeSetup({ appMode: false, managedClone: true });
+    try {
+      await writeFile(join(root, 'operator.gitconfig'), '');
+      await executeStandaloneWorktreeSetup(input([app.fill('acme/project.git', 'own')]));
+      expect(await readFile(join(root, 'own'), 'utf8')).toContain('password=operator');
+      expect(await app.reached('askpass')).toBe(true);
     } finally {
       app.restore();
     }

@@ -39,9 +39,20 @@ export function appendGitConfigParameters(
 export const GH_TOKEN_HELPER =
   '!f() { test "$1" = get || exit 0; test -n "$GH_TOKEN" || { echo "archon: no GitHub token for this process" >&2; echo quit=1; exit 0; }; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
 
-/** The git config value that runs the helper script at `helperPath`, quoted for git's shell. */
-export function credentialHelperCommand(helperPath: string): string {
-  return `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+/**
+ * The git config value that runs the helper script at `helperPath`, quoted for git's shell.
+ * `'stop'` passes `--stop-on-failure` (git appends the action after it), so the helper quits
+ * git with its reason when it cannot answer; only {@link archonCredentialHelperEnv}, the chain
+ * the engine writes for App-mode git, asks for that. `'fall-through'` is the registration in a
+ * checkout's own config: there a failing helper lets git ask the next one, whatever the
+ * process env holds, as any helper does.
+ */
+export function credentialHelperCommand(
+  helperPath: string,
+  onFailure: 'fall-through' | 'stop'
+): string {
+  const command = `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+  return onFailure === 'stop' ? `${command} --stop-on-failure` : command;
 }
 
 /**
@@ -59,12 +70,13 @@ export function archonCredentialHelperEnv(
 ): Record<string, string> {
   const github = resolveGitHubHost(env).webUrl;
   const helperKey = `credential.${github}.helper`;
-  // Archon's helper quits git, with its reason, when the credential source does not answer,
-  // so it is the only helper in the list and nothing else answers or stores in its place.
+  // Archon's helper, registered to stop on failure, quits git with its reason when the
+  // credential source does not answer, so it is the only helper in the list and nothing else
+  // answers or stores in its place.
   return {
     GIT_CONFIG_PARAMETERS: appendGitConfigParameters(env, [
       gitConfigParameter(helperKey, ''),
-      gitConfigParameter(helperKey, credentialHelperCommand(helperPath)),
+      gitConfigParameter(helperKey, credentialHelperCommand(helperPath, 'stop')),
       gitConfigParameter(`credential.${github}.useHttpPath`, 'true'),
     ]),
   };
@@ -96,7 +108,8 @@ function gitDirectory(args: readonly string[]): string | undefined {
 
 async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
-  const command = credentialHelperCommand(archonCredentialHelperPath());
+  // Exactly what `installCredentialHelper` registers in a checkout.
+  const command = credentialHelperCommand(archonCredentialHelperPath(), 'fall-through');
   const key = `${dir}\0${helperKey}\0${command}`;
   if (checkoutsWithArchonHelper.has(key)) return true;
   // The checkout's config files only: a call's own GIT_CONFIG_PARAMETERS that names the
