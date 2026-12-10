@@ -40,21 +40,25 @@ describe('readPackWorkflowFolders', () => {
       'main/main.yaml': '',
       'main/commands/x.md': '',
       'docs/readme.md': '',
+      // Data YAML below a folder with none of its own never becomes a workflow.
+      'tests/cases/example.yaml': 'expected: passed\n',
       '.shared/scripts/a.ts': '',
       'fixtures/case/x.yaml': '',
     });
     expect(await listed(root)).toEqual([
       { kind: 'empty', folder: 'docs' },
       { kind: 'workflow', folder: 'main', filename: 'main.yaml' },
+      { kind: 'empty', folder: 'tests' },
     ]);
   });
 
-  it('reads a folder with no direct YAML as a group, one level deep (#7302)', async () => {
+  it('reads a group folder holding a YAML file named after it as a workflow, one level deep (#7302)', async () => {
     const root = await pack({
       'flows/main/main.yaml': '',
       'steps/a/a.yaml': '',
-      'steps/b/one.yaml': '',
-      'steps/b/two.yaml': '',
+      'steps/b/b.yaml': '',
+      'steps/b/other.yaml': '',
+      'steps/notes/draft.yaml': '',
       'steps/fixtures/case.yaml': '',
       'assets/img/logo.png': '',
       'deep/group/sub/x.yaml': '',
@@ -65,6 +69,7 @@ describe('readPackWorkflowFolders', () => {
       { kind: 'workflow', folder: 'flows/main', filename: 'main.yaml' },
       { kind: 'workflow', folder: 'steps/a', filename: 'a.yaml' },
       { kind: 'error', folder: 'steps/b', error: yamlCountError('t/steps/b', 2).error },
+      { kind: 'empty', folder: 'steps/notes' },
     ]);
   });
 });

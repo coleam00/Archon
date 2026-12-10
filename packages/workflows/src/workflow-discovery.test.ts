@@ -357,6 +357,22 @@ nodes:
       );
     });
 
+    it('refuses one authored name in two groups of a pack (#7302)', async () => {
+      const pack = join(testDir, '.archon', 'workflows', 'team-kit');
+      const yaml = 'name: shared-name\ndescription: d\nnodes:\n  - id: n\n    bash: echo hi\n';
+      await mkdir(join(pack, 'flows', 'first'), { recursive: true });
+      await mkdir(join(pack, 'steps', 'second'), { recursive: true });
+      await writeFile(join(pack, 'flows', 'first', 'first.yaml'), yaml);
+      await writeFile(join(pack, 'steps', 'second', 'second.yaml'), yaml);
+
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('shared-name');
+      expect(result.errors.map(error => [error.filename, error.workflowName])).toEqual([
+        ['first.yaml', 'shared-name'],
+        ['second.yaml', 'shared-name'],
+      ]);
+    });
+
     it('resolves an included workflow command from its own package before compiling it', async () => {
       const parentDir = join(testDir, '.archon', 'workflows', 'product', 'parent');
       const blockDir = join(testDir, '.archon', 'workflows', 'shared', 'review-block');

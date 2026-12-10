@@ -37,7 +37,7 @@ mkdir -p ~/.archon/workflows ~/.archon/commands ~/.archon/scripts
 
 ## Supported layouts
 
-Projects, home scopes and packs follow one rule: workflows may sit one grouping folder deep. A packaged workflow is a workflow folder holding one YAML file directly, at the pack root or inside one group folder of the pack.
+Projects, home scopes and packs follow one rule: workflows may sit one grouping folder deep. A packaged workflow is a workflow folder holding one YAML file directly, at the pack root or inside one group folder of the pack. In a group, the YAML file is named after its folder.
 
 ```text
 ~/.archon/workflows/
@@ -49,7 +49,7 @@ Projects, home scopes and packs follow one rule: workflows may sit one grouping 
     │   └── personal.yaml       # exactly one direct YAML is required
     ├── flows/                  # ✅ a group: no YAML of its own
     │   └── release/
-    │       └── release.yaml    # a workflow, one group deep
+    │       └── release.yaml    # a workflow, one group deep: named after its folder
     └── steps/
         └── build/
             ├── build.yaml
@@ -60,7 +60,7 @@ Grouping only organizes files: `release.yaml` above can `include:` the `build` w
 
 Workflows of one scope are keyed by file name, so a top-level `deploy.yaml`, a grouped `team/deploy.yaml` and a packaged `team/flows/deploy/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name.
 
-Inside a pack, a folder with no direct YAML is a group, and its folders holding one direct YAML file load as workflows. YAML deeper than that is not loaded. A dot directory (`.shared`, `.github`) and a `fixtures` folder are never read, at the pack root or in a group. A folder with no YAML at either level (docs, assets) is skipped. A workflow folder with two or more direct YAML files is reported as invalid rather than ignored silently. Keep YAML that is not a workflow, such as test cases, out of a pack's folders, or under `fixtures/`.
+Inside a pack, a folder with no direct YAML is a group, and each of its folders that holds a YAML file named after it (`steps/build/build.yaml`) loads as a workflow. Any other folder below a group, such as `tests/cases/` holding `example.yaml`, is skipped, so a pack can keep test data and docs beside its workflows. YAML deeper than that is not loaded. A dot directory (`.shared`, `.github`) and a `fixtures` folder are never read, at the pack root or in a group. A workflow folder with two or more direct YAML files is reported as invalid rather than ignored silently.
 
 Commands resolve by **filename without extension**. Project, global, and bundled workflows launch and compose by their exact, case-sensitive YAML **`name:`**, regardless of which subfolder the file lives in. Launch [installed pack entrypoints](#installed-workflow-packs) by their qualified **`owner/plugin:entrypoint`** name; references within that pack can use the YAML `name:`. Duplicate basenames within the same scope are a user error -- keep each name unique within `~/.archon/commands/` (or `<repoRoot>/.archon/commands/`), across whatever subfolders you use.
 
@@ -87,8 +87,7 @@ review-kit/                     # plugin root: owner/repo or owner/repo/<path>
 │   ├── scripts/preflight.ts    # a script any workflow of the pack can name
 │   └── util.ts
 ├── .github/workflows/ci.yml    # a dot directory: never a workflow folder
-├── fixtures/                   # never a workflow folder, whatever it holds
-├── docs/                       # no YAML: not a workflow folder
+├── tests/cases/smoke.yaml      # no YAML named after its folder: not a workflow
 ├── review/                     # an entrypoint
 │   ├── review.yaml
 │   ├── commands/scope.md
