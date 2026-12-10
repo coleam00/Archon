@@ -468,7 +468,9 @@ describe('publish-review keeps one canonical comment per pull request', () => {
       action: 'none',
       contract_left: ['acceptance: the console shows it'],
     });
-    expect(first.comments).toEqual([{ issue: 42, body: `${MARKER}\nReviewed commit: \`${REVIEWED}\`\nVerdict: ready\nContract: open\n\n${REPORT}` }]);
+    expect(first.comments).toEqual([
+      { issue: 42, body: `${MARKER}\nReviewed commit: \`${REVIEWED}\`\nVerdict: ready\nContract: open\n\n${REPORT}\n\n## Discoveries\n\nNone.\n` },
+    ]);
     // The merge gate's reader takes the reviewed commit and the verdict from what was written.
     expect(readReviewStamp(first.comments[0]?.body ?? '')).toMatchObject({ reviewed: REVIEWED, ready: true, contract: 'open' });
 
@@ -521,16 +523,38 @@ describe('publish-review keeps one canonical comment per pull request', () => {
     expect(result.stderr).toContain('outcome_unknown');
   });
 
+  // The settled records, not the report's text, are the public list: verification
+  // adds a discovery after the report was written.
+  it('lists each settled discovery on the comment', () => {
+    const discovery = {
+      title: 'R1 predates this change',
+      claim: 'The parser drops a trailing newline.',
+      evidence: ['src/a.ts:3'],
+      relation: 'unrelated',
+      source_nodes: ['code', 'verify'],
+    };
+    const result = publishReview({ inputs: { ...report, INPUTS_DISCOVERIES: JSON.stringify([discovery]) } });
+    expect(result.code).toBe(0);
+    const body = result.comments[0]?.body ?? '';
+    expect(body).toContain('- **R1 predates this change** (`unrelated`): The parser drops a trailing newline.\n  - src/a.ts:3');
+    expect(body).not.toContain('None.');
+  });
+
   // A comment is public: a report citing a host path is refused before any write.
-  it('refuses a report that names the checkout path, without writing a comment', () => {
+  // Each case runs in a checkout outside the artifacts tree, so one guard cannot
+  // stand in for the other.
+  it.each([
+    ["the run's artifacts directory", (_checkout: string) => '{ARTIFACTS}/discoveries.md'],
+    ['the checkout', (checkout: string) => `${join(checkout, 'src', 'a.ts')}:3`],
+  ])('refuses a report that names %s, without writing a comment', (name, cited) => {
     const checkout = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-review-checkout-'))));
     const result = publishReview({
       cwd: checkout,
       inputs: report,
-      artifacts: { 'review-report.md': `${REPORT}\n\nEvidence: ${join(checkout, 'src', 'a.ts')}:3` },
+      artifacts: { 'review-report.md': `${REPORT}\n\nEvidence: ${cited(checkout)}` },
     });
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain(checkout);
+    expect(result.stderr).toContain(`(${name}: `);
     expect(forgeCalls(result).filter(call => call.op === 'comment.upsert')).toEqual([]);
   });
 });
@@ -551,7 +575,9 @@ describe('publish-review publishes a verdict only about the head it reviewed', (
     const result = publishReview({ artifacts: { 'review/report.md': REPORT, 'review/findings.json': '[]' } });
     expect(result.code).toBe(0);
     const set = dirname(join(result.artifacts, PUBLISHED_REPORT_FILE));
-    expect(readFileSync(join(set, 'report.md'), 'utf8')).toBe(REPORT);
+    // The kept report is what the comment shows: a later round continues only from that.
+    expect(readFileSync(join(set, 'report.md'), 'utf8')).toBe(readReviewStamp(result.comments[0]?.body ?? '')?.report ?? '');
+    expect(readFileSync(join(set, 'report.md'), 'utf8')).toStartWith(REPORT);
     expect(readFileSync(join(set, 'findings.json'), 'utf8')).toBe('[]');
     expect(readFileSync(join(set, 'reviewed-head'), 'utf8').trim()).toBe(REVIEWED);
   });
