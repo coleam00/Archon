@@ -332,39 +332,85 @@ describe('PiProvider contract', () => {
   }
 
   test('Pi user listing offers only what Pi accepts for the delivered backends, with their thinking levels', async () => {
-    // Pi counts the host's own Gemini key as available; it must not reach the user's list.
-    runtimeOverrides.google = 'host-backend-secret';
-    const catalog = await withCatalog(
-      [
-        createMockModel('google', 'gemini-2.5-pro'),
-        { ...createMockModel('openai', 'gpt-5'), reasoning: true },
-      ],
-      () =>
-        createProvider().listModels({
-          scope: 'user',
-          env: {},
-          userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'sk-user-key' }],
-          signal: new AbortController().signal,
-        })
-    );
-    expect(catalog).toEqual({
-      state: 'models',
-      models: [
-        {
-          id: 'openai/gpt-5',
-          label: 'openai/gpt-5',
-          reasoningLevels: ['off', 'minimal', 'low', 'medium', 'high'],
+    // Pi's default saved catalog is the install's models-store.json. It holds a model only the
+    // install's own OpenRouter account sees, and a runtime reads it unless given another store.
+    const installOnly = createMockModel('openrouter', 'acme/install-account-only');
+    const installSavedCatalog = {
+      read: async (backend: string) =>
+        backend === 'openrouter' ? { models: [installOnly] } : undefined,
+    };
+    const fixtureCreate = mockModelRuntimeCreate.getMockImplementation();
+    if (!fixtureCreate) throw new Error('the fixture runtime has no implementation');
+    mockModelRuntimeCreate.mockImplementation(async options => {
+      const runtime = await fixtureCreate(options);
+      const saved = await (options?.modelsStore ?? installSavedCatalog).read('openrouter');
+      const savedIds = new Set(saved?.models.map(model => model.id));
+      const savedModels = [installOnly].filter(model => savedIds.has(model.id));
+      return {
+        ...runtime,
+        getModels: (backend?: string) => [
+          ...runtime.getModels(backend),
+          ...savedModels.filter(model => backend === undefined || model.provider === backend),
+        ],
+        // A saved model is available when Pi accepts its backend's credential.
+        getAvailable: async (...args: Parameters<MockModelRuntime['getAvailable']>) => {
+          const available = await runtime.getAvailable(...args);
+          return available.some(model => model.provider === 'openrouter')
+            ? [...available, ...savedModels]
+            : available;
         },
-      ],
+      };
     });
-    // OpenAI is available only through the delivered key in the runtime's credential store,
-    // and the install's saved catalog is replaced by an in-memory one.
-    const options = mockModelRuntimeCreate.mock.calls.at(-1)?.[0];
-    expect(await options?.credentials?.read('openai')).toEqual({
-      type: 'api_key',
-      key: 'sk-user-key',
-    });
-    expect(options?.modelsStore).toBeDefined();
+    // Pi counts the host's own Gemini and OpenRouter keys as available; they must not reach the
+    // user's list.
+    runtimeOverrides.google = 'host-backend-secret';
+    runtimeOverrides.openrouter = 'host-openrouter-secret';
+    const signal = new AbortController().signal;
+    try {
+      const [install, personal] = await withCatalog(
+        [
+          createMockModel('google', 'gemini-2.5-pro'),
+          { ...createMockModel('openai', 'gpt-5'), reasoning: true },
+          createMockModel('openrouter', 'qwen/qwen3-coder'),
+        ],
+        async () => [
+          await createProvider().listModels({ scope: 'install', env: {}, signal }),
+          await createProvider().listModels({
+            scope: 'user',
+            env: {},
+            userCredentials: [
+              { vendor: 'openai', kind: 'api_key', key: 'sk-user-key' },
+              { vendor: 'openrouter', kind: 'api_key', key: 'sk-or-user-key' },
+            ],
+            signal,
+          }),
+        ]
+      );
+      // The install lists its own saved OpenRouter model; the user's list never does.
+      const ids = (catalog: typeof install): string[] =>
+        catalog.state === 'models' ? catalog.models.map(model => model.id) : [];
+      expect(ids(install)).toContain('openrouter/acme/install-account-only');
+      expect(ids(personal)).not.toContain('openrouter/acme/install-account-only');
+      expect(personal).toEqual({
+        state: 'models',
+        models: [
+          {
+            id: 'openai/gpt-5',
+            label: 'openai/gpt-5',
+            reasoningLevels: ['off', 'minimal', 'low', 'medium', 'high'],
+          },
+          { id: 'openrouter/qwen/qwen3-coder', label: 'openrouter/qwen/qwen3-coder' },
+        ],
+      });
+      // OpenAI is available only through the delivered key in the runtime's credential store.
+      const options = mockModelRuntimeCreate.mock.calls.at(-1)?.[0];
+      expect(await options?.credentials?.read('openai')).toEqual({
+        type: 'api_key',
+        key: 'sk-user-key',
+      });
+    } finally {
+      mockModelRuntimeCreate.mockImplementation(fixtureCreate);
+    }
   });
 
   test('a Pi saved catalog that did not load is failed with its reason', async () => {
@@ -387,8 +433,6 @@ describe('PiProvider contract', () => {
       reason:
         'Pi could not load its saved model catalog: openrouter: Invalid model catalog for provider "openrouter"; JSON Parse error (2 providers)',
     });
-    // The install listing keeps Pi's file-backed saved catalog.
-    expect(mockModelRuntimeCreate.mock.calls.at(-1)?.[0]?.modelsStore).toBeUndefined();
   });
 
   test('a delivered credential Pi does not accept is failed, never an empty list', async () => {
