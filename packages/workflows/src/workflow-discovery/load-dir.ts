@@ -8,6 +8,9 @@ import type {
   WorkflowOrigin,
   WorkflowSource,
 } from '../schemas';
+import { isIncludeDirective } from '../schemas';
+import { visitNodeTemplateSlots } from '../template-walker';
+import { PACK_DIR_REFERENCE } from '../workflow-variables';
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PackSettingsError } from '../pack-settings';
 import { loadPackParseContext, type PackParseContext } from '../pack-schemas';
@@ -18,7 +21,6 @@ import { parseWorkflow } from '../loader';
 import { qualifyWorkflowResources } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import { getLog } from './log';
-import { findPackDirRead } from './pack-dependency';
 import {
   fileSystemError,
   isYamlFile,
@@ -231,12 +233,12 @@ async function loadDirEntry(
     into.errors.push(result.error);
     return;
   }
-  const packDirReader = findPackDirRead(result.workflow.nodes);
+  const packDirReader = findPackDirReference(result.workflow.nodes);
   if (packDirReader !== undefined) {
     into.errors.push({
       filename: entry,
       workflowName: result.workflow.name,
-      error: `Node '${packDirReader}' reads $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
+      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
       errorType: 'validation_error',
     });
     return;
@@ -420,4 +422,20 @@ export async function addPackToScope(
     }
     result.workflows.set(filename, parsed);
   }
+}
+
+/**
+ * The id of the first node whose YAML text references `$PACK_DIR`. Only a flat or grouped
+ * workflow is checked: it has no pack, so the reference could never resolve at run time.
+ */
+function findPackDirReference(nodes: WorkflowDefinition['nodes']): string | undefined {
+  for (const node of nodes) {
+    if (isIncludeDirective(node)) continue;
+    let found = false;
+    visitNodeTemplateSlots(node, slot => {
+      if (PACK_DIR_REFERENCE.test(slot.value)) found = true;
+    });
+    if (found) return node.id;
+  }
+  return undefined;
 }

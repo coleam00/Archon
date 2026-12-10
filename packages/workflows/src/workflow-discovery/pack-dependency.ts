@@ -13,8 +13,10 @@ const PACK_DIR_ENV = 'PACK_DIR';
  * the `PACK_DIR` environment variable in a bash body or an inline script. A node an include
  * composed in is skipped: its `PACK_DIR` names the pack it was included from. A named
  * script's body is not read here; discovery resolves it only at include expansion.
+ * Discovery's own flat-workflow refusal reads only the template form (`load-dir.ts`); this
+ * wider read decides only whether a packaged workflow can be copied out of its pack.
  */
-export function findPackDirRead(
+function findPackDirRead(
   nodes: readonly WorkflowDefinition['nodes'][number][]
 ): string | undefined {
   for (const node of nodes) {

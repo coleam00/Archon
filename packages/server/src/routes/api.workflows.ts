@@ -12,7 +12,11 @@ import { getWorkflowFolderSearchPaths, getHomeWorkflowsPath, isPathInside } from
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { parseAsDiscovered, readWorkflowOrigin } from '@archon/workflows/workflow-origin';
+import {
+  liveConfiguredEnvNames,
+  parseAsDiscovered,
+  readWorkflowOrigin,
+} from '@archon/workflows/workflow-origin';
 import { AmbiguousSourcePackError, sourcePackFolder } from '@archon/workflows/workflow-source';
 import {
   isShipped,
@@ -387,7 +391,12 @@ async function getWorkflowDefinition(
   const origin = originOf(entry);
   const content = await readWorkflowOrigin(origin);
   // The file's own definition, as the builder edits it: includes as written, no plan.
-  const parsed = await parseAsDiscovered(entry, content, providerRegistry);
+  const parsed = await parseAsDiscovered(
+    entry,
+    content,
+    providerRegistry,
+    await liveConfiguredEnvNames(workingDir, loadConfig)
+  );
   if (parsed.error) {
     // Discovery loaded this file, so a parse failure here is a defect, not bad input.
     getLog().error({ name, error: parsed.error.error }, 'workflow.fetch_reparse_failed');
@@ -473,11 +482,13 @@ async function saveWorkflowFile(
   );
   if (yaml instanceof Response) return yaml;
 
+  // Parsed with the env names discovery reads the file with, so a save it lists is accepted.
+  const envNames = await liveConfiguredEnvNames(target.discoveryCwd, loadConfig);
   // A create is always a flat or grouped file of the scope, parsed alone.
   const parsed =
     destination.kind === 'update'
-      ? await parseAsDiscovered(destination.entry, yaml, providerRegistry)
-      : parseWorkflow(yaml, basename(destination.relativePath), providerRegistry);
+      ? await parseAsDiscovered(destination.entry, yaml, providerRegistry, envNames)
+      : parseWorkflow(yaml, basename(destination.relativePath), providerRegistry, envNames);
   if (parsed.error) {
     return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
   }

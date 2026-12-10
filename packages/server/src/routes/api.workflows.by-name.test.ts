@@ -276,6 +276,24 @@ test('GET and PUT serve the file definition: an include as written, and no plan'
   expect(saved.workflow.nodes).toEqual([expect.objectContaining({ id: 'base', include: 'base' })]);
 });
 
+test('a workflow whose env read the project .env supplies opens and saves, as discovery lists it', async () => {
+  const configured = {
+    name: 'configured',
+    description: 'Reads a configured input',
+    inputs: { other: { type: 'string' } },
+    nodes: [{ id: 'a', bash: 'echo "$INPUTS_CONFIGURED"' }],
+  };
+  const dir = await project({
+    '.archon/.env': 'INPUTS_CONFIGURED=yes\n',
+    '.archon/workflows/configured.yaml': JSON.stringify(configured),
+  });
+  const app = makeApp();
+  expect(await listedNames(app, dir)).toContain('configured');
+  expect((await app.request(`/api/workflows/configured?cwd=${dir}`)).status).toBe(200);
+  expect((await app.request(put('configured', `cwd=${dir}`, configured))).status).toBe(200);
+  await expectServed(app, dir, 'configured', 'configured.yaml', 'Reads a configured input');
+});
+
 test('PUT of a new name never replaces a file another workflow occupies', async () => {
   // deploy-v2.yaml is the file of `deploy`, so the name `deploy-v2` is unknown to discovery.
   const dir = await project({ '.archon/workflows/deploy-v2.yaml': DEPLOY });
@@ -485,8 +503,7 @@ describe('a name discovery reports as a load error', () => {
   });
 
   test('a grouped file that reads $PACK_DIR is reported under its declared name', async () => {
-    const reader =
-      'name: deploy\ndescription: d\nnodes:\n  - id: a\n    bash: cat "${PACK_DIR}/x"\n';
+    const reader = 'name: deploy\ndescription: d\nnodes:\n  - id: a\n    bash: cat "$PACK_DIR/x"\n';
     const dir = await project({ '.archon/workflows/team/deploy-v2.yaml': reader });
     const app = makeApp();
     const fetched = await app.request(`/api/workflows/deploy?cwd=${dir}`);
@@ -637,7 +654,8 @@ test('a bundled workflow saves into a project as an override unless it uses its 
   const bundle = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-wf-by-name-bundle-')));
   // Discovery loads only the packs the bundle index names, so the fake pack takes that name.
   await writeTree(bundle, {
-    'sdlc/plain/plain.yaml':
+    // The file name differs from the name, so only an override by file name passes.
+    'sdlc/plain/plain-v2.yaml':
       'name: plain\ndescription: Bundled\nnodes:\n  - id: a\n    prompt: Say hi.\n',
     'sdlc/coded/coded.yaml':
       'name: coded\ndescription: Bundled\nnodes:\n  - id: a\n    command: review\n',
@@ -651,8 +669,8 @@ test('a bundled workflow saves into a project as an override unless it uses its 
   const plain = { name: 'plain', description: 'Project copy', nodes: [{ id: 'a', prompt: 'Hi.' }] };
   const saved = await app.request(put('plain', `cwd=${dir}`, plain));
   expect(saved.status).toBe(200);
-  expect(await saved.json()).toMatchObject({ filename: 'plain.yaml', source: 'project' });
-  await expectServed(app, dir, 'plain', 'plain.yaml', 'Project copy');
+  expect(await saved.json()).toMatchObject({ filename: 'plain-v2.yaml', source: 'project' });
+  await expectServed(app, dir, 'plain', 'plain-v2.yaml', 'Project copy');
 
   // Its command resolves only inside the pack: a project copy would run another command.
   const coded = { name: 'coded', description: 'Copy', nodes: [{ id: 'a', command: 'review' }] };

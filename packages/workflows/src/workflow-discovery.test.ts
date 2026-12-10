@@ -953,21 +953,22 @@ nodes:
       }
     });
 
-    it.each([
-      ['$PACK_DIR in a template', '    bash: test -f "$PACK_DIR/x"\n'],
-      ['${PACK_DIR} in a bash body', '    bash: cat "${PACK_DIR}/x"\n'],
-      [
-        'process.env.PACK_DIR in an inline script',
-        '    script: console.log(process.env.PACK_DIR)\n    runtime: bun\n',
-      ],
-    ])('refuses a grouped workflow that reads %s, under its declared name', async (_form, node) => {
-      await writeWorkflowFile(testDir, 'team/deploy-v2.yaml', probe('deploy', node));
+    it('refuses a grouped workflow that references $PACK_DIR, under its declared name', async () => {
+      const reader = probe('deploy', '    bash: test -f "$PACK_DIR/x"\n');
+      await writeWorkflowFile(testDir, 'team/deploy-v2.yaml', reader);
       const { workflows, errors } = await discoverWorkflows(testDir, { loadDefaults: false });
       expect(workflows.some(w => w.workflow.name === 'deploy')).toBe(false);
       expect(findWorkflowLoadError(errors, 'deploy')).toMatchObject({
         filename: 'deploy-v2.yaml',
         errorType: 'validation_error',
       });
+    });
+
+    it('loads a flat workflow that reads PACK_DIR from its environment, as it always has', async () => {
+      const node = '    script: console.log(process.env.PACK_DIR)\n    runtime: bun\n';
+      await writeWorkflowFile(testDir, 'team/sub.yaml', probe('sub', node));
+      const { workflows } = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(workflows.map(w => w.workflow.name)).toEqual(['sub']);
     });
   });
 

@@ -8,6 +8,8 @@ import { loadPackParseContext } from '../pack-schemas';
 import { directoryPackFiles } from '../pack-files';
 import { parseBundledWorkflow } from './scopes';
 
+export { liveConfiguredEnvNames } from './env-names';
+
 /**
  * The raw text of the place discovery read a workflow from, as stored rather than
  * re-serialized, so a writer can compare bytes and keep comments.
@@ -30,7 +32,9 @@ export async function readWorkflowOrigin(origin: WorkflowOrigin): Promise<string
 export async function parseAsDiscovered(
   entry: WorkflowWithSource,
   content: string,
-  providers: ProviderRegistry
+  providers: ProviderRegistry,
+  /** The env names discovery parsed with (`liveConfiguredEnvNames`). */
+  configuredEnvNames: ReadonlySet<string>
 ): Promise<ParseResult> {
   const { origin, workflow, source } = entry;
   if (origin === undefined) {
@@ -38,10 +42,10 @@ export async function parseAsDiscovered(
   }
   const filename = basename(origin.relativePath);
   const pack = workflow.pack;
-  if (pack === undefined) return parseWorkflow(content, filename, providers);
+  if (pack === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
   if (source === 'bundled') {
     // Only the pack key decides the parse; the owner's workflow folder qualifies resources.
-    return parseBundledWorkflow({ providers }, content, filename, {
+    return parseBundledWorkflow({ providers, configuredEnvNames }, content, filename, {
       pack: pack.key,
       workflow: pack.workflow,
     });
@@ -60,5 +64,5 @@ export async function parseAsDiscovered(
     },
     pack.key
   );
-  return parseWorkflow(content, filename, providers, undefined, context);
+  return parseWorkflow(content, filename, providers, configuredEnvNames, context);
 }
