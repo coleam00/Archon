@@ -82,12 +82,7 @@ import {
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { createRunEndedPreflight } from './run-ended-checks';
-import {
-  createAsksCheckout,
-  createAsksSettledPreflight,
-  createAsksSettledStarts,
-} from './asks-settled';
+import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import {
@@ -572,14 +567,7 @@ export function createWorkflowDeps(
   loadConfig: typeof loadMergedConfig;
 } {
   const provider = registeredGitHubAppAuthProvider;
-  const onBindings = {
-    ...onBindingDeps(id => store.getItem(id)),
-    loadConfig: loadMergedConfig,
-    providers: providerRegistry,
-    projectOf: launchProjectOf,
-  };
-  const runEndedPreflight = createRunEndedPreflight(onBindings);
-  const asksSettledPreflight = createAsksSettledPreflight(onBindings);
+  const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
     findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
@@ -602,11 +590,6 @@ export function createWorkflowDeps(
       endedCheckout,
       getRun: id => store.getWorkflowRun(id),
     }),
-    // A run is refused before it starts for a broken binding its end or its asks could fire.
-    checkRunEndedBindings: async run => {
-      await runEndedPreflight(run);
-      await asksSettledPreflight(run);
-    },
     releaseRunResources: createRunResourceRelease(store),
     providers: providerRegistry,
     getAgentProvider,

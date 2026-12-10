@@ -2666,6 +2666,11 @@ declare module 'archon:script' {
         readonly commit: string;
         readonly ref: string;
       } | null;
+      readonly handOffIncomplete?: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
     }>;
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
@@ -3089,6 +3094,16 @@ declare module 'archon:script' {
           readonly path: string;
           readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
         };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        };
+      }>;
+      readonly handOffIncomplete?: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
       }>;
       readonly failed?: {
         readonly error: string | null;
@@ -3168,6 +3183,11 @@ declare module 'archon:script' {
           readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
           readonly itemKey?: string;
           readonly requestId?: string;
+        };
+        readonly binding?: {
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
         };
         readonly reasonText: string;
         readonly causedBy?: {
@@ -3281,6 +3301,29 @@ declare module 'archon:script' {
       }>;
       readonly lastPass: string | null;
       readonly wakeWith: ReadonlyArray<string>;
+    } | {
+      readonly kind: 'unread_trigger_files';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly files: ReadonlyArray<{
+        readonly file: string;
+        readonly reason: string;
+        readonly fix: string;
+      }>;
     }>;
     readonly answers: ReadonlyArray<{
       readonly kind: 'attention';
@@ -3698,6 +3741,11 @@ declare module 'archon:script' {
           readonly commit: string;
           readonly ref: string;
         } | null;
+        readonly handOffIncomplete?: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
       }>;
       readonly queued: ReadonlyArray<{
         readonly requestId: string;
@@ -4121,6 +4169,16 @@ declare module 'archon:script' {
             readonly path: string;
             readonly origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
           };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
+          };
+        }>;
+        readonly handOffIncomplete?: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
         }>;
         readonly failed?: {
           readonly error: string | null;
@@ -4200,6 +4258,11 @@ declare module 'archon:script' {
             readonly waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
             readonly itemKey?: string;
             readonly requestId?: string;
+          };
+          readonly binding?: {
+            readonly file: string;
+            readonly reason: string;
+            readonly fix: string;
           };
           readonly reasonText: string;
           readonly causedBy?: {
@@ -4313,6 +4376,29 @@ declare module 'archon:script' {
         }>;
         readonly lastPass: string | null;
         readonly wakeWith: ReadonlyArray<string>;
+      } | {
+        readonly kind: 'unread_trigger_files';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly files: ReadonlyArray<{
+          readonly file: string;
+          readonly reason: string;
+          readonly fix: string;
+        }>;
       }>;
       readonly answers: ReadonlyArray<{
         readonly kind: 'attention';

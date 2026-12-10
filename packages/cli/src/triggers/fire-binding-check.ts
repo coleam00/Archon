@@ -5,8 +5,8 @@
  * a start of it runs.
  */
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import {
   selectStartedWorkflow,
@@ -14,7 +14,7 @@ import {
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
-import { readListedFile } from '@archon/core/workflows/trigger-files';
+import { readTriggerJson } from '@archon/core/workflows/trigger-files';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   discoverBindingWorkflows,
@@ -51,10 +51,16 @@ export interface CheckedFireBinding {
   /** The installed job that fires this file: its definition file, or null when none does. */
   timer: string | null;
   problems: string[];
+  /**
+   * With problems, what fixes this file: for a file in the triggers directory the command a
+   * binding with `on` gets, for a readable timer config elsewhere fixing it or removing its
+   * timer. A config that is gone or does not read names its fix in its problem.
+   */
+  fix?: string;
 }
 
-/** A file in the triggers directory or a timer's config: its binding, or why it has none. */
-type FireBindingFile = { file: string; timer: string | null } & (
+/** A file in the triggers directory or a timer's config: its binding or why it has none, and its fix. */
+type FireBindingFile = { file: string; timer: string | null; fix?: string } & (
   | { config: TriggerConfig }
   | { problem: string }
 );
@@ -67,26 +73,16 @@ function readFireConfig(json: unknown): { config: TriggerConfig } | { problem: s
   }
 }
 
-/** The files without `on` in the triggers directory. */
+/**
+ * The files without `on` in the triggers directory. A file that does not parse or cannot be
+ * opened may be of any form, so `readOnBindings` lists it under `unread` instead.
+ */
 async function readDirectoryBindings(): Promise<FireBindingFile[]> {
-  const directory = getTriggersPath();
-  let names: string[] = [];
-  try {
-    names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  const files: FireBindingFile[] = [];
-  for (const name of names) {
-    const file = join(directory, name);
-    // `readOnBindings` has already read this file as JSON, or the check stopped there.
-    const text = await readListedFile(file);
-    if (text === undefined) continue;
-    const json = JSON.parse(text) as unknown;
-    if (json !== null && typeof json === 'object' && 'on' in json) continue;
-    files.push({ file: resolve(file), timer: null, ...readFireConfig(json) });
-  }
-  return files;
+  return (await readTriggerJson(getTriggersPath())).flatMap(({ file, value, fix }) =>
+    value !== null && typeof value === 'object' && 'on' in value
+      ? []
+      : [{ file: resolve(file), timer: null, fix, ...readFireConfig(value) }]
+  );
 }
 
 /** Why every tick of a timer fails when its config file cannot be read as a binding. */
@@ -115,9 +111,16 @@ async function readTimerConfig(
     );
   }
   const read = readFireConfig(json);
+  // A config outside the triggers directory is no registration `trigger remove` reaches: it
+  // is fixed in place, or its timer is removed.
   return 'problem' in read
     ? broken(`is invalid: ${read.problem}`)
-    : { file: configPath, timer: job.definition, ...read };
+    : {
+        file: configPath,
+        timer: job.definition,
+        fix: `fix ${configPath}, or remove its timer by hand: ${job.removeByHand}`,
+        ...read,
+      };
 }
 
 /** The directory's bindings, then each installed timer's config not already among them. */
@@ -180,6 +183,8 @@ export async function checkFireBindings(
   const readable: OnBindingFile[] = [];
   for (const entry of await readFireBindingFiles(schedules)) {
     const base = { file: entry.file, timer: entry.timer };
+    const fixed = (problems: string[]) =>
+      problems.length > 0 && entry.fix !== undefined ? { problems, fix: entry.fix } : { problems };
     if ('problem' in entry) {
       checked.push({
         ...base,
@@ -189,7 +194,7 @@ export async function checkFireBindings(
         workflowName: null,
         cwd: null,
         schedule: null,
-        problems: [entry.problem],
+        ...fixed([entry.problem]),
       });
       continue;
     }
@@ -209,7 +214,7 @@ export async function checkFireBindings(
       workflowName: launch.workflowName,
       cwd: launch.cwd,
       schedule: config.schedule ?? null,
-      problems: await fireBindingProblems(deps, config, timer ? { mapped: [] } : 'at-fire'),
+      ...fixed(await fireBindingProblems(deps, config, timer ? { mapped: [] } : 'at-fire')),
     });
   }
   return { checked, readable };

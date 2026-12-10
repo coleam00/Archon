@@ -32,6 +32,7 @@ import type {
 } from './schemas/resource-start';
 import type { RunCompletedOutcome } from './schemas';
 import type { JsonValue } from './output-ref';
+import type { TriggerFileReport } from './schemas/run-metadata';
 import type { OutcomeForm } from './completed-outcome';
 import type {
   IAgentProvider,
@@ -324,6 +325,13 @@ export interface RunEndedFacts {
   inputs: Readonly<Record<string, JsonValue>>;
 }
 
+/**
+ * A run's completion as its hand-off reads it: the facts of its outcome, or only the run when
+ * it completed with none, which starts no run-ended binding but may still meet a trigger
+ * file that does not read (`RunEndedStarts.unread`).
+ */
+export type RunEnd = RunEndedFacts | Pick<RunEndedFacts, 'run'>;
+
 /** What the engine knows about a top-level run on an item at the moment it fails. */
 export interface RunFailedFacts {
   run: WorkflowRun;
@@ -337,11 +345,14 @@ export interface RunFailedFacts {
 
 /**
  * The starts a completion causes: receipts for the ended run's own item, and linked
- * starts the completing write resolves against the items linked to it.
+ * starts the completing write resolves against the items linked to it. `unread` are the
+ * trigger files that do not read and may have been bindings of this end: the completion
+ * records them on the run's stop (`handOffIncomplete`), since a start may be missing.
  */
 export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];
   linked: readonly LinkedRunEndedStart[];
+  unread: readonly TriggerFileReport[];
 }
 
 export interface WorkflowDeps {
@@ -358,11 +369,12 @@ export interface WorkflowDeps {
   /**
    * Optional: the starts a run's completion causes (run-ended bindings), as receipts and
    * linked starts the completing write accepts in its own transaction. Absent, a
-   * completion causes none.
-   * It throws when a binding it must read is unreadable or invalid, and the run then
-   * fails naming the reason, so a completion never silently drops its hand-off.
+   * completion causes none. A binding that cannot start is a refused receipt, and a trigger
+   * file that does not read is returned in `unread`; neither fails the run. It throws only
+   * for what is no one file's fault, such as a triggers directory that cannot be listed,
+   * and the run then fails naming the reason.
    */
-  runEndedStarts?: (ended: RunEndedFacts) => Promise<RunEndedStarts>;
+  runEndedStarts?: (ended: RunEnd) => Promise<RunEndedStarts>;
   /**
    * Optional: the starts a run's failure causes (run-failed bindings), as receipts the
    * failing write accepts in its own transaction. Absent, a failure causes none. A failure is
@@ -376,16 +388,10 @@ export interface WorkflowDeps {
    * with `checkout: "waiting-run"` follows (`waits`), read before the completing write,
    * which records it on the run for the start that follows, and keeps the run's worktree
    * for it. Undefined when the run leaves only asks and no such binding matches it.
-   * It throws when a binding it must read is unreadable, and the run then fails naming
-   * the reason, as for `runEndedStarts`.
+   * A trigger file that does not read is skipped. It throws only for what is no one file's
+   * fault, and the run then fails naming the reason, as for `runEndedStarts`.
    */
   asksCheckout?: (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined>;
-  /**
-   * Optional: refuse a run before it starts when a run-ended binding its end could fire
-   * is broken (a missing stage, an undeclared outcome or input), and likewise an
-   * asks-settled binding its asks could fire. Throws the reason.
-   */
-  checkRunEndedBindings?: (run: WorkflowRun) => Promise<void>;
   /**
    * Optional: release the worktree a completed run created. `assess` runs before the
    * completion write and its result goes into the terminal record; it returns null when

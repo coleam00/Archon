@@ -827,6 +827,7 @@ describe('a pack graph', () => {
       capacity: [],
       settings: [],
       settingsFile: { path: '.archon/packs/chain.yaml', problems: [] },
+      unreadTriggerFiles: [],
       laterField: 1,
       stages: graph.stages.map(s => ({ ...s, laterField: true })),
     };

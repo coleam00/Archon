@@ -4435,7 +4435,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description A trigger file in the install cannot be read, or the store cannot hold run-ended bindings; the error names the file */
+        /** @description The store cannot hold run-ended bindings; the error names the trigger files */
         422: {
           headers: {
             [name: string]: unknown;
@@ -8496,6 +8496,16 @@ export interface components {
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
             };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
+            };
+          }[];
+          handOffIncomplete?: {
+            file: string;
+            reason: string;
+            fix: string;
           }[];
           failed?: {
             error: string | null;
@@ -8589,6 +8599,11 @@ export interface components {
               waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
               itemKey?: string;
               requestId?: string;
+            };
+            binding?: {
+              file: string;
+              reason: string;
+              fix: string;
             };
             reasonText: string;
             causedBy?: {
@@ -8723,6 +8738,34 @@ export interface components {
           }[];
           lastPass: string | null;
           wakeWith: string[];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'unread_trigger_files';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          files: {
+            file: string;
+            reason: string;
+            fix: string;
+          }[];
         };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
@@ -9183,6 +9226,16 @@ export interface components {
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
               };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
+              };
+            }[];
+            handOffIncomplete?: {
+              file: string;
+              reason: string;
+              fix: string;
             }[];
             failed?: {
               error: string | null;
@@ -9276,6 +9329,11 @@ export interface components {
                 waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
                 itemKey?: string;
                 requestId?: string;
+              };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
               };
               reasonText: string;
               causedBy?: {
@@ -9410,6 +9468,34 @@ export interface components {
             }[];
             lastPass: string | null;
             wakeWith: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unread_trigger_files';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            files: {
+              file: string;
+              reason: string;
+              fix: string;
+            }[];
           }
         | unknown;
     };
@@ -9659,6 +9745,11 @@ export interface components {
           commit: string;
           ref: string;
         } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
+        }[];
       }[];
       queued: {
         requestId: string;
@@ -10173,6 +10264,16 @@ export interface components {
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
               };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
+              };
+            }[];
+            handOffIncomplete?: {
+              file: string;
+              reason: string;
+              fix: string;
             }[];
             failed?: {
               error: string | null;
@@ -10266,6 +10367,11 @@ export interface components {
                 waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
                 itemKey?: string;
                 requestId?: string;
+              };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
               };
               reasonText: string;
               causedBy?: {
@@ -10400,6 +10506,34 @@ export interface components {
             }[];
             lastPass: string | null;
             wakeWith: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unread_trigger_files';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            files: {
+              file: string;
+              reason: string;
+              fix: string;
+            }[];
           }
       )[];
       answers: (
@@ -11090,6 +11224,11 @@ export interface components {
           commit: string;
           ref: string;
         } | null;
+        handOffIncomplete?: {
+          file: string;
+          reason: string;
+          fix: string;
+        }[];
       }[];
       queued: {
         requestId: string;
@@ -11604,6 +11743,16 @@ export interface components {
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
               };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
+              };
+            }[];
+            handOffIncomplete?: {
+              file: string;
+              reason: string;
+              fix: string;
             }[];
             failed?: {
               error: string | null;
@@ -11697,6 +11846,11 @@ export interface components {
                 waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
                 itemKey?: string;
                 requestId?: string;
+              };
+              binding?: {
+                file: string;
+                reason: string;
+                fix: string;
               };
               reasonText: string;
               causedBy?: {
@@ -11831,6 +11985,34 @@ export interface components {
             }[];
             lastPass: string | null;
             wakeWith: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'unread_trigger_files';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            files: {
+              file: string;
+              reason: string;
+              fix: string;
+            }[];
           }
       )[];
       answers: (
@@ -12702,6 +12884,16 @@ export interface components {
                     /** @enum {string} */
                     origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
                   };
+                  binding?: {
+                    file: string;
+                    reason: string;
+                    fix: string;
+                  };
+                }[];
+                handOffIncomplete?: {
+                  file: string;
+                  reason: string;
+                  fix: string;
                 }[];
                 failed?: {
                   error: string | null;
@@ -12795,6 +12987,11 @@ export interface components {
                     waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
                     itemKey?: string;
                     requestId?: string;
+                  };
+                  binding?: {
+                    file: string;
+                    reason: string;
+                    fix: string;
                   };
                   reasonText: string;
                   causedBy?: {
@@ -12929,6 +13126,34 @@ export interface components {
                 }[];
                 lastPass: string | null;
                 wakeWith: string[];
+              }
+            | {
+                /** @enum {string} */
+                kind: 'unread_trigger_files';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                files: {
+                  file: string;
+                  reason: string;
+                  fix: string;
+                }[];
               };
         }
       | (
@@ -15118,6 +15343,11 @@ export interface components {
         filename: string;
         workflowName: string | null;
         error: string;
+      }[];
+      unreadTriggerFiles: {
+        file: string;
+        reason: string;
+        fix: string;
       }[];
     };
     ValidateWorkflowResponse: {
