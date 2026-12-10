@@ -1644,3 +1644,76 @@ test('a repo-scope env file created after the watch started is a change', async 
     await removeTempTree(root);
   }
 });
+
+test('a resumed run executing when the env file changes runs to its end before the watch exits', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'archon-wake-env-mid-run-'));
+  try {
+    await mkdir(join(home, 'schedules'));
+    const definition = join(home, 'schedules', 'job.xml');
+    const env = join(home, '.env');
+    await writeFile(definition, 'job');
+    await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=old-token-value\n');
+    await utimes(definition, new Date(0), new Date(0));
+    await utimes(env, new Date(0), new Date(0));
+    wakeJobDefinition = definition;
+    let finish!: (value: { success: true; workflowRunId: string }) => void;
+    const settled = new Promise<{ success: true; workflowRunId: string }>(resolve => {
+      finish = resolve;
+    });
+    scan.mockImplementationOnce(async () => [
+      { runId: 'long', kind: 'accepted', run: makeTestWorkflowRun(), settled },
+    ]);
+    const observed = observation([]);
+    let passes = 0;
+    let stopSeenWhileRunning = false;
+    // The operator rotates the token while the resumed run executes; the observation loop
+    // sees it on its next check and stops the watch, and the run ends a little later.
+    observed.pass.mockImplementation(async () => {
+      passes += 1;
+      if (passes === 1) await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=new-token-value\n');
+      return [];
+    });
+    // The run ends some ticks after the watch has stopped, so a watch that exits on its stop
+    // without waiting for the run would return first.
+    let runEnded = false;
+    let ticksAfterStop = 0;
+    const finishAfterStop = setInterval(() => {
+      if (!output.some(line => (line as { stop?: string }).stop === 'env changed')) return;
+      stopSeenWhileRunning = true;
+      if (++ticksAfterStop < 20) return;
+      clearInterval(finishAfterStop);
+      runEnded = true;
+      finish({ success: true, workflowRunId: 'long' });
+    }, 1);
+    await withHome(home, undefined, () =>
+      withoutSleeps(async () => {
+        const code = await workflowContinuationCommand(
+          host,
+          'wake',
+          [],
+          { json: true, watch: true },
+          async () => observed.value
+        );
+        expect(runEnded).toBe(true);
+        expect(code).toBe(0);
+      })
+    );
+    clearInterval(finishAfterStop);
+    // The watch stopped while the run was still executing, and did not exit until it ended:
+    // the run is reported completed, not left to a dead owner.
+    expect(stopSeenWhileRunning).toBe(true);
+    expect(passes).toBe(1);
+    expect(scan).toHaveBeenCalledTimes(1);
+    const stopAt = output.findIndex(line => (line as { stop?: string }).stop === 'env changed');
+    const doneAt = output.findIndex(
+      line => (line as { action?: string }).action === 'wake' && 'outcomes' in (line as object)
+    );
+    expect(stopAt).toBeGreaterThanOrEqual(0);
+    expect(doneAt).toBeGreaterThan(stopAt);
+    expect(output[doneAt]).toMatchObject({
+      outcomes: [expect.objectContaining({ runId: 'long', status: 'completed' })],
+    });
+  } finally {
+    await removeTempTree(home);
+  }
+});
