@@ -1,11 +1,11 @@
 ---
 name: archon-cli-setup-config
-description: Install Archon and its providers, log in to the agent CLIs, pick the default provider, add the skills and the forge plugin, verify with doctor, and change config.yaml (tiers, aliases, adapters). Read when setting up Archon or changing its configuration.
+description: Install or update Archon and its providers, log in to the agent CLIs, pick the default provider, add the skills and the forge plugin, verify with doctor, and change config.yaml (tiers, aliases, adapters). Read when setting up or updating Archon or changing its configuration.
 ---
 
 # Setup and config
 
-Install Archon, verify it, and change its configuration. Run from the repo you
+Install or update Archon, verify it, and change its configuration. Run from the repo you
 want to work on unless setting up globally.
 
 ## First: is it already working?
@@ -16,10 +16,11 @@ archon doctor         # installed providers, default provider, database, adapter
 ```
 
 If `doctor` is green, the install works: skip to the skills and the forge plugin if the
-person needs them, else to Config files. Only set up what is actually broken.
+person needs them, else to Config files. Only set up what is actually broken. To
+move a working install to a newer release, read "Update Archon" below.
 
 The first run in a checkout Archon has not seen registers the project before it
-starts. On an install with many projects that takes a few seconds.
+starts; `archon project add` registers it ahead of time.
 To set up the SDLC pack on a project, read `../operate/queues.md` ("Setting up the
 pack"): it points at the pack README's setup guide, which is the source of truth.
 
@@ -37,11 +38,12 @@ terminal, so without `--providers` it adds none. Ask the person which agents the
 curl -fsSL https://archon.diy/install | bash -s -- --providers claude,codex
 ```
 
-The binary goes to `/usr/local/bin` by default, which usually needs `sudo`, and
-`sudo` cannot ask for a password in an agent's shell. If the installer stops at
-`sudo`, offer the person both: run the same command themselves in a terminal, or
-install into a folder they own that is on `PATH`. The variable goes before `bash`,
-not before `curl`:
+Without `INSTALL_DIR` the installer uses `/usr/local/bin` when it can write there,
+else `~/.local/bin` or `~/bin` when that folder is on `PATH`, else `/usr/local/bin`
+with `sudo`, and `sudo` cannot ask for a password in an agent's shell. If the
+installer stops at `sudo`, offer the person both: run the same command themselves in
+a terminal, or install into a folder they own that is on `PATH`. The variable goes
+before `bash`, not before `curl`:
 
 ```bash
 curl -fsSL https://archon.diy/install | INSTALL_DIR="$HOME/.local/bin" bash -s -- --providers claude,codex
@@ -64,9 +66,9 @@ bun install
 cd packages/cli && bun link && cd ../..
 ```
 
-An installed provider must match the CLI version: after upgrading Archon, rerun
-`archon provider add <ids>`. `archon doctor` shows what is installed and any stale
-provider. No provider is ever picked silently: a run that needs a missing one fails
+An installed provider must match the CLI version, so a binary update needs its
+providers added again ("Update Archon" below). `archon doctor` shows what is
+installed and any stale provider. No provider is ever picked silently: a run that needs a missing one fails
 before it starts and names the command.
 
 ## Agent CLIs and their login
@@ -117,11 +119,11 @@ skill. Once the pack is installed (`archon plugin add
 dynamous-community/archon-software-factory`), add its skill the same way:
 `archon skill add ~ --pack dynamous-community/archon-software-factory`.
 
-When you write the factory's bindings (`archon pack bindings`), ask who may start work
-by adding a label. The default is only the operator's own forge login
-(`gh api user --jq .login`). Pass the answer as `--labellers <login,...>`. Without it,
-anyone who can label an issue or pull request in the repository starts work on this
-machine, with its accounts.
+When you write the factory's bindings (`archon pack bindings <pack> --repo
+<host>/<owner>/<name>`), ask who may start work by adding a label, and propose the
+operator's own forge login (`gh api user --jq .login`). Pass the answer as
+`--labellers <login,...>`. Without it, anyone who can label an issue or pull request
+in the repository starts work on this machine, with its accounts.
 
 ## Shared installs
 
@@ -202,7 +204,7 @@ The full list per file is at https://archon.diy/reference/configuration/.
 ### Files agents need in worktrees
 
 `git worktree add` carries **tracked** files only. Everything gitignored is absent
-from a fresh worktree — `.env` above all — so an agent cannot start the project's
+from a fresh worktree, `.env` above all, so an agent cannot start the project's
 server, run integration tests, or reproduce anything reading local credentials
 from the checkout it was handed. Nothing errors; the agent just finds no config.
 
@@ -230,7 +232,7 @@ Rules worth knowing before suggesting entries:
 - **Missing entries are skipped silently**, so listing an optional path is safe
   and a contributor without the file is unaffected.
 - Nothing is copied unless listed. Workflows, commands, and scripts do **not**
-  need an entry — a run freezes its own source.
+  need an entry: a run freezes its own source.
 
 Other common entries: `.vscode/`, `.claude/`, and local-only fixture or plans
 directories. Full semantics, including path-traversal rejection and the
@@ -267,8 +269,8 @@ After edits, confirm with `archon doctor` and one cheap probe:
 
 ## Alternate config layers (per-run model setups)
 
-A user who wants a second model setup — say, a cheap free-model combo or a
-premium one — does not need to edit their main config. Create a **sparse YAML
+A user who wants a second model setup, such as a cheap free-model combo or a
+premium one, does not need to edit their main config. Create a **sparse YAML
 layer** holding only the keys it overrides, and load it per run with `--config`:
 
 ```yaml
@@ -298,10 +300,12 @@ archon workflow run archon-ship --branch fix/x "..." --config .archon/config.fre
 ```
 
 Notes:
-- The layer applies to that fresh run and its descendants only; nothing persists.
+- The layer applies to that fresh run and its descendants, and a run records it.
+  A later fresh start on the same item given no `--config` reuses the config of the
+  item's most recent run; `--config-from-run <run-id>` reuses a named run's layer.
 - Mutually exclusive with resuming an existing run.
 - One-off, ad-hoc rebinding without a file: use `--model tier=provider/model`
-  instead — see `../operate/managing-runs.md`.
+  instead; see `../operate/managing-runs.md`.
 
 To help a user decide scope: persistent default → edit config.yaml (below);
 a named alternate setup they will reuse → a config layer;
@@ -317,8 +321,22 @@ archon serve            # web console; downloads the server and UI on first run 
 ```
 
 Set up a chat adapter only when the user actually asks to drive Archon from that
-platform — do not proactively configure Slack. Slack is the only supported chat
+platform; do not configure Slack unasked. Slack is the only supported chat
 platform and GitHub the only supported forge; others need a community plugin.
+
+## Update Archon
+
+Follow the update guide at https://archon.diy/getting-started/updating/. It updates
+without breaking running work: hold new runs (`archon hold set`), wait until no run
+is live, update with the method Archon was installed with, update the packs and
+re-apply their bindings, check the install with `archon doctor` and `archon trigger
+check`, lift the hold (`archon hold lift`), and resume the runs that stopped. A
+release binary also needs its providers added again (`archon provider add <ids>`)
+and its forge plugin updated (`archon plugin update <id>`); the guide says when.
+
+Before updating to a given release, read that release's notes and the "Upgrading to
+<version>" page they link. It lists the breaking changes that need an action from
+the operator; do each one it names before lifting the hold.
 
 ## Project initialization for workflow authoring
 
