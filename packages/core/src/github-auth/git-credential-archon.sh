@@ -27,13 +27,15 @@
 action="$1"
 [ "$action" = "get" ] || exit 0
 
-# A process that holds an Archon git credential (a run, or Archon's own git) gets its GitHub
-# credential from Archon or not at all: on any failure git stops here (`quit=1`) instead of
-# asking a later helper, an askpass program or the terminal, any of which would answer as the
-# operator. A process without one (the operator's own shell) falls through as before.
+# A process Archon started or runs (a run, worktree setup, Archon's own git) has
+# ARCHON_GIT_CREDENTIAL set, empty when it holds no credential (setup, before its run binds
+# one). It gets its GitHub credential from Archon or not at all: on any failure git stops here
+# (`quit=1`) instead of asking a later helper, an askpass program or the terminal, any of which
+# would answer as the operator. A process where it is unset (the operator's own shell) falls
+# through as before.
 fail() {
   printf 'git-credential-archon: %s\n' "$1" >&2
-  [ -n "${ARCHON_GIT_CREDENTIAL:-}" ] && printf 'quit=1\n'
+  [ -n "${ARCHON_GIT_CREDENTIAL+set}" ] && printf 'quit=1\n'
   exit 0
 }
 

@@ -481,30 +481,96 @@ test.each([false, true])(
 );
 
 test.skipIf(process.platform === 'win32')(
-  "setup never holds the host's engine credential, so it reaches no repository through the source",
+  "App-mode setup git gets no token for any repository and never reaches the operator's credentials",
   async () => {
-    const keys = ['ARCHON_GIT_CREDENTIAL', GIT_CREDENTIAL_PORT_ENV, 'GITHUB_URL'];
+    const keys = [
+      'ARCHON_GIT_CREDENTIAL',
+      GIT_CREDENTIAL_PORT_ENV,
+      'GITHUB_URL',
+      'GIT_ASKPASS',
+      'GIT_CONFIG_GLOBAL',
+      'GIT_CONFIG_NOSYSTEM',
+      'GIT_CONFIG_PARAMETERS',
+    ];
     const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    // The operator's askpass program and global helper, which would answer as the operator.
+    const askpassMarker = join(root, 'askpass-asked');
+    const helperMarker = join(root, 'helper-asked');
+    await writeFile(join(root, 'askpass'), `#!/bin/sh\ntouch '${askpassMarker}'\necho operator\n`, {
+      mode: 0o755,
+    });
+    await writeFile(
+      join(root, 'operator.gitconfig'),
+      `[credential]\n\thelper = "!f() { touch '${helperMarker}'; echo username=operator; echo password=operator; }; f"\n`
+    );
+    Object.assign(process.env, {
+      GIT_ASKPASS: join(root, 'askpass'),
+      GIT_CONFIG_GLOBAL: join(root, 'operator.gitconfig'),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_PARAMETERS: '',
+    });
     delete process.env.GITHUB_URL;
     const { startGitCredentialSource } = await import('../github-auth/git-credential-source');
+    const { installCredentialHelperScript } = await import(
+      '../github-auth/credential-helper-install'
+    );
+    const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
     const getProjectToken = mock(async () => 'ghs_engine-reach');
     // A CLI or server process in App mode: it serves a source and holds the engine credential.
     const source = startGitCredentialSource(
       { getProjectToken },
       { getWorkflowRun: async () => null, getCodebase: async () => null }
     );
-    const helper = join(process.env.ARCHON_HOME ?? '', 'bin', 'git-credential-archon');
-    const ask = `printf 'protocol=https\\nhost=github.com\\npath=acme/outside.git\\n\\n' | '${helper}' get`;
+    // The worktree is a managed clone: Archon's helper is registered for the GitHub host.
+    const helper = installCredentialHelperScript();
+    expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
+    for (const [key, value] of [
+      ['credential.https://github.com.helper', credentialHelperCommand(helper)],
+      ['credential.https://github.com.useHttpPath', 'true'],
+    ])
+      expect(Bun.spawnSync(['git', '-C', root, 'config', key, value]).exitCode).toBe(0);
+    const appDeps = {
+      ...deps,
+      store: {
+        ...deps.store,
+        getCodebase: async () => ({
+          id: 'project',
+          name: 'acme/project',
+          repository_url: 'https://github.com/acme/project',
+          default_cwd: root,
+          kind: 'repo' as const,
+        }),
+      },
+      githubApp: {
+        resolveInstallationToken: async () => 'ghs_setup-start',
+        installCliShim: () => join(root, 'no-shim'),
+        folderHasTokenReach: async () => false,
+        installCredentialHelper: installCredentialHelperScript,
+      },
+    };
+    const fill = (path: string, out: string) =>
+      `printf 'protocol=https\\nhost=github.com\\npath=${path}\\n\\n' | git credential fill > ${out} 2>> fill-errors || true`;
     try {
       // The host's own git reaches a repository outside any run's project.
       // Async: the source answers from this process's event loop.
+      const ask = `printf 'protocol=https\\nhost=github.com\\npath=acme/outside.git\\n\\n' | '${helper}' get`;
       const host = Bun.spawn(['sh', '-c', ask], { env: process.env, stdout: 'pipe' });
       expect(await new Response(host.stdout).text()).toContain('password=ghs_engine-reach');
       getProjectToken.mockClear();
 
-      await createRunWorktreeSetupExecutor(deps, run, {})(input([`${ask} > setup-answer`]));
-      expect(await readFile(join(root, 'setup-answer'), 'utf8')).not.toContain('password=');
+      await createRunWorktreeSetupExecutor(
+        appDeps,
+        run,
+        {}
+      )(input([fill('acme/project.git', 'own'), fill('acme/outside.git', 'outside')]));
+      for (const out of ['own', 'outside'])
+        expect(await readFile(join(root, out), 'utf8')).not.toContain('password=');
+      expect(await readFile(join(root, 'fill-errors'), 'utf8')).toContain(
+        'git-credential-archon: no Archon git credential'
+      );
       expect(getProjectToken).not.toHaveBeenCalled();
+      expect(await Bun.file(askpassMarker).exists()).toBe(false);
+      expect(await Bun.file(helperMarker).exists()).toBe(false);
     } finally {
       source.stop();
       for (const key of keys) {

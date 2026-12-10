@@ -661,10 +661,12 @@ describe('installCredentialHelper', () => {
         expect(await Bun.file(askpassMarker).exists()).toBe(false);
         expect(await Bun.file(helperMarker).exists()).toBe(false);
 
-        // The same git without Archon's credential falls through, as in the operator's shell.
+        // The same git where ARCHON_GIT_CREDENTIAL is unset falls through, as in the
+        // operator's shell. (Set but empty is an Archon process without one: it stops.)
+        const { ARCHON_GIT_CREDENTIAL: _engine, ...operatorEnv } = env;
         const operator = Bun.spawn(
           ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],
-          { env: { ...env, ARCHON_GIT_CREDENTIAL: '' }, stdout: 'pipe', stderr: 'pipe' }
+          { env: operatorEnv, stdout: 'pipe', stderr: 'pipe' }
         );
         await operator.exited;
         expect(await Bun.file(askpassMarker).exists()).toBe(true);
