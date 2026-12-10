@@ -15,9 +15,6 @@ import './workflow-scope';
 // Load Archon env before command imports. loadCliEnv preserves inherited workflow
 // identity and prevents repository env from redirecting the user's stored gh login.
 import { loadCliEnv } from './load-cli-env';
-import { resolve } from 'path';
-import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
-import { refuseSourceCheckoutInstallKeys } from '@archon/paths/env-loader';
 import { SCHEDULE_LAUNCH_FLAG } from './triggers/schedule-launch-flag';
 import {
   captureDetachedInstallContext,
@@ -41,9 +38,6 @@ const inheritedInstallContext = hasDetachedRunConfigHandoff
   ? captureDetachedInstallContext()
   : undefined;
 const inheritedEnv = { ...process.env };
-// Run from source, the CLI refuses the Archon checkout env files the source server refuses,
-// so both read the Archon home and the GitHub App from the same install env.
-if (!BUNDLED_IS_BINARY) refuseSourceCheckoutInstallKeys(resolve(import.meta.dir, '..', '..', '..'));
 const forgeTrustedEnv = await loadCliEnv(process.cwd());
 // The detached parent sealed this payload with its effective install key. Repo
 // env still loads normally, but it cannot replace any input that derives the

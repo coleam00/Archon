@@ -1,5 +1,11 @@
 # Bun configuration for Remote Agentic Coding Platform
 
+# Bun processes started at the Archon checkout root load no dotenv files. Bun's autoload
+# would put the checkout's .env, .env.local and .env.<NODE_ENV> into the process before
+# Archon runs, where a value cannot be told apart from an export. The checkout's .env has
+# one reader, loadSourceCheckoutEnv in the server boot, which refuses install-only keys.
+env = false
+
 [test]
 # Only discover tests in packages/ - prevents finding duplicates in workspace/worktrees
 root = "./packages"

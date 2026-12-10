@@ -113,13 +113,15 @@ function stripDebuggerEnv(): void {
 }
 
 /**
- * The env files Bun auto-loads from `dir` that name keys, each with the key names it
- * names; never values. The single parser for which keys a directory's env files name.
+ * The env files in `cwd` that name keys, and the sorted key names; never values. The
+ * single source for what the guard strips: stripCwdEnv() and loadArchonEnv's debug
+ * record read it.
  */
-export function readEnvFileKeys(dir: string): { file: string; keys: string[] }[] {
-  const named: { file: string; keys: string[] }[] = [];
+export function readCwdEnvKeys(cwd: string): { files: string[]; keys: string[] } {
+  const keys = new Set<string>();
+  const files: string[] = [];
   for (const filename of BUN_AUTO_LOADED_ENV_FILES) {
-    const filepath = resolve(dir, filename);
+    const filepath = resolve(cwd, filename);
     // dotenv.config with processEnv:{} parses without writing to process.env.
     // quiet:true suppresses dotenv's `[dotenv@...] injecting env …` tip line —
     // which always reports (0) here because processEnv:{} is a throwaway object
@@ -130,26 +132,15 @@ export function readEnvFileKeys(dir: string): { file: string; keys: string[] }[]
       const code = (result.error as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT') {
         process.stderr.write(
-          `[archon] Warning: could not parse ${filepath} for its key names: ${result.error.message}\n`
+          `[archon] Warning: could not parse ${filepath} for CWD env stripping: ${result.error.message}\n`
         );
       }
       continue;
     }
-    const keys = Object.keys(result.parsed ?? {});
-    if (keys.length > 0) named.push({ file: filename, keys });
+    const parsedKeys = Object.keys(result.parsed ?? {});
+    if (parsedKeys.length === 0) continue;
+    files.push(filename);
+    for (const key of parsedKeys) keys.add(key);
   }
-  return named;
-}
-
-/**
- * The env files in `cwd` that name keys, and the sorted key names; never values. The
- * single source for what the guard strips: stripCwdEnv() and loadArchonEnv's debug
- * record read it.
- */
-export function readCwdEnvKeys(cwd: string): { files: string[]; keys: string[] } {
-  const named = readEnvFileKeys(cwd);
-  return {
-    files: named.map(({ file }) => file),
-    keys: [...new Set(named.flatMap(({ keys }) => keys))].sort(),
-  };
+  return { files, keys: [...keys].sort() };
 }
