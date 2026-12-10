@@ -874,6 +874,10 @@ describe('temporary failures at the dispatch boundary', () => {
       sleep: async ms => {
         waits.push(ms);
       },
+      waitForLimit: async ms => {
+        waits.push(ms);
+        return 'elapsed';
+      },
       ...options,
     });
     const requests = readFileSync(calls, 'utf8')
@@ -1034,6 +1038,25 @@ describe('temporary failures at the dispatch boundary', () => {
       expect(result.response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
       expect(calls).toBe(1);
       expect(waits).toEqual([]);
+    });
+
+    test('an interrupted wait answers the refusal with its reset and sends nothing again', async () => {
+      const told: unknown[] = [];
+      const { result, calls } = await temporary(view, 1, 'rate_limited', ['--retry-at', in30], {
+        now: () => now,
+        onLimitWait: async refused => {
+          told.push(refused);
+        },
+        waitForLimit: async () => 'interrupted',
+      });
+      expect(result.response).toMatchObject({
+        ok: false,
+        error: { kind: 'rate_limited', retryAt: in30 },
+      });
+      // The run was told of the wait; the answer is the refusal itself, not a waited attempt.
+      expect(told).toHaveLength(1);
+      expect(result.audit.limitWait).toBeUndefined();
+      expect(calls).toBe(1);
     });
 
     test('a second refusal is the answer, with no second wait', async () => {

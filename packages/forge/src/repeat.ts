@@ -65,11 +65,16 @@ export async function retryRead(
   }
 }
 
+/** How a rate-limit wait ended: it ran its length, or something stopped it first. */
+export type LimitWaitEnd = 'elapsed' | 'interrupted';
+
 /**
  * The answer to a call once any rate limit it hit is waited out: `first` itself, unless
  * `onLimitWait` is given and {@link limitWaitUntil} allows a resend. Then the refused
  * attempt is handed to `onLimitWait` before the wait (a wait it cannot record is not
  * taken), and the result of one resend is the answer: a second refusal waits no more.
+ * A wait that `waitForLimit` reports `interrupted` answers with `first`, the refusal, so
+ * a caller stopped mid-wait still gets the typed limit; nothing was sent twice.
  */
 export async function waitOutLimit<
   R extends { response: ForgeResponse; audit: z.infer<typeof forgeOperationAuditSchema> },
@@ -79,11 +84,11 @@ export async function waitOutLimit<
   options: {
     onLimitWait?: (refused: R['audit']) => Promise<void>;
     now?: () => number;
-    sleep?: (ms: number) => Promise<unknown>;
+    waitForLimit?: (ms: number) => Promise<LimitWaitEnd>;
   },
   resend: () => Promise<R>
 ): Promise<R> {
-  const { onLimitWait, now = Date.now, sleep = Bun.sleep } = options;
+  const { onLimitWait, now = Date.now, waitForLimit = sleepOut } = options;
   if (!onLimitWait) return first;
   const deadline = limitWaitUntil(request, first.response, now());
   if (deadline === undefined) return first;
@@ -94,6 +99,11 @@ export async function waitOutLimit<
     // loudly there (`archon forge` exits 2) when the record still cannot be written.
     return first;
   }
-  await sleep(Math.max(0, deadline - now()));
+  if ((await waitForLimit(Math.max(0, deadline - now()))) === 'interrupted') return first;
   return resend();
+}
+
+async function sleepOut(ms: number): Promise<LimitWaitEnd> {
+  await Bun.sleep(ms);
+  return 'elapsed';
 }
