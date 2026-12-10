@@ -11,6 +11,7 @@ import { runSubprocess } from '@archon/workflows/subprocess';
 import { WorktreePostCreateError, classifyIsolationError } from '@archon/isolation';
 import type { WorkflowEventInput } from '@archon/workflows/store';
 import type { WorktreeSetupInput } from '@archon/isolation';
+import type { IGitHubAppAuthProvider } from '../github-auth/types';
 
 /** The project's file config `env`; a test may add to it. */
 let fileEnv: Record<string, string> = {};
@@ -539,13 +540,25 @@ async function appModeSetup({
   );
   const { installGitHubCliShim } = await import('../github-auth/gh-shim-install');
   const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
+  const { registerGitHubAppAuthProvider } = await import('./store-adapter');
   const getProjectToken = mock(async () => 'ghs_engine-reach');
+  // App mode is the provider the engine registered, never anything the env carries.
+  registerGitHubAppAuthProvider(
+    appMode ? ({ getProjectToken } as unknown as IGitHubAppAuthProvider) : null
+  );
   const source = appMode
     ? startGitCredentialSource(
         { getProjectToken },
         { getWorkflowRun: async () => null, getCodebase: async () => null }
       )
     : undefined;
+  // Outside App mode, a stale source port and engine credential left in the env (from a
+  // launcher, or an earlier App-mode process) must not change setup's git.
+  if (!appMode)
+    Object.assign(process.env, {
+      [GIT_CREDENTIAL_PORT_ENV]: '9',
+      ARCHON_GIT_CREDENTIAL: 'engine.stale',
+    });
   const helper = installCredentialHelperScript();
   expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
   if (managedClone)
@@ -582,6 +595,7 @@ async function appModeSetup({
       `printf 'protocol=https\\nhost=github.com\\npath=${path}\\n\\n' | git credential fill > ${out} 2>> fill-errors || true`,
     restore: () => {
       source?.stop();
+      registerGitHubAppAuthProvider(null);
       for (const key of keys) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];
@@ -737,24 +751,11 @@ test.skipIf(process.platform === 'win32')(
         isPerUserGitHubEnabled: () => true,
         getUserGithubToken: async () => 'personal-setup-credential',
       };
-      const { resolveWorkflowGithubEnvironment } = await import(
-        '@archon/workflows/run-credential-env'
-      );
-      // Project config holding exactly the git settings the resolver selects for this user.
-      const selected = (
-        await resolveWorkflowGithubEnvironment(
-          connected,
-          'project',
-          'user',
-          {},
-          { unselectedGitHubGit: 'refuse' }
-        )
-      ).envVars?.GIT_CONFIG_PARAMETERS;
-      expect(selected).toBeString();
+      // Project config carries its own git settings in the channel the user's chain uses.
       await createRunWorktreeSetupExecutor(
         connected,
         { ...run, user_id: 'user' },
-        { envVars: { GIT_CONFIG_PARAMETERS: selected ?? '' } }
+        { envVars: { GIT_CONFIG_PARAMETERS: "'user.name=Project Fixture'" } }
       )(input([app.fill('acme/project.git', 'own')]));
       expect(await readFile(join(root, 'own'), 'utf8')).toContain(
         'password=personal-setup-credential'

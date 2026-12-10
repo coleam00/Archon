@@ -477,6 +477,11 @@ export function registerGitHubAppAuthProvider(provider: IGitHubAppAuthProvider |
   registeredGitHubAppAuthProvider = provider;
 }
 
+/** This process's GitHub App provider, or null when the engine runs without App auth. */
+export function registeredGitHubAppAuth(): IGitHubAppAuthProvider | null {
+  return registeredGitHubAppAuthProvider;
+}
+
 export function initializeWorkflowGitHubAppAuth(
   env: NodeJS.ProcessEnv = process.env
 ): IGitHubAppAuthProvider | null {

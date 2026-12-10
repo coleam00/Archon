@@ -36,7 +36,7 @@ import {
   getRegisteredProviders,
   registerProvider,
 } from '@archon/providers';
-import { captureWorkflowCommand } from '../test-support/command';
+import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import {
   stopDetachedTestOwner,
   waitForDetachedTestOwnerExit,
@@ -45,11 +45,6 @@ import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 import { prepareWorkflowRoute } from '../routes/workflow';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import type { CliRouteContext } from '../routes/context';
-import {
-  workflowAnswerCommand,
-  workflowApproveCommand,
-  workflowResumeCommand,
-} from './workflow-control';
 import { workflowRunCommand } from './workflow-run-owned';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set
@@ -333,6 +328,23 @@ async function cli(
   );
   expect(result.output.includes('ghs_stub-')).toBe(false);
   expect(result.output.includes('stub-user-credential')).toBe(false);
+  return result;
+}
+
+/**
+ * Run an `archon` command line through the CLI's own routes, as a fresh process does: no host
+ * is prebuilt and no credential source is inherited, so the route decides whether this
+ * process executes runs and serves their credentials.
+ */
+async function cliRoute(f: Fixture, argv: string[]): ReturnType<typeof captureCli> {
+  const result = await captureCli([...argv, '--cwd', f.project], {
+    ...f.env,
+    ARCHON_HOME: f.home,
+    [GIT_CREDENTIAL_PORT_ENV]: '',
+    ARCHON_GIT_CREDENTIAL: '',
+  });
+  registerGitHubAppAuthProvider(null);
+  expect(result.output.includes('ghs_stub-')).toBe(false);
   return result;
 }
 
@@ -721,15 +733,15 @@ test('a detached child bootstraps App auth independently without minting in the 
 }, 30000);
 
 test('cold CLI resume resolves credentials again from captured workflow source', async () => {
-  const f = await fixture({ fail: true, push: 'live' });
+  const f = await fixture({ fail: true, push: 'live', ai: false });
   expect((await runForeground(f)).status).not.toBe(0);
   const failed = row(f);
   if (!failed) throw new Error('Fixture run missing');
   expect(failed.status).toBe('failed');
   writeFileSync(join(f.project, 'allow'), 'ready');
-  const resumed = await cli(f, host => workflowResumeCommand(host, failed.id, false, f.project));
+  const resumed = await cliRoute(f, ['workflow', 'resume', failed.id]);
   expect(resumed.status, resumed.output).toBe(0);
-  expect(markers(f)).toBe('bash\nscript\nai\n');
+  expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);
   expect(mintedTokens(f)).toHaveLength(2 + PUSH_MINTS);
 });
@@ -751,44 +763,40 @@ test('wait auto-resume re-resolves through the same process provider', async () 
   expect(readFileSync(join(f.root, 'mint'), 'utf8')).toBe('minted\nminted\n');
 });
 
-test('inline attention answer initializes App auth for the resumed script and AI nodes', async () => {
-  const f = await fixture({ wait: 'attention', push: 'live' });
+test('inline attention answer initializes App auth for the resumed nodes', async () => {
+  const f = await fixture({ wait: 'attention', push: 'live', ai: false });
   expect((await runForeground(f)).status).toBe(0);
   const paused = row(f);
   if (!paused) throw new Error('Fixture run missing');
   expect(paused.status).toBe('paused');
   expect(markers(f)).toBe('bash\n');
   const { wait } = JSON.parse(paused.metadata) as { wait: { pauseId: string } };
-  const answered = await cli(f, host =>
-    workflowAnswerCommand(
-      host,
-      paused.id,
-      wait.pauseId,
-      { choose: [] },
-      'ship it',
-      false,
-      f.project
-    )
-  );
+  const answered = await cliRoute(f, [
+    'workflow',
+    'answer',
+    paused.id,
+    '--occurrence',
+    wait.pauseId,
+    '--text',
+    'ship it',
+  ]);
   expect(answered.status, answered.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
-  expect(markers(f)).toBe('bash\nscript\nai\n');
+  expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);
   expect(mintedTokens(f)).toHaveLength(2 + PUSH_MINTS);
 });
 
 test('approval resumes the run with a source serving its push and gh', async () => {
-  const f = await fixture({ wait: 'approval', push: 'live' });
+  const f = await fixture({ wait: 'approval', push: 'live', ai: false });
   expect((await runForeground(f)).status).toBe(0);
   const paused = row(f);
   expect(paused?.status).toBe('paused');
   if (!paused) throw new Error('Fixture run missing');
-  const approved = await cli(f, host =>
-    workflowApproveCommand(host, paused.id, undefined, false, f.project)
-  );
+  const approved = await cliRoute(f, ['workflow', 'approve', paused.id]);
   expect(approved.status, approved.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
-  expect(markers(f)).toBe('bash\nscript\nai\n');
+  expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);
 });
 

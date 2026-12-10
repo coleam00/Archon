@@ -408,6 +408,7 @@ const credentialRun = {
   status: 'running',
 };
 mock.module('@archon/core/workflows/store-adapter', () => ({
+  registeredGitHubAppAuth: () => null,
   createWorkflowStore: () => ({
     getWorkflowRun: async (runId: string) =>
       runId === credentialRun.id

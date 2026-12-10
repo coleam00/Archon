@@ -12,7 +12,6 @@ import {
 } from '@archon/isolation';
 import { resolveBashPath } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import {
   collectCredentialValues,
@@ -68,12 +67,17 @@ interface SetupCommandIdentity {
  * Standalone setup belongs to no run, so no identity was selected for it, and it holds no
  * Archon git credential (`runSubprocess` empties it): the helper refuses and stops git, which
  * then never reaches an inherited helper or askpass program that would answer as the
- * operator. The reset is appended to any Git settings the environment carries, which stay. A
- * process serving the credential source is in App mode; outside it setup's git is unchanged.
- * A run's setup gets its helpers from `resolveWorkflowGithubEnvironment` (`'refuse'`) instead.
+ * operator. The reset is appended to any Git settings the environment carries, which stay.
+ * App mode is the engine's own choice, the GitHub App provider this process registered, never
+ * anything the environment carries; outside it setup's git is unchanged. A run's setup gets
+ * its helpers from `resolveWorkflowGithubEnvironment` (`'refuse'`) instead.
  */
-function standaloneSetupGitEnvironment(environment: WorkflowEnvironment): WorkflowEnvironment {
-  if (!process.env[GIT_CREDENTIAL_PORT_ENV]) return environment;
+async function standaloneSetupGitEnvironment(
+  environment: WorkflowEnvironment
+): Promise<WorkflowEnvironment> {
+  // Loaded on call, so importing setup does not load the store adapter and its database modules.
+  const { registeredGitHubAppAuth } = await import('./store-adapter');
+  if (!registeredGitHubAppAuth()) return environment;
   const helperEnv = archonCredentialHelperEnv(installCredentialHelperScript(), {
     ...process.env,
     ...environment.envVars,
@@ -277,7 +281,7 @@ export const executeStandaloneWorktreeSetup: WorktreeSetupExecutor = async input
   const managed = await getCodebaseEnvVars(input.codebaseId);
   const log = createLogger('isolation.worktree-setup');
   await createSetupExecutor(
-    standaloneSetupGitEnvironment({
+    await standaloneSetupGitEnvironment({
       envVars: { ...config.envVars, ...managed },
       protectedCredentialValues: Object.values(managed),
     }),
