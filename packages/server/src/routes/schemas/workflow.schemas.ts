@@ -683,7 +683,9 @@ export const withdrawAttentionItemBodySchema = z
  * POST /api/attention/answer and /api/attention/withdraw response. `settled` is set when
  * the write closed the last open ask of its set, and `nothingStarted` when that settlement
  * started no trigger binding; `unchanged` when the item already had
- * this answer or was already withdrawn; `runId` names the paused run an answer went to.
+ * this answer or was already withdrawn; `runId` names the paused run an answer went to,
+ * and `message` says what that run does next: it continues on its own, or the command
+ * that resumes it.
  */
 export const attentionItemActionResponseSchema = z
   .object({
@@ -695,6 +697,7 @@ export const attentionItemActionResponseSchema = z
     runId: z.string().optional(),
     continues: z.boolean().optional(),
     cancelled: z.boolean().optional(),
+    message: z.string().optional(),
   })
   .openapi('AttentionItemActionResponse');
 

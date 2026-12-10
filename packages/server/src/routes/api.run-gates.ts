@@ -148,9 +148,17 @@ const answerWorkflowRunRoute = createRoute({
  * started the run. Anything else needs a manual resume.
  */
 function continuationNotice(run: WorkflowRun): string {
-  return continuablePause(run) !== undefined
+  return answeredRunNotice(run.id, continuablePause(run) !== undefined);
+}
+
+/**
+ * What an answered run does next, for a reply: it continues on its own, or the operator
+ * resumes it from the CLI (a container run, which no server host can restart).
+ */
+export function answeredRunNotice(runId: string, continues: boolean): string {
+  return continues
     ? 'The run continues on its own.'
-    : `Run \`archon workflow resume ${run.id}\` from the CLI to continue it.`;
+    : `Run \`archon workflow resume ${runId}\` from the CLI to continue it.`;
 }
 
 /**

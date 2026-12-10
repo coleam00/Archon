@@ -74,7 +74,7 @@ bun run cli workflow answer <run-id> --occurrence <id> --choose apply    # apply
 bun run cli workflow answer <run-id> --occurrence <id> --choose discard  # discard the overlay, live root untouched, complete
 ```
 
-The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed only after the run completes. A resume with no answer recorded inspects the overlay again and raises a fresh wait; it never applies without one.
+The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed only after the run completes. `archon workflow resume <run-id>` before an answer is refused and tells you to answer first, so nothing is applied without a decision.
 
 Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The wait is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the summary. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 

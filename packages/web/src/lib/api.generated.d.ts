@@ -8832,6 +8832,7 @@ export interface components {
       runId?: string;
       continues?: boolean;
       cancelled?: boolean;
+      message?: string;
     };
     AnswerAttentionItemBody: {
       ref: string;

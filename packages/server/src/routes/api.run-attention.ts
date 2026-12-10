@@ -54,6 +54,7 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 import { toApiDashboardWorkflowRun } from './api-serializers';
+import { answeredRunNotice } from './api.run-gates';
 import {
   answerAttentionItemBodySchema,
   attentionItemActionResponseSchema,
@@ -342,6 +343,9 @@ function answerReply(ref: string, result: AttentionItemAnswerResult): AttentionI
           runId: result.item.run.id,
           continues: result.continues,
           cancelled: result.cancelled,
+          ...(result.cancelled
+            ? {}
+            : { message: answeredRunNotice(result.item.run.id, result.continues) }),
         },
       };
     case 'unknown':

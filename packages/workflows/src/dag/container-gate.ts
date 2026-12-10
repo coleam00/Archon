@@ -256,8 +256,9 @@ function recordedWriteBackDecision(
  *  - `discarded` — the overlay was discarded (a resume after discard). Complete.
  *  - `skipped`   — empty diff; nothing to apply. Complete normally.
  *
- * A resume with no recorded decision (a bare `workflow resume`) inspects the overlay
- * again and raises a fresh wait, so the live root is never touched without one.
+ * Reaching here with no recorded decision (the resume operation refuses an unanswered
+ * wait, so only an engine re-entry does) inspects the overlay again and raises a fresh
+ * wait, so the live root is never touched without one.
  */
 export async function runContainerWriteBackGate(
   deps: WorkflowDeps,

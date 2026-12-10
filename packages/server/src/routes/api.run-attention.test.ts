@@ -1029,6 +1029,22 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
     return { status: response.status, body: await response.text() };
   };
 
+  test('an answer to a container run names the CLI resume that continues it', async () => {
+    const run = pausedAt({});
+    const container = { ...run, metadata: { ...run.metadata, isolation: 'container' } };
+    try {
+      const answered = await answer(container, { choose: ['merge'] });
+      expect(answered.status).toBe(200);
+      expect(JSON.parse(answered.body)).toMatchObject({
+        runId: run.id,
+        continues: false,
+        message: expect.stringContaining(`archon workflow resume ${run.id}`),
+      });
+    } finally {
+      mockGetWorkflowRun.mockReset();
+    }
+  });
+
   test('an answer the wait does not declare is 400 and is not recorded', async () => {
     const calls = mockAnswerAttentionWait.mock.calls.length;
     try {

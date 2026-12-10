@@ -24,7 +24,7 @@ import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
-import { workflowAnswerCommand } from './workflow-control';
+import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
@@ -373,6 +373,60 @@ test.each(['apply', 'discard'] as const)(
     });
   }
 );
+
+test.each(['apply', 'discard'] as const)(
+  'a remote %s answer is recorded with the volume kept, and a CLI resume settles it once',
+  async decision => {
+    await fixture(async f => {
+      const { run, wait } = await f.launchToWriteBack();
+      const host = await f.restarted();
+      // What the HTTP, Web and chat routes call: the shared answer operation, API origin.
+      await host.operations.answerWorkflow(
+        run.id,
+        { choose: [decision] },
+        { kind: 'operator' },
+        { via: 'api' }
+      );
+      const answered = await host.deps.store.getWorkflowRun(run.id);
+      expect(answered?.status).toBe('paused');
+      expect(answered?.metadata.pending_writeback).toEqual({ envId: f.envId });
+      expect(answered?.metadata.wait).toMatchObject({
+        pauseId: wait.pauseId,
+        answer: { decision },
+        answeredVia: 'api',
+      });
+      expect(f.apply).not.toHaveBeenCalled();
+      expect(f.discard).not.toHaveBeenCalled();
+      expect(f.destroy).not.toHaveBeenCalled();
+
+      expect(await workflowResumeCommand(host, run.id)).toBe(0);
+      const done = await host.deps.store.getWorkflowRun(run.id);
+      expect(done?.status).toBe('completed');
+      expect(done?.metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'apply' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'discard' ? 1 : 0);
+      expect(f.destroy).toHaveBeenCalledTimes(1);
+    });
+  }
+);
+
+test('a failed apply after an answered write-back wait fails the run and keeps the overlay', async () => {
+  await fixture(async f => {
+    const { run, wait } = await f.launchToWriteBack();
+    f.apply.mockRejectedValueOnce(new Error('cp: No space left on device'));
+    const host = await f.restarted();
+    await expect(
+      workflowAnswerCommand(host, run.id, wait.pauseId, { choose: ['apply'] }, undefined)
+    ).rejects.toThrow();
+    const failed = await host.deps.store.getWorkflowRun(run.id);
+    expect(failed?.status).toBe('failed');
+    expect(failed?.metadata.pending_writeback).toEqual({ envId: f.envId });
+    expect(failed?.metadata.writeback_resolved).toBeUndefined();
+    expect(f.apply).toHaveBeenCalledTimes(1);
+    // The overlay volume is the only copy of the unapplied changes.
+    expect(f.destroy).not.toHaveBeenCalled();
+  });
+});
 
 test.each(['restart', 'credentials'] as const)(
   '%s rejection fails the run, preserves decisions and overlay and permits retry',
