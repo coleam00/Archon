@@ -379,6 +379,7 @@ export function aiNodeEnvironment(
 ): Record<string, string> {
   return buildAiNodeEnvironment(
     execution,
+    ctx.artifactsDir,
     hostCliEnvironment(ctx.execContext, ctx.config.envVars ?? {}),
     // The engine's own home: project env cannot move the install a node acts on.
     agentArchonHomeEnv()
