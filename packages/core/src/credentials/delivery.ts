@@ -175,92 +175,114 @@ export type SaveRotation = (
 ) => Promise<void>;
 type OAuthUserCredential = Extract<UserCredential, { kind: 'oauth' }>;
 
-/** One stored credential, checked and translated once for every destination. */
-interface Resolved {
+/** One stored credential under its vendor: the grant every destination is projected from. */
+interface Current {
   vendor: string;
-  kind: ResolvedCredential['kind'];
-  env: Record<string, string>;
-  credential: UserCredential;
+  cred: ResolvedCredential;
 }
+
+/** What one destination's requests carry; filled in place, so a rotation reaches them. */
+type Projection = { env: Record<string, string>; userCredentials: UserCredential[] };
 
 /**
  * What `creds` deliver to each of the `destinations` (the agent providers a request
  * reaches). Each credential goes only to a destination whose catalog consumes it: as
  * request data for Pi, which authenticates from it in memory, and as env for every other
- * provider. Selecting which credentials to deliver is the caller's policy. `saveRotation`
- * saves a grant a provider rotated during a request (`providerRotationSaver`). Throws when
- * one cannot be delivered; the message names the vendor, never a value.
+ * provider. Selecting which credentials to deliver is the caller's policy. Throws when one
+ * cannot be delivered; the message names the vendor, never a value.
+ *
+ * A delivery is reused by every request it reaches (each node of a workflow run), and a
+ * refresh can invalidate the grant it replaced. So it holds one current grant per vendor
+ * and projects every destination from it: a grant Pi rotates is saved as the user's stored
+ * credential (`saveRotation`, see `providerRotationSaver`), becomes the vendor's current
+ * grant, and every later request, Pi's or another provider's, carries it.
  */
 export function deliverUserCredentials(
   creds: readonly { provider: string; cred: ResolvedCredential }[],
   destinations: readonly string[],
   saveRotation?: SaveRotation
 ): CredentialDelivery {
-  const resolved: Resolved[] = creds.map(({ provider, cred }) => {
-    const vendor = normalizeCredentialVendor(provider);
-    // Throws for a credential no destination can be given, whichever destinations ask.
-    const { env } = deliverCredential(vendor, cred);
-    return { vendor, kind: cred.kind, env, credential: asUserCredential(vendor, cred) };
-  });
+  const current: Current[] = creds.map(({ provider, cred }) => ({
+    vendor: normalizeCredentialVendor(provider),
+    cred,
+  }));
+  // Throws for a credential no destination can be given, whichever destinations ask.
+  for (const { vendor, cred } of current) deliverCredential(vendor, cred);
+  const projections = new Map<string, Projection>();
+  const project = (): void => {
+    for (const [destination, projection] of projections)
+      projectInto(projection, destination, current);
+  };
   const providers: Record<string, UserCredentialDelivery> = {};
   for (const destination of destinations) {
-    const delivery = destinationDelivery(destination, resolved, saveRotation);
-    if (delivery) providers[destination] = delivery;
+    const projection: Projection = { env: {}, userCredentials: [] };
+    if (!projectInto(projection, destination, current)) continue;
+    projections.set(destination, projection);
+    providers[destination] =
+      destination === piDescriptor.id && saveRotation
+        ? { ...projection, onRotated: rotate(current, saveRotation, project) }
+        : projection;
   }
   const protectedValues = new Set([
     ...creds.flatMap(({ cred }) => (cred.kind === 'oauth' ? [cred.oauthApiKey] : [])),
-    ...userCredentialSecretValues(resolved.map(entry => entry.credential)),
+    ...userCredentialSecretValues(current.map(entry => asUserCredential(entry.vendor, entry.cred))),
   ]);
   return { providers, protectedValues: [...protectedValues] };
 }
 
-/** What one destination receives of `resolved`, or nothing when it consumes none of it. */
-function destinationDelivery(
+/**
+ * Fill `projection` in place with what `destination` receives of `current`. Returns false
+ * when it consumes none of it.
+ */
+function projectInto(
+  projection: Projection,
   destination: string,
-  resolved: readonly Resolved[],
-  saveRotation: SaveRotation | undefined
-): UserCredentialDelivery | undefined {
+  current: readonly Current[]
+): boolean {
   const catalog = getRegistration(destination).credentials;
-  const consumed = resolved.filter(entry =>
-    consumesStoredCredential(catalog, entry.vendor, entry.kind)
+  const consumed = current.filter(entry =>
+    consumesStoredCredential(catalog, entry.vendor, entry.cred.kind)
   );
-  if (consumed.length === 0) return undefined;
-  if (destination !== piDescriptor.id) {
-    return { env: Object.assign({}, ...consumed.map(entry => entry.env)), userCredentials: [] };
+  for (const key of Object.keys(projection.env)) delete projection.env[key];
+  projection.userCredentials.length = 0;
+  for (const { vendor, cred } of consumed) {
+    const { env } = deliverCredential(vendor, cred);
+    if (destination === piDescriptor.id)
+      projection.userCredentials.push(asUserCredential(vendor, cred));
+    else Object.assign(projection.env, env);
   }
-  const userCredentials = consumed.map(entry => entry.credential);
-  return {
-    env: {},
-    userCredentials,
-    ...(saveRotation ? { onRotated: keepCurrent(userCredentials, saveRotation) } : {}),
-  };
+  return consumed.length > 0;
 }
 
-/**
- * A delivery is reused by every request it reaches (each node of a workflow run), and a
- * refresh can invalidate the grant it replaced. So a rotation is saved as the user's stored
- * credential and then replaces the delivery's own grant: a later request carries the new
- * one, not the grant the vendor already spent.
- */
-function keepCurrent(
-  userCredentials: UserCredential[],
-  saveRotation: SaveRotation
+/** Saves a rotated grant, makes it the vendor's current grant and projects it everywhere. */
+function rotate(
+  current: Current[],
+  saveRotation: SaveRotation,
+  project: () => void
 ): NonNullable<UserCredentialDelivery['onRotated']> {
   return async rotated => {
     const vendor = normalizeCredentialVendor(rotated.vendor);
-    const index = userCredentials.findIndex(
-      credential => credential.vendor === vendor && credential.kind === 'oauth'
-    );
-    const previous = userCredentials[index];
-    if (previous?.kind !== 'oauth' || rotated.kind !== 'oauth') {
+    const entry = current.find(candidate => candidate.vendor === vendor);
+    if (entry?.cred.kind !== 'oauth' || rotated.kind !== 'oauth') {
       throw new Error(`A provider rotated a '${vendor}' credential this delivery did not hold.`);
     }
+    const previous: OAuthUserCredential = {
+      vendor,
+      kind: 'oauth',
+      grant: jsonGrant(entry.cred.rawCreds),
+    };
     // Fields the provider does not return, such as the OIDC token, keep their values.
     const next: OAuthUserCredential = {
       ...previous,
       grant: { ...previous.grant, ...rotated.grant },
     };
     await saveRotation(previous, next);
-    userCredentials[index] = next;
+    const access = next.grant.access;
+    entry.cred = {
+      kind: 'oauth',
+      oauthApiKey: typeof access === 'string' ? access : entry.cred.oauthApiKey,
+      rawCreds: next.grant,
+    };
+    project();
   };
 }

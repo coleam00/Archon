@@ -13,8 +13,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { withUserCredentials } from '@archon/provider-contract';
+import { type SendQueryOptions, withUserCredentials } from '@archon/provider-contract';
 import { PiProvider } from '@archon/providers/community/pi';
+import { CODEX_CREDENTIAL_ENV } from '@archon/providers';
 import { registerInProcessProviders } from '@archon/providers/in-process';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
 import { deliverUserCredentials } from './delivery';
@@ -63,6 +64,10 @@ const backend = Bun.serve({
   },
 });
 
+// Shared by every test, so each also runs alone.
+registerInProcessProviders();
+await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', ['u-1']);
+
 afterAll(async () => {
   void backend.stop(true);
   for (const [key, value] of Object.entries(saved)) {
@@ -73,8 +78,7 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-test('a grant Pi rotates reaches the next node of the run and the stored connection the next turn refreshes', async () => {
-  registerInProcessProviders();
+test('a grant Pi rotates reaches the later Pi and Codex nodes of the run and the stored connection the next turn refreshes', async () => {
   await mkdir(join(root, 'pi-agent'), { recursive: true });
   // Pi's openai-codex backend, where a ChatGPT subscription runs, points at the stub.
   await writeFile(
@@ -89,7 +93,6 @@ test('a grant Pi rotates reaches the next node of the run and the stored connect
       },
     })
   );
-  await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', ['u-1']);
   const start = Date.now();
   let now = start;
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
@@ -129,11 +132,15 @@ test('a grant Pi rotates reaches the next node of the run and the stored connect
     const first = await keys.getDecryptedProviderCredential('u-1', 'openai');
     if (first.state !== 'usable') throw new Error(`turn 1 credential is ${first.state}`);
     const delivered = [{ provider: 'openai', cred: first.credential }];
+    // One run with Pi and Codex nodes: Pi gets the grant as data, Codex as env.
     const delivery = deliverUserCredentials(
       delivered,
-      ['pi'],
+      ['pi', 'codex'],
       keys.providerRotationSaver('u-1', delivered)
     );
+    const runEnv: Record<string, string> = { RUN_MARKER: 'run' };
+    const codexRequest = () => withUserCredentials({ env: runEnv }, delivery.providers.codex);
+    expect(codexRequest().env?.[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(access('access-1'));
     // Each request built from the delivery, as each node of a workflow run is built.
     const runPi = async (): Promise<unknown> => {
       const chunks: { type: string }[] = [];
@@ -141,7 +148,7 @@ test('a grant Pi rotates reaches the next node of the run and the stored connect
         'hi',
         root,
         undefined,
-        withUserCredentials({ model: 'openai-codex/m1' }, delivery.providers.pi)
+        withUserCredentials({ model: 'openai-codex/m1', env: runEnv }, delivery.providers.pi)
       ))
         chunks.push(chunk);
       return chunks.find(chunk => chunk.type === 'result');
@@ -155,6 +162,17 @@ test('a grant Pi rotates reaches the next node of the run and the stored connect
     now += 2 * 3_600_000;
     expect(await runPi()).toMatchObject({ type: 'result', stopReason: 'end_turn' });
     expect(used).toEqual(['refresh-1', 'refresh-2']);
+
+    // A Codex node after them carries the grant Pi rotated last: Codex does not refresh,
+    // so the spent one would fail. The token reaches only Codex's request: not Pi's
+    // request env, and not the run env every shell, script and script tool reads.
+    const codex = codexRequest();
+    expect(codex.env?.[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(access('access-3'));
+    expect(codex.env?.[CODEX_CREDENTIAL_ENV.chatgptAccountId]).toBe('acct-1');
+    const pi = withUserCredentials<SendQueryOptions>({ env: runEnv }, delivery.providers.pi);
+    expect(pi.userCredentials).toMatchObject([{ grant: { access: access('access-3') } }]);
+    for (const env of [pi.env, runEnv])
+      expect(JSON.stringify(env)).not.toContain(access('access-3'));
 
     // Turn 2: the stored grant is the one Pi rotated last. Once it expires too, core
     // refreshes it with the refresh token Pi was issued.
