@@ -117,3 +117,10 @@ test('a home with no database yet is read as empty and left without one', async 
   await closeDatabase();
   await expect(Bun.file(join(root, 'home', 'archon.db')).exists()).resolves.toBe(false);
 });
+
+test('a trigger file that does not read refuses discovery instead of being skipped', async () => {
+  await bindPack(join(root, 'pack'), join(root, 'project'));
+  await writeFile(join(root, 'home', 'triggers', 'broken.json'), 'not json');
+  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  await expect(deps.discoverSources()).rejects.toThrow('broken.json');
+});

@@ -99,7 +99,9 @@ export function readServices(): Restart[] {
 }
 
 async function discoverSources(): Promise<WorkflowSource[]> {
-  const bindings = await readOnBindings(getTriggersPath());
+  const { bindings, unread } = await readOnBindings(getTriggersPath());
+  // A file that does not read may name a pack source; preflight refuses rather than skip it.
+  if (unread.length > 0) throw new Error(unread.map(({ reason }) => reason).join('; '));
   return bindings.flatMap(({ binding }) =>
     binding.launch.discoveryCwd
       ? [{ source: binding.launch.discoveryCwd, cwd: binding.launch.cwd }]
