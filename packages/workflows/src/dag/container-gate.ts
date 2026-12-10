@@ -233,7 +233,7 @@ export async function runContainerWriteBackGate(
   // RESUME after the gate was raised. Decide STRICTLY on THIS gate's own resolution
   // (`metadata.approval.resolved` for the `type:'writeback'` context) — NEVER the
   // run-wide `approval_response` (a stale value from an earlier mid-DAG approval node
-  // would auto-apply) and NEVER "anything but rejected" (a plain `/workflow resume`
+  // would auto-apply) and NEVER "anything but rejected" (a plain `archon workflow resume`
   // carries no decision → must not apply). Unresolved ⇒ FAIL CLOSED (re-pause).
   if (pending && isWriteBackGate) {
     if (approval.resolved === 'approved') {
@@ -243,7 +243,7 @@ export async function runContainerWriteBackGate(
       return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
     }
     // FAIL CLOSED: a resume reached the still-open gate with no decision (e.g. a bare
-    // `/workflow resume`). Re-raise the gate rather than touching the live root. The
+    // `archon workflow resume`). Re-raise the gate rather than touching the live root. The
     // overlay is inspected again rather than read from an earlier pause, so the gate
     // always shows what this binary's apply would do.
     getLog().warn({ runId }, 'dag.writeback_resume_unresolved_repause');

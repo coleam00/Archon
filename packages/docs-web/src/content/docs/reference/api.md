@@ -300,7 +300,7 @@ curl 'http://localhost:3090/api/workflows/archon-investigate?cwd=/path/to/projec
 Query parameters:
 - `cwd` (required) -- A path inside a registered project; the lookup reads that project's root
 
-Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the file's parsed definition in `workflow` (includes as written and no execution plan; the list serves a display summary, with each node's closed kind), the YAML mapping as written in `authored`, and in `filename` the file it was read from. For a project or home workflow, `filename` is a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`); for a workflow Archon ships, it is the bare file name (`<file>.yaml`) and `source` is `"bundled"`, also in Archon's own source checkout, where the shipped packs sit in the project's workflow folder. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
+Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the file's parsed definition in `workflow` (includes as written and no execution plan; the list serves a display summary, with each node's closed kind), the YAML mapping as written in `authored`, and in `filename` the file it was read from. For a project or home workflow, `filename` is a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/[<group>/]<workflow>/<file>.yaml`); for a workflow Archon ships, it is the bare file name (`<file>.yaml`) and `source` is `"bundled"`, also in Archon's own source checkout, where the shipped packs sit in the project's workflow folder. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
 
 #### Validate a Workflow
 
@@ -423,8 +423,8 @@ If the conversation holds a run of the same workflow it would continue, or sever
 list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
 writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
-runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
-retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
+runs: resume one with `archon workflow resume <id>`, abandon it with `archon workflow abandon <id>`
+(or the run's controls in the Web UI) before retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
 resume, a failed run or one an operator paused, the declaration starts a fresh run and leaves that run
 as it is. A failed run can itself be the target, since it is terminal; a paused one cannot, so declare
 a different terminal run. An accepted fresh supersede records the replaced run ID in

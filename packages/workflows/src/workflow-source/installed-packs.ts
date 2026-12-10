@@ -175,7 +175,7 @@ async function listCapturedPacks(
 }
 
 /**
- * The directory of one packaged workflow (`<pack>/<workflow>/`) under `roots`, or null
+ * The directory of one packaged workflow (`<pack>/[<group>/]<workflow>/`) under `roots`, or null
  * when its scope has no source here. Command, script and validation lookups all map a
  * resource owner to disk through this, so a new scope is added in one place.
  */

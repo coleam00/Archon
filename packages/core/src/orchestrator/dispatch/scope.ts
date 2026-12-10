@@ -106,8 +106,8 @@ export function createDispatchScope(target: DispatchTarget): DispatchScope {
     isolationHints: target.isolationHints,
     source: target.source,
     options: target.options,
-    userMessage: request.kind === 'resume' ? request.run.user_message : request.args,
-    parseWarnings: request.kind === 'start' ? request.parseWarnings : undefined,
+    userMessage: request.args,
+    parseWarnings: request.parseWarnings,
     runCwd: conversation.cwd ?? codebase.default_cwd,
     codebaseBaseBranch,
     // Shared across every dispatch of this request.

@@ -78,6 +78,8 @@
     "./deps": "./src/deps.ts",
     "./event-emitter": "./src/event-emitter.ts",
     "./workflow-discovery": "./src/workflow-discovery.ts",
+    "./pack-layout": "./src/workflow-discovery/pack-layout.ts",
+    "./workflow-files": "./src/workflow-discovery/files.ts",
     "./workflow-source": "./src/workflow-source.ts",
     "./model-validation": "./src/model-validation.ts",
     "./run-config": "./src/run-config.ts",

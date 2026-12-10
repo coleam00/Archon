@@ -5,11 +5,7 @@
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 
-import {
-  INVOKE_WORKFLOW_SCHEMA,
-  REGISTER_PROJECT_SCHEMA,
-  REPORT_WORKFLOW_NO_MATCH_TOOL_NAME,
-} from './chat-tools';
+import { INVOKE_WORKFLOW_SCHEMA, REGISTER_PROJECT_SCHEMA } from './chat-tools';
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
@@ -123,12 +119,11 @@ export interface PausedGateContext {
    */
   run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'status' | 'metadata'>;
   /**
-   * This turn actually has a route to the approve/reject verbs — i.e. the
-   * conversation is project-scoped, which is what gates both the `manage_run`
-   * tool and the CLI-pointer section. Default `true`. When false the section
-   * must not tell the agent to resolve the gate itself; the routes it would name
-   * are not wired, and handing out instructions for an absent tool is the same
-   * dishonesty this issue removed.
+   * This turn has a route to answer the gate — i.e. the conversation is
+   * project-scoped, which is what gates the CLI-pointer section. Default `true`.
+   * When false the section must not tell the agent to resolve the gate itself;
+   * handing out instructions for a route that is not wired is the same dishonesty
+   * this issue removed.
    */
   agentCanResolve?: boolean;
   /**
@@ -145,7 +140,7 @@ const PAUSED_GATE_HEADER = '## Paused Approval Gate\n\n';
  *
  * This is the ONLY thing that tells the chat agent a gate is open. It states the
  * facts of the gate and the decision policy; it does NOT name a tool, because the
- * verbs reach different providers by different routes (the `manage_run` native
+ * answer reaches different providers by different routes (the `attention` native
  * tool on Claude/Codex/Pi, the `archon workflow approve|reject` CLI section on the
  * others). Both routes are described elsewhere in the same prompt.
  *
@@ -271,9 +266,8 @@ function formatAwaitingResponse(
     '\n\nWhat the run is asking:\n\n' +
     `> ${attention.message.replace(/\n/g, '\n> ')}\n\n`;
 
-  // No project is attached, so neither the `manage_run` tool nor the CLI-pointer
-  // section is present this turn. Relay the gate rather than instructing the
-  // agent to use verbs it does not have.
+  // No project is attached, so the CLI-pointer section is not present this turn.
+  // Relay the gate rather than instructing the agent to use verbs it may not have.
   if (gate.agentCanResolve === false) {
     return (
       preamble +
@@ -292,13 +286,13 @@ function formatAwaitingResponse(
       'decision but CANNOT continue the run from here — only the CLI can rewire the ' +
       `container. Tell the user to finish it with \`archon workflow resume ${runId}\` ` +
       'from the CLI in the same project.'
-    : 'Resolving the gate also continues the run — there is no separate resume step.';
+    : 'Once the answer is recorded the run continues from it — there is no separate resume step.';
 
   if (authoredDecisions) {
     return (
       preamble +
       "Read the user's full message and judge which declared decision, if any, it expresses. " +
-      'Use the respond action with that exact declared ID and pass their own words verbatim as text. ' +
+      'Answer it with that exact declared decision ID and pass their own words verbatim as text. ' +
       'Only these declared IDs are accepted. If the message asks a question, is unrelated, or does not ' +
       'clearly select a decision, resolve NOTHING. Answer them or ask for clarification and leave the gate open. ' +
       'An unambiguous decision is the human confirmation: resolve it in the same turn.\n\n' +
@@ -357,7 +351,7 @@ ${rule4}
 5. If no project needed (general question) → answer directly without workflow
 6. If the user wants to add a new project → clone it, then register it (see below)
 
-In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' ? `call \`${REPORT_WORKFLOW_NO_MATCH_TOOL_NAME}\` once` : 'run `archon telemetry no-match` once'}, then explain that instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
+In the examples below, {workflow-name} is an illustrative placeholder: replace it with the exact name of an appropriate workflow from Available Workflows. Never invoke the placeholder literally. If the user wants work done but no listed workflow fits, ${channel === 'tools' ? 'say so' : 'run `archon telemetry no-match` once, then explain that'} instead of inventing a name. Do not report no match for ordinary questions or missing project/input details. Identify the closest available option and its limits, offer to author a workflow for repeatable work, or suggest using a coding agent directly for one-off work. Do not recommend deprecated workflows when a non-deprecated workflow fits; follow the deprecation guidance in Available Workflows.`;
 
   const promptRules = (
     arg: string

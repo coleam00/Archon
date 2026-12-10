@@ -9,8 +9,6 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { quoteCommandArg } from '../utils/command-args';
 import {
   DEFAULT_PROVIDER_CAPS,
-  makeRun,
-  mockFindWorkflowRunsByIdPrefix,
   mockLaunchRun,
   mockGetCodebase,
   mockSendQuery,
@@ -667,18 +665,10 @@ describe('chat adapter project selection and capability transport', () => {
           isolation_env_id: null,
         });
         expect(mockDeactivateSession).toHaveBeenCalledWith('old-session', 'project-changed');
-        mockFindWorkflowRunsByIdPrefix.mockReset();
-        mockFindWorkflowRunsByIdPrefix.mockResolvedValue([
-          makeRun({ id: 'run-scoped', codebase_id: project.id }),
-        ]);
         mockSendQuery.mockImplementationOnce(async function* (_prompt, _cwd, _session, options) {
           if (nativeTools) {
-            const manage = options?.nativeTools?.find(t => t.name === 'manage_run');
             const launch = options?.nativeTools?.find(t => t.name === 'invoke_workflow');
-            if (!manage || !launch) throw new Error('Missing scoped chat tools');
-            expect(await manage.handler({ action: 'get', runId: 'run-scoped' })).toContain(
-              'status:'
-            );
+            if (!launch) throw new Error('Missing scoped chat tools');
             expect(
               await launch.handler({
                 workflow: 'test-workflow',
@@ -690,34 +680,14 @@ describe('chat adapter project selection and capability transport', () => {
           yield { type: 'agent_message_chunk', text: 'Ready.' };
           yield { type: 'result', sessionId: 'new-session' };
         });
-        await handleMessage(
-          platform,
-          'adapter-thread',
-          'Inspect this run, then launch the workflow',
-          { actor: operator }
-        );
+        await handleMessage(platform, 'adapter-thread', 'Launch the workflow', { actor: operator });
         expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
           expect.objectContaining({ codebase_id: project.id }),
           [project],
           expect.any(Array),
           nativeTools ? 'tools' : 'cli'
         );
-        if (nativeTools) {
-          expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenCalledWith('run-scoped', project.id);
-          expect(mockLaunchRun).toHaveBeenCalled();
-        }
-        const options = mockSendQuery.mock.calls.at(-1)?.[3];
-        expect(options?.nativeTools?.map(t => t.name) ?? []).toEqual(
-          nativeTools
-            ? [
-                'invoke_workflow',
-                'register_project',
-                'report_workflow_no_match',
-                'attention',
-                'manage_run',
-              ]
-            : []
-        );
+        if (nativeTools) expect(mockLaunchRun).toHaveBeenCalled();
       } finally {
         caps.mockReturnValue({ ...DEFAULT_PROVIDER_CAPS });
       }

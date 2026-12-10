@@ -554,7 +554,7 @@ export interface DeclaredWorkflowConfig {
 export type WorkflowOrigin = {
   /**
    * The file's path under its scope's workflows folder, with `/` separators:
-   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`. A bundled
+   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/[<group>/]<workflow>/<file>.yaml`. A bundled
    * workflow's is its bare file name. Its last segment is the file name discovery keys
    * the workflow by: a higher scope's file of that name overrides it. The API reports it
    * as a workflow's `filename`; it is never resolved to read or write the file.

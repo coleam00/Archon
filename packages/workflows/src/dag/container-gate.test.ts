@@ -1175,7 +1175,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
-  // H1 — FAIL CLOSED. A bare `/workflow resume` (no decision) reaches the still-open
+  // H1 — FAIL CLOSED. A bare `archon workflow resume` (no decision) reaches the still-open
   // gate: it must RE-PAUSE, never apply.
   // The re-raised gate shows a fresh inspection, never a summary an earlier binary
   // persisted: an old summary listed an escaping symlink as a planned link.

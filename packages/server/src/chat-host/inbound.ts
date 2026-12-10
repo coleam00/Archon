@@ -32,7 +32,7 @@ import {
   createSqlWorkflowOperations,
 } from '@archon/core/workflows/sql-host';
 import type { RunActor } from '@archon/core/operations/run-authorization';
-import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import { createLogger } from '@archon/paths';
 import type { RunTriggers } from './run-triggers';
 import { checkedResumeCursor, type ResumeRequestCursor } from '@archon/workflows/store';
@@ -268,7 +268,7 @@ export function registerChatInbound(
         message: error.message,
         ...(error.reason === 'no_owner_answered'
           ? {
-              abandonHint: `Use ${platform.formatWorkflowCommand?.(`abandon ${action.runId}`) ?? `/workflow abandon ${action.runId}`} only after confirming the owner is gone.`,
+              abandonHint: `Use ${spellWorkflowCommand(platform, `abandon ${action.runId}`)} only after confirming the owner is gone.`,
             }
           : {}),
       };

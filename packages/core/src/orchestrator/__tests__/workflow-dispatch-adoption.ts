@@ -1,6 +1,5 @@
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { toBranchName } from '@archon/git';
 import {
@@ -43,7 +42,6 @@ export function setupRoutingTests() {
   function makeWorkflowResult(
     options: {
       force?: boolean;
-      resumeRun?: WorkflowRun;
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
@@ -55,23 +53,19 @@ export function setupRoutingTests() {
     return {
       success: true,
       message: 'ok',
-      workflow: options.resumeRun
-        ? { kind: 'resume' as const, run: options.resumeRun }
-        : {
-            kind: 'start' as const,
-            definition: makeTestResolvedWorkflow({
-              name: 'test-workflow',
-              ...(options.inputs ? { inputs: options.inputs } : {}),
-              ...(options.worktreeEnabled === undefined
-                ? {}
-                : { worktree: { enabled: options.worktreeEnabled } }),
-              ...(options.model
-                ? { nodes: [{ id: 'ask', prompt: 'hi', model: options.model }] }
-                : {}),
-            }),
-            args: options.args ?? 'test message',
-            force: options.force,
-          },
+      workflow: {
+        kind: 'start' as const,
+        definition: makeTestResolvedWorkflow({
+          name: 'test-workflow',
+          ...(options.inputs ? { inputs: options.inputs } : {}),
+          ...(options.worktreeEnabled === undefined
+            ? {}
+            : { worktree: { enabled: options.worktreeEnabled } }),
+          ...(options.model ? { nodes: [{ id: 'ask', prompt: 'hi', model: options.model }] } : {}),
+        }),
+        args: options.args ?? 'test message',
+        force: options.force,
+      },
     };
   }
 

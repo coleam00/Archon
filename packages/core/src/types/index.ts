@@ -2,13 +2,16 @@
  * Core type definitions for the Remote Coding Agent platform
  */
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 
 // TokenUsage is used by IPlatformAdapter below.
 import type { TokenUsage } from '@archon/providers/types';
-import type { PlatformStructuredEvent, WorkflowMessageMetadata } from '@archon/workflows/deps';
+import type {
+  PlatformStructuredEvent,
+  WorkflowCommandSurface,
+  WorkflowMessageMetadata,
+} from '@archon/workflows/deps';
 
 // Re-export schema-derived types so existing imports from '@archon/core/types' keep working.
 export type {
@@ -108,16 +111,15 @@ export interface HandleMessageContext {
   readonly onRunDetached?: (run: DetachedRunHandle) => void;
 }
 
-export type WorkflowRequest =
-  | {
-      kind: 'start';
-      definition: ResolvedWorkflow;
-      args: string;
-      force?: boolean;
-      /** Keys the engine dropped from this workflow's YAML (#2213). */
-      parseWarnings?: readonly string[];
-    }
-  | { kind: 'resume'; run: WorkflowRun };
+/** A workflow start a chat command or chat tool asks the dispatch for. */
+export interface WorkflowRequest {
+  kind: 'start';
+  definition: ResolvedWorkflow;
+  args: string;
+  force?: boolean;
+  /** Keys the engine dropped from this workflow's YAML (#2213). */
+  parseWarnings?: readonly string[];
+}
 
 export interface CommandResult {
   success: boolean;
@@ -131,7 +133,7 @@ export type MessageMetadata = WorkflowMessageMetadata;
 
 export { toPersistedMessageMetadata } from './message-metadata';
 
-export interface IPlatformAdapter {
+export interface IPlatformAdapter extends WorkflowCommandSurface {
   readonly capabilities: {
     readonly messagePersistence: 'core' | 'adapter';
     readonly canDetachProject?: true;
@@ -192,13 +194,6 @@ export interface IPlatformAdapter {
 
   /** Retract previously streamed text (used when workflow routing intercepts) */
   emitRetract?(conversationId: string): Promise<void>;
-
-  /**
-   * Optional: how an operator types a workflow command on this surface, given the
-   * command after the verb prefix (`cancel <id>`). Absent means the chat grammar the
-   * core command handler parses, `/workflow <command>`.
-   */
-  formatWorkflowCommand?(command: string): string;
 
   /**
    * Optional: Append a small footer summarising cost / token usage / stop reason

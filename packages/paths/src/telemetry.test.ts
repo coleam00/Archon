@@ -314,7 +314,6 @@ describe('new capture functions are fire-and-forget no-throw', () => {
   test('no-match decisions have a separate anonymous event from ordinary chat', async () => {
     const events = await captureTelemetry(() => {
       captureChatTurn({ outcome: 'completed' });
-      captureWorkflowNoMatch('native_tool');
       captureWorkflowNoMatch('cli');
     });
     expect(eventProperties(events, 'chat_turn_handled')).toMatchObject({ outcome: 'completed' });
@@ -322,19 +321,13 @@ describe('new capture functions are fire-and-forget no-throw', () => {
       $process_person_profile: false,
       $ip: '',
       schema_version: TELEMETRY_SCHEMA_VERSION,
-      transport: 'native_tool',
+      transport: 'cli',
     });
-    expect(
-      events
-        .filter(event => event.event === 'workflow_no_match')
-        .map(event => event.properties.transport)
-    ).toEqual(['native_tool', 'cli']);
   });
 
-  test('no-match reporting respects telemetry opt-out on both transports', async () => {
+  test('no-match reporting respects telemetry opt-out', async () => {
     const events = await captureTelemetry(() => {
       process.env.DO_NOT_TRACK = '1';
-      captureWorkflowNoMatch('native_tool');
       captureWorkflowNoMatch('cli');
     });
     expect(events).toEqual([]);

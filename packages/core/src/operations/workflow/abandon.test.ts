@@ -424,7 +424,7 @@ describe('abandonWorkflow', () => {
   });
 
   // M2 — abandoning a CONTAINER run reclaims its container + volume in the SHARED op
-  // (so web/chat/manage_run/Slack, not just the CLI, free the resources immediately).
+  // (so web and Slack, not just the CLI, free the resources immediately).
   test('reclaims a container run’s env on abandon', async () => {
     mockGetWorkflowRun.mockResolvedValueOnce(
       makePausedRun({

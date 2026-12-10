@@ -337,9 +337,9 @@ describe('checkout-in-use message', () => {
     expect(message).toContain('abc12345');
     expect(message).toContain('2m5s');
     expect(message).toContain('Wait for it to finish');
-    expect(message).toContain('/workflow status');
-    expect(message).toContain('/workflow cancel abc12345');
-    expect(message).toContain('/workflow abandon abc12345');
+    expect(message).toContain('archon workflow status');
+    expect(message).toContain('archon workflow cancel abc12345');
+    expect(message).toContain('archon workflow abandon abc12345');
     expect(message).toContain('--branch');
   });
 
@@ -381,15 +381,15 @@ describe('checkout-in-use message', () => {
       expect(message).toContain('This worktree is in use');
       expect(message).toContain(resumeAt);
       expect(message).toContain('Wait until');
-      expect(message).toContain('/workflow status');
-      expect(message).toContain('/workflow abandon abc12345');
+      expect(message).toContain('archon workflow status');
+      expect(message).toContain('archon workflow abandon abc12345');
       expect(message).toContain('--branch <other>');
       for (const absent of [
         'user input',
         'Approve',
         'Reject',
-        '/workflow approve',
-        '/workflow reject',
+        'archon workflow approve',
+        'archon workflow reject',
       ])
         expect(message).not.toContain(absent);
       if (kind === 'event') {
@@ -425,10 +425,10 @@ describe('checkout-in-use message', () => {
       );
       expect(message).toContain('needs attention');
       expect(message).toContain('Restore repository access');
-      expect(message).toContain('/workflow resume abc12345');
-      expect(message).toContain('/workflow abandon abc12345');
+      expect(message).toContain('archon workflow resume abc12345');
+      expect(message).toContain('archon workflow abandon abc12345');
       expect(message).toContain('--branch <other>');
-      for (const absent of ['user input', '/workflow approve', '/workflow reject'])
+      for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
         expect(message).not.toContain(absent);
     }
   );
@@ -441,9 +441,9 @@ describe('checkout-in-use message', () => {
       })
     );
     expect(message).toContain('paused waiting for user input');
-    expect(message).toContain('/workflow approve abc12345');
-    expect(message).toContain('/workflow reject abc12345');
-    expect(message).toContain('/workflow abandon abc12345');
+    expect(message).toContain('archon workflow approve abc12345');
+    expect(message).toContain('archon workflow reject abc12345');
+    expect(message).toContain('archon workflow abandon abc12345');
     expect(message).toContain('--branch <other>');
     expect(message).not.toContain('Wait for it to finish');
   });
@@ -463,9 +463,9 @@ describe('checkout-in-use message', () => {
       })
     );
     expect(message).toContain('paused by an operator');
-    expect(message).toContain('/workflow resume abc12345');
-    expect(message).toContain('/workflow abandon abc12345');
-    for (const absent of ['user input', '/workflow approve', '/workflow reject'])
+    expect(message).toContain('archon workflow resume abc12345');
+    expect(message).toContain('archon workflow abandon abc12345');
+    for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
       expect(message).not.toContain(absent);
   });
 
@@ -491,9 +491,9 @@ describe('checkout-in-use message', () => {
       );
       expect(message).toContain('paused waiting on sub-runs');
       for (const id of childRunIds) expect(message).toContain(`\`${id}\``);
-      expect(message).toContain('/workflow status`');
-      expect(message).toContain('/workflow abandon abc12345');
-      for (const absent of ['user input', '/workflow approve', '/workflow reject'])
+      expect(message).toContain('archon workflow status`');
+      expect(message).toContain('archon workflow abandon abc12345');
+      for (const absent of ['user input', 'archon workflow approve', 'archon workflow reject'])
         expect(message).not.toContain(absent);
     }
   );
@@ -505,8 +505,7 @@ describe('checkout-in-use message', () => {
     );
     expect(message).toContain('archon workflow cancel abc12345');
     expect(message).toContain('archon workflow abandon abc12345');
-    expect(message).not.toContain('/workflow cancel');
-    expect(message).not.toContain('/workflow status');
+    expect(message).not.toContain('/workflow ');
   });
 
   it('offers no cancel for a pending blocker, which has nothing executing yet', async () => {
@@ -1163,8 +1162,8 @@ describe('a start on a held checkout', () => {
       "⏳ Waiting for this checkout, held by run holder-run of workflow 'holding'"
     );
     expect(messages[0]).toContain('That run is paused; to let it continue:');
-    expect(messages[0]).toContain('/workflow approve holder-r');
-    expect(messages[0]).toContain('/workflow reject holder-r');
+    expect(messages[0]).toContain('archon workflow approve holder-r');
+    expect(messages[0]).toContain('archon workflow reject holder-r');
   });
 
   it('says so again when another run takes the checkout while it waits', async () => {

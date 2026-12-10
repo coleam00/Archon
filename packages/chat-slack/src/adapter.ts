@@ -198,7 +198,7 @@ export class SlackAdapter {
         text:
           kind === 'archon'
             ? 'Usage: `/archon <message>` — talk to Archon in this channel.'
-            : `Usage: \`${descriptor.workflowCommand.prefix}<subcommand>\` — e.g. \`list\`, \`status\`, \`get <id>\`, \`run <name> <args>\`, \`approve <id>\`, \`reject <id> <reason>\`, \`abandon <id>\`.`,
+            : `Usage: \`${descriptor.workflowCommand.prefix}<subcommand>\` — \`list\`, \`reload\`, \`run <name> <args>\` or \`reset-sessions <workflow-name>\`. Run control (status, get, cancel, resume, abandon, approve, reject, respond) is \`archon workflow <verb>\` in the CLI, or the run's controls in the Web UI.`,
       });
       return;
     }
