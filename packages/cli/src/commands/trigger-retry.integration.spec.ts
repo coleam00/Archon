@@ -85,7 +85,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     fixture.git('commit', '-qm', 'ask-astray');
     fixture.git('push', '-q', 'origin', 'main');
     fixture.bindAsks('carry-on-after-answers', 'ask-astray', 'carry-on', {
-      progress: { answers: true },
+      progress: { item: 'answers' },
     });
     const started = await fixture.cli(route.run, [
       ...['workflow', 'run', 'ask-astray', '--item', 'issue-1'],
@@ -132,14 +132,24 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     };
     expect(stopped.refused.map(entry => entry.receiptId)).toEqual([second.id]);
 
+    // A later decision on the item is no part of the refused hand-off: its inputs were
+    // frozen when it was refused, and the retry keeps them.
+    const looked = await fixture.cli(route.run, [
+      ...['workflow', 'run', 'ask-look', '--item', 'issue-1'],
+    ]);
+    expect(looked.exitCode, looked.stderr).toBe(0);
+    await settledRuns(fixture, 2);
+    await answerTheAsk(fixture);
+
     // Fixed: the stage starts on the asking run's branch with the answers its binding maps,
     // and the asking run now records the hand-off execution checks it against.
     inWorktree('checkout', '-q', runBranch);
     const fixed = await retry(fixture, second.id);
     expect(fixed.exitCode, fixed.stderr).toBe(0);
-    const all = await settledRuns(fixture, 2);
+    const all = await settledRuns(fixture, 3);
     expect(all.map(run => [run.workflow_name, run.status])).toEqual([
       ['ask-astray', 'completed'],
+      ['ask-look', 'completed'],
       ['carry-on', 'completed'],
     ]);
     const { handoff } = metadata(all[0]).asks_checkout as {
@@ -148,9 +158,10 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     expect(readFileSync(join(fixture.root, 'carry-on'), 'utf8').trim()).toBe(
       `${handoff.branch} ${handoff.commit}`
     );
-    const { progress } = readSubrunMetadata(metadata(all[1])).inputs ?? {};
+    const { progress } = readSubrunMetadata(metadata(all[2])).inputs ?? {};
     expect(progress).toEqual([
       expect.objectContaining({
+        workflowName: 'ask-astray',
         question: 'Keep going?',
         closedAs: 'answered',
         option: expect.objectContaining({ id: 'go' }),
@@ -163,7 +174,7 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     const replayed = await retry(fixture, second.id);
     expect(replayed.exitCode, replayed.stderr).toBe(0);
     expect(replayed.stderr).toContain(`already retried as ${third?.id ?? ''}`);
-    expect((await settledRuns(fixture, 2)).length).toBe(2);
+    expect((await settledRuns(fixture, 3)).length).toBe(3);
     expect(receipts(fixture).length).toBe(3);
     // The refused receipts keep what they recorded.
     expect(receipts(fixture).slice(0, 2)).toEqual([refused, second]);
@@ -217,24 +228,38 @@ describe('a linked start refused for a missing link, retried once the link exist
     fixture.git('add', '.');
     fixture.git('commit', '-qm', 'split');
     fixture.git('push', '-q', 'origin', 'main');
-    fixture.bind('land-orders', 'split', 'split', 'land');
-    writeTrigger(fixture, 'land-orders', {
+    const linkedOn = (items: string) => ({
       runEnded: {
         workflowName: 'split',
         outcome: 'split',
-        linked: { kind: 'part_of', holder: 'from', items: '/start' },
+        linked: { kind: 'part_of', holder: 'from', items },
       },
     });
+    fixture.bind('land-orders', 'split', 'split', 'land');
+    writeTrigger(fixture, 'land-orders', linkedOn('/start'));
+    // A second file whose list names nothing in the result: its whole selection is refused.
+    fixture.bind('land-missing', 'split', 'split', 'land');
+    writeTrigger(fixture, 'land-missing', linkedOn('/missing'));
     const started = await fixture.cli(route.run, ['workflow', 'run', 'split', '--item', 'm1']);
     expect(started.exitCode, started.stderr).toBe(0);
     await settledRuns(fixture, 1);
-    const [refused] = receipts(fixture);
+    const unreadable = receipts(fixture).find(row => row.reason?.includes('land-missing'));
+    const refused = receipts(fixture).find(row => row.reason?.includes('land-orders'));
     expect(refused?.refusal).toContain('link_refused');
+    expect(unreadable?.refusal).toContain('link_refused');
+
+    // Nothing the operator can fix outside the file makes that list read, so its retry is
+    // refused again for the list, not for a binding that no longer matches.
+    const list = await retry(fixture, unreadable?.id ?? '');
+    expect(list.exitCode).not.toBe(0);
+    const listAgain = receipts(fixture).find(row => row.retries_receipt_id === unreadable?.id);
+    expect(listAgain?.refusal).toContain('link_refused');
+    expect(listAgain?.preparation_error).toContain("linked.items '/missing' did not resolve");
 
     // Still unlinked: refused again for the same reason, now on its own receipt.
     const again = await retry(fixture, refused?.id ?? '');
     expect(again.exitCode).not.toBe(0);
-    const second = receipts(fixture)[1];
+    const second = receipts(fixture).find(row => row.retries_receipt_id === refused?.id);
     expect(second).toMatchObject({ retries_receipt_id: refused?.id, status: 'rejected' });
     expect(second?.refusal).toContain('link_refused');
 
@@ -254,9 +279,10 @@ describe('a linked start refused for a missing link, retried once the link exist
         WHERE w.workflow_name = 'land'`
     );
     expect(onItem).toEqual([{ key: 'order-1' }]);
-    // The causing run's stop no longer names a refusal its retry has started.
-    const stop = metadata(all[0]).item_stopped as { refused?: unknown[] } | undefined;
-    expect(stop?.refused ?? []).toEqual([]);
+    // The causing run's stop no longer names a refusal its retry has started; the list's
+    // refusal, retried and refused again, is named by its retry.
+    const stop = metadata(all[0]).item_stopped as { refused?: { receiptId: string }[] } | undefined;
+    expect((stop?.refused ?? []).map(entry => entry.receiptId)).toEqual([listAgain?.id ?? '']);
   });
 });
 

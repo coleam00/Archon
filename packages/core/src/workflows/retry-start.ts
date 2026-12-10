@@ -17,6 +17,7 @@ import {
   sourceReceiptAcceptanceSchema,
   type CheckoutHandoff,
   type EndedCheckout,
+  type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
   withCheckoutFrom,
@@ -100,14 +101,24 @@ export async function retryRefusedStart(
     onForm(file).checkout !== undefined && intent.checkoutFrom === undefined
       ? await checkoutNow(host, file, receipt.sourceActor?.id ?? '')
       : undefined;
+  const handoff: CheckoutHandoff | undefined =
+    checkout && 'handoff' in checkout ? checkout.handoff : undefined;
+  // Refused after its inputs mapped (at the hand-off or in preparation), the start keeps the
+  // inputs frozen then: a later answer on the item is no part of it. Refused while mapping
+  // (`inputs_unmapped`, `link_refused`), or by an Archon that recorded no inputs, it is mapped
+  // again from its recorded cause, as the binding would. A start whose inputs mapped to
+  // nothing records none either; mapping it again gives nothing again.
+  const frozen = intent.eventInputs !== undefined;
   let acceptance: SourceReceiptAcceptance;
   if (checkout && 'refused' in checkout)
-    acceptance = refusedAcceptance(file, retry, {
-      reason: 'checkout_refused',
-      detail: `Checkout: ${checkout.refused}`,
-    });
+    acceptance = refusedAcceptance(
+      file,
+      retry,
+      { reason: 'checkout_refused', detail: `Checkout: ${checkout.refused}` },
+      intent.eventInputs
+    );
+  else if (frozen) acceptance = matched(retry, withCheckoutFrom(intent, handoff));
   else {
-    const handoff: CheckoutHandoff | undefined = checkout?.handoff;
     const rebuilt = await rebuildStart(
       file,
       {
@@ -119,14 +130,23 @@ export async function retryRefusedStart(
     );
     acceptance =
       'intent' in rebuilt
-        ? sourceReceiptAcceptanceSchema.parse({
-            receipt: retry,
-            outcome: 'matched',
-            bindings: [rebuilt.intent],
-          })
+        ? matched(retry, rebuilt.intent)
         : refusedAcceptance(file, retry, rebuilt.refused);
   }
   return store.acceptStartReceipt(acceptance);
+}
+
+/** The retry's receipt with the one start it makes; the receipt, not the binding, names its item. */
+function matched(
+  retry: SourceReceiptInput,
+  start: ResourceStartBindingIntent
+): SourceReceiptAcceptance {
+  const { itemKey: _itemKey, ...binding } = start;
+  return sourceReceiptAcceptanceSchema.parse({
+    receipt: retry,
+    outcome: 'matched',
+    bindings: [binding],
+  });
 }
 
 /** The refused binding a retry is for: the one named, or the receipt's only refused one. */

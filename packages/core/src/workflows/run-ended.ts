@@ -392,15 +392,9 @@ export async function rebuildRunEndedStart(
     !run ||
     !item ||
     !end ||
-    !bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end) ||
-    (linked !== undefined) !== (receipt.itemKey !== item.key)
+    !bindsRunEnd(file.runEnded, await bindingProjectKey(file, reads), end)
   )
-    return {
-      refused: {
-        reason: 'launch_preparation_failed',
-        detail: `${file.file} no longer binds the end of run '${runId}' on item '${receipt.itemKey}'`,
-      },
-    };
+    return noLongerBinds(file, runId, receipt.itemKey);
   const sources = Object.values(file.runEnded.inputs ?? {});
   const result =
     linked?.items !== undefined || sources.some(source => 'result' in source)
@@ -410,6 +404,11 @@ export async function rebuildRunEndedStart(
   // A linked start keeps its item only while the file still selects it: the item holds
   // the file's link to the ended item, and with `items`, the run's list names it.
   const entries = linked?.items === undefined ? undefined : linkedEntries(value, linked.items);
+  // A list that does not read refused the whole selection on the ended run's item, as
+  // `namedLinkedStart` did; deciding it before the item keeps that refusal's reason.
+  if (typeof entries === 'string') return { refused: { reason: 'link_refused', detail: entries } };
+  if ((linked !== undefined) !== (receipt.itemKey !== item.key))
+    return noLongerBinds(file, runId, receipt.itemKey);
   const entry = Array.isArray(entries)
     ? entries.find(named => named.key === receipt.itemKey)?.entry
     : undefined;
@@ -435,6 +434,19 @@ export async function rebuildRunEndedStart(
       : {}),
   });
   return rebuiltStart(file, receipt, mapped, stored, reads.now);
+}
+
+function noLongerBinds(
+  file: RunEndedBinding,
+  runId: string,
+  itemKey: string | null
+): Extract<RebuiltStart, { refused: unknown }> {
+  return {
+    refused: {
+      reason: 'launch_preparation_failed',
+      detail: `${file.file} no longer binds the end of run '${runId}' on item '${itemKey}'`,
+    },
+  };
 }
 
 /** Whether `holderKey` holds an active `link` to the ended item, as `holdersOf` reads it at completion. */
@@ -500,8 +512,7 @@ function namedLinkedStart(
       now
     );
   const entries = linkedEntries(ended.result, link.items);
-  if (typeof entries === 'string')
-    return { refused: refusal(ended.run.id, `linked.items '${link.items}' ${entries}`) };
+  if (typeof entries === 'string') return { refused: refusal(ended.run.id, entries) };
   return {
     link,
     endedRunId: ended.run.id,
@@ -541,9 +552,18 @@ function namingItem(refused: SourceReceiptAcceptance, key: string): SourceReceip
 
 /**
  * The entries of the list `pointer` holds in the run's result, each with its item key: an
- * entry is the key itself or an object with a string `key`. Or why the list cannot be read.
+ * entry is the key itself or an object with a string `key`. Or why the list cannot be read,
+ * naming the pointer: the one refusal of the whole selection, at the completion and in a rebuild.
  */
 export function linkedEntries(
+  result: JsonValue | undefined,
+  pointer: string
+): { key: string; entry: JsonValue }[] | string {
+  const why = listProblem(result, pointer);
+  return typeof why === 'string' ? `linked.items '${pointer}' ${why}` : why;
+}
+
+function listProblem(
   result: JsonValue | undefined,
   pointer: string
 ): { key: string; entry: JsonValue }[] | string {
@@ -643,10 +663,15 @@ export function bindingReceipt(
     itemKey: delivery.itemKey,
   };
   if (refused !== undefined)
-    return refusedAcceptance(candidate, receipt, {
-      reason: 'missing' in mapped ? (mapped.reason ?? 'inputs_unmapped') : 'checkout_refused',
-      detail: refused,
-    });
+    return refusedAcceptance(
+      candidate,
+      receipt,
+      {
+        reason: 'missing' in mapped ? (mapped.reason ?? 'inputs_unmapped') : 'checkout_refused',
+        detail: refused,
+      },
+      'missing' in mapped ? undefined : inputs
+    );
   const bindingRevision = startRevision(candidate);
   const binding: ResourceStartBindingIntent = withCheckoutFrom(
     {
@@ -663,11 +688,15 @@ export function bindingReceipt(
  * The receipt of a start `candidate` refused before it was prepared: unmatched, with its one
  * binding rejected for `refusal`, recorded with the binding as the file registers it, so a
  * retry (`retry-start.ts`) can rebuild it from that file while its revision is unchanged.
+ * `mapped` is given when the inputs mapped before the refusal (a checkout that could not be
+ * handed on): they are recorded as its event inputs, frozen as a start's are, and a retry
+ * starts with them rather than mapping again.
  */
 export function refusedAcceptance(
   candidate: OnBinding,
   receipt: SourceReceiptInput,
-  refusal: { reason: StartRefusalReason; detail: string }
+  refusal: { reason: StartRefusalReason; detail: string },
+  mapped?: Record<string, JsonValue>
 ): SourceReceiptAcceptance {
   const bindingRevision = startRevision(candidate);
   return sourceReceiptAcceptanceSchema.parse({
@@ -683,7 +712,11 @@ export function refusedAcceptance(
         status: 'rejected',
         reason: refusal.detail,
         refused: { workflow: candidate.binding.launch.workflowName, reason: refusal.reason },
-        intent: { ...candidate.binding, bindingRevision },
+        intent: {
+          ...candidate.binding,
+          bindingRevision,
+          ...(mapped === undefined ? {} : { eventInputs: mapped }),
+        },
       },
     ],
   });

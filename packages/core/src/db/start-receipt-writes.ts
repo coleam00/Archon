@@ -195,8 +195,8 @@ async function insertReceiptBindings(
   for (const evaluated of recorded.evaluatedBindings ?? []) {
     await query(
       `INSERT INTO remote_agent_start_receipt_bindings
-       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key)
-       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7)`,
+       (receipt_id,binding_id,binding_revision,host_id,intent,preparation_status,preparation_error,refusal,item_key,event_input_names)
+       VALUES ($1,$2,$3,NULL,$8,$4,$5,$6,$7,$9)`,
       [
         recorded.receipt.id,
         evaluated.bindingId,
@@ -209,9 +209,20 @@ async function insertReceiptBindings(
           : storedBindingRefusal(evaluated.refused?.reason ?? 'rejected_by_source'),
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
+        recordedInputNames(evaluated.intent),
       ]
     );
   }
+}
+
+/**
+ * The names of the inputs a refused binding mapped before it was refused, recorded even when
+ * there are none, so a retry reads that its inputs were frozen (`refusedAcceptance`). An older
+ * binary reads the inputs where it always did: merged into `launch.inputs`.
+ */
+function recordedInputNames(intent: ResourceStartBindingIntent | undefined): string | null {
+  const inputs = intent?.eventInputs;
+  return inputs === undefined ? null : JSON.stringify(Object.keys(inputs));
 }
 
 /**
