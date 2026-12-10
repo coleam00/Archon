@@ -1,7 +1,14 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
+import {
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '@archon/workflows/node-execution';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import type { PreparedWorkflowSource } from '@archon/workflows/run-source';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
@@ -60,6 +67,23 @@ const mockCreateWorkflowRun = mock<IWorkflowStore['createWorkflowRun']>(async in
 const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(async () => ({
   failed: true,
 }));
+
+/** One executed node that is not an AI node: the run recorded no spend for a card to report. */
+function executedNonAiNodeEvent(runId: string): WorkflowEventRow {
+  const started = startNodeExecution({
+    runId,
+    path: 'build',
+    node: { id: 'build', kind: 'exec', runtime: 'sh', script: 'true' },
+    invocation: newNodeInvocation(),
+  });
+  return {
+    ...serializeNodeStateRecord(finishNodeExecution(started, { status: 'completed' })),
+    id: 'build',
+    created_at: '2026-11-25T00:00:00Z',
+    step_index: 0,
+  };
+}
+
 const realStoreAdapter = { ...(await import('../../workflows/store-adapter')) };
 mock.module('../../workflows/store-adapter', () => ({
   ...realStoreAdapter,
@@ -70,6 +94,11 @@ mock.module('../../workflows/store-adapter', () => ({
       updateWorkflowRun: async () => {},
       // An unsuccessful run reads as failed; the thread integration test covers a cancel.
       getWorkflowRunStatus: async () => 'failed',
+      // The executor is mocked, so no AI node ran and a settled card carries no usage block.
+      getWorkflowRun: async (id: string) => makeRun({ id, status: 'completed' }),
+      getWorkflowRunsByIds: async () => [],
+      listEventsForRuns: async (ids: readonly string[]) =>
+        new Map(ids.map(id => [id, [executedNonAiNodeEvent(id)]])),
     },
   }),
 }));
