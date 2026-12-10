@@ -185,7 +185,7 @@ Add Pi with `archon provider add pi`. The provider embeds the Pi SDK, so you nee
 
 ### Authenticate Pi
 
-Archon reads your Pi credentials from `~/.pi/agent/auth.json`, written by `pi /login`, and from environment variables. Environment variables win per request, so codebase-scoped overrides work. A per-user credential that Archon delivers wins over all of them.
+Archon reads your Pi credentials from `~/.pi/agent/auth.json`, written by `pi /login`, and from environment variables. Environment variables win per request, so codebase-scoped overrides work. A per-user credential that Archon delivers wins over all of them. Archon hands it to Pi as request data, held in memory: it is never written to disk and never placed in Pi's environment, so Pi's tools cannot read it.
 
 `pi /login` covers these OAuth subscriptions: OpenAI ChatGPT Plus or Pro, GitHub Copilot, Google Gemini CLI, Google Antigravity and the Google AI Ultra plan (`google-ai-ultra`). Archon cannot connect or deliver a Google AI Ultra login; it uses only the one Pi stored.
 
@@ -309,7 +309,7 @@ The credential vault works on every install. Archon creates a local encryption k
 
 Credentials are stored per vendor (`anthropic`, `openai`, `github-copilot`, `openrouter` and others), and one credential serves every agent that uses that vendor. Every vendor accepts an API key. `anthropic`, `openai` and `github-copilot` also accept a subscription login. The legacy ids `claude`, `codex` and `copilot` are accepted and normalized.
 
-An `anthropic` subscription runs only on Claude Code. Because one credential is stored per vendor, connecting an Anthropic API key replaces the subscription. To give Pi an Anthropic key while Claude Code uses the subscription, set `ANTHROPIC_API_KEY` in the install or codebase env.
+An `anthropic` subscription runs only on Claude Code. On Pi, an `openai` (ChatGPT) subscription runs on the `openai-codex` backend (`openai-codex/<model>`); `openai/<model>` needs an OpenAI API key, and a turn on it with only the subscription connected is refused. Because one credential is stored per vendor, connecting an Anthropic API key replaces the subscription. To give Pi an Anthropic key while Claude Code uses the subscription, set `ANTHROPIC_API_KEY` in the install or codebase env.
 
 In the console, open **Settings**. The **Agents** section has one card per agent with its credentials and a ready or not-checked state. Not checked means Archon sees no credential for the agent, but it may be signed in through its own login (`claude /login`, `codex login`); **Check** runs that login check and shows the result. The Pi card lists its backends behind **Add backend…** and shows Bedrock and Vertex as status-only rows.
 
@@ -330,6 +330,8 @@ A run checks the credentials its AI nodes need before it creates isolation, and 
 - Claude checks account information in the target directory with each node's setting sources, without a model request. An `apiKeyHelper` must exit successfully with a non-empty credential, unless an environment credential authenticates instead.
 - Providers that cannot check without a model session, such as Claude cloud backends, report "not checked" and may proceed.
 - A check that cannot decide (the vendor or the provider's runtime gave no answer, or the 60 s check timed out) does not block the run. The run starts and records a `credential_check_inconclusive` event with the evidence, shown in the Web UI. A bad credential then fails the first AI node as `auth`, without retry. A connected credential is refreshed again when execution starts, and blocks the run then if it still cannot be used.
+
+A chat turn uses the same rule for the one vendor its model needs: it receives that vendor's connected credential when its provider can use one of that kind, as a workflow node does, and a credential for that vendor that cannot be used stops the turn. Credentials for other vendors are not delivered, and one that cannot be used does not stop the turn. A credential reaches only the provider that uses it. On Pi, in chat and in workflows alike, Archon hands the credential to Pi as request data, held in memory: nothing is written to disk and nothing enters any process environment, so Pi's tools cannot read it. Pi refreshes a subscription that expires during a turn and hands the new grant back to Archon, which saves it as your connected credential, so later nodes of the same run and the next turn use it. Claude and Codex read their credentials from the environment, so Archon puts them in the environment of that provider's own process only (such as `CODEX_API_KEY` for a Codex node), where that agent's own tools can read them. A workflow's bash, script and exec nodes, script tools, and the other providers' nodes in the same run receive none of them.
 
 A key that resolves is only usable; only a model request proves the vendor accepts it.
 

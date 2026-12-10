@@ -56,16 +56,19 @@ const SPECIAL_ENV_VENDORS: Record<string, string> = {
 const AMBIENT_VENDORS = new Set(['amazon-bedrock', 'google-vertex']);
 
 /**
- * Catalog provider ids that intentionally produce NO credential spec of their
- * own, for one of two reasons:
- * - another vendor's spec covers it: `openai-codex` is the ChatGPT-subscription
- *   backend, whose credential is vendor `openai` kind `subscription` (delivery
- *   via auth.json), not a separate vendor;
- * - only Pi's native login covers it, and Archon neither connects nor delivers
- *   it: `google-ai-ultra` signs in with Pi's own Google client
- *   (`pi /login google-ai-ultra`) and has no env API key.
+ * Vendor → the catalog backend its subscription runs on. These backends produce NO
+ * credential spec of their own. `openai-codex` is the ChatGPT-subscription backend:
+ * its credential is vendor `openai` kind `subscription`, not a separate vendor, and
+ * its OAuth refresh uses the same client Archon's ChatGPT login uses.
  */
-const COVERED_ELSEWHERE = new Set(['openai-codex', 'google-ai-ultra']);
+const SUBSCRIPTION_BACKENDS: Record<string, string> = { openai: 'openai-codex' };
+/**
+ * Catalog provider ids that produce NO credential spec of their own: the subscription
+ * backends above, and `google-ai-ultra`, which only Pi's native login covers (it signs in
+ * with Pi's own Google client, `pi /login google-ai-ultra`, and has no env API key), so
+ * Archon neither connects nor delivers it.
+ */
+const COVERED_ELSEWHERE = new Set([...Object.values(SUBSCRIPTION_BACKENDS), 'google-ai-ultra']);
 
 /**
  * The subscriptions Pi consumes from Archon. Core owns an Anthropic OAuth flow too, but a
@@ -284,6 +287,12 @@ async function main(): Promise<void> {
     '',
     '/** Vendors authenticated via ambient cloud credential chains (status-only). */',
     `export const PI_AMBIENT_VENDORS: readonly string[] = ${JSON.stringify([...AMBIENT_VENDORS].sort())};`,
+    '',
+    '/**',
+    " * Vendor → the Pi backend its subscription runs on, where that is not the vendor's own",
+    ' * id. The backend has no credential spec of its own.',
+    ' */',
+    `export const PI_SUBSCRIPTION_BACKENDS: Readonly<Record<string, string>> = ${JSON.stringify(SUBSCRIPTION_BACKENDS)};`,
     '',
     '/** Credential specs for the Pi provider registration (consumption matrix). */',
     'export const PI_CREDENTIAL_SPECS: CredentialSpec[] = [',

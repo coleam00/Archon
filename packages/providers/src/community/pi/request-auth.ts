@@ -40,6 +40,7 @@ import { dirname, join } from 'node:path';
 
 import { expandTilde } from '@archon/paths';
 // Type-only: erased at compile time, so Pi's config.js never loads here.
+import type { CredentialStore } from '@earendil-works/pi-ai';
 import type { CreateModelRuntimeOptions, ModelRuntime } from '@earendil-works/pi-coding-agent';
 
 export interface CustomProviderEnvScope {
@@ -420,7 +421,7 @@ export interface RequestModelRuntime {
  */
 export async function createRequestModelRuntime(
   create: (options: CreateModelRuntimeOptions) => Promise<ModelRuntime>,
-  authPath: string | undefined,
+  credentials: CredentialStore | undefined,
   customProvider: CustomProviderEnvScope | undefined
 ): Promise<RequestModelRuntime> {
   const modelsPath = customProvider ? buildCustomProviderModelsPath(customProvider) : undefined;
@@ -429,7 +430,7 @@ export async function createRequestModelRuntime(
   };
   try {
     const runtime = await create({
-      authPath,
+      ...(credentials ? { credentials } : {}),
       ...(modelsPath ? { modelsPath, modelsStorePath: getUserModelsStorePath() } : {}),
     });
     return { runtime, release };

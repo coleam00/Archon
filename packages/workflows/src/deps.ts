@@ -38,8 +38,8 @@ import type {
   IAgentProvider,
   ProviderChunk,
   ProviderEvent,
-  SendQueryOptions,
   ProviderDefaultsMap,
+  UserCredentialDelivery,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
@@ -49,12 +49,12 @@ import type {
   WorkflowRunConfigSource,
 } from './schemas/run-config';
 
-// Older builds delivered a ChatGPT subscription here; resume still removes it.
+// Older builds wrote these; resume still removes them.
 const LEGACY_CODEX_AUTH_JSON_RELATIVE_PATH = 'codex-home/auth.json';
-export const PI_AUTH_JSON_RELATIVE_PATH = 'pi-home/auth.json';
-export const MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS = [
+const LEGACY_PI_AUTH_JSON_RELATIVE_PATH = 'pi-home/auth.json';
+export const LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS = [
   LEGACY_CODEX_AUTH_JSON_RELATIVE_PATH,
-  PI_AUTH_JSON_RELATIVE_PATH,
+  LEGACY_PI_AUTH_JSON_RELATIVE_PATH,
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -256,7 +256,12 @@ export interface WorkflowConfig {
   envVars?: Record<string, string>;
   /** Archon-managed env entries that nodes cannot override. */
   protectedEnvKeys?: readonly string[];
-  userCredentialEnvKeys?: SendQueryOptions['userCredentialEnvKeys'];
+  /**
+   * The user's credentials each provider's AI-node requests carry, keyed by provider id:
+   * env its CLI reads, or request data. Never in `envVars`, so no shell, script or exec
+   * node, script tool or other provider gets them.
+   */
+  providerCredentials?: Readonly<Record<string, UserCredentialDelivery>>;
   /** Exact injected credential values, including credentials delivered through files. */
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
@@ -291,7 +296,7 @@ export interface WorkflowConfig {
 
 export type WorkflowEnvironment = Pick<
   WorkflowConfig,
-  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues' | 'userCredentialEnvKeys'
+  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'
 >;
 
 export type AgentProviderFactory = (provider: string) => IAgentProvider;
@@ -479,24 +484,23 @@ export interface WorkflowDeps {
     vendor: string
   ) => Promise<StoredProviderCredential | undefined>;
   /**
-   * Optional: resolve the required connected provider credentials into a
-   * delivery bag (env vars + files to write under `artifactsDir`) plus the
-   * decrypted values that must be scrubbed from subprocess failures. Called
-   * once per run from `executeWorkflow`. Implementations own the delivery
-   * map — the engine just merges `env` into `config.envVars` and writes the
-   * `files` before any provider invocation.
+   * Optional: resolve the required connected provider credentials into what each of
+   * the run's AI-node providers (`destinations`) receives, plus the decrypted values
+   * that must be scrubbed from subprocess failures. Called once per run from
+   * `executeWorkflow`. Implementations own the delivery map; the engine hands each
+   * `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
+   * never to the run's shared env. Nothing is written to disk.
    *
    * Vendors selected as connected during preflight must remain connected at
    * delivery. Failures must throw to prevent fallback to another account.
    */
-  getUserProviderEnv?: (
+  getUserProviderCredentials?: (
     userId: string,
-    artifactsDir: string,
+    destinations: readonly string[],
     vendors: readonly string[],
     connectedVendors: readonly string[]
   ) => Promise<{
-    env: Record<string, string>;
-    files: { path: string; contents: string }[];
+    providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];
   }>;
   /**

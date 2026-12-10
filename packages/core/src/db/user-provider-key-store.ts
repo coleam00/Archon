@@ -22,6 +22,7 @@ import {
   normalizeCredentialVendor,
   type OAuthCredentials,
   type ResolvedCredential,
+  type SaveRotation,
 } from '../credentials/delivery';
 import { subscriptionOAuthProviderFor } from '../credentials/oauth-providers';
 import type { CredentialStatus } from '@archon/provider-contract';
@@ -425,4 +426,59 @@ async function saveRotatedOAuthCredentials(
     }
   }
   return rawCreds.refresh !== creds.refresh ? ROTATION_NOT_SAVED : undefined;
+}
+
+/**
+ * Save a grant a provider rotated during a turn (an OAuth refresh inside the provider),
+ * when the stored grant is still the one the provider started from (`previous`): the
+ * refresh can invalidate the refresh token it replaced, so the next read needs the new
+ * one. A stored grant that changed meanwhile (a reconnect, or core's own refresh) wins.
+ * Fields the provider does not return, such as the OIDC token, keep their stored values.
+ */
+async function saveProviderRotatedOAuthGrant(
+  userId: string,
+  provider: string,
+  previous: OAuthCredentials,
+  next: OAuthCredentials
+): Promise<void> {
+  const row = await getUserProviderKeyRecord(userId, provider);
+  const key = getEncryptionKey();
+  const stored =
+    row?.kind === 'oauth' && row.oauth_creds_encrypted
+      ? readOAuthCredentials(userId, provider, row.oauth_creds_encrypted, key)
+      : null;
+  if (!row?.oauth_creds_encrypted || !stored || stored.refresh !== previous.refresh) {
+    getLog().info({ userId, provider }, 'user_provider_key.provider_rotation_superseded');
+    return;
+  }
+  // Logs and retries on its own; a rotation it could not save leaves the stored grant to be
+  // reported unusable by the next read, as a failed save of core's own refresh does.
+  await saveRotatedOAuthCredentials(
+    userId,
+    provider,
+    stored,
+    { ...stored, ...next },
+    key,
+    row.oauth_creds_encrypted
+  );
+}
+
+/**
+ * The `SaveRotation` for a delivery of `delivered`, the user's credentials as read from the
+ * store: saves a grant a provider rotated under the stored row its vendor came from.
+ */
+export function providerRotationSaver(
+  userId: string,
+  delivered: readonly { provider: string; cred: ResolvedCredential }[]
+): SaveRotation {
+  const providers = new Map(
+    delivered.map(({ provider }) => [normalizeCredentialVendor(provider), provider])
+  );
+  return async (previous, next) => {
+    const provider = providers.get(previous.vendor);
+    if (provider === undefined) {
+      throw new Error(`No stored '${previous.vendor}' credential was delivered to save into.`);
+    }
+    await saveProviderRotatedOAuthGrant(userId, provider, previous.grant, next.grant);
+  };
 }
