@@ -235,6 +235,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
+  // Under `--no-wake` this server continues no due run; its gate answers say so.
+  const wakes = !opts.noWake;
   const resourceStarts = await createResourceStarts();
   const api = registerServerRoutes(app, {
     webAdapter: web.adapter,
@@ -247,6 +249,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
     commit: await readArchonCommit(),
+    wakes,
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
@@ -265,18 +268,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
   startWorkflowContinuationScheduler({
-    wake: opts.noWake
-      ? undefined
-      : {
+    wake: wakes
+      ? {
           host: createSqlWorkflowHost(),
           resolveDestination: run => workflowResumeTargetForRun(run, registry.workflowPlatforms),
-        },
+        }
+      : undefined,
     onTick: () => {
       resourceStarts.requestDrain();
       resourceStarts.observeWaits?.();
     },
   });
-  if (opts.noWake) getLog().info('workflow_continuation_wake_disabled');
+  if (!wakes) getLog().info('workflow_continuation_wake_disabled');
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const shutdown = createShutdown({ web, dashboard, chat, tracker });
