@@ -144,42 +144,48 @@ async function failLaunch(deps: WorkflowDeps, run: WorkflowRun, error: unknown):
 const threadCheckoutTurns = new Map<string, { runId: string; turn: Promise<void> }>();
 
 /**
- * Run `prepare` once the thread's earlier starts have prepared their checkout; `undefined`
- * when the run was withdrawn while it waited for its turn. A thread's runs share its
- * checkout, and its first start creates it detached: a second start resolving it meanwhile
- * would find a worktree still under setup, which the provider refuses to adopt. Once the first
- * is ready, the second resolves it and run admission makes it wait for its holder. A worker's
- * checkout is its own, so it takes no turn.
+ * Run `start` once the thread's earlier starts have taken their checkout; `undefined` when the
+ * run was withdrawn while it waited for its turn. A thread's runs share its checkout, and its
+ * first start creates it detached: a second start resolving it meanwhile would find a worktree
+ * still under setup, which the provider refuses to adopt. The turn passes on only when the run
+ * is admitted (`start` calls `admitted`) or ends: released when its checkout is merely ready,
+ * the next start could claim the checkout first and overtake the run that prepared it. After
+ * that, run admission makes the next start wait for its holder. A worker's checkout is its
+ * own, so it takes no turn.
  *
  * A start that queues records the wait on its row, as admission does (`start_wait`), so the
  * thread is told and cancel withdraws it as it withdraws any waiting start. Its turn then
- * prepares only a run that is still pending.
+ * starts only a run that is still pending.
  */
 async function inThreadCheckoutTurn<T>(
   deps: WorkflowDeps,
   scope: DispatchScope,
   estate: RunEstate,
   run: WorkflowRun,
-  prepare: () => Promise<T>
+  start: (admitted: () => void) => Promise<T>
 ): Promise<T | undefined> {
-  if (estate.kind !== 'thread') return prepare();
+  if (estate.kind !== 'thread') return start(() => undefined);
   const key = estate.conversation.id;
   const earlier = threadCheckoutTurns.get(key);
-  let release = (): void => undefined;
+  let resolveTurn = (): void => undefined;
   const turn = new Promise<void>(resolve => {
-    release = resolve;
+    resolveTurn = resolve;
   });
   threadCheckoutTurns.set(key, { runId: run.id, turn });
+  // Idempotent: called at admission, and again when the start ends.
+  const release = (): void => {
+    resolveTurn();
+    if (threadCheckoutTurns.get(key)?.turn === turn) threadCheckoutTurns.delete(key);
+  };
   try {
     if (earlier) {
       await waitForCheckoutTurn(deps, scope, run, earlier.runId);
       await earlier.turn;
       if ((await deps.store.getWorkflowRunStatus(run.id)) !== 'pending') return undefined;
     }
-    return await prepare();
+    return await start(release);
   } finally {
     release();
-    if (threadCheckoutTurns.get(key)?.turn === turn) threadCheckoutTurns.delete(key);
   }
 }
 
@@ -227,31 +233,39 @@ async function provisionAndSubmit(
   run: WorkflowRun,
   retainedSource: CapturedSource['preparedSource']
 ): Promise<WorkflowExecutionResult> {
-  let checkout: RunCheckout | undefined;
-  let preparedSource = retainedSource;
+  // Once submitted, the engine owns the run's failure.
+  let submitted = false;
   try {
-    checkout = await inThreadCheckoutTurn(deps, scope, estate, run, () =>
-      resolveRunCheckout(scope, estate, { ...launch, deps, run })
+    const result = await inThreadCheckoutTurn(deps, scope, estate, run, async admitted => {
+      const checkout = await resolveRunCheckout(scope, estate, { ...launch, deps, run });
+      let preparedSource = retainedSource;
+      if (launch.adoptionLane?.kind === 'checkout-branch') {
+        preparedSource = { ...preparedSource, origin: checkout.cwd };
+        await recordSetupRunSource(deps, run, preparedSource);
+      }
+      submitted = true;
+      return submitRun(
+        new InProcessWorkflowEngine(deps),
+        scope,
+        estate,
+        launch,
+        run,
+        preparedSource,
+        checkout,
+        admitted
+      );
+    });
+    return (
+      result ?? {
+        success: false,
+        workflowRunId: run.id,
+        error: 'Workflow run is no longer pending',
+      }
     );
-    if (checkout && launch.adoptionLane?.kind === 'checkout-branch') {
-      preparedSource = { ...preparedSource, origin: checkout.cwd };
-      await recordSetupRunSource(deps, run, preparedSource);
-    }
   } catch (error) {
-    await failLaunch(deps, run, error);
+    if (!submitted) await failLaunch(deps, run, error);
     throw error;
   }
-  if (!checkout)
-    return { success: false, workflowRunId: run.id, error: 'Workflow run is no longer pending' };
-  return submitRun(
-    new InProcessWorkflowEngine(deps),
-    scope,
-    estate,
-    launch,
-    run,
-    preparedSource,
-    checkout
-  );
 }
 
 async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
@@ -360,7 +374,8 @@ function submitRun(
   { workflow, preparedAiConfiguration, inputs, landing }: RunLaunch,
   run: WorkflowRun,
   preparedSource: CapturedSource['preparedSource'],
-  checkout: RunCheckout
+  checkout: RunCheckout,
+  onExecutionClaimed: () => void
 ): ReturnType<InProcessWorkflowEngine['submit']> {
   const { declaredContinuation, options } = scope;
   return engine.submit({
@@ -377,6 +392,7 @@ function submitRun(
     options: {
       codebaseId: scope.codebase.id,
       preCreatedRun: run,
+      onExecutionClaimed,
       source: scope.source,
       parseWarnings: scope.parseWarnings,
       baseBranch: scope.codebaseBaseBranch,
