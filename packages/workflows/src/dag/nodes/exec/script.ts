@@ -1,3 +1,4 @@
+import { BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import { scriptInvocation } from '../../../script-invocation';
 import { subprocessCredentialValues } from '../../../subprocess';
 import { finishNodeExecution } from '../../../node-execution';
@@ -228,7 +229,8 @@ function resolveScriptInvocation(
       runtime,
       { kind: 'inline', code: finalScript },
       node.deps,
-      ctx.artifactsDir
+      ctx.artifactsDir,
+      hostRun(ctx)
     );
   }
   if (namedScripts instanceof Error) {
@@ -254,8 +256,14 @@ function resolveScriptInvocation(
     resolved.script.runtime,
     { kind: 'file', path: resolved.script.path },
     node.deps,
-    ctx.artifactsDir
+    ctx.artifactsDir,
+    hostRun(ctx)
   );
+}
+
+/** A compiled Archon's own Bun exists on the host only; a container runs its image's `bun`. */
+function hostRun(ctx: RunLayersContext): boolean {
+  return BUNDLED_IS_BINARY && ctx.execContext.kind !== 'container';
 }
 
 async function recordScriptConfigFailure(
