@@ -12,8 +12,10 @@ import { WorktreePostCreateError, classifyIsolationError } from '@archon/isolati
 import type { WorkflowEventInput } from '@archon/workflows/store';
 import type { WorktreeSetupInput } from '@archon/isolation';
 
+/** The project's file config `env`; a test may add to it. */
+let fileEnv: Record<string, string> = {};
 mock.module('../config/config-loader', () => ({
-  loadConfig: async () => ({ envVars: { FILE_VALUE: 'file', PRECEDENCE: 'file' } }),
+  loadConfig: async () => ({ envVars: fileEnv }),
   loadGlobalConfig: async () => ({}),
   loadRepoConfig: async () => ({}),
 }));
@@ -42,6 +44,7 @@ const input = (commands: string[], timeout = 300000): WorktreeSetupInput => ({
 });
 
 beforeEach(async () => {
+  fileEnv = { FILE_VALUE: 'file', PRECEDENCE: 'file' };
   root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-setup-')));
   process.env.ARCHON_HOME = join(root, 'home');
   rows = [];
@@ -485,7 +488,7 @@ test.each([false, true])(
  * setup worktree is a managed clone, beside the operator's own askpass program, global git
  * helper and `gh`, each of which records that it was reached.
  */
-async function appModeSetup() {
+async function appModeSetup({ appMode = true }: { appMode?: boolean } = {}) {
   const keys = [
     'ARCHON_GIT_CREDENTIAL',
     GIT_CREDENTIAL_PORT_ENV,
@@ -529,10 +532,12 @@ async function appModeSetup() {
   const { installGitHubCliShim } = await import('../github-auth/gh-shim-install');
   const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
   const getProjectToken = mock(async () => 'ghs_engine-reach');
-  const source = startGitCredentialSource(
-    { getProjectToken },
-    { getWorkflowRun: async () => null, getCodebase: async () => null }
-  );
+  const source = appMode
+    ? startGitCredentialSource(
+        { getProjectToken },
+        { getWorkflowRun: async () => null, getCodebase: async () => null }
+      )
+    : undefined;
   const helper = installCredentialHelperScript();
   expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
   for (const [key, value] of [
@@ -567,7 +572,7 @@ async function appModeSetup() {
     fill: (path: string, out: string) =>
       `printf 'protocol=https\\nhost=github.com\\npath=${path}\\n\\n' | git credential fill > ${out} 2>> fill-errors || true`,
     restore: () => {
-      source.stop();
+      source?.stop();
       for (const key of keys) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];
@@ -630,10 +635,28 @@ test.skipIf(process.platform === 'win32')(
 test.skipIf(process.platform === 'win32')(
   "App-mode standalone setup (worktree create) never reaches the operator's git credentials",
   async () => {
+    // Project config carries an unrelated git setting in the same channel as the reset.
+    fileEnv.GIT_CONFIG_PARAMETERS = "'user.name=Project Fixture'";
     const app = await appModeSetup();
     try {
-      await executeStandaloneWorktreeSetup(input([app.fill('acme/project.git', 'own')]));
+      await executeStandaloneWorktreeSetup(
+        input([app.fill('acme/project.git', 'own'), 'git config user.name > name'])
+      );
       await expectSetupGitRefused(app, ['own']);
+      expect((await readFile(join(root, 'name'), 'utf8')).trim()).toBe('Project Fixture');
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  'setup outside App mode keeps the git helpers it inherits',
+  async () => {
+    const app = await appModeSetup({ appMode: false });
+    try {
+      await executeStandaloneWorktreeSetup(input([app.fill('acme/project.git', 'own')]));
+      expect(await readFile(join(root, 'own'), 'utf8')).toContain('password=operator');
     } finally {
       app.restore();
     }
