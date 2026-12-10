@@ -74,7 +74,8 @@ export type AttentionItemAnswerResult =
             | 'overdue_wait'
             | 'stopped'
             | 'run_failed'
-            | 'no_waker';
+            | 'no_waker'
+            | 'unread_trigger_files';
         }
       >;
     }

@@ -26,11 +26,9 @@ export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
 /**
  * Get a workflow's DAG structure (nodes + dependencies) for the graph panel.
  *
- * We route through the list endpoint and filter by name rather than calling
- * `/api/workflows/:name` directly because the single-fetch route doesn't
- * recurse into `.archon/workflows/<subdir>/` while the list route does. Both
- * carry the full DAG, so this trades one extra row of JSON for correctness
- * across subfoldered workflows.
+ * Read from the list, not `GET /api/workflows/{name}`: the two routes serve different
+ * things. The by-name route serves the definition the builder edits; the list serves the
+ * display summary, whose nodes carry the closed node kind the graph draws.
  */
 export async function getWorkflowGraph(name: string, cwd: string): Promise<WorkflowGraphNode[]> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
@@ -63,13 +61,7 @@ export type WorkflowSaveSource = NonNullable<QueryParams<'/api/workflows/{name}'
 export type GetWorkflowResponse = components['schemas']['GetWorkflowResponse'];
 export type ValidateWorkflowResponse = components['schemas']['ValidateWorkflowResponse'];
 
-/**
- * Load a single workflow definition by name for the selected project.
- *
- * GOTCHA: the single-name `GET /api/workflows/:name` does NOT recurse into
- * `.archon/workflows/<subdir>/` (matches `getWorkflowGraph`'s note). Workflows
- * in subfolders won't load here — callers surface a "not found" empty state.
- */
+/** Load a single workflow definition by name for the selected project. */
 export async function loadWorkflow(name: string, cwd: string): Promise<WorkflowLoad> {
   const res = await requestJson('/api/workflows/{name}', 'get', {
     params: { name },

@@ -1,6 +1,6 @@
 {
   "name": "@archon/server",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
@@ -50,10 +50,16 @@
       "src/routes/api.workflows.test.ts"
     ],
     [
+      "src/routes/api.workflows.by-name.test.ts"
+    ],
+    [
       "src/routes/api.workflows-save.test.ts"
     ],
     [
       "src/routes/api.conversations.test.ts"
+    ],
+    [
+      "src/routes/openapi-defaults.test.ts"
     ],
     [
       "src/routes/api.codebases.test.ts"

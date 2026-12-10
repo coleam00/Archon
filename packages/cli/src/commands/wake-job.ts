@@ -1,6 +1,7 @@
 /**
  * What a `workflow wake --watch` started by the installed wake job knows about that job: the
- * job's definition file it follows, the sources file it loaded, and the record of its passes.
+ * job's definition file it follows, the sources and env files it loaded, and the record of
+ * its passes.
  * The job discards the watch's output, so this record is what `wake schedule status` and
  * `trigger check` read. A watch started with no job installed follows nothing and records
  * nothing.
@@ -16,6 +17,7 @@ import {
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
+import { archonEnvFiles } from '@archon/paths/env-loader';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { workflowWakeScheduleTarget } from './wake-schedule';
@@ -23,12 +25,16 @@ import { workflowWakeScheduleTarget } from './wake-schedule';
 /**
  * The wake job's definition file as this watch found it: its path and the file's identity.
  * `sources` is the sources file the watch loaded, when it names one, so an edit to it
- * restarts the watcher on the new configuration; `lastPass` is where each pass is recorded.
+ * restarts the watcher on the new configuration. `env` is the install's env files as the watch
+ * loaded them at boot: the continuations it resumes run in this process on that env, so an
+ * edit to either file, such as a rotated credential, restarts the watcher to load it again.
+ * `lastPass` is where each pass is recorded.
  */
 export interface FollowedWakeJob {
   path: string;
   identity: string;
   sources?: { path: string; identity: string | undefined };
+  env: { path: string; identity: string | undefined }[];
   lastPass: string;
 }
 
@@ -52,26 +58,35 @@ export function followedWakeJob(watch: boolean): FollowedWakeJob | undefined {
   const identity = path === undefined ? undefined : fileIdentity(path);
   if (path === undefined || identity === undefined) return undefined;
   const sources = process.env.ARCHON_WEBHOOK_SOURCES?.trim();
+  const { user, repo } = archonEnvFiles();
   return {
     path,
     identity,
     ...(sources ? { sources: { path: sources, identity: fileIdentity(sources) } } : {}),
+    // A file absent at boot has no identity, so creating it later is a change too.
+    env: [user, repo].map(file => ({ path: file, identity: fileIdentity(file) })),
     lastPass: wakeLastPassPath(target),
   };
 }
 
 /**
- * Why the watch must stop for its job: the job was removed or replaced, or the sources file
- * it loaded changed. The job starts a new watch on its interval, which loads the file again.
+ * Why the watch must stop for its job: the job was removed or replaced, or the sources file or
+ * an env file it loaded changed. The job starts a new watch on its interval, which loads the
+ * file again. Only the file's path is reported, never its contents.
  */
-export function wakeJobChange(
-  job: FollowedWakeJob
-): { reason: 'job removed' | 'job replaced' | 'sources changed'; definition: string } | undefined {
+export function wakeJobChange(job: FollowedWakeJob):
+  | {
+      reason: 'job removed' | 'job replaced' | 'sources changed' | 'env changed';
+      definition: string;
+    }
+  | undefined {
   const now = fileIdentity(job.path);
   if (now === undefined) return { reason: 'job removed', definition: job.path };
   if (now !== job.identity) return { reason: 'job replaced', definition: job.path };
   if (job.sources && fileIdentity(job.sources.path) !== job.sources.identity)
     return { reason: 'sources changed', definition: job.sources.path };
+  const env = job.env.find(file => fileIdentity(file.path) !== file.identity);
+  if (env) return { reason: 'env changed', definition: env.path };
   return undefined;
 }
 

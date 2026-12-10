@@ -74,29 +74,6 @@ async function findHostTranscripts(
   return matches;
 }
 
-/**
- * Whether the host has no transcript for `sessionId`: `true` when the lookup completed and
- * found none, `false` when one exists, `undefined` when it could not be established. Host
- * only; a container run's transcript is not checked.
- */
-export async function claudeSessionTranscriptMissing(
-  sessionId: string,
-  input: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }
-): Promise<boolean | undefined> {
-  if (!z.uuid().safeParse(sessionId).success) return undefined;
-  try {
-    return (await findHostTranscripts(sessionId, input)).length === 0;
-  } catch (error) {
-    input.signal?.throwIfAborted();
-    if (isMissingPathError(error)) return true;
-    createLogger('provider.claude').warn(
-      { code: error instanceof Error && 'code' in error ? error.code : undefined },
-      'claude.session_lookup_failed'
-    );
-    return undefined;
-  }
-}
-
 export async function readSessionSpendBaseline(
   sessionId: string | undefined,
   input: {

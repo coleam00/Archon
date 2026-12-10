@@ -31,7 +31,7 @@ import {
 } from './doctor-install';
 import { checkArchonSkill } from './doctor-skill';
 import { checkGitHubApp, checkSlack } from './doctor-platforms';
-import { checkWorkflows } from './doctor-workflow-providers';
+import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
 
@@ -45,16 +45,17 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
-    // When doctor cannot tell what is selected, every provider is diagnosed.
+    // When doctor cannot tell everything that is selected, every provider is diagnosed;
+    // diagnosisFor says with which models.
     ...providerRegistry
       .list()
       .map(({ id }) =>
-        workflows.selectedProviders === undefined || workflows.selectedProviders.has(id)
-          ? checkProviderDiagnostics(id, { models: workflows.selectedProviders?.get(id) })
+        workflows.selection.unresolved.length > 0 || workflows.selection.models.has(id)
+          ? checkProviderDiagnostics(id, diagnosisFor(workflows.selection, id))
           : Promise.resolve(unusedProviderDiagnostics(id))
       ),
     checkGitHubApp(env),
-    checkAssistantLogin(env),
+    checkAssistantLogin(env, workflows.selection),
     checkDatabase(),
     checkFolderProject(),
     checkConnectedProviders(env),

@@ -165,7 +165,8 @@ interface RecordedNodeTrees {
  * Record every host node subprocess tree this process starts, so its trees can be ended.
  * On POSIX each tree is an owned tree (`spawnOwnedTree`): its keeper holds the group, so
  * the tree can be ended even after its root exited, and ends it when this process dies.
- * On Windows `taskkill /T` walks the tree from the PID while the root runs.
+ * On Windows the tree is read from the process table while the root runs, its members
+ * pinned by PID and creation time.
  *
  * Process-scoped on purpose, because process-group membership belongs to the owning
  * process. Two owners turn this on:
@@ -693,7 +694,7 @@ function settleOwnedGroup(
   closed: { code: number | null; signal: string | null }
 ): { stdout: string; stderr: string } {
   if (group.terminationError) failWithSurvivingTree(group, group.terminationError);
-  // taskkill ends the root with exit code 1; a node deadline keeps the SIGTERM that
+  // The Windows stop ends the root with exit code 1; a node deadline keeps the SIGTERM that
   // child.kill reported for it, as documented for `exit_code`.
   const exit =
     group.node && group.termination && !group.posix ? { code: null, signal: 'SIGTERM' } : closed;

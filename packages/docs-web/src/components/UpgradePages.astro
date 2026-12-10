@@ -1,0 +1,16 @@
+---
+/**
+ * The release pages in `upgrading/`, newest first. A release page orders itself with
+ * `sidebar.order: -<minor>`, so the sidebar and this list agree without a second list.
+ */
+import { getCollection } from 'astro:content';
+
+const pages = (
+  await getCollection('docs', doc => doc.id.startsWith('upgrading/') && !doc.data.draft)
+).sort((a, b) => (a.data.sidebar.order ?? 0) - (b.data.sidebar.order ?? 0));
+---
+<ul>
+  {pages.map(page => (
+    <li><a href={`/${page.id}/`}>{page.data.title}</a></li>
+  ))}
+</ul>

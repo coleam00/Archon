@@ -32,13 +32,14 @@ import type {
 } from './schemas/resource-start';
 import type { RunCompletedOutcome } from './schemas';
 import type { JsonValue } from './output-ref';
+import type { TriggerFileReport } from './schemas/run-metadata';
 import type { OutcomeForm } from './completed-outcome';
 import type {
   IAgentProvider,
   ProviderChunk,
   ProviderEvent,
-  SendQueryOptions,
   ProviderDefaultsMap,
+  UserCredentialDelivery,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
@@ -48,12 +49,12 @@ import type {
   WorkflowRunConfigSource,
 } from './schemas/run-config';
 
-// Older builds delivered a ChatGPT subscription here; resume still removes it.
+// Older builds wrote these; resume still removes them.
 const LEGACY_CODEX_AUTH_JSON_RELATIVE_PATH = 'codex-home/auth.json';
-export const PI_AUTH_JSON_RELATIVE_PATH = 'pi-home/auth.json';
-export const MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS = [
+const LEGACY_PI_AUTH_JSON_RELATIVE_PATH = 'pi-home/auth.json';
+export const LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS = [
   LEGACY_CODEX_AUTH_JSON_RELATIVE_PATH,
-  PI_AUTH_JSON_RELATIVE_PATH,
+  LEGACY_PI_AUTH_JSON_RELATIVE_PATH,
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -255,7 +256,12 @@ export interface WorkflowConfig {
   envVars?: Record<string, string>;
   /** Archon-managed env entries that nodes cannot override. */
   protectedEnvKeys?: readonly string[];
-  userCredentialEnvKeys?: SendQueryOptions['userCredentialEnvKeys'];
+  /**
+   * The user's credentials each provider's AI-node requests carry, keyed by provider id:
+   * env its CLI reads, or request data. Never in `envVars`, so no shell, script or exec
+   * node, script tool or other provider gets them.
+   */
+  providerCredentials?: Readonly<Record<string, UserCredentialDelivery>>;
   /** Exact injected credential values, including credentials delivered through files. */
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
@@ -290,7 +296,7 @@ export interface WorkflowConfig {
 
 export type WorkflowEnvironment = Pick<
   WorkflowConfig,
-  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues' | 'userCredentialEnvKeys'
+  'envVars' | 'protectedEnvKeys' | 'protectedCredentialValues'
 >;
 
 export type AgentProviderFactory = (provider: string) => IAgentProvider;
@@ -324,6 +330,13 @@ export interface RunEndedFacts {
   inputs: Readonly<Record<string, JsonValue>>;
 }
 
+/**
+ * A run's completion as its hand-off reads it: the facts of its outcome, or only the run when
+ * it completed with none, which starts no run-ended binding but may still meet a trigger
+ * file that does not read (`RunEndedStarts.unread`).
+ */
+export type RunEnd = RunEndedFacts | Pick<RunEndedFacts, 'run'>;
+
 /** What the engine knows about a top-level run on an item at the moment it fails. */
 export interface RunFailedFacts {
   run: WorkflowRun;
@@ -337,11 +350,14 @@ export interface RunFailedFacts {
 
 /**
  * The starts a completion causes: receipts for the ended run's own item, and linked
- * starts the completing write resolves against the items linked to it.
+ * starts the completing write resolves against the items linked to it. `unread` are the
+ * trigger files that do not read and may have been bindings of this end: the completion
+ * records them on the run's stop (`handOffIncomplete`), since a start may be missing.
  */
 export interface RunEndedStarts {
   receipts: readonly SourceReceiptAcceptance[];
   linked: readonly LinkedRunEndedStart[];
+  unread: readonly TriggerFileReport[];
 }
 
 export interface WorkflowDeps {
@@ -358,11 +374,12 @@ export interface WorkflowDeps {
   /**
    * Optional: the starts a run's completion causes (run-ended bindings), as receipts and
    * linked starts the completing write accepts in its own transaction. Absent, a
-   * completion causes none.
-   * It throws when a binding it must read is unreadable or invalid, and the run then
-   * fails naming the reason, so a completion never silently drops its hand-off.
+   * completion causes none. A binding that cannot start is a refused receipt, and a trigger
+   * file that does not read is returned in `unread`; neither fails the run. It throws only
+   * for what is no one file's fault, such as a triggers directory that cannot be listed,
+   * and the run then fails naming the reason.
    */
-  runEndedStarts?: (ended: RunEndedFacts) => Promise<RunEndedStarts>;
+  runEndedStarts?: (ended: RunEnd) => Promise<RunEndedStarts>;
   /**
    * Optional: the starts a run's failure causes (run-failed bindings), as receipts the
    * failing write accepts in its own transaction. Absent, a failure causes none. A failure is
@@ -376,16 +393,10 @@ export interface WorkflowDeps {
    * with `checkout: "waiting-run"` follows (`waits`), read before the completing write,
    * which records it on the run for the start that follows, and keeps the run's worktree
    * for it. Undefined when the run leaves only asks and no such binding matches it.
-   * It throws when a binding it must read is unreadable, and the run then fails naming
-   * the reason, as for `runEndedStarts`.
+   * A trigger file that does not read is skipped. It throws only for what is no one file's
+   * fault, and the run then fails naming the reason, as for `runEndedStarts`.
    */
   asksCheckout?: (run: WorkflowRun, left: { waits: boolean }) => Promise<AsksCheckout | undefined>;
-  /**
-   * Optional: refuse a run before it starts when a run-ended binding its end could fire
-   * is broken (a missing stage, an undeclared outcome or input), and likewise an
-   * asks-settled binding its asks could fire. Throws the reason.
-   */
-  checkRunEndedBindings?: (run: WorkflowRun) => Promise<void>;
   /**
    * Optional: release the worktree a completed run created. `assess` runs before the
    * completion write and its result goes into the terminal record; it returns null when
@@ -473,24 +484,23 @@ export interface WorkflowDeps {
     vendor: string
   ) => Promise<StoredProviderCredential | undefined>;
   /**
-   * Optional: resolve the required connected provider credentials into a
-   * delivery bag (env vars + files to write under `artifactsDir`) plus the
-   * decrypted values that must be scrubbed from subprocess failures. Called
-   * once per run from `executeWorkflow`. Implementations own the delivery
-   * map — the engine just merges `env` into `config.envVars` and writes the
-   * `files` before any provider invocation.
+   * Optional: resolve the required connected provider credentials into what each of
+   * the run's AI-node providers (`destinations`) receives, plus the decrypted values
+   * that must be scrubbed from subprocess failures. Called once per run from
+   * `executeWorkflow`. Implementations own the delivery map; the engine hands each
+   * `providers` entry only to that provider's AI-node requests (`withUserCredentials`),
+   * never to the run's shared env. Nothing is written to disk.
    *
    * Vendors selected as connected during preflight must remain connected at
    * delivery. Failures must throw to prevent fallback to another account.
    */
-  getUserProviderEnv?: (
+  getUserProviderCredentials?: (
     userId: string,
-    artifactsDir: string,
+    destinations: readonly string[],
     vendors: readonly string[],
     connectedVendors: readonly string[]
   ) => Promise<{
-    env: Record<string, string>;
-    files: { path: string; contents: string }[];
+    providers: Record<string, UserCredentialDelivery>;
     protectedValues: string[];
   }>;
   /**
