@@ -41,6 +41,12 @@ export interface Finding {
   readonly round: number;
   /** The action this blocker alone needs; synthesis writes it on blocking records. */
   readonly action?: (typeof FINDING_VALUES.action)[number];
+  /**
+   * Where the finding is, as repository-relative `path:line` locations; synthesis writes
+   * it on blocking records. A blocker verification demotes as pre-existing becomes a
+   * public discovery citing these, never the verifiers' prose.
+   */
+  readonly evidence?: readonly string[];
   readonly verify?: FindingVerify;
 }
 
@@ -64,6 +70,8 @@ export function readFindingsFile(file: string): Finding[] {
     Array.isArray(record.sources) &&
     record.sources.every(source => typeof source === 'string') &&
     (record.action === undefined || FINDING_VALUES.action.some(value => value === record.action)) &&
+    (record.evidence === undefined ||
+      (Array.isArray(record.evidence) && record.evidence.every(location => typeof location === 'string'))) &&
     (record.verify === undefined ||
       (isObject(record.verify) &&
         typeof record.verify.against === 'number' &&
