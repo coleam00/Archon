@@ -157,6 +157,8 @@ function appServerArgs(
   nodePlugins: readonly string[] | undefined,
   modelCatalogPath?: string
 ) {
+  // Codex 0.175 deprecated `-c`, but `codex app-server` skips its legacy-key check
+  // (openai/codex#65357), and two of these three keys have no dedicated flag.
   return [
     // An Archon-supplied login stays out of the user's CODEX_HOME; without one Codex
     // uses the user's own login there.

@@ -414,6 +414,7 @@ function threadOf(id: string): Thread {
     extra: null,
     canAcceptDirectInput: null,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     forkedFromId: null,
     parentThreadId: null,
     attachedToThreadId: null,

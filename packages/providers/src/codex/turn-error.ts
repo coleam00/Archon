@@ -29,6 +29,10 @@ type ObjectVariantKey = ObjectVariant extends infer V
 export const CLASS_BY_VARIANT = {
   unauthorized: 'auth',
   usageLimitExceeded: 'quota_exhausted',
+  // An OpenAI API key, project or organization spend cap is reached; an operator must raise it.
+  apiKeySpendLimitExceeded: 'quota_exhausted',
+  projectSpendLimitExceeded: 'quota_exhausted',
+  organizationSpendLimitExceeded: 'quota_exhausted',
   rateLimitExceeded: 'rate_limited',
   serverOverloaded: 'overloaded',
   internalServerError: 'transient',
@@ -93,7 +97,7 @@ export function classifyTurnError(
 ): TurnFailureClass {
   if (typeof info === 'string') {
     const failureClass = isStringVariant(info) ? CLASS_BY_VARIANT[info] : 'unknown';
-    if (failureClass !== 'quota_exhausted') return { failureClass };
+    if (info !== 'usageLimitExceeded') return { failureClass };
     const resetAt = exhaustedWindowReset(rateLimits);
     return resetAt ? { failureClass, resetAt } : { failureClass };
   }
@@ -129,7 +133,9 @@ export function describeErrorInfo(info: unknown): string | undefined {
 /**
  * `usageLimitExceeded` carries no reset time; the rate-limit snapshot does, per window.
  * The reset is the latest one among the windows that are full. With no full window the
- * reset is unknown and the engine's fallback delay applies.
+ * reset is unknown and the engine's fallback delay applies. Only `usageLimitExceeded`
+ * reads it: these are ChatGPT usage windows, and they say nothing about when an API key,
+ * project or organization spend cap reopens, so a spend-limit stop carries no reset.
  */
 function exhaustedWindowReset(rateLimits: RateLimitSnapshot | undefined): string | undefined {
   const resets = [rateLimits?.primary, rateLimits?.secondary].flatMap(window =>
