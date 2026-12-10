@@ -355,6 +355,26 @@ function matchesOverview(
   );
 }
 
+/**
+ * The commit a `checks.commit` answer reads must be the one asked for. A named branch is
+ * echoed and carries its required set, so a plugin that ignores the branch form cannot
+ * answer with a check set nothing can settle against.
+ */
+export function matchesCommitChecks(
+  request: OpRequest<'checks.commit'>,
+  value: OpValue<'checks.commit'>
+): boolean {
+  if (!sameRepo(value.repo, request.repo)) return false;
+  switch (request.at.kind) {
+    case 'revision':
+      return value.revision === request.at.revision && value.branch === null;
+    case 'default_branch':
+      return value.branch !== null;
+    case 'branch':
+      return value.branch === request.at.name && value.required !== undefined;
+  }
+}
+
 function matchesLogs(request: OpRequest<'checks.logs'>, value: OpValue<'checks.logs'>): boolean {
   return (
     sameRepo(value.repo, request.repo) &&
@@ -408,11 +428,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'checks.state': (request, value) =>
     byRef(request, value) &&
     (request.revision === undefined || value.revision === request.revision),
-  'checks.commit': (request, value) =>
-    sameRepo(value.repo, request.repo) &&
-    (request.at.kind === 'revision'
-      ? value.revision === request.at.revision && value.branch === null
-      : value.branch !== null),
+  'checks.commit': matchesCommitChecks,
   'checks.logs': matchesLogs,
   'workitem.search': matchesSearch,
   'repo.overview': matchesOverview,

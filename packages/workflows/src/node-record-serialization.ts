@@ -57,6 +57,7 @@ export const serializedNodeDataSchema = z.object({
   retryable: z.literal(false).optional(),
   failure_kind: nodeFailureKindSchema.optional(),
   provider_failure: providerFailureSchema.optional(),
+  failure_provider: z.string().optional(),
   reason: z.union([nodeSkipReasonSchema, z.literal('stale_dependency')]).optional(),
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
@@ -391,6 +392,9 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
         ...(lifecycle.failureKind !== undefined ? { failure_kind: lifecycle.failureKind } : {}),
         ...(lifecycle.providerFailure !== undefined
           ? { provider_failure: lifecycle.providerFailure }
+          : {}),
+        ...(lifecycle.failureProvider !== undefined
+          ? { failure_provider: lifecycle.failureProvider }
           : {}),
       };
     case 'skipped':

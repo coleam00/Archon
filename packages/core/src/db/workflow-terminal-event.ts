@@ -10,7 +10,7 @@ import type { TerminalRecord } from '@archon/workflows/schemas/terminal-record';
 import { NODE_STATE_EVENT_TYPES } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabase } from './connection';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { insertWorkflowEvent, type WorkflowEventInput } from './workflow-events';
@@ -47,7 +47,7 @@ export async function insertTerminalWorkflowEvent(
   const eventParams: unknown[] = [];
   const eventResult = await query<TerminalRecordEvent>(
     runEventsSql(
-      'event_type, step_name, data',
+      `event_type, step_name, ${EVENT_DATA_AS_TEXT}`,
       eventParams,
       [event.workflow_run_id],
       NODE_STATE_EVENT_TYPES

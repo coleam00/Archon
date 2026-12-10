@@ -13,6 +13,7 @@ import {
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
+import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
 import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
@@ -52,6 +53,33 @@ function ignoredFieldHint({ field, source }: IgnoredField): string {
     case 'config':
       return `${field} comes from the install's config; the provider runs without it`;
   }
+}
+
+/**
+ * A workflow-level field a provider ignores is the finding of the workflow that set it,
+ * reported once per provider that ignores it, however many of its nodes run there. A
+ * field the collapse pushed onto a node an include brought in names the included
+ * workflow. Any other (`webSearchMode`, which never travels) is the validated workflow's.
+ */
+function pushWorkflowIgnoredField(
+  validation: ResourceValidation,
+  { node, invocation }: { node: DagNode; invocation: NodeInvocation },
+  field: string
+): void {
+  const { provider } = invocation;
+  const pushed = readWorkflowScopedFields(invocation.node).some(scoped => scoped === field);
+  const origin = pushed ? readComposedMeta(node)?.origin : undefined;
+  const set =
+    origin === undefined ? `Workflow-level ${field}` : `${field} set by workflow '${origin}'`;
+  const message = `${set} is ignored where it runs on ${provider}, which doesn't support it.`;
+  if (validation.issues.some(issue => issue.nodeId === undefined && issue.message === message))
+    return;
+  validation.issues.push({
+    level: 'warning',
+    field,
+    message,
+    hint: ignoredFieldHint({ field, source: 'workflow' }),
+  });
 }
 
 /**
@@ -98,6 +126,10 @@ export function validateProviderCapabilities(
     envVars: validation.config?.env,
   });
   for (const entry of ignored) {
+    if (entry.source === 'workflow') {
+      pushWorkflowIgnoredField(validation, { node, invocation }, entry.field);
+      continue;
+    }
     issues.push({
       level: 'warning',
       nodeId,

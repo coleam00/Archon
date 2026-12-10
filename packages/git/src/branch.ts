@@ -12,6 +12,15 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/**
+ * Where a landing (base) branch is read: the remote-tracking ref when the repository has a
+ * remote, the local branch otherwise. A worktree is cut from it and a change is measured
+ * against it, so the two agree on what the landing branch is.
+ */
+export function landingBranchRef(remote: string | null, branch: string): string {
+  return remote === null ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`;
+}
+
 /** Resolve the advertised remote default; never guess or use a stale cached HEAD. */
 export async function getDefaultBranch(
   repoPath: RepoPath,

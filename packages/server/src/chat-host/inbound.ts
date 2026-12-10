@@ -34,6 +34,7 @@ import {
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { createLogger } from '@archon/paths';
+import type { RunTriggers } from './run-triggers';
 import { checkedResumeCursor, type ResumeRequestCursor } from '@archon/workflows/store';
 import {
   workflowResumeTargetForRun,
@@ -105,7 +106,8 @@ export function registerChatInbound(
   allowlist: Allowlist,
   platform: IPlatformAdapter,
   lockManager: ConversationLockManager,
-  platforms: ReadonlyMap<string, IWorkflowPlatform>
+  platforms: ReadonlyMap<string, IWorkflowPlatform>,
+  triggers: RunTriggers
 ): void {
   connection.onInbound(async message => {
     if (!allowlist.allows(message.sender.platformUserId))
@@ -118,6 +120,11 @@ export function registerChatInbound(
           parentConversationId: message.parentConversationId,
           isolationHints: { workflowType: 'thread', workflowId: message.conversationId },
           actor,
+          // A run this message starts, by a typed command or through the assistant, names it,
+          // so the plugin marks this message. A message that continues a run is not its trigger.
+          onRunDetached: ({ kind, runId }) => {
+            if (kind === 'started' && message.messageId) triggers.record(runId, message.messageId);
+          },
         }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
       )
       .catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));

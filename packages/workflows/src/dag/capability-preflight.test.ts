@@ -18,6 +18,7 @@ import { makeTestResolvedWorkflow, runStart } from '../test-utils';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
+import { collapseWorkflowScope } from '../include/workflow-scope';
 import {
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
@@ -199,12 +200,25 @@ describe('container preflight provider equivalence with dispatch', () => {
       name: 'gate rework',
       node: gate({ provider: 'codex' }),
       workflowProvider: 'claude',
-      provider: 'claude',
+      provider: 'codex',
     },
     {
       name: 'gate rework alias',
       node: gate({ provider: 'codex', model: '@review' }),
       workflowProvider: 'codex',
+      provider: 'claude',
+    },
+    {
+      // Discovery collapses the workflow's `provider:` onto the gate; the rework turn
+      // keeps it rather than falling back to the default assistant.
+      name: 'gate rework under a workflow provider',
+      node: collapseWorkflowScope({
+        name: 'equivalence',
+        description: '',
+        provider: 'codex',
+        nodes: [gate()],
+      }).nodes.find((n): n is GateNode => n.kind === 'gate')!,
+      workflowProvider: 'claude',
       provider: 'codex',
     },
   ];

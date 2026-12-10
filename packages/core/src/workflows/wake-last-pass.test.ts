@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   readWakeLastPass,
+  recordWakeLastExit,
   recordWakePass,
   wakeJobId,
   wakeLastPassPath,
@@ -52,6 +53,21 @@ describe('reading the wake last-pass record', () => {
     await writeFile(path, '{ not json');
     expect((await readWakeLastPass(path)).kind).toBe('unreadable');
   });
+});
+
+// A lost `schedules/` directory comes back on the next write, whichever writer makes it.
+test('both writers create a missing record directory', async () => {
+  const directory = track(await mkdtemp(join(tmpdir(), 'archon-wake-last-pass-')));
+  const pass = { at: '2026-12-08T12:20:00.000Z', pid: 7, ok: true, parts: {} };
+  const written = join(directory, 'gone', 'schedules', 'job.last-pass.json');
+  await writeWakeLastPass(written, pass);
+  expect(await readWakeLastPass(written)).toEqual({ kind: 'read', pass });
+
+  const exited = join(directory, 'lost', 'schedules', 'job.last-pass.json');
+  const lastExit = { at: pass.at, pid: 7, code: 1, reason: 'store closed' };
+  recordWakeLastExit(exited, lastExit);
+  const read = await readWakeLastPass(exited);
+  expect(read.kind === 'read' && read.pass.lastExit).toEqual(lastExit);
 });
 
 describe('a waker that does not follow the job', () => {

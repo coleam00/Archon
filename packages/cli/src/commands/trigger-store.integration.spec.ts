@@ -33,12 +33,14 @@ import {
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
-import type {
-  ResourceStartBindingIntent,
-  ResourceStartIntent,
-  SourceReceiptAcceptance,
-  PreparedWorkflowLaunch,
+import {
+  type ResourceStartBindingIntent,
+  type ResourceStartIntent,
+  type SourceReceiptAcceptance,
+  type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from '@archon/workflows/schemas/prepared-launch';
+import { deadlineWaitCursor } from '@archon/workflows/store';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { captureStreams } from '../test-support/command';
 import { registerFolder, registerRepository } from '@archon/core/handlers/clone';
@@ -2076,4 +2078,81 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
   } finally {
     restore();
   }
+});
+
+test('a start held for a usage limit shows in inspect and attention as admission decides it', async () => {
+  const host = await hostForTest();
+  const store = host.deps.store;
+  const codebase = await host.records.codebases.createCodebase({
+    name: 'portable',
+    default_cwd: '/portable',
+  });
+  const on = (provider: string, overlap: 'queue' | 'skip', resource = 'build') => {
+    const prepared = launch(codebase.id);
+    // Each start works in a checkout of its own, so only the slot or the limit can hold it.
+    prepared.execution.cwd = `/portable/${prepared.run.id}`;
+    prepared.run.metadata[START_PROVIDERS_METADATA_KEY] = [provider];
+    return { resource, capacity: 1, hostId: 'host', overlap, launch: prepared };
+  };
+  // The paused run waits on a resource of its own: the limit holds starts on every resource.
+  const paused = on('claude', 'queue', 'other');
+  const id = paused.launch.run.id;
+  await store.admitResourceStart(paused);
+  await store.claimPendingWorkflowRun(id);
+  await store.persistWorkflowEvent({
+    workflow_run_id: id,
+    event_type: 'node_failed',
+    step_name: 'route',
+    data: { provider: 'claude' },
+  });
+  const resetAt = new Date(Date.now() + 3_600_000).toISOString();
+  const limit = {
+    owner: 'node' as const,
+    nodeId: 'route',
+    kind: 'quota' as const,
+    pauseId: 'limit',
+    waitingSince: new Date().toISOString(),
+    resumeAt: resetAt,
+  };
+  await store.pauseWorkflowRunForWait(id, limit, { kind: 'started', stepName: 'route' });
+  await store.releasePausedRunSlot(id, deadlineWaitCursor(limit));
+
+  const inspect = (requestId: string) =>
+    printedJson(() => triggerCommand(host, 'inspect', [requestId], {}));
+  // A skip binding held only by the limit keeps its place in the queue.
+  const held = await store.admitResourceStart(on('claude', 'skip'));
+  expect(await inspect(held.requestId)).toMatchObject({
+    status: 'queued',
+    usageLimit: { provider: 'claude', resetAt, runId: id },
+    run: { id, status: 'paused' },
+  });
+  // The project's own view: the start names no item, so its launch's codebase places it.
+  const attention = await printedJson(() =>
+    workflowAttentionCommand(host, '/portable', undefined, {
+      json: true,
+      project: 'portable',
+      labels: [],
+    })
+  );
+  expect(
+    (attention.items as { kind: string }[]).filter(item => item.kind === 'usage_limited_start')
+  ).toMatchObject([
+    {
+      start: { requestId: held.requestId, resource: 'build', workflow: 'portable' },
+      project: { codebaseId: codebase.id },
+      provider: 'claude',
+      resetAt,
+      heldBy: id,
+    },
+  ]);
+
+  // Another provider is admitted at once and fills the slot. A start the full slot holds is
+  // reported held by the slot, as admission decided, not by the limit.
+  expect(await store.admitResourceStart(on('codex', 'queue'))).toMatchObject({
+    status: 'admitted',
+  });
+  const full = await store.admitResourceStart(on('claude', 'queue'));
+  expect(full).toMatchObject({ status: 'queued', blocker: { kind: 'run' } });
+  expect(full.status === 'queued' && full.blocker.id).not.toBe(id);
+  expect(await inspect(full.requestId)).toMatchObject({ status: 'queued', usageLimit: null });
 });

@@ -607,6 +607,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   await writeJsonLine({
     ...value,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
+    usageLimit: await heldForUsageLimit(host, value),
     run: runId
       ? {
           ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
@@ -637,6 +638,20 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
         }
       : null,
   });
+}
+
+/** The usage limit holding a queued start in its next drain (`listUsageLimitedStarts`), or null. */
+async function heldForUsageLimit(
+  host: WorkflowHost,
+  request: { id: string; status: string }
+): Promise<{ provider: string; resetAt: string; runId: string } | null> {
+  if (request.status !== 'queued') return null;
+  const held = (await host.deps.store.listUsageLimitedStarts()).find(
+    start => start.requestId === request.id
+  );
+  if (!held) return null;
+  const { provider, resumeAt, runId } = held.usageLimit;
+  return { provider, resetAt: resumeAt, runId };
 }
 
 async function recoverTriggerPreparation(

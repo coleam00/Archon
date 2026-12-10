@@ -42,7 +42,8 @@ import {
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
-import { decideStart, storedBlocker } from '../start-admission';
+import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
+import { liveUsageLimits } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -357,6 +358,17 @@ export function createAdmissionTransaction(
       heldItems: new Map(),
       // This store holds no items, so no start has priority.
       priorityItems: new Set(),
+      usageLimits: await liveUsageLimits(runs, Date.now(), async ids => {
+        const failures = new Map<string, WorkflowEventRow[]>();
+        for (const id of ids)
+          failures.set(
+            id,
+            ((await readRunState(root, id))?.events ?? []).filter(
+              event => event.event_type === 'node_failed'
+            )
+          );
+        return failures;
+      }),
     };
   }
   async function admitExisting(
@@ -390,23 +402,22 @@ export function createAdmissionTransaction(
     const previous = await request(intent.launch.run.id);
     if (previous) return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
-    const blocker = storedBlocker(
-      decideStart({
-        resource: {
-          slot: await occupancy(intent.resource, launch),
-          launch,
-          hostId: intent.hostId,
-          itemId: null,
-        },
-      })
-    );
+    const held = decideStart({
+      resource: {
+        slot: await occupancy(intent.resource, launch),
+        launch,
+        hostId: intent.hostId,
+        itemId: null,
+      },
+    });
+    const blocker = storedBlocker(held);
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     const row: Request = {
       id: intent.launch.run.id,
       resource: intent.resource,
       hostId: intent.hostId,
       overlap: intent.overlap,
-      status: blocker && intent.overlap === 'skip' ? 'skipped' : 'queued',
+      status: held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued',
       blocker,
       launch,
       position: head.seq + 1,
@@ -447,6 +458,9 @@ export function createAdmissionTransaction(
         itemId: null,
       },
     });
+    // Only preparation records a start's providers, so a hand start is never held for one.
+    if (blocker?.holds === 'usage-limit')
+      throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {

@@ -10,6 +10,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerLaunchInputTests } from './__tests__/workflow-dispatch-launch-inputs';
 import { registerResumeInputTests } from './__tests__/workflow-dispatch-resume-inputs';
 import { registerResumeSelectionTests } from './__tests__/workflow-dispatch-resume-selection';
+import { registerThreadTests } from './__tests__/workflow-dispatch-thread';
 
 const trackTempRoot = trackTempRoots();
 describe('workflow dispatch routing', () => {
@@ -18,6 +19,7 @@ describe('workflow dispatch routing', () => {
   registerResumeSelectionTests(fixture);
   registerLaunchInputTests(fixture);
   registerResumeInputTests(fixture);
+  registerThreadTests(fixture);
 });
 registerNoProjectTests();
 registerStartNoticesTests();
