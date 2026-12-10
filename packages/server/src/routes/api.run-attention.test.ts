@@ -1091,7 +1091,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
     expect(refused.start.reason).toBe('no_default_provider');
     expect(refused.start.reasonText).toBe('no default AI provider is set');
     expect(lines[refused.ref]).toContainEqual(
-      expect.stringContaining('caused by run run-member (stage-a) on another item')
+      expect.stringContaining('caused by the end of run run-member (stage-a)')
     );
   } finally {
     mockListStoredRefusedStarts.mockImplementation(async () => []);

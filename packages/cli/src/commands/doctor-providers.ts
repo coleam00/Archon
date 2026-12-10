@@ -81,17 +81,20 @@ export async function checkInstalledProviders(
 /**
  * Runs a provider's diagnostics once per model selected for it, each row labelled with its
  * model, or once without a model when none is selected. A failure for one model is its own
- * row and does not hide the others.
+ * row and does not hide the others. When selection could not read something its model may
+ * depend on (`unresolved`), the model-less rows name what failed.
  */
 export async function checkProviderDiagnostics(
   id: string,
   {
     models = [],
+    unresolved = [],
     provider,
     load = () => loadMergedConfig(process.cwd()),
     signal = AbortSignal.timeout(20_000),
   }: {
     models?: Iterable<string>;
+    unresolved?: readonly string[];
     provider?: Pick<IAgentProvider, 'diagnose'>;
     load?: () => Promise<Pick<MergedConfig, 'assistants'>>;
     signal?: AbortSignal;
@@ -119,11 +122,16 @@ export async function checkProviderDiagnostics(
   } catch (error) {
     return failed(`${id} diagnostics`, error);
   }
-  const named = [...models];
-  const runs = named.length > 0 ? named : [undefined];
+  const selected = [...models];
+  const runs = selected.length > 0 ? selected : [undefined];
   const rows = await Promise.all(
     runs.map(async model => {
-      const subject = model === undefined ? id : `${id} (${model})`;
+      const subject =
+        model !== undefined
+          ? `${id} (${model})`
+          : unresolved.length > 0
+            ? `${id} (model not resolved: ${unresolved.join('; ')})`
+            : id;
       try {
         const diagnostics = await diagnose({
           assistantConfig,

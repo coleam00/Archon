@@ -2064,23 +2064,24 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
 
   describe('a rejected resume of a missing session', () => {
     const staleId = '30000000-0000-4000-8000-000000000001';
-    // The shape a resume of a missing session produced on SDK 0.3.302.
+    // The shape Claude Code 2.1.337 writes for a resume it finds no conversation for.
     const rejection = {
       type: 'result',
       subtype: 'error_during_execution',
       is_error: true,
       errors: ['vendor evidence'],
+      startup_failure_reason: 'resume_target_not_found',
       session_id: staleId,
       total_cost_usd: 0,
     };
 
-    test('is marked sessionNotFound when no transcript exists, keeping its failure', async () => {
+    test('is marked sessionNotFound from its startup reason, keeping its failure', async () => {
       sdkYields(rejection);
       const [result] = await resultsOf(staleId);
       expect(result?.sessionNotFound).toBe(true);
       expect(result?.failure).toEqual({
         class: 'unknown',
-        evidence: 'error_during_execution: vendor evidence',
+        evidence: 'error_during_execution (resume_target_not_found): vendor evidence',
       });
       expect(mockLogger.warn).toHaveBeenCalledWith(
         { sessionIdPreview: '30000000' },
@@ -2088,18 +2089,10 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
       );
     });
 
-    test('is not marked when the transcript exists', async () => {
-      writeFileSync(join(configRoot, 'projects', 'arbitrary-slug', staleId + '.jsonl'), '');
-      sdkYields(rejection);
-      const [result] = await resultsOf(staleId);
-      expect(result).not.toHaveProperty('sessionNotFound');
-    });
-
-    test('is not marked in a container run, whose transcripts the host cannot see', async () => {
+    test('is marked in a container run too', async () => {
       const baseline = spyOn(sessionSpendReader, 'readSessionSpendBaseline').mockResolvedValue({
         kind: 'unknown',
       });
-      const hostLookup = spyOn(sessionSpendReader, 'claudeSessionTranscriptMissing');
       try {
         sdkYields(rejection);
         const chunks = await chunksOf('test', '/workspace', staleId, {
@@ -2107,26 +2100,34 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
           execContext: { kind: 'container', containerId: 'c-1' },
         });
         const result = chunks.find(chunk => chunk.type === 'result');
-        expect(result?.isError).toBe(true);
-        expect(result).not.toHaveProperty('sessionNotFound');
-        expect(baseline).toHaveBeenCalledWith(
-          staleId,
-          expect.objectContaining({ execContext: { kind: 'container', containerId: 'c-1' } })
-        );
-        expect(hostLookup).not.toHaveBeenCalled();
+        expect(result?.sessionNotFound).toBe(true);
       } finally {
         baseline.mockRestore();
-        hostLookup.mockRestore();
       }
+    });
+
+    test('is not marked without the startup reason', async () => {
+      const { startup_failure_reason: _reason, ...crash } = rejection;
+      sdkYields(crash);
+      const [result] = await resultsOf(staleId);
+      expect(result?.isError).toBe(true);
+      expect(result).not.toHaveProperty('sessionNotFound');
     });
 
     test.each([
       [
         'a spend-limit result',
-        { ...rejection, subtype: 'error_max_budget_usd', errors: ['Reached maximum budget'] },
+        {
+          type: 'result',
+          subtype: 'error_max_budget_usd',
+          is_error: true,
+          errors: ['Reached maximum budget'],
+          session_id: staleId,
+          total_cost_usd: 0,
+        },
       ],
       ['an API error result', { ...apiErrorResult('API Error: x'), session_id: staleId }],
-    ])('is not inferred from %s on a missing transcript', async (_name, result) => {
+    ])('is not inferred from %s', async (_name, result) => {
       sdkYields(result);
       const [reported] = await resultsOf(staleId);
       expect(reported?.isError).toBe(true);
@@ -2700,7 +2701,8 @@ describe('workflow-node plugin scope', () => {
 
   test('a node that names nothing turns off every installed plugin and keeps native settings', async () => {
     pluginInventorySpy.mockResolvedValue({
-      installed: ['posthog@official', 'prp-core@prp'],
+      // A built-in (AGENTS.md as project guidance) stays under the user's own settings.
+      installed: ['agents-md@builtin', 'posthog@official', 'prp-core@prp'],
       managed: [],
     });
     sdkYields(builtinInit, { type: 'result', session_id: 'sid' });
@@ -3018,8 +3020,13 @@ describe('typed failures (#1797, #3524)', () => {
     ['initialize_not_first', 'misconfigured'],
     ['managed_settings_not_delivered', 'misconfigured'],
     ['initialize_fields_not_delivered', 'misconfigured'],
+    ['sideload_flags_disabled', 'misconfigured'],
+    ['consumer_terms_review_in_terminal', 'auth'],
+    ['consumer_terms_accept_on_web', 'auth'],
+    ['org_signin_ended', 'auth'],
     ['remote_settings_required_unavailable', 'unknown'],
     ['org_verify_failed', 'unknown'],
+    ['resume_target_not_found', 'unknown'],
   ])('a startup failure for %s reports %s, classified by its reason', async (reason, expected) => {
     const text = 'Claude Code could not start.';
     const result = await resultOf({

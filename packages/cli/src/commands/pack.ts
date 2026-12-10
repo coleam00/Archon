@@ -19,8 +19,8 @@
  * and the installed timers in step with the pack, and names the event bindings it dropped
  * (`pack-apply`).
  *
- * One invalid run-ended or asks-settled file in the triggers directory fails item runs on
- * the whole install, so every such file is checked as `archon trigger check` checks it
+ * A run-ended or asks-settled file with a problem refuses its own starts once it is in the
+ * triggers directory, so every such file is checked as `archon trigger check` checks it
  * before anything is written.
  */
 import { createHash } from 'node:crypto';
@@ -684,6 +684,12 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
       '',
       'Workflows that failed to load (a stage among them is missing above):',
       ...graph.discoveryErrors.map(e => `  ${e.filename}: ${e.error}`)
+    );
+  if (graph.unreadTriggerFiles.length > 0)
+    lines.push(
+      '',
+      'Trigger files that do not read (each starts nothing; an arrow among them may be missing above):',
+      ...graph.unreadTriggerFiles.flatMap(f => [`  ${f.file}: ${f.reason}`, `    fix: ${f.fix}`])
     );
   return lines.join('\n');
 }

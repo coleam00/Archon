@@ -72,6 +72,7 @@ import {
 import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
+import { readItemStopped, triggerFileReportSchema } from './schemas/run-metadata';
 import { readChangeSize } from './change-size';
 import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
@@ -148,6 +149,11 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * updated when the pull request's head moves later. Null for any other start.
    */
   prHead: prHeadRunMetadataSchema.nullable(),
+  /**
+   * The trigger files that may have bound the run's end and did not read when it completed
+   * (`item_stopped.handOffIncomplete`), kept here after a later step hides its stop.
+   */
+  handOffIncomplete: z.array(triggerFileReportSchema).optional(),
 });
 export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 
@@ -382,7 +388,14 @@ async function itemRun(
     // One run's unreadable record must not fail the whole item read; that run's own start
     // refuses on it (`readPrHead`).
     prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
+    ...handOffIncompleteOf(run),
   };
+}
+
+/** The incomplete hand-off a run recorded on its stop, when it recorded one. */
+function handOffIncompleteOf(run: WorkflowRun): Pick<WindowItemRun, 'handOffIncomplete'> {
+  const recorded = readItemStopped(run.metadata)?.handOffIncomplete;
+  return recorded === undefined ? {} : { handOffIncomplete: recorded };
 }
 
 function readLink(itemId: string, link: ItemLink): ItemReadLink {

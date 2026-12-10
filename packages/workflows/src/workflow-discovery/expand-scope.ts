@@ -132,8 +132,9 @@ function reportDuplicateNames(
 }
 
 function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void {
-  for (const { workflow, source, filePath } of files.values()) {
-    if (source !== 'global' || filePath === undefined) continue;
+  for (const { workflow, source, origin } of files.values()) {
+    if (source !== 'global' || origin.kind !== 'file') continue;
+    const filePath = origin.path;
     const attachDirectory = (nodes: WorkflowDefinition['nodes']): void => {
       for (const node of nodes) {
         if ('mcp' in node && node.mcp !== undefined)
@@ -147,7 +148,7 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
 }
 
 function expandedWorkflow(
-  { workflow, source, parseWarnings }: ScopeFile,
+  { workflow, definition, source, parseWarnings, origin }: ScopeFile,
   expanded: ResolvedWorkflow
 ): WorkflowWithSource {
   // Expansion collapses workflow-level node config onto the nodes and removes it
@@ -175,5 +176,7 @@ function expandedWorkflow(
     // surfaces: presence alone is the signal.
     ...(warnings.length > 0 ? { parseWarnings: warnings } : {}),
     ...(Object.keys(declared).length > 0 ? { declared } : {}),
+    origin,
+    definition,
   };
 }

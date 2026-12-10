@@ -8,6 +8,7 @@ import {
   parseMcpConfigText,
   requireProvider,
   isEffortRung,
+  withUserCredentials,
 } from '@archon/provider-contract';
 import {
   DEFAULT_SETTING_SOURCES,
@@ -356,7 +357,7 @@ export async function resolveNodeProviderAndModel(
   }).map(({ field }) => field);
 
   const aiFields = resolveNodeAiFields(node, workflowLevelOptions, resolveAiText);
-  const baseOptions = baseQueryOptions(ctx, node, model, aiFields);
+  const baseOptions = baseQueryOptions(ctx, node, provider, model, aiFields);
   const nodeConfig = buildNodeConfig(node, workflowLevelOptions, caps, declaredEffort, aiFields);
 
   // Pass assistantConfig from config — provider parses internally
@@ -579,6 +580,7 @@ function resolveNodeAiFields(
 function baseQueryOptions(
   ctx: Pick<ProviderResolutionContext, 'config' | 'execContext'>,
   node: DagNode,
+  provider: string,
   model: string | undefined,
   { systemPrompt, fallbackModel }: NodeAiFields
 ): SendQueryOptions {
@@ -594,7 +596,6 @@ function baseQueryOptions(
   if (config.envVars && Object.keys(config.envVars).length > 0) {
     baseOptions.env = config.envVars;
   }
-  baseOptions.userCredentialEnvKeys = config.userCredentialEnvKeys;
   if (config.protectedEnvKeys && config.protectedEnvKeys.length > 0) {
     baseOptions.protectedEnvKeys = config.protectedEnvKeys;
   }
@@ -604,7 +605,8 @@ function baseQueryOptions(
   if (node.output_format) {
     baseOptions.outputFormat = { type: 'json_schema', schema: node.output_format };
   }
-  return baseOptions;
+  // The user's credentials reach only the provider they were delivered to.
+  return withUserCredentials(baseOptions, config.providerCredentials?.[provider]);
 }
 
 /** Raw nodeConfig — the provider translates it internally. */

@@ -14,11 +14,7 @@ import {
   type AgentCredentialStatus,
 } from './catalog';
 
-import {
-  SUBSCRIPTION_PROVIDERS,
-  OPENAI_SUBSCRIPTION_VENDOR,
-  subscriptionOAuthProviderFor,
-} from './oauth-providers';
+import { SUBSCRIPTION_PROVIDERS, subscriptionOAuthProviderFor } from './oauth-providers';
 
 const trackTempRoot = trackTempRoots();
 
@@ -41,12 +37,18 @@ describe('credentials/catalog', () => {
     );
     expect([...vendors].sort()).toEqual([...SUBSCRIPTION_PROVIDERS].sort());
     for (const vendor of vendors) {
-      if (vendor === OPENAI_SUBSCRIPTION_VENDOR) continue;
       const provider = subscriptionOAuthProviderFor(vendor);
       expect(provider?.login).toBeFunction();
       expect(provider?.refreshToken).toBeFunction();
     }
   });
+  test('only registered vendors have a subscription provider, never an inherited name', () => {
+    for (const name of ['openrouter', 'constructor', 'toString', '__proto__']) {
+      expect(subscriptionOAuthProviderFor(name), name).toBeUndefined();
+    }
+    expect(subscriptionOAuthProviderFor('codex')).toBe(subscriptionOAuthProviderFor('openai'));
+  });
+
   test('union catalog merges vendors across agents with agent attribution', () => {
     const catalog = getVendorCatalog();
     // anthropic is consumed by both Claude Code and Pi.

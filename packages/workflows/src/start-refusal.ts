@@ -5,7 +5,7 @@ import type { ResolvedWorkflow } from './schemas';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
-type StartRefusalDeps = Pick<WorkflowDeps, 'checkRunEndedBindings' | 'store'>;
+type StartRefusalDeps = Pick<WorkflowDeps, 'store'>;
 
 /**
  * The one place that decides the refusals readable from a pending row, its workflow and the
@@ -22,7 +22,6 @@ export async function refusePendingStart(
   startInputs: Readonly<Record<string, JsonValue>> | undefined
 ): Promise<string | undefined> {
   const reason =
-    (await brokenRunEndedBinding(deps, run)) ??
     itemResultWithoutItem(workflow, run, 'asks') ??
     itemResultWithoutItem(workflow, run, 'waits') ??
     resultInputWithoutItem(workflow, run, startInputs);
@@ -42,26 +41,6 @@ export async function refusePendingStart(
 interface Refusal {
   text: string;
   site: string;
-}
-
-/**
- * A run whose end would fire a broken run-ended binding is refused before it does any
- * work, so a binding that names a missing stage is found before the stage feeding it runs.
- */
-async function brokenRunEndedBinding(
-  deps: StartRefusalDeps,
-  run: WorkflowRun
-): Promise<Refusal | undefined> {
-  if (!deps.checkRunEndedBindings) return undefined;
-  try {
-    await deps.checkRunEndedBindings(run);
-    return undefined;
-  } catch (error) {
-    return {
-      text: `Run-ended trigger is invalid: ${(error as Error).message}`,
-      site: 'workflow.run_ended_binding_refused',
-    };
-  }
 }
 
 /**

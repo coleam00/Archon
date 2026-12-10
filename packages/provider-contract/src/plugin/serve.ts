@@ -10,6 +10,7 @@ import {
   listModelsRequestSchema,
   acpStopReason,
   toolCallResponseSchema,
+  credentialRotatedResponseSchema,
   logNotificationSchema,
   type ProviderLogSink,
   cancelNotificationSchema,
@@ -128,6 +129,19 @@ export async function serveProvider(
                     })
                   ).text,
               })),
+            }
+          : {}),
+        ...(requestOptions.userCredentials
+          ? {
+              onUserCredentialRotated: async (credential): Promise<void> => {
+                rpc.parse(
+                  credentialRotatedResponseSchema,
+                  await rpc.request('_archon/credential_rotated', {
+                    sessionId: params.sessionId,
+                    credential,
+                  })
+                );
+              },
             }
           : {}),
         abortSignal: session.abort.signal,

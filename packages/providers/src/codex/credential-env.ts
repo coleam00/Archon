@@ -10,3 +10,11 @@ export const CODEX_CREDENTIAL_ENV = {
   chatgptAccessToken: 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN',
   chatgptAccountId: 'ARCHON_CODEX_CHATGPT_ACCOUNT_ID',
 } as const;
+
+/**
+ * The Codex CLI's public OAuth client (PKCE, no secret), the one Archon's ChatGPT login
+ * uses. Pi's `openai-codex` backend refreshes a ChatGPT grant with this same client, which
+ * is why a stored ChatGPT subscription runs on that backend; the Pi credential-authority
+ * test fails if Pi's refresh stops using it.
+ */
+export const CHATGPT_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';

@@ -44,9 +44,11 @@ export function createRunFailedStarts(
   return async failed => {
     const { run } = failed;
     if (!run.item_id || run.parent_run_id !== null) return [];
-    const candidates = (await readRunFailedBindings(dependencies.triggersDirectory())).filter(
-      candidate => candidate.runFailed.workflowName === run.workflow_name
-    );
+    // A file that does not read starts nothing: the failure is listed as `run_failed`, and
+    // `trigger check` and attention report the file.
+    const candidates = (
+      await readRunFailedBindings(dependencies.triggersDirectory())
+    ).bindings.filter(candidate => candidate.runFailed.workflowName === run.workflow_name);
     if (candidates.length === 0) return [];
     const item = await dependencies.getItem(run.item_id);
     if (!item) throw new Error(`Run '${run.id}' names item '${run.item_id}', which is missing`);
