@@ -41,7 +41,7 @@ import {
 } from './home-paths';
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { applyEnvLogLevel, createLogger } from './logger';
-import { readCwdEnvKeys } from './strip-cwd-env';
+import { readCwdEnvKeys, readEnvFileKeys } from './strip-cwd-env';
 
 /**
  * Shorten a path with `~` when it lives under the current user's home directory.
@@ -79,8 +79,8 @@ export function getPluginsPath(archonHome: string = getArchonHome()): string {
  * ({@link GITHUB_APP_KEYS}). Letting a repository set the first two would let it choose
  * which plugins run; a deployment sets the Docker markers in its image or process
  * environment. The App keys are the install's GitHub identity, which CLI runs and server
- * runs must share. A repository's `.archon/.env` that sets one is refused, and a source
- * server's checkout env files cannot supply one ({@link loadSourceCheckoutEnv}).
+ * runs must share. A repository's `.archon/.env` that sets one is refused, and so is an
+ * Archon checkout a source server or CLI runs from ({@link refuseSourceCheckoutInstallKeys}).
  */
 const INSTALL_ONLY_KEYS: readonly string[] = [
   ...ARCHON_HOME_INPUT_KEYS,
@@ -199,33 +199,38 @@ function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv)
 }
 
 /**
+ * Refuse to start when an env file Bun auto-loads from the Archon checkout a source server
+ * or source CLI runs from names an {@link INSTALL_ONLY_KEYS} key, whatever its value. The
+ * Archon home and the GitHub App come only from the install env: `bun run dev` starts at
+ * the checkout root, where Bun loads these files into the process, so a value there could
+ * not be told apart from the operator's own export. Refusing keeps every process value as
+ * the operator set it.
+ */
+export function refuseSourceCheckoutInstallKeys(checkoutDir: string): void {
+  const offending = readEnvFileKeys(checkoutDir).flatMap(({ file, keys }) => {
+    const named = installOnlyKeysIn(keys);
+    return named.length > 0 ? [`${join(checkoutDir, file)} sets ${named.join(', ')}`] : [];
+  });
+  if (offending.length === 0) return;
+  console.error(
+    `${offending.join('; ')}. The Archon checkout's env files cannot set ` +
+      `${INSTALL_ONLY_KEYS.join(', ')}; move them to ${displayPath(getArchonEnvPath())} ` +
+      'or export them in your shell.'
+  );
+  process.exit(1);
+}
+
+/**
  * Fill development settings from the `.env` of the Archon checkout a source server runs
  * from, without overriding values already in `env`. Call before {@link loadArchonEnv}.
- *
- * The checkout supplies development settings only, never the install's identity: the CLI
- * never reads these files, so an {@link INSTALL_ONLY_KEYS} value from them would give
- * server runs another Archon home or another GitHub App than CLI runs. `bun run dev`
- * starts from the checkout root, where Bun auto-loads its env files into the process, so
- * such keys arrive inherited as well. Every install-only key the checkout's env files name
- * is therefore removed from `env`, whatever its source, by the rule the CLI's CWD strip
- * applies to its working directory, and the `.env` fill skips them. A line on stderr
- * names what was dropped.
+ * A checkout whose env files name an install-only key is refused first
+ * ({@link refuseSourceCheckoutInstallKeys}), so the fill never supplies one.
  */
 export function loadSourceCheckoutEnv(
   checkoutDir: string,
   env: NodeJS.ProcessEnv = process.env
 ): void {
-  const { files, keys } = readCwdEnvKeys(checkoutDir);
-  const dropped = installOnlyKeysIn(keys);
-  for (const key of dropped) Reflect.deleteProperty(env, key);
-  if (dropped.length > 0) {
-    process.stderr.write(
-      `[archon] dropped ${dropped.join(', ')} from the environment: ` +
-        `${files.map(file => join(checkoutDir, file)).join(', ')} name them, and only the ` +
-        `install env may set them. Remove them there and set them in your shell or ` +
-        `${displayPath(getArchonEnvPath(env))}.\n`
-    );
-  }
+  refuseSourceCheckoutInstallKeys(checkoutDir);
   const path = join(checkoutDir, '.env');
   const result = config({ path, processEnv: {}, quiet: true });
   if (result.error) {
@@ -234,7 +239,7 @@ export function loadSourceCheckoutEnv(
     return;
   }
   for (const [key, value] of Object.entries(result.parsed ?? {})) {
-    if (!dropped.includes(key) && !(key in env)) env[key] = value;
+    if (!(key in env)) env[key] = value;
   }
 }
 
