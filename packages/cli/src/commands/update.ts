@@ -162,6 +162,18 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
   };
 }
 
+/** Whether two paths name the same file, through any links; a path that does not resolve is compared as written. */
+function sameFile(a: string, b: string): boolean {
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  return real(a) === real(b);
+}
+
 /**
  * One update: the sequence every install kind shares, with the kind's `Move` changing the
  * code. Each step records itself in the report, and a failed step throws `StepFailure`.
@@ -226,17 +238,20 @@ class Update {
     const { hold, steps } = this.report;
     const mine = hold.setByThisUpdate !== null && !hold.liftedByThisUpdate;
     const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
+    const lift = this.move.command(['hold', 'lift']);
     let next = kept;
-    if (this.steps.passed(this.move.changeStep))
+    if (this.steps.passed(this.move.changeStep)) {
       // The code changed: finish the update by hand before anything reopens starts.
+      const wakePass =
+        this.wake.installed && !this.steps.passed('wake-restart')
+          ? ' The wake job status must show a successful wake pass from after the update.'
+          : '';
       next = this.move.stoppedAfterChange(
         this.remaining(),
-        mine
-          ? ` Once each passes, lift the hold this update set with \`${this.move.archon} hold lift\`.`
-          : kept
+        `${wakePass}${mine ? ` Once each passes, lift the hold this update set with \`${lift}\`.` : kept}`
       );
-    else if (mine)
-      next = ` ${this.move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${this.move.archon} hold lift\`, then run \`${this.move.archon} update\` again.`;
+    } else if (mine)
+      next = ` ${this.move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${lift}\`, then run \`${this.move.command(['update'])}\` again.`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`;
     return this.report;
@@ -261,10 +276,20 @@ class Update {
         'the install uses PostgreSQL, which the update does not back up: take a backup with pg_dump or your provider, then run again with --database-backed-up'
       );
     this.wake = await deps.wakeJob();
+    const reinstall = `${move.command(['workflow', 'wake', 'schedule', 'remove'])}, then ${move.command(['workflow', 'wake', 'schedule', 'install'])}`;
     if (this.wake.installed && !this.wake.registered)
       this.steps.fail(
         'preflight',
-        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with archon workflow wake schedule install, or remove it, then run the update again`
+        `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with ${move.command(['workflow', 'wake', 'schedule', 'install'])}, or remove it, then run the update again`
+      );
+    if (this.wake.installed && !this.runsThis(this.wake))
+      this.steps.fail(
+        'preflight',
+        `the wake job of this home ${
+          this.wake.executable === null
+            ? `has no command Archon recorded (${this.wake.path})`
+            : `runs ${this.wake.command.slice(0, deps.archon().length).join(' ')}`
+        }, not the archon this update replaces, so its restart would not run the new code: install it from this archon with ${reinstall}, then run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -412,19 +437,18 @@ class Update {
   /** The checks, each with the step name and summary it records: the command it runs, and where. */
   private checkList(): Check[] {
     const { cwd } = this;
-    const { archon } = this.move;
     return [
-      { name: 'doctor', summary: `${archon} doctor`, args: ['doctor'], cwd },
+      { name: 'doctor', summary: 'archon doctor', args: ['doctor'], cwd },
       {
         name: 'trigger-check',
-        summary: `${archon} trigger check`,
+        summary: 'archon trigger check',
         args: ['trigger', 'check', '--json'],
         cwd,
       },
       ...this.move.checks(),
       ...this.sources.map(({ source, cwd: projectCwd }) => ({
         name: 'validate',
-        summary: `${archon} validate workflows --workflow-source ${source}, in ${projectCwd}`,
+        summary: `archon validate workflows --workflow-source ${source}, in ${projectCwd}`,
         args: ['validate', 'workflows', '--workflow-source', source, '--json'],
         cwd: projectCwd,
       })),
@@ -448,15 +472,29 @@ class Update {
     const { steps } = this;
     return [
       ...this.move.handSteps(),
+      // Rendered from the argv and directory each check ran with, so the retry is that check.
       ...this.checkList()
         .filter(check => !steps.passed(check.name, check.summary))
-        .map(check => check.summary),
+        .map(check =>
+          this.move.command(check.args, check.cwd === this.cwd ? undefined : check.cwd)
+        ),
       ...(this.wake.installed && !steps.passed('wake-restart')
-        ? [
-            `${this.move.archon} workflow wake schedule status, until it shows a successful pass after the update`,
-          ]
+        ? [this.move.command(['workflow', 'wake', 'schedule', 'status'])]
         : []),
     ];
+  }
+
+  /**
+   * Whether the wake job runs the CLI this update replaces: its recorded command begins with
+   * the same files as `deps.archon()`. The job is keyed by the home, so another copy of
+   * Archon sharing the home can own it; that job would restart on that copy's code.
+   */
+  private runsThis(job: WakeJob): boolean {
+    if (!job.installed || job.executable === null) return false;
+    const { command } = job;
+    return this.deps
+      .archon()
+      .every((word, index) => command[index] !== undefined && sameFile(word, command[index]));
   }
 
   /**
@@ -474,7 +512,8 @@ class Update {
     for (;;) {
       const job = await deps.wakeJob();
       // A completed wake pass, not just any record: retention can record before the first one.
-      const pass = job.installed && job.registered ? job.lastWakePass : undefined;
+      const pass =
+        job.installed && job.registered && this.runsThis(job) ? job.lastWakePass : undefined;
       if (pass && pass.pid !== before && Date.parse(pass.at) >= changedAt.getTime()) {
         if (pass.ok) {
           this.steps.record('wake-restart', 'done', `the wake job passes again as pid ${pass.pid}`);
@@ -486,7 +525,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check archon workflow wake schedule status`
+          `${seen} within ${flags.restartSeconds}s; check ${this.move.command(['workflow', 'wake', 'schedule', 'status'])}`
         );
         return;
       }

@@ -417,6 +417,7 @@ test('schedule status reports the installed interval and executable, and repairs
       lastRunAt: null,
       intervalSeconds: 30,
       executable,
+      command: [executable, 'workflow', 'wake', '--watch'],
       ...state,
     });
     const statusText = async (): Promise<string> => {

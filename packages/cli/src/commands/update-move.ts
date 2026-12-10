@@ -47,6 +47,32 @@ export function tail(result: CommandResult): string {
 export const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/** A word as the platform's shell reads it: PowerShell on Windows, sh elsewhere. */
+function shellWord(word: string, platform: NodeJS.Platform): string {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
+  return platform === 'win32'
+    ? `'${word.replaceAll("'", "''")}'`
+    : `'${word.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * One command line from the argv a step runs, for an operator to paste: each word quoted
+ * for the platform's shell, run in `cwd` when one is given. The update renders every
+ * command it tells an operator to run through this, from the same argv it executes.
+ */
+export function shellCommand(argv: string[], platform: NodeJS.Platform, cwd?: string): string {
+  const [program = '', ...args] = argv.map(word => shellWord(word, platform));
+  // PowerShell runs a quoted program only through its call operator.
+  const run = [
+    platform === 'win32' && program !== argv[0] ? `& ${program}` : program,
+    ...args,
+  ].join(' ');
+  if (cwd === undefined) return run;
+  return platform === 'win32'
+    ? `Push-Location ${shellWord(cwd, platform)}; ${run}; Pop-Location`
+    : `(cd ${shellWord(cwd, platform)} && ${run})`;
+}
+
 /** A step the dry run plans, or a check, with the command it runs and where. */
 export interface Planned {
   name: string;
@@ -64,10 +90,11 @@ export interface Move {
   /** What the update changes, as a stop message names it: "The checkout". */
   readonly subject: string;
   /**
-   * How an operator runs the CLI being updated, in the commands the report tells them to
-   * run: `archon` in a checkout, the quoted executable path of a release binary.
+   * A command of the CLI being updated, as the report tells an operator to run it: `archon`
+   * in a checkout, the executable's own path on a release binary, in the platform's shell.
+   * `cwd` is named when the command must run somewhere else than where the update ran.
    */
-  readonly archon: string;
+  command(args: string[], cwd?: string): string;
   /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */
   inspect(): Promise<void>;
   /** Reads only: sets `report.target` and `report.targetRef`; equal to `from` means there. */

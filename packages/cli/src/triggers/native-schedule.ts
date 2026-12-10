@@ -51,7 +51,12 @@ export interface ScheduledJob extends NativeScheduleConfig {
  */
 export type ScheduledExecutable =
   | { executable: null; executableMissing: false }
-  | { executable: string; executableMissing: boolean };
+  | {
+      executable: string;
+      executableMissing: boolean;
+      /** The whole recorded command; `executable` is its first word. */
+      command: readonly string[];
+    };
 
 export type NativeScheduleStatus = ScheduledExecutable & {
   /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
@@ -469,16 +474,16 @@ export async function inspectNativeSchedule(
     if (errorCode(error) !== 'ENOENT') throw error;
   }
   const recorded = await readExisting(backend.recorded.path(label));
-  const executable =
-    recorded && backend.recorded.read(recorded.toString('utf8'))?.programArguments[0];
+  const command = recorded && backend.recorded.read(recorded.toString('utf8'))?.programArguments;
+  const executable = command?.[0];
   return {
     path: paths[0],
     registered: await backend.isRegistered(label),
     log,
     lastRunAt,
     intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,
-    ...(executable
-      ? { executable, executableMissing: !(await pathExists(executable)) }
+    ...(command && executable
+      ? { executable, executableMissing: !(await pathExists(executable)), command }
       : { executable: null, executableMissing: false }),
   };
 }

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CommandResult, UpdateDeps, UpdateFlags } from './update';
 import type { Check, Move, Planned, Steps } from './update-move';
-import { tail } from './update-move';
+import { shellCommand, tail } from './update-move';
 import type { SourceReport } from './update-report';
 
 /** The commit to move to, and for the upstream, where `fast-forward` fetches it from. */
@@ -20,7 +20,6 @@ interface Target {
 export class CheckoutMove implements Move {
   readonly changeStep = 'fast-forward';
   readonly subject = 'The checkout';
-  readonly archon = 'archon';
   private target: Target | undefined;
 
   constructor(
@@ -59,6 +58,10 @@ export class CheckoutMove implements Move {
         'the checkout has local changes; commit or move them, then run the update again',
         dirty
       );
+  }
+
+  command(args: string[], cwd?: string): string {
+    return shellCommand(['archon', ...args], process.platform, cwd);
   }
 
   async ready(): Promise<void> {

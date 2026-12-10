@@ -37,6 +37,7 @@ import {
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import {
   updateFromCommandLine,
   updateInstall,
@@ -45,6 +46,7 @@ import {
   type UpdateDeps,
   type UpdateFlags,
 } from './update';
+import { shellCommand } from './update-move';
 import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
 import { backupSqlite, readServices } from './update-deps';
 import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
@@ -84,6 +86,21 @@ const pass = (pid: number, at: string, ok = true): WakePass => ({ pid, at, ok })
  * every command (with its directory) and dep call is recorded, so a test can say what was
  * and was not done.
  */
+/** A loaded wake job whose recorded command runs `archon`, with one pass from before the update. */
+function wakeJobOf(archon: string[], registered = true): WakeJob {
+  return {
+    installed: true,
+    path: '/home/job.plist',
+    registered,
+    intervalSeconds: 60,
+    executable: archon[0] ?? '',
+    executableMissing: false,
+    command: [...archon, 'workflow', 'wake', '--watch', '--json'],
+    lastPass: { at: '2026-12-09T09:59:00.000Z', pid: 100, ok: true, parts: {} },
+    lastWakePass: pass(100, '2026-12-09T09:59:00.000Z'),
+  };
+}
+
 function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at => pass(200, at)) {
   const install: Install = {
     dirty: '',
@@ -93,16 +110,8 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
     live: [0],
     failing: new Set(),
     backupVerdict: 'ok',
-    wake: {
-      installed: true,
-      path: '/home/job.plist',
-      registered: true,
-      intervalSeconds: 60,
-      executable: '/bin/bun',
-      executableMissing: false,
-      lastPass: { at: '2026-12-09T09:59:00.000Z', pid: 100, ok: true, parts: {} },
-      lastWakePass: pass(100, '2026-12-09T09:59:00.000Z'),
-    },
+    // The job runs the CLI the fake update runs (`deps.archon`).
+    wake: wakeJobOf(['bun', 'cli']),
     ...overrides,
   };
   const ran: string[] = [];
@@ -416,8 +425,10 @@ describe('archon update on a source install', () => {
       argv[1] === 'install' ? { code: 1, stdout: '', stderr: 'lockfile' } : exec(argv, cwd, env);
     const report = await update(deps);
     expect(report.steps.at(-1)).toMatchObject({ name: 'install', status: 'failed' });
+    // Each retry is the argv the check ran, in the directory it ran in when that is not the checkout.
+    const validate = ['archon', 'validate', 'workflows', '--workflow-source', '/packs/factory'];
     expect(report.message).toContain(
-      'bun install --frozen-lockfile; archon doctor; archon trigger check; archon validate workflows, in the checkout; archon validate workflows --workflow-source /packs/factory, in /projects/site; archon workflow wake schedule status'
+      `bun install --frozen-lockfile; archon doctor; archon trigger check --json; archon validate workflows --json; ${shellCommand([...validate, '--json'], process.platform, '/projects/site')}; archon workflow wake schedule status.`
     );
     expect(install.hold?.setBy).toBe('updater');
   });
@@ -496,14 +507,7 @@ describe('archon update on a source install', () => {
 
   it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
     const { calls, deps } = fakeInstall({
-      wake: {
-        installed: true,
-        path: '/home/job.plist',
-        registered: false,
-        intervalSeconds: 60,
-        executable: '/bin/bun',
-        executableMissing: false,
-      },
+      wake: wakeJobOf(['bun', 'cli'], false),
     });
     const report = await update(deps);
     expect(report.steps).toEqual([
@@ -611,8 +615,8 @@ describe('archon update on a quick-installer install', () => {
     [ASSET]: payload,
     'checksums.txt': `${digest(listed)}  ${ASSET}\n`,
   });
-  /** How the report tells an operator to run a path: quoted for sh, or PowerShell's `&`. */
-  const run = (path: string) => (process.platform === 'win32' ? `& '${path}'` : `'${path}'`);
+  /** A path as the report tells an operator to run it, in this platform's shell. */
+  const run = (path: string) => shellCommand([path], process.platform);
 
   const receipt = (id: string, kind: 'provider' | 'forge', name: string) => ({
     schemaVersion: 1,
@@ -683,7 +687,7 @@ describe('archon update on a quick-installer install', () => {
       failing: [],
       ...overrides,
     };
-    const fake = fakeInstall(install);
+    const fake = fakeInstall({ wake: wakeJobOf([executable]), ...install });
     const fetched: string[] = [];
     const probed: string[] = [];
     const ran: string[] = [];
@@ -922,12 +926,15 @@ describe('archon update on a quick-installer install', () => {
     expect(readFileSync(executable, 'utf8')).toBe(NEW);
     const previous = join(dir, 'archon.previous');
     const exe = run(executable);
-    expect(report.message).toContain(`run: ${exe} doctor.`);
+    expect(report.message).toContain(`run in /projects/site: ${exe} doctor.`);
     expect(report.message).toContain(`${exe} hold lift`);
     expect(report.message).toContain(
-      process.platform === 'win32'
-        ? `Move-Item -Force '${previous}' '${executable}'`
-        : `mv '${previous}' '${executable}'`
+      shellCommand(
+        process.platform === 'win32'
+          ? ['Move-Item', '-Force', previous, executable]
+          : ['mv', previous, executable],
+        process.platform
+      )
     );
     expect(report.message).toContain(`${exe} provider add claude codex`);
     expect(report.message).toContain(
@@ -950,9 +957,73 @@ describe('archon update on a quick-installer install', () => {
     expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(report.message).toContain(
-      `Fix the failure, then run: ${exe} provider add claude codex; ${exe} plugin update coleam00/Archon/plugins/forge-github@v0.20.0; ${exe} doctor;`
+      `Fix the failure, then run in /projects/site: ${exe} provider add claude codex; ${exe} plugin update coleam00/Archon/plugins/forge-github@v0.20.0; ${exe} doctor;`
     );
   });
+
+  it('refuses a wake job that runs another copy of archon for this home', async () => {
+    const { calls, dir, executable, deps } = fakeRelease(
+      {},
+      { wake: wakeJobOf(['/elsewhere/archon']) }
+    );
+    const report = await update(deps, executable);
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining(
+          'runs /elsewhere/archon, not the archon this update replaces'
+        ),
+      }),
+    ]);
+    expect(calls).not.toContain('openForWrites');
+    untouched(dir, executable);
+  });
+
+  it('does not count a wake pass from a job that runs another executable', async () => {
+    const { install, executable, deps } = fakeRelease();
+    const read = deps.wakeJob;
+    let reads = 0;
+    // After preflight the home's job is installed from another copy, whose watch passes.
+    deps.wakeJob = async () =>
+      ++reads === 1
+        ? read()
+        : {
+            ...wakeJobOf(['/elsewhere/archon']),
+            lastWakePass: pass(300, deps.now().toISOString()),
+          };
+    const report = await update(deps, executable);
+    expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
+    expect(report.hold.liftedByThisUpdate).toBe(false);
+    expect(install.hold?.setBy).toBe('updater');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'names a failed check as the command sh runs with the same argv and directory',
+    async () => {
+      const { executable, deps } = fakeRelease({}, { failing: new Set(['validate workflows']) });
+      const root = realpathSync(tempDir());
+      const pack = join(root, "the team's pack");
+      const project = join(root, 'my project');
+      mkdirSync(pack);
+      mkdirSync(project);
+      deps.discoverSources = async () => [{ source: pack, cwd: project }];
+      const exec = deps.exec;
+      let checked: { argv: string[]; cwd: string } | undefined;
+      deps.exec = async (argv, cwd, env) => {
+        if (argv.includes('--workflow-source')) checked = { argv, cwd };
+        return exec(argv, cwd, env);
+      };
+      const report = await update(deps, executable);
+      if (!checked) throw new Error('the pack was not validated');
+      const retry = shellCommand(checked.argv, 'linux', checked.cwd);
+      expect(report.message).toContain(retry);
+      // Pasted into sh, the retry runs the same argv in the same directory.
+      writeFileSync(executable, '#!/bin/sh\nprintf \'%s\\n\' "$PWD" "$@"\n', { mode: 0o755 });
+      const pasted = spawnSync('/bin/sh', ['-c', retry], { encoding: 'utf8' });
+      expect(pasted.stdout.trimEnd().split('\n')).toEqual([checked.cwd, ...checked.argv.slice(1)]);
+    }
+  );
 
   describe('from its command line', () => {
     /** `archon update <values>` as the route runs it, with stdout captured. */
@@ -1051,6 +1122,19 @@ describe('archon update on a quick-installer install', () => {
   });
 });
 
+describe('shellCommand', () => {
+  it('quotes each word for sh or PowerShell and names the directory to run in', () => {
+    expect(shellCommand(['archon', 'doctor'], 'linux')).toBe('archon doctor');
+    expect(shellCommand(['/opt/my archon/archon', 'validate', "it's"], 'linux', '/p q')).toBe(
+      "(cd '/p q' && '/opt/my archon/archon' validate 'it'\\''s')"
+    );
+    expect(shellCommand(['C:\\Program Files\\archon.exe', 'doctor'], 'win32', 'C:\\p')).toBe(
+      "Push-Location 'C:\\p'; & 'C:\\Program Files\\archon.exe' doctor; Pop-Location"
+    );
+    expect(shellCommand(['archon', "it's"], 'win32')).toBe("archon 'it''s'");
+  });
+});
+
 describe('the wake job on the new code', () => {
   /** A wake job installed for a scratch home, read through `readWakeJob` as the update reads it. */
   async function scratchWakeJob() {
@@ -1088,6 +1172,8 @@ describe('the wake job on the new code', () => {
     const job = await scratchWakeJob();
     const { install, deps } = fakeInstall();
     deps.wakeJob = job.read;
+    // The scratch job was installed by this process, so it runs the CLI this process runs.
+    deps.archon = (...args) => [...scheduledCliProgramArguments(), ...args];
     const sleep = deps.sleep;
     deps.sleep = async ms => {
       await sleep(ms);

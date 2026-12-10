@@ -195,12 +195,16 @@ export async function readWakeJob(
 ): Promise<WakeJob> {
   const installed = await inspectNativeSchedule(config, scheduler);
   if (!installed) return { installed: false };
-  const { path, registered, intervalSeconds, executable, executableMissing } = installed;
+  const { path, registered, intervalSeconds } = installed;
   const recorded = await readWakeLastPass(wakeLastPassPath(config));
   const scheduled: ScheduledExecutable =
-    executable === null
-      ? { executable, executableMissing: false }
-      : { executable, executableMissing };
+    installed.executable === null
+      ? { executable: null, executableMissing: false }
+      : {
+          executable: installed.executable,
+          executableMissing: installed.executableMissing,
+          command: installed.command,
+        };
   return {
     installed: true,
     path,

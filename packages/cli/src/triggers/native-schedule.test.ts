@@ -492,6 +492,7 @@ describe('systemd user timer', () => {
       intervalSeconds: 37,
       executable,
       executableMissing: false,
+      command: [executable, 'trigger', 'fire'],
     });
     await writeFile(log, 'ran\n');
     const ranAt = new Date('2026-11-18T08:00:00.000Z');

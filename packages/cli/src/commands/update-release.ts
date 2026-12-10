@@ -21,7 +21,15 @@ import { bunTarget, releaseAsset } from '@archon/paths/release-asset';
 import { isMaintainedProvider } from '@archon/provider-contract';
 import { downloadVerifiedAsset } from '../utils/github-release';
 import type { UpdateDeps, UpdateFlags } from './update';
-import { errorText, tail, type Check, type Move, type Planned, type Steps } from './update-move';
+import {
+  errorText,
+  shellCommand,
+  tail,
+  type Check,
+  type Move,
+  type Planned,
+  type Steps,
+} from './update-move';
 import type { ReleaseReport } from './update-report';
 import { swapExecutable } from './update-swap';
 
@@ -39,13 +47,6 @@ export interface ReleaseInstall {
 export function previousPath(executable: string): string {
   const ext = extname(executable);
   return join(dirname(executable), `${basename(executable, ext)}.previous${ext}`);
-}
-
-/** A path as the platform's shell reads it as one word: PowerShell on Windows, sh elsewhere. */
-export function quoted(path: string, platform: NodeJS.Platform): string {
-  return platform === 'win32'
-    ? `'${path.replaceAll("'", "''")}'`
-    : `'${path.replaceAll("'", `'\\''`)}'`;
 }
 
 /** A command the plugins step runs on the new binary, and how a person would type it. */
@@ -97,7 +98,6 @@ export function pluginsToUpdate({ receipts, broken }: ReceiptScan): {
 export class ReleaseMove implements Move {
   readonly changeStep = 'swap';
   readonly subject: string;
-  readonly archon: string;
   private readonly previous: string;
   private readonly staged: string;
   private readonly asset = releaseAsset('archon', bunTarget());
@@ -117,11 +117,12 @@ export class ReleaseMove implements Move {
   ) {
     const { executable } = install;
     this.subject = `archon at ${executable}`;
-    // PowerShell runs a quoted path only through its call operator.
-    this.archon =
-      platform === 'win32' ? `& ${quoted(executable, platform)}` : quoted(executable, platform);
     this.previous = previousPath(executable);
     this.staged = join(dirname(executable), `.archon-update-${process.pid}${extname(executable)}`);
+  }
+
+  command(args: string[], cwd?: string): string {
+    return shellCommand([this.install.executable, ...args], this.platform, cwd);
   }
 
   private get tag(): string {
@@ -177,12 +178,12 @@ export class ReleaseMove implements Move {
     const { providers, plugins } = this.installed;
     const commands = plugins.map(id => ({
       args: ['plugin', 'update', `${id}@${tag}`],
-      text: `${this.archon} plugin update ${id}@${tag}`,
+      text: this.command(['plugin', 'update', `${id}@${tag}`]),
     }));
     if (providers.length > 0)
       commands.unshift({
         args: ['provider', 'add', ...providers],
-        text: `${this.archon} provider add ${providers.join(' ')}`,
+        text: this.command(['provider', 'add', ...providers]),
       });
     return commands;
   }
@@ -306,10 +307,10 @@ export class ReleaseMove implements Move {
     const { install, previous, platform } = this;
     const moveBack =
       platform === 'win32'
-        ? `Move-Item -Force ${quoted(previous, platform)} ${quoted(install.executable, platform)}`
-        : `mv ${quoted(previous, platform)} ${quoted(install.executable, platform)}`;
+        ? shellCommand(['Move-Item', '-Force', previous, install.executable], platform)
+        : shellCommand(['mv', previous, install.executable], platform);
     const back = [moveBack, ...this.commands(`v${install.version}`).map(command => command.text)];
-    return ` archon at ${install.executable} is now ${this.tag}, but the update did not finish. Fix the failure, then run: ${remaining.join('; ')}.${holdNote} To go back to v${install.version} instead, stop the archon processes that run it, then run: ${back.join('; ')}.`;
+    return ` archon at ${install.executable} is now ${this.tag}, but the update did not finish. Fix the failure, then run in ${install.invokedFrom}: ${remaining.join('; ')}.${holdNote} To go back to v${install.version} instead, stop the archon processes that run it, then run: ${back.join('; ')}.`;
   }
 
   updated(): string {
