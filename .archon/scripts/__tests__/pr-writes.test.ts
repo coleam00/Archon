@@ -7,7 +7,8 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DESCRIPTION_SECTION } from '../../workflows/sdlc/.shared/pr';
 import { readReviewStamp } from '../../workflows/sdlc/.shared/review-comment';
@@ -518,6 +519,19 @@ describe('publish-review keeps one canonical comment per pull request', () => {
     expect(result.code).not.toBe(0);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('outcome_unknown');
+  });
+
+  // A comment is public: a report citing a host path is refused before any write.
+  it('refuses a report that names the checkout path, without writing a comment', () => {
+    const checkout = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-review-checkout-'))));
+    const result = publishReview({
+      cwd: checkout,
+      inputs: report,
+      artifacts: { 'review-report.md': `${REPORT}\n\nEvidence: ${join(checkout, 'src', 'a.ts')}:3` },
+    });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain(checkout);
+    expect(forgeCalls(result).filter(call => call.op === 'comment.upsert')).toEqual([]);
   });
 });
 
