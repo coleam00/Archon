@@ -527,6 +527,7 @@ mock.module('../db/workflows', () => ({
   WorkflowNotResumableError: MockWorkflowNotResumableError,
 }));
 mock.module('../db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
@@ -641,8 +642,7 @@ mock.module('@archon/git', () => ({
   // /register-project marks a path whose findRepoRoot root is non-null as kind: 'repo'.
   findRepoRoot: mock((p: string) => Promise.resolve(p)),
   trustRegisteredPath: mock(async () => {}),
-  // Stubs for post-message-reminder (loaded transitively by orchestrator-agent).
-  // Return null/0/false so the reminder short-circuits without emitting an event.
+  // post-message-reminder (via orchestrator-agent): null/0/false makes it emit nothing.
   getCurrentBranch: mock(() => Promise.resolve(null)),
   countCommitsAhead: mock(() => Promise.resolve(0)),
   hasUncommittedChanges: mock(() => Promise.resolve(false)),

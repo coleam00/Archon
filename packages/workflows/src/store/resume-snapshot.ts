@@ -3,6 +3,7 @@ import type { FanOutInstanceSnapshot } from '../fan-out-identity';
 import type { DeclaredOutputPaths } from '../output-ref';
 import type { RunBudgetUsage } from '../run-budget';
 import type { NodeExecutionMetadata, NodeFailureKind } from '../schemas/node-execution';
+import type { WorkflowEventType } from './event-types';
 
 /**
  * One completed node's persisted result, as rehydrated for resume (#2637).
@@ -58,4 +59,36 @@ export interface DagResumeSnapshot extends RunUsageFigures {
    * from `costUsd`, which is telemetry and cannot tell unknown spend from none.
    */
   budget: RunBudgetUsage;
+}
+
+/**
+ * A workflow event row as a usage fold reads it: `data` is the stored JSON text (a SQL read) or
+ * an already-decoded record (the file store). `decodeEventData` tells the two apart.
+ */
+export interface DagUsageEventRow {
+  step_name?: string | null;
+  event_type: string;
+  data?: string | Record<string, unknown>;
+}
+
+/** The reads a usage fold makes: a run's usage rows, and the resume snapshot folded from them. */
+export interface IUsageHistoryStore {
+  /**
+   * Rows of the given types for a usage fold: each run's rows in durable order, an entry
+   * (possibly empty) for every requested run, and `data` as the backend stored it. Unlike
+   * `listEventsForRuns`, a row whose data does not parse is neither rejected nor replaced:
+   * the usage fold (`foldUsageRow`) alone decides which rows it can read.
+   */
+  listUsageHistories(
+    runIds: readonly string[],
+    eventTypes: readonly WorkflowEventType[]
+  ): Promise<Map<string, DagUsageEventRow[]>>;
+  /**
+   * Return completed node outputs and cumulative token usage from a prior DAG
+   * workflow run. Used for resume hydration so completed nodes are skipped and
+   * the run-level token tally includes every execution of the run.
+   *
+   * Throws on DB error — caller (executor.ts) owns the degradation policy.
+   */
+  getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot>;
 }

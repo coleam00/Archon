@@ -1551,15 +1551,16 @@ describe('workflow-events', () => {
       );
     });
 
-    test('names the step and run when a deferred usage record is corrupt', async () => {
+    test('resumes past a corrupt deferred usage record with cost partial', async () => {
       mockQuery.mockResolvedValueOnce(
         createQueryResult([
+          { step_name: 'build', event_type: 'node_completed', data: { cost_usd: 0.25 } },
           { step_name: 'review', event_type: 'node_deferred_usage', data: '{not json' },
         ])
       );
-      await expect(getDagResumeSnapshot('run-corrupt-deferred')).rejects.toThrow(
-        "Invalid deferred usage record for 'review' in run run-corrupt-deferred"
-      );
+      const result = await getDagResumeSnapshot('run-corrupt-deferred');
+      expect(result.costUsd).toBe(0.25);
+      expect(result.costPartial).toBe(true);
     });
 
     test('retains unfinished typed invocations by path and loop lineage', async () => {
