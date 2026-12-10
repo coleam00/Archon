@@ -8,7 +8,9 @@ sidebar:
 ---
 
 Use the same method you used to [install Archon](/getting-started/installation/).
-Read the [release notes](https://github.com/coleam00/Archon/releases) before updating.
+Read the [release notes](https://github.com/coleam00/Archon/releases) before updating,
+and the release's page under Upgrading, such as [Upgrading to 0.19](/upgrading/0-19/),
+which lists the actions that release needs.
 Let active workflows finish ([update without breaking running work](#update-without-breaking-running-work))
 and stop any running Archon server before replacing its executable or source checkout. Restart the server afterward so the console
 and new runs use the updated version.
