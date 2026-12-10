@@ -16,6 +16,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { lstat, readlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { execFileAsync } from '@archon/git';
+import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { writeArtifactFile } from './artifact-writes';
 import { ARTIFACT_POINTER_TYPE } from './schemas/artifact-pointer';
@@ -42,23 +43,13 @@ interface GitResult {
   stdout: Buffer;
 }
 
-export const REPOSITORY_SELECTORS: ReadonlySet<string> = new Set([
-  'GIT_DIR',
-  'GIT_WORK_TREE',
-  'GIT_INDEX_FILE',
-  'GIT_OBJECT_DIRECTORY',
-  'GIT_COMMON_DIR',
-]);
-
 /**
  * Run git read-only. Repository-selecting variables are dropped so the observation reads
  * the checkout at `cwd`, not whatever repository the engine process happened to inherit.
  */
 export function runGit(cwd: string, args: string[], input?: Buffer): Promise<GitResult> {
   const env: NodeJS.ProcessEnv = {
-    ...Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => !REPOSITORY_SELECTORS.has(key))
-    ),
+    ...withoutRepositorySelectors(process.env),
     GIT_OPTIONAL_LOCKS: '0',
   };
   return new Promise(resolve => {

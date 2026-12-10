@@ -138,6 +138,10 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     const commit = 'git -c user.email=t@t -c user.name=t commit -q';
     const gitOut = async (...args: string[]): Promise<string> =>
       (await git.execFileAsync('git', args, { cwd: testDir })).stdout.trim();
+    const expectRunFailed = (deps: ReturnType<typeof createMockDeps>): void => {
+      expect(deps.store.failWorkflowRun).toHaveBeenCalled();
+      expect(deps.store.completeWorkflowRun).not.toHaveBeenCalled();
+    };
 
     it('an empty commit fails and names both commits', async () => {
       await initRepo(testDir);
@@ -149,12 +153,14 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(error).toContain(before);
       expect(error).toContain(after);
       expect(error).not.toContain('working tree');
+      expectRunFailed(deps);
     });
 
     it('committing a new file fails', async () => {
       await initRepo(testDir);
       const deps = await runBashNode(`echo c > c.txt && git add c.txt && ${commit} -m c`, true);
       expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+      expectRunFailed(deps);
     });
 
     it('switching branch at the same commit fails and names both branches', async () => {
@@ -165,6 +171,50 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(nodeFailedError(deps, 'guarded')).toBe(
         `Node \`guarded\` declared \`mutates_checkout: false\` but moved HEAD from ${initial} at ${head} to other at ${head}`
       );
+      expectRunFailed(deps);
+    });
+
+    it('paths and HEAD come from the checkout at cwd, not an inherited GIT_DIR', async () => {
+      await initRepo(testDir);
+      const other = join(testDir, 'other');
+      await mkdir(other);
+      await git.execFileAsync('git', ['init', '-q', '-b', 'elsewhere'], { cwd: other });
+      await writeFile(join(other, 'b-only'), '');
+      const inherited = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+      process.env.GIT_DIR = join(other, '.git');
+      process.env.GIT_WORK_TREE = other;
+      try {
+        const before = await snapshotGuardedNode(
+          { cwd: testDir, guardedScratchCleanup: true },
+          { id: 'reader', kind: 'exec', runtime: 'sh', script: 'true', mutates_checkout: false },
+          []
+        );
+        expect(before?.head?.branch).not.toBe('refs/heads/elsewhere');
+        expect([...(before?.paths?.keys() ?? [])]).toEqual(['other/']);
+      } finally {
+        for (const [key, value] of Object.entries(inherited)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
+    it('a commit still fails when the status is too large to read', async () => {
+      await initRepo(testDir);
+      const execFile = git.execFileAsync;
+      const exec = spyOn(git, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
+        if (cmd === 'git' && args[0] === 'status') {
+          throw new git.GitFailure('unclassified', 'stdout maxBuffer length exceeded');
+        }
+        return execFile(cmd, args, options);
+      });
+      try {
+        const deps = await runBashNode(`${commit} --allow-empty -m x`, true);
+        expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+        expectRunFailed(deps);
+      } finally {
+        exec.mockRestore();
+      }
     });
 
     it('detaching HEAD fails', async () => {
@@ -373,7 +423,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   });
 
   it.each(['before', 'after'])(
-    'skips the assertion when the %s status exceeds the subprocess output buffer',
+    'skips the path comparison when the %s status exceeds the subprocess output buffer',
     async phase => {
       await initRepo(testDir);
       const execFile = git.execFileAsync;
@@ -393,7 +443,8 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       });
       try {
         const deps = await runBashNode('touch stray.txt', true);
-        expect(statusCalls).toBe(phase === 'before' ? 1 : 2);
+        // HEAD was still read on both sides, so the status is read after the node either way.
+        expect(statusCalls).toBe(2);
         expect(await readFile(join(testDir, 'stray.txt'), 'utf8')).toBe('');
         expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
         expect(deps.store.createWorkflowEvent).toHaveBeenCalledWith(
