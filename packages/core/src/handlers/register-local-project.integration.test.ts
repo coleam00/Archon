@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
 import { cloneRepository, ProjectRegistrationError } from './clone';
-import { registerLocalProject } from './register-local-project';
+import { inspectLocalProject, registerLocalProject } from './register-local-project';
 
 const trackTempRoot = trackTempRoots();
 const initialArchonHome = process.env.ARCHON_HOME;
@@ -257,7 +257,7 @@ describe('registerLocalProject from linked worktrees', () => {
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
 
-  test("the requested worktree's worktree.remote chooses the remote the primary is stored with", async () => {
+  test("registration from a worktree, and its preview, read the primary checkout's settings", async () => {
     const { root, codebases } = await setup();
     const bare = join(root, 'second.git');
     execFileSync('git', ['init', '-q', '--bare', bare]);
@@ -268,10 +268,15 @@ describe('registerLocalProject from linked worktrees', () => {
     git(repo, 'push', '-q', 'second', 'HEAD:main');
     const wt1 = join(root, 'wt1');
     git(repo, 'worktree', 'add', '-q', wt1);
-    // Set in the worktree only: the primary checkout selects no remote.
-    await mkdir(join(wt1, '.archon'));
-    await writeFile(join(wt1, '.archon', 'config.yaml'), 'worktree:\n  remote: second\n');
+    // Set at the primary only: the checkout the project is registered as.
+    await mkdir(join(repo, '.archon'));
+    await writeFile(join(repo, '.archon', 'config.yaml'), 'worktree:\n  remote: second\n');
 
+    expect(await inspectLocalProject(codebases, wt1)).toEqual({
+      kind: 'repo',
+      defaultBranch: 'main',
+      reason: null,
+    });
     const registered = await registerLocalProject(codebases, { path: wt1, baseBranch: 'main' });
     expect(registered.status === 'registered' && registered.result).toMatchObject({
       defaultCwd: repo,
@@ -285,5 +290,45 @@ describe('registerLocalProject from linked worktrees', () => {
     await expect(registerLocalProject(codebases, { path: clone })).rejects.toBeInstanceOf(
       ProjectRegistrationError
     );
+  });
+
+  test('a relative local remote is read from the primary, so a deeper sibling is accepted', async () => {
+    const { root, codebases } = await setup();
+    execFileSync('git', ['init', '-q', '--bare', join(root, 'origin.git')]);
+    const repo = await repository(join(root, 'repo'));
+    git(repo, 'remote', 'add', 'origin', '../origin.git');
+    git(repo, 'commit', '--allow-empty', '-qm', 'Initial');
+    // Deeper than the primary, so `../origin.git` names another path from here.
+    const wt1 = join(root, 'tasks', 'wt1');
+    const wt2 = join(root, 'tasks', 'wt2');
+    git(repo, 'worktree', 'add', '-q', wt1);
+    git(repo, 'worktree', 'add', '-q', wt2);
+
+    const id = await codebaseId(codebases, wt1);
+    expect(await codebaseId(codebases, wt2)).toBe(id);
+  });
+
+  test('a removed worktree row owning one of several unselected remotes names the primary', async () => {
+    const { root, codebases } = await setup();
+    const repo = await repository(join(root, 'repo'));
+    git(repo, 'remote', 'add', 'first', 'https://github.com/repro/first.git');
+    git(repo, 'remote', 'add', 'second', remote);
+    git(repo, 'commit', '--allow-empty', '-qm', 'Initial');
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repo, 'worktree', 'add', '-q', wt1);
+    git(repo, 'worktree', 'add', '-q', wt2);
+    await codebases.createCodebase({
+      name: 'repro/origin',
+      repository_url: remote,
+      default_cwd: wt1,
+      kind: 'repo',
+    });
+    git(repo, 'worktree', 'remove', wt1);
+
+    await expect(registerLocalProject(codebases, { path: wt2 })).rejects.toThrow(
+      `/update-project "repro/origin" "${repo}"`
+    );
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
   });
 });
