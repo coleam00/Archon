@@ -16,7 +16,7 @@ import {
   PROVIDER_PLUGIN_PROTOCOL,
   diagnoseRequestSchema,
   chunkNotificationSchema,
-  credentialRotatedRequestSchema,
+  currentCredentialRequestSchema,
   toolCallRequestSchema,
   logNotificationSchema,
   type ProviderLog,
@@ -43,7 +43,7 @@ export interface ConnectedProvider extends IAgentProvider {
 interface Turn {
   controller: ReadableStreamDefaultController<ProviderChunk>;
   tools: NonNullable<SendQueryOptions['nativeTools']>;
-  onCredentialRotated: SendQueryOptions['onUserCredentialRotated'];
+  currentCredential: SendQueryOptions['currentUserCredential'];
   settled: ProviderSettled | undefined;
   ended: boolean;
   cancelled: boolean;
@@ -103,14 +103,12 @@ export async function connectProvider(
     const call = providerCallId === undefined ? undefined : { providerCallId };
     return { text: await tool.handler(parsed.data, call) };
   });
-  rpc.handle('_archon/credential_rotated', async raw => {
-    const { sessionId, credential } = rpc.parse(credentialRotatedRequestSchema, raw);
+  rpc.handle('_archon/current_credential', async raw => {
+    const { sessionId, vendor } = rpc.parse(currentCredentialRequestSchema, raw);
     const turn = turns.get(sessionId);
-    // A rotation can land while the turn is unwinding, so only an unknown session refuses.
-    if (!turn) throw rpc.error('credential rotation names an unknown session');
-    if (!turn.onCredentialRotated) throw rpc.error('the host takes no credential rotation');
-    await turn.onCredentialRotated(credential);
-    return {};
+    if (!turn) throw rpc.error('current credential request names an unknown session');
+    if (!turn.currentCredential) throw rpc.error('the turn has no delivered credentials');
+    return { credential: await turn.currentCredential(vendor) };
   });
   rpc.on('_archon/log', raw => {
     const record = rpc.parse(logNotificationSchema, raw);
@@ -259,7 +257,7 @@ export async function connectProvider(
           turn = {
             controller,
             tools: options.nativeTools ?? [],
-            onCredentialRotated: options.onUserCredentialRotated,
+            currentCredential: options.currentUserCredential,
             settled: undefined,
             ended: false,
             cancelled: false,

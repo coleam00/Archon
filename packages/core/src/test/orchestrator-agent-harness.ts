@@ -657,7 +657,13 @@ mock.module('fs', () => ({
 }));
 
 mock.module('../db/user-provider-key-store', () => ({
-  providerRotationSaver: () => async () => {},
+  // Reads the vendor's credential from the stored fixture again, as the real reader reads
+  // the key store: a test that changes the fixture mid-turn sees the change.
+  storedCredentialReader: (userId: string) => async (vendor: string) => {
+    const row = (await mockStoredProviderCredentials(userId)).find(r => r.provider === vendor);
+    if (!row || !('cred' in row)) throw new Error(`No usable stored '${vendor}' credential.`);
+    return row.cred;
+  },
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
   listUserProviderKeys: mockListUserProviderKeys,

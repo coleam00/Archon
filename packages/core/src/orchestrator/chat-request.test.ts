@@ -45,6 +45,7 @@ type TurnOptions = {
   protectedEnvKeys?: readonly string[];
   userCredentialEnvKeys?: readonly string[];
   userCredentials?: readonly UserCredential[];
+  currentUserCredential?: (vendor: string) => Promise<UserCredential>;
   model?: string;
 };
 const turnOptions = (): TurnOptions | undefined =>
@@ -152,6 +153,37 @@ describe('chat turn credential delivery', () => {
     expect(JSON.stringify(turnOptions()?.env ?? {})).not.toContain('sub-');
     expect(loggedText()).not.toContain('sub-access');
     expect(loggedText()).not.toContain('sub-refresh');
+  });
+
+  test("a Pi turn's current-credential callback reads the stored grant, not the turn's snapshot", async () => {
+    onPi('openai-codex/gpt-5.5');
+    const stored = (access: string, refresh: string) => [
+      {
+        provider: 'openai',
+        cred: {
+          kind: 'oauth' as const,
+          oauthApiKey: access,
+          rawCreds: { access, refresh, accountId: 'acc-1' },
+        },
+      },
+    ];
+    mockStoredProviderCredentials.mockResolvedValue(stored('sub-access', 'sub-refresh'));
+    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor: operator });
+    // The store refreshed the grant after the turn was delivered, as another turn would.
+    mockStoredProviderCredentials.mockResolvedValue(stored('rotated-access', 'rotated-refresh'));
+    expect(await turnOptions()?.currentUserCredential?.('openai')).toEqual({
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: { access: 'rotated-access', refresh: 'rotated-refresh', accountId: 'acc-1' },
+    });
+    // Later requests of the turn carry the store's grant.
+    expect(deliveredPiCredentials()).toEqual([
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: { access: 'rotated-access', refresh: 'rotated-refresh', accountId: 'acc-1' },
+      },
+    ]);
   });
 
   test("a Pi chat with no model configured is refused, never run on Pi's own default model", async () => {

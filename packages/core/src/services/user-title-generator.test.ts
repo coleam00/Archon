@@ -27,7 +27,9 @@ const read = mock(
 mock.module('../db/user-provider-key-store', () => ({
   listUserProviderKeys: list,
   getDecryptedProviderCredential: read,
-  providerRotationSaver: () => async () => {},
+  storedCredentialReader: () => async () => {
+    throw new Error('no test reads the stored credential again');
+  },
 }));
 const update = mock(async (_id: string, _title: string) => {});
 mock.module('../db/conversations', () => ({ updateConversationTitle: update }));

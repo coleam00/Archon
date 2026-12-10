@@ -10,7 +10,9 @@ import {
   forgeManifestSchema,
   type ChatManifest,
   type ChatReceipt,
+  pluginCompanionAsset,
   pluginExecutableFile,
+  pluginInstalledFiles,
   pluginReleaseAsset,
   PLUGIN_MANIFEST_FILE,
   pluginManifestSchema,
@@ -209,6 +211,52 @@ describe('forge release asset', () => {
     expect(pluginExecutableFile(executable, 'win32')).toBe('archon-provider-example.exe');
     expect(pluginExecutableFile(executable, 'linux')).toBe('archon-provider-example');
     expect(pluginExecutableFile(executable, 'darwin')).toBe('archon-provider-example');
+  });
+});
+
+describe('companion files', () => {
+  const provider = {
+    schemaVersion: 1,
+    kind: 'provider',
+    name: 'provider-example',
+    description: 'Example provider',
+    executable: 'archon-provider-example',
+  };
+
+  test('a provider manifest declares file names that stay beside the executable', () => {
+    const accepted = { ...provider, companions: ['photon_rs_bg.wasm', 'data.v2.bin'] };
+    expect(pluginManifestSchema.parse(accepted)).toMatchObject(accepted);
+    expect(unknownManifestKeys(accepted)).toEqual([]);
+    // Only providers declare companions; another kind does not know the key.
+    expect(unknownManifestKeys({ ...manifest, companions: ['photon_rs_bg.wasm'] })).toEqual([
+      'companions',
+    ]);
+    for (const companions of [
+      ['lib/photon.wasm'],
+      ['..\\photon.wasm'],
+      ['..'],
+      ['.photon.wasm'],
+      ['photon'],
+      ['installed'],
+      ['archon-forge-other.wasm'],
+      ['photon.wasm', 'photon.wasm'],
+    ]) {
+      expect(pluginManifestSchema.safeParse({ ...provider, companions }).success).toBe(false);
+    }
+  });
+
+  test('install beside the executable under their own name, released once for every target', () => {
+    const pi = { executable: 'archon-provider-pi', companions: ['photon_rs_bg.wasm'] };
+    expect(pluginInstalledFiles(pi, 'win32')).toEqual([
+      'archon-provider-pi.exe',
+      'photon_rs_bg.wasm',
+    ]);
+    expect(pluginInstalledFiles({ executable: 'archon-provider-pi' }, 'linux')).toEqual([
+      'archon-provider-pi',
+    ]);
+    expect(pluginCompanionAsset(pi.executable, 'photon_rs_bg.wasm')).toBe(
+      'archon-provider-pi-photon_rs_bg.wasm'
+    );
   });
 });
 

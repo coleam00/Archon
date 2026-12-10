@@ -590,8 +590,9 @@ export async function runComplete({ positionals, values, json }: CliRouteContext
 export async function runServe({ values }: CliRouteContext): Promise<number> {
   const servePort = values.port !== undefined ? Number(values.port) : undefined;
   const downloadOnly = Boolean(values['download-only']);
+  const noWake = values['no-wake'] === true;
   const { serveCommand } = await import('../commands/serve');
-  return await serveCommand({ port: servePort, downloadOnly });
+  return await serveCommand({ port: servePort, downloadOnly, noWake });
 }
 
 export async function runDoctor(): Promise<number> {

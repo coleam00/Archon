@@ -18,6 +18,7 @@ import {
 } from '@archon/provider-contract';
 import { getRegistration } from '@archon/providers';
 import { loadConfig } from '../config/config-loader';
+import { storedCredentialReader } from '../db/user-provider-key-store';
 import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
 import { resolveUserProviderCredentials } from '../credentials/user-provider-resolution';
 import { getAgentProvider } from './provider-admission';
@@ -118,8 +119,13 @@ async function listFor(
     usable.push({ provider: vendorId, cred: stored.credential });
   }
   if (usable.length === 0) return { state: 'not_connected' };
-  // Listing never refreshes a grant, so it takes no rotation callback.
-  const delivery = deliverUserCredentials(usable, [providerId]);
+  // The stored rows own these credentials: a provider that needs a grant refreshed reads it
+  // again from them, as a turn does.
+  const delivery = deliverUserCredentials(
+    usable,
+    [providerId],
+    storedCredentialReader(request.userId, usable)
+  );
   onDelivery(delivery);
   return provider.listModels(withUserCredentials(listing, delivery.providers[providerId]));
 }

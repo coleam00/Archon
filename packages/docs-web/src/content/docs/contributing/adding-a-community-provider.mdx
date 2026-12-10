@@ -238,9 +238,10 @@ notifications. Stdout is exclusively newline-delimited JSON-RPC. Native tool spe
 travel in the session request; `_archon/tool_call` invokes the host handler and returns
 its text result. Calls require a live, unsettled session. A request's `userCredentials` are the
 user's connected credentials as data: authenticate from them in memory and never put them in
-an env. When a refresh rotates one, call the `onUserCredentialRotated` request option with the
-new grant (`serveProvider` sends it as `_archon/credential_rotated`) and wait for it: the
-vendor may have invalidated the old grant, and the host saves the new one for the next turn. A provider that declares the
+an env. Do not refresh a delivered OAuth grant yourself: when it would need a refresh, call the
+`currentUserCredential` request option with its vendor (`serveProvider` sends it as
+`_archon/current_credential`) and use the grant it returns. The host refreshes it once and saves
+the rotation, so concurrent turns holding the same grant never spend one refresh token twice. A provider that declares the
 `turnMessages` capability receives the engine's message to a stalled session as
 `_archon/turn_message` notifications, which `serveProvider` hands to `sendQuery` as
 `turnMessages`; it delivers each text into the live session without interrupting the

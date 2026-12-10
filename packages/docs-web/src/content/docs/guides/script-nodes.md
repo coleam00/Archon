@@ -544,14 +544,17 @@ contents. A script gets its environment from Archon, not from a file beside it.
   owning workflow's `scripts/` directory, the pack's `.shared/scripts/`, or the
   legacy shared search path, with a matching extension for the declared runtime.
   Missing files fail validation, naming the directories that were searched.
-- **Runtime available on PATH** — `bun` or `uv` must be installed. Missing
+- **Runtime available on PATH** — `bun` or `uv` must be found on the PATH a run on
+  this host gets: the project's `env:` over Archon's own environment, with a
+  relative entry resolved against the run's directory. Missing
   runtimes emit a warning with the official install command:
   - `curl -fsSL https://bun.sh/install | bash`
   - `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **`deps` with `runtime: bun`** — warns that `deps` is a no-op under Bun.
 
-Runtime availability is cached per-process — the check spawns `which bun` /
-`which uv` once and memoizes the result.
+The check is the lookup the run makes before it spawns the runtime, so validation
+and the run agree. `archon doctor` reports the same thing once per runtime, for
+every workflow it discovers.
 
 ## Patterns
 

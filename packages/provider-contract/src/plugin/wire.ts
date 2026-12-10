@@ -21,7 +21,7 @@ import { credentialSpecSchema } from '../registration';
 import { providerStopReasonSchema, type ProviderStopReason } from '../result';
 import { skillDiscoverySchema } from '../skills';
 
-export const PROVIDER_PLUGIN_PROTOCOL = 7;
+export const PROVIDER_PLUGIN_PROTOCOL = 8;
 export { PLUGIN_MAX_MESSAGE_BYTES as PROVIDER_PLUGIN_MAX_MESSAGE_BYTES } from './rpc';
 
 export const providerPluginDescriptorSchema = z.object({
@@ -50,8 +50,8 @@ export const HOST_ONLY_REQUEST_KEYS = [
   'onAdmission',
   // Crosses the wire as `_archon/turn_message` notifications, one per text.
   'turnMessages',
-  // Called through `_archon/credential_rotated` requests from the plugin.
-  'onUserCredentialRotated',
+  // Called through `_archon/current_credential` requests from the plugin.
+  'currentUserCredential',
 ] as const satisfies readonly (keyof SendQueryOptions)[];
 const configSchema = z.record(z.string(), z.json());
 export const nativeToolSpecSchema = z.object({
@@ -148,11 +148,11 @@ export const toolCallRequestSchema = cancelNotificationSchema.extend({
   providerCallId: z.string().min(1).optional(),
 });
 export const toolCallResponseSchema = z.object({ text: z.string() });
-/** A delivered credential the plugin's provider rotated during `sessionId`'s turn. */
-export const credentialRotatedRequestSchema = cancelNotificationSchema.extend({
-  credential: userCredentialSchema,
+/** The plugin's provider asks for `vendor`'s current delivered credential during `sessionId`'s turn. */
+export const currentCredentialRequestSchema = cancelNotificationSchema.extend({
+  vendor: z.string().min(1),
 });
-export const credentialRotatedResponseSchema = z.object({});
+export const currentCredentialResponseSchema = z.object({ credential: userCredentialSchema });
 export const logNotificationSchema = z.object({
   level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']),
   msg: z.string(),
@@ -207,8 +207,8 @@ export const providerPluginWireSchemas = {
   ProviderChunkNotification: chunkNotificationSchema,
   ProviderToolCallRequest: toolCallRequestSchema,
   ProviderToolCallResponse: toolCallResponseSchema,
-  ProviderCredentialRotatedRequest: credentialRotatedRequestSchema,
-  ProviderCredentialRotatedResponse: credentialRotatedResponseSchema,
+  ProviderCurrentCredentialRequest: currentCredentialRequestSchema,
+  ProviderCurrentCredentialResponse: currentCredentialResponseSchema,
   ProviderLogNotification: logNotificationSchema,
   ProviderCheckCredentialRequest: checkCredentialParamsSchema,
   ProviderCheckCredentialResponse: credentialStatusSchema,

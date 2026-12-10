@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import type { UserCredential } from '@archon/provider-contract';
 import type { Credential } from '@earendil-works/pi-ai';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { CHATGPT_OAUTH_CLIENT_ID } from '../../codex/credential-env';
 import { createPiModelRuntime, deliveredCredentialStore, piAuthEnv } from './auth';
 import { redactBackendErrors } from './backend-errors';
 import { createRequestModelRuntime } from './request-auth';
@@ -142,109 +141,120 @@ function chatGptAccess(label: string): string {
   return `h.${btoa(JSON.stringify(claim))}.s`;
 }
 
-test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow with Archon's client, and each rotation goes back to the host", async () => {
-  await writeFile(join(root, 'models.json'), '{}');
-  const refreshes: URLSearchParams[] = [];
-  const rotations: UserCredential[] = [];
+/** A delivered ChatGPT grant on Pi's openai-codex backend, expired: Pi would refresh it. */
+const expiredChatGpt: UserCredential = {
+  vendor: 'openai',
+  kind: 'oauth',
+  // Archon's stored shape: an expired grant from its own ChatGPT login.
+  grant: {
+    access: chatGptAccess('stored'),
+    refresh: 'stored-refresh',
+    id_token: 'id',
+    expires: 1,
+    accountId: 'acct-1',
+  },
+};
+
+/** Fails the test on any request to a vendor token endpoint: Pi must never refresh. */
+function refuseRefreshes(): { tokenRequests: string[]; restore(): void } {
+  const tokenRequests: string[] = [];
+  const realFetch = globalThis.fetch;
   const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
-    if (String(input) !== 'https://auth.openai.com/oauth/token')
-      throw new Error(`unexpected request to ${String(input)}`);
-    const body = new URLSearchParams(String(init?.body));
-    refreshes.push(body);
-    return Response.json({
-      access_token: chatGptAccess(`refreshed-${String(refreshes.length)}`),
-      refresh_token: `rotated-refresh-${String(refreshes.length)}`,
-      // Already expired, so the next read refreshes again with the rotated token.
-      expires_in: 0,
-    });
+    const url = String(input);
+    if (
+      url === 'https://auth.openai.com/oauth/token' ||
+      url === 'https://api.github.com/copilot_internal/v2/token'
+    ) {
+      tokenRequests.push(url);
+      return Response.json({ error: 'Pi refreshed a delivered grant' }, { status: 400 });
+    }
+    return realFetch(input, init);
   }) as typeof fetch);
+  return { tokenRequests, restore: () => fetchSpy.mockRestore() };
+}
+
+test("an expired delivered ChatGPT grant is refreshed by the host, never by Pi's own flow", async () => {
+  await writeFile(join(root, 'models.json'), '{}');
+  const refreshes = refuseRefreshes();
+  const asked: string[] = [];
   const { runtime, release } = await createPiModelRuntime(
     piCodingAgent,
     'openai-codex',
-    piAuthEnv(
-      undefined,
-      undefined,
-      undefined,
-      [
-        {
-          vendor: 'openai',
-          kind: 'oauth',
-          // Archon's stored shape: an expired grant from its own ChatGPT login.
-          grant: {
-            access: chatGptAccess('stored'),
-            refresh: 'stored-refresh',
-            id_token: 'id',
-            expires: 1,
-            accountId: 'acct-1',
-          },
+    piAuthEnv(undefined, undefined, undefined, [expiredChatGpt], async vendor => {
+      asked.push(vendor);
+      return {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: {
+          access: chatGptAccess(`host-${String(asked.length)}`),
+          refresh: 'host-refresh',
+          expires: Date.now() + 3_600_000,
+          accountId: 'acct-1',
         },
-      ],
-      async credential => {
-        rotations.push(credential);
-      }
-    )
+      };
+    })
   );
   try {
     // Any catalogued Codex-backend model: the bundled catalog's ids change with Pi releases.
     const model = runtime.getModels().find(candidate => candidate.provider === 'openai-codex');
     if (!model) throw new Error('missing model');
-    expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('refreshed-1'));
-    expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('refreshed-2'));
-    expect(refreshes.map(body => [body.get('client_id'), body.get('refresh_token')])).toEqual([
-      [CHATGPT_OAUTH_CLIENT_ID, 'stored-refresh'],
-      [CHATGPT_OAUTH_CLIENT_ID, 'rotated-refresh-1'],
-    ]);
-    // Each refresh invalidates the refresh token before it, so each new grant reaches the
-    // host, under the user's vendor and in Archon's grant shape.
-    expect(rotations).toMatchObject([
-      {
-        vendor: 'openai',
-        kind: 'oauth',
-        grant: { access: chatGptAccess('refreshed-1'), refresh: 'rotated-refresh-1' },
-      },
-      {
-        vendor: 'openai',
-        kind: 'oauth',
-        grant: { access: chatGptAccess('refreshed-2'), refresh: 'rotated-refresh-2' },
-      },
-    ]);
-    for (const { grant } of rotations as Extract<UserCredential, { kind: 'oauth' }>[])
-      expect(grant).not.toHaveProperty('type');
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('host-1'));
+    // The host's answer is current, so the next request uses it without asking again.
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('host-1'));
+    expect(asked).toEqual(['openai']);
+    expect(refreshes.tokenRequests).toEqual([]);
     expect(await readdir(root)).not.toContain('auth.json');
   } finally {
     release();
-    fetchSpy.mockRestore();
+    refreshes.restore();
   }
 });
 
-test('a backend error that echoes a token Pi rotated mid-turn is masked before Pi reads it', async () => {
+test('an expired delivered grant with no host to ask fails as auth and is not refreshed', async () => {
   await writeFile(join(root, 'models.json'), '{}');
-  const rotatedAccess = chatGptAccess('rotated-access');
-  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async input => {
-    if (String(input) === 'https://auth.openai.com/oauth/token')
-      return Response.json({
-        access_token: rotatedAccess,
-        refresh_token: 'rotated-refresh-token',
-        expires_in: 3600,
-      });
-    // The backend rejects the refreshed token and quotes both tokens back.
-    return new Response(
-      JSON.stringify({
-        error: { message: `token ${rotatedAccess} rejected (refresh rotated-refresh-token)` },
-      }),
-      { status: 401, headers: { 'content-type': 'application/json' } }
-    );
-  }) as typeof fetch);
+  const refreshes = refuseRefreshes();
+  const { runtime, release } = await createPiModelRuntime(
+    piCodingAgent,
+    'openai-codex',
+    piAuthEnv(undefined, undefined, undefined, [expiredChatGpt])
+  );
+  try {
+    const model = runtime.getModels().find(candidate => candidate.provider === 'openai-codex');
+    if (!model) throw new Error('missing model');
+    await expect(runtime.getAuth(model)).rejects.toMatchObject({ code: 'auth' });
+    expect(refreshes.tokenRequests).toEqual([]);
+  } finally {
+    release();
+    refreshes.restore();
+  }
+});
+
+test('a backend error that echoes a token the host returned mid-turn is masked before Pi reads it', async () => {
+  await writeFile(join(root, 'models.json'), '{}');
+  const hostAccess = chatGptAccess('host-access');
+  // The backend rejects the host's token and quotes both tokens back.
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+    (async (_input, _init) =>
+      new Response(
+        JSON.stringify({
+          error: { message: `token ${hostAccess} rejected (refresh host-refresh-token)` },
+        }),
+        { status: 401, headers: { 'content-type': 'application/json' } }
+      )) as typeof fetch
+  );
   const piRuntime = await createPiModelRuntime(
     piCodingAgent,
     'openai-codex',
-    piAuthEnv(undefined, undefined, undefined, [
-      {
-        vendor: 'openai',
-        kind: 'oauth',
-        grant: { access: chatGptAccess('stored'), refresh: 'stored-refresh', expires: 1 },
+    piAuthEnv(undefined, undefined, undefined, [expiredChatGpt], async () => ({
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: {
+        access: hostAccess,
+        refresh: 'host-refresh-token',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acct-1',
       },
-    ])
+    }))
   );
   try {
     redactBackendErrors(piRuntime.runtime, piRuntime.secretValues);
@@ -257,50 +267,56 @@ test('a backend error that echoes a token Pi rotated mid-turn is masked before P
       .result();
     expect(message.stopReason).toBe('error');
     expect(message.errorMessage).toContain('[REDACTED]');
-    expect(message.errorMessage).not.toContain(rotatedAccess);
-    expect(message.errorMessage).not.toContain('rotated-refresh-token');
+    expect(message.errorMessage).not.toContain(hostAccess);
+    expect(message.errorMessage).not.toContain('host-refresh-token');
   } finally {
     piRuntime.release();
     fetchSpy.mockRestore();
   }
 });
 
-test("a delivered Copilot subscription refreshes its session token from Archon's stored grant", async () => {
+test("a delivered Copilot grant inside Pi's refresh window takes the host's grant, which Pi does not refresh again", async () => {
   await writeFile(join(root, 'models.json'), '{}');
-  let modelId = '';
-  const sessionRequests: string[] = [];
-  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
-    const url = String(input);
-    if (url === 'https://api.github.com/copilot_internal/v2/token') {
-      sessionRequests.push(new Headers(init?.headers).get('Authorization') ?? '');
-      return Response.json({ token: 'fresh-session', expires_at: Date.now() / 1000 + 3600 });
-    }
-    if (url === 'https://api.individual.githubcopilot.com/models')
-      return Response.json({ data: [{ id: modelId, model_picker_enabled: true }] });
-    throw new Error(`unexpected request to ${url}`);
-  }) as typeof fetch);
+  // Core stores Copilot's expiry five minutes early, so a grant it judges current can still
+  // fall inside Pi's own five-minute refresh window.
+  const hostGrant = {
+    access: 'host-session',
+    refresh: 'gh-oauth-token',
+    expires: Date.now() + 60_000,
+  };
+  const refreshes = refuseRefreshes();
+  const asked: string[] = [];
   const { runtime, release } = await createPiModelRuntime(
     piCodingAgent,
     'github-copilot',
-    piAuthEnv(undefined, undefined, undefined, [
-      {
-        vendor: 'github-copilot',
-        kind: 'oauth',
-        grant: { access: 'expired-session', refresh: 'gh-oauth-token', expires: 1 },
-      },
-    ])
+    piAuthEnv(
+      undefined,
+      undefined,
+      undefined,
+      [
+        {
+          vendor: 'github-copilot',
+          kind: 'oauth',
+          grant: { access: 'expired-session', refresh: 'gh-oauth-token', expires: 1 },
+        },
+      ],
+      async vendor => {
+        asked.push(vendor);
+        return { vendor: 'github-copilot', kind: 'oauth', grant: hostGrant };
+      }
+    )
   );
   try {
     // Any catalogued Copilot model: the bundled catalog's ids change with Pi releases.
     const model = runtime.getModels().find(candidate => candidate.provider === 'github-copilot');
     if (!model) throw new Error('missing model');
-    modelId = model.id;
-    expect((await runtime.getAuth(model))?.auth.apiKey).toBe('fresh-session');
-    expect(sessionRequests).toEqual(['Bearer gh-oauth-token']);
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe('host-session');
+    expect(asked).toEqual(['github-copilot']);
+    expect(refreshes.tokenRequests).toEqual([]);
     expect(await readdir(root)).not.toContain('auth.json');
   } finally {
     release();
-    fetchSpy.mockRestore();
+    refreshes.restore();
   }
 });
 

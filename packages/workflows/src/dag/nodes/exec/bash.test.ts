@@ -721,7 +721,7 @@ describe('executeDagWorkflow -- env var injection', () => {
           ...minimalConfig,
           envVars: { MY_SECRET: 'abc123' },
           providerCredentials: {
-            pi: { env: {}, userCredentials: [grant] },
+            pi: { env: {}, userCredentials: [grant], current: async () => grant },
             codex: { env: codexEnv, userCredentials: [] },
           },
         },

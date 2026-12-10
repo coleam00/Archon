@@ -5,7 +5,7 @@ import {
   providerModelCatalogSchema,
 } from '../information';
 import { Readable, Writable } from 'node:stream';
-import type { IAgentProvider } from '../agent-provider';
+import type { IAgentProvider, UserCredential } from '../agent-provider';
 import { createTurnMessageQueue, type TurnMessageQueue } from '../turn-messages';
 import type { ProviderStopReason } from '../result';
 import { PluginRemoteError, PluginRpc, type PluginIO } from './rpc';
@@ -13,7 +13,7 @@ import {
   diagnoseRequestSchema,
   acpStopReason,
   toolCallResponseSchema,
-  credentialRotatedResponseSchema,
+  currentCredentialResponseSchema,
   logNotificationSchema,
   type ProviderLogSink,
   cancelNotificationSchema,
@@ -136,15 +136,14 @@ export async function serveProvider(
           : {}),
         ...(requestOptions.userCredentials
           ? {
-              onUserCredentialRotated: async (credential): Promise<void> => {
+              currentUserCredential: async (vendor: string): Promise<UserCredential> =>
                 rpc.parse(
-                  credentialRotatedResponseSchema,
-                  await rpc.request('_archon/credential_rotated', {
+                  currentCredentialResponseSchema,
+                  await rpc.request('_archon/current_credential', {
                     sessionId: params.sessionId,
-                    credential,
+                    vendor,
                   })
-                );
-              },
+                ).credential,
             }
           : {}),
         abortSignal: session.abort.signal,
