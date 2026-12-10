@@ -591,8 +591,9 @@ test.each(['matching', 'stale-pause', 'stale-node', 'missing-platform'] as const
       await finished;
       const card = delivered.find(event => event.type === 'approval_pending');
       if (identity === 'matching') {
-        expect(card?.message).toContain('/archon-workflow approve child-full-id');
-        expect(card?.message).not.toContain('/workflow ');
+        // A run operation is a CLI command on every chat surface.
+        expect(card?.message).toContain('archon workflow approve child-full-id');
+        expect(card?.message).not.toContain('/archon-workflow');
       } else if (identity === 'missing-platform') {
         expect(card).toBeUndefined();
       } else {

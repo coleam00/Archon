@@ -4,7 +4,7 @@
  * tree that workflow discovery reads.
  */
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { execFileAsync } from '@archon/git';
 import {
   describeIssues,
@@ -16,6 +16,8 @@ import {
   workflowPackManifestSchema,
 } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, RECEIPT_FILE } from '@archon/plugin-manifest/store';
+import { readPackWorkflowFolders } from '@archon/workflows/pack-layout';
+import { liveFiles } from '@archon/workflows/workflow-files';
 import type { PluginRef, resolveSource } from './plugin-source';
 import { assertCompatible, stagingName, type PluginEnvironment } from './plugin-common';
 
@@ -185,20 +187,9 @@ function assertPackTree(
       `Refusing ${ref.id}: document names ${manifest.document}, which is not in the pack`
     );
   for (const [name, path] of Object.entries(manifest.entrypoints)) {
-    const folder = `${path.split('/')[0]}/`;
-    const yamls = [...files].filter(
-      file =>
-        file.startsWith(folder) && !file.slice(folder.length).includes('/') && /\.ya?ml$/.test(file)
-    );
     if (!files.has(path)) {
       throw new Error(
         `Refusing ${ref.id}: entrypoint "${name}" names ${path}, which is not in the pack`
-      );
-    }
-    // The packaged layout loads exactly one YAML per workflow folder.
-    if (yamls.length !== 1) {
-      throw new Error(
-        `Refusing ${ref.id}: entrypoint "${name}" is in ${folder}, which must hold exactly one .yaml file (found ${yamls.length})`
       );
     }
   }
@@ -207,6 +198,36 @@ function assertPackTree(
     throw new Error(
       `Refusing ${ref.id}: skill "${skill.name}" names ${skill.path}, which has no SKILL.md`
     );
+  }
+}
+
+/**
+ * Each entrypoint is the one YAML of a workflow folder, and each declared group is sound, as
+ * discovery will read the installed tree: the pack layout decides which folders are
+ * workflow folders.
+ */
+async function assertEntrypointFolders(
+  ref: PluginRef,
+  manifest: WorkflowPackManifest,
+  tree: string
+): Promise<void> {
+  const listing = await readPackWorkflowFolders(liveFiles, tree, ref.id);
+  if ('error' in listing) throw new Error(`Refusing ${ref.id}: ${listing.error.error}`);
+  // A declared group the tree breaks (missing, or holding YAML of its own) is refused
+  // whether or not an entrypoint sits in it, as local validation reports it.
+  for (const entry of listing.folders) {
+    if (entry.kind === 'error' && listing.groups.includes(entry.folder))
+      throw new Error(`Refusing ${ref.id}: ${entry.error.error}`);
+  }
+  for (const [name, path] of Object.entries(manifest.entrypoints)) {
+    const folder = posix.dirname(path);
+    const entry = listing.folders.find(listed => listed.folder === folder);
+    if (entry?.kind === 'workflow' && entry.filename === posix.basename(path)) continue;
+    const reason =
+      entry?.kind === 'error'
+        ? entry.error.error
+        : `${folder} is not a workflow folder of the pack`;
+    throw new Error(`Refusing ${ref.id}: entrypoint "${name}" names ${path}: ${reason}`);
   }
 }
 
@@ -291,6 +312,7 @@ export async function installPack(
     await git(['--git-dir', gitDir, 'read-tree', `${commit}:${prefix}`], indexEnv);
     await mkdir(stagedTree);
     await git(['--git-dir', gitDir, '--work-tree', stagedTree, 'checkout-index', '-a'], indexEnv);
+    await assertEntrypointFolders(ref, manifest, stagedTree);
 
     const tree = packTreePath(env.pluginsDir, ref.id, commit);
     await mkdir(dirname(tree), { recursive: true });

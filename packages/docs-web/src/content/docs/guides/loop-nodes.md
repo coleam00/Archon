@@ -1117,7 +1117,7 @@ Suspension and failure have different recovery rules:
 - **Same-iteration sessions after a nested pause**: a nested group's pause between a
   same-body source and its consumer resumes within the paused iteration, which re-runs
   the source. The consumer forks the re-run, matching the `$source.output` it reads.
-- **Failure resume** (`/workflow resume <id>` after a crash/failure): the group
+- **Failure resume** (`archon workflow resume <id>` after a crash/failure): the group
   resumes in the iteration it stopped in, read from the run's body-node history. An
   iteration whose body did not finish re-runs in full. One whose body finished re-runs
   only its completion check, then the group goes on to the next iteration; in an
@@ -1182,10 +1182,9 @@ iteration`, followed by an excerpt of the output and the `gate_message`.
   with the paused iteration's text output. A structured payload from that iteration is
   not kept on this path, so `$loop.output.<field>` is empty.
 
-The rule is the same on every surface: chat `/workflow approve <id> [comment]`,
-`archon workflow approve <id> [comment]`, the HTTP endpoint (omit `comment` to
-finalize), the console, and the `manage_run` chat tool (`accept: true` finalizes). A chat
-message that asks the agent to approve passes your words as the comment, so it iterates;
+The rule is the same on every surface: `archon workflow approve <id> [comment]`, the
+HTTP endpoint (omit `comment` to finalize), and the console. A chat message that asks
+the agent to approve passes your words as the comment, so it iterates;
 see [Answering](/guides/approval-nodes/#answering). An orchestrating agent can read
 `.metadata.approval.completionSignaled` from `archon workflow get <id> --json` before it
 decides. `--json` records the decision without resuming; `archon serve`,
