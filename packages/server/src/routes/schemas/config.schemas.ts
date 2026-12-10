@@ -99,9 +99,6 @@ export const projectConfigResponseSchema = z
   })
   .openapi('ProjectConfigResponse');
 
-/** @deprecated Use configResponseSchema instead. */
-export const updateAssistantConfigResponseSchema = configResponseSchema;
-
 /** A single isolation environment record. */
 export const isolationEnvironmentSchema = z
   .object({

@@ -22,7 +22,7 @@ import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { getArchonHome } from '@archon/paths';
 import { readSourceConfig } from '@archon/core/workflows/source-config-file';
-import { readListedFile } from '@archon/core/workflows/trigger-files';
+import { isTriggerFileName, readListedFile } from '@archon/core/workflows/trigger-files';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   triggerProvenanceSchema,
@@ -98,7 +98,7 @@ export async function readRegisteredTriggerFiles(
 ): Promise<RegisteredTriggerFile[]> {
   let names: string[];
   try {
-    names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
+    names = (await readdir(directory)).filter(isTriggerFileName).sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;

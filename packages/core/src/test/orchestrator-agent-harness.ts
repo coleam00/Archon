@@ -217,21 +217,16 @@ mock.module('../services/codebase-checkout-resolver', () => ({
   ...realResolver,
   findRegisteredCheckout: async () => null,
 }));
-export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
-  command: 'help',
-  args: [],
-}));
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
 // Routing reads the real chat command table, and the real handler runs unless a
-// test stubs a reply; only parsing and the run-route start are replaced.
+// test stubs a reply; only the run-route start is replaced.
 const realCommandHandler = await import('../handlers/command-handler');
 const realHandleCommand = realCommandHandler.handleCommand;
 export const mockHandleCommand = mock(realHandleCommand);
 mock.module('../handlers/command-handler', () => ({
   ...realCommandHandler,
-  parseCommand: mockParseCommand,
   handleCommand: mockHandleCommand,
   startWorkflow: mockStartWorkflow,
 }));
@@ -399,8 +394,7 @@ const providerRegistry: ProviderRegistry = {
 // The vendor a chat turn's provider needs; per-test overrides pick another.
 export const mockChatVendor = mock((_model?: string): string | undefined => 'anthropic');
 export const mockIsRegisteredProvider = mock((_provider: string): boolean => true);
-// Vendor → env-var names, each in pi-ai's order: a read walks the list and a write
-// targets the first name, so the mock says what the generated map says.
+// A realistic subset of the generated Pi backend map: delivery validates vendors against it.
 const mockPiEnvVars: Record<string, readonly string[]> = {
   anthropic: ['ANTHROPIC_API_KEY'],
   openai: ['OPENAI_API_KEY'],
@@ -410,9 +404,8 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   huggingface: ['HF_TOKEN'],
 };
 
-const { processScopedProviderSettings } = await import(
-  '../../../providers/src/maintained-descriptors'
-);
+const { CODEX_CREDENTIAL_ENV, piRegistration, processScopedProviderSettings, writeFileSync } =
+  await import('./orchestrator-real-modules');
 
 mock.module('@archon/providers', () => ({
   processScopedProviderSettings,
@@ -420,6 +413,7 @@ mock.module('@archon/providers', () => ({
   getRegistration: (provider: string) => {
     // The real registry throws for an unknown id.
     if (!mockIsRegisteredProvider(provider)) throw new Error(`Unknown provider: ${provider}`);
+    if (provider === piRegistration.id) return piRegistration;
     return {
       parseConfig: (raw: Record<string, unknown>) => raw,
       credentials: {
@@ -441,8 +435,7 @@ mock.module('@archon/providers', () => ({
   getProviderCapabilities: mockGetProviderCapabilities,
   isRegisteredProvider: (provider: string) => mockIsRegisteredProvider(provider),
   getRegisteredProviders: mock(() => []),
-  // Vendor → env-var names consumed by credentials/delivery (#1955). A realistic subset
-  // of the generated map (the chat inject tests deliver through it).
+  CODEX_CREDENTIAL_ENV,
   PI_PROVIDER_ENV_VARS: mockPiEnvVars,
   piEnvVarNames: (vendor: string): readonly string[] => mockPiEnvVars[vendor] ?? [],
   primaryPiEnvVar: (vendor: string): string | undefined => mockPiEnvVars[vendor]?.[0],
@@ -655,15 +648,16 @@ export const mockExistsSync = mock((_path: string) => true);
 mock.module('fs', () => ({
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
-  // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves
-  // without any real disk write when the per-user credential path is exercised.
+  // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key
+  // and never creates one on disk when the per-user credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
-  writeFileSync: mock(() => undefined),
+  writeFileSync,
   mkdirSync: mock(() => undefined),
   chmodSync: mock(() => undefined),
 }));
 
 mock.module('../db/user-provider-key-store', () => ({
+  providerRotationSaver: () => async () => {},
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
   listUserProviderKeys: mockListUserProviderKeys,
@@ -773,7 +767,6 @@ export function resetDispatchMocks(): void {
   mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
   mockHandleCommand.mockImplementation(realHandleCommand);
-  mockParseCommand.mockClear();
   mockStartWorkflow.mockClear();
   mockGetOrCreateConversation.mockReset();
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));

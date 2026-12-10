@@ -49,9 +49,12 @@ async function coldThreadCheckout(): Promise<{
   }
   const setupStarted = join(root, 'setup-started');
   const setupReleased = join(root, 'setup-released');
+  // postCreate runs through bash, which strips the backslashes from a Windows path;
+  // Git for Windows' bash accepts D:/... instead.
+  const shPath = (path: string): string => path.replaceAll('\\', '/');
   await writeFile(
     join(project, '.archon', 'config.yaml'),
-    `worktree:\n  postCreate:\n    - touch ${setupStarted} && while [ ! -f ${setupReleased} ]; do sleep 0.05; done\n`
+    `worktree:\n  postCreate:\n    - touch '${shPath(setupStarted)}' && while [ ! -f '${shPath(setupReleased)}' ]; do sleep 0.05; done\n`
   );
   for (const [name, body] of [
     ['gated-wt', GATED.replace('name: gated', 'name: gated-wt')],

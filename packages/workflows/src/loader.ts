@@ -162,9 +162,20 @@ function parseWorkflowDocument(
   configuredEnvNames: ReadonlySet<string> | undefined,
   pack: PackParseContext | undefined
 ): ParseResult {
-  const reject = (error: string): ParseResult => ({
+  // Every rejection of a document that declares a name carries it, so a lookup by that
+  // name finds the error whatever the file is called.
+  // `raw` is whatever the YAML held: the header rejects a document that is not an object.
+  const declared = raw !== null && typeof raw === 'object' ? raw.name : undefined;
+  const workflowName = typeof declared === 'string' && declared !== '' ? declared : undefined;
+  const reject = (error: string, problems?: WorkflowLoadError['problems']): ParseResult => ({
     workflow: null,
-    error: { filename, error, errorType: 'validation_error' },
+    error: {
+      filename,
+      ...(workflowName !== undefined ? { workflowName } : {}),
+      error,
+      errorType: 'validation_error',
+      ...(problems !== undefined ? { problems } : {}),
+    },
   });
 
   const header = parseWorkflowHeader(raw, filename);
@@ -176,43 +187,17 @@ function parseWorkflowDocument(
   // manifest schema keeps valid; its `name:` only names it inside the pack.
   if (pack?.pack.source !== 'installed' && !isValidWorkflowName(header.name)) {
     getLog().debug({ filename }, 'workflow_invalid_name');
-    return {
-      workflow: null,
-      error: {
-        filename,
-        workflowName: header.name,
-        error: `Invalid workflow name '${header.name}': ${WORKFLOW_NAME_RULE}`,
-        errorType: 'validation_error',
-      },
-    };
+    return reject(`Invalid workflow name '${header.name}': ${WORKFLOW_NAME_RULE}`);
   }
 
   const schemaError = resolveNamedSchemas(header.nodes, pack);
   if (schemaError !== null) {
-    // Named for its declared name too: a surface that refuses the workflow (the Web UI
-    // builder has no pack to resolve names in) finds it by that name.
-    return {
-      workflow: null,
-      error: {
-        filename,
-        workflowName: header.name,
-        error: schemaError,
-        errorType: 'validation_error',
-      },
-    };
+    // A surface that refuses the workflow (the Web UI builder has no pack to resolve
+    // names in) finds it by its declared name.
+    return reject(schemaError);
   }
   const parsedNodes = parseDagNodes(header.nodes, filename);
-  if ('error' in parsedNodes) {
-    return {
-      workflow: null,
-      error: {
-        filename,
-        error: parsedNodes.error,
-        errorType: 'validation_error',
-        problems: parsedNodes.problems,
-      },
-    };
-  }
+  if ('error' in parsedNodes) return reject(parsedNodes.error, parsedNodes.problems);
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
   const graphError = nodeGraphError(dagNodes, filename);

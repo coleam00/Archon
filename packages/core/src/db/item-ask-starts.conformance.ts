@@ -431,7 +431,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
     }
   });
 
-  test('a broken trigger file refuses only the close that settles the set, and records nothing', async () => {
+  test('a broken trigger file refuses no close: the set settles and the readable binding starts', async () => {
     const harness = await makeHarness();
     const { store, directory } = await storeWithBindings(harness, {
       'build-after-answers.json': asksSettledFile('build-after-answers', 'answered'),
@@ -439,17 +439,16 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
     });
     try {
       const deps = itemDeps(harness, store);
-      const runId = await completeWithAsks(harness, [ask('A?'), ask('B?')]);
+      const runId = await completePlan(harness, [ask('A?'), ask('B?')]);
       const [a, b] = await openRefs(harness);
+      await answerAttentionItem(deps, a ?? '', { choose: ['keep'] }, operator, 'cli');
       expect(
-        await answerAttentionItem(deps, a ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).toMatchObject({ kind: 'ask_answered', settled: false });
-      await expect(
-        answerAttentionItem(deps, b ?? '', { choose: ['keep'] }, operator, 'cli')
-      ).rejects.toThrow(join(directory, 'broken.json'));
-      expect(await openRefs(harness)).toEqual([b ?? '']);
-      expect(await settledEvents(harness, runId)).toEqual([]);
-      expect(await receiptsFor(harness, runId)).toEqual([]);
+        await answerAttentionItem(deps, b ?? '', { choose: ['keep'] }, operator, 'cli')
+      ).toMatchObject({ kind: 'ask_answered', settled: true });
+      expect(await openRefs(harness)).toEqual([]);
+      expect(await startsFor(harness, runId)).toMatchObject([
+        { sourceInstanceId: 'build-after-answers', outcome: 'matched' },
+      ]);
     } finally {
       await removeTempTree(directory);
       await harness.close();

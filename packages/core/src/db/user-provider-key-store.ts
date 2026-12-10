@@ -22,16 +22,9 @@ import {
   normalizeCredentialVendor,
   type OAuthCredentials,
   type ResolvedCredential,
+  type SaveRotation,
 } from '../credentials/delivery';
-import {
-  subscriptionOAuthProviderFor,
-  OPENAI_SUBSCRIPTION_VENDOR,
-} from '../credentials/oauth-providers';
-import {
-  mintOpenAiOAuthApiKey,
-  OpenAiTokenError,
-  type OpenAiOAuthCredentials,
-} from '../credentials/openai-oauth';
+import { subscriptionOAuthProviderFor } from '../credentials/oauth-providers';
 import type { CredentialStatus } from '@archon/provider-contract';
 
 /**
@@ -276,9 +269,8 @@ async function resolveOAuthCredential(
   key: Buffer
 ): Promise<StoredCredential> {
   const vendor = normalizeCredentialVendor(provider);
-  const oauthProvider =
-    vendor === OPENAI_SUBSCRIPTION_VENDOR ? undefined : subscriptionOAuthProviderFor(vendor);
-  if (vendor !== OPENAI_SUBSCRIPTION_VENDOR && !oauthProvider) {
+  const oauthProvider = subscriptionOAuthProviderFor(vendor);
+  if (!oauthProvider) {
     // An oauth row for a provider with no OAuth flow (shouldn't happen — connect guards it).
     getLog().warn({ userId, provider }, 'user_provider_key.oauth_no_provider');
     return UNREADABLE;
@@ -287,12 +279,7 @@ async function resolveOAuthCredential(
   if (!creds) return UNREADABLE;
   let result: { newCredentials: OAuthCredentials; apiKey: string } | null;
   try {
-    result = oauthProvider
-      ? await mintOAuthApiKey(oauthProvider, creds)
-      : // Assertion to the narrow openai shape: rows under vendor 'openai' are
-        // minted exclusively by openai-oauth.ts, which validates every field at
-        // write time; mint's runtime guards still tolerate legacy/corrupt rows.
-        await mintOpenAiOAuthApiKey(creds as OpenAiOAuthCredentials);
+    result = await mintOAuthApiKey(oauthProvider, creds);
   } catch (err) {
     return oauthRefreshFailure(userId, provider, err);
   }
@@ -336,7 +323,7 @@ function readOAuthCredentials(
     return null;
   }
   const creds = typeof parsed === 'object' && parsed !== null ? (parsed as OAuthCredentials) : null;
-  // Both mint paths decide refresh from `creds.expires`. A missing or
+  // The mint decides refresh from `creds.expires`. A missing or
   // non-numeric value from a legacy/corrupt row would make that comparison
   // silently false and serve a stale token as success, so enforce the shape
   // here where the raw blob enters and treat a mismatch like decrypt failure.
@@ -355,21 +342,18 @@ function oauthRefreshFailure(userId: string, provider: string, err: unknown): St
     {
       userId,
       provider,
-      status:
-        err instanceof OpenAiTokenError || err instanceof SubscriptionTokenError
-          ? err.status
-          : undefined,
+      status: err instanceof SubscriptionTokenError ? err.status : undefined,
     },
     'user_provider_key.oauth_refresh_failed'
   );
-  if (!(err instanceof OpenAiTokenError) && !(err instanceof SubscriptionTokenError)) {
+  if (!(err instanceof SubscriptionTokenError)) {
     return {
       state: 'check_failed',
       source: 'archon',
       evidence: "The vendor's token refresh failed.",
     };
   }
-  // Core's token flows report an HTTP status and a body-free message. Only
+  // The shared token request reports an HTTP status and a body-free message. Only
   // 400 and 401 mean the token endpoint rejected the grant; any other status (a WAF
   // challenge, a moved endpoint, rate limiting, an outage) or no status at all (network,
   // timeout) leaves the credential's health unknown.
@@ -442,4 +426,59 @@ async function saveRotatedOAuthCredentials(
     }
   }
   return rawCreds.refresh !== creds.refresh ? ROTATION_NOT_SAVED : undefined;
+}
+
+/**
+ * Save a grant a provider rotated during a turn (an OAuth refresh inside the provider),
+ * when the stored grant is still the one the provider started from (`previous`): the
+ * refresh can invalidate the refresh token it replaced, so the next read needs the new
+ * one. A stored grant that changed meanwhile (a reconnect, or core's own refresh) wins.
+ * Fields the provider does not return, such as the OIDC token, keep their stored values.
+ */
+async function saveProviderRotatedOAuthGrant(
+  userId: string,
+  provider: string,
+  previous: OAuthCredentials,
+  next: OAuthCredentials
+): Promise<void> {
+  const row = await getUserProviderKeyRecord(userId, provider);
+  const key = getEncryptionKey();
+  const stored =
+    row?.kind === 'oauth' && row.oauth_creds_encrypted
+      ? readOAuthCredentials(userId, provider, row.oauth_creds_encrypted, key)
+      : null;
+  if (!row?.oauth_creds_encrypted || !stored || stored.refresh !== previous.refresh) {
+    getLog().info({ userId, provider }, 'user_provider_key.provider_rotation_superseded');
+    return;
+  }
+  // Logs and retries on its own; a rotation it could not save leaves the stored grant to be
+  // reported unusable by the next read, as a failed save of core's own refresh does.
+  await saveRotatedOAuthCredentials(
+    userId,
+    provider,
+    stored,
+    { ...stored, ...next },
+    key,
+    row.oauth_creds_encrypted
+  );
+}
+
+/**
+ * The `SaveRotation` for a delivery of `delivered`, the user's credentials as read from the
+ * store: saves a grant a provider rotated under the stored row its vendor came from.
+ */
+export function providerRotationSaver(
+  userId: string,
+  delivered: readonly { provider: string; cred: ResolvedCredential }[]
+): SaveRotation {
+  const providers = new Map(
+    delivered.map(({ provider }) => [normalizeCredentialVendor(provider), provider])
+  );
+  return async (previous, next) => {
+    const provider = providers.get(previous.vendor);
+    if (provider === undefined) {
+      throw new Error(`No stored '${previous.vendor}' credential was delivered to save into.`);
+    }
+    await saveProviderRotatedOAuthGrant(userId, provider, previous.grant, next.grant);
+  };
 }
