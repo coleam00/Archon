@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
@@ -480,103 +480,162 @@ test.each([false, true])(
   }
 );
 
-test.skipIf(process.platform === 'win32')(
-  "App-mode setup git gets no token for any repository and never reaches the operator's credentials",
-  async () => {
-    const keys = [
-      'ARCHON_GIT_CREDENTIAL',
-      GIT_CREDENTIAL_PORT_ENV,
-      'GITHUB_URL',
-      'GIT_ASKPASS',
-      'GIT_CONFIG_GLOBAL',
-      'GIT_CONFIG_NOSYSTEM',
-      'GIT_CONFIG_PARAMETERS',
-    ];
-    const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
-    // The operator's askpass program and global helper, which would answer as the operator.
-    const askpassMarker = join(root, 'askpass-asked');
-    const helperMarker = join(root, 'helper-asked');
-    await writeFile(join(root, 'askpass'), `#!/bin/sh\ntouch '${askpassMarker}'\necho operator\n`, {
+/**
+ * An App-mode process (it serves a credential source and holds the engine credential) whose
+ * setup worktree is a managed clone, beside the operator's own askpass program, global git
+ * helper and `gh`, each of which records that it was reached.
+ */
+async function appModeSetup() {
+  const keys = [
+    'ARCHON_GIT_CREDENTIAL',
+    GIT_CREDENTIAL_PORT_ENV,
+    'GITHUB_URL',
+    'GIT_ASKPASS',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_NOSYSTEM',
+    'GIT_CONFIG_PARAMETERS',
+    'PATH',
+  ];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const marker = (name: string) => join(root, `${name}-reached`);
+  await writeFile(
+    join(root, 'askpass'),
+    `#!/bin/sh\ntouch '${marker('askpass')}'\necho operator\n`,
+    {
       mode: 0o755,
-    });
-    await writeFile(
-      join(root, 'operator.gitconfig'),
-      `[credential]\n\thelper = "!f() { touch '${helperMarker}'; echo username=operator; echo password=operator; }; f"\n`
-    );
-    Object.assign(process.env, {
-      GIT_ASKPASS: join(root, 'askpass'),
-      GIT_CONFIG_GLOBAL: join(root, 'operator.gitconfig'),
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_PARAMETERS: '',
-    });
-    delete process.env.GITHUB_URL;
-    const { startGitCredentialSource } = await import('../github-auth/git-credential-source');
-    const { installCredentialHelperScript } = await import(
-      '../github-auth/credential-helper-install'
-    );
-    const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
-    const getProjectToken = mock(async () => 'ghs_engine-reach');
-    // A CLI or server process in App mode: it serves a source and holds the engine credential.
-    const source = startGitCredentialSource(
-      { getProjectToken },
-      { getWorkflowRun: async () => null, getCodebase: async () => null }
-    );
-    // The worktree is a managed clone: Archon's helper is registered for the GitHub host.
-    const helper = installCredentialHelperScript();
-    expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
-    for (const [key, value] of [
-      ['credential.https://github.com.helper', credentialHelperCommand(helper)],
-      ['credential.https://github.com.useHttpPath', 'true'],
-    ])
-      expect(Bun.spawnSync(['git', '-C', root, 'config', key, value]).exitCode).toBe(0);
-    const appDeps = {
-      ...deps,
-      store: {
-        ...deps.store,
-        getCodebase: async () => ({
-          id: 'project',
-          name: 'acme/project',
-          repository_url: 'https://github.com/acme/project',
-          default_cwd: root,
-          kind: 'repo' as const,
-        }),
-      },
-      githubApp: {
-        resolveInstallationToken: async () => 'ghs_setup-start',
-        installCliShim: () => join(root, 'no-shim'),
-        folderHasTokenReach: async () => false,
-        installCredentialHelper: installCredentialHelperScript,
-      },
-    };
-    const fill = (path: string, out: string) =>
-      `printf 'protocol=https\\nhost=github.com\\npath=${path}\\n\\n' | git credential fill > ${out} 2>> fill-errors || true`;
-    try {
-      // The host's own git reaches a repository outside any run's project.
-      // Async: the source answers from this process's event loop.
-      const ask = `printf 'protocol=https\\nhost=github.com\\npath=acme/outside.git\\n\\n' | '${helper}' get`;
-      const host = Bun.spawn(['sh', '-c', ask], { env: process.env, stdout: 'pipe' });
-      expect(await new Response(host.stdout).text()).toContain('password=ghs_engine-reach');
-      getProjectToken.mockClear();
-
-      await createRunWorktreeSetupExecutor(
-        appDeps,
-        run,
-        {}
-      )(input([fill('acme/project.git', 'own'), fill('acme/outside.git', 'outside')]));
-      for (const out of ['own', 'outside'])
-        expect(await readFile(join(root, out), 'utf8')).not.toContain('password=');
-      expect(await readFile(join(root, 'fill-errors'), 'utf8')).toContain(
-        'git-credential-archon: no Archon git credential'
-      );
-      expect(getProjectToken).not.toHaveBeenCalled();
-      expect(await Bun.file(askpassMarker).exists()).toBe(false);
-      expect(await Bun.file(helperMarker).exists()).toBe(false);
-    } finally {
+    }
+  );
+  await writeFile(
+    join(root, 'operator.gitconfig'),
+    `[credential]\n\thelper = "!f() { touch '${marker('helper')}'; echo username=operator; echo password=operator; }; f"\n`
+  );
+  // A script, never a copied system binary: the operator's `gh`, which the shim would run.
+  await mkdir(join(root, 'operator-bin'));
+  await writeFile(join(root, 'operator-bin', 'gh'), `#!/bin/sh\ntouch '${marker('gh')}'\n`, {
+    mode: 0o755,
+  });
+  Object.assign(process.env, {
+    GIT_ASKPASS: join(root, 'askpass'),
+    GIT_CONFIG_GLOBAL: join(root, 'operator.gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_PARAMETERS: '',
+    PATH: `${join(root, 'operator-bin')}:${process.env.PATH ?? ''}`,
+  });
+  delete process.env.GITHUB_URL;
+  const { startGitCredentialSource } = await import('../github-auth/git-credential-source');
+  const { installCredentialHelperScript } = await import(
+    '../github-auth/credential-helper-install'
+  );
+  const { installGitHubCliShim } = await import('../github-auth/gh-shim-install');
+  const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
+  const getProjectToken = mock(async () => 'ghs_engine-reach');
+  const source = startGitCredentialSource(
+    { getProjectToken },
+    { getWorkflowRun: async () => null, getCodebase: async () => null }
+  );
+  const helper = installCredentialHelperScript();
+  expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
+  for (const [key, value] of [
+    ['credential.https://github.com.helper', credentialHelperCommand(helper)],
+    ['credential.https://github.com.useHttpPath', 'true'],
+  ])
+    expect(Bun.spawnSync(['git', '-C', root, 'config', key, value]).exitCode).toBe(0);
+  const appDeps = {
+    ...deps,
+    store: {
+      ...deps.store,
+      getCodebase: async () => ({
+        id: 'project',
+        name: 'acme/project',
+        repository_url: 'https://github.com/acme/project',
+        default_cwd: root,
+        kind: 'repo' as const,
+      }),
+    },
+    githubApp: {
+      resolveInstallationToken: async () => 'ghs_setup-start',
+      installCliShim: installGitHubCliShim,
+      folderHasTokenReach: async () => false,
+      installCredentialHelper: installCredentialHelperScript,
+    },
+  };
+  return {
+    appDeps,
+    getProjectToken,
+    helper,
+    reached: async (name: string) => await Bun.file(marker(name)).exists(),
+    fill: (path: string, out: string) =>
+      `printf 'protocol=https\\nhost=github.com\\npath=${path}\\n\\n' | git credential fill > ${out} 2>> fill-errors || true`,
+    restore: () => {
       source.stop();
       for (const key of keys) {
         if (saved[key] === undefined) delete process.env[key];
         else process.env[key] = saved[key];
       }
+    },
+  };
+}
+
+/** No setup fill got a password, Archon's helper said why, and no operator credential answered. */
+async function expectSetupGitRefused(
+  app: Awaited<ReturnType<typeof appModeSetup>>,
+  outs: string[]
+) {
+  for (const out of outs)
+    expect(await readFile(join(root, out), 'utf8')).not.toContain('password=');
+  expect(await readFile(join(root, 'fill-errors'), 'utf8')).toContain(
+    'git-credential-archon: no Archon git credential'
+  );
+  expect(app.getProjectToken).not.toHaveBeenCalled();
+  expect(await app.reached('askpass')).toBe(false);
+  expect(await app.reached('helper')).toBe(false);
+}
+
+test.skipIf(process.platform === 'win32')(
+  "App-mode run setup gets no authenticated git or gh and never reaches the operator's credentials",
+  async () => {
+    const app = await appModeSetup();
+    try {
+      // The host's own git reaches a repository outside any run's project.
+      // Async: the source answers from this process's event loop.
+      const ask = `printf 'protocol=https\\nhost=github.com\\npath=acme/outside.git\\n\\n' | '${app.helper}' get`;
+      const host = Bun.spawn(['sh', '-c', ask], { env: process.env, stdout: 'pipe' });
+      expect(await new Response(host.stdout).text()).toContain('password=ghs_engine-reach');
+      app.getProjectToken.mockClear();
+
+      await createRunWorktreeSetupExecutor(
+        app.appDeps,
+        run,
+        {}
+      )(
+        input([
+          app.fill('acme/project.git', 'own'),
+          app.fill('acme/outside.git', 'outside'),
+          `gh api user 2> gh-errors; echo $? > gh-status; printf %s "$GH_TOKEN" > gh-token`,
+        ])
+      );
+      await expectSetupGitRefused(app, ['own', 'outside']);
+      // The gh shim refuses instead of running the operator's gh with the App token, while a
+      // hook can still read the repository-scoped token itself.
+      expect((await readFile(join(root, 'gh-status'), 'utf8')).trim()).not.toBe('0');
+      expect(await readFile(join(root, 'gh-errors'), 'utf8')).toContain('gh (archon shim):');
+      expect(await app.reached('gh')).toBe(false);
+      expect(await readFile(join(root, 'gh-token'), 'utf8')).toBe('ghs_setup-start');
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  "App-mode standalone setup (worktree create) never reaches the operator's git credentials",
+  async () => {
+    const app = await appModeSetup();
+    try {
+      await executeStandaloneWorktreeSetup(input([app.fill('acme/project.git', 'own')]));
+      await expectSetupGitRefused(app, ['own']);
+    } finally {
+      app.restore();
     }
   }
 );

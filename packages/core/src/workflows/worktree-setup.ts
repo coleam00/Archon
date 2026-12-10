@@ -11,6 +11,8 @@ import {
   type WorktreeSetupInput,
 } from '@archon/isolation';
 import { resolveBashPath } from '@archon/git';
+import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import {
   collectCredentialValues,
@@ -30,6 +32,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorktreeSetupEvent } from '@archon/workflows/schemas/worktree-setup';
 import { loadConfig, loadGlobalConfig, loadRepoConfig } from '../config/config-loader';
 import { getCodebaseEnvVars } from '../db/env-vars';
+import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 
 export type WorktreeSetupDeps = Parameters<typeof resolveWorkflowGithubEnvironment>[0] & {
   store: Pick<WorkflowDeps['store'], 'getCodebase' | 'persistWorkflowEvent'>;
@@ -60,13 +63,32 @@ interface SetupCommandIdentity {
   childIndex?: number;
 }
 
+/**
+ * App-mode setup's git asks Archon's helper for the GitHub host and no other. Setup holds no
+ * Archon git credential (`runSubprocess` empties it), so that helper refuses and stops git,
+ * which then never reaches an inherited helper or askpass program that would answer as the
+ * operator. A process serving the credential source is in App mode. An environment that
+ * already chose its GitHub helpers (a run's per-user identity or scrub, or its App helper)
+ * keeps them; outside App mode setup's git is unchanged.
+ */
+function setupGitEnvironment(environment: WorkflowEnvironment): WorkflowEnvironment {
+  if (!process.env[GIT_CREDENTIAL_PORT_ENV] || environment.envVars?.GIT_CONFIG_PARAMETERS)
+    return environment;
+  const helperEnv = archonCredentialHelperEnv(installCredentialHelperScript(), {
+    ...process.env,
+    ...environment.envVars,
+  });
+  return { ...environment, envVars: { ...environment.envVars, ...helperEnv } };
+}
+
 function createSetupExecutor(
-  environment: WorkflowEnvironment,
+  baseEnvironment: WorkflowEnvironment,
   audit: (event: WorktreeSetupEvent) => Promise<void>,
   retention: SetupRetention,
   attribution?: SetupAttribution
 ): WorktreeSetupExecutor {
   return async input => {
+    const environment = setupGitEnvironment(baseEnvironment);
     const attemptId = randomUUID();
     const credentials = collectCredentialValues(
       { ...process.env, ...environment.envVars },

@@ -18,11 +18,11 @@
 #
 # Talks to Archon's credential source over loopback only; the source binds 127.0.0.1
 # itself. Sends ARCHON_GIT_CREDENTIAL, which the source checks before it answers (see
-# run-git-credential-binding.ts). On any fall-through (malformed request, refused host,
-# source unreachable, empty response) the script exits 0 with no stdout AND
-# a one-line stderr diagnostic so git falls through to the next helper /
-# surfaces a clear failure to an unattended workflow without losing the
-# root cause.
+# run-git-credential-binding.ts). On any failure (malformed request, refused host,
+# source unreachable, empty response) the script exits 0 with a one-line stderr
+# diagnostic. When ARCHON_GIT_CREDENTIAL is set, even empty, it also prints `quit=1`, so
+# git stops there; only where it is unset (the operator's own shell) does git fall
+# through to the next helper. See fail() below.
 
 action="$1"
 [ "$action" = "get" ] || exit 0
