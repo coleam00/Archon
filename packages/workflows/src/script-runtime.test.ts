@@ -7,26 +7,35 @@ import { scriptRuntimeOnHostPath } from './script-runtime';
 
 const trackTempRoot = trackTempRoots();
 
-/** A run directory holding `bin/bun`, a stub that is executable unless `executable` is false. */
+/** The stub's file name: Windows finds a command by its extension, POSIX by its mode bit. */
+const BUN_FILE = process.platform === 'win32' ? 'bun.exe' : 'bun';
+
+/** A run directory holding a `bun` stub in `bin`, executable unless `executable` is false. */
 async function runDirWithBun(executable = true): Promise<{ cwd: string; bin: string }> {
   const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-runtime-')));
   const bin = join(cwd, 'bin');
   await mkdir(bin);
-  await writeFile(join(bin, 'bun'), '#!/bin/sh\nexit 0\n');
-  if (executable) await chmod(join(bin, 'bun'), 0o755);
+  await writeFile(join(bin, BUN_FILE), '#!/bin/sh\nexit 0\n');
+  if (executable) await chmod(join(bin, BUN_FILE), 0o755);
   return { cwd, bin };
 }
 
 describe('scriptRuntimeOnHostPath', () => {
-  test('finds an executable runtime on the PATH the run gets', async () => {
-    const { cwd, bin } = await runDirWithBun(false);
-    // On PATH but not executable: the spawn would not find it either.
-    expect(scriptRuntimeOnHostPath('bun', { cwd, envVars: { PATH: bin } })).toBe(false);
-    await chmod(join(bin, 'bun'), 0o755);
+  test('finds a runtime on the PATH the run gets', async () => {
+    const { cwd, bin } = await runDirWithBun();
     expect(scriptRuntimeOnHostPath('bun', { cwd, envVars: { PATH: bin } })).toBe(true);
     expect(scriptRuntimeOnHostPath('uv', { cwd, envVars: { PATH: bin } })).toBe(false);
     expect(scriptRuntimeOnHostPath('bun', { cwd, envVars: { PATH: '' } })).toBe(false);
   });
+
+  // Windows has no executable bit to withhold.
+  test.skipIf(process.platform === 'win32')(
+    'a runtime on the PATH that is not executable is not found, as the spawn would not find it',
+    async () => {
+      const { cwd, bin } = await runDirWithBun(false);
+      expect(scriptRuntimeOnHostPath('bun', { cwd, envVars: { PATH: bin } })).toBe(false);
+    }
+  );
 
   test('a relative PATH entry resolves against the run directory', async () => {
     const { cwd } = await runDirWithBun();
