@@ -146,20 +146,6 @@ describe('loadArchonEnv', () => {
     expect(loaded[0]).toContain(join('archon-home', '.env'));
   });
 
-  it('home scope replaces a value the process inherited', () => {
-    // A process started by another Archon process (the wake job's watch, a `trigger execute`
-    // child) inherits its parent's env; the file as it is now wins over that.
-    writeFileSync(join(archonHomeDir, '.env'), 'CLAUDE_CODE_OAUTH_TOKEN=current\n');
-    const env: NodeJS.ProcessEnv = {
-      ARCHON_HOME: archonHomeDir,
-      CLAUDE_CODE_OAUTH_TOKEN: 'inherited',
-    };
-
-    loadArchonEnv(repoDir, { env });
-
-    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('current');
-  });
-
   it('repo scope overrides home scope on overlapping keys', () => {
     writeFileSync(join(archonHomeDir, '.env'), 'TEST_EL_OVERLAP=from-home\n');
     writeFileSync(join(repoDir, '.archon', '.env'), 'TEST_EL_OVERLAP=from-repo\n');

@@ -138,6 +138,8 @@ async function onPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): 
 import { workflowContinuationCommand } from './workflow-continuations';
 import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import { followedWakeJob, lastPassRecorder, wakeJobChange } from './wake-job';
+import { loadCliEnv } from '../load-cli-env';
+import { setLogSink } from '@archon/paths';
 import { workflowWakeScheduleCommand } from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
@@ -1515,8 +1517,27 @@ test('a pass drains the install hosts without waiting for a resumed run to finis
   }
 });
 
-test('a watch following the wake job stops when the install env file changes, and resumes nothing more on the old one', async () => {
+/** Makes `process.env` exactly `next`, as a new process would start with it. */
+function replaceEnv(next: NodeJS.ProcessEnv): void {
+  for (const key of Object.keys(process.env)) if (!(key in next)) delete process.env[key];
+  Object.assign(process.env, next);
+}
+
+test('after the install env file rotates, the next run the wake job resumes gets the new credential, as a CLI start does', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-env-change-'));
+  const saved = { ...process.env };
+  /** Every diagnostic line: the logger's, stderr's and the console's. */
+  const diagnostics: string[] = [];
+  const previousSink = setLogSink(line => void diagnostics.push(line));
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(chunk => {
+    diagnostics.push(String(chunk));
+    return true;
+  });
+  const consoles = (['log', 'warn', 'error'] as const).map(level =>
+    spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      diagnostics.push(args.map(String).join(' '));
+    })
+  );
   try {
     await mkdir(join(home, 'schedules'));
     const definition = join(home, 'schedules', 'job.xml');
@@ -1526,25 +1547,52 @@ test('a watch following the wake job stops when the install env file changes, an
     await utimes(definition, new Date(0), new Date(0));
     await utimes(env, new Date(0), new Date(0));
     wakeJobDefinition = definition;
-    // The operator switches accounts while the watch runs.
-    scan.mockImplementationOnce(async () => {
-      await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=new-token-value\n');
-      return [];
+    // What the job hands every watcher it starts: the environment it was installed with,
+    // which still carries a stale token.
+    const inherited = {
+      ...saved,
+      ARCHON_HOME: home,
+      CLAUDE_CODE_OAUTH_TOKEN: 'stale-inherited-value',
+    };
+    // A resumed run executes in the watcher's process, and its provider reads this env.
+    const received: (string | undefined)[] = [];
+    resume.mockImplementation(async () => {
+      received.push(process.env.CLAUDE_CODE_OAUTH_TOKEN);
+      return NOT_ACCEPTED;
     });
-    // Ends the loop if the check misses the change, so the failure is an assertion, not a hang.
-    scan.mockImplementationOnce(async () => {
-      process.emit('SIGTERM');
-      return [];
+    // Every pass resumes a due run. The first pass then rotates the account; any later pass
+    // ends its watch, so a watch that misses the rotation resumes again on the old token.
+    let passes = 0;
+    scan.mockImplementation(async (_store, _now, admit) => {
+      passes++;
+      const due = [
+        {
+          runId: 'run',
+          ...wakeAdmission(
+            await admit(makeTestWorkflowRun(), {
+              kind: 'wait',
+              pauseId: 'wait',
+              nodeId: 'hold',
+              resumeAt: '2026-08-24T11:00:00Z',
+            })
+          ),
+        },
+      ];
+      if (passes === 1) await writeFile(env, 'CLAUDE_CODE_OAUTH_TOKEN=new-token-value\n');
+      else process.emit('SIGTERM');
+      return due;
     });
-    await withHome(home, undefined, () =>
+    // A watcher as the job starts it: a new process on the inherited env, booted as cli.ts
+    // boots every command.
+    const watcher = (): Promise<number> =>
       withoutSleeps(async () => {
-        expect(
-          await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
-        ).toBe(0);
-      })
-    );
-    // No pass after the change resumes a run on the env this process loaded at boot; the job
-    // starts a new watch, whose boot loads the file as it is now.
+        replaceEnv(inherited);
+        await loadCliEnv(process.cwd());
+        return workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
+      });
+
+    expect(await watcher()).toBe(0);
+    // The rotation stops the watch before another pass resumes on the env it booted with.
     expect(scan).toHaveBeenCalledTimes(1);
     expect(output.at(-1)).toEqual({
       ok: true,
@@ -1552,10 +1600,22 @@ test('a watch following the wake job stops when the install env file changes, an
       stop: 'env changed',
       definition: env,
     });
-    const written = JSON.stringify(output);
-    expect(written).not.toContain('old-token-value');
-    expect(written).not.toContain('new-token-value');
+    // The job starts the next watcher, whose resume gets the rotated token.
+    expect(await watcher()).toBe(0);
+    expect(received).toEqual(['old-token-value', 'new-token-value']);
+    // A CLI start from the same inherited env and install file resolves the same token.
+    const cli: NodeJS.ProcessEnv = { ...inherited };
+    await loadCliEnv(process.cwd(), { env: cli });
+    expect(cli.CLAUDE_CODE_OAUTH_TOKEN).toBe('new-token-value');
+
+    const written = JSON.stringify(output) + diagnostics.join('\n');
+    for (const value of ['old-token-value', 'new-token-value', 'stale-inherited-value'])
+      expect(written).not.toContain(value);
   } finally {
+    replaceEnv(saved);
+    setLogSink(previousSink);
+    stderr.mockRestore();
+    for (const spy of consoles) spy.mockRestore();
     await removeTempTree(home);
   }
 });
