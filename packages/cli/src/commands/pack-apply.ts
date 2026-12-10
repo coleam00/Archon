@@ -446,7 +446,8 @@ async function droppedEvents(
 /**
  * Everything the apply will change, read before anything is written. The triggers directory
  * holds the run-ended and asks-settled files; `--out` holds every kind. Both follow one rule
- * (`planApply`), and a refusal in either throws, naming each, before anything is written.
+ * (`planApply`), and a refusal in either throws, naming each and the rewrites it holds back,
+ * before anything is written.
  * Every timer the apply installs is checked as its install would check it, so a timer is
  * never removed for a replacement that would be refused. Without `assertKnownRunAsUser`, as
  * in a dry run, which opens no user store, the run-as user is left unchecked.
@@ -470,14 +471,20 @@ async function planPackApply(
   const outBefore = await readRegisteredTriggerFiles(directories.out);
   const out = planApply(desired(generated), outBefore, scope, options.force);
   const refused = [...triggers.refused, ...out.refused];
-  if (refused.length > 0)
+  if (refused.length > 0) {
+    // Named so an operator previewing an update sees which files are safe in the same pass.
+    const blocked = [...rewriteLines(triggers, ''), ...rewriteLines(out, 'out')];
     throw new Error(
       [
         `Cannot apply pack '${scope.key}' for ${scope.repository}:`,
         ...refused.map(line => `  ${line}`),
+        ...(blocked.length > 0
+          ? ['Rewrites that wait until the refusals above are resolved:', ...blocked]
+          : []),
         'Nothing was written.',
       ].join('\n')
     );
+  }
   const timers = await planTimers(generated, scope, schedules);
   const installs = [
     ...timers.reschedule.map(({ timer }) => timer),
@@ -562,16 +569,27 @@ export async function applyPack(
   return plan;
 }
 
+/** One plan line: the verb, tagged with the directory unless it is the triggers directory. */
+function planLine(verb: string, name: string, where: string): string {
+  const tag = where === '' ? '' : ` (${where})`;
+  return `  ${`${verb}${tag}`.padEnd('take over'.length + tag.length)} ${name}`;
+}
+
+function rewriteLines(plan: ApplyPlan, where: string): string[] {
+  return plan.rewrite.map(
+    item => `${planLine('rewrite', item.name, where)} (old format, same binding)`
+  );
+}
+
 /** One directory's plan as lines, one per file it changes, then a count of each kind. */
 function fileLines(plan: ApplyPlan, where: string): string[] {
   const tag = where === '' ? '' : ` (${where})`;
-  const line = (verb: string, name: string) =>
-    `  ${`${verb}${tag}`.padEnd('take over'.length + tag.length)} ${name}`;
+  const line = (verb: string, name: string) => planLine(verb, name, where);
   return [
     ...plan.add.map(item => line('add', item.name)),
     ...plan.replace.map(item => line('replace', item.name)),
     ...plan.takeOver.map(item => `${line('take over', item.name)} (written by hand; --force)`),
-    ...plan.rewrite.map(item => `${line('rewrite', item.name)} (old format, same binding)`),
+    ...rewriteLines(plan, where),
     ...plan.remove.map(file => line('remove', file.name)),
     `${String(plan.add.length)} to add, ${String(plan.replace.length)} to replace, ${String(plan.takeOver.length)} to take over, ${String(plan.rewrite.length)} to rewrite, ${String(plan.remove.length)} to remove, ${String(plan.unchanged.length)} unchanged${tag}.`,
   ];
