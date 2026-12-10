@@ -16,19 +16,17 @@ import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { pool } from './connection';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { attentionQueueSource } from '../operations/attention-queue';
-import { ask } from './item-asks.conformance';
+import { ask, deleteByAge, type Harness } from './item-asks.conformance';
 import { checks, HEAD } from './item-waits.conformance';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
-  type WorkflowStoreHarness,
 } from '@archon/workflows/store-conformance';
 
 const LIMIT = { name: 'check', starts: 3, resetOn: 'plan' };
 
-type Harness = WorkflowStoreHarness;
 type LimitFields = Pick<
   ResourceStartBindingIntent,
   'limit' | 'grants' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
@@ -204,8 +202,7 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       const reset = await plan('a');
       const since = (await standing(a))?.since;
       expect(since).not.toBeNull();
-      const { deleteWorkflowRun } = await import('./workflow-run-writes');
-      await deleteWorkflowRun(reset.runId);
+      await deleteByAge(harness, reset.runId);
       expect(await standing(a)).toMatchObject({ since, granted: 0, used: 0, left: 3 });
       await admitted('a');
       expect(await standing(a)).toMatchObject({ used: 1, left: 2 });

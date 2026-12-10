@@ -4,7 +4,6 @@ import {
   mockFindOpenWorkRuns,
   mockGetHoldingItemEnd,
   mockListDashboardRuns,
-  mockGetWorkflowRunByWorkerPlatformId,
   mockListWorkflowEvents,
   mockListEventsForRuns,
   mockListLatestEventTimes,
@@ -1470,30 +1469,6 @@ describe('GET /api/dashboard/runs', () => {
     const { app } = makeApp();
     const response = await app.request('/api/dashboard/runs');
     expect(response.status).toBe(500);
-  });
-});
-
-describe('GET /api/workflows/runs/by-worker/:platformId', () => {
-  beforeEach(() => {
-    mockGetWorkflowRunByWorkerPlatformId.mockReset();
-  });
-
-  test('returns run when found', async () => {
-    mockGetWorkflowRunByWorkerPlatformId.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/by-worker/some-platform-id');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      run: { status: string; outcome: string | null };
-    };
-    expect(body.run).toMatchObject({ status: 'completed', outcome: 'failed' });
-  });
-
-  test('returns 404 when not found', async () => {
-    mockGetWorkflowRunByWorkerPlatformId.mockResolvedValueOnce(null);
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/runs/by-worker/unknown-id');
-    expect(response.status).toBe(404);
   });
 });
 

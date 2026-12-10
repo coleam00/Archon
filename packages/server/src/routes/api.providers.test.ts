@@ -145,7 +145,6 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: makeListDashboardRunsMock(),
   getWorkflowRun: mock(async () => null),
   cancelWorkflowRun: mock(async () => {}),
-  getWorkflowRunByWorkerPlatformId: mock(async () => null),
   getRunningWorkflows: mock(async () => []),
 }));
 mock.module('@archon/core/db/workflow-events', () => ({

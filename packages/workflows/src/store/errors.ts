@@ -191,48 +191,6 @@ export class PendingClaimRefusedError extends Error {
 }
 
 /**
- * A store refused to delete a workflow run, and nothing was deleted. The message says why
- * (not found, not terminal, open asks or waits, sub-runs that have not ended) and what the
- * operator does first, so a caller reports it as given.
- */
-export class WorkflowRunDeleteRefusedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'WorkflowRunDeleteRefusedError';
-  }
-}
-
-/**
- * The refusal for a run that a run which has not ended continues from
- * (`adopted_from_run_id`). An adopter reads the source's artifacts as `$ADOPTED_RUN_DIR`
- * until it ends, and deleting the source removes them. Both stores word it the same way.
- */
-export function liveAdoptersRefusal(
-  runId: string,
-  adopters: readonly { id: string; status: string }[]
-): WorkflowRunDeleteRefusedError {
-  const runs = adopters.map(run => `${run.id} (${run.status})`).join(', ');
-  return new WorkflowRunDeleteRefusedError(
-    `Cannot delete workflow run ${runId}: runs that continue from it have not ended: ${runs}. They read its artifacts. Wait for them to end, or cancel or abandon them, then delete it.`
-  );
-}
-
-/**
- * The refusal for a run whose sub-runs, at any depth, have not ended. Deleting the run would
- * cut their parent link, so each would count as a tree of its own under `concurrency.runs`.
- * Both stores word it the same way.
- */
-export function liveDescendantsRefusal(
-  runId: string,
-  live: readonly { id: string; status: string }[]
-): WorkflowRunDeleteRefusedError {
-  const runs = live.map(run => `${run.id} (${run.status})`).join(', ');
-  return new WorkflowRunDeleteRefusedError(
-    `Cannot delete workflow run ${runId}: its sub-runs have not ended: ${runs}. Cancel or abandon them (archon workflow cancel|abandon <run-id>), or wait for them to end, then delete it.`
-  );
-}
-
-/**
  * The command that starts run `runId` again from its record: with no workflow name,
  * `workflow run --supersedes` takes the workflow, message, inputs and item from the record.
  * The line holds only the run id, so it pastes unchanged into any shell. Every refusal and

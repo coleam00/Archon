@@ -1392,7 +1392,6 @@ describe('manage_run authorization refusal', () => {
           cancelResumableRunsForConversation: unexpected,
           deleteWorkflowNodeSessions: unexpected,
           signalWorkflowWait: unexpected,
-          deleteWorkflowRun: unexpected,
           getCodebase: unexpected,
         },
         hostStore: {

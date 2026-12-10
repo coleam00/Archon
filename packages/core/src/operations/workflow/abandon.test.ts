@@ -8,7 +8,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
-import { createFileWorkflowStore } from '@archon/workflows/file-store';
+import { commit, createFileWorkflowStore } from '@archon/workflows/file-store';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowOperationsDeps } from '../workflow-operations';
@@ -1282,9 +1282,10 @@ describe('abandon owned worktrees', () => {
       )
     )
   )(
-    '%s retains a file-store child checkout after parent deletion with metadata mutation: %s',
+    '%s retains a file-store child checkout after parent cleanup with metadata mutation: %s',
     async (operation, mutation) => {
-      const fileStore = await createFileWorkflowStore({ root: scratchRoot() });
+      const root = scratchRoot();
+      const fileStore = await createFileWorkflowStore({ root });
       const parent = await fileStore.createWorkflowRun({
         workflow_name: 'parent',
         user_message: '',
@@ -1311,11 +1312,19 @@ describe('abandon owned worktrees', () => {
           await fileStore.updateWorkflowRunMetadataIfRunning(child.id, { parent_node_id: null })
         ).toBe(true);
       }
-      // A parent is deleted only once its sub-runs have ended, so the child that abandon and
-      // reset meet after the deletion is one that failed.
+      // Cleanup deletes a parent only once its sub-runs have ended, so the child that abandon
+      // and reset meet after the deletion is one that failed. Only the parent is old.
       await fileStore.failWorkflowRun(child.id, 'interrupted');
       await fileStore.cancelWorkflowRun(parent.id);
-      await fileStore.deleteWorkflowRun(parent.id);
+      await commit(root, [parent.id], async runs => {
+        const run = runs.get(parent.id);
+        if (!run) throw new Error('Missing run');
+        run.started_at = new Date(Date.now() - 10 * 86_400_000);
+        return { result: undefined, changes: { runs: [{ run }] } };
+      });
+      expect((await fileStore.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
+        parent.id,
+      ]);
       expect((await fileStore.getWorkflowRun(child.id))?.parent_run_id).toBeNull();
       const fileOperations = createWorkflowOperations({
         getUserRole: async () => undefined,
