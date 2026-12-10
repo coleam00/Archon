@@ -370,7 +370,6 @@
       "@archon/core/workflows/store-adapter",
       "@archon/paths",
       "@archon/paths/cli-command",
-      "@archon/paths/env-loader",
       "dotenv"
     ],
     "packages/server/src/resolve-user-id.test.ts": ["@archon/core/db/users", "@archon/paths"],
@@ -1863,7 +1862,6 @@
       "worktreeRegistrationMetadata"
     ],
     "packages/paths/src/cli-command.ts": ["archonCliInvocation"],
-    "packages/paths/src/env-loader.ts": ["getArchonEnvNames", "getPluginsPath", "isVerboseBoot"],
     "packages/paths/src/index.ts": [
       "BUNDLED_GIT_COMMIT",
       "BUNDLED_IS_BINARY",
