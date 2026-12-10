@@ -24,7 +24,9 @@ test('on the file store, a rate-limited forge read is announced, waited out and 
   const calls = join(root, 'calls');
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
   await mkdir(home, { recursive: true });
-  // Whole seconds, as GitHub reports a reset; the host waits until it plus two seconds.
+  // Whole seconds, as GitHub reports a reset; the host waits until it plus two seconds, or
+  // two seconds from now when a slow boot let the reset pass first. The exact wait is pinned
+  // with a fixed clock at the dispatch boundary (packages/forge/src/lifecycle.test.ts).
   const retryAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 2_000).toISOString();
   const args = [plugin, '--mode', 'temporary', '--calls', calls, '--fail', '1']
     .concat(['--kind', 'rate_limited', '--retry-at', retryAt])
@@ -90,7 +92,6 @@ nodes:
   const events = (
     JSON.parse(got.stdout) as { events: { event_type: string; data: Record<string, unknown> }[] }
   ).events.filter(event => ['integration_operation', 'workflow_notice'].includes(event.event_type));
-  const resendAt = new Date(Date.parse(retryAt) + 2_000).toISOString();
   // Before the wait, the refused attempt and the notice; after it, the resend's answer.
   expect(events.map(event => event.event_type)).toEqual([
     'integration_operation',
@@ -100,11 +101,15 @@ nodes:
   expect(events[0].data).toMatchObject({
     operation: 'pr.view',
     result: { ok: false, error: { kind: 'rate_limited', retryAt } },
-    limitWait: { until: resendAt },
   });
+  // Never before the reset plus its margin, and never the minutes-long no-reset backoff.
+  const until = String((events[0].data.limitWait as Record<string, unknown> | undefined)?.until);
+  const resendAt = Date.parse(retryAt) + 2_000;
+  expect(Date.parse(until)).toBeGreaterThanOrEqual(resendAt);
+  expect(Date.parse(until)).toBeLessThan(resendAt + 60_000);
   expect(events[1].data).toMatchObject({
     node: 'read',
-    text: `Waiting on a forge rate limit (pr.view); archon forge sends it again at ${resendAt}.`,
+    text: `Waiting on a forge rate limit (pr.view); archon forge sends it again at ${until}.`,
   });
   expect(events[2].data).toMatchObject({ operation: 'pr.view', result: { ok: true } });
   expect(events[2].data.operationId).toBe(events[0].data.operationId);
