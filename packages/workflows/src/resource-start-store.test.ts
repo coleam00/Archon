@@ -43,6 +43,7 @@ const slot = (): ResourceSlotOccupancy => ({
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
   priorityItems: new Set(),
+  usageLimits: new Map(),
 });
 test('local checkout occupancy takes precedence, including for read-only starts', () => {
   const guarded = launch(),
@@ -244,7 +245,7 @@ for (const guard of ['false', null]) {
         expect(entry).toMatchObject({
           level: 50,
           requestId: malformed.run.id,
-          msg: 'resource_start.invalid_queued_guard',
+          msg: 'resource_start.invalid_queued_admission_metadata',
         });
       for (const entry of entries) expect(entry.err.message).toContain('expected a boolean');
     } finally {

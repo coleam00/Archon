@@ -34,6 +34,7 @@ import type { SkillUnavailable } from '../schemas/node-execution';
 import { type McpPathResolution, resolveMcpPath, missingMcpConfigMessage } from '../mcp-path';
 import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
+import { type WorkflowScopedField, isWorkflowScoped } from '../compiled-command';
 import {
   type NodeModelResolution,
   type ResolutionOrigin,
@@ -472,6 +473,9 @@ export function ignoredNodeFields(
 ): IgnoredField[] {
   const inherited = (own: unknown, workflow: unknown): IgnoredField['source'] | undefined =>
     own !== undefined ? 'node' : workflow !== undefined ? 'workflow' : undefined;
+  // A value the collapse pushed from the workflow scope was written at workflow level.
+  const scoped = (field: WorkflowScopedField, own: unknown, workflow: unknown) =>
+    own !== undefined && isWorkflowScoped(node, field) ? 'workflow' : inherited(own, workflow);
   const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
     [
       'allowed_tools/denied_tools',
@@ -487,15 +491,17 @@ export function ignoredNodeFields(
         ? undefined
         : effortOrigin === 'workflow' || effortOrigin === 'model ref'
           ? effortOrigin
-          : 'node',
+          : isWorkflowScoped(node, 'effort')
+            ? 'workflow'
+            : 'node',
     ],
     ['maxBudgetUsd', 'costControl', inherited(node.maxBudgetUsd, undefined)],
     [
       'fallbackModel',
       'fallbackModel',
-      inherited(node.fallbackModel, workflowOptions.fallbackModel),
+      scoped('fallbackModel', node.fallbackModel, workflowOptions.fallbackModel),
     ],
-    ['sandbox', 'sandbox', inherited(node.sandbox, workflowOptions.sandbox)],
+    ['sandbox', 'sandbox', scoped('sandbox', node.sandbox, workflowOptions.sandbox)],
     ['settingSources', 'settingSources', inherited(node.settingSources, undefined)],
     [
       'env',

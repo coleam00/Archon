@@ -178,6 +178,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
 };

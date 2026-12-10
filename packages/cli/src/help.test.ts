@@ -447,6 +447,7 @@ describe('CLI help output', () => {
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },
         { repo, at: { kind: 'default_branch' } },
+        { repo, at: { kind: 'branch', name: '<name>' } },
       ],
       check: [
         { operations: ['<operations>'], host: '<host>' },

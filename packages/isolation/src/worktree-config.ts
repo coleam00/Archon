@@ -43,7 +43,7 @@ export const worktreeConfigSchema = z
     path: trimmedName,
     /**
      * Git remote for fetch, push and branch tracking instead of 'origin'. When omitted,
-     * `getDefaultRemote()` picks 'origin', else the sole remote, else creation fails
+     * `chooseRemote()` picks 'origin', else the sole remote, else creation fails
      * listing the remotes.
      * @example 'upstream'
      */

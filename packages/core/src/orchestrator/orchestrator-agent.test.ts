@@ -20,7 +20,7 @@ import {
   mockCaptureWorkflowNoMatch,
   mockCreateWorkflowEvent,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockExecuteWorkflow,
   mockExistsSync,
@@ -46,7 +46,6 @@ import {
   mockValidateAndResolveIsolation,
   operator,
   makeDispatchConversation,
-  makeForegroundPlatform,
   resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
 import { handleMessage } from './orchestrator-agent';
@@ -226,7 +225,6 @@ describe('provider cwd resolution', () => {
         ...makePlatform(),
         capabilities: {
           messagePersistence: 'core',
-          defaultWorkflowDispatch: 'background',
         } as const,
       };
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
@@ -401,7 +399,7 @@ describe('typed chat tools', () => {
       );
       mockSendQuery.mockImplementationOnce(async function* (prompt, cwd, sessionId, options) {
         for await (const chunk of provider.sendQuery(prompt, cwd, sessionId, options)) {
-          expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+          expect(mockLaunchRun).not.toHaveBeenCalled();
           yield chunk;
         }
       });
@@ -412,10 +410,9 @@ describe('typed chat tools', () => {
         success: true,
         contentItems: [{ text: expect.stringContaining('Queued test-workflow') }],
       });
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-        expect.objectContaining({ originalMessage: task }),
-        expect.anything(),
+      expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+      expect(mockLaunchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ userMessage: task }),
         expect.anything()
       );
     }
@@ -472,7 +469,7 @@ describe('typed chat tools', () => {
         'conv-1',
         expect.stringContaining('A tool failed or was cancelled')
       );
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     }
   );
 
@@ -499,7 +496,7 @@ describe('typed chat tools', () => {
       expect.stringContaining('Start a new chat')
     );
     expect(server.processes).toHaveLength(0);
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test('Codex registration uses the shared primitive and manage_run preserves actor and project authorization', async () => {
@@ -606,16 +603,21 @@ describe('typed chat tools', () => {
     ]);
   });
 
-  test('a background surface dispatches the typed prompt verbatim after the turn', async () => {
+  test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
     const results: string[] = [];
+    const detached: string[] = [];
     agentInvokes([launch], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      actor: operator,
+      onRunDetached: ({ runId }) => detached.push(runId),
+    });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ originalMessage: task }),
-      expect.anything(),
+    // As a typed start does, so a chat host can mark the message that started the run.
+    expect(detached).toEqual([expect.any(String)]);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userMessage: task }),
       expect.anything()
     );
   });
@@ -626,23 +628,22 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'release from dev', { actor: operator });
 
     expect(results[0]).toContain('with inputs: base_branch=dev');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ inputs: { base_branch: 'dev' } }),
+    expect(mockLaunchRun).toHaveBeenCalledWith(
       expect.anything(),
-      expect.anything()
+      expect.objectContaining({ inputs: { base_branch: 'dev' } })
     );
   });
 
-  test('a foreground surface runs the launch in the foreground with the isolation hints', async () => {
+  test("a thread surface runs the launch in the thread's checkout with the isolation hints", async () => {
     mockGetCodebase.mockResolvedValue(makeCodebase());
     const isolationHints = { workflowType: 'issue', workflowId: '42' } as const;
     agentInvokes([launch], []);
-    await handleMessage(makeForegroundPlatform(), 'conv-1', 'fix the login bug', {
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       actor: operator,
       isolationHints,
     });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockValidateAndResolveIsolation.mock.calls[0]?.[4]).toMatchObject(isolationHints);
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
@@ -662,7 +663,7 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'clone and fix', { actor: operator });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
   });
 
   test('a second launch in the same turn is refused and only the first dispatches', async () => {
@@ -671,10 +672,9 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
 
     expect(results[1]).toContain('Only one workflow launch per reply');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ originalMessage: task }),
-      expect.anything(),
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userMessage: task }),
       expect.anything()
     );
   });
@@ -691,7 +691,7 @@ describe('typed chat tools', () => {
       platform.getStreamingMode.mockReturnValue(mode);
       await handleMessage(platform, 'conv-1', 'fix the login bug', { actor: operator });
 
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     }
   );
@@ -705,7 +705,7 @@ describe('typed chat tools', () => {
     });
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -723,7 +723,7 @@ describe('typed chat tools', () => {
       abortSignal: controller.signal,
     });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 });
