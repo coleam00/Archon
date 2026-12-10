@@ -8,7 +8,8 @@ import {
 } from '@archon/plugin-manifest';
 import { hasGitMarker, runGit } from '../checkout-observation';
 import { isReservedScopeDirName } from '../workflow-discovery/pack-layout';
-import { isDirectory, listTree, type TreeFile, type TreeListing } from './tree';
+import { liveFiles, type WorkflowFiles } from '../workflow-discovery/files';
+import { listTree, type TreeFile, type TreeListing } from './tree';
 import { directoryPackFiles, isLookupResourcePath, scanPackLookup } from '../pack-files';
 
 /**
@@ -57,7 +58,14 @@ export class AmbiguousSourcePackError extends Error {
  * A `defaults` or `fixtures` directory there is project data (`isReservedScopeDirName`),
  * not a copy, so a pack with either name still loads from its folder.
  */
-export async function sourcePackFolder(dir: string): Promise<SourcePackFolder | null> {
+export async function sourcePackFolder(
+  dir: string,
+  /**
+   * What the workflow folder is read through when looking for the nested copy: discovery
+   * passes its own, so a save judged over a proposed file sees the copy that file makes.
+   */
+  files: WorkflowFiles = liveFiles
+): Promise<SourcePackFolder | null> {
   const file = join(dir, PLUGIN_MANIFEST_FILE);
   let text: string;
   try {
@@ -81,9 +89,19 @@ export async function sourcePackFolder(dir: string): Promise<SourcePackFolder | 
   const { name, owner } = parsed.data;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
-  if (!isReservedScopeDirName(name) && (await isDirectory(nested)))
+  if (!isReservedScopeDirName(name) && (await holdsDirectory(files, nested)))
     throw new AmbiguousSourcePackError(name, file, nested);
   return { name, dir, ...(owner !== undefined ? { owner } : {}) };
+}
+
+async function holdsDirectory(files: WorkflowFiles, path: string): Promise<boolean> {
+  try {
+    return await files.isDirectory(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw error;
+  }
 }
 
 /**
