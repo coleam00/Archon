@@ -622,6 +622,28 @@ test.each([
   expect(github.writes).toHaveLength(1);
 });
 
+test('a merge refused by a rate limit is refused, with when the limit ends', async () => {
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  const github = mergeGitHub({
+    status: 403,
+    headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) },
+  });
+  const failures = await runForgeMutationConformance(
+    request => handleGithubOperation(request, { token: 'token', fetch: github.fetch }),
+    githubPluginMetadata,
+    [
+      {
+        name: 'rate-limited merge',
+        request: mergeRequest,
+        expectedOutcome: 'refused',
+        expectedError: { kind: 'rate_limited', retryAt: new Date(reset * 1000).toISOString() },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
+  expect(github.writes).toHaveLength(1);
+});
+
 test('a merge whose read-back fails keeps the read-back error on verification_failed', async () => {
   // pr.merge has no read-back catch of its own, so this goes through lifecycle's.
   const response = await handleGithubOperation(mergeRequest, {

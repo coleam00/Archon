@@ -28,14 +28,16 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { readCallingNode } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 
+/** The operation's audit event on the run, through the store the install selects (database or `store: files`). */
 async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
-  const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
-    await persistWorkflowEvent({
+    await (await createCliWorkflowHost()).deps.store.persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
       data: { integration: 'forge', ...audit },
@@ -43,6 +45,39 @@ async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<
   } finally {
     await closeDatabase();
   }
+}
+
+/** A notice for the run, as `archon workflow notice` records it: through the store the install selects. */
+async function emitRunNotice(
+  input: Parameters<typeof import('@archon/workflows/workflow-notice').emitWorkflowNotice>[1]
+): Promise<void> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { emitWorkflowNotice } = await import('@archon/workflows/workflow-notice');
+  const { closeDatabase } = await import('@archon/core/db/connection');
+  try {
+    await emitWorkflowNotice((await createCliWorkflowHost()).deps.store, input);
+  } finally {
+    await closeDatabase();
+  }
+}
+
+/**
+ * What the run is told before a node's call sleeps on a forge rate limit: the refused
+ * attempt as an audit event, with `limitWait.until`, and a notice, which `workflow status`
+ * and the attention stream show. Either failing throws, so the host does not wait.
+ */
+async function announceLimitWait(
+  refused: ForgeOperationAudit,
+  runId: string,
+  context: ForgeCommandContext
+): Promise<void> {
+  await (context.dependencies.audit ?? persistAudit)(refused, runId);
+  await (context.dependencies.notice ?? emitRunNotice)({
+    runId,
+    node: readCallingNode(runId, context.env).nodePath,
+    text: `Waiting on a forge rate limit (${refused.operation}); archon forge sends it again at ${refused.limitWait?.until ?? 'the reset'}.`,
+    labels: {},
+  });
 }
 
 interface ForgeCommandOptions {
@@ -57,6 +92,7 @@ interface ForgeCommandDependencies {
   readConfig?: (configPath: string) => Promise<unknown>;
   sourcePlugins?: readonly SourcePlugin[];
   audit?: typeof persistAudit;
+  notice?: typeof emitRunNotice;
   recordMerge?: typeof recordRunMerge;
   recordChange?: typeof recordRunChange;
   write?: typeof writeJsonLine;
@@ -243,11 +279,23 @@ async function dispatchRequest(
   const { attempt, operationId } = context;
   attempt.request = forgeRequestSchema.parse({ ...supplied, operationId, op });
   attempt.dispatched = true;
+  // Only a node's own call waits: the engine hands ARCHON_NODE_EXECUTION to node processes
+  // alone, and blanks it for the run-owned calls it makes itself (`forgeThroughCli`).
+  const waitingRun = context.env.ARCHON_NODE_EXECUTION ? context.env.WORKFLOW_ID : undefined;
   const result = await (context.dependencies.dispatch ?? dispatchForge)(attempt.request, {
     ...input.discovery,
     // Repo scope may supply the credential named by trusted user config. It
     // cannot replace executable discovery or the plugin's runtime identity.
     credentialEnv: context.env,
+    // A node's call refused by a rate limit is waited out and resent once; the run is told
+    // first what it waits on. Any other call gets the refusal at once: whoever is at the
+    // terminal decides whether to wait.
+    ...(waitingRun
+      ? {
+          onLimitWait: (refused: ForgeOperationAudit) =>
+            announceLimitWait(refused, waitingRun, context),
+        }
+      : {}),
   });
   attempt.credentialSource = result.credentialSource;
   return result;
