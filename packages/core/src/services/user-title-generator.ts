@@ -49,7 +49,7 @@ async function resolveTitleCredential(
   const spec = getRegistration(provider).credentials;
   const vendor = spec.vendorFor(model);
   if (vendor === undefined) return unavailable('unresolved_vendor');
-  const records = credentials ?? (await resolveUserProviderCredentials(userId, vendor));
+  const records = credentials ?? (await resolveUserProviderCredentials(userId, v => v === vendor));
   const record = records.find(entry => entry.vendor === vendor);
   if (!record || record.stored.state === 'not_connected') return unavailable('not_connected');
   if (record.stored.state !== 'usable') return skipTitle(record.stored.state);

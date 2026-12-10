@@ -45,6 +45,7 @@ describe('provider slot wait record', () => {
           getAgentProvider: () => ({
             sendQuery,
             checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             getType: () => 'codex',
             getCapabilities: mockCodexCapabilities,
           }),

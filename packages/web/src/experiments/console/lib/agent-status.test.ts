@@ -8,7 +8,7 @@ import {
   splitPiCredentials,
   unconsumedConnectionNote,
 } from './agent-status';
-import type { AgentCredentialStatus, AgentCredentials, PiModelInfo } from '../skills';
+import type { AgentCredentialStatus, AgentCredentials, ProviderModel } from '../skills';
 
 /** Server-shaped row: a connection is consumed and the row usable unless the override says otherwise. */
 function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentCredentialStatus {
@@ -239,15 +239,10 @@ describe('filterCredentials', () => {
 });
 
 describe('modelCountByBackend', () => {
-  test('counts pi catalog models per backend; undefined catalog → empty map', () => {
-    const model = (provider: string, id: string): PiModelInfo => ({
-      ref: `${provider}/${id}`,
-      provider,
-      id,
-      name: id,
-      reasoning: false,
-      cost: { input: 1, output: 2 },
-      contextWindow: 100000,
+  test('counts Pi models per backend id prefix; undefined listing → empty map', () => {
+    const model = (provider: string, id: string): ProviderModel => ({
+      id: `${provider}/${id}`,
+      label: id,
     });
     const counts = modelCountByBackend([model('groq', 'a'), model('groq', 'b'), model('xai', 'c')]);
     expect(counts.get('groq')).toBe(2);

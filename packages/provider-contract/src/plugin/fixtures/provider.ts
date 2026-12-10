@@ -97,6 +97,7 @@ export function fixtureProvider(overrides: Partial<IAgentProvider> = {}): IAgent
     getType: () => descriptor.id,
     getCapabilities: () => descriptor.capabilities,
     checkCredential: async () => ({ state: 'usable', source: 'native' }),
+    listModels: async () => ({ state: 'unsupported' }),
     resolveCredentialModel: async request => request.model ?? 'credential-model',
     async *sendQuery(
       prompt: string,

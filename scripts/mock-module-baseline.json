@@ -2041,7 +2041,6 @@
       "listConversations",
       "listEnvVarKeys",
       "listMessages",
-      "listPiModels",
       "listProjects",
       "listProviderKeys",
       "listProviders",

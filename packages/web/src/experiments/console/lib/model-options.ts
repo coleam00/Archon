@@ -8,13 +8,13 @@
  * All functions are side-effect free so they stay unit-testable without DOM
  * rendering — the console's testing pattern for panel logic (lib/agent-status.ts).
  */
-import type { AgentCredentials, PiModelInfo, ProviderInfo } from '../skills';
+import type { AgentCredentials, ProviderInfo, ProviderModel } from '../skills';
 
 /** One suggestion in a model picker dropdown. */
 export interface ModelOption {
   /** What picking the option writes into the model field. */
   value: string;
-  /** Muted metadata rendered next to the value (cost/context, model counts, …). */
+  /** Muted metadata rendered next to the value (reasoning levels, model counts, …). */
   hint?: string;
 }
 
@@ -105,13 +105,13 @@ export function normalizeEffortForAgent(
 }
 
 // ---------------------------------------------------------------------------
-// Pi: searchable picker over GET /api/providers/pi/models, default-filtered to
-// backends the agents matrix says are usable.
+// Pi: searchable picker over GET /api/providers/pi/models?scope=..., default-filtered
+// to backends the agents matrix says are usable.
 // ---------------------------------------------------------------------------
 
 /**
- * The set of Pi backend ids (vendor-canonical, same ids the Pi catalog uses as
- * `PiModelInfo.provider`) with a usable credential — connected, install env,
+ * The set of Pi backend ids (vendor-canonical, the same ids a Pi model id starts
+ * with) with a usable credential — connected, install env,
  * or ambient. Returns null when the matrix is unavailable (401/solo install)
  * or carries no Pi credential rows: null means "can't filter, show everything".
  * An EMPTY set is different — the matrix is present but nothing is usable, so
@@ -126,9 +126,9 @@ export function usablePiBackends(
   return new Set(credentials.filter(c => c.usable).map(c => c.vendor));
 }
 
-/** Cost/context/reasoning hint for one Pi catalog model. */
-export function piModelHint(m: PiModelInfo): string {
-  return `$${m.cost.input}/M in · $${m.cost.output}/M out${m.reasoning ? ' · reasoning' : ''} · ${Math.round(m.contextWindow / 1000)}k ctx`;
+/** The reasoning levels a Pi model supports, as a hint; undefined when it reports none. */
+export function piModelHint(m: ProviderModel): string | undefined {
+  return m.reasoningLevels?.length ? `reasoning: ${m.reasoningLevels.join(' · ')}` : undefined;
 }
 
 export interface PiPickerResult {
@@ -148,7 +148,7 @@ export interface PiPickerResult {
  * free text is their (documented) path.
  */
 export function piModelOptions(
-  models: PiModelInfo[] | undefined,
+  models: readonly ProviderModel[] | undefined,
   query: string,
   backends: ReadonlySet<string> | null,
   showAll: boolean,
@@ -159,26 +159,26 @@ export function piModelOptions(
   const queryMatches =
     q === ''
       ? all
-      : all.filter(m => m.ref.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
+      : all.filter(m => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q));
   const filtered =
     showAll || backends === null
       ? queryMatches
-      : queryMatches.filter(m => backends.has(m.provider));
+      : queryMatches.filter(m => backends.has(modelRefBackend(m.id) ?? ''));
   return {
-    options: filtered.slice(0, limit).map(m => ({ value: m.ref, hint: piModelHint(m) })),
+    options: filtered.slice(0, limit).map(m => ({ value: m.id, hint: piModelHint(m) })),
     matchTotal: filtered.length,
     hiddenByFilter: queryMatches.length - filtered.length,
   };
 }
 
-/** Exact-ref catalog lookup for the under-field cost hint (trims the input). */
+/** Exact-ref catalog lookup for the under-field hint (trims the input). */
 export function findPiModel(
-  models: PiModelInfo[] | undefined,
+  models: readonly ProviderModel[] | undefined,
   value: string
-): PiModelInfo | undefined {
+): ProviderModel | undefined {
   const v = value.trim();
   if (v === '') return undefined;
-  return models?.find(m => m.ref === v);
+  return models?.find(m => m.id === v);
 }
 
 /** The `backend` of a `backend/model` ref, or null when there's no prefix. */

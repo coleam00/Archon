@@ -1,8 +1,7 @@
-import { listPiModels } from './model-catalog';
 import type {
   CredentialStatus,
   ProviderDiagnostics,
-  ProviderModelList,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 
@@ -23,10 +22,13 @@ import { piExtensionFailureEvidence } from './extension-error-broker';
 import {
   applyPiEnvOverride,
   createPiModelRuntime,
+  deliveredCredentialStore,
   piAuthEnv,
   resolvePiModel,
   resolvePiTurnAuth,
 } from './auth';
+import { PI_PROVIDER_ENV_VARS } from './pi-vendor-map.generated';
+import { createRequestModelRuntime } from './request-auth';
 import { ensurePiOAuthFlowsRegistered, ensurePiPackageDirShim } from './sdk-setup';
 import { streamPiTurn } from './turn';
 
@@ -61,22 +63,72 @@ function getLog(): ReturnType<typeof createLogger> {
  * (no reuse) so concurrent calls don't collide.
  */
 export class PiProvider implements IAgentProvider {
+  /**
+   * The install scope lists the models Pi's own login (auth.json, models.json, the env)
+   * makes available. The user scope lists the catalogued models of the backends the
+   * delivered credentials serve, read from a runtime over only those credentials, so the
+   * host's env and auth.json never decide what a user's connection offers. Listing reads
+   * the catalog and runs no model request.
+   */
   async listModels(
-    request: Parameters<NonNullable<IAgentProvider['listModels']>>[0]
-  ): Promise<ProviderModelList> {
-    return {
-      models: (await listPiModels(request.signal)).map(model => ({
-        id: model.ref,
-        label: model.name,
-        details: {
-          provider: model.provider,
-          modelId: model.id,
-          reasoning: model.reasoning,
-          cost: model.cost,
-          contextWindow: model.contextWindow,
-        },
-      })),
-    };
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    const { signal } = request;
+    let credentialValues: readonly string[] = [];
+    try {
+      const piConfig = parsePiConfig(request.assistantConfig ?? {});
+      const authEnv = piAuthEnv(
+        piConfig.env,
+        request.env,
+        request.protectedEnvKeys,
+        request.userCredentials
+      );
+      credentialValues = authEnv.credentialValues;
+      const { delivered } = authEnv;
+      if (request.scope === 'user' && !delivered) return { state: 'not_connected' };
+      signal.throwIfAborted();
+      ensurePiPackageDirShim();
+      const oauthFlowsReady = ensurePiOAuthFlowsRegistered();
+      const piCodingAgent = await import('@earendil-works/pi-coding-agent');
+      const { getSupportedThinkingLevels } = await import('@earendil-works/pi-ai');
+      await oauthFlowsReady;
+      const { runtime, release } = await createRequestModelRuntime(
+        options => piCodingAgent.ModelRuntime.create({ ...options, signal }),
+        delivered ? deliveredCredentialStore(delivered.entries) : undefined,
+        undefined
+      );
+      try {
+        let models;
+        if (delivered) {
+          models = runtime.getModels().filter(model => delivered.entries[model.provider]);
+        } else {
+          // A turn's env key overrides Pi's stored login; the listing sees the same keys.
+          for (const backend of Object.keys(PI_PROVIDER_ENV_VARS))
+            await applyPiEnvOverride(runtime, backend, authEnv, false);
+          models = await runtime.getAvailable(undefined, { signal });
+          if (models.length === 0) return { state: 'not_connected' };
+        }
+        return {
+          state: 'models',
+          models: models.map(model => ({
+            id: `${model.provider}/${model.id}`,
+            label: model.name,
+            ...(model.reasoning ? { reasoningLevels: getSupportedThinkingLevels(model) } : {}),
+          })),
+        };
+      } finally {
+        release();
+      }
+    } catch (error) {
+      return {
+        state: 'failed',
+        reason:
+          redactCredentialValues(
+            error instanceof Error ? error.message : String(error),
+            credentialValues
+          ) || 'Pi model lookup failed',
+      };
+    }
   }
 
   async diagnose(

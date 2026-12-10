@@ -13,7 +13,7 @@ import type {
   CredentialStatus,
   IAgentProvider,
   ProviderDiagnostics,
-  ProviderModelList,
+  ProviderModelCatalog,
   SendQueryOptions,
 } from '@archon/provider-contract';
 import { descriptor as fixtureDescriptor, chunks, invalidMessages } from './process-provider-data';
@@ -236,13 +236,38 @@ await serveProvider(
                 ],
               };
             },
-      async listModels(): Promise<ProviderModelList> {
+      // The user scope lists what reached the plugin: each delivered credential, and each
+      // delivered env key its process env holds.
+      async listModels({
+        scope,
+        env,
+        userCredentials,
+        userCredentialEnvKeys,
+      }): Promise<ProviderModelCatalog> {
         if (mode === 'hung-models') {
           setInterval(() => undefined, 1000);
           return await new Promise<never>(() => undefined);
         }
+        if (scope === 'install')
+          return {
+            state: 'models',
+            models: [
+              { id: 'fixture/model', label: 'Fixture model', reasoningLevels: ['low', 'high'] },
+              { id: 'fixture/other', label: 'Other fixture model' },
+            ],
+          };
         return {
-          models: [{ id: 'fixture/model', label: 'Fixture model' }, { id: 'fixture/other' }],
+          state: 'models',
+          models: [
+            ...(userCredentials ?? []).map(credential => ({
+              id: `${credential.vendor}/${credential.kind}`,
+              label: credential.vendor,
+            })),
+            ...(userCredentialEnvKeys ?? []).map(key => ({
+              id: `env/${key}`,
+              label: env[key] ?? '',
+            })),
+          ],
         };
       },
       async checkCredential({ env, signal, execContext, cwd }): Promise<CredentialStatus> {

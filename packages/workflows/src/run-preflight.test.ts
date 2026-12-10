@@ -34,6 +34,7 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
   const checkCredential = mock<IAgentProvider['checkCredential']>(async () => status);
   const provider: IAgentProvider = {
     checkCredential,
+    listModels: async () => ({ state: 'unsupported' }),
     getType: () => 'claude',
     getCapabilities: () => ({
       backgroundWork: 'unobserved',

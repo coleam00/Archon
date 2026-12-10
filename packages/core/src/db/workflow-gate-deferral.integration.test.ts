@@ -81,6 +81,7 @@ describe('per-run gate deferral — real SQLite', () => {
           getType: () => 'claude',
           getCapabilities: () => getProviderCapabilities('claude'),
           checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' as const }),
           sendQuery: async function* () {
             providerCalls++;
             yield { type: 'agent_message_chunk', text: 'COMPLETE' };
@@ -219,6 +220,7 @@ describe('per-run gate deferral — real SQLite', () => {
             getType: () => 'claude',
             getCapabilities: () => getProviderCapabilities('claude'),
             checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             sendQuery: async function* () {
               providerCalls++;
               yield { type: 'agent_message_chunk', text: 'COMPLETE' };
@@ -310,6 +312,7 @@ describe('per-run gate deferral — real SQLite', () => {
         getType: () => 'claude',
         getCapabilities: () => getProviderCapabilities('claude'),
         checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' as const }),
         sendQuery: () => {
           providerQueries++;
           throw new Error('Work cannot start before the early gate resolves');

@@ -5,6 +5,8 @@ import {
   mockCreateAgentSession,
   type MockModelRuntime,
   mockModelRuntimeCreate,
+  mockCatalog,
+  createMockModel,
   mockSessionList,
   mockDefineTool,
   consume,
@@ -235,7 +237,7 @@ describe('PiProvider contract', () => {
   });
 
   test.each(['direct', 'transport'] as const)(
-    'Pi %s model listing propagates in-flight cancellation without caching an empty catalog',
+    'Pi %s model listing stops when the caller cancels',
     async mode => {
       const started = Promise.withResolvers<AbortSignal>();
       const runtimeCancelled = Promise.withResolvers<void>();
@@ -254,16 +256,15 @@ describe('PiProvider contract', () => {
           );
         });
       });
-      const direct = createProvider();
       const abort = new AbortController();
+      const request = { scope: 'install' as const, env: {}, signal: abort.signal };
       if (mode === 'direct') {
-        const pending = direct.listModels({ signal: abort.signal });
+        const pending = createProvider().listModels(request);
         expect(await started.promise).toBe(abort.signal);
         abort.abort(new Error('catalog deadline'));
-        await expect(pending).rejects.toThrow('catalog deadline');
+        expect(await pending).toEqual({ state: 'failed', reason: 'catalog deadline' });
       } else {
-        const remote = overStreams(createProvider, descriptor);
-        const pending = remote.listModels!({ signal: abort.signal });
+        const pending = overStreams(createProvider, descriptor).listModels(request);
         await started.promise;
         abort.abort(new Error('catalog deadline'));
         await expect(pending).rejects.toThrow('catalog deadline');
@@ -285,23 +286,75 @@ describe('PiProvider contract', () => {
     expect(diagnostics.checks.map(check => check.status)).toEqual(['ok', 'ok']);
     expect(await remote.diagnose!(request)).toEqual(diagnostics);
     expect(JSON.stringify(diagnostics)).not.toContain('p4-backend-secret');
+    const listing = { ...request, scope: 'install' as const, env: {} };
     const models = {
+      state: 'models' as const,
+      models: [{ id: 'google/gemini-2.5-pro', label: 'google/gemini-2.5-pro' }],
+    };
+    expect(await direct.listModels(listing)).toEqual(models);
+    expect(await remote.listModels(listing)).toEqual(models);
+  });
+
+  test('Pi install listing with no backend login answers not_connected', async () => {
+    expect(
+      await createProvider().listModels({
+        scope: 'install',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'not_connected' });
+  });
+
+  test("Pi user listing offers only the delivered backends' models, with their thinking levels", async () => {
+    // The host's own key for another backend must not add its models to the user's list.
+    process.env.GEMINI_API_KEY = 'host-backend-secret';
+    mockCatalog.mockImplementationOnce(() => [
+      createMockModel('google', 'gemini-2.5-pro'),
+      { ...createMockModel('openai', 'gpt-5'), reasoning: true },
+    ]);
+    const catalog = await createProvider().listModels({
+      scope: 'user',
+      env: {},
+      userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'sk-user-key' }],
+      signal: new AbortController().signal,
+    });
+    expect(catalog).toEqual({
+      state: 'models',
       models: [
         {
-          id: 'google/gemini-2.5-pro',
-          label: 'google/gemini-2.5-pro',
-          details: {
-            provider: 'google',
-            modelId: 'gemini-2.5-pro',
-            reasoning: false,
-            cost: { input: 0, output: 0 },
-            contextWindow: 128_000,
-          },
+          id: 'openai/gpt-5',
+          label: 'openai/gpt-5',
+          reasoningLevels: ['off', 'minimal', 'low', 'medium', 'high'],
         },
       ],
-    };
-    expect(await direct.listModels({ signal: new AbortController().signal })).toEqual(models);
-    expect(await remote.listModels!({ signal: new AbortController().signal })).toEqual(models);
+    });
+    // The runtime reads the delivered credentials, never the host's auth.json.
+    expect(mockModelRuntimeCreate.mock.calls.at(-1)?.[0]?.credentials).toBeDefined();
+  });
+
+  test('Pi user listing with no delivered credential answers not_connected', async () => {
+    expect(
+      await createProvider().listModels({
+        scope: 'user',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'not_connected' });
+    expect(mockModelRuntimeCreate).not.toHaveBeenCalled();
+  });
+
+  test('a Pi runtime error answers failed without the credential, never an empty list', async () => {
+    mockModelRuntimeCreate.mockImplementationOnce(async () => {
+      throw new Error('auth.json unreadable near sk-user-key');
+    });
+    expect(
+      await createProvider().listModels({
+        scope: 'user',
+        env: {},
+        userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'sk-user-key' }],
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'failed', reason: 'auth.json unreadable near [REDACTED]' });
   });
 
   test('Pi diagnostics check the model the host resolved when the config names none', async () => {

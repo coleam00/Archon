@@ -171,6 +171,7 @@ nodes:
     const codexRequests: SendQueryOptions[] = [];
     const codex: IAgentProvider = {
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       async *sendQuery(_prompt, _cwd, _resume, options) {
         if (options) codexRequests.push(options);
         yield { type: 'result', text: 'hi' };

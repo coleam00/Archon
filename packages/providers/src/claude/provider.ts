@@ -30,6 +30,7 @@ import type {
   ProviderCredentialInput,
   ProviderCredentialKey,
   ProviderDiagnostics,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import {
   query,
@@ -49,7 +50,7 @@ import { sessionPreview, systemPromptText, truncateToolOutput } from '@archon/pr
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
-import { checkClaudeNativeAuth } from './native-auth';
+import { checkClaudeNativeAuth, listClaudeModels } from './native-auth';
 import { resolveClaudeBinaryPath, resolveClaudeBinaryWithSource } from './binary-resolver';
 import { ClassifiedProviderError } from '../shared/failure';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
@@ -635,6 +636,13 @@ export class ClaudeProvider implements IAgentProvider {
     request: Parameters<IAgentProvider['checkCredential']>[0]
   ): Promise<CredentialStatus> {
     return checkClaudeNativeAuth(request, buildRequestSubprocessEnv(request));
+  }
+
+  async listModels(
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    // A delivered user credential replaces every install credential here, as in a turn.
+    return listClaudeModels(request, buildRequestSubprocessEnv(request));
   }
 
   constructor() {

@@ -1078,7 +1078,7 @@
       "properties": {
         "protocol": {
           "type": "number",
-          "const": 6
+          "const": 7
         },
         "id": {
           "type": "string",
@@ -1592,7 +1592,7 @@
                   "properties": {
                     "protocol": {
                       "type": "number",
-                      "const": 6
+                      "const": 7
                     }
                   },
                   "required": [
@@ -2229,70 +2229,176 @@
     },
     "ProviderListModelsRequest": {
       "type": "object",
-      "properties": {}
-    },
-    "ProviderListModelsResponse": {
-      "type": "object",
       "properties": {
-        "models": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "install",
+            "user"
+          ]
+        },
+        "assistantConfig": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/schema14"
+          }
+        },
+        "userCredentialEnvKeys": {
+          "readOnly": true,
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "label": {
-                "type": "string"
-              },
-              "details": {
+            "type": "string"
+          }
+        },
+        "userCredentials": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
                 "type": "object",
                 "properties": {
-                  "provider": {
-                    "type": "string"
+                  "vendor": {
+                    "type": "string",
+                    "minLength": 1
                   },
-                  "modelId": {
-                    "type": "string"
+                  "kind": {
+                    "type": "string",
+                    "const": "api_key"
                   },
-                  "reasoning": {
-                    "type": "boolean"
-                  },
-                  "cost": {
-                    "type": "object",
-                    "properties": {
-                      "input": {
-                        "type": "number"
-                      },
-                      "output": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "input",
-                      "output"
-                    ]
-                  },
-                  "contextWindow": {
-                    "type": "number"
+                  "key": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [
-                  "provider",
-                  "modelId",
-                  "reasoning",
-                  "cost",
-                  "contextWindow"
-                ]
+                  "vendor",
+                  "kind",
+                  "key"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vendor": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "oauth"
+                  },
+                  "grant": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "$ref": "#/$defs/schema10"
+                    }
+                  }
+                },
+                "required": [
+                  "vendor",
+                  "kind",
+                  "grant"
+                ],
+                "additionalProperties": false
               }
-            },
-            "required": [
-              "id"
             ]
           }
         }
       },
       "required": [
-        "models"
+        "scope"
+      ]
+    },
+    "ProviderListModelsResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "models"
+            },
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "reasoningLevels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "label"
+                ]
+              }
+            }
+          },
+          "required": [
+            "state",
+            "models"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "not_connected"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "unsupported"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "failed"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ]
+        }
       ]
     },
     "schema0": {
@@ -2725,6 +2831,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/schema13"
+          }
+        }
+      ]
+    },
+    "schema14": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema14"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/schema14"
           }
         }
       ]

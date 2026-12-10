@@ -153,6 +153,7 @@ export function registerAuthoredConfigTests() {
               state: 'not_checked' as const,
               source: 'native' as const,
             }),
+            listModels: async () => ({ state: 'unsupported' as const }),
             getType: (): string => provider,
             getCapabilities: provider === 'codex' ? mockCodexCapabilities : mockClaudeCapabilities,
           })

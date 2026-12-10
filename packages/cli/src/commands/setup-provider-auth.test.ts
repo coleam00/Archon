@@ -4,7 +4,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { listPiModels, PiProvider } from '@archon/providers/community/pi';
+import { PiProvider } from '@archon/providers/community/pi';
 import {
   collectPiConfig,
   detectClaudeExecutablePath,
@@ -97,15 +97,20 @@ describe('detectClaudeExecutablePath probe order', () => {
 describe('Pi backend key variables', () => {
   it("saves a default model from Pi's built-in catalog for every backend", async () => {
     // An empty Pi directory, so only the built-in catalog counts, not a user's models.json.
-    // listPiModels caches for the process, so this must stay its first caller in the group.
+    // A key for every backend makes each backend's catalog available to the install listing.
     const piDir = mkdtempSync(join(tmpdir(), 'archon-setup-pi-catalog-'));
     const savedDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = piDir;
     try {
-      const catalog = new Set(
-        (await listPiModels(new AbortController().signal)).map(model => model.ref)
-      );
-      // listPiModels returns [] on failure; an empty catalog would pass every check below.
+      const listed = await new PiProvider().listModels({
+        scope: 'install',
+        env: Object.fromEntries(
+          PI_BACKENDS.map(backend => [piBackendEnvVar(backend.id), 'setup-catalog-key'])
+        ),
+        signal: new AbortController().signal,
+      });
+      if (listed.state !== 'models') throw new Error(`Pi listing answered ${listed.state}`);
+      const catalog = new Set(listed.models.map(model => model.id));
       expect(catalog.size).toBeGreaterThan(0);
       const missing = PI_BACKENDS.map(backend => PI_DEFAULT_MODELS[backend.id]).filter(
         model => !catalog.has(model ?? '')

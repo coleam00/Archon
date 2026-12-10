@@ -709,8 +709,23 @@ test('information hooks return all diagnostic states and optional model labels',
         expect(request.assistantConfig).toEqual({ nested: { enabled: true } });
         return { checks };
       },
-      async listModels() {
-        return { models: [{ id: 'one', label: 'One' }, { id: 'two' }] };
+      async listModels({ env, signal, ...request }) {
+        expect(request).toEqual({
+          scope: 'user',
+          assistantConfig: { nested: { enabled: true } },
+          userCredentialEnvKeys: ['USER_KEY'],
+          userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'user-key' }],
+        });
+        // A host request's env is the serving process's own, never request data.
+        expect(env.USER_KEY).toBeUndefined();
+        expect(signal).toBeInstanceOf(AbortSignal);
+        return {
+          state: 'models',
+          models: [
+            { id: 'one', label: 'One', reasoningLevels: ['low', 'high'] },
+            { id: 'two', label: 'Two' },
+          ],
+        };
       },
     }),
     async client => {
@@ -720,26 +735,57 @@ test('information hooks return all diagnostic states and optional model labels',
           assistantConfig: { nested: { enabled: true, unset: undefined } },
         })
       ).toEqual({ checks });
-      expect(await client.listModels({ signal: new AbortController().signal })).toEqual({
-        models: [{ id: 'one', label: 'One' }, { id: 'two' }],
+      expect(
+        await client.listModels({
+          scope: 'user',
+          assistantConfig: { nested: { enabled: true, unset: undefined } },
+          env: { USER_KEY: 'user-secret' },
+          userCredentialEnvKeys: ['USER_KEY'],
+          userCredentials: [{ vendor: 'openai', kind: 'api_key', key: 'user-key' }],
+          signal: new AbortController().signal,
+        })
+      ).toEqual({
+        state: 'models',
+        models: [
+          { id: 'one', label: 'One', reasoningLevels: ['low', 'high'] },
+          { id: 'two', label: 'Two' },
+        ],
       });
     }
   );
 });
 
-test('absent information hooks report unsupported rather than successful empty results', async () => {
+test('every model catalog answer crosses the wire, and a not_connected answer carries no models', async () => {
+  const answers = [
+    { state: 'not_connected', models: [{ id: 'leaked', label: 'Leaked' }] },
+    { state: 'unsupported' },
+    { state: 'failed', reason: 'lookup failed' },
+  ];
+  let next = 0;
+  await withProvider(
+    fixtureProvider({
+      // A plugin built against the contract cannot write the first answer; one that sends
+      // it anyway has its models dropped by the host's parse.
+      listModels: async () => answers[next++] as Awaited<ReturnType<IAgentProvider['listModels']>>,
+    }),
+    async client => {
+      const list = () =>
+        client.listModels({ scope: 'install', env: {}, signal: new AbortController().signal });
+      expect(await list()).toEqual({ state: 'not_connected' });
+      expect(await list()).toEqual({ state: 'unsupported' });
+      expect(await list()).toEqual({ state: 'failed', reason: 'lookup failed' });
+    }
+  );
+});
+
+test('an absent diagnose hook reports unsupported rather than a successful empty result', async () => {
   await withProvider(fixtureProvider(), async client => {
-    for (const call of [
-      () => client.diagnose({ signal: new AbortController().signal }),
-      () => client.listModels({ signal: new AbortController().signal }),
-    ]) {
-      try {
-        await call();
-        throw new Error('accepted absent hook');
-      } catch (error) {
-        expect(error).toBeInstanceOf(PluginRemoteError);
-        if (error instanceof PluginRemoteError) expect(error.code).toBe(-32601);
-      }
+    try {
+      await client.diagnose({ signal: new AbortController().signal });
+      throw new Error('accepted absent hook');
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginRemoteError);
+      if (error instanceof PluginRemoteError) expect(error.code).toBe(-32601);
     }
     expect(await collect(client.sendQuery('turn', '/'))).toEqual(chunks);
   });
@@ -756,12 +802,17 @@ test('client rejects malformed successful information responses from an independ
   peer.handle('_archon/diagnose', () => ({
     checks: [{ id: 'bad', status: 'ok', message: 'Info' }],
   }));
-  peer.handle('_archon/list_models', () => ({ models: [{ label: 'Missing id' }] }));
+  // A list without its `state` is the shape before the result became a union.
+  peer.handle('_archon/list_models', () => ({ models: [{ id: 'model', label: 'Model' }] }));
   const client = await connectProvider(pair.host);
   try {
     for (const [call, field] of [
       [() => client.diagnose({ signal: new AbortController().signal }), 'label'],
-      [() => client.listModels({ signal: new AbortController().signal }), 'id'],
+      [
+        () =>
+          client.listModels({ scope: 'install', env: {}, signal: new AbortController().signal }),
+        'state',
+      ],
     ] as const) {
       try {
         await call();
@@ -791,12 +842,12 @@ test('an in-flight model list abort leaves the shared connection usable after a 
       async listModels() {
         started.resolve();
         await release.promise;
-        return { models: [{ id: 'late-model' }] };
+        return { state: 'models', models: [{ id: 'late-model', label: 'Late model' }] };
       },
     }),
     async client => {
       const abort = new AbortController();
-      const pending = client.listModels({ signal: abort.signal });
+      const pending = client.listModels({ scope: 'install', env: {}, signal: abort.signal });
       await started.promise;
       abort.abort(new Error('catalog cancelled'));
       try {

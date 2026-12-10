@@ -7,16 +7,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  accountResponseSchema,
-  nativeAccountStatus,
-  type NativeAccount,
-} from './native-account-status';
+import { accountResponseSchema, nativeAccountStatus } from './native-account-status';
+import { z } from 'zod';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
+import type { Model } from './protocol/v2/Model';
+import type { ModelListResponse } from './protocol/v2/ModelListResponse';
+import type { ReasoningEffortOption } from './protocol/v2/ReasoningEffortOption';
 import type {
   CredentialStatus,
   ProviderDiagnostics,
   ProviderLifecycleEvent,
+  ProviderModelCatalog,
 } from '@archon/provider-contract';
 import {
   collectCredentialValues,
@@ -64,6 +65,30 @@ import {
   type CodexConfig,
 } from './turn-params';
 import { streamTurn, type TurnRequest } from './stream';
+
+/**
+ * The `model/list` fields a listing reads. A model's other fields are left unvalidated,
+ * so a Codex that adds one still lists.
+ */
+const modelListPageSchema = z.object({
+  data: z.array(
+    z.object({
+      model: z.string().min(1),
+      displayName: z.string(),
+      supportedReasoningEfforts: z.array(z.object({ reasoningEffort: z.string().min(1) })),
+    })
+  ),
+  nextCursor: z.string().nullable(),
+}) satisfies z.ZodType<{
+  data: (Pick<Model, 'model' | 'displayName'> & {
+    supportedReasoningEfforts: Record<
+      keyof Pick<ReasoningEffortOption, 'reasoningEffort'>,
+      string
+    >[];
+  })[];
+  nextCursor: ModelListResponse['nextCursor'];
+}>;
+type ModelListPage = z.infer<typeof modelListPageSchema>;
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -317,35 +342,65 @@ export class CodexProvider implements IAgentProvider {
     signal: AbortSignal,
     aborted: Promise<never>
   ): Promise<CredentialStatus> {
-    signal.throwIfAborted();
-    const connection = AppServerConnection.start(binary, [], env, this.spawner, {
-      processGroupOwner: this.processGroupOwner,
-    });
-    let account: NativeAccount | undefined;
-    let authStatus: unknown;
-    const errors: string[] = [];
-    try {
-      await Promise.race([
-        aborted,
-        connection.request('initialize', {
-          clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
-          capabilities: null,
-        }),
-      ]);
-      connection.notify('initialized');
-      account = accountResponseSchema.safeParse(
+    return this.withAppServer(binary, env, undefined, signal, aborted, async connection => {
+      const account = accountResponseSchema.safeParse(
         await Promise.race([aborted, connection.request('account/read', { refreshToken })])
       ).data;
       // account/read answers null both for no login and for a stored login that cannot be
       // refreshed. Codex's auth manager tells them apart from whichever store
       // `cli_auth_credentials_store` selects. Asked only here, so a Codex that fails it
       // cannot turn a usable login into a failed check.
-      if (account?.account === null && account.requiresOpenaiAuth) {
-        authStatus = await Promise.race([
-          aborted,
-          connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
-        ]);
-      }
+      const authStatus =
+        account?.account === null && account.requiresOpenaiAuth
+          ? await Promise.race([
+              aborted,
+              connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
+            ])
+          : undefined;
+      return nativeAccountStatus(account, authStatus);
+    });
+  }
+
+  /**
+   * Runs `use` on one app-server process, opened as a turn opens it: initialized, and
+   * logged in with `login` when Archon supplies one. The process must then exit cleanly;
+   * a failure of either throws.
+   */
+  private async withAppServer<T>(
+    binary: CodexBinary,
+    env: Record<string, string>,
+    login: CodexLogin | undefined,
+    signal: AbortSignal,
+    aborted: Promise<never>,
+    use: (connection: AppServerConnection) => Promise<T>
+  ): Promise<T> {
+    signal.throwIfAborted();
+    const connection = AppServerConnection.start(
+      binary,
+      appServerArgs(login, undefined),
+      env,
+      this.spawner,
+      { processGroupOwner: this.processGroupOwner }
+    );
+    let result: { value: T } | undefined;
+    const errors: string[] = [];
+    try {
+      await Promise.race([
+        aborted,
+        connection.request('initialize', {
+          clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
+          // External ChatGPT tokens require Codex's experimental API.
+          capabilities:
+            login?.type === 'chatgptAuthTokens'
+              ? { experimentalApi: true, requestAttestation: false }
+              : null,
+        }),
+      ]);
+      connection.notify('initialized');
+      // The app-server was started with the ephemeral credential store, so the login stays
+      // in this process's memory and never reaches the user's CODEX_HOME.
+      if (login) await Promise.race([aborted, connection.request('account/login/start', login)]);
+      result = { value: await use(connection) };
     } catch (error) {
       errors.push(
         error instanceof ConnectionClosedError
@@ -355,15 +410,106 @@ export class CodexProvider implements IAgentProvider {
             : String(error)
       );
     }
-    // Cleanup keeps observing the process after cancellation; the credential decision
-    // must still end at the caller's deadline.
+    // Cleanup keeps observing the process after cancellation; the answer must still end at
+    // the caller's deadline.
     const end = await Promise.race([aborted, connection.shutdown(this.shutdownGraceMs)]);
     signal.throwIfAborted();
     if (end.kind !== 'exited' || end.code !== 0 || end.signal !== null) {
       throw connection.closedError(end, errors);
     }
-    if (errors.length) throw new Error(errors.join('\n'));
-    return nativeAccountStatus(account, authStatus);
+    if (!result) throw new Error(errors.join('\n'));
+    return result.value;
+  }
+
+  /**
+   * The models the app-server offers the login a turn would use: the delivered user
+   * credential or install key, logged in as a turn logs in, else the user's own Codex login.
+   */
+  async listModels(
+    request: Parameters<IAgentProvider['listModels']>[0]
+  ): Promise<ProviderModelCatalog> {
+    const { signal } = request;
+    const { env, resolveBinary } = codexLaunch(
+      request.assistantConfig,
+      request.env,
+      request.userCredentialEnvKeys
+    );
+    let onAbort: (() => void) | undefined;
+    try {
+      signal.throwIfAborted();
+      const login = codexLogin(env);
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = (): void => {
+          const reason: unknown = signal.reason;
+          reject(reason instanceof Error ? reason : new Error(String(reason)));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      const binary = await Promise.race([aborted, resolveBinary()]);
+      const models = await this.withAppServer(
+        binary,
+        env,
+        login,
+        signal,
+        aborted,
+        async connection => {
+          if (!login) {
+            const account = accountResponseSchema.parse(
+              await Promise.race([
+                aborted,
+                connection.request('account/read', { refreshToken: false }),
+              ])
+            );
+            // A provider that needs no OpenAI login authenticates on its own terms.
+            if (account.account === null && account.requiresOpenaiAuth) return undefined;
+          }
+          const listed: ModelListPage['data'] = [];
+          let cursor: string | null = null;
+          do {
+            const page: ModelListPage = modelListPageSchema.parse(
+              await Promise.race([
+                aborted,
+                connection.request('model/list', { cursor, includeHidden: false }),
+              ])
+            );
+            listed.push(...page.data);
+            cursor = page.nextCursor;
+          } while (cursor !== null);
+          return listed;
+        }
+      );
+      if (!models) return { state: 'not_connected' };
+      return {
+        state: 'models',
+        models: models.map(model => ({
+          id: model.model,
+          label: model.displayName,
+          ...(model.supportedReasoningEfforts.length
+            ? {
+                reasoningLevels: model.supportedReasoningEfforts.map(
+                  option => option.reasoningEffort
+                ),
+              }
+            : {}),
+        })),
+      };
+    } catch (error) {
+      const reason: unknown = signal.aborted ? signal.reason : error;
+      return {
+        state: 'failed',
+        reason:
+          redactCredentialValues(
+            reason instanceof ConnectionClosedError
+              ? reason.evidence
+              : reason instanceof Error
+                ? reason.message
+                : String(reason),
+            collectCredentialValues(env)
+          ) || 'Codex model lookup failed',
+      };
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
   }
 
   getCapabilities(): ProviderCapabilities {

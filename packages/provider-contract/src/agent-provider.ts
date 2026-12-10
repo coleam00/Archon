@@ -1,5 +1,5 @@
 import type { checkCredentialRequestSchema, diagnoseRequestSchema } from './plugin/wire';
-import type { ProviderDiagnostics, ProviderModelList } from './information';
+import type { ListModelsRequest, ProviderDiagnostics, ProviderModelCatalog } from './information';
 import { z } from 'zod';
 import type { CredentialStatus } from './credential-status';
 import type { ProviderCapabilities } from './capabilities';
@@ -437,7 +437,28 @@ export interface IAgentProvider {
       signal: AbortSignal;
     }
   ): Promise<ProviderDiagnostics>;
-  listModels?(request: { signal: AbortSignal }): Promise<ProviderModelList>;
+
+  /**
+   * List the models the connection for `request.scope` offers.
+   *
+   * - `install` lists what the provider's native login or the install env offers, and
+   *   answers `not_connected` when there is none.
+   * - `user` authenticates only from the delivered credentials (the `env` keys named in
+   *   `userCredentialEnvKeys`, and `userCredentials`) and never falls back to the
+   *   install login. The host answers `not_connected` itself when the user has none.
+   *
+   * A provider that cannot discover models answers `unsupported`. A lookup that does not
+   * finish answers `failed` with a reason that carries no secret. Throwing is for
+   * unexpected bugs only.
+   */
+  listModels(
+    request: Omit<ListModelsRequest, 'assistantConfig'> & {
+      assistantConfig?: SendQueryOptions['assistantConfig'];
+      env: Record<string, string>;
+      protectedEnvKeys?: readonly string[];
+      signal: AbortSignal;
+    }
+  ): Promise<ProviderModelCatalog>;
 
   resolveCredentialModel?(request: {
     model?: string;

@@ -219,6 +219,7 @@ function useFakeClaude(f: Fixture): void {
         getType: () => claudeDescriptor.id,
         getCapabilities: () => claudeDescriptor.capabilities,
         checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' }),
         async *sendQuery(_prompt, _cwd, _session, options) {
           const expected = expectedAiCredential(f);
           if (options?.env?.GH_TOKEN !== expected || options?.env?.GITHUB_TOKEN !== expected)

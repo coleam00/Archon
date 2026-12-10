@@ -151,6 +151,7 @@ export type MockModelRegistry = Pick<ModelRegistry, 'find'> &
 export type MockModelRuntime = Pick<
   ModelRuntime,
   | 'checkAuth'
+  | 'getAvailable'
   | 'getModels'
   | 'setRuntimeApiKey'
   | 'getAuth'
@@ -198,10 +199,18 @@ function noBackend(): never {
 }
 export const mockStreamSimple = mock<ModelRuntime['streamSimple']>(noBackend);
 
+/** The catalog every mock runtime reports; `getAvailable` keeps the models with auth. */
+export const mockCatalog = mock((): Model<Api>[] => [createMockModel('google', 'gemini-2.5-pro')]);
+
 export const mockModelRuntimeCreate = mock(
   async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
-    getModels: () => [createMockModel('google', 'gemini-2.5-pro')],
+    getAvailable: async () => {
+      const models = mockCatalog();
+      const auth = await Promise.all(models.map(model => mockCheckAuth(model.provider)));
+      return models.filter((_model, index) => auth[index] !== undefined);
+    },
+    getModels: () => mockCatalog(),
     setRuntimeApiKey: mockSetRuntimeApiKey,
     getAuth: mockGetAuth,
     hasConfiguredAuth: mockHasConfiguredAuth,

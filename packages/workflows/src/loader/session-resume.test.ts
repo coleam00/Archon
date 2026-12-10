@@ -50,6 +50,7 @@ function registerNoResumeProvider(id: string, sessionResume = false): void {
     capabilities,
     factory: () => ({
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+      listModels: async () => ({ state: 'unsupported' as const }),
       getType: () => id,
       getCapabilities: () => capabilities,
       async *sendQuery() {

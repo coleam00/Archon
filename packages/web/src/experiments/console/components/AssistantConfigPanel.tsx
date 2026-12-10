@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   SafeConfig,
-  PiModelInfo,
+  ProviderModelCatalog,
   ProviderInfo,
   ProviderKeyList,
   AssistantConfigForm,
@@ -64,14 +64,21 @@ export function AssistantConfigPanel(): ReactElement {
     K.userAiPrefs,
     skill.getUserAiPrefs
   );
-  // Agents matrix + Pi catalog for the agent-aware model pickers (#1957).
-  // Both share cache keys with other Settings panels (one fetch per page);
+  // Agents matrix + Pi's model listings for the agent-aware model pickers (#1957).
+  // They share cache keys with other Settings panels (one fetch per page);
   // undefined (401/error) just means pickers render without readiness data.
   const { data: keyData } = useEntity<ProviderKeyList>(
     K.providerConnections,
     skill.listProviderKeys
   );
-  const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
+  const { data: installPiCatalog } = useEntity<ProviderModelCatalog>(
+    K.providerModels('pi', 'install'),
+    () => skill.listProviderModels('pi', 'install')
+  );
+  const { data: userPiCatalog } = useEntity<ProviderModelCatalog>(
+    K.providerModels('pi', 'user'),
+    () => skill.listProviderModels('pi', 'user')
+  );
   const userScope = userScopeStatus(userPrefsError);
   const [savingUserDefault, setSavingUserDefault] = useState(false);
   const [userDefaultError, setUserDefaultError] = useState<string | null>(null);
@@ -214,7 +221,7 @@ export function AssistantConfigPanel(): ReactElement {
             ariaLabel="Your default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
-            piModels={piModels}
+            piCatalog={userPiCatalog}
           />
           {userDirty ? (
             <button
@@ -280,7 +287,7 @@ export function AssistantConfigPanel(): ReactElement {
             ariaLabel="Install default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
-            piModels={piModels}
+            piCatalog={installPiCatalog}
           />
         )}
       </label>
@@ -331,7 +338,7 @@ export function AssistantConfigPanel(): ReactElement {
                   ariaLabel={`${p.displayName} default model`}
                   className="w-full"
                   agents={keyData?.agents}
-                  piModels={piModels}
+                  piCatalog={installPiCatalog}
                 />
                 {p.id === 'codex' ? (
                   <div className="mt-2.75 flex flex-wrap items-center justify-end gap-5">
