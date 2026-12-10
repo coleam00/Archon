@@ -24,8 +24,8 @@ prepare → container (root mounted read-only, overlay upper on a per-run volume
         │
    nodes done → WRITE-BACK WAIT: overlay diff summarized, run pauses at an attention wait
         │
-   answer approve → diff applied to the live root → run completed
-   answer reject  → diff discarded, live root untouched → run completed (noted)
+   answer apply   → diff applied to the live root → run completed
+   answer discard → diff discarded, live root untouched → run completed (noted)
         │
    teardown → container + volume removed
 ```
@@ -55,7 +55,7 @@ cd /path/to/ops-root
 bun run cli workflow run my-workflow --folder --container "reorganize the invoices"
 ```
 
-You'll see the container come up, nodes execute inside it, and — when the run finishes with changes — a **write-back wait**: an [attention wait](/reference/workflow-language/#attention-waits) in the `approval` form that the engine raises itself, carrying the change summary:
+You'll see the container come up, nodes execute inside it, and — when the run finishes with changes — a **write-back wait**: an [attention wait](/reference/workflow-language/#attention-waits) that the engine raises itself, carrying the change summary and two choices, `apply` and `discard`:
 
 ```
 Container run finished — review the changes before they touch the live folder.
@@ -64,17 +64,17 @@ Container run finished — review the changes before they touch the live folder.
   ~ `invoices/index.md`
   - `invoices/stale.tmp`
   … and 3 more
-Answer approve to APPLY these changes to the live folder, or reject to discard them (the live folder stays untouched).
+Answer apply to write these changes to the live folder, or discard to drop them (the live folder stays untouched).
 ```
 
 It sits in the attention queue (`archon workflow attention`, the Web UI) like any attention wait. Answer it with [`workflow answer`](/reference/cli/#workflow-answer), passing the `occurrence` the pause notice or `workflow get` shows:
 
 ```bash
-bun run cli workflow answer <run-id> --occurrence <id> --choose approve  # apply the diff to the live root, then complete
-bun run cli workflow answer <run-id> --occurrence <id> --choose reject   # discard the overlay, live root untouched, complete
+bun run cli workflow answer <run-id> --occurrence <id> --choose apply    # apply the diff to the live root, then complete
+bun run cli workflow answer <run-id> --occurrence <id> --choose discard  # discard the overlay, live root untouched, complete
 ```
 
-`workflow approve <run-id>` and `workflow reject <run-id>` answer it the same way. The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed only after the run completes. A resume with no answer recorded inspects the overlay again and raises a fresh wait; it never applies without one.
+The apply is claimed once: a second answer is refused, and a resume never applies twice. The overlay volume is kept while the wait is open and removed only after the run completes. A resume with no answer recorded inspects the overlay again and raises a fresh wait; it never applies without one.
 
 Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The wait is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the summary. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 

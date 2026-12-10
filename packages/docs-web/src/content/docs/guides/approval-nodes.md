@@ -189,9 +189,9 @@ for how a paused loop group continues.
 
 Two pauses are created by the engine, not authored:
 
-- **Container write-back**: a container run pauses at an attention wait in the
-  `approval` form before applying its changes to the checkout. Answering `approve`
-  applies the overlay and `reject` discards it. See
+- **Container write-back**: a container run pauses at an attention wait
+  before applying its changes to the checkout. Answering `apply` writes the overlay
+  to the live folder and `discard` drops it. See
   [Container isolation](/guides/container-isolation/).
 - **A parent blocked on a `workflow:` child**: the child run pauses with its own
   question. Answer the child by its run id; answering the parent is refused with

@@ -730,11 +730,11 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     const wait = paused?.metadata.wait;
     if (!isWorkflowWaitContext(wait) || wait.kind !== 'attention' || !wait.pauseId)
       throw new Error('missing write-back wait');
-    expect(wait).toMatchObject({ owner: 'node', nodeId: '__writeback__', form: 'approval' });
+    expect(wait).toMatchObject({ owner: 'node', nodeId: '__writeback__', form: 'select' });
     expect(
       await store.answerAttentionWait(runId, {
         pauseId: wait.pauseId,
-        answer: { decision: apply ? 'approve' : 'reject', text: '' },
+        answer: { decision: apply ? 'apply' : 'discard', text: '' },
         answeredVia: 'cli',
         answeredAt: new Date().toISOString(),
       })
@@ -867,7 +867,8 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       owner: 'node',
       nodeId: '__writeback__',
       kind: 'attention',
-      form: 'approval',
+      form: 'select',
+      options: [{ id: 'apply' }, { id: 'discard' }],
       pauseId: expect.any(String),
     });
     if (wait.kind !== 'attention') throw new Error('expected an attention wait');
@@ -1207,11 +1208,12 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   });
 
   // The write-back attention wait as `archon workflow answer` leaves it: answered, still paused.
-  const wbWait = (decision?: 'approve' | 'reject') => ({
+  const wbWait = (decision?: 'apply' | 'discard') => ({
     owner: 'node' as const,
     nodeId: '__writeback__',
     kind: 'attention' as const,
-    form: 'approval' as const,
+    form: 'select' as const,
+    options: [{ id: 'apply' }, { id: 'discard' }],
     pauseId: 'wb-pause',
     waitingSince: '2026-12-10T00:00:00.000Z',
     message: 'review',
@@ -1225,8 +1227,8 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   });
 
   it.each([
-    ['approve', 1, 0],
-    ['reject', 0, 1],
+    ['apply', 1, 0],
+    ['discard', 0, 1],
   ] as const)(
     'an answered write-back wait (%s) claims and applies, or discards, then completes',
     async (decision, applies, discards) => {
@@ -1242,7 +1244,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       expect(backend.finalize).not.toHaveBeenCalled();
       expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
-      expect(metadata.writeback_outcome).toBe(decision === 'approve' ? 'applied' : 'discarded');
+      expect(metadata.writeback_outcome).toBe(decision === 'apply' ? 'applied' : 'discarded');
       expect(wouldPreserve(metadata)).toBe(false);
     }
   );

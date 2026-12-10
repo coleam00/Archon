@@ -198,35 +198,42 @@ function renderWriteBackSummary(summary: OverlayChangeSummary): string {
   }
   lines.push(
     '',
-    'Answer approve to APPLY these changes to the live folder, or reject to discard them (the live folder stays untouched).'
+    'Answer apply to write these changes to the live folder, or discard to drop them (the live folder stays untouched).'
   );
   return lines.join('\n');
 }
 
 /**
+ * The write-back wait's two choices. An answer's `decision` is the option id, so the id
+ * is the decision itself.
+ */
+const WRITE_BACK_OPTIONS = [
+  { id: 'apply', does: 'Write these changes to the live folder.' },
+  { id: 'discard', does: 'Drop these changes; the live folder stays untouched.' },
+] as const;
+type WriteBackDecision = (typeof WRITE_BACK_OPTIONS)[number]['id'];
+
+/**
  * The write-back decision recorded for a run waiting on one: `apply`, `discard`, or
  * undefined while none is recorded. The only reader of what resolves write-back.
  *
- * It reads the write-back attention wait's own answer (approve applies, reject discards)
- * and NEVER the run-wide `approval_response`: a stale value from an earlier approval node
- * must not apply the overlay, and a bare `workflow resume` carries no decision.
+ * It reads the write-back attention wait's own answer and NEVER the run-wide
+ * `approval_response`: a stale value from an earlier approval node must not apply the
+ * overlay, and a bare `workflow resume` carries no decision.
  */
 function recordedWriteBackDecision(
   metadata: Record<string, unknown>
-): 'apply' | 'discard' | undefined {
+): WriteBackDecision | undefined {
   if (metadata.pending_writeback === undefined) return undefined;
   const wait = readWorkflowWaitContext(metadata.wait);
   if (
     wait?.kind === 'attention' &&
     wait.owner === 'node' &&
-    wait.nodeId === WRITEBACK_GATE_NODE_ID &&
-    wait.form === 'approval'
+    wait.nodeId === WRITEBACK_GATE_NODE_ID
   ) {
     const answer = wait.answer;
     if (answer === undefined || !('decision' in answer)) return undefined;
-    if (answer.decision === 'approve') return 'apply';
-    if (answer.decision === 'reject') return 'discard';
-    return undefined;
+    return WRITE_BACK_OPTIONS.find(option => option.id === answer.decision)?.id;
   }
   // A run paused at the legacy `type:'writeback'` approval gate before write-back became
   // an attention wait still resolves through approve and reject. Issue 7494 removes this
@@ -245,8 +252,8 @@ function recordedWriteBackDecision(
  *  - pause receipt — the run waits at the write-back attention wait; suspension was
  *                  attempted.
  *  - `applied`   — the overlay diff landed on the live root (auto policy, or a resume
- *                  after the wait was answered approve).
- *  - `discarded` — the overlay was discarded (a resume after reject). Complete.
+ *                  after the wait was answered apply).
+ *  - `discarded` — the overlay was discarded (a resume after discard). Complete.
  *  - `skipped`   — empty diff; nothing to apply. Complete normally.
  *
  * A resume with no recorded decision (a bare `workflow resume`) inspects the overlay
@@ -420,9 +427,9 @@ async function autoApplyWriteBack(
 }
 
 /**
- * Raise the write-back attention wait: an approval-form wait owned by the synthetic
- * `__writeback__` node, whose message is the change summary. Approve applies the overlay
- * and reject discards it, on the resume that follows the answer.
+ * Raise the write-back attention wait: a `select` wait owned by the synthetic
+ * `__writeback__` node, whose message is the change summary and whose options are
+ * `apply` and `discard`. The resume that follows the answer carries it out.
  *
  * `pending_writeback` is written first, the ordering `autoApplyWriteBack` uses. A run is
  * therefore never paused for write-back without it, and a crash between the two writes
@@ -446,7 +453,8 @@ async function raiseWriteBackWait(
     owner: 'node',
     nodeId: WRITEBACK_GATE_NODE_ID,
     kind: 'attention',
-    form: 'approval',
+    form: 'select',
+    options: WRITE_BACK_OPTIONS.map(option => ({ ...option })),
     pauseId: randomUUID(),
     waitingSince: new Date().toISOString(),
     message: renderWriteBackSummary(summary),

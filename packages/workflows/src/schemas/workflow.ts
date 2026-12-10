@@ -102,8 +102,8 @@ export const workflowContainerPolicySchema = z.object({
   /**
    * How a finished container run's overlay changes reach the live folder root:
    *  - `approve` (default) — pause at an engine-raised write-back attention wait
-   *    (approval form) presenting the change summary; the run applies to the live
-   *    root only when it is answered approve and discards when answered reject.
+   *    presenting the change summary; the run applies to the live root only when it
+   *    is answered `apply` and discards when answered `discard`.
    *  - `auto` — apply the overlay diff to the live root without pausing (logged).
    *    For unattended workflows that accept ungated write-back.
    * Only consulted for container runs; a no-op for in-place / worktree runs.
