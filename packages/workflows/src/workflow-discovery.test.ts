@@ -182,7 +182,7 @@ description: Home declaration
 nodes:
   - id: group
     loop_group:
-      until: done
+      until_bash: 'true'
       max_iterations: 1
       nodes:
         - id: check
@@ -377,7 +377,7 @@ nodes:
           inputs: { item: { required: false } },
           nodes: [
             { id: 'ask', command: 'plan' },
-            { id: 'repeat', loop: { command: 'plan', until: 'DONE', max_iterations: 2 } },
+            { id: 'repeat', loop: { command: 'plan', until_bash: 'true', max_iterations: 2 } },
           ],
         })
       );
@@ -414,7 +414,7 @@ nodes:
 
     const group = (id: string, nodes: unknown[]) => ({
       id,
-      loop_group: { until: 'DONE', max_iterations: 1, nodes },
+      loop_group: { until_bash: 'true', max_iterations: 1, nodes },
     });
     const fanOut = { id: 'fan', include: 'block', fan_out: { items: '["x"]', as: 'item' } };
     const ask = { id: 'ask', command: 'plan' };

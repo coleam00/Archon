@@ -214,7 +214,7 @@ export interface IPlatformAdapter {
 }
 
 // Re-export workflow schema types for config-types.ts compatibility
-import type { ModelReasoningEffort, WebSearchMode } from '@archon/workflows/schemas/workflow';
-export type { ModelReasoningEffort, WebSearchMode };
+import type { WebSearchMode } from '@archon/workflows/schemas/workflow';
+export type { WebSearchMode };
 import type { EffortLevel, SandboxSettings } from '@archon/workflows/schemas/dag-node';
 export type { EffortLevel, SandboxSettings };

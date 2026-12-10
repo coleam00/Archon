@@ -13,10 +13,7 @@ describe('round-trip fidelity', () => {
     });
   }
 
-  test('a loop with no until round-trips exactly, and no until key is introduced (#2563)', () => {
-    // Before `until` became optional the builder read it unconditionally, so a
-    // deterministic-only loop threw on `undefined.trim()` in structural validation
-    // and would have exported `until: undefined`.
+  test('a loop driven by until_bash round-trips exactly (#2563)', () => {
     const deterministic: WireWorkflowDefinition = {
       name: 'deterministic-loop',
       description: 'Terminates on until_bash alone',
@@ -38,13 +35,10 @@ describe('round-trip fidelity', () => {
     const node = workflow.nodes[0];
     expect(node.variant).toBe('loop');
     if (node.variant === 'loop') {
-      expect(node.data.until).toBeUndefined();
       expect(node.data.until_bash).toBe('bun run test');
     }
 
-    const exported = toWorkflowDefinition(workflow);
-    expect(exported).toEqual(deterministic);
-    expect('until' in (exported.nodes[0].loop ?? {})).toBe(false);
+    expect(toWorkflowDefinition(workflow)).toEqual(deterministic);
   });
 
   test('a loop with until_field round-trips exactly, schema and all (#2563)', () => {
@@ -75,7 +69,6 @@ describe('round-trip fidelity', () => {
     expect(node.variant).toBe('loop');
     if (node.variant === 'loop') {
       expect(node.data.until_field).toBe('done');
-      expect(node.data.until).toBeUndefined();
     }
 
     // Exact equality is the assertion that matters: the schema must survive as a
@@ -208,7 +201,7 @@ describe('import issues', () => {
           loop: {
             prompt: 'inline',
             command: 'cmd-file',
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 3,
             fresh_context: false,
           },

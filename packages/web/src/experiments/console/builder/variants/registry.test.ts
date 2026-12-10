@@ -47,7 +47,7 @@ describe('variant converters carry every key they list', () => {
     },
     loop: {
       id: 'n',
-      loop: { prompt: 'again', until: 'DONE', max_iterations: 3, fresh_context: true },
+      loop: { prompt: 'again', until_bash: 'true', max_iterations: 3, fresh_context: true },
       timeout: 1000,
     },
     approval: { id: 'n', approval: { message: 'ok?' } },

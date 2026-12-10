@@ -14,7 +14,6 @@ import {
 import { InvalidConfigError } from './config-validation';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 import {
-  mockLogger,
   archonHome,
   mockFsReadFile,
   mockFsWriteFile,

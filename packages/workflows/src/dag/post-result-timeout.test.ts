@@ -85,7 +85,7 @@ describe('post-result turn settlement timeout', () => {
         : {
             ...base,
             kind,
-            loop: { prompt: 'Work.', until: 'COMPLETE', max_iterations: 1, fresh_context: false },
+            loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 1, fresh_context: false },
           };
     await executeDagWorkflow(
       dagOptions({
@@ -110,7 +110,7 @@ describe('post-result turn settlement timeout', () => {
   for (const kind of ['agent', 'loop'] as const) {
     it(`${kind}: settles after a housekeeping heartbeat`, async () => {
       const store = await run(kind, async function* () {
-        yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+        yield { type: 'result', text: 'Done.' };
         yield { type: 'heartbeat' };
         yield { type: 'settled' };
       });
@@ -133,7 +133,7 @@ describe('post-result turn settlement timeout', () => {
           await Bun.sleep(slotTimeout * 1.5);
           options?.onAdmission?.({ ...slot, state: 'admitted' });
           await Bun.sleep(slotTimeout * 0.75);
-          yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'result', text: 'Done.' };
           yield { type: 'settled' };
         },
         false,
@@ -233,8 +233,7 @@ describe('post-result turn settlement timeout', () => {
       for (const output of ['prose', 'silent', 'structured'] as const) {
         it(`${kind}: rejects ${transport} settlement without a result (${output})`, async () => {
           const sendQuery: IAgentProvider['sendQuery'] = async function* () {
-            if (output === 'prose')
-              yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+            if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
             yield { type: 'settled' };
           };
           const pair = streamPair();
@@ -283,7 +282,7 @@ describe('post-result turn settlement timeout', () => {
               if (wake === 'running') yield chunks.start;
               yield {
                 type: 'result',
-                text: 'Done. <promise>COMPLETE</promise>',
+                text: 'Done.',
                 structuredOutput: { ok: true },
               };
               if (wake !== 'work start') yield { type: 'state_update', state: 'running' };
@@ -310,7 +309,7 @@ describe('post-result turn settlement timeout', () => {
             await waitForAbort(options?.abortSignal);
             aborted = options?.abortSignal?.aborted ?? false;
             yield chunks.end;
-            yield { type: 'result', text: 'Done. <promise>COMPLETE</promise>' };
+            yield { type: 'result', text: 'Done.' };
             yield { type: 'settled' };
           });
           expect(aborted).toBe(false);
@@ -330,8 +329,7 @@ describe('post-result turn settlement timeout', () => {
             kind,
             async function* (_prompt, _cwd, _session, options) {
               yield chunks.start;
-              if (output === 'prose')
-                yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+              if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
               yield {
                 type: 'result',
                 structuredOutput:
@@ -369,7 +367,7 @@ describe('post-result turn settlement timeout', () => {
           await waitForAbort(options?.abortSignal);
           aborted = options?.abortSignal?.aborted ?? false;
           yield chunks.end;
-          yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'Done.' };
           yield { type: 'result' };
           yield { type: 'settled' };
         });
@@ -380,7 +378,7 @@ describe('post-result turn settlement timeout', () => {
       it(`${kind}: succeeds when ${work} ends and the turn settles after a result`, async () => {
         const store = await run(kind, async function* () {
           yield chunks.start;
-          yield { type: 'agent_message_chunk', text: 'Done. <promise>COMPLETE</promise>' };
+          yield { type: 'agent_message_chunk', text: 'Done.' };
           yield { type: 'result' };
           await Bun.sleep(5);
           yield chunks.end;

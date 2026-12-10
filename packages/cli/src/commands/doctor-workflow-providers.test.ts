@@ -201,7 +201,7 @@ test('missing default fails with the remedy; explicit provider scopes remain sup
   expect((await loadConfig(project)).assistant).toBeUndefined();
   for (const body of [
     '  - id: ai\n    prompt: hello\n',
-    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n        - id: ai\n          prompt: hello\n',
+    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n        - id: ai\n          prompt: hello\n',
     '  - id: gate\n    approval:\n      message: Review\n      on_reject:\n        prompt: revise\n        max_attempts: 1\n',
   ]) {
     await workflow(body);

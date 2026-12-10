@@ -77,7 +77,7 @@ describe('serializeToYaml', () => {
           id: 'iterate',
           loop: {
             prompt: 'Fix the next failing test.',
-            until: 'COMPLETE',
+            until_bash: 'bun run test',
             max_iterations: 5,
             fresh_context: false,
           },
@@ -92,7 +92,7 @@ describe('serializeToYaml', () => {
         '  - id: iterate',
         '    loop:',
         '      prompt: Fix the next failing test.',
-        '      until: COMPLETE',
+        '      until_bash: bun run test',
         '      max_iterations: 5',
         '      fresh_context: false',
         '',

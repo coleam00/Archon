@@ -145,7 +145,7 @@ describe('executor capability ownership', () => {
             yield {
               type: 'result',
               sessionId: 'owner-session',
-              text: '<promise>COMPLETE</promise>',
+              text: 'done',
             };
             yield { type: 'settled' };
           },
@@ -165,7 +165,7 @@ describe('executor capability ownership', () => {
                   prompt: 'work',
                   fresh_context: false,
                   max_iterations: 1,
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                 },
               };
         await executeDagWorkflow(
@@ -845,9 +845,8 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
         workflow: {
           name: 'codex-workflow-options-test',
           nodes: [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } }],
-          // #2556: the loader translates `modelReasoningEffort:` into `effort:`,
-          // so the executor only ever sees the canonical field. `webSearchMode:`
-          // keeps its Codex gate and its assistantConfig home.
+          // `effort:` is provider-agnostic; `webSearchMode:` keeps its Codex gate
+          // and its assistantConfig home.
           effort: 'minimal',
           webSearchMode: 'live',
         },

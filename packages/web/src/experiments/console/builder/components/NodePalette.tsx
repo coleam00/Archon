@@ -24,7 +24,7 @@ function variantHint(variant: VariantId): string {
     case 'script':
       return 'bun / uv script, no AI';
     case 'loop':
-      return 'Iterate until a signal';
+      return 'Iterate until a check passes';
     case 'approval':
       return 'Human gate, pauses the run';
     case 'wait':

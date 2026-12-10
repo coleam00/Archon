@@ -312,7 +312,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
         id: 'loop',
         loop: {
           prompt: 'Do $INPUTS.value',
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test $INPUTS.value = done',
         },
@@ -328,7 +327,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
       {
         id: 'group',
         loop_group: {
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test $INPUTS.value = done',
           nodes: [{ id: 'body', bash: 'echo $INPUTS.value' }],
@@ -653,7 +651,6 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
         id: 'shell',
         loop: {
           prompt: 'go',
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test -n "${INPUTS_TONE}"',
         },
@@ -665,7 +662,6 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       node: {
         id: 'shell',
         loop_group: {
-          until: 'DONE',
           max_iterations: 1,
           until_bash: 'test -n "$INPUTS_TONE"',
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -678,7 +674,7 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       node: {
         id: 'group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'shell', bash: 'echo "$INPUTS_TONE"' }],
         },
@@ -987,7 +983,7 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
   };
   const loopOn = (command: string) => ({
     id: 'repeat',
-    loop: { command, until: 'DONE', max_iterations: 1 },
+    loop: { command, until_bash: 'true', max_iterations: 1 },
   });
   const fanOutOf = (bound: Record<string, string>) => ({
     id: 'fan',

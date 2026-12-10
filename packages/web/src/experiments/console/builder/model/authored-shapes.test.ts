@@ -47,7 +47,7 @@ const AUTHORED: WireWorkflowDefinition = {
       depends_on: ['spec'],
       loop: {
         prompt: 'Refine the spec until it is complete',
-        until: 'COMPLETE',
+        until_bash: 'true',
         max_iterations: 4,
         fresh_context: false,
         interactive: true,

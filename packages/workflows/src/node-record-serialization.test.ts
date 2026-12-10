@@ -523,7 +523,7 @@ describe('node record serializers', () => {
         id: 'group',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,
           nodes: [{ id: 'child', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } }],

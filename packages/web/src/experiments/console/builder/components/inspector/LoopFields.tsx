@@ -60,23 +60,10 @@ export function LoopFields({
           }}
         />
       )}
-      {/* Optional since #2563 — clearing the box drops the field entirely, so a loop
-          driven only by `until bash` carries no prose signal.
-
-          Both boxes drop a blank value rather than storing it: a leftover space
-          would otherwise survive as `until: " "`, which the engine rejects and which
-          is broken at runtime anyway (a blank signal matches any whitespace-only
-          line, and `bash -c "   "` exits 0). Whitespace INSIDE a value is kept — only
-          an entirely-blank box means "not declared". */}
-      <TextField
-        label="Until (optional completion signal)"
-        value={data.until ?? ''}
-        mono
-        placeholder="COMPLETE"
-        onChange={(raw): void => {
-          onChange({ ...data, until: unlessBlank(raw) });
-        }}
-      />
+      {/* The box drops a blank value rather than storing it: a leftover space would
+          otherwise survive as `until_bash: " "`, which the engine rejects and which is
+          broken at runtime anyway (`bash -c "   "` exits 0). Whitespace INSIDE a value
+          is kept — only an entirely-blank box means "not declared". */}
       <TextField
         label="Until bash (optional check)"
         value={data.until_bash ?? ''}

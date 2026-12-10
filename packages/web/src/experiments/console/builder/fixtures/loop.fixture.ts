@@ -1,5 +1,5 @@
 /**
- * Loop-variant fixture. Exercises the full loop field surface (prompt, until,
+ * Loop-variant fixture. Exercises the full loop field surface (prompt,
  * max_iterations, fresh_context, until_bash, interactive, gate_message).
  * Authored already-sparse — exactly as the engine transform would emit.
  */
@@ -7,13 +7,12 @@ import type { WireWorkflowDefinition } from '../types';
 
 export const loopFixture: WireWorkflowDefinition = {
   name: 'loop-fixture',
-  description: 'Iterates until the work reports COMPLETE.',
+  description: 'Iterates until the draft is done.',
   nodes: [
     {
       id: 'refine',
       loop: {
-        prompt: 'Refine the draft. Emit COMPLETE when no further changes are needed.',
-        until: 'COMPLETE',
+        prompt: 'Refine the draft. Write ./done.flag when no further changes are needed.',
         max_iterations: 5,
         fresh_context: false,
         until_bash: 'test -f ./done.flag',
@@ -31,13 +30,13 @@ export const loopFixture: WireWorkflowDefinition = {
  */
 export const loopCommandFixture: WireWorkflowDefinition = {
   name: 'loop-command-fixture',
-  description: 'Iterates a command-file prompt until COMPLETE.',
+  description: 'Iterates a command-file prompt until its check passes.',
   nodes: [
     {
       id: 'refine-cmd',
       loop: {
         command: 'refine-draft',
-        until: 'COMPLETE',
+        until_bash: 'test -f ./done.flag',
         max_iterations: 5,
         fresh_context: false,
       },

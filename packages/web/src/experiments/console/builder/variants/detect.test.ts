@@ -10,7 +10,10 @@ describe('detectVariantOrNull', () => {
       [{ id: 'a', bash: 'echo hi' }, 'bash'],
       [{ id: 'a', script: 'process.stdout.write("1")', runtime: 'bun' }, 'script'],
       [
-        { id: 'a', loop: { prompt: 'p', until: 'DONE', max_iterations: 3, fresh_context: false } },
+        {
+          id: 'a',
+          loop: { prompt: 'p', until_bash: 'true', max_iterations: 3, fresh_context: false },
+        },
         'loop',
       ],
       [{ id: 'a', approval: { message: 'ok?' } }, 'approval'],
@@ -31,7 +34,7 @@ describe('detectVariantOrNull', () => {
     // must be deterministic — loop has highest priority.
     const node = {
       id: 'a',
-      loop: { prompt: 'p', until: 'DONE', max_iterations: 1, fresh_context: false },
+      loop: { prompt: 'p', until_bash: 'true', max_iterations: 1, fresh_context: false },
       prompt: 'also here',
     } as WireDagNode;
     expect(detectVariantOrNull(node)).toBe('loop');

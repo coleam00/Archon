@@ -1,6 +1,5 @@
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
 import type { LoopNode } from '../schemas';
-import { detectCompletionSignal } from '../executor-shared';
 
 /** The completion channels a simulated loop may declare. */
 export type LoopChannels = Pick<LoopNode['loop'], LoopCompletionChannel>;
@@ -8,7 +7,6 @@ export type LoopChannels = Pick<LoopNode['loop'], LoopCompletionChannel>;
 /** What the dry run can conclude about one simulated iteration. */
 export type SimulatedCompletion =
   | { kind: 'field' }
-  | { kind: 'signal' }
   | { kind: 'assumed' }
   | { kind: 'bash' }
   | { kind: 'incomplete' };
@@ -19,7 +17,6 @@ export function loopIterationCompletes(
   bash: 'assumed' | 'incomplete' = 'assumed'
 ): SimulatedCompletion {
   let fieldComplete = false;
-  let signalComplete = false;
   let assumed = false;
   for (const { field } of LOOP_COMPLETION_CHANNELS) {
     switch (field) {
@@ -32,10 +29,6 @@ export function loopIterationCompletes(
           (payload as Record<string, unknown>)[control.until_field] === true;
         break;
       }
-      case 'until':
-        signalComplete =
-          control.until !== undefined && detectCompletionSignal(hydrated.output, control.until);
-        break;
       case 'until_bash':
         assumed = control.until_bash !== undefined && bash === 'assumed';
         break;
@@ -46,7 +39,6 @@ export function loopIterationCompletes(
     }
   }
   if (fieldComplete) return { kind: 'field' };
-  if (signalComplete) return { kind: 'signal' };
   if (assumed) return { kind: 'assumed' };
   return { kind: 'incomplete' };
 }
@@ -61,8 +53,6 @@ export function completionReason(
   switch (completion.kind) {
     case 'field':
       return `'${control.until_field ?? ''}' is true after ${n} iteration(s)`;
-    case 'signal':
-      return `completion signal after ${n} iteration(s)`;
     case 'bash':
       return `until_bash completed after ${n} iteration(s)`;
     default:
