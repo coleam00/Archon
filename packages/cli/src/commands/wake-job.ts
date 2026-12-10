@@ -1,6 +1,7 @@
 /**
  * What a `workflow wake --watch` started by the installed wake job knows about that job: the
- * job's definition file it follows, the sources file it loaded, and the record of its passes.
+ * job's definition file it follows, the sources and env files it loaded, and the record of
+ * its passes.
  * The job discards the watch's output, so this record is what `wake schedule status` and
  * `trigger check` read. A watch started with no job installed follows nothing and records
  * nothing.
@@ -8,22 +9,32 @@
 import { statSync } from 'node:fs';
 import { nativeScheduleDefinition } from '../triggers/native-schedule';
 import {
+  readWakeLastPass,
+  recordWakeLastExit,
   wakeLastPassPath,
   writeWakeLastPass,
   type WakeLastPass,
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
+import { createLogger } from '@archon/paths';
+import { archonEnvFiles } from '@archon/paths/env-loader';
+import { currentProcessOwner } from '@archon/paths/process-owner';
+import { drainFailureReasons } from '../utils/install-hosts';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
 /**
  * The wake job's definition file as this watch found it: its path and the file's identity.
  * `sources` is the sources file the watch loaded, when it names one, so an edit to it
- * restarts the watcher on the new configuration; `lastPass` is where each pass is recorded.
+ * restarts the watcher on the new configuration. `env` is the install's env files as the watch
+ * loaded them at boot: the continuations it resumes run in this process on that env, so an
+ * edit to either file, such as a rotated credential, restarts the watcher to load it again.
+ * `lastPass` is where each pass is recorded.
  */
 export interface FollowedWakeJob {
   path: string;
   identity: string;
   sources?: { path: string; identity: string | undefined };
+  env: { path: string; identity: string | undefined }[];
   lastPass: string;
 }
 
@@ -47,38 +58,59 @@ export function followedWakeJob(watch: boolean): FollowedWakeJob | undefined {
   const identity = path === undefined ? undefined : fileIdentity(path);
   if (path === undefined || identity === undefined) return undefined;
   const sources = process.env.ARCHON_WEBHOOK_SOURCES?.trim();
+  const { user, repo } = archonEnvFiles();
   return {
     path,
     identity,
     ...(sources ? { sources: { path: sources, identity: fileIdentity(sources) } } : {}),
+    // A file absent at boot has no identity, so creating it later is a change too.
+    env: [user, repo].map(file => ({ path: file, identity: fileIdentity(file) })),
     lastPass: wakeLastPassPath(target),
   };
 }
 
 /**
- * Why the watch must stop for its job: the job was removed or replaced, or the sources file
- * it loaded changed. The job starts a new watch on its interval, which loads the file again.
+ * Why the watch must stop for its job: the job was removed or replaced, or the sources file or
+ * an env file it loaded changed. The job starts a new watch on its interval, which loads the
+ * file again. Only the file's path is reported, never its contents.
  */
-export function wakeJobChange(
-  job: FollowedWakeJob
-): { reason: 'job removed' | 'job replaced' | 'sources changed'; definition: string } | undefined {
+export function wakeJobChange(job: FollowedWakeJob):
+  | {
+      reason: 'job removed' | 'job replaced' | 'sources changed' | 'env changed';
+      definition: string;
+    }
+  | undefined {
   const now = fileIdentity(job.path);
   if (now === undefined) return { reason: 'job removed', definition: job.path };
   if (now !== job.identity) return { reason: 'job replaced', definition: job.path };
   if (job.sources && fileIdentity(job.sources.path) !== job.sources.identity)
     return { reason: 'sources changed', definition: job.sources.path };
+  const env = job.env.find(file => fileIdentity(file.path) !== file.identity);
+  if (env) return { reason: 'env changed', definition: env.path };
   return undefined;
+}
+
+/** What a failed write of the record is logged with: its path and the filesystem's error. */
+export interface RecordWriteFailure {
+  path: string;
+  code: string | undefined;
+  error: string;
 }
 
 /**
  * Records each loop's latest pass for the installed job. Nothing is recorded by a watch that
  * follows no job, nor once the job was removed or replaced, so a pass that ends after
- * `remove` leaves no record behind. A record that cannot be written never fails the pass.
- * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
+ * `remove` leaves no record behind. A record that cannot be written never fails the pass:
+ * the failure is logged once per distinct error, through `warn`, and carried as
+ * `lastRecordFailure` into the next record that is written, so `status` shows the gap.
+ * `write` stores one record and `warn` logs a failed write; they are parameters so a test can
+ * hold a write and see the queue, or fail one and see what is logged.
  */
 export function lastPassRecorder(
   job: FollowedWakeJob | undefined,
-  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass
+  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass,
+  warn: (failure: RecordWriteFailure) => void = failure =>
+    createLogger('cli.wake').warn(failure, 'wake.last_pass_record_failed')
 ): (
   part: keyof WakeLastPass['parts'],
   ok: boolean,
@@ -88,12 +120,46 @@ export function lastPassRecorder(
 ) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
+  let lastRecordFailure: WakeLastPass['lastRecordFailure'];
+  // The errors (each its code, or its message without one) logged in the run of failed writes
+  // going on now, each once; emptied when a write succeeds, so a recurrence logs again.
+  const logged = new Set<string>();
+  // The exit of an earlier watcher, kept: this watcher's records replace the file whole.
+  const lastExit =
+    job === undefined
+      ? undefined
+      : readWakeLastPass(job.lastPass).then(read =>
+          read.kind === 'read' ? read.pass.lastExit : undefined
+        );
+  // One write, which never throws. The failure is read as the write runs, not as the record
+  // was built, so a record queued behind a failed write still carries it.
+  const attempt = async (path: string, pass: WakeLastPass): Promise<void> => {
+    try {
+      await write(path, lastRecordFailure ? { ...pass, lastRecordFailure } : pass);
+      logged.clear();
+    } catch (error) {
+      const at = new Date().toISOString();
+      const code = (error as NodeJS.ErrnoException).code;
+      // Node's filesystem message names the code, the call and the path, and nothing else.
+      const text = error instanceof Error ? error.message : String(error);
+      lastRecordFailure = {
+        since: logged.size > 0 && lastRecordFailure ? lastRecordFailure.since : at,
+        at,
+        path,
+        error: text,
+      };
+      const key = code ?? text;
+      if (!logged.has(key)) warn({ path, code, error: text });
+      logged.add(key);
+    }
+  };
   // The watch's loops record concurrently, and every write goes through one temporary
   // path, so writes take turns.
   let writing: Promise<void> = Promise.resolve();
   return async (part, ok, errors, result) => {
     if (job === undefined || fileIdentity(job.path) !== job.identity) return;
     const at = new Date().toISOString();
+    const exited = await lastExit;
     parts[part] = { at, ok, errors: [...errors], ...result };
     if (!ok) lastFailure = { at, errors: [...errors] };
     const pass: WakeLastPass = {
@@ -105,9 +171,10 @@ export function lastPassRecorder(
       // part's whole entry and never edits one, so a shallow copy is enough.
       parts: { ...parts },
       ...(lastFailure ? { lastFailure } : {}),
+      ...(exited ? { lastExit: exited } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };
-    writing = writing.then(() => write(job.lastPass, pass).catch(() => undefined));
+    writing = writing.then(() => attempt(job.lastPass, pass));
     await writing;
   };
 }
@@ -119,4 +186,49 @@ export function lastPassRecorder(
  */
 export async function recordWakeStartFailure(error: string): Promise<void> {
   await lastPassRecorder(followedWakeJob(true))('observe', false, [error]);
+}
+
+/**
+ * Records in the job's last-pass record why this watch exits with a failure, as it exits,
+ * whatever ends it: an error the command reports (`failed`), an uncaught exception, or an
+ * unhandled rejection. The engine-changed exit (75) is a restart, not a failure. A watch
+ * that follows no job records nothing, as for its passes.
+ *
+ * Bun ends the process on an unhandled rejection without the uncaught-exception monitor and
+ * reports exit code 0 to `exit` listeners, so a rejection is caught here. When another
+ * handler is installed, as the compiled binary installs one, that handler decides whether
+ * the process exits; otherwise this one exits 1, as Bun would have.
+ */
+export function recordFatalWakeExit(
+  job: FollowedWakeJob | undefined,
+  engineChangedExit: number
+): { failed: (reason: string) => void } {
+  let reason = 'the watch exited with a failure without reporting an error';
+  if (job === undefined) return { failed: () => undefined };
+  const fatal = (error: unknown, origin: string): void => {
+    reason = `${origin}: ${drainFailureReasons([error])}`;
+  };
+  process.on('uncaughtExceptionMonitor', error => fatal(error, 'uncaught exception'));
+  process.on('unhandledRejection', error => {
+    fatal(error, 'unhandled rejection');
+    if (process.listenerCount('unhandledRejection') === 1) process.exit(1);
+  });
+  process.on('exit', code => {
+    if (code === 0 || code === engineChangedExit) return;
+    try {
+      recordWakeLastExit(job.lastPass, {
+        at: new Date().toISOString(),
+        pid: process.pid,
+        host: currentProcessOwner.host,
+        code,
+        reason,
+      });
+    } catch (error) {
+      // The process is exiting, so stderr is the only channel left: the logger may not flush
+      // and is silent under --json. The installed job discards it; a watch run by hand shows it.
+      const text = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Could not record the watch's exit in ${job.lastPass}: ${text}\n`);
+    }
+  });
+  return { failed: text => void (reason = drainFailureReasons([text])) };
 }

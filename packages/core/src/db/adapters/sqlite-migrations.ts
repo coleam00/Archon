@@ -202,6 +202,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_install_hold_reason_column_failed',
+    apply: addInstallHoldReasonColumn,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
 
@@ -338,7 +344,7 @@ function addWorkflowRunColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
   );
-  // Live runs only, so admission's reads inside its write transaction and the path lock's
+  // Live runs only, so admission's reads inside its write transaction and the checkout rule's
   // lookup never read terminal history. SQLite uses a partial index only when the query states
   // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
   db.run(
@@ -667,6 +673,13 @@ function addCompletedOutcomeColumn(db: Database): void {
 function addFilesRetiredAtColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('files_retired_at')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN files_retired_at TEXT');
+  }
+}
+
+// Why the install hold was set; see migrations/000_combined.sql.
+function addInstallHoldReasonColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_install_hold').has('reason')) {
+    db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN reason TEXT');
   }
 }
 

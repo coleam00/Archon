@@ -81,7 +81,7 @@ test('a resumed run preserves a result_of input that resolved to null at start (
   const fixture = await makeFixture(track, 'resume-null');
   expect((await fixture.attempt(route.run, run('fails-late'))).exitCode).not.toBe(0);
   const started = await fixture.attempt(route.run, run('resumes-null'));
-  expect(started.stdout).toContain('waiting for approval');
+  expect(started.stdout).toContain('Waiting for a response at gate');
   const [, pausedRun] = await itemRuns(fixture);
   expect(pausedRun?.status).toBe('paused');
   await fixture.cli(route.approve, ['workflow', 'approve', String(pausedRun?.id)]);
@@ -101,6 +101,19 @@ test('an unreadable terminal record fails the reader instead of reading as no re
   const [written] = fixture.rows();
   fixture.corruptTerminalEvent(String(written?.id), '{not json');
   const failed = await fixture.attempt(route.run, run('stage-c'));
+  expect(failed.exitCode).not.toBe(0);
+  expect(`${failed.stdout}${failed.stderr}`).toContain(
+    'Unable to read the earlier runs its item inputs name'
+  );
+  expect(fixture.rows().map(row => row.status)).toEqual(['completed', 'failed']);
+});
+
+test('an unreadable terminal record in a history window fails the reader instead of reading as a null result', async () => {
+  const fixture = await makeFixture(track, 'unreadable-window');
+  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
+  const [written] = fixture.rows();
+  fixture.corruptTerminalEvent(String(written?.id), '{not json');
+  const failed = await fixture.attempt(route.run, run('stage-d'));
   expect(failed.exitCode).not.toBe(0);
   expect(`${failed.stdout}${failed.stderr}`).toContain(
     'Unable to read the earlier runs its item inputs name'

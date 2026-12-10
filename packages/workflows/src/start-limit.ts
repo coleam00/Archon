@@ -14,15 +14,8 @@
  * Queued and admitted starts count; a queued start is a start already promised, and the
  * queue admits it later without asking again. A grant counts once its start is admitted.
  */
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import {
-  START_LIMIT_SOURCE_ACTOR,
-  startLimitSchema,
-  type ResourceStartBindingIntent,
-  type SourceReceiptAcceptance,
-  type StartLimit,
-} from './schemas/resource-start';
+import { startLimitSchema, type StartLimit } from './schemas/resource-start';
 
 /**
  * The limit a start request counted under, as stored. More than one binary version reads
@@ -118,8 +111,8 @@ export type StartLimitBinding = z.infer<typeof startLimitBindingSchema>;
 
 /**
  * A start limit on the item, as `startLimitStanding` counts it, with the trigger files
- * that count under it. `bindings` is null when the host reads no trigger files or they
- * did not read; an empty list means no file on this install names the limit any more.
+ * that count under it. `bindings` is null when the host reads no trigger files; an empty
+ * list means no file on this install that reads names the limit any more.
  */
 export const itemStartLimitSchema = startLimitStandingSchema.extend({
   bindings: z.array(startLimitBindingSchema).nullable(),
@@ -127,12 +120,10 @@ export const itemStartLimitSchema = startLimitStandingSchema.extend({
 
 /**
  * What an item read's host gives to name each limit's `bindings`: this install's trigger
- * files that declare a start limit, each with the limit's name, or null when they did not
- * read. A host without one names none.
+ * files that declare a start limit, each with the limit's name. A file that does not read
+ * names none. A host without one names none.
  */
-export type LimitBindingsReader = () => Promise<
-  readonly (StartLimitBinding & { limit: string })[] | null
->;
+export type LimitBindingsReader = () => Promise<readonly (StartLimitBinding & { limit: string })[]>;
 
 /** Each limit with the trigger files that count under it; read only when there is a limit. */
 export async function withLimitBindings(
@@ -151,67 +142,12 @@ export async function withLimitBindings(
   }));
 }
 
-/**
- * Why admission refused a start at its limit, written where `trigger inspect` shows it.
- * `atLimit` is the start the limit requested on the item in its place, when it names one;
- * the text is written before that start is prepared, so it names the receipt to inspect
- * rather than saying the stage ran.
- */
-export function startLimitRefusal(
-  standing: StartLimitStanding,
-  itemKey: string,
-  atLimit?: { receiptId: string; workflow: string }
-): string {
+/** Why admission refused a start at its limit, written where `trigger inspect` shows it. */
+export function startLimitRefusal(standing: StartLimitStanding, itemKey: string): string {
   const allowed = standing.starts + standing.granted;
   const since =
     standing.since === null
       ? ''
       : ` since '${standing.resetOn ?? 'the reset'}' last completed at ${standing.since}`;
-  const next =
-    atLimit === undefined
-      ? `An asks-settled binding that grants '${standing.name}' allows one more.`
-      : `Its at-limit workflow '${atLimit.workflow}' was requested on the item in its place as receipt ${atLimit.receiptId}; its atLimit entry here shows whether it started.`;
-  return `Start limit '${standing.name}' reached on item '${itemKey}': ${String(standing.used)} of ${String(allowed)} starts used${since}. ${next}`;
-}
-
-/**
- * The receipt that starts a limit's `atLimit` workflow on the item when the limit refuses
- * `refused`: the refused start with only its workflow swapped, so it has the same inputs,
- * event inputs, checkout hand-off, resource and start overrides. It carries no `limit` and
- * no `grants`, so it is counted under no limit and raises none, and cannot chain into
- * another at-limit start. Keyed by the refused receipt and binding, so a second refusal of
- * the same start replays this receipt rather than starting the stage twice.
- */
-export function atLimitStart(input: {
-  refused: { receiptId: string; sourceInstanceId: string; intent: ResourceStartBindingIntent };
-  limitName: string;
-  workflowName: string;
-  itemKey: string;
-  receiptId: string;
-  receivedAt: string;
-}): SourceReceiptAcceptance {
-  const { refused } = input;
-  const { limit: _limit, grants: _grants, ...intent } = refused.intent;
-  const binding: ResourceStartBindingIntent = {
-    ...intent,
-    itemKey: input.itemKey,
-    launch: { ...intent.launch, workflowName: input.workflowName },
-  };
-  return {
-    receipt: {
-      id: input.receiptId,
-      sourceInstanceId: refused.sourceInstanceId,
-      deliveryId: `at-limit:${refused.receiptId}:${intent.bindingId}`,
-      contentDigest: createHash('sha256').update(JSON.stringify(binding)).digest('hex'),
-      receivedAt: input.receivedAt,
-      occurredAt: null,
-      sourceActor: {
-        source: START_LIMIT_SOURCE_ACTOR,
-        id: refused.receiptId,
-        display: input.limitName,
-      },
-    },
-    outcome: 'matched',
-    bindings: [binding],
-  };
+  return `Start limit '${standing.name}' reached on item '${itemKey}': ${String(standing.used)} of ${String(allowed)} starts used${since}. An asks-settled binding that grants '${standing.name}' allows one more.`;
 }

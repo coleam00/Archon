@@ -35,9 +35,6 @@ function decisionLabel(id: string, label: string | undefined): string {
  *     textarea for the reviewer's text; the confirm button is only enabled once
  *     the textarea has content. `reject` behaves exactly as it always has — it is simply
  *     one entry in the declared vocabulary now, not a hardcoded second button.
- *
- * Demo runs (id starts with `demo-`) short-circuit to a no-op so the
- * preview UI doesn't hit the backend with bogus ids.
  */
 export function ApprovalPanel({ run }: ApprovalPanelProps): ReactElement {
   const attention = run.attention;
@@ -64,7 +61,6 @@ function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isDemo = run.id.startsWith('demo-');
   // Signal-bearing interactive-loop gate (#2074): a bare approve finalizes the
   // node from the already-computed output (no re-run); a comment runs another
   // iteration. Same respond call either way — the backend derives
@@ -91,18 +87,14 @@ function GateResponsePanel({ run }: ApprovalPanelProps): ReactElement {
     setBusy(true);
     setError(null);
     try {
-      if (isDemo) {
-        await new Promise<void>(r => setTimeout(r, 300));
-      } else {
-        await skill.respondRun(
-          run.id,
-          decisionId,
-          trimmed.length > 0 ? trimmed : undefined,
-          run.approval?.pauseId === undefined
-            ? undefined
-            : { nodeId: run.approval.nodeId, pauseId: run.approval.pauseId }
-        );
-      }
+      await skill.respondRun(
+        run.id,
+        decisionId,
+        trimmed.length > 0 ? trimmed : undefined,
+        run.approval?.pauseId === undefined
+          ? undefined
+          : { nodeId: run.approval.nodeId, pauseId: run.approval.pauseId }
+      );
       invalidate('runs');
       invalidate(`run:${run.id}`);
       setComment('');

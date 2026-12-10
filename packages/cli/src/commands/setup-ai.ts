@@ -4,7 +4,6 @@
  * chat model and its model tiers.
  */
 import { confirm, isCancel, log, multiselect, note, select, text } from '@clack/prompts';
-import { join } from 'path';
 import { getRegisteredProviders, registerProvider, providerRegistry } from '@archon/providers';
 import { MAINTAINED_PROVIDER_IDS, isMaintainedProvider } from '@archon/provider-contract';
 import {
@@ -15,7 +14,7 @@ import {
   tierSetupInstructions,
 } from '@archon/workflows/model-validation';
 import {
-  getArchonHome as pathsGetArchonHome,
+  getArchonConfigPath,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   getPluginsPath,
@@ -23,9 +22,10 @@ import {
 import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
 import type { GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
-import { DEFAULT_CHAT_MODEL_OPTIONS } from './setup-model-options';
-import type { CheckResult } from './doctor-check';
+import { defaultChatModelOptions } from './setup-model-options';
+import { loadMergedConfig, type CheckResult } from './doctor-check';
 import { checkProviderDiagnostics } from './doctor-providers';
+import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 import { providerCommand } from './provider';
 import {
   cancelSetup,
@@ -69,7 +69,7 @@ function readInstallConfig(configPath: string): GlobalConfig | undefined {
  */
 export function readInstallDefaultModel(
   provider: string,
-  configPath: string = join(pathsGetArchonHome(), 'config.yaml')
+  configPath: string = getArchonConfigPath()
 ): string | undefined {
   const model = readInstallConfig(configPath)?.assistants?.[provider]?.model;
   if (typeof model !== 'string') return undefined;
@@ -82,9 +82,7 @@ export function readInstallDefaultModel(
  * Whether ~/.archon/config.yaml has a non-empty `tiers:` block, so a setup re-run on an
  * install that already configured tiers does not warn that tiers are missing.
  */
-export function readInstallTiersConfigured(
-  configPath: string = join(pathsGetArchonHome(), 'config.yaml')
-): boolean {
+export function readInstallTiersConfigured(configPath: string = getArchonConfigPath()): boolean {
   return Object.keys(readInstallConfig(configPath)?.tiers ?? {}).length > 0;
 }
 
@@ -148,7 +146,7 @@ export function buildDefaultModelChoices(
   provider: string,
   currentModel: string | undefined
 ): { value: string; label: string; hint?: string }[] {
-  const curated = DEFAULT_CHAT_MODEL_OPTIONS[provider] ?? [];
+  const curated = defaultChatModelOptions(provider);
   return [
     {
       value: KEEP_MODEL,
@@ -291,7 +289,7 @@ export async function collectAIConfig(
   options: Pick<SetupOptions, 'providers' | 'repoPath'>,
   install: (ids: readonly string[]) => Promise<void> = ids =>
     installSetupProviders(ids, options.repoPath),
-  diagnose: (id: string) => Promise<CheckResult[]> = id => checkProviderDiagnostics(id)
+  diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels(options.repoPath)
 ): Promise<SetupConfig['ai']> {
   const selectedProviders = await selectSetupProviders(options.providers, install);
   await reportProviderDiagnostics(selectedProviders, diagnose);
@@ -337,10 +335,12 @@ export async function collectAIConfig(
   const defaultAssistant = await selectDefaultAssistant(selectedProviders);
 
   // Optional, skippable default-chat-model step for the default assistant
-  // (#1999). Pi is excluded: its model was already chosen in collectPiConfig
-  // and is written by writeHomePiModelConfig.
+  // (#1999). Pi's model was already chosen in collectPiConfig, so when Pi is the
+  // default it is saved with the default, as `archon ai default pi <model>` does.
   let defaultModel: string | undefined;
-  if (defaultAssistant !== undefined && defaultAssistant !== 'pi') {
+  if (defaultAssistant === 'pi') {
+    defaultModel = piModel;
+  } else if (defaultAssistant !== undefined) {
     defaultModel = await collectDefaultChatModel(defaultAssistant);
   }
 
@@ -361,6 +361,25 @@ export async function collectAIConfig(
     defaultAssistant,
     ...(selectedProviders.length > 0 ? { defaultAssistantSelected: true } : {}),
     ...(defaultModel !== undefined ? { defaultModel } : {}),
+  };
+}
+
+/**
+ * Diagnoses a provider in the setup target `repoPath` with the models doctor would there: the
+ * ones its selection pass resolves for that provider from the existing config, so a Pi model
+ * set only on a tier is checked, and the same label when selection could not read something.
+ * The selection is resolved once, on the first provider diagnosed.
+ */
+export function diagnoseWithSelectedModels(
+  repoPath: string
+): (id: string) => Promise<CheckResult[]> {
+  let selection: ReturnType<typeof checkWorkflows> | undefined;
+  return async id => {
+    selection ??= checkWorkflows(repoPath);
+    return checkProviderDiagnostics(id, {
+      ...diagnosisFor((await selection).selection, id),
+      load: () => loadMergedConfig(repoPath),
+    });
   };
 }
 

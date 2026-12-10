@@ -130,6 +130,31 @@ if (mode === 'environment') {
     answer({ ok: true, result: { op: 'pr.view', value: null } });
     process.exit(0);
   }
+  if (mode === 'credentialed-error') {
+    // A forge that resolves every remote and refuses every credentialed read with vendor text
+    // that also repeats the credential it was given.
+    const value = {
+      kind: 'resolved',
+      forge: 'test',
+      repo: { host: 'forge.example', path: 'a/b' },
+      plugin: { name, version: '1.0.0' },
+    };
+    process.stdout.write(
+      JSON.stringify(
+        input.op === 'resolve'
+          ? { operationId: input.operationId, ok: true, result: { op: 'resolve', value } }
+          : {
+              operationId: input.operationId,
+              ok: false,
+              error: {
+                kind: 'forge_error',
+                message: `vendor-text-sentinel, token ${process.env.ARCHON_FORGE_TOKEN ?? 'none'}`,
+              },
+            }
+      )
+    );
+    process.exit(input.op === 'resolve' ? 0 : 1);
+  }
   if (mode === 'normalized-resolve') {
     // Released GitHub resolvers use URL.host, which removes HTTPS's default port.
     const url = input.remote ? new URL(input.remote) : undefined;
@@ -162,8 +187,16 @@ if (mode === 'environment') {
     );
     process.exit(1);
   }
+  if (mode === 'remote-error') {
+    // A forge's error can repeat the password apart from the address, as git's do.
+    const password = input.remote ? new URL(input.remote).password : '';
+    process.stderr.write(`cannot read ${input.remote}; password ${password} refused`);
+    process.exit(7);
+  }
   if (mode === 'token-error') {
-    process.stderr.write(`failed with ${process.env.ARCHON_FORGE_TOKEN}`);
+    process.stderr.write(
+      `failed with ${process.env.ARCHON_FORGE_TOKEN} at https://plugin-user:url-secret@forge.example/a/b`
+    );
     process.exit(7);
   }
   if (mode === 'wrong-resolve') {

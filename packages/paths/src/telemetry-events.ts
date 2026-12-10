@@ -190,7 +190,10 @@ export interface WorkflowAncestryProperties {
 export interface DeploymentShapeProperties {
   dbKind?: Exclude<ArchonStoreKind, 'files'>;
   webAuthEnabled?: boolean;
-  /** Per-user credentials mode (TOKEN_ENCRYPTION_KEY configured). */
+  /**
+   * Distinct users reach the install: web auth (Better Auth) is configured or
+   * `ARCHON_WEB_AUTH_HEADER` is set. The server's `installHasDistinctUsers` owns the rule.
+   */
   multiUser?: boolean;
   githubAuthMode?: 'app' | 'pat' | 'none' | 'conflict';
   /** Hosted chat plugin ids, sent only as a count and `adapter_slack`; ids never leave. */
@@ -295,19 +298,25 @@ export type WorkflowErrorClass =
   | 'config'
   | 'outcome_unknown';
 
-/** Closed set of DAG node types, mirrored from `@archon/workflows` schemas. */
-export type WorkflowNodeType =
-  | 'command'
-  | 'prompt'
-  | 'bash'
-  | 'script'
-  | 'loop'
-  | 'loop_group'
-  | 'approval'
-  | 'wait'
-  | 'workflow'
-  | 'cancel'
-  | 'compose_fan_out';
+/**
+ * The closed set of node type names. Owned here, below `@archon/workflows`, so
+ * telemetry and the dry-run trace schema read one list; `nodeTypeName` in
+ * `@archon/workflows` maps every node kind onto it.
+ */
+export const WORKFLOW_NODE_TYPES = [
+  'command',
+  'prompt',
+  'bash',
+  'script',
+  'loop',
+  'loop_group',
+  'approval',
+  'wait',
+  'workflow',
+  'cancel',
+  'compose_fan_out',
+] as const;
+export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 /**
  * One terminal workflow-run event: `workflow_completed`, `workflow_failed`, or

@@ -6,10 +6,16 @@ import {
   providerRegistry,
 } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { buildBaseAiProfile, UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import {
+  buildBaseAiProfile,
+  UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from '@archon/workflows/base-ai-profile';
+import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
 import {
   isLiteralSpec,
   isTierName,
+  resolveInstallModel,
   resolveModelSpec,
   resolveTierWithFallback,
   resolvePresetEffort,
@@ -20,19 +26,15 @@ import {
   type TierName,
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
-import { deliverCredential } from '../credentials/delivery';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
-import {
-  ConnectedCredentialUnavailableError,
-  type CredentialFailure,
-} from '../credentials/unavailable-error';
+import { consumesStoredCredential, withUserCredentials } from '@archon/provider-contract';
+import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
+import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
-import type { UserAiPrefs } from '../db/user-ai-prefs-store';
-import { readExecutionUserAiPrefs } from '../operations/execution-user-ai-prefs';
-import type { ExecutionUser } from '../operations/run-authorization';
+import { providerRotationSaver } from '../db/user-provider-key-store';
+import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
@@ -91,6 +93,8 @@ export function resolveModelRequest(
   return { provider: spec.provider, model: spec.model, preset: spec };
 }
 
+type ChatAiPrefs = UserAiPrefs & Pick<UserAiPrefsLayer, 'unusableDefault'>;
+
 /**
  * Resolve the model request for the MAIN chat turn (#1998).
  *
@@ -99,10 +103,12 @@ export function resolveModelRequest(
  *      `default_provider` matches the effective provider (a stale pin must
  *      never ride a different provider). Routed through resolveModelRequest so
  *      `@alias` and tier refs keep working; an unresolvable ref (e.g. deleted
- *      alias) throws `UserAiPrefsError`, since another model is not the one pinned.
+ *      alias) throws `UserAiPrefsError`, since another model is not the one pinned,
+ *      and so does a pin whose stored default cannot be used.
  *   2. tier `large` from CONFIGURED tiers (user > repo > global).
  *   3. install `assistants.<p>.model` — outranks the BUILT-IN tier default
- *      only, never a configured tier ('inherit' means "SDK default", skip).
+ *      only, never a configured tier ('inherit' means "SDK default", skip). A tier or
+ *      `@alias` there resolves as it does for a workflow node (`resolveInstallModel`).
  *   4. built-in tier default.
  *
  * Title generation is NOT routed through this — it keeps the `small` tier.
@@ -112,9 +118,12 @@ export function resolveModelRequest(
 export function resolveChatModelRequest(
   aiProfile: ResolvedAiProfile,
   configuredProviderKey: string,
-  userAiPrefs: UserAiPrefs,
+  userAiPrefs: ChatAiPrefs,
   config: Pick<MergedConfig, 'assistants' | 'tiers'>
 ): ResolvedModelRequest {
+  if (userAiPrefs.defaultModel !== undefined && userAiPrefs.unusableDefault) {
+    throw userAiPrefs.unusableDefault;
+  }
   if (
     userAiPrefs.defaultModel !== undefined &&
     userAiPrefs.defaultProvider === configuredProviderKey
@@ -139,7 +148,8 @@ export function resolveChatModelRequest(
 
   const installModel = config.assistants[request.provider]?.model;
   if (typeof installModel === 'string' && installModel !== '' && installModel !== 'inherit') {
-    return { ...request, model: installModel };
+    const install = resolveInstallModel(aiProfile, request.provider, installModel);
+    return install.preset ? install : { ...request, model: install.model };
   }
   return request;
 }
@@ -200,6 +210,21 @@ export function titleRequestOptions(
 }
 
 /**
+ * A chat turn's title request; undefined when the `small` tier needs preferences that cannot
+ * be used. The turn's own model already resolved, so the title is skipped, not the reply.
+ */
+function usableTitleRequest(
+  ...args: Parameters<typeof titleRequestOptions>
+): TitleRequest | undefined {
+  try {
+    return titleRequestOptions(...args);
+  } catch (err) {
+    if (err instanceof UserAiPrefsError) return undefined;
+    throw err;
+  }
+}
+
+/**
  * Resolve provider + request options for conversation-title generation (#1855).
  *
  * Entry points that fire title generation outside a full chat turn
@@ -217,13 +242,13 @@ export function titleRequestOptions(
  */
 export async function resolveTitleRequest(
   fallbackProvider: string,
-  user: ExecutionUser = {},
+  userId?: string,
   repoPath?: string
 ): Promise<TitleRequest | undefined> {
   try {
     const config = await loadConfig(repoPath);
     const { configuredProviderKey, aiProfile } = await resolveChatProfile(
-      user,
+      userId,
       fallbackProvider,
       config
     );
@@ -238,46 +263,56 @@ export async function resolveTitleRequest(
   }
 }
 
+const NO_CREDENTIAL: CredentialDelivery = { providers: {}, protectedValues: [] };
+
 /**
- * Resolve the per-user AI-provider credential env for a direct-chat turn
- * (Phase 2). Every usable connected credential is delivered as env, the ChatGPT
- * subscription included, so chat and workflows authenticate the same way.
+ * Deliver the user's credential for the turn's own vendor, by the rule workflow preflight
+ * uses: the vendor is the provider's `vendorFor(model)`, and a stored credential the
+ * provider does not consume is not delivered. With nothing delivered the turn runs on
+ * the host's login, as a workflow node does. Other vendors' credentials are never
+ * delivered, so one of them being broken cannot stop the turn.
  *
- * A connected credential that cannot be used is returned in `failed`, keyed by
- * vendor, with a reason that is safe to show. The caller refuses a turn whose own
- * vendor failed: running it would authenticate with the host's login instead of
- * the user's. Throws when the user's credentials cannot be listed, for the same
- * reason.
+ * Throws `ConnectedCredentialUnavailableError` when the turn's vendor has a connected
+ * credential that cannot be used: running it would authenticate with the host's login
+ * instead of the user's.
  */
-export async function resolveUserProviderEnvForChat(userId: string): Promise<{
-  env: Record<string, string>;
-  failed: Map<string, CredentialFailure>;
-  credentials: UserProviderCredential[];
-}> {
-  const env: Record<string, string> = {};
-  const failed = new Map<string, CredentialFailure>();
-  const credentials = await resolveUserProviderCredentials(userId);
-  for (const { provider, vendor, stored } of credentials) {
-    if (stored.state === 'usable') {
-      try {
-        Object.assign(env, deliverCredential(provider, stored.credential).env);
-      } catch (err) {
-        getLog().error(
-          { err: err as Error, userId, provider },
-          'orchestrator.provider_creds_deliver_failed'
-        );
-        failed.set(vendor, { reason: (err as Error).message, retryable: false });
-      }
-    } else if (stored.state !== 'not_connected') {
-      // `not_connected` here means the row was deleted after the listing: the user has
-      // no credential for this vendor, so the host login is theirs to use, as before.
-      failed.set(vendor, {
-        reason: stored.evidence,
-        retryable: stored.state === 'check_failed',
-      });
-    }
+function deliverChatCredential(
+  userId: string,
+  credentials: readonly UserProviderCredential[],
+  provider: string,
+  model: string | undefined
+): CredentialDelivery {
+  // An unregistered provider fails where it is used; the credential check must not mask it.
+  if (!isRegisteredProvider(provider)) return NO_CREDENTIAL;
+  const spec = getRegistration(provider).credentials;
+  // A dynamic catalog or an unparsed Pi model has no static vendor and consumes no
+  // stored credential, as in workflow preflight.
+  const vendor = spec.vendorFor(model);
+  if (vendor === undefined) return NO_CREDENTIAL;
+  const record = credentials.find(entry => entry.vendor === vendor);
+  // `not_connected` here means the row was deleted after the listing.
+  if (!record || record.stored.state === 'not_connected') return NO_CREDENTIAL;
+  const { stored } = record;
+  if (stored.state !== 'usable') {
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: stored.evidence,
+      retryable: stored.state === 'check_failed',
+    });
   }
-  return { env, failed, credentials };
+  if (!consumesStoredCredential(spec, vendor, stored.credential.kind)) return NO_CREDENTIAL;
+  try {
+    const delivered = [{ provider: record.provider, cred: stored.credential }];
+    return deliverUserCredentials(delivered, [provider], providerRotationSaver(userId, delivered));
+  } catch (err) {
+    getLog().error(
+      { err: err as Error, userId, provider: record.provider },
+      'orchestrator.provider_creds_deliver_failed'
+    );
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: (err as Error).message,
+      retryable: false,
+    });
+  }
 }
 
 /**
@@ -293,8 +328,8 @@ interface ChatTurnRequestInput {
   conversation: Conversation;
   message: string;
   trimmedMessage: string;
-  /** The message sender, as the adapter resolved them. */
-  sender: ExecutionUser;
+  /** The message sender; undefined when the message names no user. */
+  senderUserId: string | undefined;
   codebases: readonly Codebase[];
   workflows: readonly ResolvedWorkflow[];
   config: MergedConfig;
@@ -327,17 +362,16 @@ export async function prepareChatTurnRequest(
     conversation,
     message,
     trimmedMessage,
-    sender,
+    senderUserId,
     codebases,
     workflows,
     config,
     cwd,
   } = input;
-  const executionUser = resolveChatExecutionUser(sender, conversation, conversationId);
-  const executionUserId = executionUser.userId;
+  const executionUserId = resolveChatExecutionUser(senderUserId, conversation, conversationId);
   // The user's tiers, aliases and default assistant override install config.
   const { userAiPrefs, configuredProviderKey, aiProfile } = await resolveChatProfile(
-    executionUser,
+    executionUserId,
     conversation.ai_assistant_type,
     config
   );
@@ -350,93 +384,86 @@ export async function prepareChatTurnRequest(
   await reportTierFallback(platform, conversationId, conversation.id, chatRequest);
   const providerKey = chatRequest.provider;
   const dbEnvVars = await loadChatCodebaseEnv(conversation.codebase_id);
-  // Per-user AI-provider credentials (Phase 2), delivered as env. Merged LAST
-  // so a connected user's keys win over file/db env. No-op when the feature is
-  // disabled or no execution identity resolved (sender, else creator).
-  //
-  // A request whose vendor has a connected credential that failed must not run: it
-  // would authenticate with the host's login. A provider whose credentials have no
-  // static vendor for the model (a dynamic catalog, an unparsed Pi model) consumes no stored
-  // credential, so it is not checked, as in workflow preflight.
+  // Per-user AI-provider credentials (Phase 2): env for Claude and Codex, merged LAST so
+  // a connected user's keys win over file/db env, and request data for Pi. No-op when no execution
+  // identity resolved (sender, else creator). The full list also feeds the
+  // title call, which selects its own vendor. Throws when the list cannot be read:
+  // without it the turn cannot tell whether the user has a credential of their own.
+  const credentials = executionUserId
+    ? await resolveUserProviderCredentials(executionUserId)
+    : undefined;
   const delivery =
-    isPerUserProviderKeysEnabled() && executionUserId
-      ? await resolveUserProviderEnvForChat(executionUserId)
-      : { env: {}, failed: new Map<string, CredentialFailure>(), credentials: undefined };
-  refuseFailedChatCredential(providerKey, chatRequest.model, delivery.failed);
-  const userProviderEnv: Record<string, string> = delivery.env;
-  const protectedEnvKeys = Object.keys(userProviderEnv);
-  const effectiveEnv = { ...(config.envVars ?? {}), ...dbEnvVars, ...userProviderEnv };
-
+    credentials && executionUserId
+      ? deliverChatCredential(executionUserId, credentials, providerKey, chatRequest.model)
+      : NO_CREDENTIAL;
+  const baseEnv = { ...(config.envVars ?? {}), ...dbEnvVars };
   const caps = getProviderCapabilities(providerKey);
-  // Warn if provider doesn't support env injection but env vars are configured
-  if (Object.keys(effectiveEnv).length > 0) {
-    if (!caps.envInjection) {
-      getLog().warn(
-        { provider: providerKey, envVarCount: Object.keys(effectiveEnv).length },
-        'orchestrator.unsupported_env_injection'
-      );
-    }
-  }
-
   const systemAppend = await buildOrchestratorSystemAppend(
     conversation,
     codebases,
     workflows,
     caps.nativeTools ? 'tools' : 'cli'
   );
-  const requestOptions: SendQueryOptions = {
-    assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
-    env: Object.keys(effectiveEnv).length > 0 ? effectiveEnv : undefined,
-    protectedEnvKeys: protectedEnvKeys.length > 0 ? protectedEnvKeys : undefined,
-    userCredentialEnvKeys: Object.keys(userProviderEnv),
-    model: chatRequest.model,
-    appendSystemPrompt: systemAppend,
-    abortSignal: input.abortSignal,
-  };
+  const requestOptions: SendQueryOptions = withUserCredentials(
+    {
+      assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
+      env: Object.keys(baseEnv).length > 0 ? baseEnv : undefined,
+      model: chatRequest.model,
+      appendSystemPrompt: systemAppend,
+      abortSignal: input.abortSignal,
+    },
+    delivery.providers[providerKey]
+  );
+  // Warn if provider doesn't support env injection but env vars are configured
+  const envVarCount = Object.keys(requestOptions.env ?? {}).length;
+  if (envVarCount > 0 && !caps.envInjection) {
+    getLog().warn({ provider: providerKey, envVarCount }, 'orchestrator.unsupported_env_injection');
+  }
   if (chatRequest.preset) {
     applyPresetToRequestOptions(providerKey, chatRequest.preset, requestOptions);
   }
 
-  if (!conversation.title && !trimmedMessage.startsWith('/')) {
+  const titleRequest =
+    !conversation.title && !trimmedMessage.startsWith('/')
+      ? usableTitleRequest(aiProfile, configuredProviderKey, config, {
+          ...(config.envVars ?? {}),
+          ...dbEnvVars,
+        })
+      : undefined;
+  if (titleRequest) {
     void generateTitleForUser(
       conversation.id,
       message,
-      titleRequestOptions(aiProfile, configuredProviderKey, config, {
-        ...(config.envVars ?? {}),
-        ...dbEnvVars,
-      }),
+      titleRequest,
       cwd,
       executionUserId,
       undefined,
-      delivery.credentials
+      credentials
     );
   }
   return { providerKey, requestOptions, caps };
 }
 
 function resolveChatExecutionUser(
-  sender: ExecutionUser,
+  senderUserId: string | undefined,
   conversation: Conversation,
   conversationId: string
-): ExecutionUser {
-  // A named sender whose record could not be read is not the creator.
-  if (sender.userId || sender.userLookupError) return sender;
+): string | undefined {
+  if (senderUserId) return senderUserId;
   // Execution identity: the message sender when the adapter resolved one,
   // else the conversation creator (solo installs / legacy rows / surfaces
   // without auth). Sender-first mirrors the workflow executor, which
   // resolves prefs from the run starter — without it, a multi-user thread
   // would execute every turn on the creator's credentials (#1976).
-  if (conversation.user_id && isPerUserProviderKeysEnabled()) {
-    // No sender identity arrived with this turn while per-user credentials
-    // are active — the turn executes (and bills) as the conversation
-    // CREATOR. Distinguishes a degraded auth resolution from the normal
-    // solo-install path (where per-user keys are off and this stays silent).
+  if (conversation.user_id) {
+    // No sender identity arrived with this turn — it executes (and bills)
+    // with the conversation CREATOR's credentials.
     getLog().warn(
       { conversationId, fallbackUserId: conversation.user_id },
       'orchestrator.execution_identity_creator_fallback'
     );
   }
-  return { userId: conversation.user_id ?? undefined };
+  return conversation.user_id ?? undefined;
 }
 
 /**
@@ -444,15 +471,15 @@ function resolveChatExecutionUser(
  * preferences (the default provider and a tier), so preferences that cannot be used throw.
  */
 async function resolveChatProfile(
-  user: ExecutionUser,
+  userId: string | undefined,
   fallbackProvider: string,
   config: MergedConfig
 ): Promise<{
-  userAiPrefs: UserAiPrefs;
+  userAiPrefs: ChatAiPrefs;
   configuredProviderKey: string;
   aiProfile: ResolvedAiProfile;
 }> {
-  const userAiPrefs = await readExecutionUserAiPrefs(user);
+  const userAiPrefs = await loadUserAiPrefs({ getUserAiPrefs: requireUserAiPrefs }, userId);
   if (userAiPrefs instanceof UserAiPrefsError) throw userAiPrefs;
   const aiProfile = buildBaseAiProfile(userAiPrefs, {
     assistant: fallbackProvider,
@@ -521,18 +548,4 @@ async function loadChatCodebaseEnv(codebaseId: string | null): Promise<Record<st
     }
   }
   return dbEnvVars;
-}
-
-function refuseFailedChatCredential(
-  provider: string,
-  model: string | undefined,
-  failed: ReadonlyMap<string, CredentialFailure>
-): void {
-  // An unregistered provider fails where it is used; the credential check must not mask it.
-  if (failed.size === 0 || !isRegisteredProvider(provider)) return;
-  const vendor = getRegistration(provider).credentials.vendorFor(model);
-  const failure = vendor !== undefined ? failed.get(vendor) : undefined;
-  if (vendor !== undefined && failure !== undefined) {
-    throw new ConnectedCredentialUnavailableError(vendor, failure);
-  }
 }

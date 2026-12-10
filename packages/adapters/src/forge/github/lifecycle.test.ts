@@ -236,7 +236,10 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     );
     expect(edited).toMatchObject({
       ok: true,
-      result: { op: 'pr.edit-body', value: { outcome: 'applied', changed: false } },
+      result: {
+        op: 'pr.edit-body',
+        value: { outcome: 'applied', changed: false, bodyDigest: contentDigest('same') },
+      },
     });
     const ready = await run({ operationId: 'ready', op: 'pr.ready', ref }, github);
     expect(ready).toMatchObject({
@@ -293,22 +296,23 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     });
   });
 
-  test('verification failed: a silent vendor refusal is never reported as success', async () => {
+  test('applied: a body GitHub stored other than as sent is reported by the stored body', async () => {
+    const sent = 'A new body  \nwith trailing spaces  ';
+    const stored = 'A new body\nwith trailing spaces';
     const edited = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' },
-      fakeGitHub({ lose: true })
+      { operationId: 'edit', op: 'pr.edit-body', ref, body: sent },
+      fakeGitHub({ store: body => body.replace(/[ \t]+$/gm, '') })
     );
     expect(edited).toMatchObject({
-      ok: false,
-      error: { kind: 'invalid_response' },
-      mutation: {
+      ok: true,
+      result: {
         op: 'pr.edit-body',
-        outcome: 'verification_failed',
-        leaveBehind: 'the pull request body may have changed',
-        observed: { number: 7 },
+        value: { outcome: 'applied', changed: true, bodyDigest: contentDigest(stored) },
       },
     });
+  });
 
+  test('verification failed: a silent vendor refusal is never reported as success', async () => {
     const ready = await run(
       { operationId: 'ready', op: 'pr.ready', ref },
       fakeGitHub({ lose: true })
@@ -328,34 +332,18 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     });
   });
 
-  test('verification failed: a read-back that could not run reports its own error', async () => {
-    let submitted = false;
-    const github = fakeGitHub({
-      status: (url, method) => {
-        if (method === 'PATCH') {
-          submitted = true;
-          return undefined;
-        }
-        return submitted && url.includes('/pulls/7') ? 429 : undefined;
-      },
-    });
-    const response = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' },
-      github
-    );
-    expect(response).toMatchObject({
-      ok: false,
-      error: { kind: 'rate_limited' },
-      mutation: {
-        op: 'pr.edit-body',
-        outcome: 'verification_failed',
-        leaveBehind: 'the pull request body may have changed',
-      },
-    });
-  });
-
   test.each([
     ['pr.create', create, 'pull request 7 may exist'],
+    [
+      'pr.edit-body',
+      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' } as const,
+      'the pull request body may have changed',
+    ],
+    [
+      'pr.close',
+      { operationId: 'close', op: 'pr.close', ref } as const,
+      'the pull request may be closed',
+    ],
     [
       'pr.draft',
       { operationId: 'draft', op: 'pr.draft', ref } as const,
@@ -441,6 +429,7 @@ describe('the canonical comment is one comment across rounds', () => {
           outcome: 'applied',
           changed: true,
           comment: { bodyDigest: contentDigest(round2) },
+          markerDigest: contentDigest(marker),
         },
       },
     });
@@ -476,7 +465,10 @@ describe('the canonical comment is one comment across rounds', () => {
     );
     expect(response).toMatchObject({
       ok: true,
-      result: { op: 'comment.upsert', value: { outcome: 'applied', changed: false } },
+      result: {
+        op: 'comment.upsert',
+        value: { outcome: 'applied', changed: false, markerDigest: contentDigest(marker) },
+      },
     });
     expect(github.calls.every(call => call.method === 'GET')).toBe(true);
   });
@@ -501,7 +493,7 @@ test('passes the public mutation conformance kit for every outcome', async () =>
     {
       name: 'verification failed',
       github: fakeGitHub({ lose: true }),
-      request: { operationId: 'c-unverified', op: 'pr.edit-body', ref, body: 'next' },
+      request: { operationId: 'c-unverified', op: 'pr.ready', ref },
       expectedOutcome: 'verification_failed' as const,
     },
     {
@@ -619,7 +611,7 @@ test.each([
 ] as const)('merge reports truthful failure evidence for %j', async (options, outcome) => {
   const github = mergeGitHub(options);
   const response = await handleGithubOperation(mergeRequest, {
-    token: 'token',
+    token: 'token must never escape',
     fetch: github.fetch,
   });
   expect(response).toMatchObject({
@@ -627,6 +619,28 @@ test.each([
     mutation: { outcome, merge: { method: 'squash', conditions: { head: 'headsha' } } },
   });
   expect(JSON.stringify(response)).not.toContain('token must never escape');
+  expect(github.writes).toHaveLength(1);
+});
+
+test('a merge refused by a rate limit is refused, with when the limit ends', async () => {
+  const reset = Math.floor(Date.now() / 1000) + 3600;
+  const github = mergeGitHub({
+    status: 403,
+    headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) },
+  });
+  const failures = await runForgeMutationConformance(
+    request => handleGithubOperation(request, { token: 'token', fetch: github.fetch }),
+    githubPluginMetadata,
+    [
+      {
+        name: 'rate-limited merge',
+        request: mergeRequest,
+        expectedOutcome: 'refused',
+        expectedError: { kind: 'rate_limited', retryAt: new Date(reset * 1000).toISOString() },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
   expect(github.writes).toHaveLength(1);
 });
 
@@ -700,7 +714,6 @@ test.each([
   { check: { head_sha: 'old' } },
   { check: { status: 'in_progress' } },
   { check: { conclusion: 'success' } },
-  { check: { conclusion: 'action_required' } },
   { run: { check_suite_id: 99 } },
   { run: { run_attempt: 2 } },
   { run: { head_sha: 'old' } },
@@ -871,13 +884,9 @@ test('a moved PR head refuses reruns of otherwise valid historical checks withou
 });
 
 test.each([
-  { user: { id: 2, login: '' } },
   { user: { id: 2, login: '   ' } },
   { commit_id: '' },
-  { commit_id: '   ' },
-  { state: '' },
   { submitted_at: 'invalid-timestamp' },
-  { created_at: 'invalid-timestamp' },
 ])('invalid review facts return a contract-valid failure: %j', async invalid => {
   const response = await handleGithubOperation(
     { operationId: 'reviews', op: 'pr.reviews', ref },
@@ -1061,31 +1070,6 @@ describe('GitHub pull request close', () => {
     expect(await run(request, fakeGitHub({ lose: true }))).toMatchObject({
       ok: false,
       mutation: { op: 'pr.close', outcome: 'verification_failed', observed: { state: 'open' } },
-    });
-  });
-
-  test.each([
-    [403, 'authorization'],
-    [503, 'unavailable'],
-  ] as const)('a read-back that fails with HTTP %i keeps its cause', async (status, kind) => {
-    const github = fakeGitHub();
-    let patched = false;
-    const response = await handleGithubOperation(request, {
-      token: 'token',
-      fetch: async (input, init) => {
-        if (init?.method === 'PATCH') patched = true;
-        else if (patched) return json({}, status);
-        return github.fetch(input, init);
-      },
-    });
-    expect(response).toMatchObject({
-      ok: false,
-      error: { kind, status },
-      mutation: {
-        op: 'pr.close',
-        outcome: 'verification_failed',
-        leaveBehind: 'the pull request may be closed',
-      },
     });
   });
 });

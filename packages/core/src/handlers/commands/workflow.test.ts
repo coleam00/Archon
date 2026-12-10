@@ -3,11 +3,15 @@ import { providerRegistry } from '@archon/providers';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
+import { WORKFLOW_SUBCOMMANDS } from './workflow';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   operator,
   makeConversation,
   startRequest,
   spyDiscoverWorkflows,
+  spyGetCanonicalRepoPath,
+  spyIsWorktreePath,
   restoreSpies,
   stubWorkflowCodebase,
   baseConversation,
@@ -52,6 +56,19 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('1 workflow(s) failed to load');
         expect(result.message).toContain('broken.yaml');
         expect(result.message).toContain('YAML parse error');
+      });
+
+      test('ls is an alias for list', async () => {
+        spyDiscoverWorkflows.mockResolvedValueOnce({
+          workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
+          errors: [],
+        });
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow ls', operator);
+
+        expect(result.success).toBe(true);
+        expect(result.message).toContain('Available Workflows');
+        expect(result.message).toContain('assist');
       });
 
       test('should show only errors when no workflows loaded', async () => {
@@ -502,6 +519,35 @@ describe('CommandHandler', () => {
         expect(startRequest(result.workflow).force).toBeUndefined();
       });
 
+      test('startWorkflow resolves a worktree conversation from the canonical repository', async () => {
+        spyIsWorktreePath.mockResolvedValueOnce(true);
+        spyGetCanonicalRepoPath.mockResolvedValueOnce('/workspace/canonical');
+        spyDiscoverWorkflows.mockResolvedValueOnce({
+          workflows: [
+            makeTestWorkflowWithSource({
+              name: 'test-workflow',
+              worktree: { enabled: false },
+            }),
+          ],
+          errors: [],
+        });
+
+        const result = await startWorkflow(
+          conversationWithCodebase,
+          'test-workflow',
+          'continue',
+          false,
+          {}
+        );
+
+        expect(spyDiscoverWorkflows).toHaveBeenCalledWith(
+          '/workspace/canonical',
+          expect.any(Function),
+          providerRegistry
+        );
+        expect(startRequest(result.workflow).definition.worktree?.enabled).toBe(false);
+      });
+
       test('should return not-found when no codebase is configured', async () => {
         const result = await handleCommand(
           baseConversation,
@@ -533,6 +579,39 @@ describe('CommandHandler', () => {
         expect(result.message).toContain(
           '/workflow resume <id> - Resume a failed, paused or killed run'
         );
+      });
+
+      test('in CLI chat, the usage reply lists chat commands, not native routes', async () => {
+        const usage = await handleCommand(
+          conversationWithCodebase,
+          '/workflow',
+          operator,
+          CLI_WORKFLOW_SURFACE
+        );
+
+        expect(usage.message).toContain('/workflow cancel [id] - ');
+        expect(usage.message).toContain('/workflow reload - ');
+        expect(usage.message).not.toContain('archon workflow');
+      });
+
+      test('advertises exactly the verbs dispatch accepts, respond included', async () => {
+        const usage = await handleCommand(conversationWithCodebase, '/workflow', operator);
+        expect(usage.success).toBe(false);
+
+        const advertised = [...usage.message.matchAll(/\/workflow (\S+)/g)].map(m => m[1]);
+        const dispatched = WORKFLOW_SUBCOMMANDS.flatMap(s => [s.name, ...(s.aliases ?? [])]);
+        expect(advertised.sort()).toEqual([...dispatched].sort());
+        expect(advertised).toContain('respond');
+
+        // Each advertised verb reaches a handler rather than the usage reply.
+        for (const verb of advertised) {
+          const result = await handleCommand(
+            conversationWithCodebase,
+            `/workflow ${verb}`,
+            operator
+          );
+          expect(result.message).not.toBe(usage.message);
+        }
       });
     });
   });

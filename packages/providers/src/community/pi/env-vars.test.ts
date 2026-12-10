@@ -32,7 +32,7 @@ describe('Pi vendor env names', () => {
       runtime,
       'qwen-token-plan',
       authEnv({ QWEN_TOKEN_PLAN_API_KEY: 'legacy-key' }),
-      undefined
+      false
     );
     expect(setRuntimeApiKey.mock.calls).toEqual([['qwen-token-plan', 'legacy-key']]);
 
@@ -41,7 +41,7 @@ describe('Pi vendor env names', () => {
       runtime,
       'qwen-token-plan',
       authEnv({ QWEN_TOKEN_PLAN_TEAM_API_KEY: 'team-key' }),
-      undefined
+      false
     );
     expect(setRuntimeApiKey.mock.calls).toEqual([['qwen-token-plan', 'team-key']]);
   });
@@ -55,7 +55,7 @@ describe('Pi vendor env names', () => {
         QWEN_TOKEN_PLAN_TEAM_API_KEY: 'team-key',
         QWEN_TOKEN_PLAN_API_KEY: 'legacy-key',
       }),
-      undefined
+      false
     );
     expect(setRuntimeApiKey.mock.calls).toEqual([['qwen-token-plan', 'team-key']]);
   });
@@ -66,6 +66,6 @@ function authEnv(credentialEnv: Record<string, string>): PiAuthEnv {
     credentialEnv,
     credentialValues: Object.values(credentialEnv),
     protectedEnvKeys: undefined,
-    deliveredEnvKeys: [],
+    delivered: undefined,
   };
 }

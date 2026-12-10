@@ -1,6 +1,11 @@
+import type { Hold } from '@archon/workflows/schemas/hold';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
+  StartHeldError,
+  ResumeCheckoutHeldError,
+  ResumeCheckoutMissingError,
   ResumeCheckoutReleasedError,
+  ResumeOutcomeUnknownError,
   RunLimitError,
   WorkflowItemHeldError,
   WorkflowNotResumableError,
@@ -18,15 +23,24 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `not_resumable`: the run's status or record cannot continue. `restartCommand` is set when
  *   the refusal is final and the message ends with the command that starts the run again.
  * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
- * `live_owner`: the run's owner, or its root run's owner, answers on this host.
- * `owner_unreachable`: the recorded owner is on another host or user and cannot be asked.
+ * `live_owner`: the process that executes the run answers on this host.
+ * `owner_unreachable`: nobody here can tell whether the owner is gone: it is recorded on
+ *   another host or user, or its endpoint did not answer in time.
  * `already_continuing`: another process claimed the run first and is executing it.
  * `resource_busy`: the run's resource is full; `state` says what the run stays as.
  * `item_held`: another run of the same workflow holds the run's item.
+ * `checkout_held`: another run took the run's checkout after it failed.
  * `run_limit_full`: the install's run limit is full.
+ * `held`: holds keep the run (`holds`), and a failed run starts its work again only after they
+ *   are lifted or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run can only be restarted from its record.
+ *   `restartCommand` is the restart its message names: for a sub-run, its parent's.
+ * `checkout_missing`: the run's working path does not exist on this host, though no record
+ *   says it was removed. `restartCommand` as for `checkout_released`.
+ * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
+ *   only a resume by hand continues the run.
  */
 export type ResumeRefusal =
   | {
@@ -47,9 +61,13 @@ export type ResumeRefusal =
       state: ResumeRefusedState;
     }
   | { kind: 'item_held'; message: string; holderRunId: string }
+  | { kind: 'checkout_held'; message: string; holderRunId: string }
   | { kind: 'run_limit_full'; message: string }
+  | { kind: 'held'; message: string; holds: readonly Hold[] }
   | { kind: 'run_files_retired'; message: string }
-  | { kind: 'checkout_released'; gone: boolean; message: string };
+  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
+  | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
+  | { kind: 'outcome_unknown'; nodes: readonly string[]; message: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -93,11 +111,33 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
     };
   if (error instanceof WorkflowItemHeldError)
     return { kind: 'item_held', message: error.message, holderRunId: error.holderRunId };
+  if (error instanceof ResumeCheckoutHeldError)
+    return { kind: 'checkout_held', message: error.message, holderRunId: error.holderRunId };
   if (error instanceof RunLimitError) return { kind: 'run_limit_full', message: error.message };
+  if (error instanceof StartHeldError)
+    return {
+      kind: 'held',
+      message: `${error.message} The run stays failed; resume it once no hold keeps it (\`archon hold lift\` or \`archon hold allow\`).`,
+      holds: error.holds,
+    };
   if (error instanceof RunFilesRetiredError)
     return { kind: 'run_files_retired', message: error.message };
   if (error instanceof ResumeCheckoutReleasedError)
-    return { kind: 'checkout_released', gone: error.gone, message: error.message };
+    return {
+      kind: 'checkout_released',
+      gone: error.gone,
+      message: error.message,
+      restartCommand: error.restartCommand,
+    };
+  if (error instanceof ResumeCheckoutMissingError)
+    return {
+      kind: 'checkout_missing',
+      path: error.path,
+      message: error.message,
+      restartCommand: error.restartCommand,
+    };
+  if (error instanceof ResumeOutcomeUnknownError)
+    return { kind: 'outcome_unknown', nodes: error.nodes, message: error.message };
   return undefined;
 }
 

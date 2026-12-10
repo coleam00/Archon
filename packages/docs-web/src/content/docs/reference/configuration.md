@@ -50,7 +50,7 @@ Settings are loaded in this order (later overrides earlier):
 2. **Global Config** - `~/.archon/config.yaml`
 3. **Repo Config** - `.archon/config.yaml` in repository
 4. **Environment Variables** - Process-level overrides
-5. **Per-user AI preferences** - Personal assistant, tiers, and aliases for the acting user
+5. **Per-user AI preferences** - Personal tiers and aliases for the acting user, and a personal default assistant for chat and, when it is `claude` or `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant. A workflow node never takes its provider from the personal default directly: when it, its workflow and the run config give none, it uses the default from layers 1 to 4
 6. **Run config** - Sparse content selected for one fresh run
 7. **Explicit run model bindings** - Repeatable `--model` or HTTP `tiers`/`aliases`, per named binding
 
@@ -110,7 +110,7 @@ streaming:
   github: batch
 
 # Chat routes for attention notices (global config only). The platform must be an
-# installed chat plugin that declares the attentionNotices capability; destination is
+# loaded chat plugin that declares the attentionNotices capability; destination is
 # passed to the plugin unchanged. Route ids (platform:destination) appear in /api/health.
 # attentionNotices:
 #   - platform: slack
@@ -127,10 +127,24 @@ streaming:
 #       keys:
 #         - { prefix: 'issue-', kind: issue }
 
+# GitHub App mode (global config only): a token covers its own repository only. List
+# other repositories a project's runs may reach, by owner/repo or, for a folder project,
+# _folder/<slug>; owner/* is every repository the App can
+# reach on that owner. See "What a run's token can reach" in the GitHub App guide.
+# githubApp:
+#   tokenRepositories:
+#     acme/factory: [acme/widgets, acme/docs]
+#     acme/tools: [acme/*, partner/api]
+#     _folder/services: [acme/api]   # a folder project reaches only its list
+# A run of a listed folder project reaches GitHub over git only through Archon, for its
+# list: its commands clear your own keychain or `gh auth git-credential` login for GitHub
+# URLs (nothing is written to disk; other hosts are untouched) and get no GH_TOKEN.
+
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
 # Repository config cannot change this limit.
-# Nonnumeric env values such as abc are ignored; 5abc is parsed as 5.
+# MAX_CONCURRENT_CONVERSATIONS must be a positive whole number, like this key;
+# any other value, including an empty assignment, stops startup with an error naming it.
 # Copied/generated .env files set MAX_CONCURRENT_CONVERSATIONS=10.
 # Remove or comment out that assignment to use the YAML limit.
 concurrency:
@@ -168,7 +182,9 @@ tiers:
 
 # Model aliases — custom refs. Project workflows can name one directly; a bundled
 # workflow names one in a preference list that ends in a tier, such as the SDLC pack's
-# '@implementer' or '@reviewer', so an unset alias falls back to that tier.
+# '@implementer' or '@reviewer', so an unset alias falls back to that tier. A name is
+# '@' followed by a name; a tier name or '@' alone is refused when a run, dry run or
+# validate builds its model profile.
 aliases:
   '@reasoning': { provider: claude, model: opus, effort: max }
 
@@ -217,16 +233,44 @@ Archon logs each warning once per process, as the `config.keys_ignored` event wi
 | Key | `~/.archon/config.yaml` | `.archon/config.yaml` |
 | --- | --- | --- |
 | `assistants`, `aliases`, `tiers`, `workflows`, `container` | yes | yes |
-| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `retention`, `concurrency`, `forge` | yes | no (warning) |
+| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `githubApp`, `retention`, `concurrency`, `chat`, `forge` | yes | no (warning) |
 | `worktree` | `linkFiles` only (other keys warn) | yes |
 | `assistant`, `commands`, `docs`, `env`, `recommendedWorkflows`, `defaults` | no (warning) | yes |
+
+## Run a chat plugin from a command
+
+`chat.plugins` in `~/.archon/config.yaml` loads a chat plugin without installing it, for example one you are [writing](/contributing/writing-a-chat-plugin/):
+
+```yaml
+chat:
+  plugins:
+    - plugin: example
+      command: /absolute/path/to/bun
+      args: [--no-env-file, /absolute/path/to/plugin/src/main.ts]
+```
+
+- `plugin`: the id in the plugin's descriptor.
+- `command`: the absolute path of an executable. On Windows it must be an `.exe` file.
+- `args`: optional arguments.
+
+An entry runs its command as the user the server runs as, with the server's environment. That is why only the global config can hold one: a repository's `.archon/config.yaml` is never read for it.
+
+When the server starts, it runs each entry once to read the descriptor, then runs the plugin like an installed one. Changes take effect at the next start. A problem shows in one of two places:
+
+- **Refused entry.** The entry is not valid, the plugin does not answer `initialize` or has another id, or an installed plugin, an earlier entry or Archon itself already uses the id. The server never starts the plugin. It logs `Chat plugin not loaded` with the file, the entry and the reason, and `GET /api/health` does not list the plugin. `archon doctor` and `archon plugin list` show the problems that need no start: an invalid entry and an id already in use.
+- **Plugin that fails after it loads.** The plugin passed the check above but stopped when it connected, for example because a setting it needs is missing. The server logs `chat.plugin.failed` with the plugin's id and `configSource`, the file and entry. `GET /api/health` lists it as `Chat: <id> (failed)`, or as `(starting)` while it retries.
+
+The server's other chat plugins keep running in both cases. `archon plugin list` and `archon doctor` show each entry with its command, never its arguments.
+
+CLI commands do not start chat plugins, so CLI cleanup keeps the workspaces of a platform loaded this way. The server applies the plugin's own retention policy.
 
 ## Provider concurrency caps
 
 `concurrency.providers.<provider-id>: N` limits how many attempts against that provider run at once across every Archon process sharing this database: server, CLI, detached runs, chat, and title generation. There are no default database-wide caps. A provider without an entry has no admission cap unless Pi has `assistants.pi.maxConcurrent` configured. For Pi, the stricter of `concurrency.providers.pi` and `assistants.pi.maxConcurrent` applies, and this admission is the only cap that enforces either. Both are read from `~/.archon/config.yaml` at every attempt, so a changed value takes effect without a restart. A repository `.archon/config.yaml` that sets `assistants.pi.maxConcurrent` fails to load, naming the file and key and directing the operator to `~/.archon/config.yaml`, whatever the value. Repository `concurrency.providers` does not apply a cap. Set a cap only when the provider cannot take more, such as a local model on one GPU or an account with a hard concurrency limit.
 
 - **Attempts, not runs.** One attempt holds one slot from the moment the provider starts until its stream has closed. Retry backoff between attempts holds no slot. A rate limit is retried with backoff as before; it never lowers the cap.
-- **Waiting.** An attempt that finds the cap full waits and checks again about once a second. Waiting attempts are not queued among themselves: the first check after a slot frees takes it. A slot counts as free once its release commits, wherever the release runs, so a check that overlaps the release can find the slot still full and wait for its next check while a later check takes the slot. Cancelling the run stops the wait without starting the attempt. Time spent waiting for a slot does not count toward the node's `idle_timeout`.
+- **Waiting.** An attempt that finds the cap full waits and checks again about once a second. Waiting attempts are not queued among themselves: the first check after a slot frees takes it. A slot counts as free once its release commits, wherever the release runs, so a check that overlaps the release can find the slot still full and wait for its next check while a later check takes the slot. Cancelling the run stops the wait without starting the attempt, also when the cancel lands while a slot is being taken: the slot is given straight back. Time spent waiting for a slot does not count toward the node's `idle_timeout`.
+- **Seeing a wait.** An attempt that has to wait records a `provider_slot_wait` event on its node: `waiting` when the wait starts, then `admitted` when it takes a slot, with the provider, the cap and the attempt id. An attempt that finds a free slot records nothing. While the node waits, run listings name it in `queued_nodes`, `archon workflow status` and `archon workflow runs` show it as `<node> (waiting for a <provider> slot)`, and the console shows it the same way. Retry backoff, quota continuation and workflow waits are not slot waits and hold no slot.
 - **Changes apply immediately.** The cap is re-read on every admission check, including by attempts already waiting. Lowering it blocks new attempts until enough running ones finish; running attempts are never cancelled.
 - **Strict.** A value that is not a positive integer fails the config load, naming the key, like any other wrong value. A key that is not a registered provider ID, or a config file that does not load, refuses every provider attempt with an error naming the problem, instead of silently running uncapped. Which providers are registered depends on the host, so loading a file with such a key is not refused; admission and settings writes refuse it, and a write leaves the file unchanged, including an edit to another setting while the file already holds one.
 - **Process loss.** A slot belongs to the process that took it. When that process dies, the next admission on the same host releases the slot. A holder from another host is never released by time or guesswork: list it with `archon ai capacity` and, once you have verified that process is gone, release it with `archon ai capacity release <attempt-id>`. Hosts that share one PostgreSQL database need distinct hostnames. A recreated Docker container gets a new hostname unless the compose service sets `hostname:`, so holders left by the old container need an explicit release.
@@ -235,6 +279,8 @@ Archon logs each warning once per process, as the `config.keys_ignored` event wi
 
 `concurrency.resources.<resource>: N` sets how many runs may hold a resource at once, for a workflow that declares `resource:` and for trigger bindings. It wins over the capacity a start declares (a binding's `capacity`, or a workflow's `resource: { name, capacity }` for a hand start or a binding that sets none), which wins over the engine default of 1. Admission re-reads it at every start, drain and resume, so a change applies to the next admission, and lowering it never ends a run that holds a slot. A value that is not a positive integer, or a config file that cannot be parsed, refuses resource admissions with an error naming the problem. See [Choose a resource, capacity, and overlap policy](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy).
 
+This is where a machine's own number for a pack's resource belongs, such as more check runs at once on a larger machine: the pack's trigger files then stay exactly what [`pack bindings --apply`](/reference/cli/#apply-a-packs-bindings) writes. A key is the slot name `pack graph` shows; a name that no binding or workflow uses is accepted and never applies, and nothing reports it.
+
 ## Run limit
 
 `concurrency.runs: N` sets how many run trees the install executes at once, whatever their workflow, resource, binding or project. A run tree is a top-level run with its `workflow:` sub-runs. Without the setting there is no limit. Set it to what the machine can carry: a resource's capacity limits one stage, and only this number limits the machine.
@@ -242,7 +288,7 @@ Archon logs each warning once per process, as the `config.keys_ignored` event wi
 - **What counts.** A tree counts once, from its top-level run's admission until every run in it has ended (completed, failed or cancelled), whatever its runs are doing: pending, running, paused or resumed. A run with a sub-run that has not ended cannot be deleted, by hand or by `workflow cleanup`, so deleting a finished parent does not split its tree. The check is not atomic with a sub-run that starts or resumes in the same instant on PostgreSQL; one that does can lose its parent, and its tree is then miscounted until it ends. Nothing inside a tree can free or lose its place, so a sub-run is created, starts, continues or resumes inside its tree's place on any resource, and a paused top-level run resumes without asking for room. A pending start that nothing admitted yet does not count: a queued or skipped bound start, or a hand start before its claim. A sub-run created, or recovered from an engine cancel, after every run in its tree has ended needs room like a new start, so a late child cannot revive a tree whose place went to another; while the limit is full its creation or recovery fails, and the parent's node reports the run limit.
 - **Paused trees keep their place.** A tree paused at an approval gate or a wait still counts, so paused trees can fill the limit overnight. Abandon or cancel a tree you will not continue (`archon workflow abandon`, `archon workflow cancel`) to free its place. A run whose process died also keeps its tree counted until it is resumed or abandoned, because Archon cannot tell it from a run that is still working.
 - **Hand starts count.** `archon workflow run`, chat, API and web starts need room when they are claimed, or at resource admission when their workflow declares `resource:`. A hand start waits in the process that started it, prints `Waiting for the run limit`, and starts when a tree ends; with `--no-wait` it is refused.
-- **With resource capacity.** A start needs a free slot on its resource and room under the limit, decided in one admission. The limit is asked only when the resource would admit the start, so a start never holds a slot while it waits for the other. A binding's `overlap` acts on the limit as on its resource: under `queue` a start the limit holds back queues, and under `skip` it is skipped, like a start its resource refuses.
+- **With resource capacity.** A start needs a free slot on its resource and room under the limit, decided in one admission. The limit is asked only when the resource would admit the start, so a start never holds a slot while it waits for the other. A binding's `overlap` acts on the limit as on its resource: under `queue` a start the limit holds back queues, and under `skip` it is skipped, like a start its resource refuses. The limit is decided last everywhere: a start, claim or resume that its item, its checkout or its resource also holds is told about that, not the limit.
 - **Waiting.** A queued start is admitted by the next drain of its host after a tree ends: the server's scheduler pass, the ending process's own trigger host, or a scheduled trigger pass. A resume of a failed run needs room like a new start; while the limit is full it is refused and the run stays failed. [`workflow runs --item`](/reference/cli/#workflow-runs) and [`trigger list`](/reference/cli/#trigger) say when a queued start waits only for the limit: the next drain of its host would admit it on its resource, counting what that drain admits ahead of it on every resource, and the limit's room goes to those older starts.
 - **Queue order.** A trigger host's queued starts take room in the order they queued, across resources: a drain admits them oldest first, and a new start of that host waits behind its older runnable starts, even when there is room for both. Starts of an item with [priority](/reference/cli/#workflow-priority) go first: a drain considers them before every ordinary queued start of the host, oldest first among themselves, and a new one waits only behind older priority starts. A priority start whose checkout or item another run holds is passed over like any held start, so runnable ordinary starts can take a free slot meanwhile. A slot already held is never taken. A hand start, and a start of another trigger host, does not wait for them: it takes room that is free when it asks, so it can pass an older queued start. That keeps a queue on a host that never drains from blocking hand starts, as resource capacity already treats other hosts. A hand start asks about once a second. Waiting hand starts are not queued among themselves: the first check after a slot frees takes it. A slot counts as free once its release commits, wherever the release runs, so a check that overlaps the release can find the slot still full and wait for its next check while a later check takes the slot.
 - **Changes apply immediately.** The number is re-read at every admission. Lowering it never stops a run; new starts wait until enough trees end.
@@ -515,7 +561,7 @@ A start is refused, naming the files or the ref, when:
 
 These runs read their definitions as they are instead:
 
-- **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose.
+- **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose. A binding's checks (`archon trigger check`, `archon pack bindings`, and the check a run gets before it starts) read the same copy its start does.
 - **An explicit source** (`--workflow-source`, a binding's `launch.discoveryCwd`) reads its workflows, commands and scripts from that directory, and `.archon/config.yaml` from the launch checkout. Name the checkout itself this way to run its committed branch changes.
 - **Adopting a run's worktree or branch** reads that worktree or branch.
 
@@ -533,7 +579,7 @@ A path given as an input, such as a policy file, is not a definition: an agent r
 
 Some repo settings are read at launch from fixed places rather than the launch checkout:
 
-- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is, when Archon finds the base branch and when it creates the worktree. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
+- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is when Archon finds the base branch. A run whose definitions came from the base branch creates its worktree with the `worktree` settings of those definitions, the config the run records, so a setup command changed on the base applies without pulling the checkout. Other runs create it with the registered checkout's. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
 - **Workflow-source settings** (`defaults.loadDefaultWorkflows`, `defaults.loadDefaultCommands`, `commands.folder`) are read from the run's definitions when it captures its source (the base branch with local changes, the checkout, or `--workflow-source`), and are recorded with that capture.
 
 To change the configuration a run uses:
@@ -548,9 +594,9 @@ To change the configuration a run uses:
 
 Each command has a timeout of `worktree.postCreateTimeout` milliseconds (default `300000`) and receives empty stdin. POSIX setup has no controlling terminal, so commands cannot prompt through `/dev/tty`. On macOS and Linux each command owns a process group. Archon ends the whole group at the timeout, when the command exits (success included), or when its owning Archon process ends, including Ctrl-C, detached-owner cancel/abandon, server exit, and SIGKILL. Background jobs in that group are ended too. Archon confirms the group is gone before completing setup or reporting failure for rollback. A process that starts its own session or group (`setsid`, a daemon), or a service started outside the group (`docker compose up -d`), escapes this cleanup. Use setup to provision a checkout, not to leave a server running.
 
-On Windows the timeout uses `taskkill /T /F` to end the tree still attached to the command at that moment. Descendants whose parent already exited can be missed, and command exit does not end background jobs. Redirect their output so they do not hold setup's output pipes open. Windows owner-stop paths retain their existing tree/console behavior; there is no POSIX stdin lifeline.
+On Windows the timeout reads the process table and ends the command and every descendant, including one whose parent already exited, each identified by its process ID and creation time; it fails setup when one cannot be ended. Command exit does not end background jobs. Redirect their output so they do not hold setup's output pipes open. Windows owner-stop paths retain their existing tree/console behavior.
 
-The first nonzero exit, timeout, spawn error, unconfirmed group termination, or audit-write failure aborts creation. The error includes the command and captured output with known credentials redacted. Cleanup removes only a clean checkout owned by this attempt; installer output or other changes may leave it locked. Inspect the reported path before unlocking or removing it. A worktree does not sandbox commands or undo external side effects. Cooperative cancel while a foreground or server owner remains alive does not interrupt setup. Cancel refuses a pending run whose setup a process on this machine is running; it cannot see setup running on another machine that shares the database (see [`workflow cancel`](/reference/cli/#workflow-cancel)).
+The first nonzero exit, timeout, spawn error, unconfirmed group termination, or audit-write failure aborts creation. The error includes the command and captured output with known credentials redacted. Cleanup removes only a clean checkout owned by this attempt; installer output or other changes may leave it locked. Inspect the reported path before unlocking or removing it. A worktree does not sandbox commands or undo external side effects. Cooperative cancel while a foreground or server owner remains alive does not interrupt setup. Cancel refuses a pending run whose setup a process on this machine is running (a run that has finished setup and waits for its turn can be cancelled); it cannot see setup running on another machine that shares the database (see [`workflow cancel`](/reference/cli/#workflow-cancel)).
 
 Setup uses the same host subprocess environment as `bash:` nodes: the cleaned host environment plus effective run configuration and managed project variables. Project variables override file-config values; run credential restrictions remain in force. Archon does not automatically load the target repository's `.env`, including one copied by `copyFiles`. A setup script can explicitly source it.
 
@@ -578,6 +624,8 @@ worktree:
 
 Copy only gitignored files this way. Copying a **tracked** file overwrites the version the worktree checked out, so if the two differ the worktree starts with an uncommitted change in its `git status`, and an agent that commits everything commits it too. Listing all of `.archon` has the same effect on its tracked workflows, commands, and scripts.
 
+A copy of an untracked file the repository does not ignore shows in the worktree's `git status` as untracked. When Archon creates the worktree it records each such copy it wrote (a copy through a symlinked source included), with a hash of its contents. Merged cleanup (`archon isolation cleanup --merged` and the scheduled sweep) does not count a recorded copy as uncommitted work while it is unchanged: once no open pull request keeps the worktree, Git removes the worktree with the copies in it. A copy edited after it was copied, including by a `postCreate` command, keeps the worktree, as does any file the copy did not write. So does a submodule or an index flag that can hide changes (skip-worktree, assume-unchanged), and a locked worktree is refused as before. Changing the file in the main checkout later changes neither result. Every other removal (`archon complete`, completed-run release, stale cleanup) still counts every untracked file as work, and so does merged cleanup for a worktree created before this record existed.
+
 You do **not** need this for workflows, commands, scripts, or `.archon/config.yaml`. A run reads them from the base branch with the launch checkout's uncommitted and gitignored files on top, and captures them outside the worktree, so they apply without copying. A `.env` file under those paths is not captured. See [Where a run reads `.archon/config.yaml`](#where-a-run-reads-archonconfigyaml).
 
 **Workflow source no longer travels through the worktree.** When a run starts, Archon freezes the workflow's own `.archon/workflows`, `.archon/commands`, and `.archon/scripts` — plus your home-scoped `~/.archon/` source, so a statically included global workflow is frozen too — into a separate source capture beside that run's artifacts, at `~/.archon/workspaces/<project>/workflow-source/runs/<run-id>/`. It resolves frozen source from there throughout the run; `$ARTIFACTS_DIR` remains the output channel. See [workflow source capture](/reference/cli/#running-a-workflow-from-another-checkout). Three consequences:
@@ -603,6 +651,7 @@ worktree:
 
 - Each entry is a path (file or directory) relative to the repo root — source and destination are always identical. No rename syntax.
 - A blank entry fails the config load, naming its position, such as `worktree.copyFiles.1`.
+- An entry that names the repository root itself, such as `.` or `./`, fails the config load, naming its position: it would copy the whole repository, `.env` included. One that comes back to the root through its parent, such as `../<checkout name>`, fails worktree creation the same way, before any git work. List the files or directories instead.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.
@@ -635,11 +684,11 @@ worktree:
 - A path that already exists in the new worktree (a checked-out path, an earlier link) is left as it is and logged.
 - Links are made after `copyFiles` and before `postCreate`, so setup commands write through them.
 - Per-entry failures and path-traversal attempts are logged and skipped; worktree creation goes on, as with `copyFiles`.
-- A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string. Either mistake fails config loading with an error naming the config file.
+- A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string that does not name the repository root itself (`.`). In the project's `.archon/config.yaml`, any of these mistakes fails config loading with an error naming the config file.
 - Destroying a worktree removes the link, not the canonical content.
 - Windows refuses `linkFiles`: worktree creation fails with an error that says so, before any git work. Without elevated rights the only directory link Windows offers is a junction, and Git for Windows treats a junction as a real directory, so `git worktree remove` or a `git clean -fdx` in the worktree would walk into it and delete the shared content in the canonical repo. Use `copyFiles` there, or set `linkFiles: []` in the project to turn off a global list.
 
-`linkFiles` is the one `worktree.*` key that can also be set install-wide in `~/.archon/config.yaml`, for a cache that every project keeps at the same path. A project that sets `worktree.linkFiles` in its own `.archon/config.yaml` replaces the global list rather than adding to it; `linkFiles: []` turns linking off for that project. When the global list overlaps a path the project lists in `copyFiles`, worktree creation fails and the error names both files. `linkFiles` applies to worktree isolation only; container isolation does not use it.
+`linkFiles` is the one `worktree.*` key that can also be set install-wide in `~/.archon/config.yaml`, for a cache that every project keeps at the same path. A project that sets `worktree.linkFiles` in its own `.archon/config.yaml` replaces the global list rather than adding to it; `linkFiles: []` turns linking off for that project. Loading the global file does not run these checks on its list. When a project inherits a global list that overlaps a path it lists in `copyFiles`, or that holds an entry naming the repository root, worktree creation fails and the error names both files. `linkFiles` applies to worktree isolation only; container isolation does not use it.
 
 **Defaults behavior:** The app's bundled default commands and workflows are loaded at runtime and merged with repo-specific ones. Repo commands/workflows override app defaults by name. Set `defaults.loadDefaultCommands: false` or `defaults.loadDefaultWorkflows: false` to disable runtime loading.
 
@@ -757,13 +806,12 @@ Environment variables override all other configuration. They are organized by ca
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `CLAUDE_USE_GLOBAL_AUTH` | Startup-check marker: `true` tells the server you rely on a `claude /login` session. Claude Code never reads it. | Set to `true` by the server at startup when no token or key is set, unless `TOKEN_ENCRYPTION_KEY` is set |
 | `CLAUDE_CODE_OAUTH_TOKEN` | OAuth token from `claude setup-token` | -- |
 | `CLAUDE_API_KEY` | Anthropic API key. Passed to Claude Code as `ANTHROPIC_API_KEY` when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set | -- |
 | `TITLE_GENERATION_MODEL` | Lightweight model for generating conversation titles | SDK default |
 | `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS` | Timeout (ms) before Claude subprocess is considered hung (throws with diagnostic log) | `60000` |
 
-Claude Code uses a token or key from its environment when one is set, and its own `claude /login` session otherwise, whatever `CLAUDE_USE_GLOBAL_AUTH` says. A fresh Docker container has no login session, so set a token or key there.
+Claude Code uses a token or key from its environment when one is set, and its own `claude /login` session otherwise. A fresh Docker container has no login session, so set a token or key there.
 
 ### AI Providers -- Codex
 
@@ -790,8 +838,8 @@ These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | Required with `WEBHOOK_SECRET` to activate the GitHub adapter in PAT mode. Used for adapter API calls, cloning and forge credentials when `GH_TOKEN` is unset or empty. | -- |
-| `GH_TOKEN` | Preferred token for adapter API calls in PAT mode, cloning, forge credentials and the GitHub CLI. Takes precedence over `GITHUB_TOKEN`; does not activate the adapter by itself. | -- |
+| `GITHUB_TOKEN` | With `WEBHOOK_SECRET`, activates the GitHub adapter in PAT mode. Used for adapter API calls, cloning and forge credentials when `GH_TOKEN` is unset or empty. Archon refuses to start when it is set next to GitHub App credentials. | -- |
+| `GH_TOKEN` | Preferred token for adapter API calls in PAT mode, cloning, forge credentials and the GitHub CLI. Takes precedence over `GITHUB_TOKEN`, and with `WEBHOOK_SECRET` activates the GitHub adapter in PAT mode. Archon refuses to start when it is set next to GitHub App credentials. | -- |
 | `GITHUB_URL` | Base URL of a GitHub Enterprise Server (e.g. `https://github.example.com`). The adapter and the GitHub App call `<GITHUB_URL>/api/v3`, and HTTPS clones with this exact scheme, host and port use `GH_TOKEN`/`GITHUB_TOKEN` (or the App's installation token in App mode). A value that is not a bare `http(s)://host[:port]` URL fails startup. See [GitHub Enterprise Server](/adapters/github/#github-enterprise-server). | github.com |
 | `WEBHOOK_SECRET` | HMAC SHA-256 secret for GitHub webhook signature verification | -- |
 | `GITHUB_ALLOWED_USERS` | Comma-separated GitHub usernames for whitelist (case-insensitive) | Open access |
@@ -840,6 +888,7 @@ Signup uses email + password (no email verification by default). **Signup postur
 | `WEB_UI_ORIGIN` | CORS origin for API routes (restrict when exposing publicly) | `*` (allow all) |
 | `WEB_UI_DEV` | When set, skip serving static frontend (Vite dev server used instead) | -- |
 | `ARCHON_BASE_PATH` | Path prefix the UI is published under by a reverse proxy that strips it before forwarding, e.g. `/tools/archon`. See [Serving under a path prefix](/deployment/reverse-proxy/#serving-under-a-path-prefix) | -- (served at the root) |
+| `ARCHON_PUBLIC_URL` | The console's public URL, including any `ARCHON_BASE_PATH` prefix, e.g. `https://archon.example.com/tools/archon`. When set, a workflow's start notice and its result in chat link the run at `<url>/console/r/<run-id>`. Unset, the start notice says there is no console link and how to add one. A value that is not an http(s) URL fails the start | -- (no link) |
 
 ### Worktree Management
 
@@ -1062,7 +1111,7 @@ SLACK_STREAMING_MODE=batch
 | `autoResumeOnQuotaReset` | `true` | Wait until the reset instead of failing when a provider reports that its usage or credit limit is used up and when it resets, or when a rate limit outlasts its retries. `false` fails the run in both cases |
 | `quotaFallbackDelayMs`, `quotaMaxAttempts`, `quotaDeadlineMs` | — | Deprecated and have no effect. They still parse, so an older config or a persisted run config stays readable, and loading one logs a deprecation warning |
 
-Tool-call attention leaves the run and node running. It never kills, fails, cancels, pauses, retries, or resumes work. `workflow wait`, `workflow status`, and the console show the affected node, provider, tool, provider title or command, and duration. Providers that declare reported background work also receive advisories for subtasks with no open parent tool, using their task type and description. Subtasks retain their timing when their parent tool completes. A subtask's running update renews its progress; its terminal status clears its advisory. A tool's terminal update clears its advisory; a correlated subtask update renews only its parent tool and clears its advisory until the threshold passes again. Unrelated text or tool events do not count as that tool's progress. Leaving running state hides the advisory, and resume clears old descriptors.
+Tool-call attention leaves the run and node running. It never kills, fails, cancels, pauses, retries, or resumes work. `workflow attention` lists it as a `stalled` item, and `workflow wait`, `workflow status`, and the console show the affected node, provider, tool, provider title or command, and duration. Providers that declare reported background work also receive advisories for subtasks with no open parent tool, using their task type and description. Subtasks retain their timing when their parent tool completes. A subtask's running update renews its progress; its terminal status clears its advisory. A tool's terminal update clears its advisory; a correlated subtask update renews only its parent tool and clears its advisory until the threshold passes again. Unrelated text or tool events do not count as that tool's progress. Leaving running state hides the advisory, and resume clears old descriptors.
 
 Before a stall is left to the operator, the engine asks the agent. When a node attempt's stream has a stall raised, the engine writes one short message into the same live session: how long the open work has shown no progress and which tool call or background task is open. The message gives no instruction about the work; an agent that is waiting on purpose can say so and keep waiting. The engine never ends or interrupts the call. It sends at most `stallMessageLimit` messages per node attempt (a loop node counts per iteration attempt), at least one threshold apart; after that the stall stays in attention for `workflow end-turn` or `cancel`. Each message is a `stall_message` run event marked `sender: engine` and a row in the run's transcript, so `workflow logs` prints it with the text the engine handed to the provider. `workflow status` shows the latest one under the run, and it is logged as `workflow.stall_message_sent`. These record that the engine handed the message to the provider; a provider that then refuses it reports a `turn_message.refused` warning, and the run records a second `stall_message` with `sent: false, reason: provider_refused` and the provider's error, which `status` and `logs` show in its place.
 
@@ -1070,13 +1119,15 @@ The agent reads the message at its next step, not inside a running tool call. Cl
 
 The threshold follows the same global, repository, and run-scoped `workflows` layering; `stallMessageLimit` follows only the global and repository layers, because a run's own config is stored with the run and older binaries refuse a key they do not know. It is an operator policy, not a workflow YAML field. Even with publication disabled, open tools and reported live subtasks suspend the silence watchdog before a result. After a result, silence counts toward the node's `idle_timeout` while waiting for settlement, even if work remains live. The node can time out before the attention threshold. A new running wake turn or newly started tool or subtask restores live-work protection until its next result. Streams without live work retain their idle timeout.
 
-Attention stores only ids, timestamps, and bounded display fields. It never copies raw tool inputs, outputs, assistant messages, or reasoning from provider transcripts. Commands are redacted against known credentials from the effective environment and protected credential values, including file-delivered credentials. Arbitrary secrets unknown to Archon cannot be discovered by that redaction.
+Attention stores only ids, timestamps, and bounded display fields. It never copies raw tool inputs, outputs, assistant messages, or reasoning from provider transcripts. Commands are redacted against known credentials from the effective environment and protected credential values, including the tokens inside a delivered subscription grant. Arbitrary secrets unknown to Archon cannot be discovered by that redaction.
 
 This policy is separate from per-node `retry:`. Quota exhaustion is terminal for the current attempt, because retrying in the same provider window only repeats the failure. When the attempt fails this way and the provider reported when the limit resets, the run does not fail. It pauses in a durable wait until that time, and a continuation host continues it once: `archon serve`, `archon workflow wake`, or the CLI process that started the run. The nodes that hit the limit run again. If they hit a limit again, the run waits again, until the new reset. `workflow status`, `workflow get`, the attention queue (item kind `usage_limit`) and the console show the wait with its node and reset time. Cancel or abandon the run to stop it.
 
 The run waits only when every node that failed in that pass hit a usage limit with a reported reset, or a rate limit (below), and the latest of those deadlines is still ahead. This also applies to failed descendants inside loop groups and fan-outs. A node that failed downstream of another failed node, such as an `all_done` node reading a limited node's output, does not prevent the wait, whatever its own error was; it runs again when the run continues, and if it then fails after its upstream succeeded, that failure fails the run. A usage limit whose reset has already passed does not prevent waiting for another node's later deadline: when the run continues, both failed nodes retry. Any other failure, a usage limit without a reset time, or no deadline still ahead fails the run as before. Archon never guesses when a usage limit resets. A container run also fails, because the continuation host cannot continue one; resume it by hand.
 
 A rate limit (`rate_limited`, such as HTTP 429) that still refuses a node after its retries takes the same wait. Its deadline is the provider's reset when the failure reports one that is still ahead; otherwise Archon waits a computed backoff of 5 to 15 minutes, jittered so runs limited together do not retry together. Resume the run to try sooner.
+
+While a run waits for a provider's usage limit or rate limit, a new trigger start whose workflow invokes that provider is held at admission, before it gets a run, a worktree or a branch: it could only pause on the same limit. The provider is the one the waiting node's failure was bound to, or for a loop group the one its forwarded body failure was bound to; a wait owned by a composed fan-out names none, and holds no start. The start is queued in its place, whatever its binding's `overlap`, since the limit passes by itself at a recorded time, and the first drain after the reset decides it again in queue order, where anything else that holds a start, such as a full resource, still applies. [`trigger inspect`](/reference/cli/#trigger) and [`workflow attention`](/getting-started/operate/) (`usage_limited_start`) name the provider, its reset time and the waiting run. A start on another provider is admitted as before, and a start by hand (`workflow run`, a chat or API start) is never held for it. The paused run keeps its own place; see [Starts on a provider waiting for a usage limit](/guides/workflow-triggers/#starts-on-a-provider-waiting-for-a-usage-limit).
 
 Only a provider's typed failure class starts the wait; the engine never reads the error text for it. Claude reports a `quota_exhausted` failure, with the reset time, when its subscription window rejects a request or its credit balance runs out. Codex reports `quota_exhausted` when its usage limit is reached, with the reset time of the usage window that is full. Pi does not: its SDK passes Archon only the error text, with no limit signal or reset time. The Pi adapter derives a class from the HTTP status at the start of that text when the SDK writes one there (see [Error classification](/reference/workflow-language/#error-classification)). A Pi usage limit whose text starts with 429 is therefore a `rate_limited` failure, which takes the rate-limit wait above under the same conditions, rather than a `quota_exhausted` one with a reset to wait for. A Pi failure whose text starts any other way, such as a Google error that starts with its JSON body, is `unknown` and does not wait. No other provider reports a structured quota signal.
 
@@ -1106,27 +1157,23 @@ MAX_CONCURRENT_CONVERSATIONS=10  # Default: 10
 
 ---
 
-## Health Check Endpoints
+## Health Check Endpoint
 
-The application exposes health check endpoints for monitoring:
+`GET /api/health` is the health check for monitoring. It is public, so it needs no credentials:
 
-**Basic Health Check:**
 ```bash
-curl http://localhost:3090/health
+curl http://localhost:3090/api/health
 ```
-Returns: `{"status":"ok"}`
 
-**Database Connectivity:**
-```bash
-curl http://localhost:3090/health/db
-```
-Returns: `{"status":"ok","database":"connected"}`
+It returns `"status":"ok"` and a `concurrency` object:
 
-**Concurrency Status:**
-```bash
-curl http://localhost:3090/health/concurrency
+```json
+{"active":0,"queuedTotal":0,"maxConcurrent":10,"oldestActiveAgeMs":null,"oldestQueuedAgeMs":null}
 ```
-Returns: `{"status":"ok","active":0,"queuedTotal":0,"maxConcurrent":10}`
+
+`active` counts conversations holding a processing slot plus conversations running a background workflow. The [API reference](/reference/api/#health) lists the other fields.
+
+`/api/health` does not check the database. `archon doctor` checks that the database is reachable.
 
 Per-conversation acquisition and queue times are on the authenticated `GET /api/dashboard/conversations`.
 

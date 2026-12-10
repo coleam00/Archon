@@ -41,7 +41,7 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, jsonIntExtract, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 /** Replace the engine-owned wait object and remove any stale human approval. */
@@ -127,16 +127,6 @@ export async function clearWorkflowWaitContext(
     getLog().error({ err, workflowRunId: id }, 'db.workflow_wait_clear_failed');
     throw new Error(`Failed to clear workflow wait: ${err.message}`);
   }
-}
-
-/**
- * `expr`, a read of JSON in `column`, guarded for SQLite: it stores JSON as TEXT, so a
- * malformed row must read as NULL instead of failing the whole scan.
- */
-function validJson(column: string, expr: string): string {
-  return getDatabaseType() === 'postgresql'
-    ? expr
-    : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
 }
 
 /**
@@ -380,11 +370,7 @@ export async function answerAttentionWait(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const answered =
-        row &&
-        answeredAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          write
-        );
+        row && answeredAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!answered) return { answered: false };
       await writeWaitContext(query, id, answered);
       await insertWorkflowEvent(query, waitAnsweredEvent(id, answered, write.fromRun));
@@ -407,11 +393,7 @@ export async function labelAttentionWait(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const labeled =
-        row &&
-        labeledAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          write
-        );
+        row && labeledAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!labeled) return { labeled: false } as const;
       await writeWaitContext(query, id, labeled);
       await insertWorkflowEvent(query, attentionLabeledEvent(id, labeled, write));

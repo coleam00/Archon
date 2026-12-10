@@ -87,8 +87,22 @@ async function priorityTargets(
 }
 
 /**
+ * The starts a run's end causes, accepted inside the write that ends it: those this write
+ * recorded, not the replays.
+ */
+export async function insertCausedStarts(
+  query: Query,
+  receipts: readonly SourceReceiptAcceptance[]
+): Promise<SourceReceiptAcceptance[]> {
+  const written: SourceReceiptAcceptance[] = [];
+  for (const receipt of receipts)
+    if (!(await insertStartReceipt(query, receipt)).replay) written.push(receipt);
+  return written;
+}
+
+/**
  * Accept one receipt inside the caller's transaction: the one body behind
- * `acceptStartReceipt` and the run completion that causes starts, so the two cannot
+ * `acceptStartReceipt` and the run end that causes starts, so the two cannot
  * write a receipt differently. A delivery already recorded is a replay, or a conflict
  * when its content differs. `resolve`, when given, runs only once this write has claimed
  * the delivery and decides the bindings and outcome actually recorded.
@@ -177,15 +191,28 @@ async function insertReceiptBindings(
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        // An unmatched binding was not refused; a rejection is the hand-off's or the source's.
-        evaluated.status !== 'rejected'
-          ? null
-          : storedBindingRefusal(evaluated.refused?.reason ?? 'rejected_by_source'),
+        evaluatedRefusal(evaluated),
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
       ]
     );
   }
+}
+
+/**
+ * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
+ * rejection is the hand-off's, with the binding's own report when it cannot start, or the
+ * source's.
+ */
+function evaluatedRefusal(
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number]
+): string | null {
+  if (evaluated.status !== 'rejected') return null;
+  const { refused } = evaluated;
+  return storedBindingRefusal(
+    refused?.reason ?? 'rejected_by_source',
+    refused?.binding === undefined ? {} : { binding: refused.binding }
+  );
 }
 
 /**

@@ -9,6 +9,7 @@ import type { WorkflowNodeSession } from '../../../schemas';
 import {
   isNodeContextResume,
   isNodeContextSame,
+  namedResumeProblem,
   nodeUsesPersistedScope,
   persistedSessionHandling,
   sessionCapabilityProblem,
@@ -124,7 +125,6 @@ export async function dispatchAgentNode(
           { intent: session.resumeIntent, fork: session.fork }
         );
       }),
-    { state: 'failed', output: '', error: 'Node did not execute' },
     iteration
   );
   const output = await assertCheckoutUntouched(
@@ -576,17 +576,14 @@ function assertForkable(
       `Node '${node.id}' cannot resume ${sourceLabel}: the completed source has no available provider session.`
     );
   }
-  if (handle.provider !== provider) {
-    throw new Error(
-      `Node '${node.id}' cannot resume ${sourceLabel}: source provider '${handle.provider}' does not match resolved provider '${provider}'.`
-    );
-  }
-  const caps = requireProvider(ctx.deps.providers, provider).capabilities;
-  if (!caps.sessionResume || caps.sessionFork !== true) {
-    throw new Error(
-      `Node '${node.id}' cannot resume ${sourceLabel}: resolved provider '${provider}' does not support immutable session forks.`
-    );
-  }
+  const problem = namedResumeProblem(
+    node.id,
+    sourceLabel,
+    handle.provider,
+    provider,
+    requireProvider(ctx.deps.providers, provider).capabilities
+  );
+  if (problem !== undefined) throw new Error(problem);
 }
 
 /**

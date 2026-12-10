@@ -22,9 +22,7 @@ import type {
 } from '@archon/workflows/schemas/resource-start';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
-import { randomUUID } from 'node:crypto';
 import {
-  atLimitStart,
   startLimitRefusal,
   startLimitStanding,
   storedStartLimitSchema,
@@ -34,8 +32,7 @@ import {
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
-import { insertStartReceipt } from './start-receipt-writes';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 /** A JSON column reads as text on SQLite and as a value on PostgreSQL. */
 function parseStoredJson(value: unknown): unknown {
@@ -128,7 +125,7 @@ export async function lastStartLimitReset(
   if (row === undefined) return null;
   const ids = parseStoredJson(row.queued_ids);
   return {
-    at: toHydratedTimestamp(row.reset_at).toISOString(),
+    at: toIsoTimestamp(row.reset_at),
     afterPosition: Number(row.after_position),
     queuedIds: queuedIdsSchema.parse(ids),
   };
@@ -180,30 +177,16 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * what the start's request records, or why it is refused. A limited start on no item is
  * refused: the count is per item, and letting it through would start it without a limit.
  * A grant on no item raises nothing. A start refused at its limit may stop its item
- * (`recordRefusedStartStop`), and when the limit names `atLimit` it also writes the receipt
- * that starts that workflow on the item in its place (`atLimitStart`). That start moves the
- * item on, as any new step does; if it is refused in turn, its refusal joins the stop.
- * `start` names the receipt, its source, the binding and the refused start's stored intent.
+ * (`recordRefusedStartStop`). `start` names the receipt, the binding and the refused start's
+ * stored intent.
  */
 export async function countStartLimits(
   query: Query,
   item: { id: string; key: string } | null,
   limit: StartLimit | undefined,
   grants: string | undefined,
-  start: {
-    receiptId: string;
-    sourceInstanceId: string;
-    bindingId: string;
-    persisted: ResourceStartBindingIntent;
-  }
-): Promise<
-  | StartLimitColumns
-  | {
-      refused: string;
-      limit?: StoppedLimit;
-      atLimit?: { receiptId: string; workflow: string };
-    }
-> {
+  start: { receiptId: string; bindingId: string; persisted: ResourceStartBindingIntent }
+): Promise<StartLimitColumns | { refused: string; limit?: StoppedLimit }> {
   const grantsLimit = item === null ? null : (grants ?? null);
   if (limit === undefined) return { startLimit: null, grantsLimit };
   if (item === null)
@@ -230,25 +213,7 @@ export async function countStartLimits(
       workflow: persisted.launch.workflowName,
     };
     await recordRefusedStartStop(query, start.receiptId, { limit: stop });
-    if (limit.atLimit === undefined)
-      return { refused: startLimitRefusal(standing, item.key), limit: stop };
-    const followUp = await insertStartReceipt(
-      query,
-      atLimitStart({
-        refused: {
-          receiptId: start.receiptId,
-          sourceInstanceId: start.sourceInstanceId,
-          intent: persisted,
-        },
-        limitName: name,
-        workflowName: limit.atLimit,
-        itemKey: item.key,
-        receiptId: randomUUID(),
-        receivedAt: new Date().toISOString(),
-      })
-    );
-    const atLimit = { receiptId: followUp.receiptId, workflow: limit.atLimit };
-    return { refused: startLimitRefusal(standing, item.key, atLimit), limit: stop, atLimit };
+    return { refused: startLimitRefusal(standing, item.key), limit: stop };
   }
   return { startLimit: JSON.stringify(limit), grantsLimit };
 }

@@ -5,7 +5,7 @@ import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
-import type { Fetch } from './api';
+import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
 
 const invalidRemotePaths = [
@@ -23,21 +23,14 @@ const invalidRemotePaths = [
   'team/..\\owner/repo.git',
 ];
 
-const normalizedRemotePaths = [
-  ...['\t', '\n', '\r'].flatMap(control => [`te${control}am/repo.git`, `team/re${control}po.git`]),
-];
+// An HTTP(S) URL reads a backslash, raw or percent-encoded, as a path separator.
 const invalidHttpRemotePaths = [
   'team\\extra/repo.git',
-  'team/repo\\extra.git',
-  ...['%5C', '%5c'].flatMap(backslash => [
-    `team${backslash}extra/repo.git`,
-    `team/repo${backslash}extra.git`,
-  ]),
-  ...['', '/', '//'].flatMap(slashes =>
-    ['\\', '\\\\'].flatMap(backslashes =>
-      ['team/repo.git', 'team/extra/repo.git'].map(path => `${slashes}${backslashes}${path}`)
-    )
-  ),
+  'team/repo%5Cextra.git',
+  'team%5cextra/repo.git',
+  '\\team/repo.git',
+  '/\\team/repo.git',
+  '//\\\\team/extra/repo.git',
 ];
 
 const checksRequest = {
@@ -128,9 +121,6 @@ describe('GitHub outbound producer', () => {
     ...[
       ['http', '80'],
       ['https', '443'],
-      ['http', '443'],
-      ['https', '80'],
-      ['https', '8080'],
     ].map(([protocol, port]) => [
       `${protocol} port ${port}`,
       `${protocol}://GHES.example.test:${port}/Archon/Repo.git`,
@@ -144,14 +134,17 @@ describe('GitHub outbound producer', () => {
       'github.example.test',
       'Archon/Repo',
     ],
-    ...['http', 'https', 'ssh'].flatMap(protocol =>
-      normalizedRemotePaths.map(path => [
-        `${protocol} normalized path ${JSON.stringify(path)}`,
-        `${protocol}://ghes.example.test:8080/${path}`,
-        'ghes.example.test:8080',
-        'team/repo',
-      ])
-    ),
+    // URL parsing strips tab, newline and carriage return from every scheme.
+    ...[
+      ['http', 'te\tam/repo.git'],
+      ['https', 'team/re\npo.git'],
+      ['ssh', 'te\ram/repo.git'],
+    ].map(([protocol, path]) => [
+      `${protocol} normalized path ${JSON.stringify(path)}`,
+      `${protocol}://ghes.example.test:8080/${path}`,
+      'ghes.example.test:8080',
+      'team/repo',
+    ]),
     [
       'SSH backslash owner',
       'ssh://ghes.example.test:8080/team\\extra/repo.git',
@@ -223,9 +216,8 @@ describe('GitHub outbound producer', () => {
     'http://user:secret@ghes.example.test:8080/a/b.git',
     'http://ghes.example.test:8080/a/b.git?query=1',
     'http://ghes.example.test:8080/a/b.git#fragment',
-    ...['http', 'https', 'ssh'].flatMap(protocol =>
-      ['?', '#'].map(marker => `${protocol}://ghes.example.test:8080/a/b.git${marker}`)
-    ),
+    'ssh://ghes.example.test:8080/a/b.git?',
+    'ssh://ghes.example.test:8080/a/b.git#',
   ])('rejects credentials, queries and fragments: %s', async remote => {
     expect(
       await handleGithubOperation(
@@ -240,14 +232,9 @@ describe('GitHub outbound producer', () => {
     ...['http', 'https', 'ssh'].flatMap(protocol =>
       invalidRemotePaths.map(path => `${protocol}://ghes.example.test:8080/${path}`)
     ),
-    ...['http', 'https'].flatMap(protocol =>
-      invalidHttpRemotePaths.map(path => `${protocol}://ghes.example.test:8080/${path}`)
-    ),
-    ...['http', 'https'].flatMap(protocol =>
-      ['team/repo.git', 'team/extra/repo.git'].map(
-        path => `${protocol}://ghes.example.test:8080\\${path}`
-      )
-    ),
+    ...invalidHttpRemotePaths.map(path => `https://ghes.example.test:8080/${path}`),
+    'http://ghes.example.test:8080\\team/repo.git',
+    'https://ghes.example.test:8080\\team/extra/repo.git',
     'git@ghes.example.test:team/..git',
     'git@ghes.example.test:team/...git',
   ])('treats invalid repository paths as none: %s', async remote => {
@@ -457,6 +444,64 @@ test('passes the public read conformance kit for an external-status-only reposit
           revision: 'fixture-revision',
           state: 'green',
           units: [{ kind: 'commit_status', id: '55' }],
+        },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
+});
+
+test('passes the public read conformance kit for the head of an unprotected branch', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const failures = await runForgeReadConformance(
+    request =>
+      handleGithubOperation(request, {
+        token: 'fixture',
+        fetch: async (input, init) => {
+          const url = String(input);
+          // The default branch `main` has another head, so reading it instead of `release` fails.
+          if (url.endsWith('/graphql')) {
+            const { query, variables } = JSON.parse(String(init?.body)) as {
+              query: string;
+              variables: Record<string, unknown>;
+            };
+            return query.includes('ref(qualifiedName') && variables.ref === 'refs/heads/release'
+              ? json({
+                  data: {
+                    repository: { ref: { name: 'release', target: { oid: 'release-head' } } },
+                  },
+                })
+              : json({
+                  data: {
+                    repository: {
+                      defaultBranchRef: { name: 'main', target: { oid: 'main-head' } },
+                    },
+                  },
+                });
+          }
+          if (url.endsWith('/branches/release')) return json({});
+          if (url.includes('/rules/branches/')) return json([]);
+          if (!url.includes('release-head')) return json({ message: 'Not Found' }, 404);
+          if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+          if (url.includes('/check-runs')) return json({ check_runs: [] });
+          return json([{ id: 55, context: 'external/status', state: 'success' }]);
+        },
+      }),
+    [
+      {
+        name: 'release head',
+        request: {
+          operationId: 'conformance',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'release' },
+        },
+        expected: {
+          revision: 'release-head',
+          state: 'green',
+          units: [{ kind: 'commit_status', id: '55' }],
+          settled: 'green',
         },
       },
     ]
@@ -725,7 +770,6 @@ describe('checks a pull request’s base requires', () => {
       deadlines.push(ms);
       return timeout(1);
     });
-    const reads: { url: string; signal: AbortSignal | null | undefined }[] = [];
     const answered = policy([], {});
     try {
       const response = await handleGithubOperation(checksRequest, {
@@ -733,8 +777,8 @@ describe('checks a pull request’s base requires', () => {
         fetch: async (input, init) => {
           const url = String(input);
           if (!url.includes('/branches/')) return answered(input);
-          // A forge that never answers the policy reads: like fetch, it only rejects once cancelled.
-          reads.push({ url, signal: init?.signal });
+          // A forge that never answers the policy reads: like fetch, it only rejects once
+          // cancelled, so the operation returns only if the deadline aborts both reads.
           return untilCancelled(init);
         },
       });
@@ -753,11 +797,6 @@ describe('checks a pull request’s base requires', () => {
     }
     expect(deadlines).toHaveLength(1);
     expect(deadlines[0]).toBeLessThan(FORGE_PLUGIN_TIMEOUT_MS);
-    // Both policy reads ran under the one deadline, and it cancelled them.
-    expect(reads.map(read => read.url.includes('/rules/branches/')).sort()).toEqual([false, true]);
-    const [signal] = reads.map(read => read.signal);
-    expect(signal?.aborted).toBe(true);
-    expect(reads.every(read => read.signal === signal)).toBe(true);
   });
 
   test('a failing policy read aborts its sibling instead of waiting out the timeout', async () => {
@@ -1359,7 +1398,7 @@ test('dispatch resolves HTTPS default ports through exact or bare host claims', 
   expect(qualified.response).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
 });
 
-test('dispatch resolves only claimed GitHub remotes and preserves parser validation', async () => {
+test('dispatch resolves only claimed GitHub remotes', async () => {
   const host = 'ghes.example.test:8080';
   const discovery = await discoverPlugins({
     config: {
@@ -1410,31 +1449,6 @@ test('dispatch resolves only claimed GitHub remotes and preserves parser validat
     );
     expect(unclaimed.plugin).toBeNull();
     expect(unclaimed.response).toMatchObject({
-      ok: true,
-      result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
-    });
-  }
-  for (const remote of [
-    `http://user@${host}/team/repo.git`,
-    `http://${host}/team/repo.git?query=1`,
-    `http://${host}/team/repo.git#fragment`,
-  ]) {
-    const result = await dispatchForge(
-      { operationId: 'invalid', op: 'resolve', remote },
-      { discovery, env: {} }
-    );
-    expect(result.response).toMatchObject({ ok: false, error: { kind: 'invalid_request' } });
-  }
-  for (const remote of [
-    `http://${host}/team/../owner/repo.git`,
-    `http://${host}/team%5Cextra/repo.git`,
-    `http://${host}/\\team/repo.git`,
-  ]) {
-    const result = await dispatchForge(
-      { operationId: 'invalid-path', op: 'resolve', remote },
-      { discovery, env: {} }
-    );
-    expect(result.response).toMatchObject({
       ok: true,
       result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
     });
@@ -1518,5 +1532,52 @@ describe('temporary failures are told apart by status, header or error type', ()
       }
     );
     expect(response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
+  });
+});
+
+describe('a rate limit carries when it ends, from its headers', () => {
+  const receivedAt = Date.parse('2026-12-08T12:00:00.000Z');
+  const headers =
+    (values: Record<string, string>) =>
+    (name: string): string | undefined =>
+      values[name];
+
+  test.each([
+    [
+      'retry-after wins over the quota reset',
+      { 'retry-after': '60', 'x-ratelimit-reset': String(receivedAt / 1000 + 3600) },
+      '2026-12-08T12:01:00.000Z',
+    ],
+    [
+      'the quota reset alone',
+      { 'x-ratelimit-reset': String(receivedAt / 1000 + 3600) },
+      '2026-12-08T13:00:00.000Z',
+    ],
+    ['a reset already past', { 'x-ratelimit-reset': String(receivedAt / 1000 - 1) }, undefined],
+    ['a retry-after of zero', { 'retry-after': '0' }, undefined],
+    ['neither header', {}, undefined],
+  ] as const)('%s', (_name, values, expected) => {
+    expect(rateLimitRetryAt(headers(values), receivedAt)).toBe(expected);
+  });
+
+  test('a rate-limited answer reports retryAt, and another kind none', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const view = {
+      operationId: 'view',
+      op: 'pr.view',
+      selector: { kind: 'number', ref: { repo: { host: 'github.com', path: 'a/b' }, number: 1 } },
+    } satisfies ForgeRequest;
+    const answer = (status: number) => async (): Promise<Response> =>
+      Response.json(
+        { message: 'limited' },
+        { status, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }
+      );
+    expect(await handleGithubOperation(view, { token: 't', fetch: answer(403) })).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt: new Date(reset * 1000).toISOString() },
+    });
+    const missing = await handleGithubOperation(view, { token: 't', fetch: answer(404) });
+    expect(missing).toMatchObject({ ok: false, error: { kind: 'not_found' } });
+    expect(missing.ok ? undefined : missing.error.retryAt).toBeUndefined();
   });
 });

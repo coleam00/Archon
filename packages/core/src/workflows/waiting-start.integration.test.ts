@@ -24,6 +24,10 @@ import {
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
 } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import { refusePendingStart } from '@archon/workflows/start-refusal';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { providerRegistry } from '@archon/providers';
+import { loadConfig } from '../config/config-loader';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { deleteWorkflowRun } from '../db/workflows';
@@ -31,7 +35,7 @@ import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
-import { drainResourceStartHost } from './resource-start-host';
+import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
 
@@ -499,6 +503,38 @@ test('an unreadable trigger file of another source does not affect a start whose
   });
 });
 
+// The 2026-12-09 incident: a pack dropped the stage its binding starts, beside a file that
+// does not read. Nothing about bindings is checked at admission, so every run and hand start
+// on the install is admitted; `run-ended-hand.integration.spec.ts` follows the feeding run's
+// end to its refused start.
+test('a binding whose stage is gone, beside a file that does not read, refuses no run or hand start', async () => {
+  const { host, store, runs } = await setup();
+  // stage-b, the workflow the binding starts, is not written: the pack dropped it.
+  await writeFile(
+    join(project, '.archon/workflows/stage-a.yaml'),
+    'name: stage-a\ndescription: A\nworktree:\n  enabled: false\nnodes:\n  - id: a\n    bash: echo a\n'
+  );
+  await trigger(afterA({}));
+  await writeFile(join(getTriggersPath(), 'broken.json'), '{ not json');
+  const elsewhere = join(root, 'elsewhere');
+  await mkdir(elsewhere, { recursive: true });
+  const other = await registerFolder(host.records.codebases, elsewhere, 'elsewhere');
+  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
+  const stageA = workflows.find(found => found.workflow.name === 'stage-a')?.workflow;
+  if (!stageA) throw new Error('stage-a did not load');
+
+  // The feeding run on the item, and hand starts in this project and another.
+  for (const created of [
+    { ...runs, workflow_name: 'stage-a' },
+    { codebase_id: runs.codebase_id, user_message: '', workflow_name: 'stage-a' },
+    { codebase_id: other.codebaseId, user_message: '', workflow_name: 'stage-a' },
+  ]) {
+    const run = await store.createWorkflowRun(created);
+    expect(await refusePendingStart(host.deps, stageA, run, {})).toBeUndefined();
+    expect((await store.getWorkflowRun(run.id))?.status).toBe('pending');
+  }
+});
+
 const askOf = (question: string): ItemAsk => ({
   question,
   context: 'Two ways to go.',
@@ -622,4 +658,36 @@ test('a pending start of settled asks keeps the hand-off its asking run recorded
     checkoutFrom: handoff,
     launch: { isolation: { kind: 'worktree', branch: handoff.branch } },
   });
+});
+
+test('a returned start whose source cannot be removed is reported, and the start admitted after it still runs', async () => {
+  const { host, store, codebaseId, started, pass } = await setup();
+  const launch = (metadata: Record<string, unknown> = {}): PreparedWorkflowLaunch => ({
+    version: 2,
+    run: {
+      id: crypto.randomUUID(),
+      workflow_name: 'stage-b',
+      codebase_id: codebaseId,
+      user_message: '',
+      metadata: metadata as PreparedWorkflowLaunch['run']['metadata'],
+    },
+    execution: { cwd: project, conversationId: 'test', isolation: { kind: 'in-place' } },
+  });
+  const start = { resource: 'pool', capacity: 1, hostId: 'host', overlap: 'queue' } as const;
+  const holder = launch();
+  const next = launch();
+  for (const each of [holder, next]) await store.admitResourceStart({ ...start, launch: each });
+  await store.cancelWorkflowRun(holder.run.id);
+  const returned = launch({ workflow_source: 'unreadable' });
+  const drain = host.deps.store.drainResourceStarts;
+  let first = true;
+  host.deps.store.drainResourceStarts = async options => {
+    const decisions = await drain(options);
+    if (!first) return decisions;
+    first = false;
+    return [{ status: 'returned', requestId: returned.run.id, launch: returned }, ...decisions];
+  };
+  const reported = await pass().catch((error: unknown) => error);
+  expect(started).toEqual([next.run.id]);
+  expect(reported).toBeInstanceOf(ResourceStartDrainError);
 });

@@ -14,7 +14,7 @@
  * A behavioural test cannot catch the recurrence on macOS or Linux, where all
  * the realpath variants agree — the second canonicalizer is invisible until it
  * reaches Windows. So this file locks the seam where it is actually visible: a
- * site that resolves a `default_cwd` path may reach `canonicalizeProjectPath`
+ * site that resolves a `default_cwd` path may reach `canonicalPath`
  * and nothing else. Adding a second canonicalization means importing a realpath,
  * and importing a realpath fails here.
  *
@@ -36,8 +36,6 @@ const CANONICALIZING_SITES = [
   // The pre-dispatch project gate — the reader that decides whether a command
   // may run at all in a non-git directory.
   'packages/cli/src/run-cli.ts',
-  // `archon doctor`'s folder-project check.
-  'packages/cli/src/commands/doctor-folder-project.ts',
 ] as const;
 
 /**
@@ -55,12 +53,12 @@ describe('default_cwd canonicalization seam', () => {
       const code = stripComments(source);
 
       it('resolves default_cwd through the shared canonicalizer', () => {
-        expect(code).toContain('canonicalizeProjectPath');
-        expect(code).toMatch(/from '@archon\/paths'/);
+        expect(code).toContain('canonicalPath');
+        expect(code).toMatch(/from '@archon\/paths\/canonical-path'/);
       });
 
       it('does not reach a realpath of its own', () => {
-        // `canonicalizeProjectPath` owns the choice of realpath variant. A
+        // `canonicalPath` owns the choice of realpath variant. A
         // second one here is the #2927 defect, whatever it is named.
         expect(code).not.toMatch(/\brealpath/i);
       });

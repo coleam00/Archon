@@ -109,29 +109,33 @@ function qualifyResourceReference(reference: string, owner: WorkflowResourceOwne
   return formatPackagedResourceReference(owner, reference);
 }
 
-function qualifyNodeResources(
+/**
+ * Visit each resource reference of `node` that discovery qualifies to its pack: an agent's
+ * command and tool scripts, an exec node's named script, a loop's command, and those of a
+ * loop group's children. `rewrite` returns the reference to keep.
+ */
+function rewriteNodeResources(
   node: WorkflowDefinition['nodes'][number],
-  owner: WorkflowResourceOwner
+  rewrite: (reference: string) => string
 ): void {
-  // An include directive carries no resources of its own to qualify here (matches
-  // prior behavior — it fell through every check unmutated before #2486 too).
+  // An include directive carries no resources of its own.
   if (isIncludeDirective(node)) return;
   if (isAgentNode(node) && node.source.kind === 'command') {
-    node.source.name = qualifyResourceReference(node.source.name, owner);
+    node.source.name = rewrite(node.source.name);
   }
   if (isAgentNode(node)) {
     for (const tool of Object.values(node.tools ?? {})) {
-      tool.script = qualifyResourceReference(tool.script, owner);
+      tool.script = rewrite(tool.script);
     }
   }
   if (isExecNode(node) && node.runtime !== 'sh' && isNamedScript(node.script)) {
-    node.script = qualifyResourceReference(node.script, owner);
+    node.script = rewrite(node.script);
   }
   if (isLoopNode(node) && node.loop.command !== undefined) {
-    node.loop.command = qualifyResourceReference(node.loop.command, owner);
+    node.loop.command = rewrite(node.loop.command);
   }
   if (isLoopGroupNode(node)) {
-    for (const child of node.loop_group.nodes) qualifyNodeResources(child, owner);
+    for (const child of node.loop_group.nodes) rewriteNodeResources(child, rewrite);
   }
 }
 
@@ -139,8 +143,27 @@ export function qualifyWorkflowResources(
   workflow: WorkflowDefinition,
   owner: WorkflowResourceOwner
 ): WorkflowDefinition {
-  for (const node of workflow.nodes) qualifyNodeResources(node, owner);
+  for (const node of workflow.nodes) {
+    rewriteNodeResources(node, reference => qualifyResourceReference(reference, owner));
+  }
   return workflow;
+}
+
+/**
+ * Whether discovered nodes name a resource discovery qualified to a pack: a command or
+ * script that resolves only inside that pack.
+ */
+export function namesPackagedResource(
+  nodes: readonly WorkflowDefinition['nodes'][number][]
+): boolean {
+  let found = false;
+  for (const node of nodes) {
+    rewriteNodeResources(node, reference => {
+      if (parsePackagedResourceReference(reference) !== null) found = true;
+      return reference;
+    });
+  }
+  return found;
 }
 
 /**

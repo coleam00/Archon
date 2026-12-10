@@ -107,8 +107,28 @@ export interface SystemEvent extends RunEventBase {
   detail: string;
 }
 
+/**
+ * A node's provider attempt waited for a slot under the provider's concurrency cap (`waiting`),
+ * or took one (`admitted`): a `provider_slot_wait` row. The log shows it as a line, and
+ * `foldNodeRuns` reads it so a waiting node's row says so.
+ */
+export interface SlotWaitEvent extends RunEventBase {
+  kind: 'slot_wait';
+  state: 'waiting' | 'admitted';
+  provider: string;
+  capacity: number | null;
+}
+
+/** The line a slot wait reads as in the log. */
+export function slotWaitText(event: SlotWaitEvent): string {
+  return event.state === 'admitted'
+    ? `Took a ${event.provider} slot`
+    : `Waiting for a ${event.provider} slot${event.capacity !== null ? ` (cap ${String(event.capacity)})` : ''}`;
+}
+
 export type RunEvent =
   | TextEvent
+  | SlotWaitEvent
   | ToolCallEvent
   | ArtifactEvent
   | NodeTransitionEvent
@@ -216,15 +236,28 @@ function toIntegrationToolCall(raw: RawWorkflowEvent, base: EventBase): ToolCall
   const data = raw.data;
   const result = data.result;
   const ok = isRecord(result) && result.ok === true;
+  // A refused attempt the forge host waits out before resending the same operation.
+  const resendAt = isRecord(data.limitWait) ? readStringOrNull(data.limitWait, 'until') : null;
   return {
     ...base,
     kind: 'tool_call',
     tool: `${readString(data, 'integration')}.${readString(data, 'operation')}`,
     argsSummary: JSON.stringify(data.target ?? null),
-    args: { operationId: data.operationId, target: data.target, plugin: data.plugin, result },
+    args: {
+      operationId: data.operationId,
+      target: data.target,
+      plugin: data.plugin,
+      result,
+      ...(resendAt ? { limitWait: data.limitWait } : {}),
+    },
     result: ok
       ? { ok: true, durationMs: readNumberOrNull(data, 'durationMs') ?? 0 }
-      : { ok: false, message: integrationErrorMessage(result) },
+      : {
+          ok: false,
+          message: resendAt
+            ? `Rate limited; the host resends at ${resendAt}`
+            : integrationErrorMessage(result),
+        },
   };
 }
 
@@ -292,7 +325,7 @@ function containerIdDetail(data: EventData): string {
 // DB-side names, NOT the emitter's `container_lifecycle` type — this normalizer
 // reads DB rows. Surfaced behind the System toggle. created/destroyed bracket the
 // run; stopped/resumed bracket a suspend across a pause; writeback_* track the
-// write-back gate (Phase C).
+// write-back gate.
 function containerEvent(label: string, detail = containerIdDetail): EventMapper {
   return (raw, base) => systemEvent(base, label, detail(raw.data));
 }
@@ -355,7 +388,9 @@ const EVENT_MAPPERS = {
   attention_notice_sent: (raw, base): RunEvent =>
     systemEvent(
       base,
-      raw.data.baseline === true ? 'Attention baseline recorded' : 'Attention notice sent',
+      raw.data.baseline === true && raw.data.delivered !== true
+        ? 'Attention baseline recorded'
+        : 'Attention notice sent',
       readString(raw.data, 'destination')
     ),
   pause_notice_undelivered: (raw, base): RunEvent =>
@@ -447,6 +482,7 @@ const EVENT_MAPPERS = {
   workflow_notice: toFallback,
   stall_message: toFallback,
   fan_out_instances: toFallback,
+  provider_slot_wait: toSlotWait,
 } satisfies Record<WorkflowEventType, EventMapper>;
 
 function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
@@ -461,6 +497,21 @@ function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
     base,
     `Answered${via ? ` via ${via}` : ''}${chosen.length > 0 ? `: ${chosen.join(', ')}` : ''}${text ? `\n${text}` : ''}`
   );
+}
+
+/** A node's wait for a provider slot under the provider's concurrency cap, and its end. */
+function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const state = readString(raw.data, 'state');
+  // A state a newer engine added is shown as it is, behind the System toggle.
+  if (state !== 'waiting' && state !== 'admitted')
+    return systemEvent(base, raw.event_type, JSON.stringify(raw.data).slice(0, 200));
+  return {
+    ...base,
+    kind: 'slot_wait',
+    state,
+    provider: readString(raw.data, 'provider'),
+    capacity: readNumberOrNull(raw.data, 'capacity'),
+  };
 }
 
 function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {
@@ -525,6 +576,11 @@ export interface NodeRun {
   failureKind: string | null;
   /** A `workflow:` fan-out node's per-slot record, from the engine's node state. */
   fanOutOutcome: RunNodeState['fan_out_outcome'];
+  /**
+   * The provider whose slot a running node is waiting for, by its own events: its last slot
+   * wait since it last started is `waiting`. Null otherwise.
+   */
+  slotWait: string | null;
 }
 
 const TRANSITION_FOR_STATE: Partial<
@@ -545,12 +601,29 @@ const TRANSITION_FOR_STATE: Partial<
  */
 export function foldNodeRuns(events: RunEvent[], nodes: readonly RunNodeState[]): NodeRun[] {
   const byNode = groupTransitionsByNode(events);
+  const slotWaits = slotWaitsByNode(events);
   const runs: NodeRun[] = [];
   for (const node of nodes) {
     const transitions = byNode.get(node.node_id);
-    if (transitions !== undefined) runs.push(toNodeRun(node, transitions));
+    if (transitions === undefined) continue;
+    const slotWait = node.state === 'running' ? (slotWaits.get(node.node_id) ?? null) : null;
+    runs.push({ ...toNodeRun(node, transitions), slotWait });
   }
   return runs.sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
+}
+
+/**
+ * Each node's open slot wait, read in stream order: a `waiting` opens it, and the node's
+ * `admitted` or any transition of its own (an end, or a retry's new start) closes it.
+ */
+function slotWaitsByNode(events: RunEvent[]): Map<string, string> {
+  const open = new Map<string, string>();
+  for (const e of events) {
+    if (e.nodeId === null) continue;
+    if (e.kind === 'slot_wait' && e.state === 'waiting') open.set(e.nodeId, e.provider);
+    else if (e.kind === 'slot_wait' || e.kind === 'node_transition') open.delete(e.nodeId);
+  }
+  return open;
 }
 
 function groupTransitionsByNode(events: RunEvent[]): Map<string, NodeTransitionEvent[]> {
@@ -613,7 +686,10 @@ function nodeResult(
   };
 }
 
-function toNodeRun(node: RunNodeState, transitions: NodeTransitionEvent[]): NodeRun {
+function toNodeRun(
+  node: RunNodeState,
+  transitions: NodeTransitionEvent[]
+): Omit<NodeRun, 'slotWait'> {
   const { startedAt, nodeName, lastCompleted, lastSkipped, ended } = scanTransitions(
     transitions,
     TRANSITION_FOR_STATE[node.state]

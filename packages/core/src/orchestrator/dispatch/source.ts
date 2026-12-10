@@ -1,4 +1,3 @@
-import { executionUserOf } from '../../operations/run-authorization';
 import { recordWorktreeAdoption } from '@archon/isolation';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { providerRegistry } from '@archon/providers';
@@ -8,14 +7,19 @@ import { resolveWorkflowName } from '@archon/workflows/router';
 import { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { prepareWorkflowSource, type CapturedSourceOwner } from '@archon/workflows/run-source';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { loadConfig } from '../../config/config-loader';
-import { resolveRegisteredWorktree } from '../../operations/workflow-adoption';
-import type { IPlatformAdapter, WorkflowRequest } from '../../types';
+import {
+  assertAdoptionWorktreePolicy,
+  resolveRegisteredWorktree,
+} from '../../operations/workflow-adoption';
+import type { WorkflowRequest } from '../../types';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
 import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
+import { refuseStart } from '../../operations/workflow/launch-outcome';
 import type { Continuation } from './request';
 import type {
   AdoptedEnvironment,
@@ -26,16 +30,21 @@ import type {
   PreparedAiConfiguration,
 } from './scope';
 
-/** The definition a dispatch executes, and the frozen source it executes from. */
-export interface ExecutableSource {
-  workflow: ResolvedWorkflow;
-  /** Absent for a continuation, which executes the source its run already froze. */
-  freshCaptured: CapturedSource | undefined;
-  /** The adopted run's worktree, for a reuse-worktree lane. */
-  adoptedEnvironment: AdoptedEnvironment | undefined;
-  /** The AI configuration a checkout-branch lane prepared from its branch snapshot. */
-  branchPrepared: PreparedAiConfiguration | undefined;
-}
+/**
+ * The definition a dispatch executes, and the source it executes from: a continuation runs
+ * the source its run already froze, a fresh start the source this dispatch captured.
+ */
+export type ExecutableSource =
+  | { kind: 'continue'; workflow: ResolvedWorkflow; run: WorkflowRun; workingPath: string }
+  | {
+      kind: 'fresh';
+      workflow: ResolvedWorkflow;
+      captured: CapturedSource;
+      /** The adopted run's worktree, for a reuse-worktree lane. */
+      adoptedEnvironment: AdoptedEnvironment | undefined;
+      /** The AI configuration a checkout-branch lane prepared from its branch snapshot. */
+      branchPrepared: PreparedAiConfiguration | undefined;
+    };
 
 /**
  * Settle the source a dispatch executes; `undefined` after telling the user it cannot.
@@ -56,13 +65,14 @@ export async function prepareExecutableSource(
   adoption: DispatchAdoption | undefined,
   { resumableRun, willContinueExistingRun }: Continuation
 ): Promise<ExecutableSource | undefined> {
-  const { platform, conversationId, runCwd, owner } = scope;
+  const { platform, runCwd } = scope;
   let workflow = requested;
   if (request.kind === 'start' && willContinueExistingRun && resumableRun) {
     const resolved = await resolveRunWorkflow(createWorkflowDeps(), resumableRun, runCwd, platform);
     if (!resolved.ok) {
-      await platform.sendMessage(
-        conversationId,
+      await refuseStart(
+        scope,
+        'continuation_refused',
         `Cannot continue run \`${resumableRun.id}\`: ${resolved.message}` +
           (resolved.resumeHint ? ` ${resolved.resumeHint}` : '')
       );
@@ -71,28 +81,55 @@ export async function prepareExecutableSource(
     workflow = resolved.workflow;
   }
 
+  // A declared adoption never continues a run (`detectContinuation`), and a continuation
+  // always has a working path (`readContinuation`).
+  if (willContinueExistingRun && resumableRun?.working_path)
+    return {
+      kind: 'continue',
+      workflow,
+      run: resumableRun,
+      workingPath: resumableRun.working_path,
+    };
+  const adoptedEnvironment = await verifyAdoptedWorktree(scope, adoption?.lane);
+  return captureFreshRunSource(scope, workflow, adoption, adoptedEnvironment);
+}
+
+/** Capture a fresh run's source from where its lane executes. */
+async function captureFreshRunSource(
+  scope: DispatchScope,
+  workflow: ResolvedWorkflow,
+  adoption: DispatchAdoption | undefined,
+  adoptedEnvironment: AdoptedEnvironment | undefined
+): Promise<ExecutableSource | undefined> {
+  const { runCwd, owner } = scope;
   const lane = adoption?.lane;
-  const adoptedEnvironment = await inheritAdoptedWorktree(scope, lane);
-  if (willContinueExistingRun)
-    return { workflow, freshCaptured: undefined, adoptedEnvironment, branchPrepared: undefined };
   if (lane?.kind === 'checkout-branch') {
     const branch = await captureFromTaskBranch(scope, lane, workflow, adoption);
-    return branch && { ...branch, adoptedEnvironment };
+    if (branch && adoption) assertAdoptionWorktreePolicy(adoption, branch.workflow);
+    return branch && { kind: 'fresh', ...branch, adoptedEnvironment };
   }
-  const captureCwd = adoptedEnvironment?.working_path ?? runCwd;
-  const freshCaptured = await captureFreshSource(
+  const captureCwd =
+    adoptedEnvironment?.working_path ??
+    (lane?.kind === 'fresh-worktree' ? scope.codebase.default_cwd : runCwd);
+  const captured = await captureFreshSource(
     owner,
     captureCwd,
     workflow,
-    conversationId,
-    platform,
+    scope,
     lane?.kind === 'reuse-worktree' ? captureCwd : undefined
   );
-  if (!freshCaptured) return undefined; // capture failed, message already sent
+  if (!captured) return undefined; // capture failed, message already sent
+  // The definition the run executes is the captured one, which an adopted checkout may hold
+  // in a different version than the requested one the dispatch checked.
+  if (adoption) assertAdoptionWorktreePolicy(adoption, captured.workflow);
   return {
-    workflow: freshCaptured.workflow,
-    freshCaptured,
-    adoptedEnvironment,
+    kind: 'fresh',
+    workflow: captured.workflow,
+    captured,
+    // The run takes the verified worktree over.
+    adoptedEnvironment:
+      adoptedEnvironment &&
+      (await recordWorktreeAdoption(sqlIsolation, adoptedEnvironment, scope.codebase.default_cwd)),
     branchPrepared: undefined,
   };
 }
@@ -101,22 +138,18 @@ export async function prepareExecutableSource(
  * A reuse-worktree lane inherits the adopted run's worktree; its `.archon` belongs to
  * whatever branch that worktree carries, so the frozen source must come from THERE —
  * capturing from the parent checkout would mix vintages exactly as #2660 describes.
+ * The registration and ownership are checked before anything is read from it.
  */
-async function inheritAdoptedWorktree(
-  { platform, codebase }: DispatchScope,
+async function verifyAdoptedWorktree(
+  { codebase }: DispatchScope,
   lane: AdoptionLane | undefined
 ): Promise<AdoptedEnvironment | undefined> {
   if (lane?.kind !== 'reuse-worktree') return undefined;
   const adoptedEnvironment = await resolveRegisteredWorktree(sqlIsolation, lane);
-  if (!adoptedEnvironment) return undefined;
-  if (platform.capabilities.defaultWorkflowDispatch === 'background') {
-    await verifyWorktreeOwnership(
-      toWorktreePath(adoptedEnvironment.working_path),
-      toRepoPath(codebase.default_cwd)
-    );
-  } else {
-    await recordWorktreeAdoption(sqlIsolation, adoptedEnvironment, codebase.default_cwd);
-  }
+  await verifyWorktreeOwnership(
+    toWorktreePath(adoptedEnvironment.working_path),
+    toRepoPath(codebase.default_cwd)
+  );
   return adoptedEnvironment;
 }
 
@@ -126,43 +159,41 @@ async function captureFromTaskBranch(
   lane: Extract<AdoptionLane, { kind: 'checkout-branch' }>,
   requested: ResolvedWorkflow,
   adoption: DispatchAdoption | undefined
-): Promise<Omit<ExecutableSource, 'adoptedEnvironment'> | undefined> {
-  const { owner, codebase, conversationId, platform } = scope;
-  let captured: Omit<ExecutableSource, 'adoptedEnvironment'> | undefined;
+): Promise<
+  | Pick<Extract<ExecutableSource, { kind: 'fresh' }>, 'workflow' | 'captured' | 'branchPrepared'>
+  | undefined
+> {
+  const { owner, codebase } = scope;
+  let branch:
+    | Pick<Extract<ExecutableSource, { kind: 'fresh' }>, 'workflow' | 'captured' | 'branchPrepared'>
+    | undefined;
   await withBranchLaunchSource(codebase.default_cwd, lane.taskBranch.branch, async snapshot => {
-    const freshCaptured = await captureFreshSource(
-      owner,
-      snapshot,
-      requested,
-      conversationId,
-      platform,
-      snapshot
-    );
-    if (!freshCaptured) return;
-    captured = {
-      workflow: freshCaptured.workflow,
-      freshCaptured,
+    const captured = await captureFreshSource(owner, snapshot, requested, scope, snapshot);
+    if (!captured) return;
+    branch = {
+      workflow: captured.workflow,
+      captured,
       branchPrepared: await prepareLaunchAiConfiguration(
         scope,
         adoption,
-        freshCaptured.workflow,
+        captured.workflow,
         snapshot
       ),
     };
   });
-  return captured;
+  return branch;
 }
 
 /** The AI configuration a fresh run launches with, read from `configCwd`. */
 export function prepareLaunchAiConfiguration(
-  { codebase, actor, options }: DispatchScope,
+  { codebase, userId, options }: DispatchScope,
   adoption: DispatchAdoption | undefined,
   definition: ResolvedWorkflow,
   configCwd: string
 ): Promise<PreparedAiConfiguration> {
   return prepareRunAiConfiguration(createWorkflowDeps(), definition, configCwd, {
     codebaseId: codebase.id,
-    ...executionUserOf(actor),
+    userId,
     aiConfigurationRun: adoption?.adoptedRun,
     runConfig: options?.runConfig,
     ...(options?.modelOverrides
@@ -192,8 +223,7 @@ export async function captureFreshSource(
   owner: CapturedSourceOwner,
   runCwd: string,
   workflow: ResolvedWorkflow,
-  conversationId: string,
-  platform: IPlatformAdapter,
+  scope: Parameters<typeof refuseStart>[0],
   explicitSourceRoot?: string
 ): Promise<CapturedSource | undefined> {
   try {
@@ -220,8 +250,9 @@ export async function captureFreshSource(
       );
       if (!reResolved) {
         // No manual cleanup: the owner reclaims anything unadopted on the way out.
-        await platform.sendMessage(
-          conversationId,
+        await refuseStart(
+          scope,
+          'source_unavailable',
           `Could not read workflow **${workflow.name}** from this run's captured source. ` +
             'Nothing has been started.'
         );
@@ -233,8 +264,9 @@ export async function captureFreshSource(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, workflowName: workflow.name }, 'workflow.source_capture_failed');
-    await platform.sendMessage(
-      conversationId,
+    await refuseStart(
+      scope,
+      'source_unavailable',
       `Could not capture the workflow source for **${workflow.name}**: ${err.message}. ` +
         'Nothing has been started.'
     );

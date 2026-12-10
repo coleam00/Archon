@@ -3,10 +3,16 @@ import {
   readWorktreeBranchCreated,
   readWorktreeCreationId,
 } from '@archon/isolation';
-import { claimedOrThrow } from '@archon/isolation/types';
+import {
+  heldCheckoutReason,
+  holderLogFields,
+  type CheckoutRemoval,
+  type HeldCheckoutReason,
+} from '@archon/isolation/types';
 import type { FailedRunRelease, IsolationEnvironmentRow } from '@archon/isolation';
 import {
   hasUncommittedChangesStrict,
+  readUncommittedWork,
   toBranchName,
   toRepoPath,
   toWorktreePath,
@@ -27,6 +33,12 @@ export interface RemoveEnvironmentOptions {
   deleteRemoteBranch?: boolean;
   /** A failed run's hold the caller's content checks released (checkRemoval's `release`). */
   release?: FailedRunRelease;
+  /**
+   * Untouched `worktree.copyFiles` copies are not work (checkRemoval's
+   * `removeUntouchedCopies`, set only once a merge verdict ruled out an open PR). The
+   * provider reads the checkout again and lets Git remove them with the checkout.
+   */
+  removeUntouchedCopies?: boolean;
 }
 
 const NON_WORKTREE_CLEANUP_REASON =
@@ -34,57 +46,71 @@ const NON_WORKTREE_CLEANUP_REASON =
 
 const INCOMPLETE_REMOVAL_REASON = 'filesystem removal incomplete; environment remains active';
 
+/**
+ * What a removal did: the one classification every caller counts and renders from. A
+ * closed union, so a caller that switches on it fails type-check when an outcome is added.
+ */
+export type RemovalOutcome =
+  | { kind: 'removed' }
+  /** Not this function's to remove, or kept for uncommitted work; nothing on disk changed. */
+  | {
+      kind: 'refused';
+      reason:
+        | 'already destroyed'
+        | typeof NON_WORKTREE_CLEANUP_REASON
+        | 'has uncommitted changes'
+        | UnknownPlatformReason;
+    }
+  /** Something held the checkout when the removal claim read it; nothing on disk changed. */
+  | { kind: 'held'; reason: HeldCheckoutReason }
+  /** The provider left part of the checkout behind; the registration stays active. */
+  | { kind: 'incomplete'; reason: typeof INCOMPLETE_REMOVAL_REASON };
+
 export interface RemoveEnvironmentResult {
+  outcome: RemovalOutcome;
   /** Whether the worktree was removed from disk */
   worktreeRemoved: boolean;
   /** Whether the branch was deleted (null if branch cleanup was not attempted) */
   branchDeleted: boolean | null;
-  /**
-   * Why removal did not proceed. A closed set so callers that branch
-   * on a reason fail type-check when it changes, instead of silently diverging.
-   */
-  skippedReason?:
-    | 'already destroyed'
-    | typeof NON_WORKTREE_CLEANUP_REASON
-    | 'has uncommitted changes'
-    | typeof INCOMPLETE_REMOVAL_REASON
-    | UnknownPlatformReason;
   /** Warnings from partial cleanup (e.g., branch couldn't be deleted) */
   warnings: string[];
 }
 
-export function incompleteRemovalReason(removal: RemoveEnvironmentResult): string | undefined {
-  return removal.skippedReason === INCOMPLETE_REMOVAL_REASON ? removal.skippedReason : undefined;
+function untouched(outcome: RemovalOutcome): RemoveEnvironmentResult {
+  return { outcome, worktreeRemoved: false, branchDeleted: false, warnings: [] };
 }
 
 type DestroyResult = Awaited<ReturnType<ReturnType<typeof getIsolationProvider>['destroy']>>;
 
 /**
- * Remove a specific environment through the checkout lease. Throws an error naming the holder
- * when something holds the checkout.
+ * Remove a specific environment through the checkout lease. A checkout something holds when
+ * the claim reads it is kept, as `held`. Unexpected failures throw.
  */
 export async function removeEnvironment(
   env: IsolationEnvironmentRow,
   options?: RemoveEnvironmentOptions
 ): Promise<RemoveEnvironmentResult> {
   const refusal = removalRefusal(env);
-  if (refusal) return { worktreeRemoved: false, branchDeleted: false, warnings: [], ...refusal };
+  if (refusal) return untouched({ kind: 'refused', reason: refusal });
 
   const canonicalRepoPath = await readCanonicalRepoPath(env);
   // Check if directory exists before attempting removal
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
 
   try {
-    if (pathExists && !options?.discardUncommittedWork && (await hasUncommittedWork(env))) {
-      return {
-        worktreeRemoved: false,
-        branchDeleted: false,
-        warnings: [],
-        skippedReason: 'has uncommitted changes',
-      };
+    if (
+      pathExists &&
+      !options?.discardUncommittedWork &&
+      (await hasUncommittedWork(env, options))
+    ) {
+      return untouched({ kind: 'refused', reason: 'has uncommitted changes' });
     }
-    const destroyResult = await destroyRegisteredWorktree(env, canonicalRepoPath, options);
-    return reportRemoval(env, destroyResult, options);
+    const removal = await destroyRegisteredWorktree(env, canonicalRepoPath, options);
+    if (removal.kind === 'held') {
+      getLog().info({ envId: env.id, ...holderLogFields(removal.holder) }, 'env_removal_held');
+      return untouched({ kind: 'held', reason: heldCheckoutReason(removal.holder) });
+    }
+    return reportRemoval(env, removal.result, options);
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, envId: env.id }, 'env_remove_failed');
@@ -95,14 +121,13 @@ export async function removeEnvironment(
 /** Why the environment is not this function's to remove, before anything touches disk. */
 function removalRefusal(
   env: IsolationEnvironmentRow
-): Pick<RemoveEnvironmentResult, 'skippedReason'> | null {
+): Extract<RemovalOutcome, { kind: 'refused' }>['reason'] | null {
   if (env.status === 'destroyed') {
     getLog().debug({ envId: env.id }, 'env_already_destroyed');
-    return { skippedReason: 'already destroyed' };
+    return 'already destroyed';
   }
-  if (env.provider !== 'worktree') return { skippedReason: NON_WORKTREE_CLEANUP_REASON };
-  const reason = unknownPlatformReason(env.created_by_platform);
-  return reason ? { skippedReason: reason } : null;
+  if (env.provider !== 'worktree') return NON_WORKTREE_CLEANUP_REASON;
+  return unknownPlatformReason(env.created_by_platform) ?? null;
 }
 
 /** The codebase's main checkout, which branch cleanup runs against. */
@@ -112,8 +137,14 @@ async function readCanonicalRepoPath(env: IsolationEnvironmentRow): Promise<Repo
   return codebase?.default_cwd ? toRepoPath(codebase.default_cwd) : undefined;
 }
 
-async function hasUncommittedWork(env: IsolationEnvironmentRow): Promise<boolean> {
-  const hasChanges = await hasUncommittedChangesStrict(toWorktreePath(env.working_path));
+async function hasUncommittedWork(
+  env: IsolationEnvironmentRow,
+  options: RemoveEnvironmentOptions | undefined
+): Promise<boolean> {
+  const path = toWorktreePath(env.working_path);
+  const hasChanges = options?.removeUntouchedCopies
+    ? (await readUncommittedWork(path)) === 'work'
+    : await hasUncommittedChangesStrict(path);
   if (hasChanges) {
     getLog().warn({ envId: env.id, workingPath: env.working_path }, 'env_has_uncommitted_changes');
   }
@@ -124,29 +155,28 @@ async function destroyRegisteredWorktree(
   env: IsolationEnvironmentRow,
   canonicalRepoPath: RepoPath | undefined,
   options: RemoveEnvironmentOptions | undefined
-): Promise<DestroyResult> {
+): Promise<CheckoutRemoval<DestroyResult>> {
   // The lease reads holders inside its claim; starts read the claim (claimCheckoutReleased),
   // so a start and this removal never both proceed.
   const lease = options?.overrideHolders ? { force: true as const } : { release: options?.release };
-  return claimedOrThrow(
-    await isolationEnvDb.withCheckoutRemoval(env, lease, async markDestroyed => {
-      const provider = getIsolationProvider();
-      // A branch this environment did not create (an existing branch it checked out)
-      // may hold the only copy of someone's commits, so local deletion requires a
-      // request for remote cleanup. Callers authorize that through the cleanup
-      // policy or an operator's explicit `archon complete`.
-      const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
-      const destroyResult = await provider.destroy(env.working_path, {
-        force: options?.discardUncommittedWork ?? false,
-        creationId: readWorktreeCreationId(env.metadata) ?? undefined,
-        ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
-        canonicalRepoPath,
-      });
+  return isolationEnvDb.withCheckoutRemoval(env, lease, async markDestroyed => {
+    const provider = getIsolationProvider();
+    // A branch this environment did not create (an existing branch it checked out)
+    // may hold the only copy of someone's commits, so local deletion requires a
+    // request for remote cleanup. Callers authorize that through the cleanup
+    // policy or an operator's explicit `archon complete`.
+    const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
+    const destroyResult = await provider.destroy(env.working_path, {
+      force: options?.discardUncommittedWork ?? false,
+      creationId: readWorktreeCreationId(env.metadata) ?? undefined,
+      ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
+      ...(options?.removeUntouchedCopies ? { removeUntouchedCopies: true } : {}),
+      canonicalRepoPath,
+    });
 
-      if (destroyResult.worktreeRemoved && destroyResult.directoryClean) await markDestroyed();
-      return destroyResult;
-    })
-  );
+    if (destroyResult.worktreeRemoved && destroyResult.directoryClean) await markDestroyed();
+    return destroyResult;
+  });
 }
 
 function reportRemoval(
@@ -167,9 +197,11 @@ function reportRemoval(
   }
   if (removed) getLog().info({ envId: env.id, workingPath: env.working_path }, 'env_removed');
   return {
+    outcome: removed
+      ? { kind: 'removed' }
+      : { kind: 'incomplete', reason: INCOMPLETE_REMOVAL_REASON },
     worktreeRemoved: destroyResult.worktreeRemoved,
     branchDeleted: destroyResult.branchDeleted,
     warnings: destroyResult.warnings,
-    ...(!removed ? { skippedReason: INCOMPLETE_REMOVAL_REASON } : {}),
   };
 }

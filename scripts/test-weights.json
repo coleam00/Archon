@@ -33,8 +33,6 @@
     "src/commands/hold.integration.spec.ts": 2.6,
     "src/commands/host-cli-shim.integration.spec.ts": 0.1,
     "src/commands/image-chat-plugin.test.ts": 0.3,
-    "src/commands/inspect-chat-plugin.integration.test.ts": 0.2,
-    "src/commands/inspect-chat-plugin.test.ts": 0.3,
     "src/commands/isolation-cleanup-schedule.integration.spec.ts": 14.5,
     "src/commands/isolation-completion-registration.test.ts": 0.4,
     "src/commands/isolation.test.ts": 0.8,
@@ -257,8 +255,9 @@
     "src/orchestrator/chat-request.test.ts": 0.7,
     "src/orchestrator/chat-turn.test.ts": 0.9,
     "src/orchestrator/codex-chat-launch.integration.test.ts": 5.6,
-    "src/orchestrator/dispatch/background-dispatch-pause.integration.test.ts": 5.9,
-    "src/orchestrator/dispatch/background.test.ts": 1,
+    "src/orchestrator/dispatch/thread-run.integration.test.ts": 6.5,
+    "src/orchestrator/dispatch/thread-checkout-setup.integration.test.ts": 5,
+    "src/orchestrator/dispatch/launch.test.ts": 1,
     "src/orchestrator/dispatch/isolation-resolver.test.ts": 0.5,
     "src/orchestrator/manage-run-tool.test.ts": 0.6,
     "src/orchestrator/orchestrator-agent.test.ts": 0.8,
@@ -268,6 +267,8 @@
     "src/orchestrator/prompt-builder.test.ts": 0.4,
     "src/orchestrator/workflow-dispatch.test.ts": 1.8,
     "src/platforms/chat-plugins.test.ts": 0.2,
+    "src/platforms/inspect-chat-plugin.integration.test.ts": 0.2,
+    "src/platforms/inspect-chat-plugin.test.ts": 0.3,
     "src/platforms/registry.test.ts": 0.1,
     "src/providers/inspect-provider-plugin.test.ts": 0.1,
     "src/providers/load-provider-plugins.test.ts": 0.3,
@@ -289,7 +290,6 @@
     "src/services/run-owner-stop.test.ts": 0.4,
     "src/services/title-generator.test.ts": 0.4,
     "src/services/user-title-generator.test.ts": 0.7,
-    "src/utils/github-graphql.test.ts": 0.1,
     "src/utils/token-crypto.test.ts": 0.1,
     "src/workflows/branch-launch-source.test.ts": 1.4,
     "src/workflows/child-base-branch.integration.test.ts": 14.1,
@@ -316,8 +316,7 @@
   },
   "@archon/docs-web": {
     "src/api.test.ts": 5.5,
-    "src/data/plugins.test.ts": 1,
-    "src/reverse-proxy.test.ts": 0.6
+    "src/data/plugins.test.ts": 1
   },
   "@archon/forge": {
     "src/": 42.7
@@ -440,7 +439,6 @@
     "src/auth/config.test.ts": 0.1,
     "src/auth/instance.test.ts": 0.1,
     "src/bin.test.ts": 0.2,
-    "src/boot/claude-auth-posture.test.ts": 15.1,
     "src/chat-host/attention-destination.test.ts": 0.6,
     "src/chat-host/attention-route.integration.test.ts": 1.1,
     "src/chat-host/inbound.test.ts": 1.1,
@@ -449,7 +447,6 @@
     "src/chat-host/runtime.test.ts": 1.1,
     "src/chat-host/supervisor.test.ts": 7.8,
     "src/exit-after-telemetry-flush.test.ts": 2.3,
-    "src/github-auth-bootstrap.test.ts": 0.1,
     "src/host-command.binary.test.ts": 0.3,
     "src/host-command.test.ts": 1.5,
     "src/index.boot.test.ts": 0.6,

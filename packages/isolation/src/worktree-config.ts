@@ -1,4 +1,5 @@
-import { normalize } from 'path';
+import { join, normalize, sep } from 'path';
+import { isPathInside } from '@archon/paths';
 import { z } from 'zod';
 
 import type { WorktreeCreateConfig } from './types';
@@ -42,7 +43,7 @@ export const worktreeConfigSchema = z
     path: trimmedName,
     /**
      * Git remote for fetch, push and branch tracking instead of 'origin'. When omitted,
-     * `getDefaultRemote()` picks 'origin', else the sole remote, else creation fails
+     * `chooseRemote()` picks 'origin', else the sole remote, else creation fails
      * listing the remotes.
      * @example 'upstream'
      */
@@ -50,8 +51,28 @@ export const worktreeConfigSchema = z
   })
   .partial();
 
-/** Throws when a linked path overlaps a copied one; the schema checks each field on its own. */
-export function validateWorktreeConfig(config: WorktreeCreateConfig | null | undefined): void {
+/**
+ * Throws when a copied or linked entry names the repository root, or a linked path overlaps
+ * a copied one; the schema checks each field on its own. Pass `checkout`, the canonical repo
+ * path copy and link resolve entries against, whenever it is known.
+ */
+export function validateWorktreeConfig(
+  config: WorktreeCreateConfig | null | undefined,
+  checkout?: string
+): void {
+  // An entry naming the root (`.`, `./`, `a/..`) would copy or link the whole repository.
+  // Names the entries by position, not by path: config errors never repeat values.
+  const roots = (['copyFiles', 'linkFiles'] as const).flatMap(list =>
+    (config?.[list] ?? []).flatMap((entry, index) =>
+      namesRoot(entry, checkout) ? [`${list}.${index}`] : []
+    )
+  );
+  if (roots.length > 0) {
+    throw new Error(
+      `worktree.${roots.join(', ')} names the repository root; list the files or directories to copy or link instead`
+    );
+  }
+
   const linkFiles = config?.linkFiles;
   if (linkFiles === undefined) return;
   // A path both copied and linked has no single meaning. Copying runs first, so a
@@ -59,7 +80,6 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
   // belongs, and the link step then finds the destination taken: the operator
   // silently gets a copy.
   const copied = (config?.copyFiles ?? []).map(pathSegments);
-  // Names the entries by position, not by path: config errors never repeat values.
   const conflicts = linkFiles.flatMap((entry, index) => {
     const linked = pathSegments(entry);
     const overlaps = copied.some(copy => startsWith(copy, linked) || startsWith(linked, copy));
@@ -70,6 +90,22 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
       `worktree.${conflicts.join(', ')} overlaps a worktree.copyFiles path (the same path, inside it or containing it); keep each path in one list`
     );
   }
+}
+
+/**
+ * Whether `entry` names the repository root. With the checkout, this is the rule copy and link
+ * apply: the joined path is the root itself, which `isPathInside` excludes. Without it, only a
+ * spelling that is the root of every checkout counts (`.`, `./`, `a/..`, `/`); whether an entry
+ * such as `../<name>` comes back to the root depends on the checkout's name. Both use the host
+ * path API, so a POSIX file named `.\` is a file.
+ */
+function namesRoot(entry: string, checkout: string | undefined): boolean {
+  if (checkout === undefined) {
+    const normal = normalize(entry);
+    return normal === '.' || normal === `.${sep}` || normal === sep;
+  }
+  const target = join(checkout, entry);
+  return !isPathInside(checkout, target) && isPathInside(checkout, target, { includeRoot: true });
 }
 
 function pathSegments(entry: string): string[] {

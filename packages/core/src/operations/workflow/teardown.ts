@@ -14,6 +14,7 @@ import {
   DetachedRunOwnerUnavailableError,
   type DetachedRunStopTarget,
 } from '../../services/run-owner-stop';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { getLog, releaseRunResources, type OperationContext } from './context';
 
 /**
@@ -133,8 +134,8 @@ export function ownerNotStoppedMessage(
       );
     case 'unproven':
       return (
-        `Something answered at run ${runId}'s owner endpoint, but it could not be proven to be ` +
-        `the run's owner (${error.detail}). The run was not changed.`
+        `Run ${runId}'s process could not be reached, and it may still be running ` +
+        `(${error.detail}). The run was not changed. ${unprovenOwnerAdvice(runId)}`
       );
     case 'unreachable':
     case undefined:

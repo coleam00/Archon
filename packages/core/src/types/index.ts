@@ -19,9 +19,7 @@ export type {
   UserRole,
   Codebase,
   Session,
-  SessionMetadata,
 } from '../schemas';
-export { sessionMetadataSchema, identityPlatformSchema } from '../schemas';
 
 /**
  * Custom error for when a conversation is not found during update operations
@@ -35,6 +33,7 @@ export class ConversationNotFoundError extends Error {
 }
 
 import type { RunActor } from '../operations/run-authorization';
+import type { LaunchReporter } from '../operations/workflow/launch-outcome';
 export type { RunActor } from '../operations/run-authorization';
 
 import type { IsolationHints } from '@archon/isolation';
@@ -45,6 +44,15 @@ export interface AttachedFile {
   name: string;
   mimeType: string;
   size: number;
+}
+
+/** A run a message started or continued, as it detaches from the message's turn. */
+export interface DetachedRunHandle {
+  /** Whether the message started the run (a fresh launch) or continued a paused one. */
+  readonly kind: 'started' | 'continued';
+  readonly runId: string;
+  /** Settles once the run settled and its result was reported; never rejects. */
+  readonly settled: Promise<void>;
 }
 
 export interface HandleMessageContext {
@@ -86,6 +94,18 @@ export interface HandleMessageContext {
    * chat turn's provider call reads it; a workflow the turn dispatches is not stopped by it.
    */
   readonly abortSignal?: AbortSignal;
+  /**
+   * Set ONLY by the run route: told the run the start created or continued, or why it
+   * created none, before any node runs (`launch-outcome.ts`).
+   */
+  readonly onLaunchOutcome?: LaunchReporter;
+  /**
+   * Handed each run this message starts or continues, however it was asked for (a typed
+   * command or the assistant), as it detaches and before it executes. `handleMessage` returns
+   * before the run settles; a caller that must outlive the run, such as `archon chat`, awaits
+   * `settled`.
+   */
+  readonly onRunDetached?: (run: DetachedRunHandle) => void;
 }
 
 export type WorkflowRequest =
@@ -115,14 +135,17 @@ export interface IPlatformAdapter {
   readonly capabilities: {
     readonly messagePersistence: 'core' | 'adapter';
     readonly canDetachProject?: true;
-    readonly defaultWorkflowDispatch: 'foreground' | 'background';
   };
 
-  /** The returned finalizer is awaited when dispatch setup or worker execution ends. */
+  /**
+   * A platform that implements this shows worker conversations: a run it starts gets a
+   * hidden worker conversation and a worktree of its own (`dispatch/launch.ts`). Every other
+   * platform's run lives in the conversation that started it, in that conversation's
+   * checkout. The returned finalizer is awaited when the worker's run settles.
+   */
   prepareBackgroundConversation?(context: {
     workerConversationId: string;
     parentConversationId: string;
-    conversationDbId: string;
   }): Promise<() => Promise<void>>;
 
   /**

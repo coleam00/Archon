@@ -3,9 +3,11 @@
  * tone, the run it stands at, and why it needs a decision. Shared by the board's card and its
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
+import { itemStartWait, refusedStartWords, type StartWait } from '../../lib/start-wait';
+import { stopReason } from '../../lib/stop-reason';
 import type { ItemRead } from '../../skills/items';
 
-export type Chip = ItemRead['standing']['state'] | 'needs_you';
+export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
 
 /** The states of an item that is on a stage: something runs, is queued or waits on it. */
 export const MOVING = ['running', 'waiting', 'queued'] as const;
@@ -24,6 +26,7 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
   running: { label: 'Running', tone: 'bg-[color:var(--running-soft)] text-[color:var(--running)]' },
   waiting: { label: 'Waiting', tone: 'bg-surface-inset text-text-tertiary' },
   queued: { label: 'Queued', tone: 'bg-surface-inset text-text-tertiary' },
+  preparing: { label: 'Preparing', tone: 'bg-surface-inset text-text-tertiary' },
   failed: { label: 'Failed', tone: 'bg-[color:var(--error-soft)] text-error' },
   stopped: { label: 'Stopped', tone: 'bg-[color:var(--error-soft)] text-error' },
   done: { label: 'Done', tone: 'bg-[color:var(--success-soft)] text-success' },
@@ -33,9 +36,44 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
   },
 };
 
+/**
+ * The chip of the item's own state: the engine's standing, but Preparing for a queued item whose
+ * only start is being prepared, so waits for nothing but that.
+ */
+export function stateChip(read: ItemRead): Exclude<Chip, 'needs_you'> {
+  const { state } = read.standing;
+  if (state !== 'queued' || read.preparing.length === 0) return state;
+  const waits =
+    read.queued.length > 0 ||
+    read.held.length > 0 ||
+    read.runs.some(run => run.status === 'pending');
+  return waits ? state : 'preparing';
+}
+
 /** The run the engine says the item stands at. */
 export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefined {
   return read.runs.find(run => run.id === read.standing.runId);
+}
+
+/**
+ * How large the item's change is, as the newest of its runs that recorded a size measured it
+ * when it ended: the change's own diff over its landing branch, as `archon workflow runs
+ * --item` prints it. Undefined when no run recorded one. Runs are listed oldest first.
+ */
+export function changeSizeText(read: ItemRead): string | undefined {
+  const size = [...read.runs].reverse().find(run => run.changeSize !== null)?.changeSize;
+  if (size == null) return undefined;
+  return `${size.files} file${size.files === 1 ? '' : 's'}, +${size.added} -${size.removed}`;
+}
+
+/**
+ * The run of the item that is stalled, or the first of several. It can be a live sub-run of a
+ * run that waits or lost its owner, so the item's state does not say whether it has one.
+ */
+export function stalledRunId(read: ItemRead): string | undefined {
+  return read.questions.flatMap(question =>
+    question.kind === 'stalled' ? [question.run.id] : []
+  )[0];
 }
 
 /**
@@ -134,6 +172,10 @@ export function decisionReason(
   if (read.standing.state === 'failed') return `${failedStage(read, stageOf) ?? stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
+  const [givenUp] = read.questions.flatMap(question =>
+    question.kind === 'unreadable' && question.reason === 'continuation_given_up' ? [question] : []
+  );
+  if (givenUp !== undefined) return `${stage} cannot continue: ${givenUp.detail}`;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -147,8 +189,11 @@ export function decisionReason(
     const [refused] = read.questions.flatMap(question =>
       question.kind === 'refused_start' ? [question] : []
     );
-    if (refused !== undefined)
-      return `The start of ${refused.start.workflow ?? 'its next stage'} was refused (${refused.start.reason})`;
+    if (refused !== undefined) {
+      const why = refusedStartWords(refused.start);
+      const what = `The start of ${refused.start.workflow ?? 'its next stage'} was refused`;
+      return `${what}: ${why.text}`;
+    }
     return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
   }
   // The words are keyed on the run that stopped, which the question names.
@@ -156,8 +201,12 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  const ended = `${stage} ended ${how(stopped, stop.stoppedIn.outcome)} and nothing followed`;
-  return stop.summary === null ? ended : `${ended}: ${stop.summary}`;
+  return stopReason(
+    stop,
+    stop.cancelled === true
+      ? `${stage} was cancelled`
+      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`
+  );
 }
 
 /**
@@ -195,8 +244,17 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
     : `${stage} lost the process running it`;
 }
 
-export const runPath = (projectId: string, runId: string): string =>
-  `/console/p/${encodeURIComponent(projectId)}/r/${encodeURIComponent(runId)}`;
+/**
+ * The start a card explains, and the run it can open for it: for a failed or stopped item, the
+ * refused start it names; for a queued one, what its next start waits for.
+ */
+export function startHolder(read: ItemRead): StartWait | null {
+  const [refused] = read.questions.flatMap(question =>
+    question.kind === 'refused_start' ? [question] : []
+  );
+  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused.start);
+  return read.standing.state === 'queued' ? itemStartWait(read) : null;
+}
 
 /**
  * How a done item ended: its change merged, or the outcome that finished it in `outcomeOf`'s

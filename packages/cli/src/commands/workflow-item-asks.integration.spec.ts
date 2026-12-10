@@ -303,7 +303,17 @@ test('a run on an item opens its asks when it completes; they are listed, answer
           .stdout
       )
     );
-    expect(read.questions).toEqual([]);
+    // No asks-settled binding is registered, so nothing follows the settled set: the asking
+    // run stopped the item, and attention lists it for a decision.
+    const [askingRun] = read.runs;
+    expect(read.questions).toEqual([
+      expect.objectContaining({
+        kind: 'stopped',
+        stoppedIn: expect.objectContaining({ runId: askingRun?.id }),
+      }),
+    ]);
+    expect(read.standing.state).toBe('stopped');
+    expect((await listedAll(fixture)).map(item => item.kind)).toEqual(['stopped']);
     expect(read.answers.map(answer => answer.kind)).toEqual(['ask', 'ask', 'asks_settled']);
     expect(read.answers[2]).toMatchObject({ answered: 1, withdrawn: 1 });
     // The history says what was asked and what the chosen option does, from the ask's row.

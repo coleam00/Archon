@@ -18,11 +18,7 @@ import {
   type ReleasedFailedRun,
   type RemoteTipsReader,
 } from './run-lock';
-import {
-  incompleteRemovalReason,
-  removeEnvironment,
-  type RemoveEnvironmentResult,
-} from './remove-environment';
+import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { checkoutExists } from './checkout-presence';
 import { getLog } from './log';
 
@@ -45,14 +41,23 @@ export function recordCleanupRemoval(
   released: ReleasedFailedRun | null
 ): void {
   result.warnings.push(...removal.warnings.map(message => ({ branchName, message })));
-  const error = incompleteRemovalReason(removal);
-  if (error) {
-    result.errors.push({ branchName, error });
-  } else if (removal.skippedReason) {
-    result.skipped.push({ branchName, reason: removal.skippedReason });
-  } else {
-    result.removed.push(branchName);
-    if (released) result.releasedFailedRuns.push({ branchName, ...released });
+  const { outcome } = removal;
+  switch (outcome.kind) {
+    case 'removed':
+      result.removed.push(branchName);
+      if (released) result.releasedFailedRuns.push({ branchName, ...released });
+      return;
+    case 'refused':
+    case 'held':
+      result.skipped.push({ branchName, reason: outcome.reason });
+      return;
+    case 'incomplete':
+      result.errors.push({ branchName, error: outcome.reason });
+      return;
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+    }
   }
 }
 
@@ -251,6 +256,7 @@ async function removeMergedEnvironment(
     const removeResult = await removeEnvironment(env, {
       deleteRemoteBranch: true,
       release: check.release,
+      removeUntouchedCopies: check.removeUntouchedCopies,
     });
     recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
   } catch (error) {

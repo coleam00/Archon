@@ -1,7 +1,6 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
-import { canonicalizeProjectPath } from '@archon/paths';
-import { statSync } from 'node:fs';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { ProjectRegistrationError } from '@archon/core/handlers/clone';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
@@ -53,7 +52,7 @@ import {
 const DEFAULT_RUNNER_IMAGE = 'archon-runner:latest';
 
 /**
- * The container backend config from the merged `container` config, with Phase B defaults
+ * The container backend config from the merged `container` config, with its defaults
  * (bridge network, 4 GiB memory, 512 pids). The config file schema has already refused a
  * `network` other than `bridge`/`none` (no `docker run --network host`) and a count that
  * is not a positive integer.
@@ -262,7 +261,7 @@ export function findLaunchCodebase(
   const cached = launchLookups.get(options);
   if (cached?.cwd === cwd) return cached.found;
   const found = (async () => {
-    const canonicalCwd = await canonicalizeProjectPath(cwd);
+    const canonicalCwd = await canonicalPath(cwd);
     return { ...(await findRunCodebase(host, canonicalCwd, options)), cwd: canonicalCwd };
   })();
   launchLookups.set(options, { cwd, found });
@@ -386,24 +385,6 @@ export async function assertInheritedWorkflowExecutionCwd(
   if (!(await inheritedWorkflowCodebase(host))) return;
   const { codebase } = await resolveCodebaseForPath(cwd, host.records.codebases);
   await assertInheritedWorkflowCodebase(host, codebase?.id);
-}
-
-/**
- * A resume continues in the run's own checkout. Cleanup removes a failed run's
- * worktree once its outcome is settled or stale (#4090), and nothing can recreate it.
- */
-export function assertResumeWorkingPathExists(workingPath: string): void {
-  try {
-    statSync(workingPath);
-  } catch (error) {
-    // Only absence means cleanup removed it; a permission error or symlink loop is the operator's to fix.
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    throw new Error(
-      `Cannot resume: the working path from the run no longer exists: ${workingPath}\n` +
-        'The worktree may have been cleaned up. Start a fresh run with --branch instead.'
-    );
-  }
 }
 
 /** The folder-backend seam's result: where the run executes, and its container if any. */

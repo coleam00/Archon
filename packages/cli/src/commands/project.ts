@@ -1,10 +1,14 @@
 import { resolve } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { toSafeProjectConfig } from '@archon/core/config';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import type { IWorkflowHostStore, WorkflowHost } from '@archon/core/workflows/host-store';
-import { matchProjectClaim } from '../utils/project-selector';
+import {
+  ambiguousProjectNameMessage,
+  resolveProjectReference,
+} from '@archon/core/services/project-reference';
 import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 
 const USAGE =
@@ -72,7 +76,11 @@ export async function projectListCommand(
 
 /** A project row as `project list` and `project add` print it. */
 function withKey(codebase: Codebase): Codebase & { key: string } {
-  return { ...codebase, key: projectKeyForCodebase(codebase, codebase.default_cwd) };
+  return {
+    ...codebase,
+    repository_url: codebase.repository_url && maskRemoteCredentials(codebase.repository_url),
+    key: projectKeyForCodebase(codebase, codebase.default_cwd),
+  };
 }
 
 /**
@@ -140,13 +148,20 @@ export async function projectConfigCommand(
   selector: string,
   opts: { json?: boolean }
 ): Promise<number> {
-  let id: string | undefined;
+  let claims: Awaited<ReturnType<typeof codebases.listCodebaseClaims>>;
   try {
-    id = matchProjectClaim(await codebases.listCodebaseClaims(), selector)?.id;
+    claims = await codebases.listCodebaseClaims();
   } catch (error) {
     return await refuse(`Error: ${(error as Error).message}`, opts.json);
   }
-  const codebase = id ? await codebases.getCodebase(id) : null;
+  const reference = resolveProjectReference(claims, selector);
+  if (reference.kind === 'ambiguous')
+    return await refuse(
+      `Error: ${ambiguousProjectNameMessage(selector, reference.candidates)}`,
+      opts.json
+    );
+  const codebase =
+    reference.kind === 'found' ? await codebases.getCodebase(reference.project.id) : null;
   if (!codebase) {
     return await refuse(
       `Error: Project '${selector}' is not registered. Use archon project list to find one.`,

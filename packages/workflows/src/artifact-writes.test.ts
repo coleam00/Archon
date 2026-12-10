@@ -28,11 +28,8 @@ import { recordCheckoutSample, type CheckoutSample } from './checkout-observatio
 import { formatPersistedNodeOutput } from './dag/node-output';
 import { CHECKOUT_MANIFEST_VERSION, type CheckoutManifest } from './schemas/checkout-observation';
 import { shellQuoteOrFile, writeSpillFile } from './dag/shell-quote';
-import { MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS } from './deps';
-import {
-  clearManagedProviderCredentialFiles,
-  resolveUserProviderEnvForWorkflow,
-} from './run-credential-env';
+import { LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS } from './deps';
+import { clearManagedProviderCredentialFiles } from './run-credential-env';
 
 let base: string;
 let root: string;
@@ -63,23 +60,6 @@ const meta = {
 // Above the inline threshold, so substitution and persistence spill to a file.
 const large = 'x'.repeat(200_000);
 const engineDir = (...parts: string[]) => join(RUN_ARTIFACTS_ENGINE_SUBDIR, ...parts);
-
-function deliverCredential(...paths: string[]) {
-  return resolveUserProviderEnvForWorkflow(
-    {
-      isPerUserProviderKeysEnabled: () => true,
-      getUserProviderEnv: async () => ({
-        env: {},
-        protectedValues: [],
-        files: paths.map(path => ({ path, contents: 'secret' })),
-      }),
-    },
-    'user',
-    root,
-    [],
-    new Set(['openai'])
-  );
-}
 
 const dirtyManifest: CheckoutManifest = {
   version: CHECKOUT_MANIFEST_VERSION,
@@ -376,10 +356,6 @@ describe('in a container-mounted artifacts directory', () => {
       parent: engineDir('checkout'),
       write: () => recordCheckoutSample(dirtySample, { runId: 'run', artifactsDir: root }),
     },
-    ...MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS.map(path => ({
-      parent: dirname(path),
-      write: () => deliverCredential(join(root, path)),
-    })),
   ];
 
   test.each(refusing)('refuses a symlinked $parent/ and writes nothing through it', async c => {
@@ -427,28 +403,23 @@ describe('in a container-mounted artifacts directory', () => {
     'nodes/probe.meta.json',
     engineDir('node-output-spills', 'leaf.nodeoutput'),
     dirtyManifestPath,
-    ...MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
   ])('replaces a leaf symlink at %s without touching its target', async leaf => {
     const path = join(root, leaf);
     await mkdir(dirname(path), { recursive: true });
     await symlink(join(outside, 'sentinel'), path);
     await contained(async () => {
       if (leaf.startsWith('nodes/')) await writeNodeArtifact(root, meta, 'output');
-      else if (leaf.endsWith('auth.json')) await deliverCredential(path);
       else if (leaf === dirtyManifestPath) {
         await recordCheckoutSample(dirtySample, { runId: 'run', artifactsDir: root });
       } else expect(writeSpillFile(dirname(path), 'leaf.nodeoutput', large)).toBe(path);
     });
     const written = await lstat(path);
     expect(written.isFile()).toBe(true);
-    if (leaf.endsWith('auth.json') && process.platform !== 'win32') {
-      expect(written.mode & 0o777).toBe(0o600);
-    }
     await expectOutsideUntouched();
   });
 
   test('credential cleanup removes a leaf link, not its target', async () => {
-    const path = join(root, MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS[0]);
+    const path = join(root, LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS[0]);
     await mkdir(dirname(path));
     await symlink(join(outside, 'sentinel'), path);
     await contained(() => clearManagedProviderCredentialFiles(root));
@@ -457,7 +428,7 @@ describe('in a container-mounted artifacts directory', () => {
   });
 
   test('credential cleanup refuses a symlinked credential directory', async () => {
-    const credentialDir = dirname(MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS[0]);
+    const credentialDir = dirname(LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS[0]);
     await writeFile(join(outside, 'auth.json'), 'host secret');
     await symlink(outside, join(root, credentialDir));
     await expect(contained(() => clearManagedProviderCredentialFiles(root))).rejects.toThrow(
@@ -467,7 +438,7 @@ describe('in a container-mounted artifacts directory', () => {
   });
 
   test('credential cleanup still removes later files after a refused path', async () => {
-    const [refused, later] = MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS;
+    const [refused, later] = LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS;
     await symlink(outside, join(root, dirname(refused)));
     await mkdir(dirname(join(root, later)));
     await writeFile(join(root, later), 'stale secret');
@@ -475,16 +446,6 @@ describe('in a container-mounted artifacts directory', () => {
       ArtifactWriteError
     );
     await expect(lstat(join(root, later))).rejects.toThrow();
-    await expectOutsideUntouched();
-  });
-
-  test('a refused credential write cleans every file and reports the delivery failure', async () => {
-    const [refused, delivered] = MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS;
-    await symlink(outside, join(root, dirname(refused)));
-    await expect(
-      contained(() => deliverCredential(join(root, delivered), join(root, refused)))
-    ).rejects.toThrow('Could not safely write provider credential files');
-    await expect(lstat(join(root, delivered))).rejects.toThrow();
     await expectOutsideUntouched();
   });
 

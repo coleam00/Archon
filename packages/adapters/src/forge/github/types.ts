@@ -1,5 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import type { GitHubAuth } from '@archon/core';
+import { isRecord } from '@archon/paths/record';
 
 type CreateCommentArgs = NonNullable<Parameters<Octokit['rest']['issues']['createComment']>[0]>;
 type ListCommentsArgs = NonNullable<Parameters<Octokit['rest']['issues']['listComments']>[0]>;
@@ -11,8 +12,10 @@ type PullRequestHead = Pick<PullRequestData['head'], 'ref' | 'sha'> & {
   repo: Pick<NonNullable<PullRequestData['head']['repo']>, 'full_name'> | null;
 };
 
-/** The Octokit REST surface the conversational adapter calls. */
+/** The Octokit REST and GraphQL surface the conversational adapter calls. */
 export interface GitHubApi {
+  /** Octokit's GraphQL call. Its response is untyped: the caller owns the query's shape. */
+  graphql(query: string, parameters: Record<string, unknown>): Promise<unknown>;
   rest: {
     issues: {
       createComment(args: CreateCommentArgs): Promise<unknown>;
@@ -111,10 +114,6 @@ export interface CheckRunCompletedEvent {
   repository: { full_name: string };
   sender?: { login: string };
   installation?: { id: number };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function isCheckRunCompletedEvent(value: unknown): value is CheckRunCompletedEvent {

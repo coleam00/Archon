@@ -6,6 +6,7 @@
  */
 import { z } from '@hono/zod-openapi';
 import { droppedUserAiPrefsSchema } from '@archon/core/schemas/dropped-user-ai-prefs';
+import { storedAiPrefProblemSchema } from '@archon/core/schemas/stored-ai-pref-problem';
 import { nullableTierEntrySchema, tierEntrySchema, tierFields } from './config.schemas';
 
 /**
@@ -15,7 +16,7 @@ export const aliasEntrySchema = tierEntrySchema;
 
 const userTiersSchema = z.object(tierFields(tierEntrySchema.optional())).openapi('UserTiersConfig');
 
-/** GET /api/auth/me/ai-prefs response — the user's stored prefs (raw layer, not merged). */
+/** The user's stored prefs (raw layer, not merged): the PATCH default response. */
 export const userAiPrefsResponseSchema = z
   .object({
     tiers: userTiersSchema.optional(),
@@ -25,10 +26,23 @@ export const userAiPrefsResponseSchema = z
   })
   .openapi('UserAiPrefs');
 
+// The two responses below are built from the shape because extending a registered schema
+// generates an `allOf`.
+
+/**
+ * GET /api/auth/me/ai-prefs response: the stored prefs, and each one that cannot be used,
+ * with no `problems` when all can.
+ */
+export const userAiPrefsWithProblemsResponseSchema = z
+  .object({
+    ...userAiPrefsResponseSchema.shape,
+    problems: z.array(storedAiPrefProblemSchema.meta({ id: 'UserAiPrefProblem' })).optional(),
+  })
+  .openapi('UserAiPrefsWithProblems');
+
 /**
  * PATCH tiers and aliases response: the updated prefs, and the stored entries the write
- * removed besides those the request names. Built from the shape because extending a
- * registered schema generates an `allOf`.
+ * removed besides those the request names.
  */
 export const updatedUserAiPrefsResponseSchema = z
   .object({

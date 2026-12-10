@@ -1,31 +1,32 @@
 // @archon-test-isolated
-import { describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
-import {
-  readRunUsageReport,
-  USAGE_REPORT_EVENT_TYPES,
-  type RunUsageReadStore,
-} from './run-usage-read';
+import { readItemUsage, readRunUsageReport, type RunUsageReadStore } from './run-usage-read';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { makeRun } from './engine-contract-fixtures';
+import { makeRun, opsCwd } from './engine-contract-fixtures';
+import { foldDagResumeSnapshot } from './dag-resume-snapshot';
+import type { DagUsageEventRow } from './store';
+import { serializeRunUsage } from './schemas/run-usage';
+
+// `makeRun` gives each run a real checkout; this file removes it.
+afterAll(() => removeTempTree(opsCwd()));
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
 
 /**
- * Every warning the reader logs. The reader caches its logger on first use, so this file runs in
+ * Everything the reader logs, as the production serializer writes it, so a raw error's message
+ * or stack would show up here. The reader caches its logger on first use, so this file runs in
  * its own process (`@archon-test-isolated`): a shared process would either hand the reader the
  * real logger first or leak this `createLogger` spy into other tests.
  */
-const loggedWarnings: Record<string, unknown>[] = [];
-{
+const logged = (() => {
   const logger = paths.createLogger('test');
   spyOn(paths, 'createLogger').mockReturnValue(logger);
-  spyOn(logger, 'warn').mockImplementation((...args: Parameters<typeof logger.warn>) => {
-    loggedWarnings.push(args[0] as Record<string, unknown>);
-  });
-}
+  return captureStubLogOutput(logger).output;
+})();
 
 function run(
   id: string,
@@ -95,12 +96,10 @@ function parentEvent(childIds: string[], costUsd = 0.25, runId = 'parent'): Work
   };
 }
 
-function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
-  const calls: { ids: readonly string[]; eventTypes: readonly string[]; strict?: boolean }[] = [];
-  const childBatches: string[][] = [];
+/** A store whose history rows keep `data` as stored, text that does not parse included. */
+function source(runs: WorkflowRun[], events: (DagUsageEventRow & { workflow_run_id: string })[]) {
   const store: RunUsageReadStore = {
-    listEventsForRuns: async (ids, eventTypes, options) => {
-      calls.push({ ids, eventTypes, strict: options?.strict });
+    listUsageHistories: async (ids, eventTypes) => {
       return new Map(
         ids.map(id => [
           id,
@@ -112,38 +111,29 @@ function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
       );
     },
     getWorkflowRunsByIds: async ids => {
-      childBatches.push([...ids]);
       return runs.filter(row => ids.includes(row.id));
     },
   };
-  return { store, calls, childBatches };
+  return { store };
 }
 
-describe('strict usage history reads', () => {
-  it('reads one root with strict filtered event reads, excludes provider streams and performs no writes', async () => {
+describe('usage history reads', () => {
+  it('reads one root without carrying message, prompt, session or output text', async () => {
     const root = run('one');
     const fixture = source([root], [agentEvent(root.id)]);
     const report = await readRunUsageReport(fixture.store, root);
-    expect(fixture.calls).toEqual([
-      { ids: ['one'], eventTypes: USAGE_REPORT_EVENT_TYPES, strict: true },
-    ]);
-    expect(fixture.calls[0].eventTypes).not.toContain('provider_event');
-    expect(fixture.childBatches).toEqual([]);
     expect(report.coverage.usd.state).toBe('complete');
     for (const marker of ['PRIVATE_MESSAGE', 'PRIVATE_PROMPT', 'PRIVATE_SESSION', 'PRIVATE_OUTPUT'])
       expect(JSON.stringify(report)).not.toContain(marker);
   });
 
-  it('preserves totals and records the run unavailable when its strict read fails', async () => {
+  it('preserves totals and records the run unavailable when its history read fails', async () => {
     const root = run('one');
     const fixture = source([root], []);
-    let attempts = 0;
-    fixture.store.listEventsForRuns = async () => {
-      attempts++;
+    fixture.store.listUsageHistories = async () => {
       throw new Error('unavailable');
     };
     const report = await readRunUsageReport(fixture.store, root);
-    expect(attempts).toBe(2);
     expect(report.totals.usd).toBe(0.25);
     expect(report.coverage.usd).toMatchObject({
       state: 'unknown',
@@ -153,10 +143,10 @@ describe('strict usage history reads', () => {
     expect(report.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
   });
 
-  it('keeps a readable run when another run history fails its strict read', async () => {
+  it('keeps a readable run when another run history fails its read', async () => {
     const fixture = source([run('bad'), run('good')], [agentEvent('good')]);
-    fixture.store.listEventsForRuns = async (ids, _types, options) => {
-      if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
+    fixture.store.listUsageHistories = async ids => {
+      if (ids.includes('bad')) throw new Error('database down');
       return new Map(ids.map(id => [id, id === 'good' ? [agentEvent('good')] : []]));
     };
     const good = await readRunUsageReport(fixture.store, run('good'));
@@ -167,32 +157,11 @@ describe('strict usage history reads', () => {
     });
   });
 
-  it('keeps a readable referenced child when its sibling history fails', async () => {
-    const parent = parentEvent(['bad', 'good'], 0.5);
-    parent.data.tokens = { input: 8, output: 4 };
-    const fixture = source([run('bad'), run('good')], [parent, agentEvent('good')]);
-    fixture.store.listEventsForRuns = async (ids, _types, options) => {
-      if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
-      return new Map(
-        ids.map(id => [id, id === 'parent' ? [parent] : id === 'good' ? [agentEvent('good')] : []])
-      );
-    };
-    const report = await readRunUsageReport(
-      fixture.store,
-      run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
-    );
-    expect(report.coverage.usd).toMatchObject({ recordedNodes: 1, expectedNodes: null });
-    expect(report.coverage.usd.gaps).toContainEqual({
-      runId: 'bad',
-      reason: 'history_unavailable',
-    });
-  });
-
   it('degrades only the run carrying malformed typed metadata, and logs why', async () => {
     const malformed = agentEvent('bad');
     malformed.data = { ...malformed.data, invocation: { invalid: true } };
     const fixture = source([run('bad'), run('good')], [malformed, agentEvent('good')]);
-    const before = loggedWarnings.length;
+    const before = logged().length;
     const bad = await readRunUsageReport(fixture.store, run('bad'));
     const good = await readRunUsageReport(fixture.store, run('good'));
     expect(bad.coverage.usd.gaps).toContainEqual({
@@ -200,32 +169,23 @@ describe('strict usage history reads', () => {
       reason: 'record_unreadable',
     });
     expect(good.coverage.usd.state).toBe('complete');
-    // A validation error names the field that failed and never its value, so it is logged whole.
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ path: 'build', err: { name: 'ZodError' } });
+    expect(logged().slice(before)).toContain('"level":40'); // a warning was logged
   });
 
   it('keeps the text a store read error quotes out of its warnings', async () => {
     const root = run('one');
     const fixture = source([root], []);
-    fixture.store.listEventsForRuns = async () => {
-      throw new Error(
-        'Failed to list events for runs: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
-      );
+    fixture.store.listUsageHistories = async () => {
+      throw new Error('duplicate key value: Key (data)=(PRIVATE_ROW) already exists');
     };
-    const before = loggedWarnings.length;
+    const before = logged().length;
     const report = await readRunUsageReport(fixture.store, root);
     expect(report.coverage.usd.gaps).toContainEqual({
       reason: 'history_unavailable',
     });
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings).toHaveLength(2);
-    for (const warning of warnings) {
-      expect(warning).not.toHaveProperty('err');
-      expect(warning).toMatchObject({ errorName: 'Error' });
-    }
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+    const lines = logged().slice(before);
+    expect(lines).toContain('"level":40'); // a warning was logged
+    expect(lines).not.toContain('PRIVATE_ROW');
   });
 
   it('keeps the text a child row error quotes out of its warnings', async () => {
@@ -235,11 +195,11 @@ describe('strict usage history reads', () => {
         'Failed to get workflow runs by id: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
       );
     };
-    const before = loggedWarnings.length;
+    const before = logged().length;
     await readRunUsageReport(fixture.store, run('parent'));
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings.map(warning => warning.err)).toEqual([undefined, undefined]);
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+    const lines = logged().slice(before);
+    expect(lines).toContain('"level":40'); // a warning was logged
+    expect(lines).not.toContain('PRIVATE_ROW');
   });
 
   it.each([null, ''])('names a node usage row whose path is %s', async stepName => {
@@ -254,6 +214,32 @@ describe('strict usage history reads', () => {
     expect(bad.coverage.usd.state).not.toBe('complete');
     expect(good.coverage.usd.state).toBe('complete');
   });
+
+  // Compose fan-out resume reads its prior usage through the same snapshot fold, and terminal
+  // telemetry sends the snapshot's total (it carries no partial flag), so the snapshot stands
+  // for them here. The store fake keeps data as stored, as listUsageHistories does.
+  it.each(['node_completed', 'node_deferred_usage'])(
+    'gives resume and the report the same partial total past a %s row that is not JSON',
+    async eventType => {
+      const build = agentEvent('one');
+      const unreadable = {
+        workflow_run_id: 'one',
+        step_name: 'review',
+        event_type: eventType,
+        data: '{',
+      };
+      const snapshot = await foldDagResumeSnapshot([build, unreadable], 'one');
+      expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+      const root = run('one', serializeRunUsage(snapshot));
+      const report = await readRunUsageReport(source([root], [build, unreadable]).store, root);
+      expect(report.totals.usd).toBe(0.25);
+      expect(report.coverage.usd.state).toBe('partial');
+      expect(report.coverage.usd.gaps).toContainEqual({
+        path: 'review',
+        reason: 'record_unreadable',
+      });
+    }
+  );
 
   it('names deferred usage without a path', async () => {
     const started = startNodeExecution({
@@ -293,23 +279,6 @@ describe('strict usage history reads', () => {
         gaps: [],
       });
     }
-    expect(fixture.childBatches).toEqual([['child']]);
-  });
-
-  it('reads sibling children once, including repeated references', async () => {
-    const event = parentEvent(['one', 'two'], 0.5);
-    event.data.tokens = { input: 8, output: 4 };
-    const fixture = source([run('one'), run('two')], [event, agentEvent('one'), agentEvent('two')]);
-    const report = await readRunUsageReport(
-      fixture.store,
-      run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
-    );
-    expect(report.coverage.usd).toMatchObject({
-      state: 'complete',
-      recordedNodes: 2,
-      expectedNodes: 2,
-    });
-    expect(fixture.childBatches).toEqual([['one', 'two']]);
   });
 
   it('refuses child attribution on every mismatched metric, never replaces the parent amount', async () => {
@@ -335,7 +304,6 @@ describe('strict usage history reads', () => {
       fixture.store,
       run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
     );
-    expect(fixture.childBatches).toEqual([['old', 'new']]);
     expect(report.totals.usd).toBe(0.5);
     expect(report.coverage.usd).toMatchObject({
       state: 'partial',
@@ -388,7 +356,6 @@ describe('strict usage history reads', () => {
       fixture.store,
       run('parent', { total_cost_usd: 0, total_tokens_in: 0, total_tokens_out: 0 })
     );
-    expect(fixture.childBatches).toEqual([['child']]);
     expect(report.coverage.usd).toEqual({
       state: 'complete',
       recordedNodes: 1,
@@ -397,11 +364,10 @@ describe('strict usage history reads', () => {
     });
   });
 
-  it('terminates corrupt child cycles without another database read', async () => {
+  it('terminates a corrupt child cycle', async () => {
     const event = parentEvent(['parent']);
     const fixture = source([], [event]);
     const report = await readRunUsageReport(fixture.store, run('parent'));
-    expect(fixture.childBatches).toEqual([]);
     expect(report.coverage.usd.gaps).toContainEqual({
       path: 'children',
       reason: 'child_cycle',
@@ -515,6 +481,176 @@ describe('strict usage history reads', () => {
     expect(report.coverage.usd.gaps).toContainEqual({
       path: 'fan__item',
       reason: 'scope_unattributed',
+    });
+  });
+});
+
+describe('item usage', () => {
+  it('sums the own-run totals once and leaves a missing run out of the sum, not the coverage', async () => {
+    const roots = [run('one'), run('two')];
+    const fixture = source(
+      roots,
+      roots.map(root => agentEvent(root.id))
+    );
+    const usage = await readItemUsage(fixture.store, roots, ['deleted']);
+    expect(usage.reports.map(report => report.totals)).toEqual([
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+      { usd: 0.25, inputTokens: 4, outputTokens: 2 },
+    ]);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'partial',
+      recordedNodes: 2,
+      expectedNodes: null,
+    });
+    expect(usage.aggregate.coverage.usd.gaps).toContainEqual({
+      runId: 'deleted',
+      reason: 'history_unavailable',
+    });
+  });
+
+  it('reads an item whose every run is unreadable as unknown, not empty', async () => {
+    const fixture = source([], []);
+    const usage = await readItemUsage(fixture.store, [], ['gone']);
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd).toMatchObject({
+      state: 'unknown',
+      recordedNodes: 0,
+      expectedNodes: null,
+      gaps: [{ runId: 'gone', reason: 'history_unavailable' }],
+    });
+  });
+
+  it('sums each token axis on its own, so a run that recorded one axis keeps the item input', async () => {
+    const both = run('both', { total_cost_usd: 0.25, total_tokens_in: 8, total_tokens_out: 2 });
+    const inputOnly = run('input', { total_cost_usd: 0.25, total_tokens_in: 8 });
+    const measured = { costUsd: 0.25, tokens: { input: 8, output: 2 } };
+    const fixture = source(
+      [both, inputOnly],
+      [agentEvent('both', measured), agentEvent('input', measured)]
+    );
+    const usage = await readItemUsage(fixture.store, [both, inputOnly], []);
+    expect(usage.reports[1].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 8,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.5, inputTokens: 16, outputTokens: 2 });
+    expect(usage.aggregate.coverage.inputTokens).toEqual({
+      state: 'complete',
+      recordedNodes: 2,
+      expectedNodes: 2,
+      gaps: [],
+    });
+    expect(usage.aggregate.coverage.outputTokens.state).not.toBe('complete');
+    expect(usage.reports[1].coverage.outputTokens.gaps).toContainEqual({
+      reason: 'total_unavailable',
+    });
+  });
+
+  it('sums the axis a run recorded and names the invalid one in the coverage', async () => {
+    const single = run('one', { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: -1 });
+    const fixture = source([single], [agentEvent('one')]);
+    const usage = await readItemUsage(fixture.store, [single], []);
+    expect(usage.reports[0].totals).toEqual({
+      usd: 0.25,
+      inputTokens: 4,
+      outputTokens: null,
+    });
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: null });
+    expect(usage.aggregate.coverage.outputTokens.state).not.toBe('complete');
+    expect(usage.reports[0].coverage.outputTokens.gaps).toContainEqual({
+      reason: 'total_invalid',
+    });
+  });
+
+  it('reports an admitted run that never started as not applicable, not unknown spend', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const fixture = source([pending], []);
+    const usage = await readItemUsage(fixture.store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('not_applicable');
+    expect(usage.aggregate.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    expect(usage.aggregate.coverage.usd.state).toBe('not_applicable');
+  });
+
+  it('keeps a pending run unknown when its history cannot be read', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const store: RunUsageReadStore = {
+      listUsageHistories: async () => {
+        throw new Error('database down');
+      },
+      getWorkflowRunsByIds: async () => [],
+    };
+    const usage = await readItemUsage(store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('unknown');
+  });
+
+  it('counts a start refused before execution as not started, so the item coverage stays known', async () => {
+    const recorded = run('recorded');
+    const refused = { ...run('refused', {}), status: 'cancelled' as const };
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const usage = await readItemUsage(fixture.store, [recorded, refused], []);
+    expect(usage.reports[1].coverage.usd.state).toBe('not_applicable');
+    expect(usage.aggregate.coverage.usd).toEqual({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
+      gaps: [],
+    });
+  });
+
+  it('keeps an unreadable record in a run that has not started, instead of erasing it', async () => {
+    const pending = { ...run('pending', {}), status: 'pending' as const };
+    const row = agentEvent('pending');
+    row.step_name = null;
+    const fixture = source([pending], [row]);
+    const usage = await readItemUsage(fixture.store, [pending], []);
+    expect(usage.reports[0].coverage.usd.state).toBe('unknown');
+    expect(usage.reports[0].coverage.usd.gaps).toContainEqual({ reason: 'record_unreadable' });
+    // The item cannot read as if the record were not there.
+    expect(usage.aggregate.coverage.usd.state).toBe('unknown');
+  });
+
+  it('counts a start that failed at launch as not started, but not any other failed run without history', async () => {
+    const recorded = run('recorded');
+    const failed = (reason: string) => ({
+      ...run('failed', { stop_reason: { reason } }),
+      status: 'failed' as const,
+    });
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const usdWith = async (other: WorkflowRun) =>
+      (await readItemUsage(fixture.store, [recorded, other], [])).aggregate.coverage.usd.state;
+    expect(await usdWith(failed('launch_failed'))).toBe('complete');
+    expect(await usdWith(failed('node_error'))).toBe('partial');
+  });
+
+  it('keeps what a cancelled run recorded instead of calling it not started', async () => {
+    const cancelled = { ...run('cancelled'), status: 'cancelled' as const };
+    const fixture = source([cancelled], [agentEvent('cancelled')]);
+    const usage = await readItemUsage(fixture.store, [cancelled], []);
+    expect(usage.reports[0].totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(usage.reports[0].coverage.usd.state).toBe('complete');
+  });
+
+  it("does not add a child run's usage to the item total twice", async () => {
+    const parent = run('parent', {
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const child = run('child', {
+      parent_run_id: 'parent',
+      total_cost_usd: 0.25,
+      total_tokens_in: 4,
+      total_tokens_out: 2,
+    });
+    const fixture = source([child], [parentEvent(['child']), agentEvent('child')]);
+    const usage = await readItemUsage(fixture.store, [parent], []);
+    expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(usage.reports[0].coverage.usd).toMatchObject({
+      state: 'complete',
+      recordedNodes: 1,
+      expectedNodes: 1,
     });
   });
 });

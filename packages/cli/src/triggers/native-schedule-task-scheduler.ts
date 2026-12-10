@@ -183,6 +183,16 @@ export function taskSchedulerBackend(
   };
   return {
     scheduler: 'Task Scheduler',
+    interval: {
+      path: label => definitionPath(archonHome, label),
+      // `utf16le` writes a byte-order mark before the XML.
+      read: definition => {
+        const minutes = /<Interval>PT(\d+)M<\/Interval>/.exec(
+          definition.subarray(2).toString('utf16le')
+        )?.[1];
+        return minutes === undefined ? undefined : Number(minutes) * 60;
+      },
+    },
     filePaths: label => [definitionPath(archonHome, label), wrapperPath(archonHome, label)],
     recorded,
     render: job => [

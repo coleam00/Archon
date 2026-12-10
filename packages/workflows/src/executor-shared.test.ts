@@ -1,6 +1,8 @@
 // @archon-test-isolated
 import { providerFailureClassSchema } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { redactSubprocessError, runSubprocess, type RawSubprocessRejection } from './subprocess';
 import type { NodeOutput } from './schemas';
@@ -11,10 +13,10 @@ import {
   stripCompletionTags,
   isInlineScript,
   formatSubprocessFailure,
+  formatHostSpawnFailure,
   retainStreamTail,
   getRetryDelayMs,
   RATE_LIMIT_RETRY_DELAY_MS,
-  RATE_LIMIT_PAUSE_DELAY_MS,
   rateLimitResumeAt,
   aggregateProviderFailure,
   createProviderLimitDeadlineResolver,
@@ -22,6 +24,7 @@ import {
   nodeFailureKindOf,
   retryClassOf,
 } from './executor-shared';
+import { RATE_LIMIT_BACKOFF_MS } from '@archon/paths/rate-limit-backoff';
 
 describe('isInlineScript', () => {
   // Named identifiers — should return false
@@ -404,6 +407,22 @@ describe('formatSubprocessFailure', () => {
   });
 });
 
+describe('formatHostSpawnFailure', () => {
+  // A spawn reports ENOENT for a missing program and for a missing working directory alike.
+  it('names a working directory that is gone instead of blaming the program', () => {
+    const gone = join(tmpdir(), `archon-removed-worktree-${process.pid}`);
+    expect(formatHostSpawnFailure('ENOENT', 'bun', 'bun', "Script node 'second'", gone)).toBe(
+      `Script node 'second' failed: its working directory does not exist: ${gone}`
+    );
+  });
+
+  it('still blames a program that is missing from an existing directory', () => {
+    expect(formatHostSpawnFailure('ENOENT', 'bun', 'bun', "Script node 'second'", tmpdir())).toBe(
+      "Script node 'second' failed: 'bun' executable not found in PATH"
+    );
+  });
+});
+
 describe('getRetryDelayMs', () => {
   it('capacity backoff grows to a capped center with jitter', () => {
     const random = Math.random;
@@ -450,10 +469,10 @@ describe('rateLimitResumeAt', () => {
       for (const resetAt of [undefined, '2026-10-16T11:59:00.000Z']) {
         const failure = { class: 'rate_limited' as const, evidence: '429', resetAt };
         Math.random = () => 0;
-        expect(rateLimitResumeAt(failure, now)).toBe(now + RATE_LIMIT_PAUSE_DELAY_MS / 2);
+        expect(rateLimitResumeAt(failure, now)).toBe(now + RATE_LIMIT_BACKOFF_MS / 2);
         Math.random = () => 0.999999;
         expect(rateLimitResumeAt(failure, now)).toBe(
-          now + Math.round(RATE_LIMIT_PAUSE_DELAY_MS * 1.499999)
+          now + Math.round(RATE_LIMIT_BACKOFF_MS * 1.499999)
         );
       }
     } finally {

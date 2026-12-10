@@ -95,12 +95,7 @@ class ProviderSlot {
         capacity,
         attemptId,
       });
-      if (admitted) {
-        this.attemptId = attemptId;
-        getLog().debug({ provider: this.provider, attemptId, live }, 'provider_admission.admitted');
-        this.emit('admitted', attemptId);
-        return true;
-      }
+      if (admitted) return this.hold(attemptId, live);
       if (!waiting) {
         waiting = true;
         getLog().info(
@@ -111,6 +106,21 @@ class ProviderSlot {
       }
       await sleep(this.pollMs, signal);
     }
+  }
+
+  /**
+   * Hold the slot just taken. A cancel that landed while the admission was in flight gives it
+   * straight back, so a cancelled waiter never starts its provider.
+   */
+  private async hold(attemptId: string, live: number): Promise<true> {
+    this.attemptId = attemptId;
+    if (this.options?.abortSignal?.aborted) {
+      await this.release();
+      throw new ProviderAdmissionAbortedError(this.provider);
+    }
+    getLog().debug({ provider: this.provider, attemptId, live }, 'provider_admission.admitted');
+    this.emit('admitted', attemptId);
+    return true;
   }
 
   async release(): Promise<void> {

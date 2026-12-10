@@ -18,7 +18,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { Pool as PgPool } from 'pg';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { InstallHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
+import { StartHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
 
 // `retryConflicts` reruns a deadlocked transaction and only warns, so a warning is the one
 // sign that two claims took the admission lock in conflicting orders.
@@ -53,9 +53,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let db: import('./adapters/postgres').PostgresAdapter;
   let slots: typeof import('./resource-slots');
   let waits: typeof import('./workflow-run-waits');
-  let reads: typeof import('./workflow-run-reads');
+  let users: typeof import('./isolation-env-users');
   let transitions: typeof import('./workflow-run-transitions');
-  let hold: typeof import('./install-hold');
+  let hold: typeof import('./holds');
   let conversationId: string;
   let scratchUrl: URL;
   // Set by a test to stop a transaction once: after the first statement that starts with
@@ -110,9 +110,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
     slots = await import('./resource-slots');
     waits = await import('./workflow-run-waits');
-    reads = await import('./workflow-run-reads');
+    users = await import('./isolation-env-users');
     transitions = await import('./workflow-run-transitions');
-    hold = await import('./install-hold');
+    hold = await import('./holds');
     home = mkdtempSync(join(tmpdir(), 'archon-pg-admission-'));
     process.env.ARCHON_HOME = home;
     const { rows } = await db.query<{ id: string }>(
@@ -182,13 +182,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   });
 
   /**
-   * Admission reads live runs inside its write transaction, the path lock looks up one
-   * checkout, and the wake pass runs every 5 s. On a failure-heavy history whose quota
+   * Admission reads live runs inside its write transaction, the checkout rule looks up one
+   * checkout there, and the wake pass runs every 5 s. On a failure-heavy history whose quota
    * schedules already triggered, beside many paused runs on other checkouts, each must touch
    * only live runs and wake candidates: right after the history is loaded, before the planner
    * has statistics for it, and after ANALYZE.
    */
-  test('admission, path-lock and wake reads stay off the run history', async () => {
+  test('admission, checkout and wake reads stay off the run history', async () => {
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
        VALUES ('test', 'history') RETURNING id`
@@ -252,13 +252,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       countedTrees: await captured(() => slots.countedTrees(record)),
       occupancy: await captured(
         () => slots.resourceStartOccupancy(record, 'res', 1),
-        sql => sql.includes('holds_path')
+        sql => sql.includes('foreign_membership')
       ),
       wake: {
         sql: waits.dueWorkflowContinuationsSql(),
         params: ['2026-01-01T00:00:00.000Z', 25, 0],
       },
-      pathLock: reads.activeWorkflowRunByPathQuery('/w/7'),
+      startHolders: { sql: users.startHoldersSql(), params: [] },
     };
 
     // Rows each plan node on the run table produced or filtered out, summed over its loops.
@@ -283,9 +283,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         { work: own, seqScans: seq }
       );
     };
-    // The history is 30,000 runs. Admission and the wake pass may read the live runs and
-    // candidates (running, paused, the due schedule and the first test's live run); the path
-    // lookup reads only the live runs on its checkout, which has none.
+    // The history is 30,000 runs. Admission, the checkout's holder read and the wake pass may
+    // read the live runs and candidates (running, paused, the due schedule and the first test's
+    // live run).
     const live = 6 + 2000 + 1 + 1;
     const historyReads = async (): Promise<[string, { work: number; seqScans: number }][]> => {
       const offenders: [string, { work: number; seqScans: number }][] = [];
@@ -295,8 +295,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
           params
         );
         const work = runTableWork(explained.rows[0]['QUERY PLAN'][0].Plan);
-        if (work.seqScans > 0 || work.work > (name === 'pathLock' ? 0 : live))
-          offenders.push([name, work]);
+        if (work.seqScans > 0 || work.work > live) offenders.push([name, work]);
       }
       return offenders;
     };
@@ -304,6 +303,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     await db.query('ANALYZE remote_agent_workflow_runs');
     expect(await historyReads()).toEqual([]);
   });
+
+  /** Not judged by the checkout rule, so its claim can hold the admission lock shared. */
+  const readOnly = { mutatesCheckout: false };
 
   async function pendingRuns(count: number, itemId: string | null = null): Promise<string[]> {
     const ids = Array.from({ length: count }, () => crypto.randomUUID());
@@ -342,7 +344,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   async function admissionWaiter(stop: { done: boolean }): Promise<'waiting' | undefined> {
     while (!stop.done) {
       const waiting = await db.query(
-        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 1797 AND NOT granted`
+        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 1797 AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
       );
       if (waiting.rows.length > 0) return 'waiting';
       await Bun.sleep(5);
@@ -372,13 +375,29 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     else writeFileSync(configPath, `concurrency:\n  runs: ${limit}\n`);
   }
 
-  test('a hand claim does not wait on another reader of the admission lock', async () => {
+  /** Stop the next transaction at `after` (see `gate`): `reached` resolves there, `resume` lets it go on. */
+  function stopAt(after: string): { reached: Promise<void>; resume: () => void } {
+    let reach!: () => void;
+    const reached = new Promise<void>(resolve => (reach = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => (resume = resolve));
+    gate = {
+      after,
+      stop: () => {
+        reach();
+        return resumed;
+      },
+    };
+    return { reached, resume };
+  }
+
+  test('a claim of a run that does not mutate its checkout waits on no other reader of the admission lock', async () => {
     const [id] = await pendingRuns(1);
     const release = await holdAdmission('shared');
     const stop = { done: false };
     try {
       const first = await Promise.race([
-        transitions.claimPendingWorkflowRun(id),
+        transitions.claimPendingWorkflowRun(id, undefined, readOnly),
         admissionWaiter(stop),
       ]);
       expect(first).not.toBe('waiting');
@@ -391,22 +410,12 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('hold set waits for a claim that has made its write but not committed', async () => {
     const [id] = await pendingRuns(1);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     let set: Promise<unknown> | undefined;
     try {
       const claim = transitions.claimPendingWorkflowRun(id);
       await atCommit;
-      set = hold.setInstallHold({ setBy: 'test' });
+      set = hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       const stop = { done: false };
       const first = await Promise.race([admissionWaiter(stop), set.then(() => 'hold set')]);
       stop.done = true;
@@ -418,32 +427,22 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       await set;
       const [late] = await pendingRuns(1);
       await expect(transitions.claimPendingWorkflowRun(late)).rejects.toBeInstanceOf(
-        InstallHeldError
+        StartHeldError
       );
     } finally {
       gate = undefined;
       resume();
       await set?.catch(() => undefined);
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
     }
   });
 
   test('a claim waiting on hold set that has written but not committed is refused', async () => {
     const [id] = await pendingRuns(1);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     let set: Promise<unknown> | undefined;
     try {
-      set = hold.setInstallHold({ setBy: 'test' });
+      set = hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       await atCommit;
       const claim = transitions.claimPendingWorkflowRun(id);
       claim.catch(() => undefined);
@@ -453,41 +452,57 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       expect(first).toBe('waiting');
       resume();
       await set;
-      await expect(claim).rejects.toBeInstanceOf(InstallHeldError);
+      await expect(claim).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       gate = undefined;
       resume();
       await set?.catch(() => undefined);
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
+    }
+  });
+
+  test('a claim waits for another claim of its checkout that has not committed, and is refused', async () => {
+    const [first, second] = await pendingRuns(2);
+    const { reached: atCommit, resume } = stopAt('commit');
+    const stop = { done: false };
+    try {
+      const winner = transitions.claimPendingWorkflowRun(first, '/checkout/uncommitted');
+      await atCommit;
+      gate = undefined;
+      const loser = transitions.claimPendingWorkflowRun(second, '/checkout/uncommitted');
+      loser.catch(() => undefined);
+      expect(await Promise.race([admissionWaiter(stop), loser.then(() => 'claimed')])).toBe(
+        'waiting'
+      );
+      resume();
+      expect((await winner)?.status).toBe('running');
+      await expect(loser).rejects.toMatchObject({ name: 'CheckoutHeldError', holderRunId: first });
+    } finally {
+      stop.done = true;
+      gate = undefined;
+      resume();
+      await db.query("UPDATE remote_agent_workflow_runs SET status = 'cancelled' WHERE id = $1", [
+        first,
+      ]);
     }
   });
 
   test('a hold set while a capped claim moves from the shared lock to the exclusive one refuses it', async () => {
     const [id] = await pendingRuns(1);
     await writeRunLimit(1000);
-    let reached!: () => void;
-    const released = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
     // Stop the claim right after it gave up the shared lock, before it asks for the exclusive one.
-    gate = {
-      after: 'ROLLBACK TO SAVEPOINT',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: released, resume } = stopAt('ROLLBACK TO SAVEPOINT');
     try {
-      const claim = transitions.claimPendingWorkflowRun(id);
+      const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
       await released;
-      await hold.setInstallHold({ setBy: 'test' });
+      await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       resume();
-      await expect(claim).rejects.toBeInstanceOf(InstallHeldError);
+      await expect(claim).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       gate = undefined;
       resume();
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
       await writeRunLimit(undefined);
     }
   });
@@ -501,7 +516,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     // then waits for the lock exclusive.
     const release = await holdAdmission('shared');
     try {
-      const claim = transitions.claimPendingWorkflowRun(id);
+      const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
       expect(await admissionWaiter({ done: false })).toBe('waiting');
       await writeRunLimit(live);
@@ -532,15 +547,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('a held claim reports the hold even when the run limit config is broken', async () => {
     const [id] = await pendingRuns(1);
-    await hold.setInstallHold({ setBy: 'test' });
+    await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
     await writeRunLimit(0);
     try {
-      await expect(transitions.claimPendingWorkflowRun(id)).rejects.toBeInstanceOf(
-        InstallHeldError
-      );
+      await expect(transitions.claimPendingWorkflowRun(id)).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       await writeRunLimit(undefined);
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
     }
   });
 
@@ -556,10 +569,12 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         )
       ).rows[0].id;
       warnings.length = 0;
-      const ids = [...(await pendingRuns(4)), ...(await pendingRuns(3, itemId))];
-      const settled = await Promise.allSettled(
-        ids.map(id => transitions.claimPendingWorkflowRun(id))
-      );
+      const shared = await pendingRuns(4);
+      const exclusive = await pendingRuns(3, itemId);
+      const settled = await Promise.allSettled([
+        ...shared.map(id => transitions.claimPendingWorkflowRun(id, undefined, readOnly)),
+        ...exclusive.map(id => transitions.claimPendingWorkflowRun(id)),
+      ]);
       for (const result of settled) {
         if (result.status === 'fulfilled') expect(result.value?.status).toBe('running');
         else

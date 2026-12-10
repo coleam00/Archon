@@ -7,11 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { WorktreeProvider } from '@archon/isolation';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { setPlatformPolicies } from '../platforms/registry';
-import {
-  canonicalizeProjectPath,
-  getProjectStoragePaths,
-  resolveProjectStorageKey,
-} from '@archon/paths';
+import { getProjectStoragePaths, resolveProjectStorageKey } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { getWorktreeBase, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { createMockPlatform } from '../test/mocks/platform';
@@ -51,7 +48,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
   const codebases = await import('./codebases');
   const conversations = await import('./conversations');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
-  const project = await codebases.findCodebaseByName('Client "Ops"');
+  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const conversation = await conversations.getOrCreateConversation('mock', 'legacy-repair');
   await conversations.updateConversation(conversation.id, { codebase_id: project.id });
@@ -75,7 +72,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
   ]);
   platform.sendMessage.mockClear();
   // A repository root named like the legacy path, so a repair keeps its storage.
-  const repoPath = await canonicalizeProjectPath(join(root, 'checkouts', 'db'));
+  const repoPath = await canonicalPath(join(root, 'checkouts', 'db'));
   await mkdir(repoPath, { recursive: true });
   execFileSync('git', ['-C', repoPath, 'init', '-q']);
   const folderPath = join(root, 'plain-folder');
@@ -202,12 +199,12 @@ test('SQLite repairs a legacy repository row from a subdirectory to its root and
   const conversations = await import('./conversations');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
-  const project = await codebases.findCodebaseByName('Client "Ops"');
+  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const conversation = await conversations.getOrCreateConversation('mock', 'subdir-repair');
   await conversations.updateConversation(conversation.id, { codebase_id: project.id });
   // A repository root named like the legacy path, so the repair keeps its storage.
-  const repoPath = await canonicalizeProjectPath(join(root, 'subdir-repair', 'db'));
+  const repoPath = await canonicalPath(join(root, 'subdir-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });
   execFileSync('git', ['-C', repoPath, 'init', '-q']);
   await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
@@ -244,9 +241,9 @@ test('SQLite repair refuses a checkout another project already holds', async () 
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
-  const project = await codebases.findCodebaseByName('Client "Ops"');
+  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
-  const repoPath = await canonicalizeProjectPath(join(root, 'held-repair', 'db'));
+  const repoPath = await canonicalPath(join(root, 'held-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });
   execFileSync('git', ['-C', repoPath, 'init', '-q']);
   const holder = await codebases.createCodebase({

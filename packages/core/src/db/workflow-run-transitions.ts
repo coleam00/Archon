@@ -11,6 +11,7 @@ import {
   mutableRunMetadata,
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
+import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
 import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
 import {
   claimedFailureStatuses,
@@ -27,6 +28,8 @@ import {
   type OperatorPauseRequest,
   type SourceReleaseWrite,
   type WorkflowCancellationEventDetails,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
 } from '@archon/workflows/store';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
 import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
@@ -34,9 +37,12 @@ import { CHANGE_SIZE_METADATA_KEY } from '@archon/workflows/schemas/change-size'
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import {
   CANCELLATION_NOOP_WORKFLOW_STATUSES,
+  RESUMABLE_WORKFLOW_STATUSES,
   RUN_STOP_REASON_METADATA_KEY,
   TERMINAL_WORKFLOW_STATUSES,
+  isResumableRunStatus,
   workflowRunOriginSchema,
+  workflowRunStatusSchema,
   validateWorkflowWaitMetadata,
   type WorkflowRun,
   type WorkflowRunOrigin,
@@ -46,10 +52,14 @@ import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
-import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
+import type { TransactionQuery } from './resource-slots';
+import { decideClaim, runLimitFact } from './start-facts';
+import { decideStart } from '@archon/workflows/start-admission';
+import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
+import { runFailedMetadata } from '@archon/workflows/schemas/item-role';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getWorkflowRunStatus } from './workflow-run-reads';
 import {
@@ -57,18 +67,18 @@ import {
   lockRunCheckout,
   getLog,
   lockedRunRow,
-  normalizeMetadata,
 } from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
   observeRunTerminalArtifacts,
 } from './workflow-terminal-event';
 import { reportRunTerminal } from './workflow-terminal-telemetry';
-import { insertStartReceipt } from './start-receipt-writes';
+import { insertCausedStarts } from './start-receipt-writes';
 import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
 import { recordRefusedHandoffStops } from './item-stops';
+import { sqlInList } from './sql-in-list';
 
 export type WorkflowRunInsert = Parameters<IWorkflowStore['createWorkflowRun']>[0];
 
@@ -211,10 +221,10 @@ async function insertRunRow(
 export async function createWorkflowRun(data: WorkflowRunInsert): Promise<WorkflowRun> {
   try {
     return await getDatabase().withTransaction(async query => {
-      const full = data.parent_run_id
-        ? await runLimitRefusal(query, data.parent_run_id)
-        : undefined;
-      if (full) throw full;
+      const held = data.parent_run_id
+        ? decideStart({ runLimit: await runLimitFact(query, data.parent_run_id) })
+        : null;
+      if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
       return insertWorkflowRun(query, data);
     });
   } catch (error) {
@@ -256,20 +266,20 @@ function claimAdmissionHeld(): string {
  */
 export async function claimPendingWorkflowRun(
   id: string,
-  workingPath?: string
-): Promise<WorkflowRun | null> {
+  workingPath?: string,
+  use?: CheckoutUse
+): Promise<CheckoutClaimedRun | null> {
   return getDatabase().withTransaction(async query => {
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
     await lockRunCheckout(query, id, workingPath ?? null);
-    const held = await claimAdmissionRefusal(query, id);
-    if (held) throw held;
+    // Decided before the write; a held checkout is thrown after it, by `placeClaimedRun`.
+    const checkout = await decideClaim(query, id, { ...use, workingPath });
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();
     const claimed = await query(
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
-              working_path = COALESCE(working_path, CAST($2 AS TEXT)),
-              metadata = ${getDialect().jsonMerge('metadata', 3)}
+              metadata = ${getDialect().jsonMerge(getDialect().jsonRemove('metadata', START_WAIT_METADATA_KEY), 3)}
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
           AND ${admissionHeld}`,
@@ -299,7 +309,9 @@ export async function claimPendingWorkflowRun(
       'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
       [id]
     );
-    return selected.rows[0] ? normalizeWorkflowRun(selected.rows[0]) : null;
+    return selected.rows[0]
+      ? placeClaimedRun(query, normalizeWorkflowRun(selected.rows[0]), workingPath, use, checkout)
+      : null;
   });
 }
 
@@ -338,11 +350,12 @@ export async function cancelResumableRunsForConversation(
   let cancelledRuns: WorkflowRun[];
   let authorizationRefused = false;
   try {
+    const candidateParams: unknown[] = [conversationId, conversationId];
     const candidates = await getDatabase().query<Pick<WorkflowRun, 'id' | 'output_root'>>(
       `SELECT id, output_root FROM remote_agent_workflow_runs
        WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-         AND status IN ('paused', 'failed')`,
-      [conversationId, conversationId]
+         AND status IN (${sqlInList(candidateParams, RESUMABLE_WORKFLOW_STATUSES)})`,
+      candidateParams
     );
     const artifacts = await observeTerminalArtifacts(candidates.rows);
     cancelledRuns = await getDatabase().withTransaction(async query => {
@@ -352,9 +365,7 @@ export async function cancelResumableRunsForConversation(
          ORDER BY started_at DESC${dialect.rowLock()}`,
         [conversationId, conversationId]
       );
-      const resumable = snapshot.rows.filter(
-        run => run.status === 'paused' || run.status === 'failed'
-      );
+      const resumable = snapshot.rows.filter(run => isResumableRunStatus(run.status));
       try {
         assertMayCancel?.(resumable.map(run => normalizeWorkflowRun(run)));
       } catch (error) {
@@ -363,12 +374,13 @@ export async function cancelResumableRunsForConversation(
       }
       if (resumable.length === 0) return [];
 
+      const cancelParams: unknown[] = [conversationId, conversationId];
       const result = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'cancelled', completed_at = ${dialect.now()}
+         SET status = $${String(cancelParams.push(workflowRunStatusSchema.enum.cancelled))}, completed_at = ${dialect.now()}
          WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-           AND status IN ('paused', 'failed')`,
-        [conversationId, conversationId]
+           AND status IN (${sqlInList(cancelParams, RESUMABLE_WORKFLOW_STATUSES)})`,
+        cancelParams
       );
       if (result.rowCount !== resumable.length) {
         throw new Error(
@@ -446,8 +458,7 @@ export async function completeWorkflowRun(
         // A limit that resets on this workflow starts its count again from this end.
         await recordStartLimitReset(query, id);
         // The starts this end causes commit with it, and only when this write won.
-        for (const receipt of result?.startReceipts ?? [])
-          if (!(await insertStartReceipt(query, receipt)).replay) started.push(receipt);
+        started.push(...(await insertCausedStarts(query, result?.startReceipts ?? [])));
         started.push(...(await insertLinkedStarts(query, result?.linkedStarts ?? [])));
         // The asks, waits and end it leaves on its item, with it too.
         await recordCompletedItemFacts(query, id, result);
@@ -495,6 +506,7 @@ export async function failWorkflowRun(
     expectedExecutionClaim,
     pendingOnly,
     changeSize,
+    startReceipts = [],
   } = options;
   const claimed = claimedFailureStatuses(options).map(status => `'${status}'`);
   const dialect = getDialect();
@@ -522,9 +534,11 @@ export async function failWorkflowRun(
         }`;
   let result: Awaited<ReturnType<IDatabase['query']>>;
   let failureKind: NodeFailureKind | undefined;
+  let started: SourceReceiptAcceptance[] = [];
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      const locked = await lockedRunRow(query, id);
       const update = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge('metadata', 2)}
@@ -538,6 +552,7 @@ export async function failWorkflowRun(
           JSON.stringify({
             ...Object.fromEntries(priorFailureKeys.map(key => [key, null])),
             error,
+            ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined
               ? {
@@ -563,6 +578,8 @@ export async function failWorkflowRun(
           artifacts
         );
         failureKind = firstFailedNodeState(record)?.failure_kind;
+        // The starts this failure causes commit with it, and only when this write won.
+        started = await insertCausedStarts(query, startReceipts);
       }
       return update;
     });
@@ -580,7 +597,11 @@ export async function failWorkflowRun(
     throw new Error(`Workflow run not found or not in pending/running state (id: ${id})`);
   }
   await reportRunTerminal(id);
-  return { failed: true, ...(failureKind !== undefined ? { failureKind } : {}) };
+  return {
+    failed: true,
+    ...(started.length > 0 ? { startReceipts: started } : {}),
+    ...(failureKind !== undefined ? { failureKind } : {}),
+  };
 }
 
 export async function cancelWorkflowRun(
@@ -597,11 +618,16 @@ export async function cancelWorkflowRun(
       // other stores, a run another writer failed first gets neither.
       const locked = halt && (await lockedRunRow(query, id));
       const byNode = locked && locked.status !== 'failed' ? halt : undefined;
+      const params: unknown[] = [id];
+      const noop = sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES);
+      const merge = byNode
+        ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(byNode)))}`
+        : '';
       const update = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'cancelled', completed_at = ${getDialect().now()}${byNode ? `, metadata = ${getDialect().jsonMerge('metadata', CANCELLATION_NOOP_WORKFLOW_STATUSES.length + 2)}` : ''}
-         WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 2}`).join(', ')})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
-        [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES, ...(byNode ? [JSON.stringify(byNode)] : [])]
+         SET status = 'cancelled', completed_at = ${getDialect().now()}${merge}
+         WHERE id = $1 AND status NOT IN (${noop})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
+        params
       );
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
       const nodeEvent = byNode && options?.nodeEvent;
@@ -639,17 +665,14 @@ export async function cancelFanOutRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      const params: unknown[] = [id, JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason })];
       const update = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled',
              completed_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}
-         WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 3}`).join(', ')})`,
-        [
-          id,
-          JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason }),
-          ...CANCELLATION_NOOP_WORKFLOW_STATUSES,
-        ]
+         WHERE id = $1 AND status NOT IN (${sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES)})`,
+        params
       );
       if ((update.rowCount ?? 0) > 0) {
         await insertTerminalWorkflowEvent(
@@ -721,11 +744,7 @@ export async function requestOperatorPause(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const write =
-        row &&
-        operatorPauseRequestWrite(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          requested
-        );
+        row && operatorPauseRequestWrite({ status: row.status, metadata: row.metadata }, requested);
       if (write?.metadata) {
         await query(
           `UPDATE remote_agent_workflow_runs
@@ -758,7 +777,7 @@ export async function pauseWorkflowRunForOperator(
           {
             id,
             status: row.status,
-            metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+            metadata: row.metadata,
           },
           claimId,
           new Date().toISOString()

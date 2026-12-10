@@ -12,7 +12,6 @@ import { join } from 'node:path';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { saveUserGithubToken } from '@archon/core/db/user-github-token-store';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   type RequestRow,
   type RunRow,
@@ -71,6 +70,8 @@ async function commitProject(projectRoot: string): Promise<void> {
 }
 
 describe('trigger durable execution', () => {
+  // That inspect and `workflow get --json` carry a failed launch's whole error is proved on
+  // the file store (trigger-store.integration.spec.ts); this is the worktree-setup failure.
   test('a launch whose worktree setup fails is admitted with a caveat and exposes its full error', async () => {
     const fixture = await heldTriggerRun('launch-failure');
     fixture.writeWorkflow('echo unreachable');
@@ -97,30 +98,46 @@ describe('trigger durable execution', () => {
     expect(fired.stderr).toContain(`archon workflow get ${failed.id}`);
     const metadata = JSON.parse(failed.metadata);
     expect(metadata.error).toContain('exit code 3');
-    const printed = async (body: (host: WorkflowHost) => Promise<unknown>) =>
-      (await inProcess(fixture.archonHome, body)).stdout;
-    const request = JSON.parse(
-      await printed(host => triggerCommand(host, 'inspect', [failed.id], {}))
+    const shown = await inProcess(fixture.archonHome, host =>
+      workflowGetCommand(host, failed.id, false, false, fixture.projectRoot)
     );
-    expect(request.run).toMatchObject({ id: failed.id, status: 'failed', error: metadata.error });
-    const receipt = JSON.parse(
-      await printed(host =>
-        triggerCommand(host, 'inspect', [metadata.resource_start.receiptId], {})
-      )
-    );
-    expect(receipt.bindings[0].run).toMatchObject({
-      id: failed.id,
-      status: 'failed',
-      error: metadata.error,
+    expect(shown.stdout).toContain(metadata.error);
+  }, 30_000);
+
+  test("a trigger's and a CLI start's worktree setup run the base's landed postCreate, not the checkout's", async () => {
+    const fixture = await heldTriggerRun('landed-setup');
+    fixture.writeWorkflow('echo done');
+    const setup = (command: string) => `worktree:\n  postCreate:\n    - ${command}\n`;
+    writeFileSync(join(fixture.projectRoot, '.archon', 'config.yaml'), setup('exit 3'));
+    expect(await Bun.spawn(['git', 'add', '-A'], { cwd: fixture.projectRoot }).exited).toBe(0);
+    await commitProject(fixture.projectRoot);
+    await publishProject(fixture.projectRoot);
+    // The base repairs the setup command; the operator's checkout does not pull it.
+    const other = join(fixture.root, 'other');
+    const landSetup = [
+      ['git', 'clone', '-q', join(fixture.root, 'origin.git'), other],
+      ['git', '-C', other, 'checkout', '-q', 'main'],
+    ];
+    for (const argv of landSetup) expect(await Bun.spawn(argv).exited).toBe(0);
+    writeFileSync(join(other, '.archon', 'config.yaml'), setup('echo landed > setup-ran'));
+    expect(await Bun.spawn(['git', 'add', '-A'], { cwd: other }).exited).toBe(0);
+    await commitProject(other);
+    expect(await Bun.spawn(['git', '-C', other, 'push', '-q', 'origin', 'main']).exited).toBe(0);
+    const head = Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']);
+    fixture.editConfig(config => {
+      config.binding.launch.isolation = { kind: 'default' };
     });
-    const json = JSON.parse(
-      await printed(host => workflowGetCommand(host, failed.id, true, false, fixture.projectRoot))
+
+    await inProcess(fixture.archonHome, async host => {
+      const [requestId] = await fixture.fire(host);
+      await execute(host, fixture.hostId, String(requestId));
+      await workflowRunCommand(host, fixture.projectRoot, 'landed-setup-proof', '', {});
+    });
+
+    expect(fixture.runs().map(run => run.status)).toEqual(['completed', 'completed']);
+    expect(Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']).stdout).toEqual(
+      head.stdout
     );
-    expect(json.metadata.error).toBe(metadata.error);
-    expect(json.terminal_record.error).toBe(metadata.error);
-    expect(
-      await printed(host => workflowGetCommand(host, failed.id, false, false, fixture.projectRoot))
-    ).toContain(metadata.error);
   }, 30_000);
 
   test.each([
@@ -518,8 +535,7 @@ describe('trigger durable execution', () => {
         fire(host, { config: mappedConfig, inputs, input: ['key=issue-947'] })
       ).rejects.toThrow("Input 'key' is given by both --inputs and --input");
       const malformed = fire(host, { config: mappedConfig, input: ['hunter2'] });
-      await expect(malformed).rejects.toThrow('Invalid input assignment at position 1');
-      await expect(malformed).rejects.toThrow("expected 'name=value'");
+      await expect(malformed).rejects.toThrow('Invalid input assignment');
       await expect(malformed).rejects.not.toThrow('hunter2');
       expect(receipts()).toBe(recorded);
 

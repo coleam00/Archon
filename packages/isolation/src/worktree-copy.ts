@@ -1,13 +1,13 @@
 /**
  * Worktree file copy utility
  *
- * Copies git-ignored files from the canonical repo to a new worktree
- * based on configuration in .archon/config.yaml
+ * Copies the files listed under `worktree.copyFiles` in .archon/config.yaml from
+ * the canonical repo to a new worktree
  */
 
 import { copyFile, cp, stat, mkdir } from 'fs/promises';
-import { join, dirname, relative, isAbsolute, normalize } from 'path';
-import { createLogger } from '@archon/paths';
+import { join, dirname } from 'path';
+import { createLogger, isPathInside } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -22,31 +22,6 @@ export interface CopyFileEntry {
 }
 
 /**
- * Check if a path escapes its root directory (path traversal attack)
- * Works on both Unix and Windows paths
- *
- * @param root - The root directory path
- * @param filePath - The relative file path to check
- * @returns true if path stays within root, false if it escapes
- */
-export function isPathWithinRoot(root: string, filePath: string): boolean {
-  // Join and normalize to resolve any ../ segments
-  const fullPath = normalize(join(root, filePath));
-  const normalizedRoot = normalize(root);
-
-  // Get relative path from root to fullPath
-  const relativePath = relative(normalizedRoot, fullPath);
-
-  // If relative path starts with '..' or is absolute, it escapes the root
-  // On Windows, cross-drive paths will be absolute (e.g., "D:\other")
-  if (relativePath.startsWith('..') || isAbsolute(relativePath)) {
-    return false;
-  }
-
-  return true;
-}
-
-/**
  * Copy a single file or directory from source repo to worktree
  *
  * @param sourceRoot - Canonical repo path
@@ -54,7 +29,7 @@ export function isPathWithinRoot(root: string, filePath: string): boolean {
  * @param entry - Parsed copy file entry
  * @returns true if copied successfully, false if:
  *   - Source doesn't exist (ENOENT) - expected, silently skipped
- *   - Path traversal detected - security violation, logged as error
+ *   - Path outside its root, or the root itself - logged as error
  *   - Other errors (permissions, disk full, etc.) - logged as error
  */
 export async function copyWorktreeFile(
@@ -62,29 +37,30 @@ export async function copyWorktreeFile(
   destRoot: string,
   entry: CopyFileEntry
 ): Promise<boolean> {
-  // Security: Validate paths don't escape their roots (prevents path traversal)
-  if (!isPathWithinRoot(sourceRoot, entry.source)) {
+  const sourcePath = join(sourceRoot, entry.source);
+  const destPath = join(destRoot, entry.destination);
+
+  // Security: each path must lie strictly inside its root. The root itself is
+  // refused too: it would copy the whole repository, `.env` included.
+  if (!isPathInside(sourceRoot, sourcePath)) {
     getLog().error(
-      { source: entry.source, sourceRoot, reason: 'Source path escapes repository root' },
+      { source: entry.source, sourceRoot, reason: 'Source path is not inside the repository root' },
       'path_traversal_blocked'
     );
     return false;
   }
 
-  if (!isPathWithinRoot(destRoot, entry.destination)) {
+  if (!isPathInside(destRoot, destPath)) {
     getLog().error(
       {
         destination: entry.destination,
         destRoot,
-        reason: 'Destination path escapes worktree root',
+        reason: 'Destination path is not inside the worktree root',
       },
       'path_traversal_blocked'
     );
     return false;
   }
-
-  const sourcePath = join(sourceRoot, entry.source);
-  const destPath = join(destRoot, entry.destination);
 
   try {
     const stats = await stat(sourcePath);

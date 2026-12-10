@@ -1,4 +1,11 @@
-import type { BindingDirective, DagNode, IncludeDirective, TriggerRule } from './schemas';
+import type {
+  BindingDirective,
+  DagNode,
+  DagNodeBase,
+  IncludeDirective,
+  TriggerRule,
+  WorkflowBase,
+} from './schemas';
 import { isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
 import { LOOP_PREV_OUTPUT_REF_SOURCE, OUTPUT_REF_SOURCE, type JsonValue } from './output-ref';
 import type { BoundaryProvenance } from './schemas/node-state';
@@ -152,6 +159,69 @@ export function attachComposedFanOutBody(node: object, body: readonly DagNode[])
   (node as NodeWithComposedFanOutBody)[COMPOSED_FAN_OUT_BODY] = body;
 }
 
+/**
+ * Workflow-level fields that describe how a workflow's OWN NODES execute, paired with
+ * the node-level field each lands on. Every one has a node-level equivalent the DAG
+ * executor reads FIRST (`node.X ?? workflowLevelOptions.X`), so writing the value onto
+ * the node is equivalent to the workflow-level path, which is what lets the collapse
+ * (`collapseWorkflowScope`) remove the workflow-level layer afterwards.
+ *
+ * Absent on purpose:
+ *   - Run-owned fields (`worktree`, `container`, `budget`,
+ *     `mutates_checkout`): decisions belonging to whoever started the run, not to the
+ *     file that happens to hold a node. These stay workflow-level and are warned about
+ *     when a composed workflow declares them.
+ *   - `webSearchMode`: node-affecting in spirit but the ONE workflow-level field with
+ *     no node-level counterpart (#2556 settled that it keeps none), so there is nowhere
+ *     to write it. It is a real hole in the invariant, stated in the drop-warning and in
+ *     the authoring guide rather than papered over with a node-level field.
+ */
+export const WORKFLOW_SCOPED_FIELDS = [
+  ['provider', 'provider'],
+  ['model', 'model'],
+  ['effort', 'effort'],
+  ['fallbackModel', 'fallbackModel'],
+  ['betas', 'betas'],
+  ['sandbox', 'sandbox'],
+  // The workflow-level default is plural; the node-level field is singular.
+  ['persist_sessions', 'persist_session'],
+] as const satisfies readonly (readonly [keyof WorkflowBase, keyof DagNodeBase])[];
+
+/** A node field the collapse can write from its workflow's scope. */
+export type WorkflowScopedField = (typeof WORKFLOW_SCOPED_FIELDS)[number][1];
+
+/**
+ * The node fields the collapse wrote from the node's own workflow scope, rather than the
+ * node declaring them. Resolution reads a value the same either way; this record is what
+ * lets a report say where the author wrote it: a provider pushed onto a node is not the
+ * node's own `provider:` to warn about, and a field the provider ignores is changed at
+ * workflow level. Absent on a node the collapse wrote nothing onto.
+ */
+const WORKFLOW_SCOPED = Symbol('archon.workflow-scoped-fields');
+
+interface NodeWithWorkflowScopedFields {
+  [WORKFLOW_SCOPED]?: readonly WorkflowScopedField[];
+}
+
+export function readWorkflowScopedFields(node: object): readonly WorkflowScopedField[] {
+  return (node as NodeWithWorkflowScopedFields)[WORKFLOW_SCOPED] ?? [];
+}
+
+/** Record the fields the collapse wrote onto a node. @see WORKFLOW_SCOPED */
+export function attachWorkflowScopedFields(
+  node: object,
+  fields: readonly WorkflowScopedField[]
+): void {
+  const target = node as NodeWithWorkflowScopedFields;
+  if (fields.length > 0) target[WORKFLOW_SCOPED] = [...fields];
+  else delete target[WORKFLOW_SCOPED];
+}
+
+/** The node's value of `field` came from its workflow's scope. @see WORKFLOW_SCOPED */
+export function isWorkflowScoped(node: object, field: WorkflowScopedField): boolean {
+  return readWorkflowScopedFields(node).includes(field);
+}
+
 /** @see ComposedNodeMeta */
 export const COMPOSED_NODE = Symbol('archon.composed-node');
 
@@ -282,6 +352,7 @@ function preserveEngineMetadata(
   if (bindings !== undefined) attachComposedBindings(target, structuredClone(bindings));
   setIncludeOutputAliases(target, readIncludeOutputAliases(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
+  attachWorkflowScopedFields(target, readWorkflowScopedFields(source));
   // Each copy gets its own body: a block included at two sites runs in two scopes, and
   // the provider walk and the validator key what they resolve by node object.
   const fanOutBody = readComposedFanOutBody(source);

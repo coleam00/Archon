@@ -12,11 +12,11 @@ import { itemReadSchema } from '@archon/workflows/item-read';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
 import {
+  awaitCompletedRuns,
   completedRuns,
   makeFixture,
   RUN_ENDED,
   type RunRow,
-  RUNS_SQL,
   runOn,
 } from '../test-support/run-ended-fixture';
 
@@ -86,12 +86,7 @@ describe('a run-ended binding', () => {
     const started = await fixture.spawnCli(runOn('stage-a', 'issue-1'));
     expect(started.exitCode, started.stderr).toBe(0);
     // The CLI exited after A; B runs in the executor A's end spawned.
-    for (let waited = 0; waited < 30_000; waited += 50) {
-      if (fixture.rows<RunRow>(RUNS_SQL).filter(run => run.status === 'completed').length === 2)
-        break;
-      await Bun.sleep(50);
-    }
-    const runs = completedRuns(fixture, 2);
+    const runs = await awaitCompletedRuns(fixture, 2);
     expect(runs.map(run => run.workflow_name)).toEqual(['stage-a', 'stage-b']);
     expect(inputsOf(runs[1])).toEqual({ plan: 'planned: p1', issue: 'i1' });
   }, 60_000);

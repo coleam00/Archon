@@ -22,7 +22,7 @@ import {
 import { createMockLogger } from '../../test/mocks/logger';
 import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { DashboardWorkflowRun } from '../../schemas/workflow-run';
+import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import type {
   CleanupOperationResult,
   MergedCleanupOutcome,
@@ -177,24 +177,18 @@ export const EMPTY_DASHBOARD_COUNTS = {
   paused: 0,
 };
 
-export function makeDashboardRun(
-  overrides: Partial<DashboardWorkflowRun> = {}
-): DashboardWorkflowRun {
+export function makeDashboardRun(overrides: Partial<ListedWorkflowRun> = {}): ListedWorkflowRun {
   return {
     ...makeWorkflowRun(),
     codebase_name: 'Archon',
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: 'cli',
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
+    queued_nodes: [],
     ...overrides,
   };
 }
@@ -357,6 +351,8 @@ mock.module('../../db/workflows', () => ({
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock<typeof WorkflowEventDb.listWorkflowEvents>(async () => []),
@@ -459,7 +455,6 @@ mock.module('@archon/isolation', () => ({
   })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  dockerCli: mock(async () => ({ stdout: '', stderr: '' })),
   releaseRunVerificationImages: mock(async () => undefined),
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,
@@ -475,7 +470,7 @@ mock.module('@archon/isolation', () => ({
     destroy: mockIsolationDestroy,
     healthCheck: mock(() => Promise.resolve(true)),
   }),
-  // Loaded transitively via the orchestrator → child-isolation-resolver (PR-A).
+  // Loaded transitively via the orchestrator → child-isolation-resolver.
   // Marked rather than reimplemented: a test here proves the reply routes through
   // the classifier, while what the real one produces is the isolation package's
   // own test.

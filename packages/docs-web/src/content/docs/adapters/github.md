@@ -17,7 +17,7 @@ Connect Archon to GitHub so you can interact with your AI coding assistant from 
 
 - Archon server running (`archon serve`; see [Web UI](/adapters/web/))
 - GitHub repository with issues enabled
-- A GitHub personal access token set as `GITHUB_TOKEN` in `~/.archon/.env`
+- A GitHub personal access token set as `GH_TOKEN` or `GITHUB_TOKEN` in `~/.archon/.env`. When both are set, Archon uses `GH_TOKEN`. `archon setup` writes both.
 - Public endpoint for webhooks (see ngrok setup below for local development)
 
 ## Step 1: Generate Webhook Secret
@@ -118,6 +118,8 @@ Interact by @mentioning your bot in issue or PR **comments**:
 - Resumes existing conversation
 - Maintains full context across comments
 
+**Workflows:** a workflow started from a comment runs in the issue's or PR's checkout and does not hold the conversation. Archon comments at once with the run's id, how to cancel it, and a link to the run when `ARCHON_PUBLIC_URL` is set (or a line saying it is not), and the next comment is answered while the run works. The run's questions and its result arrive as comments: the result is the run's final output, or that it finished, failed or was cancelled. A paused run is answered with a comment.
+
 :::note
 Only comments trigger the bot. @mentions in issue or PR descriptions are ignored -- descriptions often contain example commands or documentation that are not intended as bot invocations.
 :::
@@ -164,11 +166,9 @@ GITHUB_URL=https://github.example.com
 With `GITHUB_URL` set, the adapter calls `https://github.example.com/api/v3`, clones from `https://github.example.com/<owner>/<repo>.git`, and `GH_TOKEN`/`GITHUB_TOKEN` authenticate HTTPS clones of that exact scheme, host and port. Leave it unset for github.com. A value with a path, query or credentials is rejected: the adapter and the GitHub App fail startup, and clones to the Enterprise host get no GitHub token. Clones from other forges are unaffected.
 
 - **Webhook:** create it on the Enterprise repository or organization, pointing at the same `/webhooks/github` endpoint with the same secret (Step 3).
-- **GitHub App mode:** register the App on the Enterprise instance (**Settings → Developer settings → GitHub Apps**) with the permissions listed in [GitHub App Setup](/adapters/github-app-setup/). The App's API calls and installation tokens go to the Enterprise instance.
+- **GitHub App mode:** register the App on the Enterprise instance (**Settings → Developer settings → GitHub Apps**) with the permissions listed in [GitHub App Setup](/adapters/github-app-setup/). The App's API calls and installation tokens go to the Enterprise instance, and so do the git credential helper, the run's `gh` shim and the per-user device flow (`archon auth github`).
 - **SDLC workflows:** the forge plugin needs a `forge.hosts` entry for the Enterprise host; see [forge plugin configuration](/reference/forge/#plugin-configuration).
 - **Worktree cleanup:** merged cleanup asks the Enterprise instance about a branch's pull requests through `gh`, so `gh` needs a login for that host (`gh auth login --hostname github.example.com`). `gh` takes a host name without a scheme or port and asks it over HTTPS, so it cannot ask an instance whose `GITHUB_URL` is `http://` or names a non-default port. When the lookup cannot run or fails, cleanup keeps the worktree.
-
-Current limits: in App mode, git operations after the first clone (sync, workflow pushes) and per-user identity (`archon auth github`, the device flow) still target github.com. Use PAT mode on Enterprise Server for now.
 
 ## Further Reading
 

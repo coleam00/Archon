@@ -17,6 +17,7 @@ import {
 import {
   attentionNoticeRoutesSchema,
   type AssistantDefaultsConfig,
+  githubAppConfigSchema,
   itemTrackerConfigSchema,
   platformStreamingSchema,
   retentionConfigSchema,
@@ -31,7 +32,12 @@ const assistantsSchema = z.custom<AssistantDefaultsConfig>(isMap, {
   message: 'expected a map of provider settings',
 });
 
-const positiveInt = z.number().int().min(1);
+// One message for every failure (NaN, fraction, zero, negative), so an error states the rule.
+const positiveIntRule = 'must be a positive whole number';
+const positiveInt = z
+  .number({ error: positiveIntRule })
+  .int({ error: positiveIntRule })
+  .min(1, { error: positiveIntRule });
 const nonEmptyStrings = z.array(z.string().trim().min(1));
 
 /** Container isolation backend settings (folder projects); repository overrides global per field. */
@@ -47,6 +53,20 @@ export const containerConfigSchema = z
     pidsLimit: positiveInt,
     /** Opt folder projects into the container backend without `--container`. */
     enabled: z.boolean(),
+  })
+  .partial();
+
+/** Install-wide admission limits; only the global file sets them. */
+export const concurrencyConfigSchema = z
+  .object({
+    /** Conversations served at once; `MAX_CONCURRENT_CONVERSATIONS` overrides it through this field. */
+    maxConversations: positiveInt,
+    /** Simultaneous attempts per provider registration ID. */
+    providers: z.record(z.string(), positiveInt),
+    /** Capacity per resource name; wins over a capacity a start declares. */
+    resources: z.record(z.string(), positiveInt),
+    /** Run trees the install executes at once. */
+    runs: positiveInt,
   })
   .partial();
 
@@ -73,20 +93,14 @@ export const globalConfigFileSchema = z
     /** Chat routes told when a run needs attention. */
     attentionNotices: attentionNoticeRoutesSchema,
     itemTracker: itemTrackerConfigSchema,
+    /** GitHub App token scope per project. */
+    githubApp: githubAppConfigSchema,
     retention: retentionConfigSchema,
     /** Install-wide worktree defaults: only `linkFiles` is read here. */
     worktree: worktreeConfigSchema.pick({ linkFiles: true }),
-    concurrency: z
-      .object({
-        maxConversations: positiveInt,
-        /** Simultaneous attempts per provider registration ID. */
-        providers: z.record(z.string(), positiveInt),
-        /** Capacity per resource name; wins over a capacity a start declares. */
-        resources: z.record(z.string(), positiveInt),
-        /** Run trees the install executes at once. */
-        runs: positiveInt,
-      })
-      .partial(),
+    concurrency: concurrencyConfigSchema,
+    /** Chat plugins run from a command. Each entry is checked when it is loaded, so a bad one stops only itself. */
+    chat: z.object({ plugins: z.array(z.unknown()) }).partial(),
     /** Owned by `@archon/forge` (`forgePluginConfigSchema`), validated by its host callers. */
     forge: z.unknown(),
   })

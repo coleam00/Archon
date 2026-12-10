@@ -18,7 +18,7 @@ import { createCodebase } from '../../db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '../../db/connection';
 import { getConversationByPlatformId, getOrCreateConversation } from '../../db/conversations';
 import { setPlatformPolicies } from '../../platforms/registry';
-import type { RunActor } from '../../operations/run-authorization';
+import type { StartActor } from '../../operations/run-authorization';
 import type { Codebase, IPlatformAdapter } from '../../types';
 import { LandingBranchRefusedError } from '../../workflows/item-landing';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
@@ -90,9 +90,11 @@ function git(cwd: string, args: string[]): void {
   if (done.exitCode !== 0) throw new Error(done.stderr.toString());
 }
 
-function platform(dispatch: 'background' | 'foreground'): IPlatformAdapter {
+/** A worker estate's platform shows worker conversations, as the web does; a thread's does not. */
+function platform(estate: Estate): IPlatformAdapter {
   return {
-    capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: dispatch },
+    ...(estate === 'worker' ? { prepareBackgroundConversation: async () => async () => {} } : {}),
+    capabilities: { messagePersistence: 'adapter' },
     sendMessage: mock(async () => {}),
     ensureThread: async id => id,
     getStreamingMode: () => 'batch',
@@ -133,20 +135,23 @@ async function failedRunOnItem(codebase: Codebase): Promise<string> {
   return run.id;
 }
 
+type Estate = 'worker' | 'thread';
+
 async function dispatch(
   codebase: Codebase,
   workflowName: string,
   options: { supersedesRunId?: string; adoptRunId?: string } = {},
-  mode: 'background' | 'foreground' = 'background',
-  actor: RunActor = { kind: 'operator' },
+  estate: Estate = 'worker',
+  actor: StartActor = { kind: 'operator' },
   chat: string = crypto.randomUUID()
 ): Promise<void> {
   const conversation = await getOrCreateConversation('web', chat, codebase.id);
   const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
   const definition = workflows.find(entry => entry.workflow.name === workflowName)?.workflow;
   if (!definition) throw new Error(`fixture workflow ${workflowName} did not load`);
+  const detached: Promise<void>[] = [];
   await dispatchOrchestratorWorkflow(
-    platform(mode),
+    platform(estate),
     conversation.platform_conversation_id,
     conversation,
     codebase,
@@ -154,8 +159,10 @@ async function dispatch(
     actor,
     undefined,
     undefined,
-    options
+    { ...options, onRunDetached: ({ settled }) => detached.push(settled) }
   );
+  // Each test reads what the run wrote, so it waits for the run to settle.
+  await Promise.all(detached);
 }
 
 async function successors(runId: string): Promise<{ id: string; status: string }[]> {
@@ -187,29 +194,29 @@ async function reported(): Promise<{ base: string; checkout: string }> {
   return { base, checkout };
 }
 
-for (const mode of ['background', 'foreground'] as const) {
-  test(`a ${mode} supersede of a run on an item is cut from its landing branch`, async () => {
+for (const estate of ['worker', 'thread'] as const) {
+  test(`a ${estate} supersede of a run on an item is cut from its landing branch`, async () => {
     const codebase = await projectWithItem();
     const runId = await failedRunOnItem(codebase);
 
-    await dispatch(codebase, 'base-proof', { supersedesRunId: runId }, mode);
+    await dispatch(codebase, 'base-proof', { supersedesRunId: runId }, estate);
 
     expect((await settled('adopted_from_run_id', runId)).status).toBe('completed');
     expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
   }, 60_000);
 }
 
-test('a foreground supersede in a conversation that holds a worktree is cut from the landing branch in its own', async () => {
+test('a thread supersede in a conversation that holds a worktree is cut from the landing branch in its own', async () => {
   const codebase = await projectWithItem();
   const runId = await failedRunOnItem(codebase);
   const chat = crypto.randomUUID();
   // A start on no item leaves the conversation holding a worktree cut from main.
-  await dispatch(codebase, 'base-proof', {}, 'foreground', undefined, chat);
+  await dispatch(codebase, 'base-proof', {}, 'thread', undefined, chat);
   expect(await reported()).toEqual({ base: 'main', checkout: 'from-base' });
   const held = (await getConversationByPlatformId('web', chat))?.isolation_env_id;
   expect(held).toBeTruthy();
 
-  await dispatch(codebase, 'base-proof', { supersedesRunId: runId }, 'foreground', undefined, chat);
+  await dispatch(codebase, 'base-proof', { supersedesRunId: runId }, 'thread', undefined, chat);
 
   expect((await settled('adopted_from_run_id', runId)).status).toBe('completed');
   expect(await reported()).toEqual({ base: 'feat/order', checkout: 'from-feat' });
@@ -306,7 +313,7 @@ test('the landing branch is read as the launching user: one with no token is ref
     const runId = await failedRunOnItem(codebase);
 
     await expect(
-      dispatch(codebase, 'base-proof', { supersedesRunId: runId }, 'background', {
+      dispatch(codebase, 'base-proof', { supersedesRunId: runId }, 'worker', {
         kind: 'user',
         userId: crypto.randomUUID(),
       })

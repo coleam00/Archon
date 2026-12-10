@@ -68,7 +68,6 @@ export const workflowNoticeDataSchema = z.object({
   /** The path of the node that emitted it. */
   node: z.string().nullable(),
 });
-export type WorkflowNoticeData = z.infer<typeof workflowNoticeDataSchema>;
 
 /** A notice as a reader receives it: what was said, when, and by which run. */
 export const workflowNoticeSchema = workflowNoticeDataSchema.extend({

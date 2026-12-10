@@ -43,8 +43,7 @@ export function AttentionAnswerPanel({
 }): ReactElement | null {
   if (isLegacyAttention(attention)) return null;
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
-    if (!run.id.startsWith('demo-'))
-      await skill.answerRun(run.id, attention.occurrence, choose, text);
+    await skill.answerRun(run.id, attention.occurrence, choose, text);
     invalidate('runs');
     invalidate(K.run(run.id));
   };

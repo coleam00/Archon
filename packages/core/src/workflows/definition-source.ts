@@ -25,11 +25,8 @@ import type { BaseRunDefinitions, RunDefinitions } from '@archon/workflows/schem
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import {
-  capturedSourceRoots,
   changedPaths,
   commitView,
-  resolveRunSourceCapture,
-  type WorkflowSourceRoots,
   DefinitionViewError,
   projectSourceDirs,
   sameEntry,
@@ -38,7 +35,6 @@ import {
   writeView,
   type DefinitionView,
 } from '@archon/workflows/workflow-source';
-import { readWorkflowSourceState, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readFile } from 'node:fs/promises';
 import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
@@ -469,13 +465,9 @@ function readOnce<T>(
 }
 
 /**
- * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}.
- *
- * - A check made as a run starts (`launchRun`, the run whose end or asks may fire the
- *   binding) reads that run's own captured definitions when they came from the base
- *   branch: the definitions that launch executes, with no second fetch.
- * - A standalone check composes afresh: the binding's base, else the registered project's
- *   default branch, as fetched now, with the checkout's uncommitted changes on top.
+ * The workflows a binding's start would run, discovered by {@link bindingDefinitionsPlan}:
+ * the binding's base, else the registered project's default branch, as fetched now, with the
+ * checkout's uncommitted changes on top.
  *
  * A checkout outside git with no registered project is read as it is. When the base
  * cannot be composed and the workflow the binding starts pins itself in place, the
@@ -484,62 +476,78 @@ function readOnce<T>(
  */
 export async function discoverBindingWorkflows(
   launch: BindingLaunch & Pick<ResourceStartBindingIntent['launch'], 'cwd' | 'workflowName'>,
-  deps: BindingDefinitionsDeps,
-  launchRun?: Pick<WorkflowRun, 'metadata'>
+  deps: BindingDefinitionsDeps
 ): Promise<{ discovered: WorkflowLoadResult } | { refused: string }> {
-  const discover = async (
-    root: string,
-    roots?: WorkflowSourceRoots
-  ): Promise<WorkflowLoadResult> => {
+  const discover = async (root: string): Promise<WorkflowLoadResult> => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    return discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers, roots);
+    return discoverWorkflowsWithConfig(root, deps.loadConfig, deps.providers);
   };
-  // A check made as a run starts reads that run's own definitions, never shared ones.
-  const shared = launchRun ? { ...deps, definitionsReads: undefined } : deps;
   const discoverOnce = (root: string): Promise<WorkflowLoadResult> =>
-    readOnce(shared, `directory:${root}`, () => discover(root));
-  const project = await shared.projectOf(launch.cwd);
-  if (!project && !(await readOnce(shared, `git:${launch.cwd}`, () => insideGit(launch.cwd))))
+    readOnce(deps, `directory:${root}`, () => discover(root));
+  const project = await deps.projectOf(launch.cwd);
+  if (!project && !(await readOnce(deps, `git:${launch.cwd}`, () => insideGit(launch.cwd))))
     return { discovered: await discoverOnce(launch.discoveryCwd ?? launch.cwd) };
   const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
   if (plan.kind === 'directory') return { discovered: await discoverOnce(plan.root) };
-  const capture = launchRun ? await launchCapture(launchRun) : undefined;
-  if (capture) return { discovered: await discover(launch.cwd, capture) };
+  const fromBase = async (): Promise<{ discovered: WorkflowLoadResult }> => ({
+    discovered: await readOnce(deps, `base:${JSON.stringify(plan.input)}`, () =>
+      withLayeredDefinitions(plan.input, composed => discover(composed.root))
+    ),
+  });
   try {
-    return {
-      discovered: await readOnce(shared, `base:${JSON.stringify(plan.input)}`, () =>
-        withLayeredDefinitions(plan.input, composed => discover(composed.root))
-      ),
-    };
+    return await readBindingDefinitions(launch, fromBase, async () => ({
+      discovered: await discoverOnce(launch.cwd),
+    }));
   } catch (error) {
     if (!(error instanceof DefinitionSourceError)) throw error;
-    const live = await discoverOnce(launch.cwd);
-    if (startsPinnedInPlace(launch, live)) return { discovered: live };
     return { refused: error.message };
   }
 }
 
 /**
- * Whether the workflow a binding starts, as `discovered` holds it, pins itself in place.
- * Read only when the base cannot be composed: an in-place workflow reads its checkout as
- * it is, so neither its start nor its check needs the base.
+ * Which definitions a binding start on the base branch reads, the one rule its start and its
+ * check share: the base's (`fromBase`), unless the workflow it starts pins itself in place
+ * there, or the base cannot be composed and the checkout's copy pins itself in place. An
+ * in-place run's checkout is its one commit, so then it reads the checkout as it is
+ * (`fromCheckout`). A checkout copy that would get a worktree after the base's pinned itself
+ * in place is refused: its isolation is decided from that copy, and a worktree run must not
+ * read checkout-only definitions. A read not returned is handed to `dispose`.
  */
+export async function readBindingDefinitions<T extends { discovered: WorkflowLoadResult }>(
+  launch: Pick<ResourceStartBindingIntent['launch'], 'workflowName' | 'discoveryCwd'>,
+  fromBase: () => Promise<T>,
+  fromCheckout: () => Promise<T>,
+  dispose: (read: T) => Promise<void> = async () => undefined
+): Promise<T> {
+  let base: T;
+  try {
+    base = await fromBase();
+  } catch (error) {
+    if (!(error instanceof DefinitionSourceError)) throw error;
+    const live = await fromCheckout();
+    if (startsPinnedInPlace(launch, live.discovered)) return live;
+    await dispose(live);
+    throw error;
+  }
+  if (!startsPinnedInPlace(launch, base.discovered)) return base;
+  await dispose(base);
+  const live = await fromCheckout();
+  if (startsPinnedInPlace(launch, live.discovered)) return live;
+  await dispose(live);
+  throw new DefinitionSourceError(
+    `Workflow '${launch.workflowName}' runs in place on the base branch, but the checkout's copy ` +
+      'does not; its start is refused. Bring the checkout up to date with the base branch, or ' +
+      'name a source with launch.discoveryCwd.'
+  );
+}
+
+/** Whether the workflow a binding starts, as `discovered` holds it, pins itself in place. */
 export function startsPinnedInPlace(
   launch: Pick<ResourceStartBindingIntent['launch'], 'workflowName'>,
   discovered: WorkflowLoadResult
 ): boolean {
   const started = selectStartedWorkflow(launch, discovered);
   return 'workflow' in started && started.workflow.worktree?.enabled === false;
-}
-
-/** The capture of a launching run whose definitions came from the base branch. */
-async function launchCapture(
-  run: Pick<WorkflowRun, 'metadata'>
-): Promise<WorkflowSourceRoots | undefined> {
-  const state = readWorkflowSourceState(run.metadata);
-  if (state.kind !== 'recorded' || state.record.definitions?.from !== 'base') return undefined;
-  const capture = await resolveRunSourceCapture(run.metadata);
-  return capture ? capturedSourceRoots(capture.anchor) : undefined;
 }
 
 async function insideGit(cwd: string): Promise<boolean> {

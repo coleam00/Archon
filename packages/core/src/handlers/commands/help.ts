@@ -1,9 +1,38 @@
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
+import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
 
-export function helpCommand(surface: WorkflowCommandSurface): CommandResult {
-  const cmd = (workflowCommand: string): string => spellWorkflowCommand(surface, workflowCommand);
+/** How `/help` presents one top-level chat command. */
+export interface ChatCommandHelp {
+  readonly name: string;
+  /** The arguments after the command, e.g. `<name> <path>`; absent when it takes none. */
+  readonly args?: string;
+  readonly summary: string;
+  readonly group: 'workflows' | 'projects' | 'session';
+}
+
+/**
+ * `/help`. The command lists render from `commands` (the chat command table in
+ * command-handler.ts) and from `WORKFLOW_SUBCOMMANDS`, so help names every
+ * command the router accepts and every `/workflow` subcommand.
+ */
+export function helpCommand(
+  surface: WorkflowCommandSurface,
+  commands: readonly ChatCommandHelp[]
+): CommandResult {
+  const line = (spellings: readonly string[], summary: string): string =>
+    `- ${spellings.map(spelling => `\`${spelling}\``).join(' or ')} — ${summary}`;
+  const usage = ({ name, args }: ChatCommandHelp): string =>
+    name === WORKFLOW_COMMAND
+      ? spellWorkflowChatCommand(surface, args ?? '')
+      : `/${name}${args ? ` ${args}` : ''}`;
+  const groupLines = (group: ChatCommandHelp['group']): string[] =>
+    commands.filter(c => c.group === group).map(c => line([usage(c)], c.summary));
+  const workflowLines = [
+    ...groupLines('workflows'),
+    ...WORKFLOW_SUBCOMMANDS.map(s => line(spellingsOf(surface, s), s.summary)),
+  ];
   return {
     success: true,
     message: `## Archon Orchestrator
@@ -18,28 +47,13 @@ Talk naturally — the orchestrator routes your requests to the right workflow a
 - Ask to "run [workflow] on [project]" for explicit invocation
 
 **Workflows**
-- \`${cmd('list')}\` — List available workflows
-- \`${cmd('run <name> [message]')}\` — Run a workflow explicitly
-- \`${cmd('status')}\` — Show all active workflows
-- \`${cmd('get <id>')}\` — Show one run, whatever its status
-- \`${cmd('cancel [id]')}\` — Cancel a running workflow (default: the one in this conversation)
-- \`${cmd('resume <id>')}\` — Resume a failed, paused or killed run
-- \`${cmd('abandon <id>')}\` — Abandon a running, failed, or paused run
-- \`${cmd('approve <id>')}\` — Approve a paused gate
-- \`${cmd('reject <id>')}\` — Reject a paused gate
-- \`${cmd('reset-sessions <name> [<node-id>]')}\` — Clear persisted AI session memory for this conversation
+${workflowLines.join('\n')}
 
 **Projects**
-- \`/register-project <name> <path>\` — Register a local project
-- \`/update-project <name> <new-path>\` — Update a project's path
-- \`/remove-project <name>\` — Remove a registered project
-- \`/setproject <name>\` — Bind this conversation to a registered project
-- \`/detach-project "<current-project-name>"\` — Make this conversation neutral after resolving its runs and attached environment; keep the project registered
+${groupLines('projects').join('\n')}
 
 **Session**
-- \`/status\` — Show current session and project info
-- \`/reset\` — Clear conversation and start fresh
-- \`/help\` — Show this help message
+${groupLines('session').join('\n')}
 
 ### Tips
 - You don't need to select a project first — just describe what you want

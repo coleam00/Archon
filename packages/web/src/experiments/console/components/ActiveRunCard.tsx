@@ -1,4 +1,6 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import type { ReactElement, ReactNode } from 'react';
+import { StartWaitNote } from './StartWaitNote';
 import { Link, useNavigate } from 'react-router';
 import { CircleDollarSign, Cpu, GitBranch, type LucideIcon } from 'lucide-react';
 import { RunAttention } from './RunAttention';
@@ -23,37 +25,37 @@ import { runDetailPath, type Run } from '../primitives/run';
 import { shortRunId } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
 import { runActivity } from '../lib/run-view';
-import { isRunLive, runStatusLabel, statusLabel, statusTextClass } from '../lib/run-status';
-import { useStallClock } from '../lib/use-now';
+import {
+  isRunLive,
+  isStalled,
+  runStatusLabel,
+  runTone,
+  statusLabel,
+  statusTextClass,
+} from '../lib/run-status';
+import { useNow } from '../lib/use-now';
 
 interface ActiveRunCardProps {
   run: Run;
   showProject?: boolean;
   selected?: boolean;
-  /**
-   * The banner above the feed holds this run's actions, so the card does not repeat them.
-   * Dismissing the banner restores the inline controls.
-   */
-  inputPromoted?: boolean;
   /** Adds the details below the compact card; the runs page sets it for every card at once. */
   expanded?: boolean;
 }
 
 type IdeEnv = ReturnType<typeof useIdeEnv>;
 
-function cardClassName(quiet: boolean, selected: boolean, canOpen: boolean): string {
-  return `group relative rounded-console-12 border px-4 pb-3.5 pt-3.25 transition-colors hover:bg-surface-hover ${
+// Only a quiet or stalled run is drawn amber, so it stands out; a selected card's accent wins.
+function cardClassName(quiet: boolean, selected: boolean): string {
+  return `group relative cursor-pointer rounded-console-12 border px-4 pb-3.5 pt-3.25 transition-colors hover:bg-surface-hover focus-visible:outline-none ${
     quiet ? 'bg-warning/10' : 'bg-surface'
-  } ${selected ? 'ring-2 ring-accent-bright/40' : ''} ${
-    canOpen ? 'cursor-pointer focus-visible:outline-none' : ''
+  } ${
+    selected
+      ? 'border-accent-bright/70 ring-2 ring-accent-bright/40'
+      : quiet
+        ? 'border-warning/50'
+        : ''
   }`;
-}
-
-// Inline because the console scope's wildcard border-color rule repaints Tailwind
-// border utilities (see theme.css). Only a quiet run is drawn amber, so it stands out.
-function cardBorderColor(selected: boolean, quiet: boolean): string {
-  if (selected) return 'color-mix(in oklch, var(--accent-bright), transparent 30%)';
-  return quiet ? 'color-mix(in oklch, var(--warning), transparent 50%)' : 'var(--border)';
 }
 
 function OpenInIdeButton({
@@ -89,30 +91,27 @@ function RunCardMeta({
   run,
   showProject,
   isLive,
-  now,
 }: {
   run: Run;
   showProject: boolean;
   isLive: boolean;
-  now: number;
 }): ReactElement {
-  const status = runStatusLabel(run, now);
+  const stuck = useStuckRun(run);
+  const status = stuck?.label ?? runStatusLabel(run);
   return (
     <div className="mt-1.25 flex min-h-5.5 flex-wrap items-center gap-x-2 gap-y-1 text-console-12 text-text-secondary">
-      <span
-        className="max-w-full truncate rounded-md border px-1.75 font-mono text-console-11 leading-4.5 text-text-secondary"
-        style={{ borderColor: 'var(--border-bright)' }}
-      >
+      <span className="max-w-full truncate rounded-md border border-border-bright px-1.75 font-mono text-console-11 leading-4.5 text-text-secondary">
         {run.workflow}
       </span>
       {/* The dot already says a run is running; the label is for every other state. */}
       {status !== statusLabel.running ? (
         <span
-          className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[run.status]}`}
+          className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[stuck === undefined ? runTone(run) : 'failed']}`}
         >
           {status}
         </span>
       ) : null}
+      <StartWaitNote run={run} />
       <RunOutcomeBadge outcome={run.outcome} />
       <RunPositionText run={run} isLive={isLive} />
       <RunModels steps={run.progress?.steps ?? []} variant="chips" />
@@ -186,8 +185,7 @@ function RunInternals({
 }): ReactElement {
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
-  const ideWorkingPath =
-    !isDocker && hasValue(run.workingPath) && !run.id.startsWith('demo-') ? run.workingPath : null;
+  const ideWorkingPath = !isDocker && hasValue(run.workingPath) ? run.workingPath : null;
   const baseBranch = run.progress?.base_branch;
   return (
     <div data-run-internals className="mt-2.5 grid gap-x-7 gap-y-0.75 sm:grid-cols-2">
@@ -244,10 +242,7 @@ function RunCardDetails({
       {quietMinutes !== null ? (
         <RunQuietNote run={run} minutes={quietMinutes} className="mt-2.5" />
       ) : null}
-      <div
-        className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.75 text-console-12 text-text-secondary"
-        style={{ borderColor: 'var(--border)' }}
-      >
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.75 text-console-12 text-text-secondary">
         {FOOTER_FACTS.map(({ key, icon: Icon, mono }) =>
           facts[key] !== undefined ? (
             <span
@@ -291,49 +286,42 @@ export function ActiveRunCard({
   run,
   showProject = false,
   selected = false,
-  inputPromoted = false,
   expanded = false,
 }: ActiveRunCardProps): ReactElement {
   const navigate = useNavigate();
-  const now = useStallClock(run, 30_000);
+  const now = useNow(30_000);
   const isLive = isRunLive(run);
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
-  const canOpen = !run.id.startsWith('demo-');
-
+  const amber = quietMinutes !== null || isStalled(run);
   const onCardClick = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
 
   return (
     <article
       data-run-id={run.id}
       onClick={onCardClick}
-      role={canOpen ? 'button' : undefined}
-      tabIndex={canOpen ? 0 : undefined}
-      onKeyDown={
-        canOpen
-          ? (e): void => {
-              if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                e.preventDefault();
-                onCardClick();
-              }
-            }
-          : undefined
-      }
-      className={cardClassName(quietMinutes !== null, selected, canOpen)}
-      style={{ borderColor: cardBorderColor(selected, quietMinutes !== null) }}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e): void => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onCardClick();
+        }
+      }}
+      className={cardClassName(amber, selected)}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
         <span className="mt-1.75 flex w-3.5 justify-center">
-          <RunStatusDot run={run} isLive={isLive} quiet={quietMinutes !== null} />
+          <RunStatusDot run={run} isLive={isLive} quiet={amber} />
         </span>
         <div className="min-w-0">
           <RunItemLine
             run={run}
             className="text-console-15 font-semibold leading-snug tracking-tight text-text-primary"
           />
-          <RunCardMeta run={run} showProject={showProject} isLive={isLive} now={now} />
+          <RunCardMeta run={run} showProject={showProject} isLive={isLive} />
         </div>
         <div className="whitespace-nowrap text-right">
           <RunElapsed
@@ -350,11 +338,11 @@ export function ActiveRunCard({
               named={expanded}
               live={isLive}
               paused={run.status === 'paused'}
-              quiet={quietMinutes !== null}
+              quiet={amber}
               className="mt-2.75"
             />
           ) : null}
-          <RunAttention run={run} now={now} inputPromoted={inputPromoted} />
+          <RunAttention run={run} />
           {expanded ? <RunCardDetails run={run} quietMinutes={quietMinutes} /> : null}
         </div>
       </div>

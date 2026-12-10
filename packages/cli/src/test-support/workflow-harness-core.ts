@@ -23,9 +23,6 @@ mock.module('@archon/core/config/run-config', () => ({
     }
   },
 }));
-mock.module('@archon/core/credentials/config', () => ({
-  isPerUserProviderKeysEnabled: () => false,
-}));
 mock.module('@archon/core/db/env-vars', () => ({ getCodebaseEnvVars: async () => ({}) }));
 mock.module('@archon/core/workflows/branch-launch-source', () => ({
   withBranchLaunchSource: async (
@@ -55,6 +52,9 @@ mock.module('@archon/core/workflows/definition-source', () => ({
   },
   startsPinnedInPlace: () => {
     throw new Error('startsPinnedInPlace is not mocked here');
+  },
+  readBindingDefinitions: () => {
+    throw new Error('readBindingDefinitions is not mocked here');
   },
   withOneDefinitionsRead: <T>(deps: T): T => deps,
   baseRefName: (base: { remote?: string; branch: string }) =>
@@ -93,7 +93,6 @@ mock.module('@archon/core', () => ({
   loadConfig: mock(() =>
     Promise.resolve({ defaults: {}, assistant: 'claude', assistants: { claude: {} }, commands: {} })
   ),
-  generateAndSetTitle: mock(() => Promise.resolve()),
   resolveTitleRequest: mock((provider: string) => Promise.resolve({ provider, options: {} })),
   loadRepoConfig: mock(() => Promise.resolve({})),
   getUserAiPrefs: mock(() => Promise.resolve({})),
@@ -116,14 +115,21 @@ mock.module('@archon/core/config/config-loader', () => ({
   loadRepoConfig: (...args: Parameters<typeof mockedCore.loadRepoConfig>) =>
     mockedCore.loadRepoConfig(...args),
 }));
-// The registration operation answers a row that already holds the path with these.
-const { existingRegistration, existingRepository, rejectExistingChoice } = await import(
-  '@archon/core/handlers/clone'
-);
+// The registration operation answers a row that already holds the path with these. The
+// store-free credential functions stay real; no CLI workflow path reaches them.
+const {
+  existingRegistration,
+  existingRepository,
+  rejectExistingChoice,
+  repositoryCredentials,
+  setupAppRepository,
+} = await import('@archon/core/handlers/clone');
 mock.module('@archon/core/handlers/clone', () => ({
   existingRegistration,
   existingRepository,
   rejectExistingChoice,
+  repositoryCredentials,
+  setupAppRepository,
   registerRepository: (
     _records: unknown,
     ...args: Parameters<typeof mockedCore.registerRepository>
@@ -133,8 +139,11 @@ mock.module('@archon/core/handlers/clone', () => ({
   ProjectRegistrationError: MockProjectRegistrationError,
 }));
 
+const realWorkflowAdoption = await import('@archon/core/operations/workflow-adoption');
 mock.module('@archon/core/operations/workflow-adoption', () => ({
   // No test adopts unless it opts in; a loud default keeps an unexpected lane from
   // silently falling through to a fresh run.
   resolveWorkflowAdoption: mock(() => Promise.reject(new Error('adoption not expected'))),
+  WorkflowAdoptionError: class WorkflowAdoptionError extends Error {},
+  assertAdoptionWorktreePolicy: realWorkflowAdoption.assertAdoptionWorktreePolicy,
 }));

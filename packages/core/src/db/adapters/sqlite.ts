@@ -822,7 +822,37 @@ export class SqliteAdapter implements IDatabase {
       CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
         id TEXT PRIMARY KEY,
         set_by TEXT NOT NULL,
-        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT
+      );
+
+      -- A hold on one project or item, and an allow excepting one hold; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_holds (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+        project_key TEXT NOT NULL,
+        item_id TEXT REFERENCES remote_agent_items(id),
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        CHECK ((scope = 'item') = (item_id IS NOT NULL))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
+        ON remote_agent_holds(project_key) WHERE scope = 'project';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
+        ON remote_agent_holds(item_id) WHERE scope = 'item';
+      CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+        project_key TEXT NOT NULL,
+        item_id TEXT REFERENCES remote_agent_items(id),
+        excepts_hold_id TEXT REFERENCES remote_agent_holds(id) ON DELETE CASCADE,
+        excepts_install_at TEXT,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        CHECK ((scope = 'item') = (item_id IS NOT NULL)),
+        CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
       );
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}

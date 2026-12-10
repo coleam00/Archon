@@ -1,39 +1,31 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
-import {
-  structuredOutputCorrectionBlock,
-  structuredOutputMaxReasks,
-  structuredOutputPass,
-  type StructuredOutputPass,
-  type TurnCutOff,
-  NodeFailure,
-} from '../../ai-turn';
-import type { ProviderFailure } from '@archon/provider-contract';
+import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
 import { createStallMessenger } from '../../../stall-message';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
-import type { NodeFailureKind } from '../../../schemas/node-execution';
+import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { writeInvocationListings, type InvocationListings } from '../../../invocation-listings';
+import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
-import { getLog } from '../../log';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { runAttemptsWithRetry, type RetriedAttempts } from '../../retry';
 import {
   createAttemptState,
-  runStreamPass,
   type AgentAttemptState,
   type AgentPassContext,
 } from '../agent/agent-stream';
-import { failLoopNode, loopSpend, type LoopRun, type LoopState } from './loop-state';
+import { runAgentTurn, type TurnVerdict } from '../agent/agent-reask';
 import {
-  failed,
-  failedStream,
-  gateStructuredAttempt,
-  recordIterationFailed,
-  retryOrFail,
-} from './iteration-outcome';
+  failLoopNode,
+  logIterationEventError,
+  loopFailureRecord,
+  loopSpend,
+  preserveInterruptedLoopUsage,
+  type LoopRun,
+  type LoopState,
+} from './loop-state';
+import { NodeEventWriteError } from '../../../node-event-write';
 
 /** The reply an iteration accepted: its raw prose and, with `output_format`, its validated payload. */
 export interface IterationReply {
@@ -41,6 +33,8 @@ export interface IterationReply {
   /** Raw, for signal detection. */
   fullOutput: string;
   payload: unknown;
+  /** The payload's canonical text, which is the iteration's output when `output_format` is declared. */
+  structuredText: string | undefined;
   /** The session this iteration reported, for its own `loop_iteration_completed` row. */
   sessionId: string | undefined;
 }
@@ -50,69 +44,24 @@ export interface IterationFailed {
   result: NodeExecutionResult;
 }
 
-export type AttemptVerdict = { kind: 'retry' } | IterationFailed;
-
-/** A failure the iteration's transient retry may absorb (#2706). */
-export interface IterationFailure {
-  failureKind: NodeFailureKind;
-  error: string;
-  providerFailure?: ProviderFailure;
-}
-
-/** The iteration's transient-retry position, shared by every attempt of one iteration. */
-export interface IterationRetry {
-  attempt: number;
-  sawRateLimit: boolean;
-}
-
-/** The structured-output re-ask an attempt runs as: 0 is the iteration's own prompt. */
-export interface Reask {
-  attempt: number;
-  errors: string[];
-}
-
-/** What one stream pass of an iteration produced, read by the iteration's outcome checks. */
-export interface StreamedAttempt {
-  kind: 'streamed';
-  fullOutput: string;
-  /** What cut this attempt's stream off before it settled, if anything did. */
-  cutOff: TurnCutOff | undefined;
-  /** Whether this attempt's stream ended on the provider's `settled`. */
-  settled: boolean;
-  sawResult: boolean;
-  awaitingSettlement: boolean;
-  /** Raw structured payload seen on this attempt, before validation. */
-  structured: unknown;
-  /** The run status that stopped the stream mid-turn, for the failure message. */
-  stopStatus: string | undefined;
-  /** The stream was aborted: a stopped run, an idle timeout or an operator cutoff. */
-  aborted: boolean;
-  /** Background tasks still live when the stream ended. */
-  liveSubtaskIds: string[];
+function failed(result: NodeExecutionResult): IterationFailed {
+  return { kind: 'failed', result };
 }
 
 /**
- * Stream one iteration's AI response.
+ * Run one iteration's provider turn, with the iteration's retries.
  *
- * ── Structured-output attempts (#2563) ──────────────────────────────────
- * When the node declares `output_format`, an iteration is one or more STREAM
- * ATTEMPTS: the payload is validated against the schema, and on a provider that
- * declares `structuredOutputCorrection` a miss is re-asked with the schema errors,
- * up to STRUCTURED_OUTPUT_MAX_REASKS ('fresh-session': Pi re-runs the
- * iteration's prompt in a throwaway session; 'same-session': Codex continues the
- * iteration's thread with only the errors). A correction stays inside the
- * iteration and never counts as one. This mirrors executeAgentNode's contract
- * exactly, deliberately — a loop should not be the one node type where a
- * structured miss behaves differently. Exhaustion FAILS the node; it is never
- * treated as "not complete yet", which would be the silent degradation the
- * engine refuses everywhere else.
+ * The turn is the agent node's: `runAgentTurn` runs the stream passes, the structured-output
+ * reask loop and schema gate, and the cancelled, unsettled and empty checks, and
+ * `runAttemptsWithRetry` retries a failed attempt under the node's `retry:` policy. So a loop
+ * iteration and an agent node send the same correction prompt and notices and make the same
+ * number of attempts for the same stream. Each attempt is a fresh turn: a transient retry
+ * starts from the task, never inside an earlier attempt's correction thread.
  *
- * Without `output_format` there is exactly one attempt.
- *
- * Per-attempt transient retry for AI-loop iterations (#2706): a plain AI node's
- * failure goes through runNodeRetryLoop; an iteration used to die on its first
- * TRANSIENT error (rate limit, silent stream death) and fail the whole node. Same
- * classification and delay policy, same widened rate-limit budget.
+ * What is the loop's own: session threading across iterations (every attempt resumes the
+ * session the previous iteration ended in, never one a failed attempt reported), completion
+ * tags stripped from streamed text, a `loop_iteration_failed` row per attempt that did not
+ * finish, and the node's failure record with its `loopIterations`.
  */
 export async function runIterationAttempts(
   run: LoopRun,
@@ -120,116 +69,201 @@ export async function runIterationAttempts(
   i: number,
   iterationStart: number
 ): Promise<IterationReply | IterationFailed> {
-  const { ctx } = run;
-  // Session threading: every attempt of this iteration resumes the session the previous
-  // iteration ended in, never one a failed attempt reported.
-  const needsFreshSession = run.node.loop.fresh_context || i === 1;
+  const { ctx, node } = run;
+  const needsFreshSession = node.loop.fresh_context || i === 1;
   const resumeSessionId = needsFreshSession ? undefined : state.sessionId;
-  const retry: IterationRetry = { attempt: 0, sawRateLimit: false };
-  // A same-session correction outlives a transient retry: the retry resends the
-  // correction into the thread that holds the iteration's work, not the task again.
-  const correction = newCorrection();
-  for (; ; retry.attempt++) {
-    if (retry.attempt > 0) {
-      const status = await ctx.deps.store
-        .getWorkflowRunStatus(ctx.workflowRun.id)
-        .catch((cause: unknown) => {
-          throw new ParentStatusReadError(ctx.workflowRun.id, run.node.id, cause);
-        });
-      if (!shouldContinueStreamingForStatus(status)) {
-        return failed(
-          await failLoopNode(ctx, run.node.id, state, `Workflow ${status ?? 'deleted'}`, {
-            failureKind: 'cancelled',
-            ...loopSpend(state),
-            loopIterations: i - 1,
-            data: { status: status ?? 'deleted', iteration: i },
-          })
-        );
-      }
-    }
-    const outcome = await runReaskAttempts(run, state, i, iterationStart, {
-      resumeSessionId,
-      retry,
-      correction,
-    });
-    if (outcome.kind !== 'retry') return outcome;
+  let retried: RetriedAttempts<IterationAttempt>;
+  try {
+    retried = await runAttemptsWithRetry(
+      {
+        node,
+        platform: ctx.platform,
+        conversationId: ctx.conversationId,
+        workflowRun: ctx.workflowRun,
+        store: ctx.deps.store,
+        stepName: run.stepName,
+      },
+      run.retryConfig,
+      {
+        run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
+        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
+      },
+      i
+    );
+  } catch (error) {
+    // A retry schedule that could not be written ends the node without a terminal row. The
+    // loop's spend so far lives only in its state, so keep it before the error leaves.
+    if (error instanceof NodeEventWriteError) await preserveInterruptedLoopUsage(run, state);
+    throw error;
   }
+  if (retried.kind === 'stopped') {
+    // A stop during the retry backoff leaves the loop between attempts, as an agent node's
+    // retry loop does: its spend is kept as usage and no failure is recorded. The result
+    // still carries the execution, which the run's usage total reads.
+    await preserveInterruptedLoopUsage(run, state);
+    return failed(
+      serializeNodeOutput(
+        loopFailureRecord(state, `Workflow ${retried.status}`, {
+          failureKind: 'cancelled',
+          ...loopSpend(state),
+          loopIterations: i - 1,
+          data: { status: retried.status, iteration: i },
+        })
+      )
+    );
+  }
+  const { verdict, turn } = retried.result;
+  if (verdict.kind === 'accepted') {
+    return {
+      kind: 'reply',
+      fullOutput: turn.outputText,
+      payload: verdict.structured?.payload,
+      structuredText: verdict.structured?.text,
+      sessionId: turn.sessionId,
+    };
+  }
+  const { failure } = verdict;
+  // Cancelled mid-stream (not an idle timeout or an end-turn request): stop the node before
+  // signal detection, until_bash or the interactive gate run against a truncated iteration.
+  if (failure.failureKind === 'cancelled') {
+    return failed(await stoppedDuringStream(run, state, i, turn.stopStatus));
+  }
+  const extras = {
+    failureKind: failure.failureKind,
+    ...(failure.providerFailure !== undefined ? { providerFailure: failure.providerFailure } : {}),
+    ...loopSpend(state),
+    loopIterations: i,
+    data: { iteration: i },
+  };
+  // A rejected answer leaves the node's output at the last answer it accepted; its message
+  // already names the iteration. A turn that did not finish is recorded with no output.
+  return failed(
+    verdict.kind === 'rejected'
+      ? await failLoopNode(ctx, node.id, state, failure.error, {
+          ...extras,
+          output: state.lastOutput,
+        })
+      : await failLoopNode(
+          ctx,
+          node.id,
+          state,
+          `Loop iteration ${String(i)} failed: ${failure.error}`,
+          extras
+        )
+  );
 }
 
-async function runReaskAttempts(
+/** One attempt's verdict, and the turn it ran. */
+interface IterationAttempt {
+  verdict: TurnVerdict;
+  turn: AgentAttemptState;
+}
+
+/** One attempt of an iteration: a fresh turn, folded once into the loop's totals. */
+async function runIterationAttempt(
+  run: LoopRun,
+  state: LoopState,
+  {
+    i,
+    iterationStart,
+    resumeSessionId,
+  }: { i: number; iterationStart: number; resumeSessionId: string | undefined }
+): Promise<IterationAttempt> {
+  const turn = createAttemptState();
+  const listings = await writeInvocationListings(run.ctx);
+  let verdict: TurnVerdict;
+  try {
+    // Substitution throws on a referenced but empty variable such as $BASE_BRANCH; that
+    // fails the iteration like any other attempt failure, before a provider is called.
+    const prompt = attemptPrompt(run, state, i, listings);
+    state.providerCalled = true;
+    const pc = iterationTurn(run, i, iterationStart, resumeSessionId);
+    verdict = await runAgentTurn(pc, turn, prompt, {
+      resumeSessionId,
+      forksNamedSource: false,
+    });
+  } catch (error) {
+    verdict = {
+      kind: 'failed',
+      failure: { failureKind: 'unknown', error: (error as Error).message },
+    };
+  }
+  foldAttempt(run, state, turn);
+  // A turn that did not finish leaves a row; a rejected answer is reported by the retry
+  // that follows it or by the node's failure.
+  if (verdict.kind === 'failed' && verdict.failure.failureKind !== 'cancelled') {
+    recordIterationFailed(run, i, verdict.failure.error, Date.now() - iterationStart);
+  }
+  return { verdict, turn };
+}
+
+/**
+ * Folds one attempt into the loop's totals, on success and failure alike: a failed attempt
+ * still carries the cost the failure record must report. The turn already summed its passes;
+ * the loop sums attempts and iterations, because the loop node reports the work of all of them.
+ * The turn's session is its thread: a fresh-session reask's throwaway session never is
+ * (structuredOutputPass), so adopting it cannot break `fresh_context: false`.
+ */
+function foldAttempt(run: LoopRun, state: LoopState, turn: AgentAttemptState): void {
+  state.costKnown &&= !turn.costReportMissing;
+  if (turn.costUsd !== undefined) state.costUsd = (state.costUsd ?? 0) + turn.costUsd;
+  state.tokensUnknown ||= turn.tokensUnknown;
+  if (state.tokensUnknown) {
+    state.tokens = undefined;
+  } else if (turn.tokens !== undefined) {
+    state.tokens = sumTokenUsage(
+      [...(state.tokens !== undefined ? [state.tokens] : []), turn.tokens],
+      { nodeId: run.node.id }
+    );
+  }
+  if (turn.numTurns !== undefined) state.numTurns = (state.numTurns ?? 0) + turn.numTurns;
+  if (turn.stopReason !== undefined) state.stopReason = turn.stopReason;
+  // Unconditional once a result arrived: a result without a resolved model clears the last one.
+  if (turn.passSawResult) state.resolvedModel = turn.resolvedModel;
+  if (turn.sessionId !== undefined) state.sessionId = turn.sessionId;
+  for (const id of turn.backgroundTasksIncomplete) state.backgroundTasksIncomplete.add(id);
+}
+
+function recordIterationFailed(run: LoopRun, i: number, error: string, duration: number): void {
+  const { ctx, node } = run;
+  getWorkflowEventEmitter().emit({
+    type: 'loop_iteration_failed',
+    runId: ctx.workflowRun.id,
+    nodeId: node.id,
+    iteration: i,
+    error,
+  });
+  ctx.deps.store
+    .createWorkflowEvent({
+      workflow_run_id: ctx.workflowRun.id,
+      event_type: 'loop_iteration_failed',
+      step_name: run.stepName,
+      data: { iteration: i, error, duration, nodeId: node.id },
+    })
+    .catch((evtErr: Error) => {
+      logIterationEventError(node.id, evtErr, i);
+    });
+}
+
+async function stoppedDuringStream(
   run: LoopRun,
   state: LoopState,
   i: number,
-  iterationStart: number,
-  iteration: {
-    resumeSessionId: string | undefined;
-    retry: IterationRetry;
-    correction: Correction;
-  }
-): Promise<IterationReply | AttemptVerdict> {
-  const { retry } = iteration;
-  const sameSession = run.capabilities.structuredOutputCorrection === 'same-session';
-  // A failed attempt's session is not the one the iteration completed in. A reask
-  // keeps the session the iteration's own prompt reported. A transient retry starts
-  // over from the task, except in a same-session correction, which it continues.
-  const { thread, reask } = sameSession ? iteration.correction : newCorrection();
-  const wantsStructured = run.resolvedOptions?.outputFormat !== undefined;
-  const maxReasks = structuredOutputMaxReasks(run.capabilities, wantsStructured);
-  const reply = (attempt: StreamedAttempt, payload: unknown): IterationReply => ({
-    kind: 'reply',
-    fullOutput: attempt.fullOutput,
-    payload,
-    sessionId: thread.sessionId,
+  stopStatus: string | undefined
+): Promise<NodeExecutionResult> {
+  const effectiveStatus = stopStatus ?? 'cancelled';
+  await safeSendMessage(
+    run.ctx.platform,
+    run.ctx.conversationId,
+    `Loop node '${run.node.id}' stopped during iteration ${String(i)} (${effectiveStatus})`,
+    run.msgContext
+  );
+  return failLoopNode(run.ctx, run.node.id, state, `Workflow ${effectiveStatus}`, {
+    failureKind: 'cancelled',
+    ...loopSpend(state),
+    loopIterations: i,
+    data: { status: effectiveStatus, iteration: i },
   });
-
-  // One iteration attempt's message count spans its reasks; a transient retry is a new attempt.
-  const pc = iterationTurn(run, i, iterationStart);
-
-  while (true) {
-    const listings = await writeInvocationListings(run.ctx);
-    const attempt = await streamIterationAttempt(run, state, i, iterationStart, listings, {
-      pc,
-      reask,
-      thread,
-      retry,
-      resumeSessionId: iteration.resumeSessionId,
-    });
-    if (attempt.kind !== 'streamed') return attempt;
-    const streamFailure = await failedStream(run, state, i, attempt, {
-      wantsStructured,
-      iterationStart,
-      retry,
-    });
-    if (streamFailure !== undefined) return streamFailure;
-
-    // ── Structured-output gate for this attempt ───────────────────────────
-    // No `output_format` declared: one attempt, nothing to validate.
-    if (!wantsStructured) return reply(attempt, undefined);
-    // A same-session correction needs the iteration's thread; without one, the miss fails.
-    const verdict = await gateStructuredAttempt(
-      run,
-      state,
-      i,
-      attempt,
-      reask,
-      { maxReasks, hasSessionToCorrect: !sameSession || thread.sessionId !== undefined },
-      retry
-    );
-    if (verdict.kind === 'accepted') return reply(attempt, verdict.payload);
-    if (verdict.kind === 'failed' || verdict.kind === 'retry') return verdict;
-    reask.attempt++;
-    reask.errors = verdict.errors;
-  }
-}
-
-/** Where an iteration's structured-output correction stands: its thread and its reask count. */
-interface Correction {
-  thread: { sessionId: string | undefined };
-  reask: Reask;
-}
-
-function newCorrection(): Correction {
-  return { thread: { sessionId: undefined }, reask: { attempt: 0, errors: [] } };
 }
 
 /**
@@ -237,8 +271,16 @@ function newCorrection(): Correction {
  * is the loop's own: completion tags are stripped from streamed text, a batch platform gets
  * no iteration text, and a stale session that is replaced is announced, since no
  * cold-resume warning follows a loop iteration.
+ *
+ * An attempt resumes the previous iteration's session as `attemptSessionRequest` asks, so a
+ * retry resumes what the first attempt resumed.
  */
-function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPassContext {
+function iterationTurn(
+  run: LoopRun,
+  i: number,
+  iterationStart: number,
+  resumeSessionId: string | undefined
+): AgentPassContext {
   const { ctx, node } = run;
   const abortController = new AbortController();
   return {
@@ -254,6 +296,7 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: abortController.signal,
+      ...attemptSessionRequest(resumeSessionId, 'ordinary'),
     },
     attemptEvents: run.attemptEvents,
     nodeContext: run.msgContext,
@@ -273,6 +316,13 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
         run.msgContext
       );
     },
+    recordSlotWait: slotWaitRecorder({
+      store: ctx.deps.store,
+      runId: ctx.workflowRun.id,
+      stepName: run.stepName,
+      nodeId: node.id,
+      iteration: i,
+    }),
     stallMessenger: createStallMessenger({
       store: ctx.deps.store,
       logDir: ctx.logDir,
@@ -286,118 +336,12 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
   };
 }
 
-interface AttemptPosition {
-  pc: AgentPassContext;
-  reask: Reask;
-  thread: { sessionId: string | undefined };
-  retry: IterationRetry;
-  resumeSessionId: string | undefined;
-}
-
-async function streamIterationAttempt(
-  run: LoopRun,
-  state: LoopState,
-  i: number,
-  iterationStart: number,
-  listings: InvocationListings,
-  position: AttemptPosition
-): Promise<StreamedAttempt | AttemptVerdict> {
-  const { node } = run;
-  const { pc } = position;
-  // A same-session correction continues the thread this iteration wrote seconds ago; any
-  // other reask runs in a throwaway session (structuredOutputPass).
-  const pass = structuredOutputPass(
-    position.reask.attempt,
-    position.resumeSessionId,
-    false,
-    run.capabilities.structuredOutputCorrection === 'same-session'
-      ? position.thread.sessionId
-      : undefined
-  );
-  const turn = createAttemptState();
-  try {
-    const prompt = attemptPrompt(run, state, i, listings, position.reask);
-    state.providerCalled = true;
-    await runStreamPass(pc, turn, prompt, pass);
-    foldTurn(run, state, turn, pass, position.thread);
-    for (const id of turn.backgroundTasksIncomplete) state.backgroundTasksIncomplete.add(id);
-  } catch (error) {
-    foldTurn(run, state, turn, pass, position.thread);
-    const err = error as Error;
-    getLog().error({ err, nodeId: node.id, iteration: i }, 'loop_node.iteration_failed');
-    recordIterationFailed(run, i, err.message, Date.now() - iterationStart);
-    return await retryOrFail(
-      run,
-      state,
-      i,
-      {
-        failureKind: err instanceof NodeFailure ? err.kind : 'unknown',
-        error: err.message,
-        ...(err instanceof NodeFailure && err.providerFailure !== undefined
-          ? { providerFailure: err.providerFailure }
-          : {}),
-      },
-      position.retry
-    );
-  }
-  return {
-    kind: 'streamed',
-    fullOutput: turn.outputText,
-    cutOff: turn.cutOff,
-    settled: turn.settled,
-    sawResult: turn.passSawResult,
-    awaitingSettlement: turn.awaitingSettlement,
-    structured: turn.structuredOutput,
-    stopStatus: turn.stopStatus,
-    aborted: pc.abortController.signal.aborted,
-    liveSubtaskIds: turn.backgroundTasksIncomplete,
-  };
-}
-
-/**
- * Folds one pass into the loop's totals, on success and failure alike: a failed result still
- * carries the cost the failure record must report. Turns are summed across passes and
- * iterations, because the loop node reports the work of all of them.
- *
- * Only a threading pass moves the session: a fresh-session reask's throwaway session is not
- * the thread (structuredOutputPass), and adopting it would break `fresh_context: false`.
- */
-function foldTurn(
-  run: LoopRun,
-  state: LoopState,
-  turn: AgentAttemptState,
-  pass: StructuredOutputPass,
-  thread: { sessionId: string | undefined }
-): void {
-  state.costKnown &&= turn.passSawResult && !turn.costReportMissing;
-  if (turn.costUsd !== undefined) state.costUsd = (state.costUsd ?? 0) + turn.costUsd;
-  state.tokensUnknown ||= turn.tokensUnknown;
-  if (state.tokensUnknown) {
-    state.tokens = undefined;
-  } else if (turn.tokens !== undefined) {
-    state.tokens = sumTokenUsage(
-      [...(state.tokens !== undefined ? [state.tokens] : []), turn.tokens],
-      { nodeId: run.node.id }
-    );
-  }
-  if (turn.numTurns !== undefined) state.numTurns = (state.numTurns ?? 0) + turn.numTurns;
-  if (turn.stopReason !== undefined) state.stopReason = turn.stopReason;
-  if (!turn.passSawResult) return;
-  // Unconditional once a result arrived: a result without a resolved model clears the last one.
-  state.resolvedModel = turn.resolvedModel;
-  if (pass.threadsSession) {
-    state.sessionId = turn.sessionId;
-    thread.sessionId = turn.sessionId;
-  }
-}
-
-/** The prompt one attempt sends: the iteration's template, plus the schema errors on a reask. */
+/** The prompt one attempt sends: the iteration's template. */
 function attemptPrompt(
   run: LoopRun,
   state: LoopState,
   i: number,
-  listings: InvocationListings,
-  reask: Reask
+  listings: InvocationListings
 ): string {
   const { ctx } = run;
   // Build prompt — substituteWorkflowVariables throws if $BASE_BRANCH referenced but empty
@@ -405,7 +349,7 @@ function attemptPrompt(
   // or subsequent iterations) so $LOOP_USER_INPUT substitutes to empty string explicitly.
   // $LOOP_PREV_OUTPUT carries the previous iteration's cleaned output and is empty on
   // the first iteration (no prior output exists).
-  const { prompt: basePrompt } = substituteWorkflowVariables(
+  const { prompt } = substituteWorkflowVariables(
     run.promptTemplate,
     ctx.workflowRun.id,
     ctx.workflowRun.user_message,
@@ -423,13 +367,5 @@ function attemptPrompt(
       references: nodeTemplateReferences(run.promptTemplate, ctx),
     }
   );
-  if (reask.attempt === 0) return basePrompt;
-  // A same-session correction continues the thread that already holds this prompt and
-  // the work it did, so it sends only the errors.
-  if (run.capabilities.structuredOutputCorrection === 'same-session') {
-    return structuredOutputCorrectionBlock(reask.errors);
-  }
-  // A fresh-session reask re-runs this iteration's prompt with the schema errors appended,
-  // so the model is told WHAT was wrong rather than silently asked again.
-  return `${basePrompt}\n\n---\n\nYour previous response did not match the required output schema:\n${reask.errors.map(e => `- ${e}`).join('\n')}\n\nRespond again with output that satisfies the schema exactly.`;
+  return prompt;
 }

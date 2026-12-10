@@ -1,4 +1,4 @@
-import type { WorkflowRun } from '../schemas/workflow-run';
+import type { CheckoutClaimedRun, CheckoutUse } from './checkout-claim';
 import type { PauseCursor, ResumeClaimCursor } from './continuation-cursors';
 import type { ResumeCheckoutReleasedError } from './errors';
 
@@ -15,15 +15,22 @@ export interface IRunResumeStore {
    * (`requireOwnerlessLease`).
    *
    * A resume of a failed or paused run admitted through a resource start takes a slot or throws
-   * `WorkflowResourceBusyError` (`resourceResumeBlocker`). A paused run refused while ready
+   * `WorkflowResourceBusyError` (`decideStart`). A paused run refused while ready
    * to continue (answered, due or signaled, or claimed with a `cursor`) records its first
    * refusal (`CAPACITY_WAIT_METADATA_KEY`) before the error is thrown, so it keeps its place
    * while the host retries (`resumeRefusal`).
    *
    * A failed run on an item resumes only while no other run of its workflow holds that
-   * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown.
+   * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown. It resumes only
+   * while no other run holds its checkout (`decideCheckout`); otherwise it stays failed and
+   * `ResumeCheckoutHeldError` is thrown. A paused or running run never gave its checkout up.
+   * A run that recorded no checkout is placed in `use.workingPath` (`CheckoutUse`).
    */
-  resumeWorkflowRun(id: string, cursor?: ResumeClaimCursor): Promise<WorkflowRun>;
+  resumeWorkflowRun(
+    id: string,
+    cursor?: ResumeClaimCursor,
+    use?: CheckoutUse
+  ): Promise<CheckoutClaimedRun>;
   /**
    * The refusal `resumeWorkflowRun` would throw now for run `id`'s released checkout, or
    * undefined. A continuation reads it before any check of its own host, so a checkout that is
@@ -38,6 +45,9 @@ export interface IRunResumeStore {
    * held a slot, or already gave it back; a capacity wait then stays, keeping its place.
    */
   releasePausedRunSlot(id: string, cursor: PauseCursor): Promise<{ released: boolean }>;
-  /** Claim an engine-cancelled fan-out child for immediate in-process recovery. */
-  recoverCancelledFanOutRun(id: string): Promise<WorkflowRun>;
+  /**
+   * Claim an engine-cancelled fan-out child for immediate in-process recovery. Like a failed
+   * run's resume, it throws `ResumeCheckoutHeldError` while another run holds its checkout.
+   */
+  recoverCancelledFanOutRun(id: string, use?: CheckoutUse): Promise<CheckoutClaimedRun>;
 }

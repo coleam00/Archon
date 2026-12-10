@@ -5,11 +5,15 @@ import {
   readWorkflowWaitContext,
   pausedAttentionWait,
   readExecutionOwner,
+  recordedResumeRefusal,
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { restartFrom } from '@archon/workflows/schemas/resource-start';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
+import { runExecutor } from '@archon/workflows/run-attention-resolution';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import {
   signalWorkflowWaitRequestSchema,
   type SignalWorkflowWaitRequest,
@@ -120,9 +124,11 @@ export async function resumeWorkflow(
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
-  // Its frozen source and artifacts are gone; a restart reads only its row.
-  const retired = runFilesRetiredMessage(run);
-  if (retired) {
+  // What the record alone refuses, decided where attention's `resumable` decides it.
+  const refusal = recordedResumeRefusal(run);
+  if (refusal === 'files_retired') {
+    // Its frozen source and artifacts are gone; a restart reads only its row.
+    const retired = runFilesRetiredMessage(run) ?? '';
     const restart = restartCommandFor(run);
     throw notResumableError(
       restart ? `${retired} Start it again with: ${restart}` : retired,
@@ -131,7 +137,7 @@ export async function resumeWorkflow(
   }
   if (run.status === 'running') {
     await assertNoLiveOwner(ctx, run);
-    assertHasCheckout(run);
+    if (refusal === 'no_checkout') throw noCheckoutError(run);
     return run;
   }
   // Abandon removes a run's worktree, so a cancelled run has no checkout left to continue.
@@ -161,7 +167,7 @@ export async function resumeWorkflow(
         'Answer it with answer instead of resuming it.',
     });
   }
-  assertHasCheckout(run);
+  if (refusal === 'no_checkout') throw noCheckoutError(run);
   return run;
 }
 
@@ -175,30 +181,28 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 }
 
 /**
- * The command that starts a run again from its record. With no workflow name,
- * `workflow run --supersedes <id>` takes the workflow, message, inputs, definitions source
- * and item from the run's record and starts fresh, without its completed nodes. The line
- * holds only the run id, so it pastes unchanged into any shell.
+ * The command that starts a run again from its record (`supersedesCommand`), fresh, without its
+ * completed nodes.
  *
  * A `workflow:` sub-run gets none, also after its parent was deleted: restarting it alone
- * would run the child outside its parent, and the parent is the run to resume or abandon.
+ * would run the child outside its parent, and the parent is the run to resume or abandon. A
+ * run on a pull request's head gets none either: the restart route refuses it (`restartFrom`).
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return isSubrun(run) ? undefined : `archon workflow run --supersedes ${run.id}`;
+  return isSubrun(run) || restartFrom(run) === 'binding' ? undefined : supersedesCommand(run.id);
 }
 
 /**
- * Refuse a run that has no checkout to continue in. A start fails this way when its
+ * The refusal of a run that has no checkout to continue in. A start fails this way when its
  * worktree could not be prepared: the run was recorded first, with no working path, and
  * failed before it got one. Preparing a checkout now would be a new start, so the refusal
  * names the command that makes one.
  */
-function assertHasCheckout(run: WorkflowRun): void {
-  if (run.working_path) return;
+function noCheckoutError(run: WorkflowRun): ResumeRefusedError {
   const restart = restartCommandFor(run);
-  throw notResumableError(
+  return notResumableError(
     `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
       (restart ? ` Start it again with: ${restart}` : ''),
     restart
@@ -206,33 +210,37 @@ function assertHasCheckout(run: WorkflowRun): void {
 }
 
 /**
- * Refuse to resume a `running` run unless this process can tell its owner is gone, the
- * same way cancel tells a live owner from a gone one. A sub-run executes inside the
- * process of whichever ancestor is being driven, and publishes no endpoint of its own, so
- * every ancestor's owner is asked too: the root, or an intermediate sub-run that was itself
- * resumed after the root's process died. A recorded owner on another host or user cannot
- * be asked from here, so it is refused rather than assumed dead. A run with no recorded
- * owner (from before owner recording) and nothing answering resumes.
+ * Refuse to resume a `running` run unless this process can tell its owner is gone, by
+ * the rule attention lists a lost owner with (`runExecutor`). The process that executes a run
+ * may have published its endpoint for another run of the tree, an ancestor or a sub-run, so
+ * each one that records the same process is asked too. Only proof counts as gone
+ * (`RunOwnerProbe`): an owner that does not answer may be busy or hung, so it is refused.
+ * A recorded owner on another host or user, the run's own or the ancestor's it ran under,
+ * cannot be asked from here, so it is refused rather than assumed dead. A run with no
+ * recorded owner (from before owner recording) and nothing answering resumes.
  */
 async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  const recorded = readExecutionOwner(run.metadata);
+  const executor = await runExecutor(ctx.store, run);
+  const recorded = executor.recordedOwner;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
   const notChanged = `Resuming it would start a second executor, so run ${run.id} was not changed.`;
-  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.isRunOwnerAnswering(run.id))) {
+  for await (const id of executor.endpointRunIds()) {
+    const probe = await ctx.probeRunOwner(id);
+    if (probe === 'absent') continue;
+    const at = id === run.id ? '' : ` at run ${id}`;
+    if (probe === 'unproven')
+      throw new ResumeRefusedError({
+        kind: 'owner_unreachable',
+        message:
+          `Run ${run.id} is marked running and its process (${ownerName}) could not be reached${at}, ` +
+          `so it may still be running. The run was not changed. ${unprovenOwnerAdvice(id)}`,
+      });
     throw new ResumeRefusedError({
       kind: 'live_owner',
-      message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host. ${notChanged}`,
+      message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ${notChanged}`,
     });
-  }
-  const ancestors = run.parent_run_id ? await ctx.store.getRunAncestry(run.id) : [];
-  for (const ancestor of ancestors) {
-    if (ctx.isRunOwnedByThisProcess(ancestor.id) || (await ctx.isRunOwnerAnswering(ancestor.id)))
-      throw new ResumeRefusedError({
-        kind: 'live_owner',
-        message: `Run ${run.id} is a sub-run of ${ancestor.id}, whose owner still answers on this host. ${notChanged}`,
-      });
   }
   const where = unreachableOwner(recorded);
   if (where !== undefined) {

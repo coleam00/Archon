@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
+import { startOriginLabel } from '../lib/start-origin';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
@@ -37,19 +38,16 @@ export function RecentRunRow({
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
-  const canOpen = !run.id.startsWith('demo-');
-  const canOpenIde =
-    !isDocker && run.workingPath !== null && run.workingPath !== '' && !run.id.startsWith('demo-');
+  const canOpenIde = !isDocker && run.workingPath !== null && run.workingPath !== '';
   const canRerun =
     run.projectId !== null &&
     run.workflow !== '' &&
-    !run.id.startsWith('demo-') &&
     (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled');
   const glyph = STATUS_GLYPH[run.status] ?? '·';
   const ending = workflowEnding(run);
 
   const onClick = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
 
   const onRerun = (): void => {
@@ -113,6 +111,13 @@ export function RecentRunRow({
           >
             {run.userMessage}
           </span>
+        ) : run.startOrigin != null ? (
+          <span
+            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            title={startOriginLabel(run.startOrigin)}
+          >
+            {startOriginLabel(run.startOrigin)}
+          </span>
         ) : null}
         {/* The reason's first line; the whole reason is in the title and on the run's page. */}
         {ending !== null ? (
@@ -157,24 +162,17 @@ export function RecentRunRow({
     <div
       data-run-id={run.id}
       onClick={onClick}
-      role={canOpen ? 'button' : undefined}
-      tabIndex={canOpen ? 0 : undefined}
-      onKeyDown={
-        canOpen
-          ? (event): void => {
-              if (
-                event.target === event.currentTarget &&
-                (event.key === 'Enter' || event.key === ' ')
-              ) {
-                event.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event): void => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onClick();
+        }
+      }}
       className={`group flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/40 px-4.5 py-3.25 transition-colors last:border-b-0 hover:bg-surface-hover ${
         selected ? 'bg-surface-hover ring-2 ring-inset ring-accent-bright/40' : ''
-      } ${canOpen ? 'cursor-pointer' : ''}`}
+      } cursor-pointer`}
     >
       {renderStatus()}
 
@@ -227,10 +225,7 @@ export function RecentRunRow({
           }}
           title={`Copy CLI command: archon workflow get ${shortRunId(run.id)}`}
           aria-label="Copy CLI command"
-          className="inline-flex items-center gap-1.5 rounded-md border bg-surface-elevated px-2.5 py-1.25 font-mono text-console-11 font-semibold text-text-secondary transition-colors hover:border-accent-bright/50 hover:text-text-primary"
-          // Inline because the console scope's wildcard border-color rule
-          // repaints Tailwind border utilities (see theme.css).
-          style={{ borderColor: 'var(--border-bright)' }}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border-bright bg-surface-elevated px-2.5 py-1.25 font-mono text-console-11 font-semibold text-text-secondary transition-colors hover:border-accent-bright/50 hover:text-text-primary"
         >
           <span aria-hidden className="text-console-10 leading-none">
             ❯_

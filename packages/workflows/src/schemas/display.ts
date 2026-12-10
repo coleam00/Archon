@@ -50,7 +50,6 @@ export const nodeDisplaySchema = z.strictObject({
   label: labelSchema,
   text: sentenceSchema.optional(),
 });
-export type NodeDisplay = z.infer<typeof nodeDisplaySchema>;
 
 /** One card of the workflow told in plain words: a box standing for some of its steps. */
 export const displayCardSchema = z.strictObject({

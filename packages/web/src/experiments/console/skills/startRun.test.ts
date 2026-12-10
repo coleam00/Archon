@@ -224,11 +224,26 @@ describe('startRun — a refused start discards its conversation (#5641)', () =>
     expect(deleteCalls()).toEqual(['/api/conversations/web-test-1']);
   });
 
-  test('a started run keeps its conversation', async () => {
-    stubFetch();
+  test('a started run keeps its conversation and returns its id', async () => {
+    stubFetch(200, { accepted: true, status: 'started', runId: 'run-1' });
 
-    await startRun({ projectId: 'p1', workflow: 'review-block', message: 'go' });
+    expect(await startRun({ projectId: 'p1', workflow: 'review-block', message: 'go' })).toBe(
+      'run-1'
+    );
     expect(deleteCalls()).toEqual([]);
+  });
+
+  // The dispatch refused before any run existed, so nothing owns the conversation.
+  test('a 5xx that names a refusal deletes the conversation', async () => {
+    stubFetch(500, {
+      error: 'Could not capture the workflow source.',
+      refusal: { kind: 'source_unavailable' },
+    });
+
+    await expect(
+      startRun({ projectId: 'p1', workflow: 'review-block', message: 'go' })
+    ).rejects.toMatchObject({ status: 500, serverError: 'Could not capture the workflow source.' });
+    expect(deleteCalls()).toEqual(['/api/conversations/web-test-1']);
   });
 
   test('a 5xx keeps the conversation, since the start may have been accepted', async () => {

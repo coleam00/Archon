@@ -90,7 +90,7 @@ nodes:
   await updateConversationTitle(conversation.id, 'Launch proof');
   const backgroundDone = Promise.withResolvers<void>();
   const platform: IPlatformAdapter = {
-    capabilities: { messagePersistence: 'adapter', defaultWorkflowDispatch: 'background' },
+    capabilities: { messagePersistence: 'adapter' },
     sendMessage: async () => {},
     prepareBackgroundConversation: async () => async () => {
       backgroundDone.resolve();

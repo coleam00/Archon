@@ -1,16 +1,16 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import {
   getUserAiPrefs,
+  getUserAiPrefsWithProblems,
   setUserTiers,
   setUserAliases,
   setUserDefault,
   type UserTiersPatch,
   type UserAliasesPatch,
-} from '@archon/core';
+} from '@archon/core/db/user-ai-prefs-store';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES } from '@archon/workflows/model-validation';
-import { validateAliasName } from './alias-name';
+import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
 import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
 import { requireWebUser } from './api-request-auth';
 import {
@@ -23,6 +23,7 @@ import {
 import {
   updatedUserAiPrefsResponseSchema,
   userAiPrefsResponseSchema,
+  userAiPrefsWithProblemsResponseSchema,
   updateUserTiersBodySchema,
   updateUserAliasesBodySchema,
   updateUserDefaultBodySchema,
@@ -36,8 +37,9 @@ const userAiPrefsGetRoute = createRoute({
   summary: 'Get the current web user’s AI preferences (tiers/aliases/default assistant)',
   responses: {
     200: {
-      content: { 'application/json': { schema: userAiPrefsResponseSchema } },
-      description: 'The user’s stored prefs (raw per-user layer, not merged with config)',
+      content: { 'application/json': { schema: userAiPrefsWithProblemsResponseSchema } },
+      description:
+        'The user’s stored prefs (raw per-user layer, not merged with config), and each one that cannot be used',
     },
     401: jsonError('Web auth required'),
     500: jsonError('Server error'),
@@ -122,7 +124,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     const web = await requireWebUser(c, 'Web authentication required to read AI preferences');
     if ('error' in web) return web.error;
     try {
-      return c.json(await getUserAiPrefs(web.userId));
+      return c.json(await getUserAiPrefsWithProblems(web.userId));
     } catch (err) {
       getLog().error({ err: err as Error, userId: web.userId }, 'auth.user_ai_prefs_get_failed');
       return apiError(c, 500, 'Failed to read AI preferences');
@@ -161,7 +163,8 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     const body = getValidatedBody(c, updateUserAliasesBodySchema);
     const patch: UserAliasesPatch = {};
     for (const [name, entry] of Object.entries(body.aliases)) {
-      const nameErr = validateAliasName(name);
+      // '@' alone was accepted before the rule refused it, so unsetting it stays allowed.
+      const nameErr = entry === null && name === '@' ? null : aliasNameError(name);
       if (nameErr) return apiError(c, 400, nameErr);
       if (entry === null) {
         patch[name] = null;

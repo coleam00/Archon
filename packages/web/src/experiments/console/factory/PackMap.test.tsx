@@ -225,6 +225,8 @@ async function openTab(label: string): Promise<void> {
   await act(async () => (tab as HTMLElement).click());
 }
 
+type Step = PackGraph['stages'][number]['nodes'][number];
+
 const texts = (selector: string, attribute?: string): string[] =>
   [...dialog().querySelectorAll(selector)].map(node =>
     attribute === undefined ? (node.textContent ?? '') : (node.getAttribute(attribute) ?? '')
@@ -265,6 +267,45 @@ describe('the stage modal', () => {
     expect(texts('[data-step]', 'data-step')).toEqual(
       testGraph.stages.find(stage => stage.workflow === 'stage-build')?.nodes.map(n => n.id) ?? []
     );
+  });
+
+  test("the real workflow names each step's kind as the pack graph serves it", async () => {
+    const step = (id: string, kind: Step['kind'], dependsOn: string[]): Step => ({
+      id,
+      kind,
+      dependsOn,
+      loopGroup: null,
+      blocks: [],
+      fanOut: null,
+    });
+    const graph: PackGraph = {
+      ...testGraph,
+      stages: testGraph.stages.map(stage =>
+        stage.workflow === 'stage-build'
+          ? {
+              ...stage,
+              nodes: [
+                step('sh', 'bash', []),
+                step('gate', 'approval', ['sh']),
+                step('stop', 'cancel', ['gate']),
+              ],
+            }
+          : stage
+      ),
+    };
+    const page = await mount('', ASKS, graph);
+    await click(page.querySelector('[data-stage="stage-build"]'));
+    await openTab('The real workflow');
+    // A detailed node's last line is its kind.
+    const kinds = [...dialog().querySelectorAll('[data-step]')].map(node => [
+      node.getAttribute('data-step'),
+      [...node.querySelectorAll('span')].at(-1)?.textContent,
+    ]);
+    expect(kinds).toEqual([
+      ['sh', 'bash'],
+      ['gate', 'approval'],
+      ['stop', 'cancel'],
+    ]);
   });
 
   test("a stage's 'N need you' counts exactly its Items here now lines that say Needs you (#243)", async () => {

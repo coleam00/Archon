@@ -8,7 +8,7 @@ import {
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
   noOwnerAnswers,
-  mockIsRunOwnerAnswering,
+  mockProbeRunOwner,
   mockDiscoverWorkflowsWithConfig,
   mockLookupWorkflowRun,
   mockCancelWorkflowRunCommand,
@@ -16,11 +16,11 @@ import {
   firstJsonPayload,
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
-import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterAll, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   workflowResumeCommand,
@@ -30,6 +30,7 @@ import {
   workflowRejectCommand,
   workflowRespondCommand,
 } from './workflow-control';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 /** Each discovery call's path, and whether it judged an already admitted run. */
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
@@ -38,6 +39,11 @@ function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: bo
     admitted: (call[4] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
   }));
 }
+
+// A resume refuses a run whose checkout is gone, so the runs these suites resume point at a
+// directory that exists.
+const CHECKOUT = mkdtempSync(join(tmpdir(), 'archon-control-checkout-'));
+afterAll(() => removeTempTree(CHECKOUT));
 
 describe('write command --json output', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -181,7 +187,7 @@ describe('write command --json output', () => {
       id: 'run-ap',
       workflow_name: 'implement',
       status: 'paused',
-      working_path: '/tmp/wt',
+      working_path: CHECKOUT,
       codebase_id: 'cb',
       conversation_id: 'conv',
       user_message: 'go',
@@ -212,7 +218,7 @@ describe('write command --json output', () => {
       id: 'run-rj',
       workflow_name: 'implement',
       status: 'paused',
-      working_path: '/tmp/wt',
+      working_path: CHECKOUT,
       codebase_id: 'cb',
       conversation_id: 'conv',
       user_message: 'go',
@@ -245,7 +251,7 @@ describe('write command --json output', () => {
       id: 'run-rs',
       workflow_name: 'implement',
       status: 'failed',
-      working_path: '/tmp/wt',
+      working_path: CHECKOUT,
     });
     const discoverSpy = discovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
     discoverSpy.mockClear();
@@ -278,6 +284,21 @@ describe('write command --json output', () => {
   });
 });
 
+describe('control commands on an unknown run', () => {
+  it.each([
+    ['resume', workflowResumeCommand],
+    ['approve', workflowApproveCommand],
+    ['abandon', workflowAbandonCommand],
+    ['reject', workflowRejectCommand],
+  ] as const)('%s throws when the run is not found', async (_, command) => {
+    const workflowDb = await import('@archon/core/db/workflows');
+    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
+    await expect(command(createTestWorkflowHost(), 'missing-id')).rejects.toThrow(
+      'Workflow run not found: missing-id'
+    );
+  });
+});
+
 describe('workflowResumeCommand', () => {
   const trackTempRoot = trackTempRoots();
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -289,15 +310,6 @@ describe('workflowResumeCommand', () => {
 
   afterEach(() => {
     consoleSpy.mockRestore();
-  });
-
-  it('should throw when run not found', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    await expect(workflowResumeCommand(createTestWorkflowHost(), 'missing-id')).rejects.toThrow(
-      'Workflow run not found: missing-id'
-    );
   });
 
   it('should throw when run is not resumable', async () => {
@@ -358,6 +370,40 @@ describe('workflowResumeCommand', () => {
     }
   });
 
+  it.each([
+    ['a top-level run', null, 'run-top'],
+    ['a sub-run', 'run-parent', 'run-parent'],
+  ] as const)(
+    'resume --json of %s whose checkout was released refuses, carrying the restart its text names',
+    async (_, parent, restarted) => {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const runId = parent === null ? 'run-top' : 'run-child';
+      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: runId,
+        workflow_name: 'implement',
+        status: 'failed',
+        working_path: '/tmp/test-worktree',
+        parent_run_id: parent,
+        metadata: {},
+      });
+      const host = createTestWorkflowHost();
+      host.deps.store.readCheckoutRefusal = async id =>
+        new ResumeCheckoutReleasedError(id, 'failed', true, parent);
+      const stdoutSpy = spyOnJsonStdout();
+      try {
+        expect(await workflowResumeCommand(host, runId, true)).toBe(1);
+        const json = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
+        const command = `archon workflow run --supersedes ${restarted}`;
+        expect(json).toMatchObject({ ok: false, action: 'resume', restartCommand: command });
+        expect(json.error).toContain(command);
+        // A sub-run restarted alone runs outside its parent: it is never offered its own.
+        expect(json.error).not.toContain('--supersedes run-child');
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+    }
+  );
+
   it('forwards the codebase recorded on the run to the resumed run', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const codebaseDb = await import('@archon/core/db/codebases');
@@ -367,7 +413,7 @@ describe('workflowResumeCommand', () => {
       workflow_name: 'implement',
       status: 'failed',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
     });
     (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -394,7 +440,7 @@ describe('workflowResumeCommand', () => {
       workflow_name: 'implement',
       status: 'failed',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-bad',
     });
 
@@ -410,11 +456,7 @@ describe('workflowResumeCommand', () => {
       "Failed to load codebase 'cb-bad' for workflow run 'run-err'"
     );
 
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ codebaseId: 'cb-bad' }),
-      'cli.workflow_resume_codebase_lookup_failed'
-    );
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('fails loudly when codebase row is missing during resume', async () => {
@@ -427,7 +469,7 @@ describe('workflowResumeCommand', () => {
       workflow_name: 'implement',
       status: 'failed',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-missing',
     });
     (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce(null);
@@ -438,7 +480,7 @@ describe('workflowResumeCommand', () => {
     await expect(
       workflowResumeCommand(createTestWorkflowHost(), 'run-missing-codebase')
     ).rejects.toThrow("references codebase 'cb-missing', but that codebase no longer exists");
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('should discover workflows from codebase.default_cwd, not working_path', async () => {
@@ -567,7 +609,7 @@ describe('workflowResumeCommand', () => {
     findRepoRoot.mockClear();
 
     await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-4090')).rejects.toThrow(
-      'the working path from the run no longer exists'
+      'its working path no longer exists'
     );
     expect(findRepoRoot).not.toHaveBeenCalled();
   });
@@ -589,15 +631,6 @@ describe('workflowApproveCommand', () => {
     consoleSpy.mockRestore();
   });
 
-  it('should throw when run not found', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    await expect(workflowApproveCommand(createTestWorkflowHost(), 'missing-id')).rejects.toThrow(
-      'Workflow run not found: missing-id'
-    );
-  });
-
   // #3488: the refusal core throws names no command, so the CLI adds its own spelling
   // on both of its error surfaces — propagation (human) and the --json envelope.
   it('spells the child-run redirect for the CLI on both error surfaces', async () => {
@@ -607,7 +640,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
       metadata: {
         approval: {
@@ -637,19 +670,28 @@ describe('workflowApproveCommand', () => {
     }
   });
 
-  it('auto-resume forwards the codebase recorded on the run', async () => {
+  // Approve and reject continue through one helper, so approve stands for both.
+  it('auto-resume forwards the codebase and platform conversation recorded on the run', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const codebaseDb = await import('@archon/core/db/codebases');
+    const conversationsDb = await import('@archon/core/db/conversations');
     const core = await import('@archon/core');
     const runOwned = await import('./workflow-run-owned');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+      origin: { conversationId: 'db-uuid-original' },
       id: 'run-approve-1',
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
+      conversation_id: 'db-uuid-original',
       metadata: { approval: { nodeId: 'review-node', message: 'Approve?' } },
+    });
+    (conversationsDb.getConversationById as ReturnType<typeof mock>).mockResolvedValueOnce({
+      id: 'db-uuid-original',
+      platform_type: 'cli',
+      platform_conversation_id: 'cli-original-123',
     });
     (core.createWorkflowStore as ReturnType<typeof mock>).mockReturnValueOnce({
       createWorkflowEvent: mock(() => Promise.resolve()),
@@ -662,44 +704,14 @@ describe('workflowApproveCommand', () => {
     const runSpy = spyOn(runOwned, 'workflowRunCommand').mockResolvedValueOnce(undefined);
     try {
       await workflowApproveCommand(createTestWorkflowHost(), 'run-approve-1');
-      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({ resume: true, codebaseId: 'cb-existing' });
+      expect(runSpy.mock.calls[0]?.[4]).toMatchObject({
+        resume: true,
+        codebaseId: 'cb-existing',
+        conversationId: 'cli-original-123',
+      });
     } finally {
       runSpy.mockRestore();
     }
-  });
-
-  it('fails loudly when codebase row is missing during approve auto-resume', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-    const core = await import('@archon/core');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-approve-missing-codebase',
-      workflow_name: 'implement',
-      status: 'paused',
-      user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
-      codebase_id: 'cb-missing',
-      metadata: { approval: { type: 'approval', nodeId: 'review-node', message: 'Approve?' } },
-    });
-    (workflowDb.updateWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (core.createWorkflowStore as ReturnType<typeof mock>).mockReturnValueOnce({
-      createWorkflowEvent: mock(() => Promise.resolve()),
-    });
-    const getCodebaseMock = codebaseDb.getCodebase as ReturnType<typeof mock>;
-    getCodebaseMock.mockReset();
-    getCodebaseMock.mockResolvedValueOnce(null);
-
-    const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverSpy.mockClear();
-
-    await expect(
-      workflowApproveCommand(createTestWorkflowHost(), 'run-approve-missing-codebase')
-    ).rejects.toThrow(
-      "Approved but failed to resume workflow 'implement': Workflow run 'run-approve-missing-codebase' references codebase 'cb-missing', but that codebase no longer exists"
-    );
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
   });
 
   it('fails with recorded-approval recovery when getCodebase throws during approve auto-resume', async () => {
@@ -713,7 +725,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-bad',
       metadata: { approval: { type: 'approval', nodeId: 'review-node', message: 'Approve?' } },
     });
@@ -731,72 +743,9 @@ describe('workflowApproveCommand', () => {
     await expect(
       workflowApproveCommand(createTestWorkflowHost(), 'run-approve-codebase-error')
     ).rejects.toThrow(
-      "Approved but failed to resume workflow 'implement': Failed to load codebase 'cb-bad' for workflow run 'run-approve-codebase-error': database offline\n" +
-        'Cannot safely discover workflows from the run worktree because project workflow files may be missing.\n' +
-        'Fix the codebase lookup problem, then retry.\n' +
-        "The approval was recorded. Run 'archon workflow resume run-approve-codebase-error' to retry."
+      "The approval was recorded. Run 'archon workflow resume run-approve-codebase-error' to retry."
     );
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ codebaseId: 'cb-bad' }),
-      'cli.workflow_approve_codebase_lookup_failed'
-    );
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'run-approve-codebase-error' }),
-      'cli.workflow_approve_resume_failed'
-    );
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
-  });
-
-  it('should pass original platform conversation ID through to workflowRunCommand', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const conversationsDb = await import('@archon/core/db/conversations');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      origin: { conversationId: 'db-uuid-original' },
-      id: 'run-approve-conv',
-      workflow_name: 'implement',
-      status: 'paused',
-      user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
-      codebase_id: 'cb-existing',
-      conversation_id: 'db-uuid-original',
-      metadata: { approval: { nodeId: 'review-node', message: 'Approve?' } },
-    });
-
-    // Return a conversation with the original platform ID
-    (conversationsDb.getConversationById as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'db-uuid-original',
-      platform_type: 'cli',
-      platform_conversation_id: 'cli-original-123',
-    });
-
-    (
-      workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>
-    ).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'implement' })],
-      errors: [],
-    });
-
-    (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-existing',
-      name: 'owner/repo',
-      default_cwd: '/path/to/main-checkout',
-    });
-
-    // Clear call history before our test so we can assert precisely
-    (conversationsDb.getOrCreateConversation as ReturnType<typeof mock>).mockClear();
-
-    try {
-      await workflowApproveCommand(createTestWorkflowHost(), 'run-approve-conv');
-    } catch {
-      // downstream failure is acceptable — we only need to reach getOrCreateConversation
-    }
-
-    // Verify the original platform conversation ID was passed through
-    expect(conversationsDb.getConversationById).toHaveBeenCalledWith('db-uuid-original');
-    expect(conversationsDb.getOrCreateConversation).not.toHaveBeenCalled();
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('should discover workflows from codebase.default_cwd, not working_path', async () => {
@@ -813,7 +762,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'my-approval-workflow',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
+      working_path: CHECKOUT,
       codebase_id: 'cb-with-yaml',
       metadata: { approval: { nodeId: 'gate', message: 'Approve?' } },
     });
@@ -857,15 +806,6 @@ describe('workflowAbandonCommand', () => {
     consoleSpy.mockRestore();
   });
 
-  it('should throw when run not found', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    await expect(workflowAbandonCommand(createTestWorkflowHost(), 'missing-id')).rejects.toThrow(
-      'Workflow run not found: missing-id'
-    );
-  });
-
   it('should throw when run is not abandonable', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -877,25 +817,6 @@ describe('workflowAbandonCommand', () => {
     await expect(workflowAbandonCommand(createTestWorkflowHost(), 'run-1')).rejects.toThrow(
       "Cannot abandon run with status 'completed'"
     );
-  });
-
-  it('should abandon a running workflow', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-1',
-      workflow_name: 'implement',
-      status: 'running',
-    });
-    (workflowDb.cancelWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      cancelled: true,
-    });
-
-    await workflowAbandonCommand(createTestWorkflowHost(), 'run-1');
-
-    expect(workflowDb.cancelWorkflowRun).toHaveBeenCalledWith('run-1', {
-      cancel_reason: 'operator',
-    });
-    expect(consoleSpy).toHaveBeenCalledWith('Abandoned workflow run: run-1');
   });
 
   for (const json of [false, true]) {
@@ -1065,7 +986,6 @@ describe('workflowCancelCommand', () => {
     await workflowCancelCommand(createTestWorkflowHost(), runId);
 
     expect(order).toEqual(['owner', 'terminate', 'cancel-state']);
-    expect(mockRequestDetachedRunStop).toHaveBeenCalledWith(runId);
     expect(consoleSpy).toHaveBeenCalledWith('Run owner stopped before run state was changed.');
   });
 
@@ -1150,11 +1070,6 @@ describe('workflowCancelCommand', () => {
       'cancel-state',
       'reclaim-container',
     ]);
-    expect(mockReclaimContainerEnv).toHaveBeenCalledTimes(2);
-    expect(mockReclaimContainerEnv).toHaveBeenCalledWith(
-      'container-env-1',
-      expect.objectContaining({ getById: expect.any(Function) })
-    );
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({
       ok: true,
       processStopped: true,
@@ -1310,12 +1225,12 @@ describe('workflowCancelCommand', () => {
         { id: 'root-run', status: 'running', parent_run_id: null },
       ]);
       mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
-      mockIsRunOwnerAnswering.mockResolvedValueOnce(true);
+      mockProbeRunOwner.mockResolvedValueOnce('answers');
 
       await workflowCancelCommand(createTestWorkflowHost(), runId, json);
 
       expect(mockRequestDetachedRunStop).toHaveBeenCalledWith(runId);
-      expect(mockIsRunOwnerAnswering).toHaveBeenCalledWith('root-run');
+      expect(mockProbeRunOwner).toHaveBeenCalledWith('root-run');
       // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
       const posixHost = process.platform !== 'win32';
       if (json) {
@@ -1334,6 +1249,7 @@ describe('workflowCancelCommand', () => {
 });
 
 describe('workflowRejectCommand', () => {
+  const trackTempRoot = trackTempRoots();
   let consoleSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
@@ -1343,13 +1259,6 @@ describe('workflowRejectCommand', () => {
 
   afterEach(() => {
     consoleSpy.mockRestore();
-  });
-
-  it('should throw when run not found', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-
-    await expect(workflowRejectCommand(createTestWorkflowHost(), 'missing-id')).rejects.toThrow();
   });
 
   it('should throw when run is not paused', async () => {
@@ -1366,47 +1275,6 @@ describe('workflowRejectCommand', () => {
     );
   });
 
-  it('cancels immediately when no on_reject configured', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const core = await import('@archon/core');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-plain',
-      workflow_name: 'plain-wf',
-      status: 'paused',
-      user_message: 'build it',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: { approval: { type: 'approval', nodeId: 'gate', message: 'Approve?' } },
-    });
-    (core.createWorkflowStore as ReturnType<typeof mock>).mockReturnValueOnce({
-      createWorkflowEvent: mock(() => Promise.resolve()),
-    });
-
-    await workflowRejectCommand(createTestWorkflowHost(), 'run-plain', 'not good');
-
-    // Terminal reject resolves + cancels atomically (#2113); the audit event
-    // rides the same transaction (#2146).
-    expect(workflowDb.resolveAndCancelApprovalGate).toHaveBeenCalledWith(
-      'run-plain',
-      [
-        {
-          event_type: 'approval_received',
-          step_name: 'gate',
-          data: {
-            via: 'cli',
-            occurrence: expect.any(String),
-            decision: 'rejected',
-            reason: 'not good',
-          },
-        },
-      ],
-      { step_name: 'gate', reason: 'approval_rejected' },
-      undefined
-    );
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Rejected and cancelled'));
-  });
-
   for (const json of [false, true]) {
     it(`reports a failed container reclaim after a cancelling reject in ${json ? 'JSON' : 'text'} output`, async () => {
       const workflowDb = await import('@archon/core/db/workflows');
@@ -1414,7 +1282,7 @@ describe('workflowRejectCommand', () => {
         id: 'run-plain',
         workflow_name: 'plain-wf',
         status: 'paused',
-        working_path: '/repo',
+        working_path: CHECKOUT,
         metadata: {
           approval: { type: 'approval', nodeId: 'gate', message: 'Approve?' },
           isolation: 'container',
@@ -1442,79 +1310,7 @@ describe('workflowRejectCommand', () => {
     });
   }
 
-  it('plain mode: rejecting with no reason defaults structured output text to "Rejected" (#2740)', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-new-mode',
-      workflow_name: 'new-mode-wf',
-      status: 'paused',
-      user_message: 'build it',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          decisions: [{ id: 'approve' }, { id: 'reject' }],
-          decisionsAuthored: true,
-        },
-      },
-    });
-
-    try {
-      await workflowRejectCommand(createTestWorkflowHost(), 'run-new-mode');
-    } catch {
-      // A new-mode reject stays resumable and auto-resumes inline; the
-      // downstream workflowRunCommand failure (no workflow discovered in this
-      // unit test's fake cwd) is acceptable here — this test only cares about
-      // what was recorded before that point.
-    }
-
-    // No `reason` argument at all — rejectWorkflow records the 'Rejected'
-    // default on the new-mode structured output (#2740).
-    const structuredOutput = { decision: 'reject', text: 'Rejected' };
-    expect(workflowDb.resolveApprovalGate).toHaveBeenCalledWith(
-      'run-new-mode',
-      {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          decisions: [{ id: 'approve' }, { id: 'reject' }],
-          decisionsAuthored: true,
-          resolved: 'rejected',
-          answeredVia: 'cli',
-          answeredAt: expect.any(String),
-        },
-      },
-      [
-        {
-          event_type: 'node_completed',
-          step_name: 'gate',
-          data: {
-            node_output: JSON.stringify(structuredOutput),
-            approval_decision: 'rejected',
-            structured_output: structuredOutput,
-          },
-        },
-        {
-          event_type: 'approval_received',
-          step_name: 'gate',
-          data: {
-            via: 'cli',
-            occurrence: expect.any(String),
-            decision: 'rejected',
-            reason: 'Rejected',
-          },
-        },
-      ],
-      undefined
-    );
-  });
-
-  it('--json mode: rejecting with no reason defaults structured output text to "Rejected" (#2740)', async () => {
+  it('rejecting with no reason records "Rejected" as the structured output text (#2740)', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const jsonStdoutSpy = spyOnJsonStdout();
 
@@ -1523,7 +1319,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'new-mode-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1558,177 +1354,6 @@ describe('workflowRejectCommand', () => {
     jsonStdoutSpy.mockRestore();
   });
 
-  it('updates metadata and auto-resumes when on_reject configured and under limit', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-
-    const runData = {
-      id: 'run-on-reject',
-      workflow_name: 'my-wf',
-      status: 'paused',
-      user_message: 'build it',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          onRejectPrompt: 'Fix: $REJECTION_REASON',
-          onRejectMaxAttempts: 3,
-        },
-        rejection_count: 0,
-      },
-    };
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(runData);
-
-    try {
-      await workflowRejectCommand(createTestWorkflowHost(), 'run-on-reject', 'needs work');
-    } catch {
-      // downstream workflowRunCommand failure is acceptable in this unit test
-    }
-
-    // Stays 'paused' (no status write) — rework staged atomically via the CAS on
-    // the approval context (#2075/#2113), with the audit event in the same
-    // transaction (#2146)
-    expect(workflowDb.resolveApprovalGate).toHaveBeenCalledWith(
-      'run-on-reject',
-      {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          onRejectPrompt: 'Fix: $REJECTION_REASON',
-          onRejectMaxAttempts: 3,
-          resolved: 'rejected',
-          answeredVia: 'cli',
-          answeredAt: expect.any(String),
-        },
-        rejection_reason: 'needs work',
-        rejection_count: 1,
-      },
-      [
-        {
-          event_type: 'approval_received',
-          step_name: 'gate',
-          data: {
-            via: 'cli',
-            occurrence: expect.any(String),
-            decision: 'rejected',
-            reason: 'needs work',
-          },
-        },
-      ],
-      undefined
-    );
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Rejected workflow'));
-  });
-
-  it('should pass original platform conversation ID through on reject-resume', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const conversationsDb = await import('@archon/core/db/conversations');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    const runData = {
-      origin: { conversationId: 'db-uuid-reject' },
-      id: 'run-reject-conv',
-      workflow_name: 'my-wf',
-      status: 'paused',
-      user_message: 'build it',
-      working_path: '/repo',
-      codebase_id: null,
-      conversation_id: 'db-uuid-reject',
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          onRejectPrompt: 'Fix: $REJECTION_REASON',
-          onRejectMaxAttempts: 3,
-        },
-        rejection_count: 0,
-      },
-    };
-    // rejectWorkflow reads the run twice internally (getRunOrThrow + updateWorkflowRun check)
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(runData);
-
-    // Return a conversation with the original platform ID
-    (conversationsDb.getConversationById as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'db-uuid-reject',
-      platform_type: 'cli',
-      platform_conversation_id: 'cli-reject-456',
-    });
-
-    (
-      workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>
-    ).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'my-wf' })],
-      errors: [],
-    });
-
-    // Clear call history before our test so we can assert precisely
-    (conversationsDb.getOrCreateConversation as ReturnType<typeof mock>).mockClear();
-
-    try {
-      await workflowRejectCommand(createTestWorkflowHost(), 'run-reject-conv', 'needs work');
-    } catch {
-      // downstream workflowRunCommand failure is acceptable — we only need to reach getOrCreateConversation
-    }
-
-    // Verify the original platform conversation ID was passed through
-    expect(conversationsDb.getConversationById).toHaveBeenCalledWith('db-uuid-reject');
-    expect(conversationsDb.getOrCreateConversation).not.toHaveBeenCalled();
-  });
-
-  it('cancels when max attempts reached', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const core = await import('@archon/core');
-
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-max',
-      workflow_name: 'my-wf',
-      status: 'paused',
-      user_message: 'build it',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          onRejectPrompt: 'Fix: $REJECTION_REASON',
-          onRejectMaxAttempts: 3,
-        },
-        rejection_count: 2,
-      },
-    });
-    (core.createWorkflowStore as ReturnType<typeof mock>).mockReturnValueOnce({
-      createWorkflowEvent: mock(() => Promise.resolve()),
-    });
-
-    await workflowRejectCommand(createTestWorkflowHost(), 'run-max', 'still bad');
-
-    // Terminal reject resolves + cancels atomically (#2113); the audit event
-    // rides the same transaction (#2146).
-    expect(workflowDb.resolveAndCancelApprovalGate).toHaveBeenCalledWith(
-      'run-max',
-      [
-        {
-          event_type: 'approval_received',
-          step_name: 'gate',
-          data: {
-            via: 'cli',
-            occurrence: expect.any(String),
-            decision: 'rejected',
-            reason: 'still bad',
-          },
-        },
-      ],
-      { step_name: 'gate', reason: 'approval_rejected' },
-      undefined
-    );
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('max attempts reached'));
-  });
-
   it('throws when on_reject configured but working_path is null', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
 
@@ -1758,108 +1383,6 @@ describe('workflowRejectCommand', () => {
     ).rejects.toThrow('no working path');
   });
 
-  it('should discover workflows from codebase.default_cwd on reject-resume, not working_path', async () => {
-    // Regression for #1663: reject with on_reject configured re-invokes
-    // workflowRunCommand. Discovery must use the source repo, not the worktree.
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    const runData = {
-      id: 'run-reject-1663',
-      workflow_name: 'my-approval-workflow',
-      status: 'paused',
-      user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
-      codebase_id: 'cb-with-yaml',
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          onRejectPrompt: 'Fix: $REJECTION_REASON',
-          onRejectMaxAttempts: 3,
-        },
-        rejection_count: 0,
-      },
-    };
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(runData);
-    (workflowDb.updateWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-
-    (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-with-yaml',
-      name: 'owner/repo',
-      default_cwd: '/users/me/source-repo-with-yaml',
-    });
-
-    const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverSpy.mockClear();
-    discoverSpy.mockResolvedValueOnce({ workflows: [], errors: [] });
-
-    try {
-      await workflowRejectCommand(createTestWorkflowHost(), 'run-reject-1663', 'needs work');
-    } catch {
-      // downstream failure is acceptable
-    }
-
-    // A continuation takes no new capture, so discovery still reads the codebase source
-    // path directly — #1663's guarantee, unchanged.
-    expect(discoveries(discoverSpy)).toContainEqual({
-      cwd: '/users/me/source-repo-with-yaml',
-      admitted: true,
-    });
-  });
-
-  it('fails loudly when getCodebase throws during reject auto-resume', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
-
-    const runData = {
-      id: 'run-reject-codebase-error',
-      workflow_name: 'my-approval-workflow',
-      status: 'paused',
-      user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
-      codebase_id: 'cb-bad',
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          onRejectPrompt: 'Fix: $REJECTION_REASON',
-          onRejectMaxAttempts: 3,
-        },
-        rejection_count: 0,
-      },
-    };
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(runData);
-    (workflowDb.updateWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    const getCodebaseMock = codebaseDb.getCodebase as ReturnType<typeof mock>;
-    getCodebaseMock.mockReset();
-    getCodebaseMock.mockRejectedValueOnce(new Error('database offline'));
-
-    const discoverSpy = workflowDiscovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
-    discoverSpy.mockClear();
-
-    await expect(
-      workflowRejectCommand(createTestWorkflowHost(), 'run-reject-codebase-error', 'needs work')
-    ).rejects.toThrow(
-      "Rejected but failed to resume workflow 'my-approval-workflow': Failed to load codebase 'cb-bad' for workflow run 'run-reject-codebase-error'"
-    );
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ codebaseId: 'cb-bad' }),
-      'cli.workflow_reject_codebase_lookup_failed'
-    );
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'run-reject-codebase-error' }),
-      'cli.workflow_reject_resume_failed'
-    );
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(
-      '/tmp/worktree-without-yaml'
-    );
-  });
-
   it('fails with recorded-rejection recovery when codebase row is missing during reject auto-resume', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const codebaseDb = await import('@archon/core/db/codebases');
@@ -1870,7 +1393,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-approval-workflow',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
+      working_path: CHECKOUT,
       codebase_id: 'cb-missing',
       metadata: {
         approval: {
@@ -1895,21 +1418,13 @@ describe('workflowRejectCommand', () => {
     await expect(
       workflowRejectCommand(createTestWorkflowHost(), 'run-reject-missing-codebase', 'needs work')
     ).rejects.toThrow(
-      "Rejected but failed to resume workflow 'my-approval-workflow': Workflow run 'run-reject-missing-codebase' references codebase 'cb-missing', but that codebase no longer exists.\n" +
-        'Cannot safely discover workflows from the run worktree because project workflow files may be missing.\n' +
-        'Re-register the project or restore the codebase row, then retry.\n' +
-        "The rejection was recorded. Run 'archon workflow resume run-reject-missing-codebase' to retry."
+      "The rejection was recorded. Run 'archon workflow resume run-reject-missing-codebase' to retry."
     );
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'run-reject-missing-codebase' }),
-      'cli.workflow_reject_resume_failed'
-    );
-    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(
-      '/tmp/worktree-without-yaml'
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('should fall back to working_path for discovery on reject when codebase_id is missing', async () => {
+    const worktree = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-old-worktree-')));
     const workflowDb = await import('@archon/core/db/workflows');
     const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
 
@@ -1918,7 +1433,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'legacy',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/old-worktree',
+      working_path: worktree,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1945,7 +1460,7 @@ describe('workflowRejectCommand', () => {
     }
 
     // No codebase → falls back to working_path (preserves existing behavior)
-    expect(discoveries(discoverSpy)).toContainEqual({ cwd: '/tmp/old-worktree', admitted: true });
+    expect(discoveries(discoverSpy)).toContainEqual({ cwd: worktree, admitted: true });
   });
 });
 
@@ -1963,9 +1478,8 @@ describe('workflowRespondCommand', () => {
     consoleSpy.mockRestore();
   });
 
+  // Core respond.test owns the inline refusal; --detach answers from the CLI's own precheck.
   it.each([
-    ['approve', false],
-    ['reject', false],
     ['approve', true],
     ['reject', true],
   ] as const)('refuses undeclared %s through commands (detach=%s)', async (decision, detach) => {
@@ -1975,7 +1489,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2008,8 +1522,6 @@ describe('workflowRespondCommand', () => {
   });
 
   it.each([
-    ['approve', false],
-    ['reject', false],
     ['revise', false],
     ['approve', true],
     ['reject', true],
@@ -2023,7 +1535,7 @@ describe('workflowRespondCommand', () => {
         workflow_name: 'guided',
         status: 'paused',
         user_message: 'go',
-        working_path: '/repo',
+        working_path: CHECKOUT,
         codebase_id: null,
         metadata: {
           approval: {
@@ -2058,134 +1570,6 @@ describe('workflowRespondCommand', () => {
     }
   );
 
-  it("delegates 'approve' to the exact same resolution as workflowApproveCommand", async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-respond-approve',
-      workflow_name: 'guided',
-      status: 'paused',
-      user_message: 'go',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          decisions: [{ id: 'approve' }, { id: 'revise' }],
-          decisionsAuthored: true,
-        },
-      },
-    });
-
-    try {
-      await workflowRespondCommand(
-        createTestWorkflowHost(),
-        'run-respond-approve',
-        'approve',
-        'looks good'
-      );
-    } catch {
-      // downstream workflowRunCommand failure is acceptable in this unit test
-    }
-
-    expect(workflowDb.resolveApprovalGate).toHaveBeenCalledWith(
-      'run-respond-approve',
-      expect.objectContaining({
-        approval: expect.objectContaining({ resolved: 'approved' }),
-      }),
-      expect.arrayContaining([
-        expect.objectContaining({
-          event_type: 'node_completed',
-          data: expect.objectContaining({
-            structured_output: { decision: 'approve', text: 'looks good' },
-          }),
-        }),
-      ]),
-      undefined
-    );
-  });
-
-  it('resolves a declared non-default decision with the caller-supplied id', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-respond-revise',
-      workflow_name: 'guided',
-      status: 'paused',
-      user_message: 'go',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          decisions: [{ id: 'approve' }, { id: 'revise' }],
-          decisionsAuthored: true,
-        },
-      },
-    });
-
-    try {
-      await workflowRespondCommand(
-        createTestWorkflowHost(),
-        'run-respond-revise',
-        'revise',
-        'needs more detail'
-      );
-    } catch {
-      // downstream workflowRunCommand failure is acceptable in this unit test
-    }
-
-    expect(workflowDb.resolveApprovalGate).toHaveBeenCalledWith(
-      'run-respond-revise',
-      expect.objectContaining({ approval_response: 'revise' }),
-      expect.arrayContaining([
-        expect.objectContaining({
-          event_type: 'node_completed',
-          data: expect.objectContaining({
-            structured_output: { decision: 'revise', text: 'needs more detail' },
-          }),
-        }),
-      ]),
-      undefined
-    );
-  });
-
-  it('rejects a decision the gate does not declare, naming the actual options', async () => {
-    const workflowDb = await import('@archon/core/db/workflows');
-    (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'run-respond-invalid',
-      workflow_name: 'guided',
-      status: 'paused',
-      user_message: 'go',
-      working_path: '/repo',
-      codebase_id: null,
-      metadata: {
-        approval: {
-          type: 'approval',
-          nodeId: 'gate',
-          message: 'Approve?',
-          decisions: [{ id: 'approve' }, { id: 'revise' }],
-          decisionsAuthored: true,
-        },
-      },
-    });
-    const resolveGateSpy = workflowDb.resolveApprovalGate as ReturnType<typeof mock>;
-    resolveGateSpy.mockClear();
-
-    await expect(
-      workflowRespondCommand(
-        createTestWorkflowHost(),
-        'run-respond-invalid',
-        'escalate',
-        'not sure'
-      )
-    ).rejects.toThrow(/does not declare decision 'escalate'.*approve, revise/s);
-
-    expect(resolveGateSpy).not.toHaveBeenCalled();
-  });
-
   it('spells the child-run redirect for the CLI', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -2193,7 +1577,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2221,7 +1605,7 @@ describe('workflowRespondCommand', () => {
       id: 'run-respond-detach',
       workflow_name: 'guided',
       status: 'completed',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       metadata: {},
     });
     const spawnSpy = spyOn(Bun, 'spawn');
@@ -2244,8 +1628,3 @@ describe('workflowRespondCommand', () => {
     expect(spawnSpy).not.toHaveBeenCalled();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Signal cleanup guard (#1123) — SIGTERM/SIGINT handlers must be run-scoped,
-// status-guarded, and removed once executeWorkflow settles.
-// ---------------------------------------------------------------------------

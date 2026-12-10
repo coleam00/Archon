@@ -34,6 +34,7 @@ import { PACK_DECLARATION_PATH, PACK_SHARED_DIRECTORY } from './packaged-workflo
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { sourcePackFolder } from './workflow-source/source-pack';
 import { isYamlFile, readScopePacks } from './workflow-discovery/pack-layout';
+import { shellWord } from './shell-word';
 
 /** Where a pack's generated types live, relative to the pack directory. */
 export const PACK_OUTPUT_TYPES_FILE = join('.shared', 'outputs.generated.ts');
@@ -275,8 +276,8 @@ async function loadProjectWorkflows(
 
 /** Whether `folderPath` is the folder that holds the workflow's file. */
 async function isWorkflowFolder(entry: ParsedWorkflowFile, folderPath: string): Promise<boolean> {
-  if (entry.filePath === undefined) return false;
-  const file = await existingRealPath(entry.filePath);
+  if (entry.origin.kind !== 'file') return false;
+  const file = await existingRealPath(entry.origin.path);
   return file !== undefined && dirname(file) === folderPath;
 }
 
@@ -390,11 +391,6 @@ function projectPath(cwd: string, path: string): string {
 function pathTarget(cwd: string, path: string): string {
   const target = projectPath(cwd, path);
   return looksLikePath(target) ? target : `./${target}`;
-}
-
-/** One shell word: bare when it needs no quoting, POSIX single-quoted otherwise. */
-function shellWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
 }
 
 /**

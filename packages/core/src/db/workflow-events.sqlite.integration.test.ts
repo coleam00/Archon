@@ -9,6 +9,18 @@ import { describe, test, expect, mock } from 'bun:test';
 import type { WorkflowEventRow } from './workflow-events';
 import type { WorkflowEventType } from '@archon/workflows/store';
 import { buildTerminalRecord, getTerminalRecord } from '@archon/workflows/terminal-record';
+import {
+  DAG_RESUME_EVENT_TYPES,
+  foldDagResumeSnapshot,
+} from '@archon/workflows/dag-resume-snapshot';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
+import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
+import {
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '@archon/workflows/node-execution';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 
 mock.module('@archon/paths', () => ({
   createLogger: () => ({
@@ -40,13 +52,14 @@ const {
   listEventsForRuns,
   persistWorkflowEventIfRunning,
   readWorkflowEventsAfter,
-  listActiveWorkflowNodeIds,
+  listRunNodeActivity,
   getDagResumeSnapshot,
+  listUsageHistories,
   listProviderEvents,
   listAttentionNotices,
 } = await import('./workflow-events');
-const { cancelWorkflowRun, completeWorkflowRun } = await import('./workflows');
-const { getWorkflowRun } = await import('./workflow-run-reads');
+const { cancelWorkflowRun, completeWorkflowRun, resumeWorkflowRun } = await import('./workflows');
+const { getWorkflowRun, getWorkflowRunsByIds } = await import('./workflow-run-reads');
 const { insertTerminalWorkflowEvent, observeRunTerminalArtifacts } = await import(
   './workflow-terminal-event'
 );
@@ -205,6 +218,35 @@ describe('workflow events — real SQLite', () => {
     expect(bad).toBeDefined();
     expect(bad?.data).toEqual({});
   });
+
+  test('every event read returns created_at in ISO 8601 UTC', async () => {
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (id, workflow_name, conversation_id, user_message, status, started_at)
+       VALUES ('run-iso', 'wf', 'conv-1', 'msg', 'running', datetime('now'))`,
+      []
+    );
+    await persistWorkflowEvent({
+      workflow_run_id: 'run-iso',
+      event_type: 'node_started',
+      step_name: 'build',
+    });
+    // The column holds datetime('now') text: UTC with no zone marker.
+    await db.query(
+      `UPDATE remote_agent_workflow_events SET created_at = '2026-03-08 01:30:00'
+        WHERE workflow_run_id = 'run-iso'`,
+      []
+    );
+    const iso = '2026-03-08T01:30:00.000Z';
+
+    expect((await listWorkflowEvents('run-iso')).map(e => e.created_at)).toEqual([iso]);
+    for (const strict of [true, false]) {
+      const batch = await listEventsForRuns(['run-iso'], ['node_started'], { strict });
+      expect(batch.get('run-iso')?.map(e => e.created_at)).toEqual([iso]);
+    }
+    const feed = await readWorkflowEventsAfter('0', 10_000);
+    expect(feed.filter(e => e.workflow_run_id === 'run-iso').map(e => e.created_at)).toEqual([iso]);
+  });
 });
 
 test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
@@ -245,7 +287,7 @@ test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
         );
         break;
       case 'active nodes':
-        expect((await listActiveWorkflowNodeIds([runId])).get(runId)).toEqual([]);
+        expect((await listRunNodeActivity([runId])).get(runId)?.active).toEqual([]);
         break;
       case 'snapshot':
         expect((await getDagResumeSnapshot(runId)).completedNodeOutputs.get('build')).toEqual({
@@ -394,45 +436,6 @@ test.each(['provider events', 'attention notices'] as const)(
   }
 );
 
-test('dashboard reports agent outcomes and the latest durable parallel-agent total rather than the latest timestamp', async () => {
-  const runId = 'order-dashboard';
-  await db.query(
-    `INSERT INTO remote_agent_workflow_runs
-       (id, workflow_name, conversation_id, user_message, status)
-     VALUES ($1, 'wf', 'conv-1', 'msg', 'running')`,
-    [runId]
-  );
-  for (const [id, timestamp, total] of [
-    ['old', '2030-01-01 00:00:00', 2],
-    ['new', '2026-01-01 00:00:00', 3],
-  ] as const) {
-    await db.query(
-      `INSERT INTO remote_agent_workflow_events
-         (id, workflow_run_id, event_type, data, created_at)
-       VALUES ($1, $2, 'parallel_agent_started', $3, $4)`,
-      [`${runId}-${id}`, runId, JSON.stringify({ totalAgents: total }), timestamp]
-    );
-  }
-  for (const [id, eventType] of [
-    ['done', 'parallel_agent_completed'],
-    ['failed-a', 'parallel_agent_failed'],
-    ['failed-b', 'parallel_agent_failed'],
-  ] as const) {
-    await db.query(
-      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, data)
-       VALUES ($1, $2, $3, '{}')`,
-      [`${runId}-${id}`, runId, eventType]
-    );
-  }
-  const { listDashboardRuns } = await import('./workflow-run-lists');
-  const dashboard = await listDashboardRuns();
-  expect(dashboard.runs.find(run => run.id === runId)).toMatchObject({
-    agents_completed: 1,
-    agents_failed: 2,
-    agents_total: 3,
-  });
-});
-
 test.each(['node_failed', 'node_suspended'] as const)(
   'strict batch history rejects malformed %s data while polling remains tolerant',
   async eventType => {
@@ -467,5 +470,86 @@ test.each(['node_failed', 'node_suspended'] as const)(
     expect((await readWorkflowEventsAfter('0', 1000)).find(row => row.id === runId)?.data).toEqual(
       {}
     );
+  }
+);
+
+// An unreadable usage row through the reads each usage reader makes against the store: resume
+// (getDagResumeSnapshot), compose fan-out recovery (listUsageHistories with the resume types,
+// folded by the snapshot) and the usage report (`archon workflow runs`), then the automatic
+// redrive claim and the terminal completion. The node row is a
+// `node_failed`: SQLite cannot hold a `node_completed` row that is not JSON, because the metrics
+// index evaluates json_extract on its data at insert.
+test.each(['node_failed', 'node_deferred_usage'])(
+  'every usage reader gives the same partial total past a %s row that is not JSON',
+  async eventType => {
+    const runId = `unreadable-${eventType}`;
+    const build = serializeNodeStateRecord(
+      finishNodeExecution(
+        startNodeExecution({
+          runId,
+          path: 'build',
+          node: { id: 'build', kind: 'agent', source: { kind: 'inline', prompt: 'p' } },
+          invocation: newNodeInvocation(),
+          provider: 'claude',
+        }),
+        { status: 'completed' },
+        { costUsd: 0.25, tokens: { input: 4, output: 2 } }
+      )
+    );
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (id, workflow_name, conversation_id, user_message, status)
+       VALUES ($1, 'wf', 'conv-1', 'msg', 'failed')`,
+      [runId]
+    );
+    for (const [id, type, step, data] of [
+      ['build', 'node_completed', 'build', JSON.stringify(build.data)],
+      ['review', eventType, 'review', '{"output":"PRIVATE_OUTPUT'],
+    ]) {
+      await db.query(
+        `INSERT INTO remote_agent_workflow_events
+           (id, workflow_run_id, event_type, step_name, data, created_at)
+         VALUES ($1, $2, $3, $4, $5, datetime('now'))`,
+        [`${runId}-${id}`, runId, type, step, data]
+      );
+    }
+
+    const resume = await getDagResumeSnapshot(runId);
+    expect(resume).toMatchObject({ costUsd: 0.25, costPartial: true });
+
+    const compose = await foldDagResumeSnapshot(
+      (await listUsageHistories([runId], DAG_RESUME_EVENT_TYPES)).get(runId) ?? [],
+      runId
+    );
+    expect(compose).toMatchObject({ costUsd: 0.25, costPartial: true });
+
+    // Terminal telemetry stores the snapshot's total on the run.
+    await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      JSON.stringify(serializeRunUsage(resume)),
+      runId,
+    ]);
+    const [run] = await getWorkflowRunsByIds([runId]);
+    const report = await readRunUsageReport({ listUsageHistories, getWorkflowRunsByIds }, run);
+    expect(report.totals.usd).toBe(0.25);
+    expect(report.coverage.usd.state).toBe('partial');
+    expect(report.coverage.usd.gaps).toContainEqual({
+      path: 'review',
+      reason: 'record_unreadable',
+    });
+    expect(JSON.stringify(report)).not.toContain('PRIVATE_OUTPUT');
+
+    // The run can then be claimed by itself and finish: the unknown-outcome rule of the
+    // automatic claim and the terminal record both skip the row, as resume does.
+    expect((await resumeWorkflowRun(runId, { kind: 'redrive' })).status).toBe('running');
+    await completeWorkflowRun(runId, { duration_ms: 1 });
+    expect((await getWorkflowRun(runId))?.status).toBe('completed');
+    const terminal = await db.query<WorkflowEventRow>(
+      "SELECT * FROM remote_agent_workflow_events WHERE workflow_run_id = $1 AND event_type = 'workflow_completed'",
+      [runId]
+    );
+    expect(getTerminalRecord('completed', terminal.rows)?.nodes).toContainEqual({
+      node_id: 'build',
+      state: 'completed',
+    });
   }
 );

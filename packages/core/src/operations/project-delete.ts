@@ -3,9 +3,7 @@
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
-import { realpath } from 'fs';
 import { rm, stat } from 'fs/promises';
-import { promisify } from 'util';
 import { isAbsolute, normalize } from 'path';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
@@ -16,10 +14,15 @@ import {
   type RepoPath,
 } from '@archon/git';
 import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
 import { readCheckoutHolders, readClaimableRunPaths } from '../db/isolation-env-users';
-import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
+import {
+  ActiveContainerEnvironmentsError,
+  ActiveWorktreeEnvironmentsError,
+  WorktreeRegistrationChangedError,
+} from '../db/codebase-delete-error';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -109,6 +112,63 @@ export class ProjectWorkspaceRetainedError extends Error {
 }
 
 /**
+ * Why `deleteProject` did not finish. `message` is the reason as an operator reads it. HTTP
+ * maps the kind to a status with one exhaustive table, so a new kind fails type-check until
+ * it has one; chat shows the message.
+ *
+ * The project registration is kept:
+ * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts.
+ * `clone_holds_other_checkouts`: its managed clone holds another project's checkout.
+ * `clone_path_unreadable`: a path the managed-clone check must resolve could not be read.
+ * `active_containers`: container environments remain.
+ * `active_worktrees`: active worktree environments remained when the row was to be deleted.
+ * `registration_changed`: a worktree's registration changed, or is being removed, while
+ *   the deletion claimed it.
+ * `worktree_cleanup_failed`: a worktree could not be removed; that worktree's record is kept.
+ *
+ * The project registration is gone:
+ * `workspace_retained`: the managed clone stayed on disk.
+ *
+ * A refusal does not undo what was removed before it: worktrees removed earlier in the same
+ * deletion stay removed.
+ */
+export type ProjectRemovalRefusal = {
+  kind:
+    | 'checkouts_held'
+    | 'clone_holds_other_checkouts'
+    | 'clone_path_unreadable'
+    | 'active_containers'
+    | 'active_worktrees'
+    | 'registration_changed'
+    | 'worktree_cleanup_failed'
+    | 'workspace_retained';
+  message: string;
+};
+
+/**
+ * The refusal `deleteProject` threw, or undefined for an unexpected error, which the caller
+ * rethrows or logs.
+ */
+export function projectRemovalRefusalOf(error: unknown): ProjectRemovalRefusal | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const kind = refusalKindOf(error);
+  return kind ? { kind, message: error.message } : undefined;
+}
+
+function refusalKindOf(error: Error): ProjectRemovalRefusal['kind'] | undefined {
+  if (error instanceof ProjectCheckoutsHeldError) return 'checkouts_held';
+  if (error instanceof ProjectCloneHoldsOtherCheckoutsError) return 'clone_holds_other_checkouts';
+  if (error instanceof ProjectClonePathUnreadableError) return 'clone_path_unreadable';
+  if (error instanceof ActiveContainerEnvironmentsError) return 'active_containers';
+  if (error instanceof ActiveWorktreeEnvironmentsError) return 'active_worktrees';
+  // Also matches its subclass WorktreeRemovalInProgressError.
+  if (error instanceof WorktreeRegistrationChangedError) return 'registration_changed';
+  if (error instanceof ProjectWorktreeCleanupError) return 'worktree_cleanup_failed';
+  if (error instanceof ProjectWorkspaceRetainedError) return 'workspace_retained';
+  return undefined;
+}
+
+/**
  * Delete a project. Refuses, before removing anything, while active containers remain
  * (ActiveContainerEnvironmentsError) or while a run, a waiting start, or open asks or
  * waits hold any of its worktrees, or a run without a worktree works in the managed
@@ -120,6 +180,8 @@ export class ProjectWorkspaceRetainedError extends Error {
  * first worktree is removed, so a holder that appears on any of them after the early read
  * refuses the whole deletion with nothing removed. The managed clone has no registration
  * to claim; its holder read is the early one only.
+ *
+ * Callers classify what it throws with `projectRemovalRefusalOf`.
  */
 export async function deleteProject(
   codebase: { id: string; default_cwd: string },
@@ -179,7 +241,7 @@ async function refuseHeldCheckouts(
  * The clone is removed whole, so an unforced deletion never removes another project's
  * checkout with it: any other registered project, or another project's active worktree,
  * whose real path lies inside the clone's real path keeps the clone, held or not. Paths
- * are compared by filesystem identity (native realpath), so a workspace reached through a
+ * are compared by their canonical form (`canonicalPath`), so a workspace reached through a
  * symlink and a checkout recorded by its real path still match.
  */
 async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string): Promise<void> {
@@ -201,23 +263,23 @@ async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string
   if (inside.length > 0) throw new ProjectCloneHoldsOtherCheckoutsError(inside);
 }
 
-// The OS's own resolution (its case and separators on Windows), not Node's JS walk.
-const realpathNative = promisify(realpath.native);
-
 /**
- * A path's native realpath, or undefined when it cannot name a checkout: it is gone
- * (ENOENT) or a symlink loop (ELOOP). Such a registration cannot sit inside the clone, so
- * it never vetoes an unrelated deletion. Any other failure (EACCES, EIO, ...) leaves the
+ * A path's canonical form (`canonicalPath`), or undefined when it cannot name a checkout: it
+ * is gone, or a symlink loop (ELOOP). Such a registration cannot sit inside the clone, so it
+ * never vetoes an unrelated deletion. Any other failure (EACCES, EIO, ...) leaves the
  * question open, and refuses the deletion naming the path.
  */
 async function checkoutRealPath(path: string): Promise<string | undefined> {
   // A relative legacy path names no place on disk without a base.
   if (!isAbsolute(path)) return undefined;
   try {
-    return await realpathNative(path);
+    const real = await canonicalPath(path);
+    // A missing path keeps its canonical form, but no checkout is there to protect.
+    await stat(real);
+    return real;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ELOOP') return undefined;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return undefined;
     throw new ProjectClonePathUnreadableError(path, error);
   }
 }

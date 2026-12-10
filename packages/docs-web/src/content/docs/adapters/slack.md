@@ -213,9 +213,20 @@ You can also DM the bot directly -- no @mention needed:
 
 ## In-Thread UX
 
-When a workflow runs in a Slack thread, Archon now:
+A workflow started in a Slack thread runs in that thread's checkout, and the thread
+stays free while it works or waits: messages, answers and cancels typed there are handled
+at once. The start posts a notice with the run's id, how to cancel it, and a link to
+the run when `ARCHON_PUBLIC_URL` is set, or a line saying it is not (see
+[configuration](/reference/configuration/#web-ui)). The run ends with a result card
+carrying its final output, or saying it finished, failed or was cancelled.
+A start on a checkout another run in the thread holds waits for that run, and says how to
+answer it when it is paused. A start typed while an earlier start is still setting up the
+thread's worktree waits for that setup first, and says so; either wait can be cancelled.
 
-- Adds 🔄 to your triggering message when the run starts, and swaps it for ✅
+When a workflow runs in a Slack thread, Archon also:
+
+- Adds 🔄 to the message that started the run (a typed command or a request to the
+  assistant; a typed answer that continues it does not move it), and swaps it for ✅
   on execution completion or ❌ on execution failure / cancellation. If a declared
   boolean outcome disagrees, it also adds the outcome reaction, so both facts remain visible.
   A named outcome such as `built` gets no reaction; the status message shows it

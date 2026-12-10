@@ -9,11 +9,16 @@
  * REST API can use it. This module is the public entry; each resource kind has its own
  * validator in `validator/`.
  */
-import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import {
+  NoDefaultProviderError,
+  type ProviderRegistry,
+  UnknownProviderError,
+} from '@archon/provider-contract';
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
+import { collapseWorkflowScope } from './include/workflow-scope';
 import { readComposedFanOutBody } from './compiled-command';
-import { TierResolutionError } from './model-validation';
+import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
   assistantModelDefaults,
   providerConflictKey,
@@ -23,7 +28,7 @@ import {
 } from './node-model-resolution';
 import type { DagNode, IncludeDirective } from './schemas';
 import { isIncludeDirective } from './schemas';
-import { validateProviderCapabilities } from './validator/capabilities';
+import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
 import type {
   NodeInvocation,
@@ -64,12 +69,16 @@ export { discoverAvailableScripts, validateScript } from './validator/scripts';
  * Call this AFTER parseWorkflow() has passed (Levels 1-2 are prerequisites).
  */
 export async function validateWorkflowResources(
-  workflow: ValidatedWorkflow,
+  authored: ValidatedWorkflow,
   cwd: string,
   providers: ProviderRegistry,
   config?: ValidationConfig,
   defaultProvider?: string
 ): Promise<ValidationIssue[]> {
+  // Judge the graph the run executes: discovery collapses every workflow's own scope onto
+  // its nodes before a run starts, so a draft is collapsed the same way here. A
+  // discovered workflow is already collapsed, and collapsing it again changes nothing.
+  const workflow = collapseWorkflowScope(authored);
   const issues: ValidationIssue[] = [];
   const sourceRoot = config?.sourceRoot ?? cwd;
   const availableCommands = await discoverAvailableCommands(sourceRoot, config);
@@ -85,11 +94,8 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
-    workflowOptions: {
-      fallbackModel: workflow.fallbackModel,
-      sandbox: workflow.sandbox,
-      webSearchMode: workflow.webSearchMode,
-    },
+    // The collapse moved every other workflow-level option onto the nodes.
+    workflowOptions: { webSearchMode: workflow.webSearchMode },
     issues,
   };
   validateWorkflowModel(validation, workflow);
@@ -119,6 +125,7 @@ export async function validateWorkflowResources(
     validateNodeModel(validation, node);
     validateProviderCapabilities(validation, scope);
   }
+  validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
 }
@@ -145,14 +152,16 @@ function allNodes(nodes: readonly (DagNode | IncludeDirective)[]): (DagNode | In
 
 const PROVIDER_HINT =
   'Run `archon ai default <provider>`, or set `provider:`, a tier, or `@alias`.';
+const UNINSTALLED_PROVIDER_HINT =
+  'Install the provider, or point the tier, `@alias` or `provider:` the node uses at an installed one.';
 
-function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelScope {
+function unsetModelScope(): WorkflowModelScope {
   return {
     provider: undefined,
     model: undefined,
     preset: undefined,
     tier: undefined,
-    effort,
+    effort: undefined,
     providerOrigin: 'unset',
   };
 }
@@ -161,7 +170,7 @@ function recordedModelRefError(error: unknown): boolean {
   return (
     error instanceof TierResolutionError ||
     error instanceof UserAiPrefsError ||
-    (error instanceof Error && error.message.startsWith('Unknown alias '))
+    error instanceof UnknownAliasError
   );
 }
 
@@ -175,14 +184,14 @@ function workflowModelScope(
   try {
     return resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
   } catch (error) {
-    if (error instanceof NoDefaultProviderError) return unsetModelScope(workflow.effort);
+    if (error instanceof NoDefaultProviderError) return unsetModelScope();
+    if (error instanceof InstallModelError) {
+      pushInstallModelIssue(validation, error);
+      return workflowModelScope(validation, workflow, { ...models, [error.provider]: undefined });
+    }
     if (!recordedModelRefError(error)) throw error;
-    return resolveWorkflowModelScope(
-      { provider: workflow.provider, effort: workflow.effort },
-      assistant,
-      models,
-      validation.aiProfile
-    );
+    // The broken ref is the authored workflow `model:`, already an issue; resolve without it.
+    return resolveWorkflowModelScope({}, assistant, models, validation.aiProfile);
   }
 }
 
@@ -208,12 +217,22 @@ function resolveInvocations(
       scope,
       assistantModels: models,
       aiProfile: validation.aiProfile,
+      providers: validation.providers,
       persistSessions: workflow.persist_sessions === true,
     },
     ({ node, invoked, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
-          validation.issues.push(missingProviderIssue(invoked.id, resolved.error));
+          const error = new NoDefaultProviderError(validation.providers);
+          validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
+        } else if (resolved.error instanceof UnknownProviderError) {
+          // A warning, not an error: a workflow may be written before its provider is
+          // installed, and the builder must still save it. A run and a dry run refuse it.
+          validation.issues.push(
+            missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
+          );
+        } else if (resolved.error instanceof InstallModelError) {
+          pushInstallModelIssue(validation, resolved.error);
         } else if (!recordedModelRefError(resolved.error)) {
           throw resolved.error;
         }
@@ -239,9 +258,6 @@ function resolveInvocations(
           effortOrigin,
           persistSessionsDefault,
         });
-      } else if (invoked.kind !== 'loop_group') {
-        // A group without a provider passes none to its body; each body node reports.
-        validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));
       }
     }
   );
@@ -260,13 +276,29 @@ function providerConflictIssue(
   };
 }
 
-function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {
-  return {
+/** The install model is a config fault, not a node's: it is reported once per workflow. */
+function pushInstallModelIssue(validation: ResourceValidation, error: InstallModelError): void {
+  if (validation.issues.some(issue => issue.message === error.message)) return;
+  validation.issues.push({
     level: 'error',
+    field: 'model',
+    message: error.message,
+    hint: `Define it with \`archon ai alias set\` or \`archon ai tier set\`, or set assistants.${error.provider}.model to a model name.`,
+  });
+}
+
+function missingProviderIssue(
+  nodeId: string,
+  error: Error,
+  level: ValidationIssue['level'],
+  hint: string
+): ValidationIssue {
+  return {
+    level,
     field: 'provider',
     nodeId,
     message: error.message,
-    hint: PROVIDER_HINT,
+    hint,
   };
 }
 

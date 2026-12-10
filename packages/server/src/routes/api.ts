@@ -70,6 +70,7 @@ import {
   runAttentionSchema,
   workflowEventTypeSchema,
 } from './schemas/workflow.schemas';
+import { START_CAUSE_SCHEMA_NAME, startCauseApiSchema } from './schemas/dashboard-runs.schemas';
 
 /**
  * Register all /api/* routes on the Hono app, one registrar per area.
@@ -109,6 +110,7 @@ export function registerApiRoutes(
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);
+  app.openAPIRegistry.register(START_CAUSE_SCHEMA_NAME, startCauseApiSchema);
 
   // CORS for Web UI — allow-all is fine for a single-developer tool.
   // Override with WEB_UI_ORIGIN env var to restrict if exposing publicly.
@@ -120,8 +122,8 @@ export function registerApiRoutes(
   // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
   //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
   //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) and /internal/* (loopback-guarded) are outside
-  // /api/* and untouched. No-op when web auth is disabled (solo/local unchanged).
+  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
+  // auth is disabled (solo/local unchanged).
   //
   // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
   // (`webAuthHeaderName()`) as an identity. That header
@@ -144,7 +146,7 @@ export function registerApiRoutes(
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
   registerUserAiPrefsRoutes(app);
-  registerConversationRoutes(app, { webAdapter, dispatchToOrchestrator });
+  registerConversationRoutes(app, { dispatchToOrchestrator });
   registerMessageRoutes(app, { webAdapter, dispatchToOrchestrator, lockManager });
   registerCodebaseRoutes(app, registration);
 
@@ -154,7 +156,7 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { webAdapter, dispatchToOrchestrator });
+  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
   registerRunAttentionRoutes(app, operations);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
@@ -163,7 +165,7 @@ export function registerApiRoutes(
   );
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, { operations, dispatchToOrchestrator });
+  registerRunControlRoutes(app, { operations, webAdapter });
   registerRunGateRoutes(app, operations);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);

@@ -1,12 +1,9 @@
 import { execFile } from 'node:child_process';
-import { extname, isAbsolute, join } from 'node:path';
+import { extname, isAbsolute } from 'node:path';
+import type { Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { createLogger } from './logger';
-import { probePidLiveness } from './process-owner';
-import {
-  readWindowsProcessIdentity,
-  type WindowsProcessIdentity,
-} from './windows-process-identity';
+import { terminateWindowsTree } from './windows-process-tree';
 
 const execFileAsync = promisify(execFile);
 
@@ -82,6 +79,56 @@ function processGroupHasEnded(pgid: number, listing: string): boolean {
   return true;
 }
 
+/** The parts of a spawned child that say whether the runtime has seen it exit. */
+export type OwnedChild = {
+  readonly pid?: number;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+};
+
+/**
+ * Stop the group `child` leads, only while its id is still ours: the POSIX side of the owned
+ * process tree (issue 7039).
+ *
+ * A group id is ours while its leader is unreaped: even a zombie keeps its PID, so no other
+ * process can create a group with that id. Bun and Node reap a child only in the event-loop
+ * step that reports its exit, so a child whose exit is not yet observed is unreaped, and
+ * `terminateTree` sends its signal before its first `await`. Once the exit is observed the PID
+ * may already belong to another process, of this user or another, so nothing is signalled:
+ * descendants a leader left behind are then not stopped, which beats stopping someone else's.
+ *
+ * One signal is sent. On macOS a child the leader is starting while that signal goes out can
+ * join the group after it and survive; closing that window needs an owner that outlives the
+ * leader, which the owned process tree is for.
+ *
+ * On Windows the runtime holds a handle to an unreaped child, so its PID is ours by the same
+ * rule. `spawnedAt` is the time (ms) the owner read just before spawning it: with it, the stop
+ * still reaches the tree of a leader that has exited but is not yet reaped, telling its
+ * children from processes an earlier holder of the PID left.
+ */
+export async function stopOwnedGroup(child: OwnedChild, spawnedAt: number): Promise<void> {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') await terminateWindowsTree(child.pid, spawnedAt);
+  else await terminateTree(child.pid);
+}
+
+/**
+ * A plugin's stdin as a web stream whose close leaves it open. A handshake closes its side when
+ * it ends, and a plugin exits when its stdin does; a probe keeps the plugin running until
+ * `stopOwnedGroup`, so the stop reaches its group while the group id is still ours.
+ */
+export function stdinKeptOpen(stdin: Writable): WritableStream<Uint8Array> {
+  return new WritableStream<Uint8Array>({
+    write: chunk =>
+      new Promise<void>((resolve, reject) => {
+        stdin.write(chunk, error => {
+          if (error) reject(error);
+          else resolve();
+        });
+      }),
+  });
+}
+
 /** End the process group led by `pid` on POSIX, or the tree rooted at `pid` on Windows. */
 export async function terminateTree(
   pid: number,
@@ -113,72 +160,4 @@ export async function terminateTree(
     }
     throw error;
   }
-}
-
-export async function terminateWindowsTree(
-  pid: number,
-  taskkill: (pid: number) => Promise<unknown> = runTaskkill
-): Promise<void> {
-  const log = createLogger('paths.plugin-process');
-  const debug = log.isLevelEnabled('debug');
-  const identity = async (): Promise<WindowsProcessIdentity> => {
-    try {
-      return await readWindowsProcessIdentity(pid);
-    } catch {
-      return { pid, status: 'unavailable', code: 'CAPTURE_FAILED' };
-    }
-  };
-  const entryIdentity = debug ? await identity() : undefined;
-  try {
-    await taskkill(pid);
-  } catch (error) {
-    const liveness = probePidLiveness(pid);
-    const gone = liveness.status === 'threw' && liveness.code === 'ESRCH';
-    const level = gone ? 'debug' : 'warn';
-    if (log.isLevelEnabled(level)) {
-      const failureIdentity = await identity();
-      try {
-        log[level](
-          {
-            targetPid: pid,
-            phase: 'taskkill_failed',
-            entryIdentity,
-            failureIdentity,
-            liveness,
-            taskkill: taskkillFailureFields(error),
-          },
-          'process.windows_tree_stop'
-        );
-      } catch {
-        // Optional diagnostics must not replace the saved stop result.
-      }
-    }
-    // Identity samples and taskkill's prose are diagnostic evidence, never stop authorization.
-    if (!gone) throw error;
-  }
-}
-
-function taskkillFailureFields(error: unknown): {
-  code: string | number | null;
-  stderr: string | null;
-} {
-  if (typeof error !== 'object' || error === null) return { code: null, stderr: null };
-  const code =
-    'code' in error && (typeof error.code === 'number' || typeof error.code === 'string')
-      ? error.code
-      : null;
-  const stderr =
-    'stderr' in error && (typeof error.stderr === 'string' || Buffer.isBuffer(error.stderr))
-      ? error.stderr.toString()
-      : null;
-  return { code, stderr };
-}
-
-function runTaskkill(pid: number): Promise<unknown> {
-  const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows';
-  return execFileAsync(
-    join(systemRoot, 'System32', 'taskkill.exe'),
-    ['/PID', String(pid), '/T', '/F'],
-    { windowsHide: true, timeout: 5_000 }
-  );
 }

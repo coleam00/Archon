@@ -108,7 +108,7 @@ describe('workflowRunCommand — continuation and capture ownership (#2646)', ()
           resume: true,
           continuationRun: makeContinuationRun({
             id: 'run-prior',
-            working_path: null,
+            working_path: tmpdir(),
             workflow_name: 'review-block',
             codebase_id: null,
           }),

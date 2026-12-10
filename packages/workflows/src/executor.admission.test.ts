@@ -19,6 +19,7 @@ import * as checkout from './checkout-observation';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'path';
 import type { IWorkflowPlatform } from './deps';
@@ -26,7 +27,12 @@ import type { ExecuteWorkflowOptions } from './executor';
 import type { WorkflowRun } from './schemas';
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { IWorkflowStore } from './store';
-import { ConcurrencyConfigError, InstallHeldError, RunLimitError } from './store/errors';
+import {
+  CheckoutHeldError,
+  ConcurrencyConfigError,
+  StartHeldError,
+  RunLimitError,
+} from './store/errors';
 import { TerminalStatusWriteError } from './terminal-status-write';
 import { WorkflowStatusReadError } from './workflow-status-read';
 import { keepAwake } from './utils/keep-awake';
@@ -35,9 +41,19 @@ import { skipFsyncInThisFile } from './file-store/test-utils';
 
 skipFsyncInThisFile();
 
-/** How a run claims its row and its checkout: the path lock, row stamps and the checkout baseline. */
+/** How a run claims its row and its checkout: the refusal, row stamps and the checkout baseline. */
 
 beforeEach(resetExecutorMocks);
+
+/** A store whose claim finds `holder` in the checkout the start would work in. */
+const heldStore = (holder: WorkflowRun, overrides: Partial<IWorkflowStore> = {}): IWorkflowStore =>
+  makeStore({
+    claimPendingWorkflowRun: mock(async (id: string) => {
+      throw new CheckoutHeldError(id, holder.id, '/tmp');
+    }),
+    getWorkflowRun: mock(async () => holder),
+    ...overrides,
+  });
 
 /** Starts a run whose checkout `blocker` holds and returns the message the user was sent. */
 async function blockedBy(
@@ -46,7 +62,8 @@ async function blockedBy(
 ): Promise<string> {
   const result = await startWorkflow({
     platform,
-    store: makeStore({ getActiveWorkflowRunByPath: mock(async () => blocker) }),
+    store: heldStore(blocker),
+    options: { noWait: true },
   });
   expect(result.success).toBe(false);
   expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
@@ -54,22 +71,6 @@ async function blockedBy(
 }
 
 describe('concurrent-run guard', () => {
-  it('blocks and cancels its own row when the active-workflow check fails', async () => {
-    const cancelSpy = mock(async () => ({ cancelled: true }));
-    const store = makeStore({
-      getActiveWorkflowRunByPath: mock(async () => {
-        throw new Error('DB connection lost');
-      }),
-      cancelWorkflowRun: cancelSpy,
-    });
-    const result = await startWorkflow({ store });
-    if (result.success) throw new Error('Expected workflow guard failure');
-    expect(result.error).toContain('Database error');
-    expect(cancelSpy).toHaveBeenCalledTimes(1);
-    // Blocked before the execution window — keep-awake must never have fired.
-    expect(keepAwake.activeCount()).toBe(0);
-  });
-
   it('preserves an unsupported sibling status during shared-checkout admission', async () => {
     const error = new WorkflowStatusReadError('sibling-run', 'future-status');
     const store = makeStore({
@@ -102,218 +103,171 @@ describe('concurrent-run guard', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, true])(
-    'blocks a run while another holds the checkout (mutates_checkout=%p)',
-    async mutatesCheckout => {
-      const store = makeStore({
-        getActiveWorkflowRunByPath: mock(async () => makeRun({ id: 'other-run-456' })),
-      });
-      const result = await startWorkflow({
-        store,
-        workflow: makeWorkflow(
-          mutatesCheckout === undefined ? {} : { mutates_checkout: mutatesCheckout }
-        ),
-      });
-      if (result.success) throw new Error('Expected checkout-lock rejection');
-      expect(result.error).toContain('already active');
-    }
-  );
-
-  it('skips the path lock when mutates_checkout is false', async () => {
-    const getActiveSpy = mock(async () => makeRun({ id: 'other-run' }));
-    const result = await startWorkflow({
-      store: makeStore({ getActiveWorkflowRunByPath: getActiveSpy }),
-      workflow: makeWorkflow({ mutates_checkout: false }),
-    });
-    expect(getActiveSpy).not.toHaveBeenCalled();
-    expect(result.workflowRunId).toBe('run-123');
-  });
-
-  it('rejects a resumed old run before executing while a real store holds its checkout', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'resumed-checkout-admission-'));
+  /** Runs `test` on a real file store. */
+  async function withFileStore(
+    test: (store: IWorkflowStore, root: string) => Promise<void>
+  ): Promise<void> {
+    const root = await mkdtemp(join(tmpdir(), 'checkout-admission-'));
     try {
-      const store = await createFileWorkflowStore({ root });
-      const old = await store.createWorkflowRun({
-        workflow_name: 'old',
-        user_message: '',
-        working_path: '/tmp',
-      });
-      await store.claimPendingWorkflowRun(old.id);
-      await store.failWorkflowRun(old.id, 'retry');
-      const holder = await store.createWorkflowRun({
-        workflow_name: 'holder',
-        user_message: '',
-        working_path: '/tmp',
-      });
-      await store.claimPendingWorkflowRun(holder.id);
-      const creation = new Date(Date.now() - 4 * 3600_000);
-      await commit(root, [old.id, holder.id], async runs => {
-        const prior = runs.get(old.id);
-        const current = runs.get(holder.id);
-        if (!prior || !current) throw new Error('Missing checkout fixtures');
-        prior.started_at = creation;
-        current.started_at = new Date(creation.getTime() + 3600_000);
-        return { result: undefined, changes: { runs: [{ run: prior }, { run: current }] } };
-      });
-      const resumed = await store.resumeWorkflowRun(old.id);
-      expect(resumed.started_at).toEqual(creation);
-      const platform = makePlatform();
-      const result = await startWorkflow({ store, platform, options: resumeOf(resumed) });
-      expect(result.success).toBe(false);
-      if (result.success) throw new Error('Expected checkout-lock rejection');
-      expect(result.error).toContain('already active');
-      expect(sentMessages(platform).join('\n')).toContain(holder.id.slice(0, 8));
-      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-      expect((await store.getWorkflowRun(old.id))?.status).toBe('cancelled');
-      expect((await store.getWorkflowRun(holder.id))?.status).toBe('running');
+      await test(await createFileWorkflowStore({ root }), root);
     } finally {
       await removeTempTree(root);
     }
+  }
+  const inTmp = (store: IWorkflowStore, workflow_name: string) =>
+    store.createWorkflowRun({ workflow_name, user_message: '', working_path: '/tmp' });
+
+  it('refuses a start outside its recorded checkout at once, instead of waiting for a resource', async () => {
+    await withFileStore(async store => {
+      // It holds the directory the start was sent to, so admission would make the start wait.
+      const holder = await inTmp(store, 'holder');
+      await store.claimPendingWorkflowRun(holder.id);
+      const elsewhere = await store.createWorkflowRun({
+        workflow_name: 'recorded',
+        user_message: '',
+        codebase_id: 'codebase-1',
+        working_path: '/tmp/recorded-elsewhere',
+      });
+      const result = await startWorkflow({
+        store,
+        workflow: makeWorkflow({ resource: { name: 'pool' } }),
+        options: { preCreatedRun: elsewhere },
+      });
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining('only in the checkout it recorded'),
+      });
+      expect((await store.getWorkflowRun(elsewhere.id))?.status).toBe('cancelled');
+    });
   });
 
-  it.each(['fresh', 'resume'] as const)(
-    'passes effective phase priority to the lock query on %s admission',
-    async mode => {
-      const run = makeRun({
-        id: 'self-run-789',
-        started_at: new Date('2026-04-14T10:00:00.000Z'),
-        active_phase_started_at: new Date('2026-04-14T12:00:00.123Z'),
+  it('a start that waited past five minutes never runs beside the run that took its checkout', async () => {
+    await withFileStore(async (store, root) => {
+      const waited = await inTmp(store, 'waited');
+      await commit(root, [waited.id], async runs => {
+        const run = runs.get(waited.id);
+        if (!run) throw new Error('Missing waiting run');
+        run.started_at = new Date(Date.now() - 600_000);
+        return { result: undefined, changes: { runs: [{ run }] } };
       });
-      const getActiveSpy = mock(async () => null);
-      await startWorkflow({
-        store: makeStore({
-          createWorkflowRun: mock(async () => run),
-          claimPendingWorkflowRun: mock(async () => run),
-          getActiveWorkflowRunByPath: getActiveSpy,
-        }),
-        ...(mode === 'resume' ? { options: resumeOf(run) } : {}),
-      });
-      expect(getActiveSpy).toHaveBeenCalledWith(
-        '/tmp',
-        expect.objectContaining({ id: run.id, startedAt: run.active_phase_started_at })
-      );
-    }
-  );
+      // The later start took the checkout while the first one waited for the install hold.
+      const holder = await inTmp(store, 'holder');
+      await store.claimPendingWorkflowRun(holder.id);
 
-  it('marks self as cancelled when the guard fires (no zombie pending row)', async () => {
+      const platform = makePlatform();
+      const result = await startWorkflow({
+        store,
+        platform,
+        options: { preCreatedRun: waited, noWait: true },
+      });
+      expect(result.success).toBe(false);
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+      expect(sentMessages(platform).join('\n')).toContain(holder.id.slice(0, 8));
+      expect((await store.getWorkflowRun(holder.id))?.status).toBe('running');
+    });
+  });
+
+  it('a start that does not mutate its checkout joins the run that holds it', async () => {
+    await withFileStore(async store => {
+      const holder = await inTmp(store, 'holder');
+      await store.claimPendingWorkflowRun(holder.id);
+      const reader = await inTmp(store, 'reader');
+      await startWorkflow({
+        store,
+        workflow: makeWorkflow({ mutates_checkout: false }),
+        options: { preCreatedRun: reader },
+      });
+      expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('cancels its own row, only while pending, and records the holder', async () => {
     const cancelSpy = mock(async () => ({ cancelled: true }));
-    await startWorkflow({
-      store: makeStore({
+    const result = await startWorkflow({
+      options: { noWait: true },
+      store: heldStore(makeRun({ id: 'other-run-456' }), {
         createWorkflowRun: mock(async () => makeRun({ id: 'self-run-789' })),
-        getActiveWorkflowRunByPath: mock(async () => makeRun({ id: 'other-run-456' })),
         cancelWorkflowRun: cancelSpy,
       }),
     });
-    // A leaked `pending` row would briefly block future dispatches via the lock query.
-    expect(cancelSpy).toHaveBeenCalledWith('self-run-789', {
-      cancel_reason: 'precondition_failed',
-    });
+    if (result.success) throw new Error('Expected checkout refusal');
+    expect(result.error).toContain('already active');
+    expect(cancelSpy).toHaveBeenCalledWith(
+      'self-run-789',
+      { cancel_reason: 'precondition_failed', held_by_run_id: 'other-run-456' },
+      { pendingOnly: true }
+    );
+    // Blocked before the execution window, so keep-awake must never have fired.
+    expect(keepAwake.activeCount()).toBe(0);
   });
 
-  it('runs the guard on a pre-created row without creating another', async () => {
-    const store = makeStore();
-    const result = await startWorkflow({
-      store,
-      options: { preCreatedRun: makeRun({ id: 'pre-run-1' }) },
+  it('propagates a rolled-back self-cancellation after it told the user', async () => {
+    const cause = new Error('self cancellation rolled back');
+    const platform = makePlatform();
+    const store = heldStore(makeRun({ id: 'other-run' }), {
+      cancelWorkflowRun: mock(async () => {
+        throw cause;
+      }),
     });
-    expect(store.getActiveWorkflowRunByPath).toHaveBeenCalled();
-    expect(store.createWorkflowRun).not.toHaveBeenCalled();
-    expect(result.workflowRunId).toBe('pre-run-1');
+    const error: unknown = await startWorkflow({ store, platform, options: { noWait: true } }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    if (!(error instanceof TerminalStatusWriteError))
+      throw new Error('Expected terminal write rejection');
+    expect(error.cause).toBe(cause);
+    expect(sentMessages(platform)[0]).toContain('This worktree is in use');
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
   });
 
-  const lockQuery = (queryFails: boolean) =>
-    mock(async () => {
-      if (queryFails) throw new Error('lock lookup failed');
-      return makeRun({ id: 'other-run' });
+  it('still cancels after notification fails', async () => {
+    const order: string[] = [];
+    const store = heldStore(makeRun({ id: 'other-run' }), {
+      cancelWorkflowRun: mock(async () => {
+        order.push('cancel');
+        return { cancelled: true };
+      }),
     });
-
-  it.each([false, true])(
-    'propagates self-cancellation rollback (lock query fails=%s)',
-    async queryFails => {
-      const cause = new Error('self cancellation rolled back');
-      const order: string[] = [];
-      const platform = makePlatform();
-      platform.sendMessage = mock(async () => {
-        order.push('notify');
-      });
-      const store = makeStore({
-        createWorkflowRun: mock(async () => makeRun({ id: 'self-run', status: 'pending' })),
-        getActiveWorkflowRunByPath: lockQuery(queryFails),
-        cancelWorkflowRun: mock(async () => {
-          order.push('cancel');
-          throw cause;
-        }),
-      });
-      const error: unknown = await startWorkflow({ store, platform }).then(
-        () => undefined,
-        (error: unknown) => error
-      );
-      if (!(error instanceof TerminalStatusWriteError))
-        throw new Error('Expected terminal write rejection');
-      expect(error.cause).toBe(cause);
-      expect(order).toEqual(['notify', 'cancel']);
-      expect(sentMessages(platform)[0]).toContain(
-        queryFails ? 'Unable to verify if another workflow is running' : 'This worktree is in use'
-      );
-      expect(store.cancelWorkflowRun).toHaveBeenCalledTimes(1);
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    const platform = makePlatform();
+    const messages: string[] = [];
+    platform.sendMessage = mock(async (_conversationId, message) => {
+      messages.push(message);
+      order.push('notify');
+      throw new Error('unauthorized');
+    });
+    // A critical send retries every failure with a 1s, 2s backoff; clamp the sleep.
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
+    let result: Awaited<ReturnType<typeof startWorkflow>>;
+    try {
+      result = await startWorkflow({ store, platform, options: { noWait: true } });
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
     }
-  );
-
-  it.each([false, true])(
-    'still cancels after notification fails (lock query fails=%s)',
-    async queryFails => {
-      const order: string[] = [];
-      const store = makeStore({
-        getActiveWorkflowRunByPath: lockQuery(queryFails),
-        cancelWorkflowRun: mock(async () => {
-          order.push('cancel');
-          return { cancelled: true };
-        }),
-      });
-      const platform = makePlatform();
-      const messages: string[] = [];
-      platform.sendMessage = mock(async (_conversationId, message) => {
-        messages.push(message);
-        order.push('notify');
-        throw new Error('unauthorized');
-      });
-      // A critical send retries every failure with a 1s, 2s backoff; clamp the sleep.
-      const realSetTimeout = globalThis.setTimeout;
-      globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
-      let result: Awaited<ReturnType<typeof startWorkflow>>;
-      try {
-        result = await startWorkflow({ store, platform });
-      } finally {
-        globalThis.setTimeout = realSetTimeout;
-      }
-      expect(result.success).toBe(false);
-      const deliveryLogs = (mockLogFn.mock.calls as unknown[][]).filter(
-        call => call[1] === 'critical_message_delivery_failed'
-      );
-      expect(deliveryLogs).toHaveLength(1);
-      expect(deliveryLogs[0]?.[0]).toMatchObject({
-        conversationId: 'conv-1',
-        messageLength: messages[0]?.length,
-      });
-      expect(deliveryLogs[0]?.[0]).not.toHaveProperty('messagePreview');
-      for (const message of messages) {
-        expect(JSON.stringify(deliveryLogs)).not.toContain(message.slice(0, 100));
-      }
-      expect(order).toEqual(['notify', 'notify', 'notify', 'cancel']);
-      expect(store.cancelWorkflowRun).toHaveBeenCalledTimes(1);
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(result.success).toBe(false);
+    const deliveryLogs = (mockLogFn.mock.calls as unknown[][]).filter(
+      call => call[1] === 'critical_message_delivery_failed'
+    );
+    expect(deliveryLogs).toHaveLength(1);
+    expect(deliveryLogs[0]?.[0]).toMatchObject({
+      conversationId: 'conv-1',
+      messageLength: messages[0]?.length,
+    });
+    expect(deliveryLogs[0]?.[0]).not.toHaveProperty('messagePreview');
+    for (const message of messages) {
+      expect(JSON.stringify(deliveryLogs)).not.toContain(message.slice(0, 100));
     }
-  );
+    expect(order).toEqual(['notify', 'notify', 'notify', 'cancel']);
+    expect(store.cancelWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+  });
 });
 
-// The lock query returns running, paused and fresh-pending rows, and each needs its own
-// next action: telling a user to "wait" on a run paused for their own approval strands them.
 describe('guarded scratch cleanup (#6750)', () => {
   const cleanupFlag = (): unknown =>
     mockExecuteDagWorkflow.mock.calls[0]?.[0].guardedScratchCleanup;
-  const child = (metadata: Record<string, unknown> = {}): WorkflowRun =>
-    makeRun({ parent_run_id: 'parent-run', working_path: '/tmp', metadata });
+  const claimed = (checkoutShared?: boolean): IWorkflowStore =>
+    makeStore({ claimPendingWorkflowRun: mock(async () => ({ ...makeRun(), checkoutShared })) });
 
   const withSubrun = (isolation?: 'inherit' | 'worktree') =>
     makeWorkflow({
@@ -328,7 +282,7 @@ describe('guarded scratch cleanup (#6750)', () => {
     });
 
   it.each<[string, Parameters<typeof startWorkflow>[0]]>([
-    ['a run holding the path lock alone in a registered worktree', {}],
+    ['a run alone in a registered worktree', {}],
     ['a run whose sub-run gets a worktree of its own', { workflow: withSubrun('worktree') }],
   ])('is on for %s', async (_, input) => {
     await startWorkflow({ ...input, options: { worktreeEnvId: 'env-1' } });
@@ -338,50 +292,23 @@ describe('guarded scratch cleanup (#6750)', () => {
   it.each<[string, Parameters<typeof startWorkflow>[0]]>([
     ['a run with no registered worktree', {}],
     [
-      // A paused child resumes past the path lock, beside the parent's later nodes.
+      // A paused child can resume beside the parent's later nodes.
       'a run that starts a sub-run in its own checkout',
       { workflow: withSubrun(), options: { worktreeEnvId: 'env-1' } },
     ],
     [
-      'a run without the path lock',
-      { workflow: makeWorkflow({ mutates_checkout: false }), options: { worktreeEnvId: 'env-1' } },
+      'a run whose claim found the checkout shared',
+      { store: claimed(true), options: { worktreeEnvId: 'env-1' } },
     ],
     [
-      'a sub-run whose ancestor works in the same checkout',
-      {
-        store: makeStore({
-          getRunAncestry: mock(async () => [makeRun({ id: 'parent-run', working_path: '/tmp' })]),
-        }),
-        options: { preCreatedRun: child(), worktreeEnvId: 'env-1' },
-      },
+      'a run the checkout rule did not judge',
+      { store: claimed(), options: { worktreeEnvId: 'env-1' } },
     ],
     [
-      // A fan-out child takes the full admission path even when lockless; only the
-      // skipped path lock keeps it from counting as alone.
-      'a lockless fan-out child alone in its registered worktree',
+      'a resumed run whose claim found the checkout shared',
       {
-        workflow: makeWorkflow({ mutates_checkout: false }),
         options: {
-          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
-          worktreeEnvId: 'env-1',
-        },
-      },
-    ],
-    [
-      'a fan-out child sharing the checkout with a sibling',
-      {
-        store: makeStore({
-          findChildRuns: mock(async () => [
-            makeRun({
-              id: 'sibling-run',
-              parent_run_id: 'parent-run',
-              working_path: '/tmp',
-              metadata: { parent_node_id: 'fan', child_index: 1 },
-            }),
-          ]),
-        }),
-        options: {
-          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          ...resumeOf({ ...makeRun(), checkoutShared: true }),
           worktreeEnvId: 'env-1',
         },
       },
@@ -393,6 +320,8 @@ describe('guarded scratch cleanup (#6750)', () => {
   });
 });
 
+// A holder may be running, paused or admitted and still pending, and each needs its own next
+// action: telling a user to "wait" on a run paused for their own approval strands them.
 describe('checkout-in-use message', () => {
   const blocker = (overrides: Partial<WorkflowRun>) =>
     makeRun({ id: 'abc12345-rest-of-uuid', workflow_name: 'archon-implement', ...overrides });
@@ -661,36 +590,24 @@ describe('run row stamps', () => {
 
   // #2872 — `run --detach` writes the row before it forks, so `Started` names a queryable
   // run. Only the child knows the checkout, so it fills the path in.
-  it('fills in the working path of a row created before its checkout existed', async () => {
+  it('leaves the working path of a pre-created row to its claim', async () => {
     const store = makeStore();
     await startWorkflow({
       store,
       cwd: '/tmp/worktree',
       options: { preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }) },
     });
-    expect(store.updateWorkflowRun).toHaveBeenCalledWith(
+    // In canonical form: the claim records the directory, however it was reached.
+    expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith(
       'pending-run',
-      expect.objectContaining({ working_path: '/tmp/worktree' })
+      await canonicalPath('/tmp/worktree'),
+      expect.anything()
     );
-  });
-
-  it('never rewrites the working path of a row that already has one', async () => {
-    const updateRun = mock<IWorkflowStore['updateWorkflowRun']>(async () => {});
-    await startWorkflow({
-      store: makeStore({ updateWorkflowRun: updateRun }),
-      cwd: '/tmp/somewhere-else',
-      options: {
-        preCreatedRun: makeRun({
-          id: 'pending-run',
-          status: 'pending',
-          working_path: '/tmp/original',
-        }),
-      },
-    });
-    expect(updateRun).toHaveBeenCalled();
-    for (const [, update] of updateRun.mock.calls) {
-      expect(update).not.toHaveProperty('working_path');
-    }
+    expect(store.updateWorkflowRun).toHaveBeenCalled();
+    expect(store.updateWorkflowRun).not.toHaveBeenCalledWith(
+      'pending-run',
+      expect.objectContaining({ working_path: expect.anything() })
+    );
   });
 
   // Without this stamp a resume of a detached container run (#2872) would silently restart
@@ -763,7 +680,11 @@ describe('run checkout baseline (#3305)', () => {
     expect(sampler).toHaveBeenCalledTimes(1);
     expect(sampler).toHaveBeenCalledWith(repo, { kind: 'host' });
     // The claim carries the checkout so a pre-created row without a path is fenced by it.
-    expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith('run-123', repo);
+    const at = await canonicalPath(repo);
+    expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith('run-123', at, {
+      mutatesCheckout: true,
+      spellings: [at],
+    });
     expect(store.recordWorkflowRunCheckoutBaseline).toHaveBeenCalledTimes(1);
     expect(store.recordWorkflowRunCheckoutBaseline).toHaveBeenCalledWith(
       'run-123',
@@ -799,25 +720,37 @@ describe('run checkout baseline (#3305)', () => {
   });
 });
 
-describe('run-ended binding refusal', () => {
-  /** Starts a pre-created row whose run-ended check fails after `beforeThrow` runs. */
-  async function refused(beforeThrow: (store: IWorkflowStore, runId: string) => Promise<void>) {
-    const root = await mkdtemp(join(tmpdir(), 'run-ended-refusal-'));
+describe('a refused pending start on a real store', () => {
+  /** Starts a pre-created row a refusal turns away, after `beforeStart` runs on it. */
+  async function refused(beforeStart: (store: IWorkflowStore, runId: string) => Promise<void>) {
+    const root = await mkdtemp(join(tmpdir(), 'start-refusal-'));
     try {
       const store = await createFileWorkflowStore({ root });
       const run = await store.createWorkflowRun({
-        workflow_name: 'plan',
+        workflow_name: 'decide',
         user_message: '',
         working_path: '/tmp',
       });
-      const deps = {
-        ...makeDeps(store),
-        checkRunEndedBindings: async () => {
-          await beforeThrow(store, run.id);
-          throw new Error('Trigger file /home/triggers/build.json: workflow build is missing');
-        },
-      };
-      const result = await startWorkflow({ deps, options: { preCreatedRun: run } });
+      await beforeStart(store, run.id);
+      // A workflow that leaves asks, started with no item: refused before the claim.
+      const workflow = makeWorkflow({
+        name: 'decide',
+        nodes: [
+          {
+            id: 'decide',
+            kind: 'agent',
+            source: { kind: 'inline', prompt: 'Decide' },
+            output_format: { type: 'object', properties: {} },
+          },
+        ],
+        returns: 'decide',
+        result: { asks: 'asks' },
+      });
+      const result = await startWorkflow({
+        deps: makeDeps(store),
+        workflow,
+        options: { preCreatedRun: run },
+      });
       expect(result.success).toBe(false);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
       return (await store.getWorkflowRun(run.id))?.status;
@@ -986,9 +919,15 @@ describe('run limit config', () => {
 });
 
 describe('a start the install holds back', () => {
-  const hold = { setBy: 'operator', setAt: '2026-11-17T10:00:00.000Z' };
+  const hold = {
+    id: 'install',
+    target: { scope: 'install' as const },
+    setBy: 'operator',
+    setAt: '2026-11-17T10:00:00.000Z',
+    reason: null,
+  };
   it.each([
-    ['install hold', 'resource', () => new InstallHeldError(hold)],
+    ['hold on the install', 'resource', () => new StartHeldError([hold])],
     ['run limit', 'resource', () => new RunLimitError({ limit: 1, live: 1 })],
     ['run limit', 'claim', () => new RunLimitError({ limit: 1, live: 1 })],
   ] as const)(
@@ -1033,7 +972,8 @@ describe('a start waiting for a full resource', () => {
    */
   async function waitWith(
     store: Partial<IWorkflowStore>,
-    onPoll: (poll: number) => void | Promise<void>
+    onPoll: (poll: number) => void | Promise<void>,
+    platform = makePlatform()
   ) {
     const sleeps: number[] = [];
     const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
@@ -1044,6 +984,7 @@ describe('a start waiting for a full resource', () => {
     const full = makeStore({ createWorkflowRun: mock(async () => run), ...store });
     try {
       const result = await startWorkflow({
+        platform,
         store: full,
         workflow: makeWorkflow({ resource: { name: 'pool' } }),
       });
@@ -1056,7 +997,7 @@ describe('a start waiting for a full resource', () => {
   it('asks admission again at the next one-second poll after the slot frees, never failing the run', async () => {
     let full = true;
     const admitPendingRun = mock(async () =>
-      full ? { kind: 'run' as const, id: 'holder' } : null
+      full ? { kind: 'run' as const, id: 'holder', holds: 'slot' as const } : null
     );
     const pendingRunSlotFull = mock(async () => full);
     const { sleeps, run, store } = await waitWith({ admitPendingRun, pendingRunSlotFull }, poll => {
@@ -1078,6 +1019,27 @@ describe('a start waiting for a full resource', () => {
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
+  it('waits for a held checkout, naming the run that holds it', async () => {
+    let held = true;
+    const platform = makePlatform();
+    const { store } = await waitWith(
+      {
+        admitPendingRun: mock(async () =>
+          held ? { kind: 'run' as const, id: 'checkout-holder', holds: 'checkout' as const } : null
+        ),
+      },
+      () => {
+        held = false;
+      },
+      platform
+    );
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    expect(sentMessages(platform)).toContainEqual(
+      expect.stringMatching(/checkout.*checkout-holder/)
+    );
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
   it('refuses the start when the full-slot read fails, as admission failing does', async () => {
     const invalid = new ConcurrencyConfigError(
       '/home/config.yaml',
@@ -1087,7 +1049,11 @@ describe('a start waiting for a full resource', () => {
     const run = makeRun({ codebase_id: 'codebase-1' });
     const { result, store } = await waitWith(
       {
-        admitPendingRun: mock(async () => ({ kind: 'run' as const, id: 'holder' })),
+        admitPendingRun: mock(async () => ({
+          kind: 'run' as const,
+          id: 'holder',
+          holds: 'slot' as const,
+        })),
         pendingRunSlotFull: mock(async () => {
           throw invalid;
         }),
@@ -1107,4 +1073,154 @@ describe('a start waiting for a full resource', () => {
     );
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
+});
+
+describe('a start on a held checkout', () => {
+  type Status = 'pending' | 'running' | 'completed' | 'cancelled';
+  /**
+   * Starts a run whose claim finds `holders[n]` in its checkout on the n-th claim and is
+   * admitted once they run out. `status(id, poll)` is what each run's status read returns
+   * before the poll's sleep; `onPoll(n)` runs as the n-th poll sleeps.
+   */
+  async function startHeld(input: {
+    holders: { id: string; heldByCaller?: boolean }[];
+    status?: (id: string) => Status;
+    /** The status a holder's record reads with when the wait describes it. */
+    holderRecord?: 'running' | 'paused';
+    onPoll?: (poll: number) => void;
+    options?: ExecuteWorkflowOptions;
+    platform?: IWorkflowPlatform;
+  }) {
+    const run = makeRun({ id: 'starting-run' });
+    const holders = [...input.holders];
+    const claimPendingWorkflowRun = mock(async (id: string) => {
+      const holder = holders.shift();
+      if (holder) throw new CheckoutHeldError(id, holder.id, '/tmp', holder.heldByCaller);
+      // A run that left pending, an operator's cancel, is not claimed.
+      if ((input.status?.(id) ?? 'pending') !== 'pending') return null;
+      return { ...run, status: 'running' as const, checkoutShared: false };
+    });
+    const sleeps: number[] = [];
+    const sleep = spyOn(Bun, 'sleep').mockImplementation(async () => {
+      sleeps.push(sleeps.length + 1);
+      input.onPoll?.(sleeps.length);
+    });
+    const store = makeStore({
+      createWorkflowRun: mock(async () => run),
+      claimPendingWorkflowRun,
+      getWorkflowRun: mock(async (id: string) =>
+        id === run.id
+          ? run
+          : makeRun({ id, workflow_name: 'holding', status: input.holderRecord ?? 'running' })
+      ),
+      getWorkflowRunStatus: mock(async (id: string) => input.status?.(id) ?? 'pending'),
+      cancelWorkflowRun: mock(async () => ({ cancelled: true })),
+    });
+    const platform = input.platform ?? makePlatform();
+    try {
+      const result = await startWorkflow({ store, platform, options: input.options });
+      return { result, store, claimPendingWorkflowRun, sleeps, messages: sentMessages(platform) };
+    } finally {
+      sleep.mockRestore();
+    }
+  }
+
+  it('waits, says for which run and how to stop, records it, and claims again only once the holder ends', async () => {
+    let holder: Status = 'running';
+    const { store, claimPendingWorkflowRun, sleeps, messages } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      status: id => (id === 'holder-run' ? holder : 'pending'),
+      onPoll: poll => {
+        if (poll === 3) holder = 'completed';
+      },
+      platform: makeCliPlatform(),
+    });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    // Two polls read a live holder and ask the claim nothing; the third finds it ended.
+    expect(sleeps).toHaveLength(3);
+    expect(claimPendingWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(messages[0]).toContain("held by run holder-run of workflow 'holding'");
+    expect(messages[0]).toContain('archon workflow cancel starting-run');
+    expect(messages[0]).toContain('--no-wait');
+    expect(store.updateWorkflowRunMetadataIfPending).toHaveBeenCalledWith('starting-run', {
+      start_wait: { kind: 'checkout', heldBy: 'holder-run', since: expect.any(String) },
+    });
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('a paused holder: the wait says how to answer it', async () => {
+    let holder: Status = 'running';
+    const { messages } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      holderRecord: 'paused',
+      status: id => (id === 'holder-run' ? holder : 'pending'),
+      onPoll: () => {
+        holder = 'completed';
+      },
+    });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    expect(messages[0]).toStartWith(
+      "⏳ Waiting for this checkout, held by run holder-run of workflow 'holding'"
+    );
+    expect(messages[0]).toContain('That run is paused; to let it continue:');
+    expect(messages[0]).toContain('/workflow approve holder-r');
+    expect(messages[0]).toContain('/workflow reject holder-r');
+  });
+
+  it('says so again when another run takes the checkout while it waits', async () => {
+    let first: Status = 'running';
+    const { messages, store } = await startHeld({
+      holders: [{ id: 'first-holder' }, { id: 'second-holder' }],
+      status: id =>
+        id === 'first-holder' ? first : id === 'second-holder' ? 'completed' : 'pending',
+      onPoll: () => {
+        first = 'completed';
+      },
+    });
+    expect(messages.filter(message => message.startsWith('⏳'))).toEqual([
+      expect.stringContaining('first-holder'),
+      expect.stringContaining('second-holder'),
+    ]);
+    expect(store.updateWorkflowRunMetadataIfPending).toHaveBeenCalledTimes(2);
+  });
+
+  it('a waiting start that is cancelled ends without running', async () => {
+    let own: Status = 'pending';
+    const { result } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      status: id => (id === 'holder-run' ? 'running' : own),
+      onPoll: poll => {
+        if (poll === 2) own = 'cancelled';
+      },
+    });
+    // The claim the cancel sends it back to finds the run no longer pending.
+    expect(result.success).toBe(false);
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['at once', [{ id: 'own-run', heldByCaller: true }], 0],
+    [
+      'when the holder becomes an ancestor while it waits',
+      [{ id: 'unrelated-run' }, { id: 'ancestor-run', heldByCaller: true }],
+      1,
+    ],
+  ])(
+    "refuses a start that would wait for its caller's own run, %s",
+    async (_case, holders, polls) => {
+      const holder = holders.at(-1)?.id;
+      const { result, sleeps } = await startHeld({
+        holders,
+        // The unrelated holder ends after one poll.
+        status: id =>
+          id === 'unrelated-run' ? 'completed' : id === 'starting-run' ? 'pending' : 'running',
+        options: { callerRunId: 'caller-run' },
+      });
+      if (result.success || !('error' in result)) throw new Error('Expected a refusal');
+      expect(result.error).toContain(`Run ${holder},`);
+      expect(result.error).toContain('--detach');
+      expect(sleeps).toHaveLength(polls);
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+    }
+  );
 });

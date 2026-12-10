@@ -128,13 +128,18 @@ export function matchesAttentionLabels(
   );
 }
 
-/** True when an item is in the query's scope (`no_waker`: every one) and carries its labels. */
+/**
+ * True when an item is in the query's scope and carries its labels. An install's own items
+ * (`no_waker`, `unread_trigger_files`) are in every scope: they are about no one project.
+ */
 export function inQuery(
   item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
   query: AttentionQueueQuery
 ): boolean {
   return (
-    (item.kind === 'no_waker' || isInAttentionScope(item.project, query.scope)) &&
+    (item.kind === 'no_waker' ||
+      item.kind === 'unread_trigger_files' ||
+      isInAttentionScope(item.project, query.scope)) &&
     matchesAttentionLabels(item, query.labels)
   );
 }

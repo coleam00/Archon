@@ -4,7 +4,7 @@ import { AttentionAnswerForm } from './AttentionAnswerPanel';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import type { ItemAsk, RunsAttention } from '../primitives/run';
+import { runDetailPath, type ItemAsk, type RunsAttention } from '../primitives/run';
 
 /** An ask this console answered in this browser session, kept to show it as answered. */
 export interface AnsweredAsk {
@@ -23,7 +23,7 @@ export interface ItemAsks {
   /** Open asks no run holds, in the order the list returns them. */
   asks: ItemAsk[];
   /** What else waits: a board card counts it with the item's asks. */
-  others: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries'>;
+  others: Pick<RunsAttention, 'runs' | 'stuck' | 'entries'>;
   /** Asks answered here this session, kept until their item is dismissed. */
   answered: AnsweredAsk[];
   answerRefusals: RunsAttention['answerRefusals'];
@@ -36,7 +36,7 @@ export interface ItemAsks {
 /** Nothing left on any item. */
 export const NO_ITEM_ASKS: ItemAsks = {
   asks: [],
-  others: { runs: [], ownerLost: [], entries: [] },
+  others: { runs: [], stuck: [], entries: [] },
   answered: [],
   answerRefusals: {},
   itemIds: new Set(),
@@ -143,7 +143,7 @@ function AskedIn({ ask }: { ask: ItemAsk }): ReactElement | null {
   return (
     <p className="mt-1 text-console-11 text-text-tertiary">
       Asked by{' '}
-      <Link className="underline" to={`/console/r/${ask.askedIn.runId}`}>
+      <Link className="underline" to={runDetailPath({ id: ask.askedIn.runId, projectId: null })}>
         {ask.askedIn.workflow}
       </Link>
     </p>

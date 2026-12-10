@@ -1,4 +1,5 @@
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { reusableCheckouts } from '@archon/workflows/checkout-keys';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import {
   CHECKOUT_HANDOFF_METADATA_KEY,
@@ -53,7 +54,7 @@ import { createWorkflowOperations } from '../operations/workflow-operations';
 import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
-import { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../services/run-live-owner';
+import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
 
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
@@ -155,10 +156,6 @@ export async function createFileWorkflowHost(
             })
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
-      findCodebaseByName: async name =>
-        (await readPublicCodebases())
-          .filter(row => row.name === name)
-          .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())[0] ?? null,
       findCodebaseByRepoUrl: async url => {
         const rows = await readPublicCodebases();
         return rows.find(row => row.repository_url === url) ?? findRemoteOwner(rows, url);
@@ -212,6 +209,13 @@ export async function createFileWorkflowHost(
       getUserById: async id => {
         await recoverBeforeRead(root);
         const row = (await users()).find(row => row.id === id);
+        return row ? userRowSchema.parse(row) : null;
+      },
+      findUserByPlatformIdentity: async (platform, id) => {
+        await recoverBeforeRead(root);
+        const row = (await users()).find(
+          row => row.platform === platform && row.platform_user_id === id
+        );
         return row ? userRowSchema.parse(row) : null;
       },
       findOrCreateUserByPlatformIdentity: (platform, id, displayName) =>
@@ -357,13 +361,7 @@ export async function createFileWorkflowHost(
       getCodebase: id => records.codebases.getCodebase(id),
       resourceCapacity: async resource => (await loadResourceCapacities()).get(resource),
       listReusableCheckouts: async () =>
-        (await environments())
-          .filter(row => row.status === 'active' && row.workflow_type === 'task')
-          .map(row => ({
-            codebaseId: row.codebase_id,
-            branch: row.workflow_id,
-            workingPath: row.working_path,
-          })),
+        reusableCheckouts((await environments()).filter(row => row.status === 'active')),
       isCheckoutReleased: async (run, path) => {
         const matching = (await environments()).filter(
           row =>
@@ -402,7 +400,7 @@ export async function createFileWorkflowHost(
       getUserRole: async () => undefined,
       requestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: async (run, isolation) =>
         (await import('../services/cleanup/run-worktree')).reclaimRunWorktree(
           run,

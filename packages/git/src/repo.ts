@@ -1,25 +1,14 @@
 import { GitFailure } from './errors';
 import { gitCredentialOptions, sanitizeGitError } from './credentials';
-import { inspectRemoteBranches, ConfiguredBaseBranchNotFoundError } from './remote-branches';
+import { inspectRemoteBranch, ConfiguredBaseBranchNotFoundError } from './remote-branches';
 import { existsSync } from 'fs';
-import {
-  readdir,
-  open,
-  readFile,
-  realpath,
-  rename,
-  stat,
-  lstat,
-  unlink,
-  appendFile,
-} from 'fs/promises';
-import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { readdir } from 'fs/promises';
+import { join } from 'path';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import { getDefaultBranch } from './branch';
-import { parseGitRemote } from '@archon/paths/git-remote';
+import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
   BranchName,
@@ -120,28 +109,36 @@ export async function listChildRepos(rootPath: string): Promise<string[]> {
 }
 
 /**
- * Detect the default remote name for a repository.
- *
- * Resolution order:
- *   1. 'origin' — if it exists (standard Git convention)
- *   2. The sole remote — if only one is configured
- *   3. null — ambiguous (multiple non-origin remotes) or no remotes at all
- *
- * Callers can override via `worktree.remote` in `.archon/config.yaml`.
- * Git errors (not a repo, permission denied) propagate — a null return
- * always means "no unambiguous remote", never a swallowed failure.
+ * Which remote a repository's work reads from when none is configured: `origin` when it
+ * exists (standard Git convention), else the sole remote; `none` when it has no remote, and
+ * `ambiguous` when several non-origin remotes leave the choice to `worktree.remote`.
+ * Git errors (not a repo, permission denied) propagate.
  */
-export async function getDefaultRemote(repoPath: RepoPath): Promise<string | null> {
+export type RemoteChoice =
+  | { kind: 'remote'; name: string }
+  | { kind: 'none' }
+  | { kind: 'ambiguous'; remotes: string[] };
+
+export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
   // Split on LF or CRLF (Windows git) and trim each entry defensively
   const remotes = stdout
     .split(/\r?\n/)
     .map(r => r.trim())
     .filter(r => r.length > 0);
-  if (remotes.length === 0) return null;
-  if (remotes.includes('origin')) return 'origin';
-  if (remotes.length === 1) return remotes[0];
-  return null;
+  if (remotes.length === 0) return { kind: 'none' };
+  if (remotes.includes('origin')) return { kind: 'remote', name: 'origin' };
+  if (remotes.length === 1) return { kind: 'remote', name: remotes[0] };
+  return { kind: 'ambiguous', remotes };
+}
+
+/**
+ * The default remote's name, or null when `chooseRemote` finds none or an ambiguous set.
+ * Callers can override via `worktree.remote` in `.archon/config.yaml`.
+ */
+export async function getDefaultRemote(repoPath: RepoPath): Promise<string | null> {
+  const choice = await chooseRemote(repoPath);
+  return choice.kind === 'remote' ? choice.name : null;
 }
 
 /**
@@ -264,19 +261,17 @@ async function fetchWorkspaceBranch(
   } catch (error) {
     const err = error as Error;
     if (baseBranch) {
-      const inspection = await inspectRemoteBranches({
-        kind: 'local',
-        repoPath: workspacePath,
-        remote,
-        env,
-      }).catch((inspectionError: unknown) => {
+      const inspection = await inspectRemoteBranch(
+        { kind: 'local', repoPath: workspacePath, remote, env },
+        baseBranch
+      ).catch((inspectionError: unknown) => {
         getLog().warn(
           { err: inspectionError, workspacePath, remote },
           'workspace.fetch_failure_inspection_failed'
         );
         return null;
       });
-      if (inspection?.status === 'available' && !inspection.branches.includes(baseBranch)) {
+      if (inspection?.status === 'available' && !inspection.exists) {
         throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
       }
     }
@@ -425,7 +420,11 @@ function normalizeCloneSource(url: string): string {
   // A `git@` remote is cloned over HTTPS, where forge credentials apply. Any other
   // SSH user is a deliberate login, so that remote stays SSH.
   const parsed = parseGitRemote(url);
-  if (parsed.ok && parsed.remote.form === 'scp' && parsed.remote.sshUser !== undefined) {
+  if (
+    parsed.kind === 'git' &&
+    parsed.remote.form === 'scp' &&
+    parsed.remote.sshUser !== undefined
+  ) {
     const { sshUser, host, path } = parsed.remote;
     return sshUser === 'git' ? `https://${host}/${path}` : url;
   }
@@ -445,6 +444,12 @@ function normalizeCloneSource(url: string): string {
 export function validateCloneUrl(
   url: string
 ): { ok: true; url: string; httpUrl: URL | null } | { ok: false; error: string } {
+  if (isMaskedRemote(url)) {
+    return {
+      ok: false,
+      error: 'Repository URL has its credentials hidden as ***. Enter the original URL',
+    };
+  }
   const cloneSource = normalizeCloneSource(url);
   if (!/^\s*https?:/i.test(cloneSource)) {
     return { ok: true, url: cloneSource, httpUrl: null };
@@ -532,8 +537,9 @@ export async function cloneRepository(
     return { ok: true, value: undefined };
   } catch (error) {
     const sanitizedMessage = sanitizeGitError(error, options?.credentials);
+    const shownUrl = maskRemoteCredentials(cloneUrl);
     getLog().error(
-      { url: cloneUrl, targetPath, errorMessage: sanitizedMessage },
+      { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
     // GitHub over SSH prints this before the generic "Could not read from remote
@@ -542,9 +548,9 @@ export async function cloneRepository(
     const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
       ? 'missing'
       : reportedCause(error);
-    if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: cloneUrl } };
+    if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
-      return { ok: false, error: { code: 'permission_denied', path: cloneUrl } };
+      return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: targetPath } };
     return { ok: false, error: { code: 'unknown', message: sanitizedMessage } };
   }
@@ -597,181 +603,4 @@ export async function syncRepository(
   }
 
   return { ok: true, value: undefined };
-}
-
-async function editSafeDirectory(
-  configPath: string,
-  path: RepoPath,
-  grant: boolean
-): Promise<void> {
-  const config = await realpath(configPath);
-  const lockPath = `${config}.lock`;
-  // Use Git's writer lock and publish only the finished edit. Readers retain
-  // their accepted trust even if a repair fails after removing the old entry.
-  const lock = await open(lockPath, 'wx', 0o600);
-  let published = false;
-  let closed = false;
-  try {
-    await lock.chmod((await stat(config)).mode);
-    await lock.writeFile(await readFile(config));
-    await lock.close();
-    closed = true;
-    try {
-      await execFileAsync(
-        'git',
-        ['config', '--file', lockPath, '--fixed-value', '--unset-all', 'safe.directory', path],
-        { timeout: 10000 }
-      );
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 5)) throw error;
-    }
-    if (grant) {
-      // Git writes into the last matching section, after any included resets.
-      await appendFile(lockPath, '\n[safe]\n');
-      await execFileAsync(
-        'git',
-        [
-          'config',
-          '--file',
-          lockPath,
-          '--fixed-value',
-          '--replace-all',
-          'safe.directory',
-          path,
-          path,
-        ],
-        { timeout: 10000 }
-      );
-    }
-    await rename(lockPath, config);
-    published = true;
-  } finally {
-    if (!closed) {
-      try {
-        await lock.close();
-      } catch (err) {
-        getLog().error({ err, lockPath }, 'safe_directory_lock_close_failed');
-      }
-    }
-    if (!published) {
-      try {
-        await unlink(lockPath);
-      } catch (err) {
-        getLog().error({ err, lockPath }, 'safe_directory_lock_cleanup_failed');
-      }
-    }
-  }
-}
-
-/**
- * Whether `path` does not exist yet and git will treat it as owned by the user
- * running it once that user creates it, so git never reads safe.directory there.
- * Judged by the nearest existing ancestor, followed through symlinks to the
- * filesystem the path will live on, so a checkout inside another user's tree (a
- * bind mount) keeps its grant. An existing path keeps the grant: git also checks
- * the owner of its `.git` entry and gitdir. Follows git's POSIX check, including
- * GIT_TEST_ASSUME_DIFFERENT_OWNER. Root and Windows always keep the grant: git
- * judges sudo callers by SUDO_UID, and compares owner SIDs on Windows.
- */
-async function newPathOwnedByCurrentUser(path: string): Promise<boolean> {
-  const euid = process.geteuid?.();
-  if (euid === undefined || euid === 0 || process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER) {
-    return false;
-  }
-  const isMissing = (error: unknown): boolean =>
-    error instanceof Error && 'code' in error && error.code === 'ENOENT';
-  try {
-    await lstat(path);
-    return false;
-  } catch (error) {
-    if (!isMissing(error)) return false;
-  }
-  for (let candidate = dirname(path); ; candidate = dirname(candidate)) {
-    try {
-      return (await stat(candidate)).uid === euid;
-    } catch (error) {
-      // An unreadable path keeps the grant: ownership is unknown, so write as before.
-      if (!isMissing(error) || dirname(candidate) === candidate) return false;
-    }
-  }
-}
-
-async function readGlobalSafeDirectories(): Promise<{ source: string; value: string }[]> {
-  let fields: string[];
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      [
-        'config',
-        '--includes',
-        '--show-scope',
-        '--show-origin',
-        '--null',
-        '--get-all',
-        'safe.directory',
-      ],
-      { timeout: 10000 }
-    );
-    fields = stdout.split('\0').slice(0, -1);
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 1)) throw error;
-    fields = [];
-  }
-  const entries: { source: string; value: string }[] = [];
-  for (let i = 0; i < fields.length; i += 3) {
-    if (fields[i] === 'global') {
-      entries.push({ source: fields[i + 1].slice('file:'.length), value: fields[i + 2] });
-    }
-  }
-  return entries;
-}
-
-/**
- * Add a directory to git's global safe.directory config when git will need it.
- * Skipping new paths this user will own keeps concurrent setups off the global
- * config lock. Where they still meet (Windows, root, another owner), a setup waits
- * out the other writer's config lock, bounded, and never removes it; each attempt
- * reads the config again, so a grant another writer published is seen and kept.
- * Grants persist after setup failure: revocation could remove trust that a
- * concurrent setup accepted for the same path.
- * Uses execFileAsync (no shell interpolation) for safety.
- */
-export async function addSafeDirectory(path: RepoPath): Promise<void> {
-  if (await newPathOwnedByCurrentUser(path)) return;
-  try {
-    await waitOutGitLocks(() => grantSafeDirectory(path), {
-      event: 'add_safe_directory',
-      path,
-    });
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, path }, 'add_safe_directory_failed');
-    throw new Error(`Failed to add safe directory '${path}': ${err.message}`, { cause: err });
-  }
-}
-
-async function grantSafeDirectory(path: RepoPath): Promise<void> {
-  const entries = await readGlobalSafeDirectories();
-  const values = entries.map(entry => entry.value);
-  const grants = entries.filter(entry => entry.value === path);
-  if (grants.length === 1 && values.indexOf(path) > values.lastIndexOf('')) return;
-  if (grants.length === 0 && !values.includes('')) {
-    await execFileAsync(
-      'git',
-      ['config', '--global', '--fixed-value', '--replace-all', 'safe.directory', path, path],
-      { timeout: 10000 }
-    );
-    return;
-  }
-  const home = process.env.HOME || homedir();
-  const homeConfig = join(home, '.gitconfig');
-  const xdgConfig = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'git/config');
-  const target = await realpath(
-    process.env.GIT_CONFIG_GLOBAL ?? (existsSync(homeConfig) ? homeConfig : xdgConfig)
-  );
-  // Publish effective trust before removing duplicate grants in earlier sources.
-  await editSafeDirectory(target, path, true);
-  for (const source of new Set(grants.map(entry => entry.source))) {
-    if ((await realpath(source)) !== target) await editSafeDirectory(source, path, false);
-  }
 }

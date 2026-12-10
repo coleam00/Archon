@@ -4,7 +4,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import type { RunEvent, TextEvent } from '../primitives/event';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 
 interface ApprovalContextProps {
   run: Run;
@@ -41,17 +41,10 @@ function previewOf(content: string): { text: string; truncated: boolean } {
  * If the cache already has detail (because the user opened the run recently)
  * this is zero-cost. Otherwise: one fetch per visible paused card, which is
  * acceptable at typical cardinality (0-2 paused runs at once).
- *
- * Demo runs (id prefix `demo-`) render a synthetic example so the preview UI
- * demonstrates the pattern without hitting the backend.
  */
 export function ApprovalContext({ run }: ApprovalContextProps): ReactElement | null {
   const [expanded, setExpanded] = useState(false);
-  const isDemo = run.id.startsWith('demo-');
-
-  const { data } = useEntity<RunDetailView>(K.run(run.id), () =>
-    isDemo ? Promise.resolve({ run: null, events: demoEventsFor(run) }) : skill.getRun(run.id)
-  );
+  const { data } = useEntity<RunDetailView>(K.run(run.id), () => skill.getRun(run.id));
 
   const lastText = useMemo<TextEvent | null>(() => {
     const events = data?.events ?? [];
@@ -73,9 +66,9 @@ export function ApprovalContext({ run }: ApprovalContextProps): ReactElement | n
         <span className="text-console-10 font-semibold uppercase tracking-console-label-wide text-text-tertiary">
           What the agent is asking
         </span>
-        {run.projectId !== null && !isDemo ? (
+        {run.projectId !== null ? (
           <Link
-            to={`/console/p/${run.projectId}/r/${run.id}`}
+            to={runDetailPath(run)}
             className="text-console-11 text-text-tertiary transition-colors hover:text-text-primary"
             onClick={e => {
               e.stopPropagation();
@@ -101,51 +94,5 @@ export function ApprovalContext({ run }: ApprovalContextProps): ReactElement | n
         </button>
       ) : null}
     </div>
-  );
-}
-
-/** Synthetic last-agent-message for demo runs so preview UIs work. */
-function demoEventsFor(run: Run): RunEvent[] {
-  const now = Date.now();
-  const text = synthFor(run);
-  return [
-    {
-      id: `${run.id}-demo-text`,
-      runId: run.id,
-      kind: 'text',
-      nodeId: run.approval?.nodeId ?? null,
-      timestamp: new Date(now - 60_000).toISOString(),
-      content: text,
-    },
-  ];
-}
-
-function synthFor(run: Run): string {
-  if (run.workflow.includes('prd') || run.workflow === 'plan') {
-    return [
-      '## Foundation Questions',
-      '',
-      "Here's what I understand so far — now please answer these so I can shape the research phase:",
-      '',
-      '1. **Who** has this problem? Be specific — not just "users" but what type of person/role?',
-      '2. **What** problem are they facing? Describe the observable pain, not the assumed need.',
-      "3. **Why** can't they solve it today? What alternatives exist and why do they fail?",
-      '4. **Why now?** What changed that makes this worth building?',
-      '5. **How** will you know if you solved it? What would success look like?',
-    ].join('\n');
-  }
-  if (run.workflow === 'review') {
-    return [
-      "I've walked the diff end-to-end against the plan. Overall the implementation tracks.",
-      '',
-      'Before I open the PR I need your sign-off on two things:',
-      '',
-      '- The `listWorktrees` selector joins on `working_path` (brittle until the backend exposes `bound_run_id`) — OK to ship as-is and revisit, or block on the backend change?',
-      '- Tests cover the happy path but not the stale-env cleanup branch — should I add coverage before PR, or file a follow-up issue?',
-    ].join('\n');
-  }
-  return (
-    run.approval?.message ??
-    'The agent is waiting for your input. Open the full run to see the conversation.'
   );
 }

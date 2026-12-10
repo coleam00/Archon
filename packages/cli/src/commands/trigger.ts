@@ -6,10 +6,12 @@ import { resolve } from 'node:path';
 import {
   drainResourceStartHost,
   findOrRegisterCodebase,
-  isPreparationStageFailure,
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
+import { checkoutHeldText } from '@archon/workflows/attention-text';
+import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -19,10 +21,11 @@ import {
   awaitingExecution,
   SourceReceiptDigestConflictError,
   type AwaitingExecution,
+  type HeldStart,
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
+import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
 import {
-  describeInstallHold,
   mappedItemKey,
   RUN_SOURCE_ACTOR,
   requestingRun,
@@ -45,14 +48,14 @@ import {
   DETACHED_RUN_OWNER_ENV,
 } from '../utils/detached-run-control';
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
-import { addTriggerFile } from '../triggers/add-trigger-file';
+import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { fireConfig } from '../triggers/fire-binding-check';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
-import { scheduleTimer } from './trigger-schedule';
+import { assertKnownRunAsUser, scheduleTimer } from './trigger-schedule';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -66,20 +69,17 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
 }
 
-async function assertKnownRunAsUser(host: WorkflowHost, config: TriggerConfig): Promise<void> {
-  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
-    throw new Error('Trigger binding names an unknown run-as user.');
-}
-
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  fired?: { receiptId: string; source: BindingSource }
 ): Promise<void> {
   return drainResourceStartHost({
     ...host,
     hostId,
     startAdmitted: requestId => dispatch(requestId, hostId),
+    fired,
   });
 }
 
@@ -88,6 +88,7 @@ type TriggerOptions = FireFlagOptions & {
   owner?: string;
   yes?: boolean;
   limit?: string;
+  requireBindings?: boolean;
 };
 
 /**
@@ -112,15 +113,15 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * And `refusedBindings`: its bindings whose preparation failed or was refused, each with
  * the failed boundary, the typed `refusal` its row recorded (null when none reads), and, for
  * a refusal of the pack's forge needs, the reasons and remedies.
- * `hold` is the install hold when the receipt has a start it keeps (a binding not yet
- * prepared, or a queued request), else null. `runLimit` is the run limit while one of the
+ * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
+ * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
  * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
   const receipts = await host.deps.store.listStartReceipts(
     options.limit === undefined ? undefined : Number(options.limit)
   );
-  const hold = await host.deps.store.getInstallHold();
+  const held = await host.deps.store.listHeldStarts();
   const runLimit = await host.deps.store.getRunLimit();
   await writeJsonLine(
     await Promise.all(
@@ -138,7 +139,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
               forgeRefusal,
               refusal: refusal ?? null,
             })),
-          hold: hold && bindings.some(heldBinding) ? hold : null,
+          holds: receiptHolds(held, receipt.id, bindings),
           // The limit is read before the receipt, so a start a drain admitted in between is
           // still in `waiting`; only one that is still queued waits for it.
           runLimit: bindings.some(
@@ -153,12 +154,26 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
   );
 }
 
-function heldBinding(binding: StartBindingInspection): boolean {
-  return (
-    binding.status === 'pending' ||
-    binding.status === 'failed' ||
-    binding.requestStatus === 'queued'
-  );
+/** The holds that keep the receipt's waiting starts, each once. */
+function receiptHolds(
+  held: readonly HeldStart[],
+  receiptId: string,
+  bindings: readonly StartBindingInspection[]
+): Hold[] {
+  const holds = new Map<string, Hold>();
+  for (const start of held) {
+    const ours =
+      start.kind === 'trigger'
+        ? start.receiptId === receiptId &&
+          bindings.some(binding => binding.bindingId === start.bindingId)
+        : bindings.some(
+            binding =>
+              binding.requestStatus === 'queued' &&
+              binding.disposition?.requestId === start.requestId
+          );
+    if (ours) for (const hold of start.holds) holds.set(hold.id, hold);
+  }
+  return [...holds.values()];
 }
 
 async function receiptAwaitingExecution(
@@ -359,7 +374,9 @@ async function triggerFire(
         );
       throw error;
     });
-  await drainReceipt(host, receipt.receiptId, dispatch);
+  // A replay keeps the binding of its first acceptance, which this file may not have made.
+  const source = receipt.replay ? undefined : firedSource({ file: bindingFile, ...config });
+  await drainReceipt(host, receipt.receiptId, dispatch, source);
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }
@@ -411,21 +428,24 @@ async function awaitOthersPreparation(
   }
 }
 
-/** The fired receipt, with the install hold when it keeps one of the receipt's starts. */
+/** The fired receipt, with the holds that keep its starts. */
 async function writeFiredReceipt(host: WorkflowHost, receiptId: string): Promise<void> {
   const retained = await host.deps.store.getStartReceipt(receiptId);
-  const hold = await host.deps.store.getInstallHold();
-  // A replayed delivery admitted before the hold has nothing held.
-  const held = hold && retained?.bindings.some(heldBinding) ? hold : null;
-  if (held)
+  // A replayed delivery admitted before a hold has nothing held.
+  const holds = receiptHolds(
+    await host.deps.store.listHeldStarts(),
+    receiptId,
+    retained?.bindings ?? []
+  );
+  if (holds.length > 0)
     process.stderr.write(
-      `New runs are held on this install (${describeInstallHold(held)}); this start waits until the hold is lifted.\n`
+      `This start is held by ${describeHolds(holds)}; it waits until no hold keeps it.\n`
     );
   for (const binding of retained?.bindings ?? []) {
     const note = admittedStartNote(binding.disposition);
     if (note) process.stderr.write(`${note}\n`);
   }
-  await writeJsonLine(retained && { ...retained, hold: held });
+  await writeJsonLine(retained && { ...retained, holds });
 }
 
 /**
@@ -446,7 +466,8 @@ function admittedStartNote(disposition: StartBindingInspection['disposition']): 
 async function drainReceipt(
   host: WorkflowHost,
   receiptId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  source?: BindingSource
 ): Promise<void> {
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
@@ -456,7 +477,8 @@ async function drainReceipt(
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;
     });
-    for (const hostId of new Set(hostIds)) await drainHost(host, hostId, dispatch);
+    for (const hostId of new Set(hostIds))
+      await drainHost(host, hostId, dispatch, source && { receiptId, source });
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(
@@ -485,16 +507,14 @@ async function triggerDrain(
   dispatch: TriggerDispatch
 ): Promise<void> {
   if (!options.host) throw new Error('Usage: archon trigger drain --host <configured-host>');
-  const hold = await host.deps.store.getInstallHold();
-  if (hold) {
+  const { holds } = await host.deps.store.listHolds();
+  // A start a hold keeps is not admitted; the drain starts the rest.
+  if (holds.length > 0)
     process.stderr.write(
-      `New runs are held on this install (${describeInstallHold(hold)}); nothing was drained. Run archon hold lift to start what it keeps.\n`
+      `Holds are set (${describeHolds(holds)}); the drain starts only what no hold keeps. See archon hold list.\n`
     );
-    await writeJsonLine({ hostId: options.host, drained: false, hold });
-    return;
-  }
   await drainHost(host, options.host, dispatch);
-  await writeJsonLine({ hostId: options.host, drained: true, hold: null });
+  await writeJsonLine({ hostId: options.host, drained: true, holds });
 }
 
 async function triggerExecute(
@@ -556,24 +576,6 @@ async function inspectedRun(host: WorkflowHost, runId: string) {
     : null;
 }
 
-/**
- * The at-limit start a refused binding requested, as its own receipt stands now: pending,
- * preparing, complete (with its request and run) or rejected (with why).
- */
-async function atLimitStanding(
-  host: WorkflowHost,
-  atLimit: { receiptId: string; workflow: string }
-) {
-  const binding = (await host.deps.store.getStartReceipt(atLimit.receiptId))?.bindings[0];
-  return {
-    ...atLimit,
-    status: binding?.status ?? null,
-    error: binding?.error ?? null,
-    requestStatus: binding?.requestStatus ?? null,
-    runId: binding?.disposition?.status === 'admitted' ? binding.disposition.runId : null,
-  };
-}
-
 async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void> {
   if (!args[0]) throw new Error('Usage: archon trigger inspect <receipt-or-request-id>');
   const value =
@@ -586,8 +588,8 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
       bindings: await Promise.all(
         value.bindings.map(async binding => ({
           ...binding,
-          ...(binding.refusal?.atLimit
-            ? { atLimit: await atLimitStanding(host, binding.refusal.atLimit) }
+          ...(binding.refusal?.checkoutHeld
+            ? { refusedBecause: checkoutHeldText(binding.refusal.checkoutHeld) }
             : {}),
           run:
             binding.disposition?.status === 'admitted'
@@ -607,6 +609,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   await writeJsonLine({
     ...value,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
+    usageLimit: await heldForUsageLimit(host, value),
     run: runId
       ? {
           ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
@@ -637,6 +640,20 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
         }
       : null,
   });
+}
+
+/** The usage limit holding a queued start in its next drain (`listUsageLimitedStarts`), or null. */
+async function heldForUsageLimit(
+  host: WorkflowHost,
+  request: { id: string; status: string }
+): Promise<{ provider: string; resetAt: string; runId: string } | null> {
+  if (request.status !== 'queued') return null;
+  const held = (await host.deps.store.listUsageLimitedStarts()).find(
+    start => start.requestId === request.id
+  );
+  if (!held) return null;
+  const { provider, resumeAt, runId } = held.usageLimit;
+  return { provider, resetAt: resumeAt, runId };
 }
 
 async function recoverTriggerPreparation(
@@ -706,6 +723,13 @@ async function addTrigger(args: string[]): Promise<void> {
   await writeJsonLine({ added: await addTriggerFile(resolve(file), getTriggersPath()) });
 }
 
+async function removeTrigger(args: string[]): Promise<void> {
+  const [id, ...rest] = args;
+  if (id === undefined || rest.length > 0)
+    throw new Error('Usage: archon trigger remove <binding-id>');
+  await writeJsonLine({ removed: await removeTriggerFile(id, getTriggersPath()) });
+}
+
 export interface TriggerDependencies {
   /** Hands an admitted request to its executor; by default `trigger execute` in this process. */
   dispatch?: TriggerDispatch;
@@ -717,13 +741,17 @@ export interface TriggerDependencies {
   preparationWait?: PreparationWait;
 }
 
+/**
+ * Runs one `archon trigger` action. `check` returns its exit status after printing its report;
+ * every other action returns nothing and throws on failure.
+ */
 export async function triggerCommand(
   host: WorkflowHost,
   action: string | undefined,
   args: string[],
   options: TriggerOptions,
   dependencies: TriggerDependencies = {}
-): Promise<void> {
+): Promise<number | void> {
   const dispatch: TriggerDispatch =
     dependencies.dispatch ??
     (async (requestId, hostId) => {
@@ -738,8 +766,12 @@ export async function triggerCommand(
       return triggerList(host, options);
     case 'add':
       return addTrigger(args);
+    case 'remove':
+      return removeTrigger(args);
     case 'check':
-      return checkTriggers(host, dependencies.schedules ?? {});
+      return checkTriggers(host, dependencies.schedules ?? {}, {
+        requireBindings: options.requireBindings === true,
+      });
     case 'fire':
       return triggerFire(
         host,
@@ -762,7 +794,7 @@ export async function triggerCommand(
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:
       throw new Error(
-        'Usage: archon trigger <fire|drain|execute|list|add|check|inspect|withdraw|recover-preparation|schedule|whoami>'
+        'Usage: archon trigger <fire|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
       );
   }
 }

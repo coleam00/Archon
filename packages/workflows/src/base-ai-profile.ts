@@ -1,10 +1,16 @@
 /**
  * The AI profile a start resolves model refs against, before its own `--model` overrides:
  * file config, then the user's stored AI preferences, then the run's config layer. Run,
- * dry run, chat and validation all build it here.
+ * dry run, chat, validation and doctor all build it here.
  */
 import { createLogger } from '@archon/paths';
-import { buildAiProfile, isTierName, unusableExcept } from './model-validation';
+import {
+  ALIAS_NAME_RULE,
+  buildAiProfile,
+  isTierName,
+  TIER_NAMES,
+  unusableExcept,
+} from './model-validation';
 import type { RawAliasesConfig, RawTiersConfig, ResolvedAiProfile } from './schemas/model-binding';
 import type { WorkflowRunConfigLayer } from './schemas/run-config';
 
@@ -17,6 +23,8 @@ export interface UserAiPrefsLayer {
   defaultProvider?: string;
   /** Why a stored tier or alias cannot be used, by name. Only a lookup of that name refuses. */
   unusable?: Readonly<Record<string, UserAiPrefsError>>;
+  /** Why the stored default cannot be used; `defaultProvider` is then absent. */
+  unusableDefault?: UserAiPrefsError;
 }
 
 type StoredPart = 'tiers' | 'aliases' | 'default provider or model';
@@ -37,6 +45,15 @@ const PROBLEM_FIXES: Record<'unreadable' | StoredPart, string> = {
     'Set it again with `archon ai default <provider> [<model>] --scope user`.',
 };
 
+/**
+ * The rule a stored part breaks, stated without the stored key: an invalid key may be a
+ * value typed in the wrong place, so no stored key reaches this message or the log. The
+ * repair command the fix names prints the names it removes.
+ */
+const PART_RULES: Partial<Record<StoredPart, string>> = {
+  aliases: ` ${ALIAS_NAME_RULE}, and each alias names a provider and a model.`,
+};
+
 function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: string } {
   if (kind === 'unreadable') {
     return {
@@ -46,7 +63,7 @@ function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: stri
   }
   if (typeof kind === 'string') {
     return {
-      problem: `Your stored AI preferences are not valid: ${kind}.`,
+      problem: `Your stored AI preferences are not valid: ${kind}.${PART_RULES[kind] ?? ''}`,
       fix: PROBLEM_FIXES[kind],
     };
   }
@@ -67,7 +84,10 @@ export class UserAiPrefsError extends Error {
   readonly problem: string;
   readonly fix: string;
 
-  constructor(kind: UserAiPrefsProblem, cause: unknown) {
+  constructor(
+    readonly kind: UserAiPrefsProblem,
+    cause: unknown
+  ) {
     const { problem, fix } = describeProblem(kind);
     super(`${problem} ${fix}`, { cause });
     this.name = 'UserAiPrefsError';
@@ -81,7 +101,7 @@ export class UserAiPrefsError extends Error {
  * resolves through them still runs; {@link buildBaseAiProfile} carries it to the lookup.
  */
 export async function readUserAiPrefs<Prefs extends UserAiPrefsLayer>(
-  read: () => Promise<Prefs>
+  read: () => Promise<Prefs | UserAiPrefsError>
 ): Promise<Prefs | UserAiPrefsError> {
   try {
     return await read();
@@ -107,8 +127,12 @@ export function buildBaseAiProfile(
       userPrefsError: userPrefs,
     };
   }
+  // A run layer's assistant replaces the user's default, usable or not.
+  const unusableDefault = runLayer?.assistant === undefined ? userPrefs.unusableDefault : undefined;
   const profile = buildAiProfile(
-    runLayer?.assistant ?? userPrefs.defaultProvider ?? config.assistant,
+    unusableDefault
+      ? undefined
+      : (runLayer?.assistant ?? userPrefs.defaultProvider ?? config.assistant),
     {
       repoTiers: config.tiers,
       repoAliases: config.aliases,
@@ -119,6 +143,23 @@ export function buildBaseAiProfile(
   );
   return {
     ...profile,
-    ...unusableExcept(userPrefs.unusable, { ...runLayer?.tiers, ...runLayer?.aliases }),
+    ...unusableExcept(
+      { ...userPrefs.unusable, ...tiersLeftToDefault(profile, unusableDefault) },
+      { ...runLayer?.tiers, ...runLayer?.aliases }
+    ),
   };
+}
+
+/** The default provider binds each tier no layer names, so those need a usable default. */
+function tiersLeftToDefault(
+  profile: ResolvedAiProfile,
+  unusableDefault: UserAiPrefsError | undefined
+): Record<string, UserAiPrefsError> {
+  if (!unusableDefault) return {};
+  return Object.fromEntries(
+    TIER_NAMES.filter(tier => !Object.hasOwn(profile.aliases, tier)).map(tier => [
+      tier,
+      unusableDefault,
+    ])
+  );
 }

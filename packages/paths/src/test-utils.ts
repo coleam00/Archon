@@ -4,10 +4,14 @@
  * This module is test-only. Nothing in `src/` imports it; it lives here because
  * `@archon/paths` is the one package every consumer of these helpers already depends on.
  */
-import { afterEach, beforeEach, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
+import { format } from 'node:util';
 import pino from 'pino';
-import { rootLogger, setLogSink } from './logger';
+import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
+import { type LogDestination, rootLogger, setLogSink } from './logger';
+import { NETWORK_GUARD_ENV } from './network-guard';
 
 /**
  * The default per-test budget on every platform: `bun test` runs there with `--timeout` set to this
@@ -166,7 +170,11 @@ export function captureStubLogOutput(
   logger: Record<(typeof STUB_LOG_LEVELS)[number], (...args: never[]) => unknown>
 ): { output(): string; restore(): void } {
   const lines: string[] = [];
-  setLogSink(line => lines.push(line));
+  // Lines still reach the sink this one replaces, so an enclosing `captureOutput` sees them.
+  const previousSink = setLogSink((line, destination) => {
+    lines.push(line);
+    previousSink?.(line, destination);
+  });
   const realLog = rootLogger.child({}, { level: 'trace' });
   const spies = STUB_LOG_LEVELS.map(level =>
     spyOn(logger, level).mockImplementation(((...args: unknown[]) => {
@@ -177,9 +185,188 @@ export function captureStubLogOutput(
     output: (): string => lines.join(''),
     restore: (): void => {
       for (const spy of spies) spy.mockRestore();
-      setLogSink(undefined);
+      setLogSink(previousSink);
     },
   };
+}
+
+/** Where a piece of captured output came from. */
+export type OutputChannel =
+  | 'log'
+  | 'console.log'
+  | 'console.info'
+  | 'console.warn'
+  | 'console.error'
+  | 'console.debug'
+  | 'stdout'
+  | 'stderr'
+  /** Text a test hands over itself: what a path returned or threw, an HTTP body. */
+  | 'returned';
+
+const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const;
+
+/**
+ * The stream a reader sees each write on: `returned` for text a test records, otherwise the
+ * process stream the write went to.
+ */
+export type CapturedStream = LogDestination | 'returned';
+
+type CapturedEntry = { channel: OutputChannel; stream: CapturedStream; text: string };
+
+/**
+ * Where each `console` method prints in Bun. Log lines are not listed: the logger says where
+ * each line goes as it writes it (see `setLogSink`).
+ */
+const CONSOLE_STREAM: Record<(typeof CONSOLE_METHODS)[number], LogDestination> = {
+  log: 'stdout',
+  info: 'stdout',
+  debug: 'stdout',
+  warn: 'stderr',
+  error: 'stderr',
+};
+
+/** The entries of every capture not yet restored; each write goes to all of them. */
+const openCaptures = new Set<CapturedEntry[]>();
+
+export interface CapturedOutput {
+  /** Each capture in write order. */
+  readonly entries: readonly CapturedEntry[];
+  /**
+   * Add text the process did not print but hands back: an error, a result, a response body.
+   * Works after `restore` too.
+   */
+  record(text: string): void;
+  /** The text of `channels` in write order, or of every channel. */
+  text(channels?: readonly OutputChannel[]): string;
+  restore(): void;
+}
+
+/**
+ * Capture everything this process prints: log lines as the logger writes them (after
+ * redaction), every `console` method, and `process.stdout` and `process.stderr` writes.
+ * Nothing reaches the terminal until `restore`.
+ *
+ * Captures nest: every capture open at the time of a write records it, so a test that wraps a
+ * helper which captures for itself (`captureCommand`) still sees everything printed inside it.
+ * Everything is put back as it was on restore. Methods are replaced by hand rather than with
+ * `spyOn` so a capture also nests inside a test's own spy.
+ *
+ * A function that kept its own reference to a console method before the capture started
+ * (Octokit binds `console.warn` when it loads) still prints past it.
+ */
+export function captureOutput(): CapturedOutput {
+  const entries: CapturedEntry[] = [];
+  openCaptures.add(entries);
+  const keep = (channel: OutputChannel, stream: CapturedStream, text: string): void => {
+    for (const open of openCaptures) open.push({ channel, stream, text });
+  };
+  const savedSink = setLogSink((line, destination) => keep('log', destination, line));
+  const savedConsole = CONSOLE_METHODS.map(method => [method, console[method]] as const);
+  for (const method of CONSOLE_METHODS) {
+    console[method] = (...args: unknown[]): void =>
+      keep(`console.${method}`, CONSOLE_STREAM[method], `${format(...args)}\n`);
+  }
+  const streams = [
+    ['stdout', process.stdout],
+    ['stderr', process.stderr],
+  ] as const;
+  const savedWrites = streams.map(([, stream]) => stream.write);
+  for (const [channel, stream] of streams) {
+    stream.write = ((
+      chunk: string | Uint8Array,
+      encodingOrCallback?: unknown,
+      callback?: () => void
+    ): boolean => {
+      keep(
+        channel,
+        channel,
+        typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      );
+      // A writer may await the callback.
+      (typeof encodingOrCallback === 'function'
+        ? (encodingOrCallback as () => void)
+        : callback)?.();
+      return true;
+    }) as typeof stream.write;
+  }
+  return {
+    entries,
+    // Recorded text belongs to this capture even after `restore`, and to any still open.
+    record: text => {
+      const entry = { channel: 'returned' as const, stream: 'returned' as const, text };
+      for (const open of new Set([entries, ...openCaptures])) open.push(entry);
+    },
+    text: channels =>
+      entries
+        .filter(entry => !channels || channels.includes(entry.channel))
+        .map(entry => entry.text)
+        .join(''),
+    restore: (): void => {
+      openCaptures.delete(entries);
+      setLogSink(savedSink);
+      for (const [method, original] of savedConsole) console[method] = original;
+      streams.forEach(([, stream], index) => {
+        stream.write = savedWrites[index] as typeof stream.write;
+      });
+    },
+  };
+}
+
+/**
+ * All the text an error carries: message, stack, `cause` chain, aggregated errors and own
+ * properties such as a subprocess's `stderr`, as the runtime would print it.
+ */
+export function errorText(error: unknown): string {
+  return Bun.inspect(error, { depth: 10 });
+}
+
+/** The GitHub token sources the token-hygiene tests drive. */
+export type GitHubTokenForm = 'GH_TOKEN' | 'GITHUB_TOKEN' | 'app' | 'user';
+
+const SENTINEL_PREFIX: Record<GitHubTokenForm, string> = {
+  GH_TOKEN: 'ghp_',
+  GITHUB_TOKEN: 'ghp_',
+  // Production branches on the `ghs_` prefix of an installation token.
+  app: 'ghs_',
+  user: 'ghu_',
+};
+
+/**
+ * A distinctive token for `form`, different for each `label`. A token registered for masking
+ * stays registered for the life of the process, so each case needs its own value: a shared
+ * one registered by an earlier case would hide a later case's missing registration.
+ *
+ * The body is letters and digits only, so the value is the same string raw, as URL userinfo
+ * and JSON-escaped, and one `includes` finds every form. That also keeps an App token whole
+ * for the redactor's `ghs_` pattern.
+ */
+export function githubTokenSentinel(form: GitHubTokenForm, label: string): string {
+  const body = createHash('sha256').update(`${form}:${label}`).digest('hex').slice(0, 32);
+  return `${SENTINEL_PREFIX[form]}ArchonHygiene${body}`;
+}
+
+/**
+ * Throw when `token` appears in what a reader of any stream sees, naming `where`, the stream
+ * and the channel that wrote it whole (or that it was split across writes). Each stream is
+ * searched as one text in write order, so a token split across two writes, even through
+ * different channels of one stream, is found. The message carries no captured text: a case
+ * can hold several tokens, and an excerpt could show one this check is not about (Bun's
+ * `expect(...).not.toContain` would print the token itself).
+ */
+export function assertTokenAbsent(captured: CapturedOutput, token: string, where: string): void {
+  for (const stream of new Set(captured.entries.map(entry => entry.stream))) {
+    const writes = captured.entries.filter(entry => entry.stream === stream);
+    if (
+      !writes
+        .map(entry => entry.text)
+        .join('')
+        .includes(token)
+    )
+      continue;
+    const whole = writes.find(entry => entry.text.includes(token));
+    const how = whole ? `via ${whole.channel}` : 'split across writes';
+    throw new Error(`token leaked on ${where} in ${stream}, ${how}`);
+  }
 }
 
 let compiledBinarySkipAnnounced = false;
@@ -203,15 +390,11 @@ export function skipCompiledBinaryTests(): boolean {
   return skip;
 }
 
-/** Environment variables the `@archon/paths` path functions read. */
-const PATH_ENV_VARS = [
-  'WORKSPACE_PATH',
-  'WORKTREE_BASE',
-  'ARCHON_HOME',
-  'ARCHON_DOCKER',
-  'HOME',
-  'WSL_DISTRO_NAME',
-] as const;
+/**
+ * Environment variables the `@archon/paths` path functions read: the home inputs plus
+ * the other path variables.
+ */
+const PATH_ENV_VARS = [...ARCHON_HOME_INPUT_KEYS, 'WORKTREE_BASE', 'WSL_DISTRO_NAME'] as const;
 
 /**
  * Save the path environment variables before each test and restore them after it,
@@ -234,5 +417,22 @@ export function usePathEnvSnapshot(): void {
         process.env[key] = snapshot[key];
       }
     }
+  });
+}
+
+/**
+ * Lets this test file reach the network, and its children too, which inherit the setting:
+ * the test network guard (`network-guard.ts`) stays off from its `beforeAll` to its
+ * `afterAll`. Call it at the top of a file whose tests need a real remote host, so the
+ * permission is visible there.
+ */
+export function allowNetwork(): void {
+  let previous: string | undefined;
+  beforeAll(() => {
+    previous = process.env[NETWORK_GUARD_ENV];
+    process.env[NETWORK_GUARD_ENV] = 'allowed';
+  });
+  afterAll(() => {
+    process.env[NETWORK_GUARD_ENV] = previous;
   });
 }

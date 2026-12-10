@@ -11,7 +11,7 @@ import {
   type ForgeDispatchResult,
   type RepoCredentialSource,
 } from '@archon/forge/dispatch';
-import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { ForgeConfigError, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import { GITHUB_COM_HOST, parseGitHubHost } from '@archon/git';
 import {
   resolveUserGithubIdentityEnv,
@@ -22,7 +22,10 @@ import type { ProjectForge } from '../routes/schemas/forge.schemas';
 
 type DispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
 
-export type ProjectCodebase = Pick<Codebase, 'id' | 'kind' | 'repository_url'>;
+export type ProjectCodebase = Pick<
+  Codebase,
+  'id' | 'kind' | 'repository_url' | 'name' | 'default_cwd'
+>;
 
 export interface ProjectForgeDeps {
   discover: () => Promise<PluginDiscovery>;
@@ -147,7 +150,10 @@ async function readProjectForge(
     discovery = await deps.discover();
   } catch (error) {
     log.warn({ err: error, codebaseId: codebase.id }, 'project_forge.discovery_failed');
-    return unresolved({ kind: 'process_failed', message: 'forge plugin discovery failed' });
+    // A config refusal names the file, key and reason, never a value; other causes stay in the log.
+    const message =
+      error instanceof ForgeConfigError ? error.message : 'forge plugin discovery failed';
+    return unresolved({ kind: 'process_failed', message });
   }
   const resolved = (
     await deps.dispatch({ operationId: randomUUID(), op: 'resolve', remote }, { discovery })

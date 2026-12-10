@@ -109,7 +109,8 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       codebase_id: rows[0].id,
       workflow_type: 'task',
       workflow_id: workflowId,
-      working_path: '/tmp/parity',
+      // A path of its own: live runs other tests leave would hold a shared one.
+      working_path: `/tmp/parity/${workflowId}`,
       branch_name: 'parity-branch' as never,
     });
   }
@@ -462,6 +463,9 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
         throw new Error('removal failed');
       })
     ).rejects.toThrow('removal failed');
+    await db.query("UPDATE remote_agent_workflow_runs SET status = 'cancelled' WHERE id = $1", [
+      paused,
+    ]);
     expect((await recoverCancelledFanOutRun(child)).status).toBe('running');
   });
 

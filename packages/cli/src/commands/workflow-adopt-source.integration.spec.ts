@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { afterEach, describe, expect, test, mock } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/workflow-run';
 import { capturedSourceRoots, loadWorkflowSource } from '@archon/workflows/workflow-source';
@@ -25,11 +25,7 @@ import {
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
-const CLI_ENTRY = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const roots: string[] = [];
 const activeRuns = new Map<string, { home: string; pidFile: string }>();
 const observers = new Map<string, Database>();
@@ -182,9 +178,9 @@ await import(${JSON.stringify(CLI_ENTRY)});
     root,
     entry,
     ownerPidFile,
-    repo: await canonicalizeProjectPath(repo),
-    target: await canonicalizeProjectPath(target),
-    source: await canonicalizeProjectPath(source),
+    repo: await canonicalPath(repo),
+    target: await canonicalPath(target),
+    source: await canonicalPath(source),
     home: join(root, 'home'),
     priorId: '',
   };
@@ -348,9 +344,7 @@ describe('public CLI adopted workflow source', () => {
       expectProbe(fixture, 'fresh source');
       const state = readWorkflowSourceState(JSON.parse(run.metadata));
       if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
-      expect(await canonicalizeProjectPath(state.record.origin)).toBe(
-        await canonicalizeProjectPath(fixture.source)
-      );
+      expect(await canonicalPath(state.record.origin)).toBe(await canonicalPath(fixture.source));
       expect(state.record.source_config?.command_folder).toBe('.archon/prompts');
       expect(JSON.parse(run.metadata).dispatch?.source).toBe('project');
       const capture = await loadWorkflowSource(
@@ -401,9 +395,7 @@ describe('public CLI adopted workflow source', () => {
       expectProbe(fixture, 'adopted lane');
       const state = readWorkflowSourceState(JSON.parse(run.metadata));
       if (state.kind !== 'recorded') throw new Error('Adopting run did not record its source');
-      expect(await canonicalizeProjectPath(state.record.origin)).toBe(
-        await canonicalizeProjectPath(fixture.target)
-      );
+      expect(await canonicalPath(state.record.origin)).toBe(await canonicalPath(fixture.target));
       await loadWorkflowSource(state.record.root, state.record.digest, state.record.source_config);
       // The adopted run's source is published to the shared store under the key it recorded.
       expect(basename(realpathSync(state.record.root))).toBe(state.record.store_key ?? '');
@@ -423,7 +415,7 @@ test('CLI adoption refuses a worktree from another clone before lane capture or 
     { encoding: 'utf8' }
   );
   expect(worktree.status).toBe(0);
-  const foreignPath = await canonicalizeProjectPath(foreignWorktree);
+  const foreignPath = await canonicalPath(foreignWorktree);
   writePack(fixture.repo, 'parent source');
   writePack(foreignPath, 'foreign source');
   const db = new Database(join(fixture.home, 'archon.db'));

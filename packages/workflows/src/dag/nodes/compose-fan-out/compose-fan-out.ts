@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import { readUnknownOutcomes, type UnknownOutcome } from '../../../unknown-outcome';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
@@ -19,7 +18,7 @@ import { resolveWorkflowName } from '../../../router';
 import type { WorkflowDeps } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import { type ProviderFailure } from '@archon/provider-contract';
-import type { ComposeFanOutNode, ResolvedWorkflow, WorkflowRunStatus } from '../../../schemas';
+import type { ComposeFanOutNode, ResolvedWorkflow } from '../../../schemas';
 import type { DagResumeSnapshot } from '../../../store';
 import { type IncludeCommandContent, isIncludeCommandReadError } from '../../../compiled-command';
 import { mapWithLimit } from '../../../utils/map-with-limit';
@@ -30,7 +29,8 @@ import { getLog } from '../../log';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { resolveFanOutItems } from '../fan-out-shared';
+import { readRunStatusAtBoundary, runAcceptsWork } from '../../run-control';
+import { resolveFanOutItems, unfinishedFanOutNotice } from '../fan-out-shared';
 import { planComposeInstances, type ComposeFanOutFailure } from './compose-fan-out-expansion';
 import { runComposeInstance } from './compose-fan-out-instance';
 import { joinComposeOutcomes } from './compose-fan-out-join';
@@ -199,15 +199,12 @@ async function readParentStatus(
   node: ComposeFanOutNode
 ): Promise<'accepting' | 'stopped'> {
   const parentRunId = ctx.workflowRun.id;
-  let runStatus: WorkflowRunStatus | null;
-  try {
-    runStatus = await ctx.deps.store.getWorkflowRunStatus(parentRunId);
-  } catch (err) {
-    throw new ParentStatusReadError(parentRunId, ctx.stepNamePrefix + node.id, err);
-  }
-  const claimedWorkMayFinishPaused =
-    runStatus === 'paused' && ctx.claimedWorkPausePolicy === 'finish_through_parent_pause';
-  if (runStatus === 'running' || claimedWorkMayFinishPaused) return 'accepting';
+  const runStatus = await readRunStatusAtBoundary(
+    ctx.deps.store,
+    parentRunId,
+    ctx.stepNamePrefix + node.id
+  );
+  if (runAcceptsWork(runStatus, ctx.claimedWorkPausePolicy)) return 'accepting';
   getLog().info(
     { parentRunId, nodeId: node.id, runStatus },
     'workflow.compose_fan_out_interrupted'
@@ -418,12 +415,34 @@ export async function executeComposeFanOutNode(
       joined.providerFailure
     );
   }
-  return writeCompleted(
+  const completed = await writeCompleted(
     JSON.stringify(joined.elements),
     totalCostUsd,
     totalTokens,
     joined.elements
   );
+  // The node completed by its join; the qualification goes out only after that durable
+  // write, through a notifier that never throws, so delivery cannot fail completed work.
+  if (joined.unfinished > 0) {
+    getLog().warn(
+      {
+        parentRunId: parentRun.id,
+        nodeId: node.id,
+        unfinished: joined.unfinished,
+        total: snapshots.length,
+      },
+      'workflow.compose_fan_out_completed_with_unfinished_instances'
+    );
+    await notify(
+      unfinishedFanOutNotice(
+        { title: 'Composed fan-out', nodeId: node.id },
+        'instances',
+        // No pointer: compose stores no per-slot record (`fan_out_outcome`) for a view to show.
+        `${String(joined.unfinished)} of ${String(snapshots.length)} instances did not complete`
+      )
+    );
+  }
+  return completed;
 }
 
 function interruptedFanOutResult(

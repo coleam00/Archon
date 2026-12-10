@@ -11,7 +11,7 @@
  */
 import type { InlineToolCall, Message } from '../primitives/message';
 import { isSystemCategory } from '../primitives/message';
-import { foldNodeRuns } from '../primitives/event';
+import { foldNodeRuns, slotWaitText } from '../primitives/event';
 import type {
   ArtifactEvent,
   NodeRun,
@@ -416,7 +416,18 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
     const at = timeOf(e.timestamp);
     if (e.kind === 'artifact') entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
     else if (e.kind === 'text') entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
-    else if (e.kind === 'system') {
+    else if (e.kind === 'slot_wait') {
+      const { id, runId, timestamp, nodeId } = e;
+      const event: TextEvent = {
+        id,
+        runId,
+        timestamp,
+        nodeId,
+        kind: 'text',
+        content: slotWaitText(e),
+      };
+      entries.push({ kind: 'text', key: `text:${e.id}`, at, event });
+    } else if (e.kind === 'system') {
       entries.push({ kind: 'system', key: `s:${e.id}`, at, event: e });
     }
   }
@@ -583,7 +594,7 @@ function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
  */
 function messageEntry(m: Message, showInline: boolean): LogEntry[] {
   const at = timeOf(m.timestamp);
-  if (isSystemCategory(m.category) || m.role === 'system') return [systemRow(m, at)];
+  if (isSystemCategory(m.category)) return [systemRow(m, at)];
   const items = inlineItems(m, showInline);
   if (hasProse(m) || m.error !== null) {
     return [{ kind: 'message', key: `m:${m.id}`, at, message: m, items }];

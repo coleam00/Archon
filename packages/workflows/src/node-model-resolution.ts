@@ -16,6 +16,7 @@ import { NoDefaultProviderError } from '@archon/provider-contract';
 import {
   findModelRefPreset,
   isLiteralSpec,
+  resolveInstallModel,
   resolveModelSpec,
   isTierName,
   selectModelRef,
@@ -27,7 +28,7 @@ import type {
   TierName,
 } from './model-validation';
 import type { DagNode, EffortLevel } from './schemas';
-import { readComposedMeta } from './compiled-command';
+import { isWorkflowScoped, readComposedMeta } from './compiled-command';
 
 /**
  * Where a resolved value came from, most specific first.
@@ -123,6 +124,11 @@ export function attachAuthoredWorkflowModel(
   (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] = authored;
 }
 
+/** What the author wrote at workflow level: the collapsed record, else the fields themselves. */
+export function readAuthoredWorkflowModel(workflow: AuthoredWorkflowModel): AuthoredWorkflowModel {
+  return (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+}
+
 /**
  * The workflow-level `provider:` its `model:` ref overrides, judged on what the author
  * wrote. A ref this profile does not resolve has no conflict to report: the run fails
@@ -133,8 +139,7 @@ export function workflowProviderConflict(
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
   if (!aiProfile) return undefined;
-  const { provider, model } =
-    (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+  const { provider, model } = readAuthoredWorkflowModel(workflow);
   try {
     const modelRef = selectModelRef(model, aiProfile);
     if (!modelRef) return undefined;
@@ -182,9 +187,9 @@ export function resolveNodeModelScope(
   const fromNode = nodeModel
     ? nodeModelChoice(node, nodeModel, declared, aiProfile)
     : { ...declared, model: undefined, modelOrigin: 'unset' as const };
-  const choice =
+  const choice: ModelChoice =
     fromNode.model === undefined
-      ? { ...fromNode, ...inheritedModel(fromNode.provider, scope, assistantModels) }
+      ? { ...fromNode, ...inheritedModel(fromNode.provider, scope, assistantModels, aiProfile) }
       : fromNode;
 
   // A node that names no model of its own and runs on the workflow's provider inherits
@@ -197,7 +202,7 @@ export function resolveNodeModelScope(
     model: choice.model,
     effort,
     declaredEffort,
-    tier: resolveTier(nodeModel, inheritsWorkflowModel, scope),
+    tier: choice.tier ?? resolveTier(nodeModel, inheritsWorkflowModel, scope),
     preset,
     providerOrigin: choice.providerOrigin,
     modelOrigin: choice.modelOrigin,
@@ -216,6 +221,7 @@ interface ModelChoice extends ProviderChoice {
   model: string | undefined;
   modelOrigin: ResolutionOrigin;
   preset?: ModelAliasPreset;
+  tier?: TierName;
   providerConflict?: NodeModelResolution['providerConflict'];
 }
 
@@ -240,8 +246,19 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
-    ...providerConflict(node.provider, preset, nodeModel),
+    ...providerConflict(conflictingProvider(node), preset, nodeModel),
   };
+}
+
+/**
+ * The `provider:` a node's model ref can conflict with: one the node wrote, or one its
+ * workflow wrote together with the `model:` that overrides it (that workflow's own
+ * conflict, carried on each of its nodes). A provider the collapse pushed under the
+ * node's OWN model ref is no conflict: the author never wrote the two together.
+ */
+function conflictingProvider(node: DagNode): string | undefined {
+  if (!isWorkflowScoped(node, 'provider')) return node.provider;
+  return isWorkflowScoped(node, 'model') ? node.provider : undefined;
 }
 
 /** A declared `provider:` that the model ref's preset overrides, as a spreadable field. */
@@ -263,13 +280,37 @@ function providerConflict(
 function inheritedModel(
   provider: string | undefined,
   scope: WorkflowModelScope,
-  assistantModels: Readonly<Record<string, string | undefined>>
-): Pick<ModelChoice, 'model' | 'modelOrigin'> {
+  assistantModels: Readonly<Record<string, string | undefined>>,
+  aiProfile: ResolvedAiProfile | undefined
+): Partial<ModelChoice> & Pick<ModelChoice, 'model' | 'modelOrigin'> {
   if (provider === scope.provider) {
     return { model: scope.model, modelOrigin: scope.model !== undefined ? 'workflow' : 'unset' };
   }
+  const install = installModelChoice(provider, assistantModels, aiProfile);
+  return install ?? { model: undefined, modelOrigin: 'unset' };
+}
+
+/**
+ * `assistants.<provider>.model` as the model of a node or workflow that sets none. A tier
+ * or `@alias` there names its preset's provider too, as it does in chat.
+ */
+function installModelChoice(
+  provider: string | undefined,
+  assistantModels: Readonly<Record<string, string | undefined>>,
+  aiProfile: ResolvedAiProfile | undefined
+): (Partial<ModelChoice> & Pick<ModelChoice, 'model' | 'modelOrigin'>) | undefined {
   const model = provider === undefined ? undefined : assistantModels[provider];
-  return { model, modelOrigin: model !== undefined ? 'assistant config' : 'unset' };
+  if (provider === undefined || model === undefined) return undefined;
+  const resolved = aiProfile ? resolveInstallModel(aiProfile, provider, model) : undefined;
+  if (!resolved?.preset) return { model, modelOrigin: 'assistant config' };
+  return {
+    provider: resolved.provider,
+    providerOrigin: 'assistant config',
+    model: resolved.model,
+    modelOrigin: 'assistant config',
+    preset: resolved.preset,
+    ...(isTierName(model) ? { tier: model } : {}),
+  };
 }
 
 /**
@@ -347,38 +388,38 @@ export function resolveWorkflowModelScope(
   aiProfile?: ResolvedAiProfile
 ): WorkflowModelScope {
   const workflowModel = selectModelRef(workflow.model, aiProfile);
-  let provider = workflow.provider ?? defaultAssistant;
-  let providerOrigin: ResolutionOrigin = workflow.provider
-    ? 'workflow'
-    : defaultAssistant === undefined
-      ? 'unset'
-      : 'default assistant';
-  let model: string | undefined;
-  let preset: ModelAliasPreset | undefined;
-  if (workflowModel && aiProfile) {
-    const spec = resolveModelSpec(aiProfile, workflowModel);
-    if (isLiteralSpec(spec)) {
-      model = spec.literal;
-    } else {
-      preset = spec;
-      provider = spec.provider;
-      providerOrigin = 'model ref';
-      model = spec.model;
-    }
-  } else if (workflowModel) {
-    model = workflowModel;
-  }
-  if (provider !== undefined) model ??= assistantModels[provider];
+  const declared: ProviderChoice = {
+    provider: workflow.provider ?? defaultAssistant,
+    providerOrigin: workflow.provider
+      ? 'workflow'
+      : defaultAssistant === undefined
+        ? 'unset'
+        : 'default assistant',
+  };
+  const choice = workflowModel
+    ? workflowModelChoice(workflowModel, declared, aiProfile)
+    : { ...declared, ...installModelChoice(declared.provider, assistantModels, aiProfile) };
   const conflict = workflowProviderConflict(workflow, aiProfile);
   return {
-    provider,
-    model,
-    preset,
-    tier: workflowModel && isTierName(workflowModel) ? workflowModel : undefined,
+    provider: choice.provider,
+    model: choice.model,
+    preset: choice.preset,
+    tier: workflowModel && isTierName(workflowModel) ? workflowModel : choice.tier,
     effort: workflow.effort,
-    providerOrigin,
+    providerOrigin: choice.providerOrigin,
     ...(conflict ? { providerConflict: conflict } : {}),
   };
+}
+
+/** The workflow's own `model:`: a literal on the declared provider, or a ref's preset. */
+function workflowModelChoice(
+  workflowModel: string,
+  declared: ProviderChoice,
+  aiProfile: ResolvedAiProfile | undefined
+): ProviderChoice & Partial<ModelChoice> {
+  const spec = aiProfile ? resolveModelSpec(aiProfile, workflowModel) : { literal: workflowModel };
+  if (isLiteralSpec(spec)) return { ...declared, model: spec.literal };
+  return { provider: spec.provider, providerOrigin: 'model ref', model: spec.model, preset: spec };
 }
 
 /**

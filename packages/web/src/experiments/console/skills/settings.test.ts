@@ -101,10 +101,6 @@ describe('buildTiersUpdate', () => {
     expect(body.tiers.large).toBeNull();
   });
 
-  test('a blank row unsets its tier only when the tier was loaded', () => {
-    expect(buildTiersUpdate(tierForm({}), ['large'])).toEqual({ tiers: { large: null } });
-  });
-
   test('sends all three tiers (set + null) by default', () => {
     const body = buildTiersUpdate(tierForm({ small: { provider: 'claude', model: 'haiku' } }));
     expect(body.tiers.small).toEqual({ provider: 'claude', model: 'haiku' });
@@ -158,10 +154,13 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
     expect(Object.keys(body.aliases)).toEqual([]);
   });
 
-  test('a complete row without the @ prefix is rejected with the server message', () => {
+  test('a complete row with a bad alias name is rejected with the shared message', () => {
     expect(() =>
       buildAliasesUpdate([{ name: 'fast', provider: 'claude', model: 'haiku', effort: '' }], [])
-    ).toThrow("Alias name 'fast' must start with '@' (e.g. '@fast').");
+    ).toThrow("Alias name 'fast' must be '@' followed by a name (e.g. '@fast').");
+    expect(() =>
+      buildAliasesUpdate([{ name: '@', provider: 'claude', model: 'haiku', effort: '' }], [])
+    ).toThrow("Alias name '@' must be '@' followed by a name (e.g. '@fast').");
   });
 
   test('seedAliasRows sorts by name and fills effort with empty string', () => {

@@ -8,7 +8,7 @@ export type {
 } from '../primitives/settings';
 import { requestJson } from '../lib/http';
 import type { components } from '@/lib/api.generated';
-import { TIER_ORDER, type TierName } from '../lib/tiers';
+import { TIER_ORDER, aliasNameError, type TierName } from '../lib/tiers';
 
 /**
  * Installation-wide settings skills: assistant config + system health/version.
@@ -77,8 +77,7 @@ export function buildAssistantUpdate(form: AssistantConfigForm): UpdateAssistant
 // ---------------------------------------------------------------------------
 
 export type TierEntry = components['schemas']['TierEntry'];
-export type TiersMap = components['schemas']['TiersConfig'];
-export { TIER_ORDER, type TierName };
+export { TIER_ORDER, aliasNameError, type TierName };
 
 export type UpdateTiersBody = components['schemas']['UpdateTiersBody'];
 
@@ -89,14 +88,9 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
 /**
  * Pure form → PATCH body. A row whose provider OR model is blank is sent as
  * `null` (unset → built-in default); a fully-set row carries `effort` when
- * present. A blank row is left out when its tier is not in `unsettable`: the
- * "Just me" scope passes the tiers it loaded, so a save never unsets a stored
- * tier the form could not show.
+ * present.
  */
-export function buildTiersUpdate(
-  form: TiersForm,
-  unsettable: readonly TierName[] = TIER_ORDER
-): UpdateTiersBody {
+export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
   const tiers: UpdateTiersBody['tiers'] = {};
   for (const tier of TIER_ORDER) {
     const row = form[tier];
@@ -106,14 +100,13 @@ export function buildTiersUpdate(
       const entry: TierEntry = { provider, model };
       if (row.effort) entry.effort = row.effort;
       tiers[tier] = entry;
-    } else if (unsettable.includes(tier)) {
+    } else {
       tiers[tier] = null;
     }
   }
   return { tiers };
 }
 
-export type SafeConfigAliases = SafeConfig;
 export type UpdateAliasesBody = components['schemas']['UpdateAliasesBody'];
 export type UpdateUserTiersBody = components['schemas']['UpdateUserTiersBody'];
 export type UpdateUserAliasesBody = components['schemas']['UpdateUserAliasesBody'];
@@ -128,7 +121,9 @@ export function updateAliases(body: UpdateAliasesBody): Promise<ConfigResponse> 
  * with config). Reads 401 when no web identity resolves — panels use that to
  * hide the "Just me" scope.
  */
-export type UserAiPrefs = components['schemas']['UserAiPrefs'];
+export type UserAiPrefs = components['schemas']['UserAiPrefsWithProblems'];
+/** A stored preference that cannot be used. */
+export type UserAiPrefProblem = components['schemas']['UserAiPrefProblem'];
 /** What a tiers or aliases write returns: the prefs, and the stored entries it removed. */
 export type UpdatedUserAiPrefs = components['schemas']['UpdatedUserAiPrefs'];
 
@@ -152,7 +147,7 @@ export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UpdatedU
 export function updateUserDefault(
   provider: string | null,
   model: string | null
-): Promise<UserAiPrefs> {
+): Promise<components['schemas']['UserAiPrefs']> {
   return requestJson('/api/auth/me/ai-prefs/default', 'patch', { body: { provider, model } });
 }
 
@@ -161,21 +156,6 @@ export function seedAliasRows(map: Record<string, TierEntry> | undefined): Alias
   return Object.entries(map ?? {})
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([name, e]) => ({ name, provider: e.provider, model: e.model, effort: e.effort ?? '' }));
-}
-
-/**
- * The server's alias-name rule (`validateAliasName` in @archon/server), run in
- * the form so a bad name never costs a round trip. `scripts/alias-name-parity.test.ts`
- * keeps this copy identical — the web bundle cannot import the server's.
- */
-export function aliasNameError(name: string): string | null {
-  if ((TIER_ORDER as readonly string[]).includes(name)) {
-    return `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`;
-  }
-  if (!name.startsWith('@')) {
-    return `Alias name '${name}' must start with '@' (e.g. '@${name}').`;
-  }
-  return null;
 }
 
 /**

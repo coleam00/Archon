@@ -23,8 +23,10 @@ mock.module('@archon/paths', () => ({
 
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import { ALIAS_NAME_RULE } from '@archon/workflows/model-validation';
 import {
   getUserAiPrefs,
+  getUserAiPrefsWithProblems,
   requireUserAiPrefs,
   setUserTiers,
   setUserAliases,
@@ -167,6 +169,16 @@ describe('user-ai-prefs-store', () => {
         expect(shown).not.toContain('secret-model');
       }
     );
+
+    test('an alias name that breaks the rule is refused with the rule, not the name', async () => {
+      const row = prefsRow({
+        aliases: JSON.stringify({ '@': { provider: 'claude', model: 'opus' } }),
+      });
+      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+      expect(error.problem).toContain(ALIAS_NAME_RULE);
+    });
   });
 
   test.each([
@@ -175,13 +187,13 @@ describe('user-ai-prefs-store', () => {
     ['an empty model', { default_provider: 'claude', default_model: '' }],
     ['a model without a provider', { default_model: 'secret-model' }],
   ])(
-    'a stored default with %s is refused without naming it; settings still open',
+    'a stored default with %s is unusable without naming it; settings still open',
     async (_case, row) => {
       mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
-      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
-      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
-      expect(error.fix).toContain('archon ai default');
-      expect(Bun.inspect(error)).not.toContain('secret');
+      const { defaultProvider, unusableDefault } = await requireUserAiPrefs(USER);
+      expect(defaultProvider).toBeUndefined();
+      expect(unusableDefault?.fix).toContain('archon ai default');
+      expect(Bun.inspect(unusableDefault)).not.toContain('secret');
       mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
       await expect(getUserAiPrefs(USER)).resolves.toBeDefined();
     }
@@ -209,6 +221,45 @@ describe('user-ai-prefs-store', () => {
       '@retired': retired,
       '@new': opus,
     });
+
+    // The fix the refusal names: set the entry again by name.
+    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+    await setUserAliases(USER, { '@retired': opus });
+    const [, repaired] = mockQuery.mock.lastCall as unknown as [string, unknown[]];
+    expect(JSON.parse(repaired[2] as string)).toEqual({ '@fine': opus, '@retired': opus });
+  });
+
+  test('settings list every problem at once, in the words a run is refused with', async () => {
+    const retired = { provider: 'secret-provider', model: 'secret-model' };
+    const broken = {
+      tiers: JSON.stringify({ small: {}, large: retired }),
+      aliases: JSON.stringify({ '@retired': retired }),
+      default_provider: 'secret-provider',
+    };
+    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(broken)]));
+    const { problems } = await getUserAiPrefsWithProblems(USER);
+    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(broken)]));
+    const refusal = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+    // Without the invalid tier the rest is refused one lookup at a time.
+    const row = prefsRow({ ...broken, tiers: JSON.stringify({ large: retired }) });
+    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+    const { unusable, unusableDefault } = await requireUserAiPrefs(USER);
+
+    if (!(refusal instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+    if (!unusableDefault || !unusable?.large || !unusable['@retired'])
+      throw new Error('expected each to be unusable');
+    expect(problems).toEqual([
+      { part: 'tiers', problem: refusal.problem },
+      { part: 'default', problem: unusableDefault.problem },
+      { part: 'tiers', name: 'large', problem: unusable.large.problem },
+      { part: 'aliases', name: '@retired', problem: unusable['@retired'].problem },
+    ]);
+    expect(JSON.stringify(problems)).not.toContain('secret');
+  });
+
+  test('settings have no problems key when everything stored can be used', async () => {
+    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ default_provider: 'claude' })]));
+    expect(await getUserAiPrefsWithProblems(USER)).toStrictEqual({ defaultProvider: 'claude' });
   });
 
   // The refusal names these writes as the fix, so each must leave a column that reads back.
@@ -216,11 +267,13 @@ describe('user-ai-prefs-store', () => {
     const opus = { provider: 'claude', model: 'opus' };
     mockQuery.mockResolvedValueOnce(
       createQueryResult([
-        prefsRow({ aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@broken': {} }) }),
+        prefsRow({
+          aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@': opus, '@broken': {} }),
+        }),
       ])
     );
     const dropped = await setUserAliases(USER, { '@broken': null });
-    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed'] });
+    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed', '@'] });
     const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
     expect(JSON.parse(params[2] as string)).toEqual({ '@keep': opus });
   });

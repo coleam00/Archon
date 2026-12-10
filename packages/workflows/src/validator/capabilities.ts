@@ -1,4 +1,10 @@
-import { type DagNode, isNodeContextSame, sessionCapabilityProblem } from '../schemas';
+import { collectNamedResumeProblems } from '../dag/capability-preflight';
+import {
+  type DagNode,
+  type IncludeDirective,
+  isNodeContextSame,
+  sessionCapabilityProblem,
+} from '../schemas';
 import {
   type IgnoredField,
   type ScopedCapability,
@@ -7,8 +13,9 @@ import {
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
+import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
-import type { NodeValidation, ResourceValidation } from './context';
+import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
 type ProviderCapabilities = NonNullable<NodeValidation['capabilities']>;
@@ -46,6 +53,33 @@ function ignoredFieldHint({ field, source }: IgnoredField): string {
     case 'config':
       return `${field} comes from the install's config; the provider runs without it`;
   }
+}
+
+/**
+ * A workflow-level field a provider ignores is the finding of the workflow that set it,
+ * reported once per provider that ignores it, however many of its nodes run there. A
+ * field the collapse pushed onto a node an include brought in names the included
+ * workflow. Any other (`webSearchMode`, which never travels) is the validated workflow's.
+ */
+function pushWorkflowIgnoredField(
+  validation: ResourceValidation,
+  { node, invocation }: { node: DagNode; invocation: NodeInvocation },
+  field: string
+): void {
+  const { provider } = invocation;
+  const pushed = readWorkflowScopedFields(invocation.node).some(scoped => scoped === field);
+  const origin = pushed ? readComposedMeta(node)?.origin : undefined;
+  const set =
+    origin === undefined ? `Workflow-level ${field}` : `${field} set by workflow '${origin}'`;
+  const message = `${set} is ignored where it runs on ${provider}, which doesn't support it.`;
+  if (validation.issues.some(issue => issue.nodeId === undefined && issue.message === message))
+    return;
+  validation.issues.push({
+    level: 'warning',
+    field,
+    message,
+    hint: ignoredFieldHint({ field, source: 'workflow' }),
+  });
 }
 
 /**
@@ -92,6 +126,10 @@ export function validateProviderCapabilities(
     envVars: validation.config?.env,
   });
   for (const entry of ignored) {
+    if (entry.source === 'workflow') {
+      pushWorkflowIgnoredField(validation, { node, invocation }, entry.field);
+      continue;
+    }
     issues.push({
       level: 'warning',
       nodeId,
@@ -102,6 +140,34 @@ export function validateProviderCapabilities(
   }
   if (capabilities.toolRestrictions && capabilities.knownToolNames?.length) {
     validateToolNames(validation, node, invocation.provider, capabilities);
+  }
+}
+
+/**
+ * A `context.resume` consumer that cannot fork its source's session on the providers the
+ * run resolves, reported on the consumer with the message its dispatch would throw.
+ */
+export function validateNamedResumes(
+  validation: ResourceValidation,
+  nodes: readonly (DagNode | IncludeDirective)[],
+  invocations: ReadonlyMap<DagNode, NodeInvocation>
+): void {
+  const providerOf = (node: DagNode) => invocations.get(node)?.provider;
+  const problems = collectNamedResumeProblems(nodes, validation.providers, {
+    consumer: ({ consumer }) => providerOf(consumer.node),
+    source: ({ source }) => {
+      const provider = source === undefined ? undefined : providerOf(source.node);
+      return provider === undefined ? [] : [provider];
+    },
+  });
+  for (const { nodeId, message } of problems) {
+    validation.issues.push({
+      level: 'error',
+      nodeId,
+      field: 'context',
+      message,
+      hint: 'Make the source and this node resolve to the same provider (provider:, a tier or an @alias), or use a provider with sessionFork',
+    });
   }
 }
 

@@ -19,7 +19,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { resolveRunActor } from './api-request-auth';
+import { authorizeRunAction, resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -284,12 +284,9 @@ export function registerRunGateRoutes(
   registerOpenApiRoute(approveWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'approve');
+      const authorized = await authorizeRunAction(c, runId, 'approve', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       const rawBody = await c.req.text();
       let input: unknown;
       try {
@@ -341,12 +338,9 @@ export function registerRunGateRoutes(
   registerOpenApiRoute(rejectWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'reject');
+      const authorized = await authorizeRunAction(c, runId, 'reject', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       const rawBody = await c.req.text();
       let input: unknown;
       try {
@@ -402,12 +396,9 @@ export function registerRunGateRoutes(
   registerOpenApiRoute(respondWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'respond');
+      const authorized = await authorizeRunAction(c, runId, 'respond', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       if (run.status !== 'paused') {
         return apiError(c, 400, `Cannot respond to workflow in '${run.status}' status`);
       }

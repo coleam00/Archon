@@ -109,7 +109,9 @@ await serveProvider({ descriptor, create: () => new ExampleProvider() });
 the provider reads for that vendor. The Settings page and `GET /api/auth/providers`
 count a provider as authenticated from the server environment only when one of those
 names is set, so a
-spec without `envVars` is never ready from install env alone.
+spec without `envVars` is never ready from install env alone. A provider with no
+visible credential reads `not_checked` there; the console's Check action runs its
+`checkCredential` on request.
 
 `capabilities` must provide the full `ProviderCapabilities` shape. The descriptor's
 `configSchema` is the fallback for all configuration scopes within protocol 2. Protocol-1
@@ -134,6 +136,13 @@ For snapshots that validate install settings before excluding them, use
 `snapshotConfigSchema(portableFields, localFields)` from `@archon/provider-contract`.
 It generates a strict input schema and marks the local fields `writeOnly: true`;
 newer hosts validate those fields before omitting them from the snapshot output.
+When a run is resumed or adopted, the host reads the defaults it recorded with the
+`run` schema, but first drops the keys that schema's validator refuses as unknown. A
+newer host's added run field therefore does not break an older host reading a run the
+newer one recorded, wherever the older validator reports it as an unknown key. Every
+other value is read as recorded and judged by the `run` rules. A key inside a union
+(`anyOf` or `oneOf`) is reported as a union mismatch, not as an unknown key, so adding
+one there still fails an older host.
 
 JSON Schema does not encode Zod string transforms. Use
 `normalizedConfigString(stringSchema, 'trim')` to trim a config string or
@@ -191,8 +200,11 @@ spending on a session. During run preflight, `not_connected` and `unusable` bloc
 run, and `check_failed` lets it start with a warning event. Return `unusable` only when
 the credential is definitely bad.
 
-Optional `IAgentProvider.diagnose({ assistantConfig, signal })` and `listModels({ signal })` hooks
+Optional `IAgentProvider.diagnose({ assistantConfig, model, signal })` and `listModels({ signal })` hooks
 serve information to hosts through `_archon/diagnose` and `_archon/list_models`.
+`model` is the model the host resolved for this provider, when it has one, such as a tier
+or alias the install binds to it; prefer it over the model in `assistantConfig`. Doctor
+calls the hook once per model the install selects for the provider.
 Diagnostics return `{ checks: [{ id, label, status, message, remedy? }] }`, with
 `status` one of `ok`, `warn`, `fail`, or `skip`. Model lists return
 `{ models: [{ id, label? }] }`. These hooks do not prompt or change configuration. The caller owns the deadline; both hooks receive an abort signal. A process-backed call stops its plugin process on cancellation.
@@ -204,7 +216,11 @@ The wire uses ACP v1's `initialize`, `session/new`, `session/prompt`, and
 `session/cancel` lifecycle, with unchanged `ProviderChunk` values in `_archon/chunk`
 notifications. Stdout is exclusively newline-delimited JSON-RPC. Native tool specifications
 travel in the session request; `_archon/tool_call` invokes the host handler and returns
-its text result. Calls require a live, unsettled session. A provider that declares the
+its text result. Calls require a live, unsettled session. A request's `userCredentials` are the
+user's connected credentials as data: authenticate from them in memory and never put them in
+an env. When a refresh rotates one, call the `onUserCredentialRotated` request option with the
+new grant (`serveProvider` sends it as `_archon/credential_rotated`) and wait for it: the
+vendor may have invalidated the old grant, and the host saves the new one for the next turn. A provider that declares the
 `turnMessages` capability receives the engine's message to a stalled session as
 `_archon/turn_message` notifications, which `serveProvider` hands to `sendQuery` as
 `turnMessages`; it delivers each text into the live session without interrupting the

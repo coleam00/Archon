@@ -6,6 +6,7 @@ import {
   entryReadsNeedLinkedItems,
   linkedReadsNoItemAnswers,
   runEndedInputSourceSchema,
+  runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
 import { itemLinkKindSchema } from './item-link';
@@ -17,6 +18,7 @@ import { attentionOptionSchema } from './wait-node';
 import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
+import { triggerProvenanceSchema } from './trigger-provenance';
 import {
   DEFAULT_RESOURCE_CAPACITY,
   declaredCapacitySchema,
@@ -33,7 +35,8 @@ export {
   preparedWorkflowLaunchSchema,
   type PreparedWorkflowLaunch,
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
-  AdmissionCheckoutGuardError,
+  AdmissionMetadataError,
+  admissionMetadata,
   readAdmissionCheckoutGuard,
 } from './prepared-launch';
 
@@ -79,6 +82,12 @@ export const RUN_SOURCE_ACTOR = 'archon-run';
 export const RUN_ENDED_SOURCE_ACTOR = 'archon-run-ended';
 
 /**
+ * `sourceActor.source` of a receipt a run's failure caused (a run-failed binding): `id` is
+ * the failed run.
+ */
+export const RUN_FAILED_SOURCE_ACTOR = 'archon-run-failed';
+
+/**
  * `sourceActor.source` of a receipt the settlement of a run's asks caused (an
  * asks-settled binding): `id` is the run that left the asks and `display` how the set
  * settled, `answered` or `withdrawn`.
@@ -86,27 +95,31 @@ export const RUN_ENDED_SOURCE_ACTOR = 'archon-run-ended';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
- * `sourceActor.source` of a receipt a start limit caused: admission refused a start at
- * the limit, and the limit's `atLimit` stage starts in its place. `id` is the refused
- * start's receipt and `display` the limit's name.
- */
-export const START_LIMIT_SOURCE_ACTOR = 'archon-start-limit';
-
-/**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, a start limit that refused a start (`receiptId` is
- * the refused start's receipt), or another source (a schedule, a webhook, an
+ * run left settling, a node that fired, or another source (a schedule, a webhook, an
  * operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
   z.object({ kind: z.literal('run_ended'), runId: z.string(), sourceInstanceId: z.string() }),
+  z.object({ kind: z.literal('run_failed'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
-  z.object({ kind: z.literal('start_limit'), limit: z.string(), receiptId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
+
+/**
+ * Why a listed run started, for a run a binding started: the binding from its
+ * `resource_start` metadata and the cause from its start receipt (`startCause`). `cause` is
+ * null when the receipt is gone or its source actor does not read. Display only: nothing
+ * that admits, queues or receipts a start reads it.
+ */
+export const runStartOriginSchema = z.object({
+  bindingId: z.string().min(1),
+  cause: startCauseSchema.nullable(),
+});
+export type RunStartOrigin = z.infer<typeof runStartOriginSchema>;
 
 export function startCause(receipt: {
   id: string;
@@ -116,11 +129,11 @@ export function startCause(receipt: {
   const actor = receipt.sourceActor;
   if (actor?.source === RUN_ENDED_SOURCE_ACTOR)
     return { kind: 'run_ended', runId: actor.id, sourceInstanceId: receipt.sourceInstanceId };
+  if (actor?.source === RUN_FAILED_SOURCE_ACTOR)
+    return { kind: 'run_failed', runId: actor.id, sourceInstanceId: receipt.sourceInstanceId };
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
-  if (actor?.source === START_LIMIT_SOURCE_ACTOR)
-    return { kind: 'start_limit', limit: actor.display ?? '', receiptId: actor.id };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -214,20 +227,6 @@ export const queuedItemStartSchema = z.object({
   blockedBy: z.string().nullable(),
 });
 export type QueuedItemStart = z.infer<typeof queuedItemStartSchema>;
-/**
- * The install hold: while it is set, admission admits no new run from any source, and
- * every start it holds back waits for the lift. `setBy` is the CLI identity that set it.
- */
-export const installHoldSchema = z.object({
-  setBy: z.string(),
-  setAt: z.string().datetime(),
-});
-export type InstallHold = z.infer<typeof installHoldSchema>;
-
-export function describeInstallHold(hold: InstallHold): string {
-  return `set by ${hold.setBy} at ${hold.setAt}`;
-}
-
 export const resourceStartRequestStatusSchema = z.union([
   ...resourceStartDispositionSchema.options.map(option => option.shape.status),
   z.literal('withdrawn'),
@@ -305,6 +304,7 @@ export {
   prHeadRunMetadataSchema,
   type PrHeadRunMetadata,
   readPrHead,
+  restartFrom,
   ASKS_CHECKOUT_METADATA_KEY,
   asksCheckoutSchema,
   type AsksCheckout,
@@ -334,32 +334,16 @@ export type BindingWake = z.infer<typeof bindingWakeSchema>;
  * withdrawn start does not. Every file of one pack binding shares the name, so they share
  * one count. When a run of `resetOn` completes on the item the count starts again; without
  * it the count never resets by itself. An asks-settled binding that `grants` the name
- * allows one more start on that item each time it starts. When the limit refuses a start
- * on an item and names `atLimit`, the same admission starts that workflow on the item in
- * its place, with the refused start's inputs, uncounted under any limit (`atLimitStart`).
+ * allows one more start on that item each time it starts.
  */
 export const startLimitSchema = z
   .object({
     name: z.string().min(1),
     starts: z.number().int().positive(),
     resetOn: z.string().min(1).optional(),
-    atLimit: z.string().min(1).optional(),
   })
   .strict();
 export type StartLimit = z.infer<typeof startLimitSchema>;
-
-/**
- * Why a binding may not name its own workflow as its limit's `atLimit`. Every binding file
- * a start limit can be written in (a trigger file, a source plugin's binding) refuses it.
- */
-export const AT_LIMIT_SELF_TARGET =
-  'At its limit this binding would start its own workflow again, uncounted, so the loop would never end: name another workflow in limit.atLimit';
-
-export function startsItselfAtLimit(
-  binding: Pick<ResourceStartBindingIntent, 'launch' | 'limit'>
-): boolean {
-  return binding.limit?.atLimit === binding.launch.workflowName;
-}
 
 export const resourceStartBindingIntentSchema = z
   .object({
@@ -673,6 +657,23 @@ export type LinkedRunEndedStart = {
 );
 
 /**
+ * `on.runFailed` of a trigger file: the binding starts when a top-level run of
+ * `workflowName` on an item fails while it ran, in the project the binding launches in, on
+ * that item. Its start commits with the write that fails the run, once per failure, so a run
+ * resumed and failed again starts it again. A failure at launch or with an unknown outcome
+ * starts nothing: nothing ran, or what ran must be checked first.
+ */
+export const runFailedTriggerSchema = z
+  .object({
+    workflowName: z.string().min(1),
+    inputs: z.record(z.string().min(1), runFailedInputSourceSchema).optional(),
+    /** `ended-run`: the started run works in the checkout the failed run left, as for runEnded. */
+    checkout: z.literal('ended-run').optional(),
+  })
+  .strict();
+export type RunFailedTrigger = z.infer<typeof runFailedTriggerSchema>;
+
+/**
  * `on.asksSettled` of a trigger file: the binding starts when the asks a run of
  * `workflowName` left on an item are settled, in the project the binding launches in.
  * `answered` matches a set with at least one answer, `withdrawn` one whose every ask was
@@ -704,47 +705,64 @@ export const asksSettledTriggerSchema = z
   });
 export type AsksSettledTrigger = z.infer<typeof asksSettledTriggerSchema>;
 
+const triggerConfigShape = {
+  version: z.literal(1),
+  sourceInstanceId: z.string().min(1),
+  binding: resourceStartBindingIntentSchema.omit({
+    eventInputs: true,
+    checkoutFrom: true,
+    checkoutPr: true,
+    itemKey: true,
+    wake: true,
+    // A binding file cannot choose the config and models of its starts.
+    startOverrides: true,
+  }),
+  item: itemMappingSchema.optional(),
+  schedule: z
+    .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
+    .strict()
+    .optional(),
+  on: z
+    .object({
+      runEnded: runEndedTriggerSchema.optional(),
+      runFailed: runFailedTriggerSchema.optional(),
+      asksSettled: asksSettledTriggerSchema.optional(),
+    })
+    .strict()
+    .refine(
+      on =>
+        [on.runEnded, on.runFailed, on.asksSettled].filter(form => form !== undefined).length === 1,
+      { message: 'on has exactly one of runEnded, runFailed or asksSettled' }
+    )
+    .optional(),
+  pack: triggerProvenanceSchema.optional(),
+};
+
+/**
+ * The top-level keys of a trigger file this binary does not read. A reader that refused one
+ * would fail every item run once a newer writer added a key, so readers drop them and
+ * `archon trigger check` reports each, keeping a typo such as `schedul` visible.
+ */
+export function unknownTriggerKeys(value: unknown): string[] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return [];
+  return Object.keys(value).filter(key => !Object.hasOwn(triggerConfigShape, key));
+}
+
 /**
  * A trigger file: the binding, and what starts it. With `schedule` a clock fires it; with
  * `on` the end of a run (`runEnded`) or the settling of a run's asks (`asksSettled`) does,
  * exactly one of them; with neither it is fire-only, and nothing but `trigger fire` starts
  * it. A `schedule` or `on` that is present must be complete, so a half-written one is
- * never fire-only.
+ * never fire-only. Unknown top-level keys are dropped (`unknownTriggerKeys`); everything
+ * inside `binding`, `schedule` and `on` stays strict, because a key there may change what
+ * a start does.
  *
  * `item` names a fire-only binding's item from a field of the fire's `--inputs`. It sits
  * beside `binding`, not in it, because the launch intent is what the store persists. A
  * timer tick, a run's end and a settled set are about no event the file could map.
  */
 export const triggerConfigSchema = z
-  .object({
-    version: z.literal(1),
-    sourceInstanceId: z.string().min(1),
-    binding: resourceStartBindingIntentSchema.omit({
-      eventInputs: true,
-      checkoutFrom: true,
-      checkoutPr: true,
-      itemKey: true,
-      wake: true,
-      // A binding file cannot choose the config and models of its starts.
-      startOverrides: true,
-    }),
-    item: itemMappingSchema.optional(),
-    schedule: z
-      .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
-      .strict()
-      .optional(),
-    on: z
-      .object({
-        runEnded: runEndedTriggerSchema.optional(),
-        asksSettled: asksSettledTriggerSchema.optional(),
-      })
-      .strict()
-      .refine(on => (on.runEnded === undefined) !== (on.asksSettled === undefined), {
-        message: 'on has exactly one of runEnded or asksSettled',
-      })
-      .optional(),
-  })
-  .strict()
+  .object(triggerConfigShape)
   .refine(config => config.schedule === undefined || config.on === undefined, {
     message: 'A trigger has either a schedule or on, not both',
     path: ['on'],
@@ -761,19 +779,17 @@ export const triggerConfigSchema = z
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],
   })
-  .refine(config => !startsItselfAtLimit(config.binding), {
-    message: AT_LIMIT_SELF_TARGET,
-    path: ['binding', 'limit', 'atLimit'],
-  })
   // The engine picks the lane of a start on another run's checkout; a fixed one here
   // would contradict it.
   .superRefine((config, context) => {
     const field =
       config.on?.runEnded?.checkout !== undefined
         ? 'on.runEnded.checkout'
-        : config.on?.asksSettled?.checkout !== undefined
-          ? 'on.asksSettled.checkout'
-          : undefined;
+        : config.on?.runFailed?.checkout !== undefined
+          ? 'on.runFailed.checkout'
+          : config.on?.asksSettled?.checkout !== undefined
+            ? 'on.asksSettled.checkout'
+            : undefined;
     if (field !== undefined && config.binding.launch.isolation.kind !== 'default')
       context.addIssue({
         code: 'custom',

@@ -143,7 +143,9 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
   );
 
   test('a durable attention notification wakes an attached waiter before its poll', async () => {
+    const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
     mock.module('../services/run-live-owner', () => ({
+      ...realRunLiveOwner,
       isRunOwnedByThisProcess: () => false,
       watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
     }));
@@ -283,6 +285,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       expect((await workflows.getWorkflowRun(id))?.status).toBe('failed');
       expect(await storedMetadata(id)).toEqual({
         error: 'node exploded',
+        run_failed: true,
         stop_reason: { reason: 'process_terminated', signal: 'SIGINT' },
       });
     }
