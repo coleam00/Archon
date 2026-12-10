@@ -25,8 +25,8 @@ test('on the file store, a rate-limited forge read is announced, waited out and 
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
   await mkdir(home, { recursive: true });
   // Whole seconds, as GitHub reports a reset; the host waits until it plus two seconds, or
-  // resends at once when a slow boot let that pass first. The exact wait is pinned with a
-  // fixed clock at the dispatch boundary (packages/forge/src/lifecycle.test.ts).
+  // two seconds from now when a slow boot let the reset pass first. The exact wait is pinned
+  // with a fixed clock at the dispatch boundary (packages/forge/src/lifecycle.test.ts).
   const retryAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 2_000).toISOString();
   const args = [plugin, '--mode', 'temporary', '--calls', calls, '--fail', '1']
     .concat(['--kind', 'rate_limited', '--retry-at', retryAt])
