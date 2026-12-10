@@ -146,7 +146,9 @@ const startCheckoutSchema = z.string().nullable();
  * same project, its resume or abandon;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
- * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
+ * `archon trigger recover-preparation` returns to pending; `usage_limited_start` is a queued
+ * start a provider's usage limit (`resetAt`, the paused run `heldBy`) holds, which the first
+ * drain after the reset decides again and which takes no answer; `no_waker` is the install's due
  * continuations while no waker can pass (`noWakerItems`), which takes no answer.
  *
  * `run` is the run that holds the item. A gate, a usage-limit wait, a stall and an
@@ -332,6 +334,20 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     }),
   }),
   z.object({
+    kind: z.literal('usage_limited_start'),
+    ...itemBase,
+    /** A queued start with no run yet; `pausedAt` is when it queued, null if not recorded. */
+    start: z.object({
+      requestId: z.string(),
+      resource: z.string(),
+      hostId: z.string(),
+      workflow: z.string(),
+    }),
+    provider: z.string(),
+    resetAt: z.string().datetime(),
+    heldBy: z.string(),
+  }),
+  z.object({
     kind: z.literal('no_waker'),
     ...itemBase,
     /** Every due continuation a wake pass would take, in the order it takes them. */
@@ -394,6 +410,7 @@ export type AttentionQueueItemWithoutRun =
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
+          | 'usage_limited_start'
           | 'no_waker';
       }
     >;

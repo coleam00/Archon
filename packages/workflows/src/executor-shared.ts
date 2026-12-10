@@ -4,6 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { escapeRegExp } from '@archon/paths/regexp';
+import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
 import type { ExecutionOutput, NodeFailureKind } from './schemas/node-execution';
@@ -23,12 +24,6 @@ const OVERLOAD_MAX_DELAY_MS = 300_000;
 export const RATE_LIMIT_RETRY_DELAY_MS = 45_000;
 
 /**
- * Center of the wait after a rate limit outlasts its retries and the provider gave no reset;
- * jitter widens it to ±50% in {@link rateLimitResumeAt}.
- */
-export const RATE_LIMIT_PAUSE_DELAY_MS = 10 * 60_000;
-
-/**
  * When a run paused by a rate limit that outlasted its retries tries again, in epoch ms:
  * the provider's reported reset while it is still ahead, otherwise a jittered backoff so
  * runs limited together do not wake in lockstep. A seconds-scale `retryAfterMs` hint is
@@ -38,7 +33,7 @@ export const RATE_LIMIT_PAUSE_DELAY_MS = 10 * 60_000;
 export function rateLimitResumeAt(failure: ProviderFailure, now: number): number {
   const reportedReset = failure.resetAt === undefined ? Number.NaN : Date.parse(failure.resetAt);
   if (reportedReset > now) return reportedReset;
-  return now + Math.round(RATE_LIMIT_PAUSE_DELAY_MS * (0.5 + Math.random()));
+  return rateLimitBackoffUntil(now);
 }
 
 /** A provider failure the provider-limit wait can pause a run on: a rate or usage limit. */

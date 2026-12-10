@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import * as git from '@archon/git';
-import { runNodeRetryLoop } from './retry';
+import { runAttemptsWithRetry, runNodeRetryLoop } from './retry';
 import { assertCheckoutUntouched } from './checkout-guard';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../node-record-serialization';
@@ -157,5 +157,32 @@ describe('retry usage completeness', () => {
     } finally {
       status.mockRestore();
     }
+  });
+});
+
+describe('runAttemptsWithRetry', () => {
+  it('runs a failure that opts out of retry once, under any on_error', async () => {
+    const store = createMockStore();
+    const run = mock(async () => ({
+      failureKind: 'transient' as const,
+      error: 'Contract',
+      retryable: false as const,
+    }));
+    const retried = await runAttemptsWithRetry(
+      {
+        node,
+        platform: createMockPlatform(),
+        conversationId: 'conv',
+        workflowRun: makeWorkflowRun('retry'),
+        store,
+        stepName: node.id,
+      },
+      { maxRetries: 2, delayMs: 0, onError: 'all' },
+      { run, failure: result => result },
+      1
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(retried.kind).toBe('done');
+    expect(store.createWorkflowEvent).not.toHaveBeenCalled();
   });
 });

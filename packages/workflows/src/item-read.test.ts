@@ -206,6 +206,15 @@ const source: ItemReadSource = {
         : null,
     listEventsForRuns: async ids =>
       new Map(ids.map(id => [id, events.filter(row => row.workflow_run_id === id)])),
+    listUsageHistories: async (ids, types) =>
+      new Map(
+        ids.map(id => [
+          id,
+          events.filter(
+            row => row.workflow_run_id === id && types.some(type => type === row.event_type)
+          ),
+        ])
+      ),
     listAttentionQueueRows: async () => [unrelated, child, sibling],
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
@@ -224,7 +233,8 @@ const source: ItemReadSource = {
     listSkippedItemStarts: async () => [],
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
     listQueuedItemStarts: async () => [],
-    getInstallHold: async () => null,
+    listHolds: async () => ({ holds: [], allows: [] }),
+    holdsKeeping: async () => [],
     getRunLimit: async () => null,
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
@@ -293,7 +303,7 @@ describe('reading an item', () => {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [own], descendantIds: [child.id] }),
         getWorkflowRunsByIds: async () => [child],
-        listEventsForRuns: async (ids, types) =>
+        listUsageHistories: async (ids, types) =>
           new Map(
             ids.map(id => [
               id,
@@ -696,7 +706,7 @@ describe('reading an item', () => {
       runs: [],
       queued: [],
       skipped: [],
-      hold: null,
+      holds: [],
       runLimit: null,
       startLimits: [],
       held: [],
@@ -869,6 +879,10 @@ describe('reading an item', () => {
         listEventsForRuns: async (ids, types) => {
           for (const type of types) asked.add(type);
           return source.store.listEventsForRuns(ids, types);
+        },
+        listUsageHistories: async (ids, types) => {
+          for (const type of types) asked.add(type);
+          return source.store.listUsageHistories(ids, types);
         },
       },
     };

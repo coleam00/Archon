@@ -1,4 +1,5 @@
 /**
+ * GET /api/holds: every hold and allow set (`archon hold list`).
  * GET /api/items: read one item, its runs, open questions, and answers with rulings
  * (`readItem`). GET /api/items/window: a page of the project's items with a run started in
  * a window, or all of them (`readItemWindow`). POST /api/items/rulings records a ruling on an
@@ -23,6 +24,7 @@ import type { RunActor } from '@archon/core/operations/run-authorization';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItem, windowItemSchema } from '@archon/workflows/item-read';
+import { holdsSchema } from '@archon/workflows/schemas/hold';
 import {
   ItemWindowQueryError,
   itemWindowSchema,
@@ -79,6 +81,22 @@ const getItemRoute = createRoute({
     },
     400: jsonError('Bad request'),
     404: jsonError('No item under that key in the project'),
+    500: jsonError('Server error'),
+  },
+});
+
+const listHoldsRoute = createRoute({
+  method: 'get',
+  path: '/api/holds',
+  tags: ['Workflows'],
+  summary: 'Every hold on the install, a project or an item, and every allow through one',
+  description:
+    'Read-only. A hold keeps new runs from starting on its scope; an allow excepts one project or item from one broader hold. Set and lift them with `archon hold`.',
+  responses: {
+    200: {
+      content: { 'application/json': { schema: holdsSchema.meta({ id: 'Holds' }) } },
+      description: 'The holds',
+    },
     500: jsonError('Server error'),
   },
 });
@@ -210,6 +228,15 @@ export function registerItemRoutes(app: OpenAPIHono): void {
     } catch (error) {
       getLog().error({ err: error }, 'api.item_read_failed');
       return apiError(c, 500, 'Failed to read the item');
+    }
+  });
+
+  registerOpenApiRoute(listHoldsRoute, async c => {
+    try {
+      return c.json(await source.store.listHolds());
+    } catch (error) {
+      getLog().error({ err: error }, 'api.holds_read_failed');
+      return apiError(c, 500, 'Failed to read the holds');
     }
   });
 

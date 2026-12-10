@@ -197,6 +197,13 @@ const approvalDecisionsSchema = z.union([
 ]);
 
 export const approvalContextSchema = approvalContextBaseSchema.and(approvalDecisionsSchema);
+
+/**
+ * Rejections an `on_reject` gate allows when it sets no `max_attempts`. A paused run
+ * stores no `onRejectMaxAttempts` in that case, so both the reject operation and the
+ * rework resume path read this, and changing it changes runs already paused.
+ */
+export const DEFAULT_ON_REJECT_MAX_ATTEMPTS = 3;
 export const expectedApprovalGateSchema = z.union([
   z.string().min(1),
   z.object({ nodeId: z.string().min(1), pauseId: z.string().min(1) }),

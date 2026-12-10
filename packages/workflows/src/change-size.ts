@@ -2,16 +2,21 @@
  * How large an item run's change is at the clean commit its checkout ended on (#6261),
  * measured once when the run completes or fails. Recording it then keeps an item read free of git,
  * survives a deleted worktree, and keeps an old run's size from changing when a branch moves.
+ *
+ * The size is the change's own diff over its landing branch: from the merge base of the end
+ * commit with the landing branch to the end commit, what a pull request to that branch shows.
+ * A merge of the landing branch into the change adds nothing to it, and a run on a checkout
+ * another run left needs no base of its own: the merge base is a property of the commit.
  */
+import { landingBranchRef } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { runGit, sampleCheckout } from './checkout-observation';
+import type { WorkflowConfig } from './deps';
+import { resolveRunRemote } from './run-remote';
 import { resultCommitFromSample } from './run-result';
-import { readCheckoutHandoff } from './schemas/resource-start';
 import { type ChangeSize, recordedChangeSize } from './schemas/change-size';
-import { continuationInheritsEstate, readContinuationMode } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
-import type { IWorkflowStore } from './store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -19,38 +24,97 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-type RunReader = Pick<IWorkflowStore, 'getWorkflowRun'>;
-type SizedRun = Pick<WorkflowRun, 'id' | 'checkout_baseline' | 'metadata' | 'adopted_from_run_id'>;
+type SizedRun = Pick<WorkflowRun, 'id' | 'item_id'>;
+
+/** Where a run's change is measured: its checkout and the landing branch it resolved. */
+export interface ChangeLanding {
+  cwd: string;
+  /** `$BASE_BRANCH` as the run resolved it; empty when it resolved none. */
+  baseBranch: string;
+  config: Pick<WorkflowConfig, 'remote'>;
+}
+
+/** Why a change was not measured; the measure records it and stores no size. */
+export type ChangeUnmeasured =
+  | 'no_landing_branch'
+  | 'ambiguous_remote'
+  | 'landing_ref'
+  | 'merge_base'
+  | 'git';
+
+export type ChangeMeasure =
+  | { kind: 'measured'; size: ChangeSize }
+  | { kind: 'unmeasured'; reason: ChangeUnmeasured; code?: number };
 
 /**
- * The change at `endCommit` against the commit the run's work was cut from. Only a run of
- * an item is measured: nothing else reads the size. Returns null, never zeros, when the
- * run has no item, its checkout ended on no clean commit, or no cut-from is known for its
- * work. Never throws.
+ * The change at `endCommit` against its merge base with the run's landing branch, read where
+ * the run's worktree was cut from it (`landingBranchRef`). The landing branch is read as last
+ * fetched: no fetch happens here, so a terminal write needs no network or credentials. Every
+ * fetch Archon makes, and `git fetch <remote> <branch>` in a clone whose refspec covers the
+ * branch, updates that ref; landing commits merged from a fetch that left it behind (a fetch by
+ * URL) count as the change's own. Never a size from another base: it is unmeasured when the
+ * run resolved no landing branch, several remotes leave its remote ambiguous, the landing ref
+ * is missing, or the two share no commit. Throws on a git error.
+ */
+export async function measureChange(
+  landing: ChangeLanding,
+  endCommit: string
+): Promise<ChangeMeasure> {
+  const unmeasured = (reason: ChangeUnmeasured, code?: number): ChangeMeasure => ({
+    kind: 'unmeasured',
+    reason,
+    ...(code === undefined ? {} : { code }),
+  });
+  if (landing.baseBranch === '') return unmeasured('no_landing_branch');
+  const remote = await resolveRunRemote(landing.config, landing.cwd);
+  if (remote.kind === 'ambiguous') return unmeasured('ambiguous_remote');
+  const ref = landingBranchRef(remote.kind === 'remote' ? remote.name : null, landing.baseBranch);
+  const git = (args: string[]) => runGit(landing.cwd, args);
+
+  const known = await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+  if (known.code !== 0) return unmeasured('landing_ref', known.code);
+  const mergeBase = await git(['merge-base', ref, endCommit]);
+  if (mergeBase.code !== 0) return unmeasured('merge_base', mergeBase.code);
+  const base = mergeBase.stdout.toString('utf8').trim();
+
+  const diff = await git([
+    'diff',
+    '--numstat',
+    '-z',
+    '--find-renames',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--ignore-submodules=none',
+    base,
+    endCommit,
+  ]);
+  if (diff.code !== 0) return unmeasured('git', diff.code);
+  return {
+    kind: 'measured',
+    size: { base, commit: endCommit, ...sumNumstat(diff.stdout.toString('utf8')) },
+  };
+}
+
+/**
+ * The size an item run records when it ends: `measureChange` at the clean commit it ended on.
+ * Only a run of an item is measured: nothing else reads the size. Null, never zeros, when the
+ * run has no item, its checkout ended on no clean commit, or the change is unmeasured, whose
+ * reason is logged. Never throws.
  */
 export async function measureChangeSize(
-  store: RunReader,
-  run: SizedRun & Pick<WorkflowRun, 'item_id'>,
-  cwd: string,
+  run: SizedRun,
+  landing: ChangeLanding,
   endCommit: string | null
 ): Promise<ChangeSize | null> {
   if (run.item_id === null || endCommit === null) return null;
   try {
-    const base = await workBase(store, run);
-    if (base === undefined) return unavailable(run.id, 'no_cut_from');
-    const diff = await runGit(cwd, [
-      'diff',
-      '--numstat',
-      '-z',
-      '--find-renames',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--ignore-submodules=none',
-      base,
-      endCommit,
-    ]);
-    if (diff.code !== 0) return unavailable(run.id, 'diff', diff.code);
-    return { base, commit: endCommit, ...sumNumstat(diff.stdout.toString('utf8')) };
+    const measure = await measureChange(landing, endCommit);
+    if (measure.kind === 'measured') return measure.size;
+    getLog().info(
+      { workflowRunId: run.id, reason: measure.reason, code: measure.code },
+      'workflow.change_size_unavailable'
+    );
+    return null;
   } catch (error) {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_failed');
     return null;
@@ -62,14 +126,13 @@ export async function measureChangeSize(
  * failed run still ended at that commit. Only an item run pays for the checkout sample.
  */
 export async function measureFailedChangeSize(
-  store: RunReader,
-  run: SizedRun & Pick<WorkflowRun, 'item_id'>,
-  cwd: string,
+  run: SizedRun,
+  landing: ChangeLanding,
   execContext: ExecutionContext
 ): Promise<ChangeSize | null> {
   if (run.item_id === null) return null;
-  const ended = resultCommitFromSample(await sampleCheckout(cwd, execContext));
-  return measureChangeSize(store, run, cwd, ended.held ? ended.commit : null);
+  const ended = resultCommitFromSample(await sampleCheckout(landing.cwd, execContext));
+  return measureChangeSize(run, landing, ended.held ? ended.commit : null);
 }
 
 /** The size a run's row recorded when it ended, for a reader: an unreadable one reads as none. */
@@ -80,37 +143,6 @@ export function readChangeSize(run: WorkflowRun): ChangeSize | null {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_unreadable');
     return null;
   }
-}
-
-function unavailable(workflowRunId: string, step: string, code?: number): null {
-  getLog().info({ workflowRunId, step, code }, 'workflow.change_size_unavailable');
-  return null;
-}
-
-/**
- * The commit the run's work was cut from. A run on a checkout another run left takes that
- * run's base: one started on a hand-off (`checkout_handoff`, which names the run whose
- * estate holds the branch, so a read-only check on its own copy cut at the build's commit
- * still measures from the build's base), and one that adopted a run's estate (`--adopt`, or a
- * restart of a hand-off), through `adopted_from_run_id`. Otherwise it is the cut-from the run
- * recorded when it created its checkout. A branch reused with `--branch` has neither.
- */
-async function workBase(store: RunReader, run: SizedRun): Promise<string | undefined> {
-  const sourceId = readCheckoutHandoff(run)?.runId ?? adoptedEstate(run);
-  if (sourceId === undefined)
-    return run.checkout_baseline?.kind === 'git' ? run.checkout_baseline.cutFromCommit : undefined;
-  const source = await store.getWorkflowRun(sourceId);
-  if (source === null) return undefined;
-  return recordedChangeSize(source)?.base ?? workBase(store, source);
-}
-
-/** The run whose estate this run adopted; a supersession takes no estate. Legacy unstamped runs adopt. */
-function adoptedEstate(run: SizedRun): string | undefined {
-  if (run.adopted_from_run_id === null) return undefined;
-  const mode = readContinuationMode(run.metadata);
-  return mode === undefined || continuationInheritsEstate(mode)
-    ? run.adopted_from_run_id
-    : undefined;
 }
 
 /**

@@ -73,7 +73,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 | `worktree.enabled` | `false` always runs in the live checkout, and `--branch` or `--from` is an error. `true` always uses a worktree, and `--no-worktree` is an error. Omit it to let the caller decide; the default is a worktree. |
 | `container` | `enabled` and `write_back` (`approve` or `auto`) for container runs of folder projects. |
 | `mutates_checkout` | `false` asserts that runs of this workflow never write to their checkout, so the engine skips the checkout rule and several runs can share one checkout. Default `true`. See [Running sub-runs side by side](#running-sub-runs-side-by-side). |
-| `resource` | The resource every run of this workflow holds a slot on, however it starts, including a binding start: `resource: build`, or `resource: { name: build, capacity: 3 }` to set the capacity its hand starts declare, and its binding starts when the binding sets none (default 1). A start waits while the resource is full; `archon workflow run --no-wait` refuses instead. A start also waits while another run holds its checkout, even with a slot free; a workflow that declares `mutates_checkout: false` waits only for a run of the same resource there. An included workflow, and a `workflow:` sub-run whose ancestor holds the same resource, share the parent's slot. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource). |
+| `resource` | The resource every run of this workflow holds a slot on, however it starts, including a binding start: `resource: build`, or `resource: { name: build, capacity: 3 }` to set the capacity its hand starts declare, and its binding starts when the binding sets none (default 1). A start waits while the resource is full; `archon workflow run --no-wait` refuses instead. A start also waits while another run holds its checkout, even with a slot free; a workflow that declares `mutates_checkout: false` waits only for a run of the same resource there that does not declare it. An included workflow, and a `workflow:` sub-run whose ancestor holds the same resource, share the parent's slot. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource). |
 | `budget` | Ceiling on the run's total work and spend. See [Run budgets](#run-budgets). |
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
 | `requires` | `[github]` refuses the run before any work unless the triggering user has connected a GitHub identity. Enforced only when per-user GitHub is enabled (GitHub App mode with `TOKEN_ENCRYPTION_KEY`). `github` is the only value. |
@@ -296,7 +296,7 @@ nodes:
 
 The node reads, in order:
 
-1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node.
+1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two, or a structured-output correction in it, continues after the failed attempt rather than from where round two started.
 2. **Otherwise, the run's item.** The newest session this workflow and node left on the run's item, in whichever run, is forked. The earlier run's session stays as it was, so two runs never append to one session. The node's path names it (`deliver.build` inside the group above), so a differently named node, or the same name in another workflow, never shares it.
 3. **Otherwise, a fresh session.** This includes a run with no item, and every run on the file store, which has no items. Inside a loop, such a node still continues between rounds.
 
@@ -1947,10 +1947,12 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
 `archon workflow runs --item <key>` shows, for each run, `hasResult`: whether a reader would
 get a value from it, `resultCommit`: the commit its result holds at, and `changeSize`: how
 large the change was when the run completed or failed (`files`, `added`, `removed`) from
-`base`, the commit the item's work was cut from, to `commit`, the clean commit it ended on.
-A run on a checkout another run left (a hand-off, or `--adopt`) keeps that run's base.
-`changeSize` is `null` when the checkout ended on no clean commit or no cut-from is known for
-its work, such as a branch reused with `--branch`, never zeros.
+`base`, the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), to
+`commit`, the clean commit it ended on: what a pull request to that branch shows. A merge of
+the landing branch into the change adds nothing to it. `changeSize` is `null`, never zeros,
+when the checkout ended on no clean commit, the run resolved no landing branch or no single
+remote, or the landing branch shares no commit with the change. The landing branch is read
+as last fetched; the [CLI reference](/reference/cli/#items) says where and lists every case.
 
 ### The result that holds at this run's commit
 
@@ -2326,7 +2328,7 @@ and then removed from the definition, so nothing can fall back to an outer file'
 
 | Field | Composed behaviour |
 |---|---|
-| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes. A node's own value always wins. |
+| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes that reach a provider: agent and loop nodes, `loop_group` nodes, and an approval gate's rework turn. `persist_sessions` goes only to agent nodes outside a `loop_group` body that are not `context: same`, so a rework turn never gets it. A `bash:`, `script:` or other node that takes no AI turn gets none of them. A node's own value always wins. `archon validate` and the builder judge this same collapsed graph; a finding about a field that travelled tells you to change it at workflow level. |
 | `requires` | **Unions** into the composing workflow, so a missing capability refuses the run at invocation instead of failing mid-block. |
 | `inputs`, `returns` | **Consumed** by composition: `inputs:` validates the caller's `with:`, `returns:` selects `$includeId.output`. |
 | `returns.outcome` | **Owned by the workflow being run.** An included workflow's declaration does not propagate to its composer. A top-level composer may declare its own outcome in its own `returns:`; an include alias is rebound before that contract is validated. |
@@ -4561,13 +4563,13 @@ A workflow started from the Web UI runs in the background in a worker conversati
 
 ### Provider Validation
 
-Loading a workflow checks that the workflow-level `provider:` and every node's `provider:` name a registered provider:
+A provider that is not installed does not stop a workflow from loading or saving, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` and `POST /api/workflows/validate` (with a project `cwd`) report it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
 
 ```
 Unknown provider: 'claud'. Available: claude, codex, pi
 ```
 
-The list shows the providers registered on your install. Tier and alias model refs are resolved during validation, so malformed `tiers:` or `aliases:` config, unknown aliases and missing tier presets fail before execution. Literal model strings are not checked by Archon; the provider's API accepts or rejects them at request time.
+The list shows the providers registered on your install. A `provider:` that no node runs on does not stop a run: a workflow-level one on a workflow with no AI node, or one a node's tier or alias resolves to another provider (that case is reported as a provider conflict). Tier and alias model refs are resolved during validation, so malformed `tiers:` or `aliases:` config, unknown aliases and missing tier presets fail before execution. Literal model strings are not checked by Archon; the provider's API accepts or rejects them at request time.
 
 ### Resource Validation (CLI)
 

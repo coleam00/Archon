@@ -343,7 +343,7 @@ for (const kind of ['provider', 'forge', 'chat'] as const) {
               id: 'peer',
               displayName: 'Peer',
               version: '1',
-              capabilities: { defaultWorkflowDispatch: 'background' },
+              capabilities: {},
               policy: { workspaceRetention: 'age-based' },
             },
           },

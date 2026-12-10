@@ -1065,7 +1065,8 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          limit?: string;
+          /** @description Page size, 1 to 500, default 200. */
+          limit?: number;
         };
         header?: never;
         path: {
@@ -1082,6 +1083,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['MessageListResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Authentication required */
@@ -1508,7 +1518,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Nothing is removed when: a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or active container environments remain. Also returned when a worktree was re-registered during cleanup */
+        /** @description The project is kept. Refused before anything is removed when: active container environments remain; a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or a worktree's registration changed, or another process is removing it, when the deletion claims it. Refused after the project's worktrees were removed from disk when the final check before the registration is deleted finds an active container or worktree environment of the project, or a removed worktree's registration changed before it was retired. An error naming active worktree environments always comes after that removal; one naming active containers or a changed worktree registration can come from either point and does not say which. Retrying finishes the removal once the conflict is resolved */
         409: {
           headers: {
             [name: string]: unknown;
@@ -1796,8 +1806,9 @@ export interface paths {
     /** List available workflows */
     get: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
         };
         header?: never;
         path?: never;
@@ -1820,7 +1831,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -2365,6 +2376,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/holds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Every hold on the install, a project or an item, and every allow through one
+     * @description Read-only. A hold keeps new runs from starting on its scope; an allow excepts one project or item from one broader hold. Set and lift them with `archon hold`.
+     */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The holds */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Holds'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/items/window': {
     parameters: {
       query?: never;
@@ -2733,13 +2792,14 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          status?: string;
+          status?: components['schemas']['WorkflowRunStatus'];
           codebaseId?: string;
           search?: string;
           after?: string;
           before?: string;
-          limit?: string;
-          offset?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
+          offset?: number | null;
         };
         header?: never;
         path?: never;
@@ -2754,6 +2814,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['DashboardRunsResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -3819,9 +3888,10 @@ export interface paths {
       parameters: {
         query?: {
           conversationId?: string;
-          status?: string;
+          status?: components['schemas']['WorkflowRunStatus'];
           codebaseId?: string;
-          limit?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
           mine?: 'true' | 'false';
           open?: 'true' | 'false';
         };
@@ -3838,6 +3908,15 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['WorkflowRunListResponse'];
+          };
+        };
+        /** @description Bad request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description Server error */
@@ -4396,8 +4475,9 @@ export interface paths {
     /** Validate a workflow definition without saving */
     post: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
         };
         header?: never;
         path?: never;
@@ -4424,7 +4504,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -4454,8 +4534,9 @@ export interface paths {
     /** Fetch a single workflow definition */
     get: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
         };
         header?: never;
         path: {
@@ -4480,7 +4561,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Not found */
@@ -4506,8 +4587,9 @@ export interface paths {
     /** Save (create or update) a workflow */
     put: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
           source?: 'project' | 'global';
         };
         header?: never;
@@ -4537,7 +4619,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Server error */
@@ -4555,8 +4637,9 @@ export interface paths {
     /** Delete a user-defined workflow */
     delete: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          cwd: string;
           source?: 'project' | 'global';
         };
         header?: never;
@@ -4582,7 +4665,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['WorkflowBadRequest'];
           };
         };
         /** @description Not found */
@@ -5900,6 +5983,7 @@ export interface components {
                 resetAt?: string;
                 evidence: string;
               };
+              failureProvider?: string;
               exitCode?: number;
             }
           | {
@@ -6797,6 +6881,13 @@ export interface components {
       /** @enum {string} */
       errorType: 'read_error' | 'parse_error' | 'validation_error';
     };
+    WorkflowBadRequest: components['schemas']['Error'] & {
+      /**
+       * @description Why the cwd was refused: missing, or in no registered project
+       * @enum {string}
+       */
+      code?: 'CWD_REQUIRED' | 'INVALID_CWD';
+    };
     WorkflowRunLaunchResponse: components['schemas']['DispatchResponse'] & {
       runId?: string;
     };
@@ -7573,6 +7664,7 @@ export interface components {
                   resetAt?: string;
                   evidence: string;
                 };
+                failureProvider?: string;
                 exitCode?: number;
               }
             | {
@@ -7975,7 +8067,7 @@ export interface components {
     /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
-      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
       heldBy?: string;
       /** Format: date-time */
       since: string;
@@ -8564,6 +8656,39 @@ export interface components {
             hostId: string;
             behind: number;
           };
+        }
+      | {
+          /** @enum {string} */
+          kind: 'usage_limited_start';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          start: {
+            requestId: string;
+            resource: string;
+            hostId: string;
+            workflow: string;
+          };
+          provider: string;
+          /** Format: date-time */
+          resetAt: string;
+          heldBy: string;
         }
       | {
           /** @enum {string} */
@@ -9221,6 +9346,39 @@ export interface components {
           }
         | {
             /** @enum {string} */
+            kind: 'usage_limited_start';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            start: {
+              requestId: string;
+              resource: string;
+              hostId: string;
+              workflow: string;
+            };
+            provider: string;
+            /** Format: date-time */
+            resetAt: string;
+            heldBy: string;
+          }
+        | {
+            /** @enum {string} */
             kind: 'no_waker';
             ref: string;
             project: {
@@ -9536,11 +9694,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -10153,6 +10333,39 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'usage_limited_start';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            start: {
+              requestId: string;
+              resource: string;
+              hostId: string;
+              workflow: string;
+            };
+            provider: string;
+            /** Format: date-time */
+            resetAt: string;
+            heldBy: string;
           }
         | {
             /** @enum {string} */
@@ -10647,6 +10860,84 @@ export interface components {
         };
       };
     };
+    Holds: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
+      allows: {
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+        excepts: {
+          id: string;
+          target:
+            | {
+                /** @enum {string} */
+                scope: 'install';
+              }
+            | {
+                /** @enum {string} */
+                scope: 'project';
+                projectKey: string;
+              }
+            | {
+                /** @enum {string} */
+                scope: 'item';
+                item: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+              };
+          setBy: string;
+          /** Format: date-time */
+          setAt: string;
+          reason: string | null;
+        };
+      }[];
+    };
     ItemWindow: {
       window: {
         /** Format: date-time */
@@ -10834,11 +11125,33 @@ export interface components {
           owner: 'reachable' | 'unreachable' | 'unknown' | null;
         } | null;
       }[];
-      hold: {
+      holds: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
         setBy: string;
         /** Format: date-time */
         setAt: string;
-      } | null;
+        reason: string | null;
+      }[];
       held: {
         receiptId: string;
         bindingId: string;
@@ -11451,6 +11764,39 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'usage_limited_start';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            start: {
+              requestId: string;
+              resource: string;
+              hostId: string;
+              workflow: string;
+            };
+            provider: string;
+            /** Format: date-time */
+            resetAt: string;
+            heldBy: string;
           }
         | {
             /** @enum {string} */
@@ -12519,6 +12865,39 @@ export interface components {
               }
             | {
                 /** @enum {string} */
+                kind: 'usage_limited_start';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                start: {
+                  requestId: string;
+                  resource: string;
+                  hostId: string;
+                  workflow: string;
+                };
+                provider: string;
+                /** Format: date-time */
+                resetAt: string;
+                heldBy: string;
+              }
+            | {
+                /** @enum {string} */
                 kind: 'no_waker';
                 ref: string;
                 project: {
@@ -12787,6 +13166,8 @@ export interface components {
       bindingId: string;
       cause: components['schemas']['StartCause'] | (never | null);
     } | null;
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
     ConversationProcessingResponse: {
       active: number;
       maxConcurrent: number;
@@ -12830,10 +13211,37 @@ export interface components {
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
-        | 'install_held'
+        | 'held'
         | 'checkout_released'
         | 'checkout_missing';
       holderRunId?: string;
+      holds?: {
+        id: string;
+        target:
+          | {
+              /** @enum {string} */
+              scope: 'install';
+            }
+          | {
+              /** @enum {string} */
+              scope: 'project';
+              projectKey: string;
+            }
+          | {
+              /** @enum {string} */
+              scope: 'item';
+              item: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+            };
+        setBy: string;
+        /** Format: date-time */
+        setAt: string;
+        reason: string | null;
+      }[];
     };
     GateRefusal: components['schemas']['Error'] & {
       childRunId?: string;
@@ -14386,6 +14794,12 @@ export interface components {
           host?: string;
           code: number;
           reason: string;
+        };
+        lastRecordFailure?: {
+          since: string;
+          at: string;
+          path: string;
+          error: string;
         };
         sources?: string;
       } | null;

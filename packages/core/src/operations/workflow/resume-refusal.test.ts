@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
-  InstallHeldError,
+  StartHeldError,
   ResumeCheckoutHeldError,
   WorkflowItemHeldError,
 } from '@archon/workflows/store';
@@ -18,13 +18,19 @@ test('a held checkout and a held item are different refusals, each naming its ho
   });
 });
 
-test('the install hold refuses a resume until it is lifted, and a wake pass tries again', () => {
-  const refusal = resumeRefusalOf(
-    new InstallHeldError({ setBy: 'operator', setAt: '2026-12-08T09:00:00.000Z' })
-  );
+test('a hold refuses a resume until it is lifted, and a wake pass tries again', () => {
+  const hold = {
+    id: 'install',
+    target: { scope: 'install' as const },
+    setBy: 'operator',
+    setAt: '2026-12-08T09:00:00.000Z',
+    reason: null,
+  };
+  const refusal = resumeRefusalOf(new StartHeldError([hold]));
   expect(refusal).toEqual({
-    kind: 'install_held',
-    message: expect.stringContaining('resume it after `archon hold lift`'),
+    kind: 'held',
+    message: expect.stringContaining('resume it once no hold keeps it'),
+    holds: [hold],
   });
   if (refusal === undefined) throw new Error('Expected a refusal');
   expect(refusal.message).toContain('set by operator');

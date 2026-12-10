@@ -7,7 +7,6 @@ export const descriptor: ChatPluginDescriptor = {
   version: '1',
   capabilities: {
     attentionNotices: true,
-    defaultWorkflowDispatch: 'foreground',
     runEvents: true,
     resultFooter: true,
   },

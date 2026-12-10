@@ -365,11 +365,21 @@ async function failedBody(
   });
   if (failedBodyOutputs.length === 0) return undefined;
   const failedBodyNodes = failedBodyOutputs.map(({ id, output }) => `'${id}': ${output.error}`);
+  const roots = rootFailures(run.bodyNodes, body.scopedNodeOutputs);
   const providerFailure = aggregateProviderFailure(
-    rootFailures(run.bodyNodes, body.scopedNodeOutputs).map(({ output }) => output.providerFailure),
+    roots.map(({ output }) => output.providerFailure),
     Date.now(),
     ctx.providerLimitDeadline
   );
+  // The provider of the failure the group forwards: a body node's binding, or what a nested
+  // group recorded. The aggregate is one of the roots' own failures, so it is found by identity.
+  const execution = roots.find(
+    ({ output }) => providerFailure !== undefined && output.providerFailure === providerFailure
+  )?.output.execution;
+  const lifecycle = execution?.lifecycle;
+  const failureProvider =
+    (lifecycle?.status === 'failed' ? lifecycle.failureProvider : undefined) ??
+    execution?.binding.provider;
   const errorMsg = `Loop-group node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
   getLog().warn(
     { nodeId: node.id, iteration: i, failedCount: failedBodyNodes.length },
@@ -382,6 +392,7 @@ async function failedBody(
     error: errorMsg,
     failureKind: 'child_failed',
     ...(providerFailure !== undefined ? { providerFailure } : {}),
+    ...(failureProvider !== undefined ? { failureProvider } : {}),
     ...run.progress.usage,
     loopIterations: i,
   };

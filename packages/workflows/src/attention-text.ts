@@ -470,6 +470,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return preparationLostLines(item);
     case 'unreadable_start':
       return unreadableStartLines(item);
+    case 'usage_limited_start':
+      return usageLimitedStartLines(item);
     case 'no_waker':
       return noWakerLines(item);
     case 'attention':
@@ -561,6 +563,17 @@ function unreadableStartLines(
       ? `a start queued on ${resource} (host ${hostId}) cannot be read; nothing is queued behind it yet`
       : `a start queued on ${resource} (host ${hostId}) cannot be read, so ${behind === 1 ? 'the start queued behind it waits' : `the ${String(behind)} starts queued behind it wait`}`,
     `withdraw it: archon trigger withdraw ${requestId}`,
+  ];
+}
+
+/** A queued start a provider's usage limit holds: the limit, its reset and the waiting run. */
+function usageLimitedStartLines(
+  item: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>
+): string[] {
+  const { requestId, resource, hostId, workflow } = item.start;
+  return [
+    `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
+    `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];
 }
 

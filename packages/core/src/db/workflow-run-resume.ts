@@ -23,12 +23,12 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { resumeRefusal, type ResourceBlocker } from '@archon/workflows/resource-start-store';
 import { decideStart, type ResumeFacts } from '@archon/workflows/start-admission';
-import type { InstallHold } from '@archon/workflows/schemas/resource-start';
+import type { Hold } from '@archon/workflows/schemas/hold';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
   currentExecutionOwner,
   FAN_OUT_CANCEL_REASONS,
-  InstallHeldError,
+  StartHeldError,
   WorkflowNotResumableError,
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
@@ -47,20 +47,20 @@ import {
 } from '@archon/workflows/store';
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { claimCheckout } from './checkout-claim';
+import { readHoldCover } from './holds';
 import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
-  readInstallHold,
   removeResourceSlotHolder,
   resourceStartOccupancy,
   type TransactionQuery,
 } from './resource-slots';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
-import { runEventsSql } from './run-events-sql';
+import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
   isAutomaticClaim,
@@ -118,13 +118,14 @@ type PriorRunRow = Pick<
   resource_key?: string | null;
   item_id?: string | null;
   parent_run_id?: string | null;
+  codebase_id?: string | null;
 };
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
     `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.working_path,
-            w.parent_run_id
+            w.parent_run_id, w.codebase_id
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -157,18 +158,20 @@ async function liveUnknownOutcomesOf(
   id: string,
   prior: PriorRunRow
 ): Promise<string[]> {
+  // The rule's fold decodes each row's data once and skips one that is not JSON.
   const params: unknown[] = [];
-  const { rows } = await query<{ event_type: string; step_name: string | null; data: unknown }>(
-    runEventsSql('event_type, step_name, data', params, [id], UNKNOWN_OUTCOME_EVENT_TYPES),
+  const { rows } = await query<{ event_type: string; step_name: string | null; data: string }>(
+    runEventsSql(
+      `event_type, step_name, ${EVENT_DATA_AS_TEXT}`,
+      params,
+      [id],
+      UNKNOWN_OUTCOME_EVENT_TYPES
+    ),
     params
   );
-  const events = rows.map(row => ({
-    ...row,
-    data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
-  }));
   return liveUnknownOutcomes(
     { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
-    events
+    rows
   );
 }
 
@@ -215,7 +218,7 @@ async function resourceBusy(
 }
 
 /**
- * Decide the resume (`decideStart`): the install hold for a failed top-level run, its item for
+ * Decide the resume (`decideStart`): the holds for a failed top-level run, its item for
  * a failed run (a paused or running one still holds it), its checkout, its resource and the run
  * limit, which a resume needs room under unless its tree still counts. Facts are read in lock
  * order (admission before the slot); a refusal leaves nothing behind but a waiter's stamp.
@@ -233,21 +236,21 @@ async function admitResume(
 > {
   const status = workflowRunStatusSchema.parse(prior.status);
   const failed = status === 'failed';
-  const hold = failed && prior.parent_run_id == null ? await installHold(query) : undefined;
+  const holds = failed && prior.parent_run_id == null ? await resumeHolds(query, prior) : undefined;
   const item =
     failed && prior.item_id != null ? await readItemHold(query, id, ['failed']) : undefined;
   const { heldBy, ...checkout } = await claimCheckout(query, id, status, use);
   const runLimit = await runLimitFact(query, id);
   const resume = await resumeSlotFacts(query, id, prior);
   const held = decideStart({
-    hold,
+    holds,
     itemHolder: item?.holderRunId,
     // A run that ended another way is not refused for its checkout: its write misses.
     checkoutHolder: canResume(status) ? heldBy?.runId : undefined,
     resume,
     runLimit,
   });
-  if (held?.holds === 'install') return { refused: new InstallHeldError(held.hold) };
+  if (held?.holds === 'hold') return { refused: new StartHeldError(held.by) };
   if (held?.holds === 'item' && item) return { busy: item };
   if (held?.holds === 'checkout')
     return { refused: new ResumeCheckoutHeldError(id, status, held.id) };
@@ -371,14 +374,17 @@ async function resumeRefusalBeforeAdmission(
 }
 
 /**
- * The install hold as a failed top-level run's resume meets it: the hold means nothing new
- * starts, and a failed run starts its work again. A paused or running run never gave up its
+ * The holds as a failed top-level run's resume meets them: a hold means nothing new starts
+ * under it, and a failed run starts its work again. A paused or running run never gave up its
  * place, and a child belongs to a parent that already runs, so neither is held. Read under
- * `lockAdmission`, which `archon hold set` takes, so no failed run resumes after it returns.
+ * `lockAdmission`, which hold writes take, so no failed run resumes after a hold that keeps it.
  */
-async function installHold(query: TransactionQuery): Promise<InstallHold | null> {
+async function resumeHolds(query: TransactionQuery, prior: PriorRunRow): Promise<Hold[]> {
   await lockAdmission(query);
-  return readInstallHold(query);
+  return (await readHoldCover(query)).keeping({
+    codebaseId: prior.codebase_id ?? null,
+    itemId: prior.item_id ?? null,
+  });
 }
 
 export async function resumeWorkflowRun(

@@ -110,6 +110,13 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
   };
   return {
     scheduler: 'systemctl --user',
+    interval: {
+      path: label => paths(label)[0],
+      read: unit => {
+        const seconds = /^OnUnitActiveSec=(\d+)s$/m.exec(unit.toString('utf8'))?.[1];
+        return seconds === undefined ? undefined : Number(seconds);
+      },
+    },
     filePaths: paths,
     recorded,
     render: job => {

@@ -1,7 +1,6 @@
 import { GitHubAdapter } from '@archon/adapters';
 import {
   type ConversationLockManager,
-  initializeWorkflowGitHubAppAuth,
   isPerUserGitHubEnabled,
   getDecryptedAccessToken,
   type GitHubAuth,
@@ -43,61 +42,46 @@ export interface PlatformAdapterContext {
 
 export interface PlatformAdapters {
   github: GitHubAdapter | null;
-  githubAppAuthProvider: IGitHubAppAuthProvider | null;
 }
 
-export const NO_PLATFORM_ADAPTERS: PlatformAdapters = {
-  github: null,
-  githubAppAuthProvider: null,
-};
+export const NO_PLATFORM_ADAPTERS: PlatformAdapters = { github: null };
 
 function botMention(mentionEnvVar: string, botName: string): string {
   return process.env[mentionEnvVar] || process.env.BOT_DISPLAY_NAME || botName;
 }
 
-/** Starts the GitHub adapter when the environment configures it. */
+/**
+ * Starts the GitHub webhook adapter when the environment configures it: in App mode when
+ * the server has App credentials and WEBHOOK_SECRET, in PAT mode as `selectGitHubAuthMode`
+ * decides. WEBHOOK_SECRET gates only this adapter, never the App credentials.
+ */
 export async function startPlatformAdapters(
-  ctx: PlatformAdapterContext
+  ctx: PlatformAdapterContext,
+  githubAppAuthProvider: IGitHubAppAuthProvider | null
 ): Promise<PlatformAdapters> {
-  // GitHub adapter: dual-mode (App vs PAT). Fail fast if both are configured —
-  // silently preferring one would create 3am debugging sessions for an operator
-  // who copy-pasted half a config and didn't realise the other half was already
-  // set in /etc/archon/.env. (PRD: "fail-fast on misconfig".)
-  const ghAuthMode = selectGitHubAuthMode(process.env);
-  if (ghAuthMode.kind === 'conflict') {
-    throw new Error(ghAuthMode.message);
+  if (githubAppAuthProvider) {
+    const webhookSecret = process.env.WEBHOOK_SECRET;
+    if (webhookSecret) {
+      return { github: await startGitHubAppAdapter(ctx, githubAppAuthProvider, webhookSecret) };
+    }
+    getLog().info({ reason: 'webhook_secret_unset' }, 'github_adapter_skipped');
+    return { github: null };
   }
-  return startGitHubAdapter(ghAuthMode, ctx);
-}
-
-async function startGitHubAdapter(
-  mode: Exclude<GitHubAuthModeDecision, { kind: 'conflict' }>,
-  ctx: PlatformAdapterContext
-): Promise<Pick<PlatformAdapters, 'github' | 'githubAppAuthProvider'>> {
-  switch (mode.kind) {
-    case 'app':
-      return startGitHubAppAdapter(ctx);
-    case 'pat':
-      return { github: await startGitHubPatAdapter(mode, ctx), githubAppAuthProvider: null };
-    case 'none':
-      getLog().info('github_adapter_skipped');
-      return { github: null, githubAppAuthProvider: null };
+  // No App credential key is set (the provider would exist or boot would have failed),
+  // so the decision here is PAT or nothing.
+  const mode = selectGitHubAuthMode(process.env);
+  if (mode.kind === 'pat') {
+    return { github: await startGitHubPatAdapter(mode, ctx) };
   }
+  getLog().info('github_adapter_skipped');
+  return { github: null };
 }
 
 async function startGitHubAppAdapter(
-  ctx: PlatformAdapterContext
-): Promise<{ github: GitHubAdapter; githubAppAuthProvider: IGitHubAppAuthProvider }> {
-  const webhookSecret = process.env.WEBHOOK_SECRET;
-  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
-  if (!githubAppAuthProvider || !webhookSecret) {
-    throw new Error('GitHub App mode misconfigured: App credentials and WEBHOOK_SECRET required');
-  }
-  if (!isPerUserGitHubEnabled()) {
-    getLog().warn(
-      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
-    );
-  }
+  ctx: PlatformAdapterContext,
+  githubAppAuthProvider: IGitHubAppAuthProvider,
+  webhookSecret: string
+): Promise<GitHubAdapter> {
   const auth: GitHubAuth = { kind: 'app', provider: githubAppAuthProvider };
   // Per-user comment attribution: when enabled, let the adapter author PR/
   // issue comments under the originating user's GitHub identity. Resolver
@@ -116,7 +100,7 @@ async function startGitHubAppAdapter(
   await github.start();
   activatePlatform(ctx.registry, github, 'GitHub (App)');
   getLog().info({ slug: githubAppAuthProvider.slug }, 'github.adapter_mode_app');
-  return { github, githubAppAuthProvider };
+  return github;
 }
 
 async function startGitHubPatAdapter(

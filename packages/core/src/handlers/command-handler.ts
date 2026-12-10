@@ -26,10 +26,6 @@ import { handleInitCommand } from './commands/init';
 
 export { startWorkflow } from './commands/workflow';
 
-export function parseCommand(text: string): { command: string; args: string[] } {
-  return parseSlashCommand(text);
-}
-
 /** One chat command sent in a conversation that exists. */
 interface ChatCommandInput {
   conversation: Conversation;

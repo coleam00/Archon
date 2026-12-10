@@ -34,6 +34,7 @@ import {
   capacityWaiters,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
+  checkoutKeys,
   heldCheckouts,
   type ReusableCheckout,
   type QueuedStart,
@@ -41,7 +42,8 @@ import {
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
-import { decideStart, storedBlocker } from '../start-admission';
+import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
+import { liveUsageLimits } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -178,7 +180,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     local: boolean,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     try {
@@ -205,18 +207,18 @@ export function createAdmissionTransaction(
     resource: string,
     raw: unknown,
     envelope: z.infer<typeof requestEnvelopeSchema> | null,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ): boolean {
     if (!envelope && run.working_path) {
-      const held = heldCheckouts([run], reusable);
-      if (![...held.keys()].some(key => checkouts.has(key))) return true;
+      const held = checkoutKeys(undefined, run.working_path, reusable);
+      if (![...held].some(key => checkouts.has(key))) return true;
     }
     if (envelope && (envelope.resource !== resource || capacityWaiters([run]).length === 0)) {
       const row = requestSchema.safeParse(raw);
       if (row.success && row.data.id === run.id && row.data.launch.run.id === run.id) {
-        const held = heldCheckouts([{ ...run, launch: row.data.launch }], reusable);
-        if (held.size > 0 && ![...held.keys()].some(key => checkouts.has(key))) return true;
+        const held = checkoutKeys(row.data.launch, run.working_path, reusable);
+        if (held.size > 0 && ![...held].some(key => checkouts.has(key))) return true;
       }
     }
     return false;
@@ -225,7 +227,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     raw: unknown,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     const envelope = raw === undefined ? null : requestEnvelopeSchema.parse(raw);
@@ -305,9 +307,12 @@ export function createAdmissionTransaction(
     const queued = await queuedStarts(resource, row.queue);
     const { queue } = queued;
     const reusable = await listReusableCheckouts();
-    const checkouts = heldCheckouts(
-      launch ? [...queue, { id: launch.run.id, launch }] : queue,
-      reusable
+    // Only the keys: which runs could overlap the queue or the incoming launch. Whether a
+    // queued declaration reads is `validQueuedStarts`' to report, not this probe's.
+    const checkouts = new Set(
+      (launch ? [...queue, { launch }] : queue).flatMap(start => [
+        ...checkoutKeys(start.launch, undefined, reusable),
+      ])
     );
     const admittedRuns: (WorkflowRun & { launch: Request['launch'] })[] = [];
     const foreign: (WorkflowRun & { launch?: Request['launch'] })[] = [];
@@ -353,6 +358,17 @@ export function createAdmissionTransaction(
       heldItems: new Map(),
       // This store holds no items, so no start has priority.
       priorityItems: new Set(),
+      usageLimits: await liveUsageLimits(runs, Date.now(), async ids => {
+        const failures = new Map<string, WorkflowEventRow[]>();
+        for (const id of ids)
+          failures.set(
+            id,
+            ((await readRunState(root, id))?.events ?? []).filter(
+              event => event.event_type === 'node_failed'
+            )
+          );
+        return failures;
+      }),
     };
   }
   async function admitExisting(
@@ -386,23 +402,22 @@ export function createAdmissionTransaction(
     const previous = await request(intent.launch.run.id);
     if (previous) return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
-    const blocker = storedBlocker(
-      decideStart({
-        resource: {
-          slot: await occupancy(intent.resource, launch),
-          launch,
-          hostId: intent.hostId,
-          itemId: null,
-        },
-      })
-    );
+    const held = decideStart({
+      resource: {
+        slot: await occupancy(intent.resource, launch),
+        launch,
+        hostId: intent.hostId,
+        itemId: null,
+      },
+    });
+    const blocker = storedBlocker(held);
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     const row: Request = {
       id: intent.launch.run.id,
       resource: intent.resource,
       hostId: intent.hostId,
       overlap: intent.overlap,
-      status: blocker && intent.overlap === 'skip' ? 'skipped' : 'queued',
+      status: held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued',
       blocker,
       launch,
       position: head.seq + 1,
@@ -443,6 +458,9 @@ export function createAdmissionTransaction(
         itemId: null,
       },
     });
+    // Only preparation records a start's providers, so a hand start is never held for one.
+    if (blocker?.holds === 'usage-limit')
+      throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {

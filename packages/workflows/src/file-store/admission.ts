@@ -15,7 +15,7 @@ import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
-import { drainableStarts } from '../host-start-decision';
+import { drainableStarts, drainDecision, usageLimitedStarts } from '../host-start-decision';
 import {
   compareCodeUnits,
   type ReusableCheckout,
@@ -23,6 +23,7 @@ import {
   type IResourceStartStore,
   type ResourceStartRequestInspection,
   type QueuedResourceStartInspection,
+  type UsageLimitedStart,
 } from '../resource-start-store';
 import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
 import { createAdmissionTransaction, documentPaths } from './admission-transaction';
@@ -131,12 +132,16 @@ export function createFileAdmissionStore(
     };
   }
   return {
-    // The file store keeps no install hold: it is never set, and setting it is refused.
-    getInstallHold: async () => null,
-    setInstallHold: async () => {
-      throw new FileStoreUnsupportedError('install hold');
+    // The file store keeps no holds: none is ever set, and setting one is refused.
+    listHolds: async () => ({ holds: [], allows: [] }),
+    setHold: async () => {
+      throw new FileStoreUnsupportedError('hold');
     },
-    liftInstallHold: async () => null,
+    allowHold: async () => {
+      throw new FileStoreUnsupportedError('hold');
+    },
+    liftHold: async () => ({ lifted: null }),
+    holdsKeeping: async () => [],
     listHeldStarts: async () => [],
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
@@ -147,6 +152,25 @@ export function createFileAdmissionStore(
     listRefusedStarts: async () => [],
     // The file store keeps no run limit: `assertFileStoreConfiguration` refuses the key.
     getRunLimit: async () => null,
+    // Each resource drains on its own here, so each is decided as its drain decides it
+    // (`drainDecision`). The file store records no time a request was queued.
+    listUsageLimitedStarts: () =>
+      query(async tx => {
+        const resources = new Set<string>();
+        for (const path of await documentPaths(root, 'requests')) {
+          const row = await queueCandidate(path, requestSchema);
+          // An unreadable request is reported by the reads that list it, not here.
+          if ('data' in row && row.data.status === 'queued') resources.add(row.data.resource);
+        }
+        const held: UsageLimitedStart[] = [];
+        for (const resource of resources) {
+          const slot = await tx.occupancy(resource);
+          for (const hostId of new Set(slot.queue.map(start => start.hostId)))
+            for (const start of usageLimitedStarts(drainDecision(slot, hostId, resource)))
+              held.push({ ...start, queuedAt: null });
+        }
+        return held;
+      }),
     admitResourceStart: intent => write((tx, runs) => tx.admit(intent, runs)),
     admitPendingRun: ({ resource, capacity, launch }) =>
       write(tx => tx.admitPending(resource, capacity, preparedWorkflowLaunchSchema.parse(launch))),

@@ -1,5 +1,4 @@
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type { CloneCredentials } from './repo';
 
 export function githubTokenCredentials(token: string): CloneCredentials {
@@ -40,7 +39,7 @@ export function sanitizeGitError(error: unknown, credentials?: CloneCredentials)
 
 /** Mask credential values and credential-bearing remote URLs in text bound for evidence or logs. */
 export function maskGitText(text: string, credentials?: CloneCredentials): string {
-  return maskRemoteCredentialsInText(
-    redactCredentialValues(text, credentials ? [credentials.username, credentials.password] : [])
-  );
+  return redactCredentialText(text, {
+    values: credentials ? [credentials.username, credentials.password] : [],
+  });
 }

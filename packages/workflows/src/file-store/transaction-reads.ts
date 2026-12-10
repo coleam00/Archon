@@ -30,6 +30,7 @@ type TransactionReads = Pick<
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
   | 'listEventsForRuns'
+  | 'listUsageHistories'
   | 'listMetricRecords'
   | 'listAttentionWaitStarts'
   | 'listWorkflowNoticeRows'
@@ -147,6 +148,8 @@ export function createTransactionReads(
     listWorkflowEvents: async (id, options) =>
       listEvents(id).filter(event => !options?.excludeEventTypes?.includes(event.event_type)),
     listEventsForRuns: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
+    // File-store event data is always a parsed object, so the general read returns it as stored.
+    listUsageHistories: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
     listAttentionWaitStarts: async () =>
       events
         .filter(

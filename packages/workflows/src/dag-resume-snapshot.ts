@@ -1,15 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
-import {
-  countedUsage,
-  foldDagUsageRecord,
-  foldDeferredUsage,
-  newDagUsageFold,
-  type DagUsageEventRow,
-  type DagUsageFold,
-} from './dag-usage-fold';
+import { countedUsage, foldUsageRow, newDagUsageFold, type DagUsageFold } from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
-import { nodeInvocationKey, readNodeRecordEvent, readNodeRowData } from './node-record-reader';
+import { nodeInvocationKey, readNodeRowData, type ReadNodeRecordEvent } from './node-record-reader';
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
   isReplayEvent,
@@ -27,6 +20,7 @@ import {
   NODE_STATE_EVENT_TYPES,
   type NodeStateEventType,
   type DagResumeSnapshot,
+  type DagUsageEventRow,
   type PersistedNodeOutput,
   type PriorFailedNode,
 } from './store';
@@ -120,7 +114,7 @@ type DagResumeEventType = (typeof DAG_RESUME_EVENT_TYPES)[number];
 const dagResumeEventTypes = new Set<string>(DAG_RESUME_EVENT_TYPES);
 
 type FoldedRow = DagResumeEvent & { step_name: string; event_type: DagResumeEventType };
-type NodeRecord = NonNullable<ReturnType<typeof readNodeRecordEvent>>;
+type NodeRecord = ReadNodeRecordEvent;
 
 function isFoldedRow(row: DagResumeEvent): row is FoldedRow {
   return Boolean(row.step_name) && dagResumeEventTypes.has(row.event_type);
@@ -131,24 +125,6 @@ function foldFanOutInstances(fold: ResumeFold, row: FoldedRow): void {
   if (rawData === undefined || fold.fanOutSnapshots.has(row.step_name)) return;
   const snapshots = parseFanOutSnapshots(rawData.instances);
   if (snapshots !== undefined) fold.fanOutSnapshots.set(row.step_name, snapshots);
-}
-
-/** The row's record; undefined for a row that is not a node record or whose data is not JSON. */
-function readRecord(fold: ResumeFold, row: FoldedRow): NodeRecord | undefined {
-  try {
-    const rawData = readNodeRowData(fold.runId, row);
-    if (rawData === undefined) return undefined;
-    return readNodeRecordEvent({
-      workflow_run_id: fold.runId,
-      step_name: row.step_name,
-      event_type: row.event_type,
-      data: rawData,
-    });
-  } catch (parseErr) {
-    throw new Error(`Invalid node execution record for '${row.step_name}' in run ${fold.runId}`, {
-      cause: parseErr,
-    });
-  }
 }
 
 function foldAgentAttempt(fold: ResumeFold, record: NodeRecord): void {
@@ -296,12 +272,23 @@ async function foldNodeRow(
   // Every later node state supersedes reusable success, even when that row
   // carries no output (or its data cannot be recovered). Only success restores it.
   fold.completedNodeOutputs.delete(row.step_name);
-  const record = readRecord(fold, row);
+  const read = foldUsageRow(fold, row);
+  if (!read.readable) {
+    // A completion that is JSON but fails its record check refuses resume rather than replay
+    // its side effects. Data that is not JSON at all reruns the node; the reader already
+    // marked cost partial.
+    if (read.failure === 'invalid') {
+      throw new Error(`Invalid node execution record for '${row.step_name}' in run ${fold.runId}`, {
+        cause: read.error,
+      });
+    }
+    return;
+  }
+  const record = read.record;
   if (!record) return;
   foldAgentAttempt(fold, record);
   foldInvocation(fold, record);
   const data = record.data;
-  foldDagUsageRecord(fold, row, record);
   if (
     eventType !== 'node_completed' &&
     eventType !== 'node_skipped_prior_success' &&
@@ -322,7 +309,8 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
       fold.budget.workUnits++;
       return;
     case DEFERRED_NODE_USAGE_EVENT_TYPE:
-      foldDeferredUsage(fold, row);
+      // An unreadable deferred row is accounting only: the reader marks cost partial.
+      foldUsageRow(fold, row);
       return;
     case 'fan_out_instances':
       foldFanOutInstances(fold, row);
@@ -337,7 +325,9 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
 /**
  * Return completed node outputs and cumulative usage (tokens AND cost) for a workflow
  * run. Used by the DAG executor to restore state when resuming a failed run.
- * Throws on invalid execution records — caller owns the degradation policy.
+ * Throws on a node record that is JSON but fails validation; caller owns the degradation policy.
+ * Skips an unreadable usage row (a deferred-usage row, or a node row whose data is not JSON)
+ * and marks cost partial; the node of a skipped node row reruns.
  *
  * Which nodes failed and which are unresolved is not decided here: it is each node's
  * state in the engine fold (`buildRunNodeStates`), so a failed attempt followed by a

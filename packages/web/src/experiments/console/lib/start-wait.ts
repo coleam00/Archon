@@ -26,8 +26,14 @@ const RECORDED_WAIT: Record<RecordedWait['kind'], (run: string | undefined) => s
       ? 'Waits for a slot on its resource, behind a queued start'
       : `Waits for a slot on its resource, held by ${run}`,
   install_hold: () => 'Waits for the install hold to be lifted',
+  hold: () => 'Waits for a hold on its project or item to be lifted',
   run_limit: () => 'Waits for a run to end: the run limit is full',
 };
+
+/** Whether this console can word a recorded wait of `kind`; a newer binary may record others. */
+export function knownStartWait(kind: string): kind is RecordedWait['kind'] {
+  return Object.hasOwn(RECORDED_WAIT, kind);
+}
 
 /** What a pending run recorded it waits for (`Run.startWait`), in words. */
 export function recordedStartWait({ kind, heldBy }: RecordedWait): StartWait {
@@ -45,8 +51,17 @@ const behind = ({ runId, workflow }: HeldBehind): StartWait => ({
   holderRunId: runId,
 });
 
-const installHold = (hold: NonNullable<ItemRead['hold']>): StartWait => ({
-  text: `Waits for the install hold to be lifted (set by ${hold.setBy})`,
+type Hold = ItemRead['holds'][number];
+
+/** How the console names a hold's scope. */
+function holdScope(hold: Hold): string {
+  if (hold.target.scope === 'install') return 'the install hold';
+  if (hold.target.scope === 'project') return `the hold on project ${hold.target.projectKey}`;
+  return `the hold on item ${hold.target.item.key}`;
+}
+
+const heldBy = (holds: ItemRead['holds']): StartWait => ({
+  text: `Waits for ${holds.map(hold => `${holdScope(hold)} (set by ${hold.setBy})`).join(' and ')} to be lifted`,
 });
 
 /** What the pending run `runId` on the item waits for; null when the read does not say. */
@@ -58,7 +73,7 @@ export function runStartWait(read: ItemRead, runId: string): StartWait | null {
     return {
       text: `Admitted; waits for a process on host ${run.awaitingExecution.hostId} to start it`,
     };
-  return read.hold === null ? null : installHold(read.hold);
+  return read.holds.length === 0 ? null : heldBy(read.holds);
 }
 
 type Queued = ItemRead['queued'][number];
@@ -74,7 +89,7 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
     return {
       text: `Waits for the run limit (${read.runLimit.live} of ${read.runLimit.limit} runs)`,
     };
-  if (read.hold !== null) return installHold(read.hold);
+  if (read.holds.length > 0) return heldBy(read.holds);
   if (queued.ahead === 0)
     return { text: `Waits for a slot on resource '${queued.resource}' or for its checkout` };
   const starts = queued.ahead === 1 ? 'start' : 'starts';
@@ -86,9 +101,9 @@ export function itemStartWait(read: ItemRead): StartWait | null {
   const [queued] = read.queued;
   if (queued !== undefined) return queuedStartWait(read, queued);
   if (read.held.length > 0)
-    return read.hold === null
+    return read.holds.length === 0
       ? { text: "Waits for its host's next pass to prepare it" }
-      : installHold(read.hold);
+      : heldBy(read.holds);
   if (read.preparing.length > 0) return { text: 'Being prepared' };
   const pending = read.runs.find(run => run.status === 'pending');
   return pending === undefined ? null : runStartWait(read, pending.id);

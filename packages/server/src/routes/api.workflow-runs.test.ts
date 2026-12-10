@@ -285,6 +285,7 @@ describe('workflow run API cancel node metadata', () => {
 describe('GET /api/workflows/runs', () => {
   beforeEach(() => {
     mockListWorkflowRuns.mockReset();
+    mockFindOpenWorkRuns.mockClear();
   });
 
   test.each([null, new Date('2026-11-12T12:00:00.123Z')])(
@@ -328,17 +329,31 @@ describe('GET /api/workflows/runs', () => {
   // What reaches the store is the only observable effect of these query parameters here.
   test.each([
     ['?status=running', { status: 'running' }],
-    ['?status=invalid_status', { status: undefined }],
     ['?conversationId=conv-123', { conversationId: 'conv-123' }],
     ['?codebaseId=cb-uuid-1', { codebaseId: 'cb-uuid-1' }],
-    ['?limit=9999', { limit: 200 }],
+    ['?limit=200', { limit: 200 }],
     ['', { limit: 50 }],
-    ['?limit=invalid', { limit: 50 }],
   ] as const)('passes the list query %s to the store as %o', async (query, expected) => {
     mockListWorkflowRuns.mockImplementationOnce(async () => []);
     const { app } = makeApp();
     expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(200);
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+  });
+
+  test.each([
+    '?status=runing',
+    '?limit=1.5',
+    '?limit=abc',
+    '?limit=-1',
+    '?limit=0',
+    '?limit=201',
+    '?limit=',
+    '?open=true&limit=1.5',
+  ])('refuses the list query %s', async query => {
+    const { app } = makeApp();
+    expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(400);
+    expect(mockListWorkflowRuns).not.toHaveBeenCalled();
+    expect(mockFindOpenWorkRuns).not.toHaveBeenCalled();
   });
 
   test('open work excludes an ended item before applying the requested limit', async () => {
@@ -374,15 +389,7 @@ describe('GET /api/workflows/runs', () => {
   test.each([
     ['', 50],
     ['&limit=2', 2],
-    ['&limit=9999', 200],
-    ['&limit=1.5', 1],
-    ['&limit=0.5', 1],
-    ['&limit=200.5', 200],
-    ['&limit=0', 1],
-    ['&limit=-1', 1],
-    ['&limit=Infinity', 200],
-    ['&limit=invalid', 50],
-    ['&limit=', 1],
+    ['&limit=200', 200],
   ] as const)('open work bounds eligible results for query %s', async (query, expected) => {
     mockFindOpenWorkRuns.mockResolvedValueOnce(
       Array.from({ length: 201 }, (_, index) => ({
@@ -1425,20 +1432,34 @@ describe('GET /api/dashboard/runs', () => {
   test.each([
     ['?status=running', { status: 'running' }],
     ['?status=paused', { status: 'paused' }],
-    ['?status=bogus', { status: undefined }],
     ['?codebaseId=cb-1', { codebaseId: 'cb-1' }],
     ['?search=deploy', { search: 'deploy' }],
     [
       '?after=2024-01-01T00:00:00Z&before=2024-12-31T23:59:59Z',
       { after: '2024-01-01T00:00:00Z', before: '2024-12-31T23:59:59Z' },
     ],
-    ['?limit=9999', { limit: 200 }],
+    ['?limit=200', { limit: 200 }],
+    ['', { limit: 50, offset: 0 }],
     ['?offset=50', { offset: 50 }],
   ] as const)('passes the dashboard query %s to the store as %o', async (query, expected) => {
     mockListDashboardRuns.mockImplementationOnce(async () => makeDashboardRunsResult());
     const { app } = makeApp();
     expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(200);
     expect(mockListDashboardRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+  });
+
+  test.each([
+    '?status=runing',
+    '?limit=1.5',
+    '?limit=abc',
+    '?limit=-1',
+    '?limit=201',
+    '?offset=1.5',
+    '?offset=-1',
+  ])('refuses the dashboard query %s', async query => {
+    const { app } = makeApp();
+    expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(400);
+    expect(mockListDashboardRuns).not.toHaveBeenCalled();
   });
 
   test('returns 500 when DB throws', async () => {

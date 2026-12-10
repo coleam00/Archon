@@ -3,7 +3,7 @@
  * whether admission guards its checkout.
  */
 import { z } from 'zod';
-import { jsonValueSchema } from '../output-ref';
+import { jsonValueSchema, type JsonValue } from '../output-ref';
 import { workflowRunOriginSchema } from './workflow-run';
 
 const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
@@ -87,13 +87,17 @@ export const preparedWorkflowLaunchSchema = z.union([
 export type PreparedWorkflowLaunch = z.infer<typeof preparedWorkflowLaunchV2Schema>;
 
 export const ADMISSION_CHECKOUT_GUARD_METADATA_KEY = 'admission_checkout_guard';
+/**
+ * The providers a binding start's nodes invoke, recorded at preparation so admission can hold
+ * the start while one of them waits for a usage limit (`usageLimitHolder`).
+ */
+export const START_PROVIDERS_METADATA_KEY = 'start_providers';
 
-export class AdmissionCheckoutGuardError extends Error {
-  constructor(readonly requestId: string) {
-    super(
-      `Invalid ${ADMISSION_CHECKOUT_GUARD_METADATA_KEY} for request '${requestId}': expected a boolean`
-    );
-    this.name = 'AdmissionCheckoutGuardError';
+/** An admission fact a launch records (`readAdmissionCheckoutGuard`, `readStartProviders`) that does not read. */
+export class AdmissionMetadataError extends Error {
+  constructor(requestId: string, key: string, expected: string) {
+    super(`Invalid ${key} for request '${requestId}': expected ${expected}`);
+    this.name = 'AdmissionMetadataError';
   }
 }
 
@@ -101,6 +105,46 @@ export class AdmissionCheckoutGuardError extends Error {
 export function readAdmissionCheckoutGuard(launch: PreparedWorkflowLaunch): boolean {
   const value = launch.run.metadata[ADMISSION_CHECKOUT_GUARD_METADATA_KEY];
   if (value === undefined) return true;
-  if (typeof value !== 'boolean') throw new AdmissionCheckoutGuardError(launch.run.id);
+  if (typeof value !== 'boolean')
+    throw new AdmissionMetadataError(
+      launch.run.id,
+      ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+      'a boolean'
+    );
   return value;
+}
+
+/**
+ * The admission facts a binding start's launch records at preparation: whether it guards its
+ * checkout (`readAdmissionCheckoutGuard`) and the distinct providers its nodes invoke
+ * (`readStartProviders`), from the run's credential requirements.
+ */
+export function admissionMetadata(
+  workflow: { mutates_checkout?: boolean },
+  requirements: readonly { provider: string }[]
+): Record<string, JsonValue> {
+  return {
+    [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
+    [START_PROVIDERS_METADATA_KEY]: [...new Set(requirements.map(({ provider }) => provider))],
+  };
+}
+
+const startProvidersSchema = z.array(z.string().min(1));
+
+/**
+ * The providers `launch` records (`START_PROVIDERS_METADATA_KEY`). None for a launch that
+ * records none: a hand start, or a start an older binary prepared, is never held for a usage
+ * limit.
+ */
+export function readStartProviders(launch: PreparedWorkflowLaunch): readonly string[] {
+  const value = launch.run.metadata[START_PROVIDERS_METADATA_KEY];
+  if (value === undefined) return [];
+  const parsed = startProvidersSchema.safeParse(value);
+  if (!parsed.success)
+    throw new AdmissionMetadataError(
+      launch.run.id,
+      START_PROVIDERS_METADATA_KEY,
+      'a list of provider ids'
+    );
+  return parsed.data;
 }

@@ -166,6 +166,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
@@ -520,16 +521,29 @@ describe('GET /api/conversations/:id/messages', () => {
     expect(response.status).toBe(404);
   });
 
-  test('reads the requested page size from the conversation, capped at 500', async () => {
+  test('reads the requested page size, 200 by default and at most 500', async () => {
     mockFindConversationByPlatformId.mockImplementation(async () => MOCK_CONV);
     mockListMessages.mockImplementation(async () => []);
     const { app } = makeApp();
-    await app.request('/api/conversations/web-test-abc/messages?limit=10');
-    await app.request('/api/conversations/web-test-abc/messages?limit=9999');
+    for (const query of ['?limit=10', '', '?limit=500']) {
+      expect((await app.request(`/api/conversations/web-test-abc/messages${query}`)).status).toBe(
+        200
+      );
+    }
     expect(mockListMessages.mock.calls).toEqual([
       [MOCK_CONV.id, 10],
+      [MOCK_CONV.id, 200],
       [MOCK_CONV.id, 500],
     ]);
+  });
+
+  test.each(['1.5', 'abc', '-1', '0', '501'])('refuses limit=%s', async limit => {
+    mockFindConversationByPlatformId.mockImplementation(async () => MOCK_CONV);
+    mockListMessages.mockImplementation(async () => []);
+    const { app } = makeApp();
+    const response = await app.request(`/api/conversations/web-test-abc/messages?limit=${limit}`);
+    expect(response.status).toBe(400);
+    expect(mockListMessages).not.toHaveBeenCalled();
   });
 
   test('returns 500 when DB throws', async () => {

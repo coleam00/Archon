@@ -14,6 +14,7 @@ import {
   type SuppliedAtStart,
 } from '@archon/core/workflows/binding-workflow';
 import { getTriggersPath, type OnBindingFile } from '@archon/core/workflows/run-ended';
+import { readListedFile } from '@archon/core/workflows/trigger-files';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   discoverBindingWorkflows,
@@ -24,6 +25,7 @@ import {
   type InstalledSchedule,
   type NativeScheduleOptions,
 } from './native-schedule';
+import { timerConfigPath } from './timer-job';
 
 /** A parsed trigger file `trigger fire` accepts; throws naming what is wrong. */
 export function fireConfig(json: unknown): TriggerConfig {
@@ -78,29 +80,13 @@ async function readDirectoryBindings(): Promise<FireBindingFile[]> {
   for (const name of names) {
     const file = join(directory, name);
     // `readOnBindings` has already read this file as JSON, or the check stopped there.
-    const json = JSON.parse(await readFile(file, 'utf8')) as unknown;
+    const text = await readListedFile(file);
+    if (text === undefined) continue;
+    const json = JSON.parse(text) as unknown;
     if (json !== null && typeof json === 'object' && 'on' in json) continue;
     files.push({ file: resolve(file), timer: null, ...readFireConfig(json) });
   }
   return files;
-}
-
-/** The config path a timer's `trigger fire` job names, whatever flag `schedule install` wrote it with. */
-function timerConfigPath(programArguments: readonly string[]): string | undefined {
-  const fire = programArguments.findIndex(
-    (argument, index) => argument === 'trigger' && programArguments[index + 1] === 'fire'
-  );
-  if (fire === -1) return undefined;
-  // Timers written before the flag was renamed still carry `--config`; a job is read as it
-  // was written, so both spellings name the binding file here.
-  const flag = [
-    programArguments.indexOf('--binding', fire + 2),
-    programArguments.indexOf('--config', fire + 2),
-  ]
-    .filter(index => index !== -1)
-    .sort((left, right) => left - right)[0];
-  const path = flag === undefined ? undefined : programArguments[flag + 1];
-  return path === undefined ? undefined : resolve(path);
 }
 
 /** Why every tick of a timer fails when its config file cannot be read as a binding. */

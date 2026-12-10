@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { resolveGitHubHost } from './github-host';
 
 const execFileAsync = promisify(execFile);
@@ -60,11 +61,11 @@ export function archonCredentialHelperEnv(
   const github = resolveGitHubHost(env).webUrl;
   const helperKey = `credential.${github}.helper`;
   // Archon's helper quits git when it gets no token, so it is the only helper in the list.
-  // Without the server's port it cannot answer: a run that holds its installation token in
+  // Without the credential source's port it cannot answer: a run that holds its installation token in
   // GH_TOKEN (a CLI run of a repository project) asks for that instead, never a host login. A
   // run without one (a folder project) keeps Archon's helper, which quits. Neither stores.
   const helper =
-    fallback === 'installation-token' && !env.ARCHON_PORT
+    fallback === 'installation-token' && !env[GIT_CREDENTIAL_PORT_ENV]
       ? GH_TOKEN_HELPER
       : credentialHelperCommand(helperPath);
   return {
@@ -121,8 +122,8 @@ async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Pro
 }
 
 /**
- * The env for a git command Archon itself runs. In an App-mode server (the env carries an
- * Archon git credential and the server's port), a command in a checkout where Archon
+ * The env for a git command Archon itself runs. In a process that started the credential
+ * source (the env carries an Archon git credential and the source's port), a command in a checkout where Archon
  * registered its helper for the GitHub host asks that helper and no other: no inherited
  * helper (the macOS keychain, `gh auth git-credential`) answers for it, or stores the
  * installation token after it. Every command in a checkout without Archon's helper keeps
@@ -134,7 +135,7 @@ export async function engineGitEnv(
   options: { cwd?: string; env?: NodeJS.ProcessEnv }
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
-  if (!env.ARCHON_GIT_CREDENTIAL || !env.ARCHON_PORT) return env;
+  if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV]) return env;
   const dir = gitDirectory(args);
   const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
   if (!(await checkoutHasArchonHelper(checkout, env))) return env;
