@@ -24,6 +24,7 @@ import { parseArgs } from 'node:util';
 import { cliArgOptions } from '../args';
 import { runPack } from '../routes/commands';
 import { packCommand, type PackBindingsOptions } from './pack';
+import { fileText } from './pack-apply';
 import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
@@ -828,7 +829,9 @@ describe('archon pack bindings --apply', () => {
     expect(existsSync(blocked?.file ?? '')).toBe(false);
     const printed = logSpy.mock.calls.flat().join('\n');
     expect(printed).toContain(`  remove    ${basename(blocked?.file ?? '')}`);
-    expect(printed).toContain('0 to add, 0 to replace, 0 to take over, 1 to remove, 1 unchanged.');
+    expect(printed).toContain(
+      '0 to add, 0 to replace, 0 to take over, 0 to rewrite, 1 to remove, 1 unchanged.'
+    );
   });
 
   it('leaves another repository of the same pack alone', async () => {
@@ -1429,6 +1432,106 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     await apply(schedules);
     expect(await firedFiles(schedules)).toEqual([sweep]);
     expect(existsSync(local)).toBe(false);
+  });
+
+  describe('event files the pack wrote before they carried pack', () => {
+    const EVENTS = `bindings:
+  opened:
+    workflow: fixture-sweep
+    resource: opened
+    overlap: queue
+    event:
+      kind: issue.lifecycle
+      actions: [opened]
+  closed:
+    workflow: fixture-sweep
+    resource: closed
+    overlap: queue
+    event:
+      kind: issue.lifecycle
+      actions: [closed]
+`;
+
+    /**
+     * Applies the pack, then turns each event file in --out into what the writer before
+     * #7397 wrote there: the plugin binding alone, without the version, pack and binding
+     * envelope. Returns the files by binding id.
+     */
+    async function oldFormat(schedules: NativeScheduleOptions): Promise<Record<string, string>> {
+      await writePack(EVENTS);
+      await apply(schedules);
+      const files: Record<string, string> = {};
+      for (const id of ['opened', 'closed']) {
+        const file = join(out, await fileFor(id));
+        const { binding } = JSON.parse(await readFile(file, 'utf8')) as { binding: unknown };
+        await writeFile(file, fileText(binding));
+        files[id] = file;
+      }
+      return files;
+    }
+
+    it('rewrites them in the current format without --force, keeping their binding, and a dry run lists them and writes nothing', async () => {
+      const { schedules } = scheduler();
+      const files = await oldFormat(schedules);
+      const names = Object.values(files)
+        .map(file => basename(file))
+        .sort();
+      const before = await tree(out);
+      const rewritten = (printed: string) =>
+        names.every(name => hasLine(printed, `rewrite (out) ${name} (old format, same binding)`));
+
+      logSpy.mockClear();
+      await apply(schedules, { dryRun: true });
+      expect(rewritten(logSpy.mock.calls.flat().join('\n'))).toBe(true);
+      expect(await tree(out)).toEqual(before);
+
+      logSpy.mockClear();
+      await apply(schedules);
+      expect(rewritten(logSpy.mock.calls.flat().join('\n'))).toBe(true);
+      for (const [id, file] of Object.entries(files))
+        expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+          version: 1,
+          pack: { key: 'fixture', repository: 'github.com/acme/widgets', binding: id },
+          binding: JSON.parse(before[basename(file)]?.toString() ?? 'null') as unknown,
+        });
+
+      await oldFormat(schedules);
+      const applied = await appliedOf(() => apply(schedules, { json: true }));
+      expect([...applied.out.rewritten].sort()).toEqual(names);
+    });
+
+    it('refuses the apply when one differs from the pack, naming each field and the rewrites it holds back, and writes nothing', async () => {
+      const { schedules } = scheduler();
+      const files = await oldFormat(schedules);
+      const edited = JSON.parse(await readFile(files.opened, 'utf8')) as Record<string, unknown>;
+      await writeFile(
+        files.opened,
+        fileText({
+          ...edited,
+          resource: 'edited-by-hand',
+          selector: { ...(edited.selector as object), added: true },
+        })
+      );
+      const triggers = join(root, 'home', 'triggers');
+      const before = { out: await tree(out), triggers: await tree(triggers) };
+
+      for (const dryRun of [true, false]) {
+        const message = await apply(schedules, { dryRun }).then(
+          () => '',
+          (error: unknown) => (error as Error).message
+        );
+        const refusal = message.split('\n').find(line => line.includes(files.opened)) ?? '';
+        expect(refusal).toContain('no pack provenance');
+        expect(refusal).toContain('resource');
+        expect(refusal).toContain('selector.added');
+        expect(
+          hasLine(message, `rewrite (out) ${basename(files.closed)} (old format, same binding)`)
+        ).toBe(true);
+        expect(message).not.toMatch(new RegExp(`rewrite .*${basename(files.opened)}`));
+        // Its unchanged sibling is not rewritten either.
+        expect({ out: await tree(out), triggers: await tree(triggers) }).toEqual(before);
+      }
+    });
   });
 
   it('leaves an unchanged file in --out as it is', async () => {
