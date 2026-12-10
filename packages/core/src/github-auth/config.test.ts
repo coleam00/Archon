@@ -1,6 +1,9 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
+import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import {
   isPerUserGitHubEnabled,
   loadDeviceFlowConfig,
@@ -84,5 +87,19 @@ describe('github-auth/config', () => {
         assertEncryptionKeyAtBoot({ GITHUB_APP_ID: '1', TOKEN_ENCRYPTION_KEY: 'short' })
       ).toThrow(/64-character hex/);
     });
+  });
+});
+
+describe('GITHUB_APP_KEYS', () => {
+  // The env loader refuses these keys at repo scope and setup's mode switch clears them,
+  // so the list must name every App key runtime authentication reads.
+  test('names every App env key read by runtime authentication', () => {
+    const readKeys = new Set<string>();
+    for (const file of new Bun.Glob('**/*.ts').scanSync(import.meta.dir)) {
+      if (file.endsWith('.test.ts')) continue;
+      const source = readFileSync(join(import.meta.dir, file), 'utf8');
+      for (const match of source.matchAll(/\benv\.(GITHUB_APP_[A-Z_]+)\b/g)) readKeys.add(match[1]);
+    }
+    expect([...readKeys].sort()).toEqual([...GITHUB_APP_KEYS].sort());
   });
 });

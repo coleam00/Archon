@@ -38,3 +38,24 @@ export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
  * the source; a run that inherits none has no source to refresh from.
  */
 export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';
+
+/**
+ * The env keys that name the install's GitHub App identity. One install serves one
+ * operator, so the CLI, the server and every run it executes read them only from the
+ * install env (the process environment or `ARCHON_HOME/.env`); a repository's
+ * `.archon/.env` that sets one is refused by the env loader.
+ */
+export const GITHUB_APP_PRIVATE_KEY_KEYS = [
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_PRIVATE_KEY_PATH',
+] as const;
+export const GITHUB_APP_CREDENTIAL_KEYS = [
+  'GITHUB_APP_ID',
+  ...GITHUB_APP_PRIVATE_KEY_KEYS,
+] as const;
+export const GITHUB_APP_KEYS = [
+  ...GITHUB_APP_CREDENTIAL_KEYS,
+  'GITHUB_APP_CLIENT_ID',
+  'GITHUB_APP_SLUG',
+  'GITHUB_APP_INSTALLATION_ID',
+] as const;

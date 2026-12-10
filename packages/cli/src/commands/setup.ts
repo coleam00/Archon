@@ -177,11 +177,11 @@ async function runSetup(options: SetupOptions): Promise<void> {
   const replaceKeys = await reconcilePiCredential(ai, target, inheritedEnv);
   let config: SetupConfig;
   if (mode === 'add') {
-    config = await collectAdditionalConfig(ai, existing, force, s);
+    config = await collectAdditionalConfig(ai, existing, scope, force, s);
   } else {
     const platforms = await collectPlatforms();
     config = { ai, platforms, botDisplayName: 'Archon' };
-    await collectPlatformCredentials(config, platforms);
+    await collectPlatformCredentials(config, platforms, scope);
     config.botDisplayName = await collectBotDisplayName();
   }
   const writeResult = await writeConfiguration(config, target, inheritedEnv, replaceKeys, s);
@@ -274,6 +274,7 @@ async function selectSetupMode(existing: ExistingConfig, force: boolean): Promis
 async function collectAdditionalConfig(
   ai: SetupConfig['ai'],
   existing: ExistingConfig,
+  scope: 'home' | 'project',
   force: boolean,
   s: ReturnType<typeof spinner>
 ): Promise<SetupConfig> {
@@ -300,18 +301,20 @@ async function collectAdditionalConfig(
     config,
     createPlatformSelection(
       platform => config.platforms[platform] && (force || !existing?.platforms[platform])
-    )
+    ),
+    scope
   );
   return config;
 }
 
 async function collectPlatformCredentials(
   config: SetupConfig,
-  platforms: SetupConfig['platforms']
+  platforms: SetupConfig['platforms'],
+  scope: 'home' | 'project'
 ): Promise<void> {
   const collectors = {
     github: async () => {
-      config.github = await collectGitHubConfig();
+      config.github = await collectGitHubConfig(scope);
     },
     slack: async () => {
       config.slack = await collectSlackConfig();

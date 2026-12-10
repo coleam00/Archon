@@ -1,18 +1,11 @@
 import {
   carriesRunGitHubIdentity,
   GH_DOTCOM_TOKEN_KEYS as GITHUB_PAT_KEYS,
+  GITHUB_APP_CREDENTIAL_KEYS,
+  GITHUB_APP_PRIVATE_KEY_KEYS,
 } from '@archon/paths/github-token-env';
 
-export const GITHUB_APP_PRIVATE_KEY_KEYS = [
-  'GITHUB_APP_PRIVATE_KEY',
-  'GITHUB_APP_PRIVATE_KEY_PATH',
-] as const;
-export const GITHUB_APP_CREDENTIAL_KEYS = [
-  'GITHUB_APP_ID',
-  ...GITHUB_APP_PRIVATE_KEY_KEYS,
-] as const;
-
-export { GITHUB_PAT_KEYS };
+export { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_APP_PRIVATE_KEY_KEYS, GITHUB_PAT_KEYS };
 
 export type GitHubPatKey = (typeof GITHUB_PAT_KEYS)[number];
 

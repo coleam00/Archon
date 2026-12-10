@@ -7,7 +7,8 @@
  *
  * Load order (later sources win because `override: true`):
  *   1. ~/.archon/.env         — user-scope defaults, apply everywhere
- *   2. <cwd>/.archon/.env     — repo-scope overrides for this project
+ *   2. <cwd>/.archon/.env     — repo-scope overrides for this project, except the keys
+ *                                in REPO_SCOPE_REFUSED_KEYS, which only the install env sets
  *
  * `<cwd>/.env` is intentionally NOT loaded — it belongs to the user's target
  * repo and is stripped by stripCwdEnv() (see #1302 / #1303 three-path model).
@@ -38,6 +39,7 @@ import {
   getArchonHome,
   getRepoArchonEnvPath,
 } from './home-paths';
+import { GITHUB_APP_KEYS } from './github-token-env';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
 
@@ -75,10 +77,17 @@ export function getPluginsPath(archonHome: string = getArchonHome()): string {
  * {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home), and
  * PATH, which redirects executable lookup. Letting the repo scope set them would let a
  * repository choose which plugins run. A deployment sets the Docker markers in its image
- * or process environment. The process environment and the user-scope `~/.archon/.env`
- * may still set all of them.
+ * or process environment. The GitHub App keys ({@link GITHUB_APP_KEYS}) are the install's
+ * GitHub identity: the server and every run it executes read them only from the install
+ * env, so a repo that set (or blanked) them would give CLI runs in that checkout a
+ * different App than server runs. The process environment and the user-scope
+ * `~/.archon/.env` may still set all of them.
  */
-const REPO_SCOPE_REFUSED_KEYS: readonly string[] = [...ARCHON_HOME_INPUT_KEYS, 'PATH'];
+const REPO_SCOPE_REFUSED_KEYS: readonly string[] = [
+  ...ARCHON_HOME_INPUT_KEYS,
+  'PATH',
+  ...GITHUB_APP_KEYS,
+];
 
 /**
  * The files that make up the install's env, in load order: the user scope

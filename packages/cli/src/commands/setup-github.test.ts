@@ -12,12 +12,8 @@ import {
 import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 import { setupCommand } from './setup';
 import { generateWebhookSecret } from './setup-github';
-import {
-  GITHUB_APP_KEYS,
-  checkExistingConfig,
-  serializeEnv,
-  resolveScopedEnvPath,
-} from './setup-env';
+import { checkExistingConfig, serializeEnv, resolveScopedEnvPath } from './setup-env';
+import { GITHUB_APP_KEYS } from '@archon/paths/github-token-env';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 
@@ -114,11 +110,9 @@ describe('GitHub setup wizard', () => {
   it.each([
     ['home', 'app', true],
     ['home', 'pat', true],
-    ['project', 'app', true],
     ['project', 'pat', true],
     ['home', 'app', false],
     ['home', 'pat', false],
-    ['project', 'app', false],
     ['project', 'pat', false],
   ] as const)(
     'Add in %s with %s and force=%j keeps every reported platform authenticated',
@@ -271,6 +265,16 @@ describe('GitHub setup wizard', () => {
     }
   );
 
+  it('project scope collects a PAT without offering App mode', async () => {
+    fixture.scope = 'project';
+    fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
+    expect(await fixture.run()).toBe(0);
+    expect(fixture.initialAuthMode).toBeUndefined();
+    const env = fixture.read();
+    expect(env.GITHUB_TOKEN).toBe(fixture.pat);
+    expect(Object.keys(env).filter(key => key.startsWith('GITHUB_APP_'))).toEqual([]);
+  });
+
   it.each(['path', 'inline'] as const)(
     'writes a fresh App using %s without PAT keys or secret output',
     async source => {
@@ -291,7 +295,7 @@ describe('GitHub setup wizard', () => {
       expect(messages).toContain('adapters/github-app-setup');
       expect(messages).not.toContain(fixture.webhookSecret);
       expect(messages).not.toContain(fixture.privateKey);
-      expect(existsSync(join(fixture.root, 'home', '.env'))).toBe(false);
+      expect(existsSync(resolveScopedEnvPath('project', fixture.root))).toBe(false);
     }
   );
 
@@ -485,10 +489,10 @@ describe('GitHub setup wizard', () => {
         privateKey: fixture.privateKey,
       });
       const backups = Array.from(
-        new Bun.Glob('.env.archon-backup-*').scanSync(join(fixture.root, '.archon'))
+        new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target))
       );
       expect(backups).toHaveLength(1);
-      expect(readFileSync(join(fixture.root, '.archon', backups[0]), 'utf8')).toBe(original);
+      expect(readFileSync(join(dirname(fixture.target), backups[0]), 'utf8')).toBe(original);
     }
   );
 
@@ -501,7 +505,7 @@ describe('GitHub setup wizard', () => {
       expect(await fixture.run()).toBe(0);
       expect(readFileSync(fixture.target, 'utf8')).toBe(original);
       expect(
-        Array.from(new Bun.Glob('.env.archon-backup-*').scanSync(join(fixture.root, '.archon')))
+        Array.from(new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target)))
       ).toHaveLength(0);
     }
   );
@@ -579,10 +583,10 @@ describe('GitHub setup wizard', () => {
     expect(fixture.read().GITHUB_APP_PRIVATE_KEY).toBeUndefined();
     expect(fixture.read().CUSTOM_KEY).toBe('keep');
     const backups = Array.from(
-      new Bun.Glob('.env.archon-backup-*').scanSync(join(fixture.root, '.archon'))
+      new Bun.Glob('.env.archon-backup-*').scanSync(dirname(fixture.target))
     );
     expect(backups).toHaveLength(1);
-    expect(readFileSync(join(fixture.root, '.archon', backups[0]), 'utf8')).toBe(original);
+    expect(readFileSync(join(dirname(fixture.target), backups[0]), 'utf8')).toBe(original);
   });
 
   it.each(['home', 'project'] as const)(
@@ -594,11 +598,17 @@ describe('GitHub setup wizard', () => {
         fixture.scope === 'home' ? 'project' : 'home',
         fixture.root
       );
-      for (const [selectedMode, opposite] of [
-        ['app', `GITHUB_TOKEN=${fixture.pat}\n`],
-        ['app', `GH_TOKEN=${fixture.pat}\n`],
-        ['pat', `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\n`],
-      ] as const) {
+      // App mode is written only at home scope, so the project file never holds App keys.
+      const cases =
+        selectedScope === 'home'
+          ? ([
+              ['app', `GITHUB_TOKEN=${fixture.pat}\n`],
+              ['app', `GH_TOKEN=${fixture.pat}\n`],
+            ] as const)
+          : ([
+              ['pat', `GITHUB_APP_ID=999\nGITHUB_APP_PRIVATE_KEY_PATH=${fixture.keyPath}\n`],
+            ] as const);
+      for (const [selectedMode, opposite] of cases) {
         fixture.authMode = selectedMode;
         for (const force of [false, true]) {
           writeFileSync(fixture.target, 'CUSTOM_KEY=keep\n');

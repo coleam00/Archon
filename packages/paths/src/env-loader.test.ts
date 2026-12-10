@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { getArchonEnvNames, getPluginsPath, loadArchonEnv } from './env-loader';
+import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
 
@@ -25,7 +26,7 @@ const TEST_KEYS = ['TEST_EL_HOME_ONLY', 'TEST_EL_REPO_ONLY', 'TEST_EL_OVERLAP', 
 
 // The keys a repo `.archon/.env` may not set. The refusal tests write each one, and a
 // loader that applied it would leak it into later tests, so all are saved and restored.
-const REFUSED_KEYS = [...ARCHON_HOME_INPUT_KEYS, 'PATH'] as const;
+const REFUSED_KEYS = [...ARCHON_HOME_INPUT_KEYS, 'PATH', ...GITHUB_APP_KEYS] as const;
 let originalRefused: Partial<Record<(typeof REFUSED_KEYS)[number], string>>;
 let originalArchonVerboseBoot: string | undefined;
 let originalLogLevel: string | undefined;
@@ -236,6 +237,36 @@ describe('loadArchonEnv', () => {
       }
     });
   }
+
+  it('refuses a repo .archon/.env that blanks a GitHub App key', () => {
+    const repoEnv = join(repoDir, '.archon', '.env');
+    writeFileSync(repoEnv, 'GITHUB_APP_ID=\n');
+    const errors: string[] = [];
+    const errorSpy = spyOn(console, 'error').mockImplementation((msg: unknown) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+    try {
+      expect(() => loadArchonEnv(repoDir)).toThrow('process.exit called');
+      expect(errors.join('\n')).toContain(`${repoEnv} sets GITHUB_APP_ID`);
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
+
+  it('loads the GitHub App keys from ~/.archon/.env', () => {
+    writeFileSync(
+      join(archonHomeDir, '.env'),
+      GITHUB_APP_KEYS.map(key => `${key}=from-home-${key}`).join('\n') + '\n'
+    );
+
+    loadArchonEnv(repoDir);
+
+    for (const key of GITHUB_APP_KEYS) expect(process.env[key]).toBe(`from-home-${key}`);
+  });
 
   it('refuses a refused key in any case on Windows, where env names ignore case', () => {
     const repoEnv = join(repoDir, '.archon', '.env');

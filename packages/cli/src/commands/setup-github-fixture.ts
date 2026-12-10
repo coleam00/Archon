@@ -60,7 +60,7 @@ export class GitHubSetupFixture {
       process.env.ARCHON_HOME = join(this.root, 'home');
       mkdirSync(join(this.root, 'home'));
       mkdirSync(join(this.root, '.archon'));
-      this.target = join(this.root, '.archon', '.env');
+      this.target = join(this.root, 'home', '.env');
       this.appId = '123';
       this.appSlug = 'fixture-app';
       this.inputValidation = [];
@@ -76,7 +76,7 @@ export class GitHubSetupFixture {
       this.keySource = 'path';
       this.switchAnswer = true;
       this.setupMode = 'update';
-      this.scope = 'project';
+      this.scope = 'home';
       this.output = [];
       this.initialAuthMode = undefined;
       this.passwordMessages = [];
