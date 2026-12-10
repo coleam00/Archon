@@ -399,8 +399,7 @@ const providerRegistry: ProviderRegistry = {
 // The vendor a chat turn's provider needs; per-test overrides pick another.
 export const mockChatVendor = mock((_model?: string): string | undefined => 'anthropic');
 export const mockIsRegisteredProvider = mock((_provider: string): boolean => true);
-// Vendor → env-var names, each in pi-ai's order: a read walks the list and a write
-// targets the first name, so the mock says what the generated map says.
+// A realistic subset of the generated Pi backend map: delivery validates vendors against it.
 const mockPiEnvVars: Record<string, readonly string[]> = {
   anthropic: ['ANTHROPIC_API_KEY'],
   openai: ['OPENAI_API_KEY'],
@@ -410,17 +409,8 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   huggingface: ['HF_TOKEN'],
 };
 
-const { processScopedProviderSettings } = await import(
-  '../../../providers/src/maintained-descriptors'
-);
-const { CODEX_CREDENTIAL_ENV } = await import('../../../providers/src/codex/credential-env');
-const { descriptorRegistration } = await import('../../../providers/src/descriptor-registration');
-const { descriptor: piDescriptor } = await import('../../../providers/src/community/pi/descriptor');
-// The real Pi registration, so a `pi` turn resolves its vendor from the model and checks
-// the stored kind against Pi's own credential spec. It never builds a provider.
-const piRegistration = descriptorRegistration(piDescriptor, () => {
-  throw new Error('the harness never instantiates Pi');
-});
+const { CODEX_CREDENTIAL_ENV, piRegistration, processScopedProviderSettings, writeFileSync } =
+  await import('./orchestrator-real-modules');
 
 mock.module('@archon/providers', () => ({
   processScopedProviderSettings,
@@ -450,8 +440,6 @@ mock.module('@archon/providers', () => ({
   getProviderCapabilities: mockGetProviderCapabilities,
   isRegisteredProvider: (provider: string) => mockIsRegisteredProvider(provider),
   getRegisteredProviders: mock(() => []),
-  // Vendor → env-var names consumed by credentials/delivery (#1955). A realistic subset
-  // of the generated map (the chat inject tests deliver through it).
   CODEX_CREDENTIAL_ENV,
   PI_PROVIDER_ENV_VARS: mockPiEnvVars,
   piEnvVarNames: (vendor: string): readonly string[] => mockPiEnvVars[vendor] ?? [],
@@ -662,15 +650,12 @@ mock.module('@archon/git', () => ({
 // conversation-cwd guard in handleMessage). Default: everything exists.
 export const mockExistsSync = mock((_path: string) => true);
 
-// Taken before the mock below replaces the module.
-const { writeFileSync } = await import('node:fs');
 mock.module('fs', () => ({
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key
   // and never creates one on disk when the per-user credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
-  // Real, so a test that checks what a turn persists sees a synchronous write too.
   writeFileSync,
   mkdirSync: mock(() => undefined),
   chmodSync: mock(() => undefined),
