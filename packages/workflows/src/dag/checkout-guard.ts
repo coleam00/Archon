@@ -9,7 +9,7 @@ import { type DagNode, isExecNode, isAgentNode } from '../schemas';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { recordNodeState } from '../node-event-write';
 import { finishNodeExecution } from '../node-execution';
-import { type HeadRef, readHeadRef } from '../checkout-observation';
+import { readHead, runGit, text } from '../checkout-observation';
 import type { RunLayersContext } from './run-context';
 import { getLog } from './log';
 
@@ -60,6 +60,26 @@ interface GuardObservation {
 interface GuardBaseline extends GuardObservation {
   /** `undefined` when cleanup is off or Git could not say: nothing is then scratch. */
   absence: { ignored: readonly string[] } | undefined;
+}
+
+/** What HEAD names: a commit (null when unborn) and a branch ref (null when detached). */
+interface HeadRef {
+  commit: string | null;
+  branch: string | null;
+}
+
+/**
+ * HEAD's commit and branch, or `undefined` when either read failed. `symbolic-ref -q`
+ * exits 1 on a detached HEAD and 0 with the ref on a branch, born or not; any other
+ * status is a failed read.
+ */
+async function readHeadRef(cwd: string): Promise<HeadRef | undefined> {
+  const [head, symbolic] = await Promise.all([
+    readHead(cwd),
+    runGit(cwd, ['symbolic-ref', '-q', 'HEAD']),
+  ]);
+  if (head === undefined || (symbolic.code !== 0 && symbolic.code !== 1)) return undefined;
+  return { commit: head.commit, branch: symbolic.code === 0 ? text(symbolic.stdout) : null };
 }
 
 /**
@@ -354,8 +374,12 @@ export function isCheckoutGuarded(node: DagNode): boolean {
   return node.mutates_checkout === false && (isExecNode(node) || isAgentNode(node));
 }
 
-/** The paths whose status or content differs between two snapshots. */
-function changedPaths(before: CheckoutSnapshot, after: CheckoutSnapshot): string[] {
+/** The paths whose status or content differs; none when either side could not be read. */
+function changedPaths(
+  before: CheckoutSnapshot | undefined,
+  after: CheckoutSnapshot | undefined
+): string[] {
+  if (before === undefined || after === undefined) return [];
   return [...new Set([...before.keys(), ...after.keys()])].filter(path => {
     const a = before.get(path);
     const b = after.get(path);
@@ -373,6 +397,44 @@ function changedPaths(before: CheckoutSnapshot, after: CheckoutSnapshot): string
 function describeHead({ commit, branch }: HeadRef): string {
   const name = branch === null ? 'detached HEAD' : branch.replace(/^refs\/heads\//, '');
   return `${name} at ${commit ?? 'no commit'}`;
+}
+
+/** `from <before> to <after>` when HEAD moved; nothing when it did not or either side is unread. */
+function headMoveBetween(
+  before: HeadRef | undefined,
+  after: HeadRef | undefined
+): string | undefined {
+  if (before === undefined || after === undefined) return undefined;
+  if (before.commit === after.commit && before.branch === after.branch) return undefined;
+  return `from ${describeHead(before)} to ${describeHead(after)}`;
+}
+
+/**
+ * The violation's error. Without guarded siblings the node is named as the one that moved
+ * HEAD or modified the tree; with them, the change may not be its own.
+ */
+function violationError(
+  nodeId: string,
+  siblings: readonly string[],
+  headMove: string | undefined,
+  changed: readonly string[]
+): string {
+  const named = changed.slice(0, 10).join(', ');
+  const declared = `Node \`${nodeId}\` declared \`mutates_checkout: false\``;
+  if (siblings.length === 0) {
+    const what = [
+      ...(headMove === undefined ? [] : [`moved HEAD ${headMove}`]),
+      ...(changed.length === 0 ? [] : [`modified the working tree: ${named}`]),
+    ];
+    return `${declared} but ${what.join(', and ')}`;
+  }
+  const what = [
+    ...(headMove === undefined ? [] : [`HEAD moved ${headMove}`]),
+    ...(changed.length === 0 ? [] : ['the working tree changed']),
+  ];
+  const list = siblings.map(id => `\`${id}\``).join(', ');
+  const paths = changed.length === 0 ? '' : `: ${named}`;
+  return `${declared}, and ${what.join(' and ')}; the guarded siblings ${list} also ran in this parallel layer, so the change may not be this node's alone${paths}`;
 }
 
 /**
@@ -407,21 +469,13 @@ export async function assertCheckoutUntouched(
   }
   const after = await observeGuarded(ctx.cwd, excludeDirs);
   // Each half is compared only when both sides read it.
-  const headMove =
-    before.head !== undefined &&
-    after.head !== undefined &&
-    (before.head.commit !== after.head.commit || before.head.branch !== after.head.branch)
-      ? `from ${describeHead(before.head)} to ${describeHead(after.head)}`
-      : undefined;
-  const changed =
-    before.paths === undefined || after.paths === undefined
-      ? []
-      : changedPaths(before.paths, after.paths);
+  const headMove = headMoveBetween(before.head, after.head);
+  const changed = changedPaths(before.paths, after.paths).sort();
   if (headMove === undefined && changed.length === 0) return result;
-  const alone = [...(guardedLayerSnapshots ?? [])].every(id => id === node.id);
+  const siblings = [...(guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
   // A moved HEAD is never scratch: a commit or a switch cannot be moved out of the checkout.
   const scratch =
-    alone && headMove === undefined
+    siblings.length === 0 && headMove === undefined
       ? await scratchOnly(ctx.cwd, before, after, changed)
       : undefined;
   if (
@@ -431,26 +485,9 @@ export async function assertCheckoutUntouched(
   ) {
     return result;
   }
-  const named = changed.sort().slice(0, 10).join(', ');
-  const concurrentGuardedSiblings = [...(guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
-  const error =
-    concurrentGuardedSiblings.length === 0
-      ? `Node \`${node.id}\` declared \`mutates_checkout: false\` but ${[
-          ...(headMove === undefined ? [] : [`moved HEAD ${headMove}`]),
-          ...(changed.length === 0 ? [] : [`modified the working tree: ${named}`]),
-        ].join(', and ')}`
-      : `Node \`${node.id}\` declared \`mutates_checkout: false\`, and ${[
-          ...(headMove === undefined ? [] : [`HEAD moved ${headMove}`]),
-          ...(changed.length === 0 ? [] : ['the working tree changed']),
-        ].join(
-          ' and '
-        )}; the guarded siblings ${concurrentGuardedSiblings.map(id => `\`${id}\``).join(', ')} also ran in this parallel layer, so the change may not be this node's alone${changed.length === 0 ? '' : `: ${named}`}`;
+  const error = violationError(node.id, siblings, headMove, changed);
   getLog().error(
-    {
-      nodeId: node.id,
-      changed: named,
-      ...(headMove === undefined ? {} : { head: headMove }),
-    },
+    { nodeId: node.id, changed: changed.slice(0, 10).join(', '), head: headMove },
     'dag_mutates_checkout_violation'
   );
   if (result.execution === undefined) {

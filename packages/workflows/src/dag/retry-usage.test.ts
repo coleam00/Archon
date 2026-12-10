@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import * as git from '@archon/git';
-import * as observation from '../checkout-observation';
 import { runAttemptsWithRetry, runNodeRetryLoop } from './retry';
 import { assertCheckoutUntouched } from './checkout-guard';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
@@ -127,8 +126,6 @@ describe('retry usage completeness', () => {
       { costUsd: 0.03, output: { text: 'Done' } }
     );
     const status = spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
-    const head = { commit: 'a', branch: 'refs/heads/main' };
-    const headRef = spyOn(observation, 'readHeadRef').mockResolvedValue(head);
     try {
       const deps = createMockDeps();
       const result = await assertCheckoutUntouched(
@@ -146,7 +143,7 @@ describe('retry usage completeness', () => {
               },
             ],
           ]),
-          head,
+          head: undefined,
           absence: undefined,
         },
         { ...serializeNodeOutput(execution), costPartial: true }
@@ -160,7 +157,6 @@ describe('retry usage completeness', () => {
       expect(result.execution?.accounting).toBe('amendment');
     } finally {
       status.mockRestore();
-      headRef.mockRestore();
     }
   });
 });

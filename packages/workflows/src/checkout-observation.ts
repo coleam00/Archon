@@ -312,7 +312,7 @@ function isObjectFormat(value: string | undefined): value is ObjectFormat {
 }
 
 /** The checkout's toplevel, object format, and HEAD commit, in one Git call when HEAD is born. */
-async function readHead(cwd: string): Promise<Head | undefined> {
+export async function readHead(cwd: string): Promise<Head | undefined> {
   const withCommit = await runGit(cwd, [
     'rev-parse',
     '--show-toplevel',
@@ -339,26 +339,6 @@ async function readHead(cwd: string): Promise<Head | undefined> {
   if (symbolic.code !== 0) return undefined;
   const ref = await runGit(read.top, ['show-ref', '--verify', '-q', text(symbolic.stdout)]);
   return ref.code === 1 ? { top: read.top, objectFormat, commit: null } : undefined;
-}
-
-/** What HEAD names: a commit (null when unborn) and a branch ref (null when detached). */
-export interface HeadRef {
-  commit: string | null;
-  branch: string | null;
-}
-
-/**
- * HEAD's commit and branch, or `undefined` when either read failed. `symbolic-ref -q`
- * exits 1 on a detached HEAD and 0 with the ref on a branch, born or not; any other
- * status is a failed read.
- */
-export async function readHeadRef(cwd: string): Promise<HeadRef | undefined> {
-  const [head, symbolic] = await Promise.all([
-    readHead(cwd),
-    runGit(cwd, ['symbolic-ref', '-q', 'HEAD']),
-  ]);
-  if (head === undefined || (symbolic.code !== 0 && symbolic.code !== 1)) return undefined;
-  return { commit: head.commit, branch: symbolic.code === 0 ? text(symbolic.stdout) : null };
 }
 
 /**
