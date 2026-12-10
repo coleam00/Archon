@@ -217,21 +217,16 @@ mock.module('../services/codebase-checkout-resolver', () => ({
   ...realResolver,
   findRegisteredCheckout: async () => null,
 }));
-export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
-  command: 'help',
-  args: [],
-}));
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
 // Routing reads the real chat command table, and the real handler runs unless a
-// test stubs a reply; only parsing and the run-route start are replaced.
+// test stubs a reply; only the run-route start is replaced.
 const realCommandHandler = await import('../handlers/command-handler');
 const realHandleCommand = realCommandHandler.handleCommand;
 export const mockHandleCommand = mock(realHandleCommand);
 mock.module('../handlers/command-handler', () => ({
   ...realCommandHandler,
-  parseCommand: mockParseCommand,
   handleCommand: mockHandleCommand,
   startWorkflow: mockStartWorkflow,
 }));
@@ -773,7 +768,6 @@ export function resetDispatchMocks(): void {
   mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
   mockHandleCommand.mockImplementation(realHandleCommand);
-  mockParseCommand.mockClear();
   mockStartWorkflow.mockClear();
   mockGetOrCreateConversation.mockReset();
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
