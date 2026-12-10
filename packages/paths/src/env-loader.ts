@@ -33,13 +33,8 @@ import { config, parse } from 'dotenv';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
-import {
-  ARCHON_HOME_INPUT_KEYS,
-  getArchonEnvPath,
-  getArchonHome,
-  getRepoArchonEnvPath,
-} from './home-paths';
-import { GITHUB_APP_KEYS } from './github-token-env';
+import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-paths';
+import { INSTALL_ONLY_KEYS, installOnlyKeysIn } from './install-only-keys';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
 
@@ -71,22 +66,6 @@ export function isVerboseBoot(): boolean {
 export function getPluginsPath(archonHome: string = getArchonHome()): string {
   return join(archonHome, 'plugins');
 }
-
-/**
- * Keys only the install env (the process environment and `~/.archon/.env`) may set: every
- * key in {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home),
- * PATH, which redirects executable lookup, and the GitHub App keys
- * ({@link GITHUB_APP_KEYS}). Letting a repository set the first two would let it choose
- * which plugins run; a deployment sets the Docker markers in its image or process
- * environment. The App keys are the install's GitHub identity, which CLI runs and server
- * runs must share. A repository's `.archon/.env` that sets one is refused, and so is the
- * `.env` of the Archon checkout a source server runs from ({@link loadSourceCheckoutEnv}).
- */
-const INSTALL_ONLY_KEYS: readonly string[] = [
-  ...ARCHON_HOME_INPUT_KEYS,
-  'PATH',
-  ...GITHUB_APP_KEYS,
-];
 
 /**
  * The files that make up the install's env, in load order: the user scope
@@ -147,13 +126,6 @@ export function loadArchonEnv(
   if (keys.length > 0) createLogger('env').debug({ cwd, files, keys }, 'env.cwd_keys_stripped');
 }
 
-/** The install-only keys among `keys`. Windows env names ignore case, so `Path` there is PATH. */
-function installOnlyKeysIn(keys: readonly string[]): string[] {
-  return keys.filter(key =>
-    INSTALL_ONLY_KEYS.includes(process.platform === 'win32' ? key.toUpperCase() : key)
-  );
-}
-
 /**
  * The message refusing a repository's `.archon/.env` at `repoPath` when its `parsed`
  * content sets any of {@link INSTALL_ONLY_KEYS}, or undefined when it may load. The
@@ -201,18 +173,13 @@ function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv)
 /**
  * Fill development settings from the `.env` of the Archon checkout a source server runs
  * from, without overriding values already in `env`. Call before {@link loadArchonEnv}.
- *
- * This is the only reader of checkout env files: the root `bunfig.toml` turns Bun's dotenv
- * autoload off, so no checkout file reaches the process before Archon runs and every value
- * in `env` is the operator's own. A `.env` that names an {@link INSTALL_ONLY_KEYS} key, whatever
- * its value, is refused before anything from it applies.
+ * Install-only keys never come from here: `strip-cwd-env-boot` has already refused a
+ * checkout whose root `.env*` files name one (`refuseCheckoutInstallKeys`).
  */
 export function loadSourceCheckoutEnv(
   checkoutDir: string,
   env: NodeJS.ProcessEnv = process.env
 ): void {
-  // Before the fill, so the remediation names the operator's own install env.
-  const installEnvPath = displayPath(getArchonEnvPath(env));
   const path = join(checkoutDir, '.env');
   const result = config({ path, processEnv: {}, quiet: true });
   if (result.error) {
@@ -220,17 +187,7 @@ export function loadSourceCheckoutEnv(
     console.error('Hint: Copy .env.example to .env and configure your credentials.');
     return;
   }
-  const parsed = result.parsed ?? {};
-  const refused = installOnlyKeysIn(Object.keys(parsed));
-  if (refused.length > 0) {
-    console.error(
-      `${path} sets ${refused.join(', ')}. The Archon checkout's .env cannot set ` +
-        `${INSTALL_ONLY_KEYS.join(', ')}; move them to ${installEnvPath} or export them in ` +
-        'your shell.'
-    );
-    process.exit(1);
-  }
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const [key, value] of Object.entries(result.parsed ?? {})) {
     if (!(key in env)) env[key] = value;
   }
 }

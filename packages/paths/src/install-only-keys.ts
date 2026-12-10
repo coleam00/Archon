@@ -1,0 +1,70 @@
+/**
+ * The keys only the install env may set, and the boot check that keeps the Archon checkout
+ * a source run starts from from setting them.
+ *
+ * Imports no logger, directly or through another module: `strip-cwd-env-boot` runs this
+ * before anything reads LOG_LEVEL.
+ */
+import { config } from 'dotenv';
+import { readdirSync, statSync } from 'fs';
+import { join } from 'path';
+import { GITHUB_APP_KEYS } from './github-token-env';
+import { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+
+/**
+ * Keys only the install env (the process environment and `ARCHON_HOME/.env`) may set: every
+ * key in {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home),
+ * PATH, which redirects executable lookup, and the GitHub App keys
+ * ({@link GITHUB_APP_KEYS}). Letting a repository set the first two would let it choose
+ * which plugins run; a deployment sets the Docker markers in its image or process
+ * environment. The App keys are the install's GitHub identity, which CLI runs and server
+ * runs must share. A repository's `.archon/.env` that sets one is refused by the env loader,
+ * and an env file at the source checkout root by {@link refuseCheckoutInstallKeys}.
+ */
+export const INSTALL_ONLY_KEYS: readonly string[] = [
+  ...ARCHON_HOME_INPUT_KEYS,
+  'PATH',
+  ...GITHUB_APP_KEYS,
+];
+
+/** The install-only keys among `keys`. Windows env names ignore case, so `Path` there is PATH. */
+export function installOnlyKeysIn(keys: readonly string[]): string[] {
+  return keys.filter(key =>
+    INSTALL_ONLY_KEYS.includes(process.platform === 'win32' ? key.toUpperCase() : key)
+  );
+}
+
+/**
+ * Stop a source run whose Archon checkout has a `.env` or `.env.*` file at its root that
+ * names an install-only key, whatever its value. Every such file present counts, not a
+ * list of what Bun autoloads: Bun picks its files by NODE_ENV and version, and has already
+ * put their values into the process when this runs. An unreadable file stops the run too,
+ * since it may hold one. Nothing is deleted from the process.
+ *
+ * The remedy names no resolved path: ARCHON_HOME may at this point hold the refused file's
+ * own value.
+ */
+export function refuseCheckoutInstallKeys(checkoutRoot: string): void {
+  const envFiles = readdirSync(checkoutRoot)
+    .filter(name => name === '.env' || name.startsWith('.env.'))
+    .map(name => join(checkoutRoot, name))
+    .filter(path => statSync(path).isFile())
+    .sort();
+  const offending: string[] = [];
+  for (const path of envFiles) {
+    const result = config({ path, processEnv: {}, quiet: true });
+    if (result.error) {
+      console.error(`Cannot read ${path}: ${result.error.message}`);
+      process.exit(1);
+    }
+    const named = installOnlyKeysIn(Object.keys(result.parsed ?? {}));
+    if (named.length > 0) offending.push(`${path} sets ${named.join(', ')}.`);
+  }
+  if (offending.length === 0) return;
+  console.error(
+    `${offending.join('\n')}\nThe Archon checkout's env files cannot set ` +
+      `${INSTALL_ONLY_KEYS.join(', ')}; move them to your install env (ARCHON_HOME/.env, ` +
+      '~/.archon/.env unless ARCHON_HOME is set) or export them in your shell.'
+  );
+  process.exit(1);
+}

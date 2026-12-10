@@ -296,28 +296,6 @@ describe('loadArchonEnv', () => {
     expect(process.env.TEST_EL_OVERLAP).toBe('from-process');
   });
 
-  it('refuses a source checkout .env that names an install-only key, changing nothing', () => {
-    const checkoutDir = join(tmpRoot, 'checkout');
-    mkdirSync(checkoutDir);
-    writeFileSync(join(checkoutDir, '.env'), 'TEST_EL_OTHER=from-checkout\nGITHUB_APP_ID=1\n');
-    const errors: string[] = [];
-    const errorSpy = spyOn(console, 'error').mockImplementation((msg: unknown) => {
-      errors.push(String(msg));
-    });
-    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
-      throw new Error('process.exit called');
-    }) as never);
-    try {
-      expect(() => loadSourceCheckoutEnv(checkoutDir)).toThrow('process.exit called');
-      expect(errors.join('\n')).toContain(`${join(checkoutDir, '.env')} sets GITHUB_APP_ID`);
-      expect(process.env.ARCHON_HOME).toBe(archonHomeDir);
-      expect(process.env.TEST_EL_OTHER).toBeUndefined();
-    } finally {
-      errorSpy.mockRestore();
-      exitSpy.mockRestore();
-    }
-  });
-
   it('refuses a refused key in any case on Windows, where env names ignore case', () => {
     const repoEnv = join(repoDir, '.archon', '.env');
     writeFileSync(repoEnv, `path=${join(tmpRoot, 'elsewhere')}\n`);
