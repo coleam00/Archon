@@ -16,8 +16,9 @@ and stop any running Archon server before replacing its executable or source che
 and new runs use the updated version.
 
 A release binary checks that each installed provider matches its own version.
-After a Homebrew or quick-installer update, reinstall the providers you use
-(the quick installer asks; Homebrew does not):
+`archon update` reinstalls them on a quick-installer install. After a Homebrew
+update, or a run of the installer, reinstall the providers you use (the
+installer asks; Homebrew does not):
 
 ```bash
 archon provider add claude codex   # the providers you use
@@ -28,7 +29,8 @@ command. `archon doctor` lists each provider's installed version. Docker and
 source installs run providers from source and skip this step.
 
 A release binary also runs the GitHub forge plugin you installed, at the version
-you installed. Update it with `archon plugin update coleam00/Archon/plugins/forge-github`.
+you installed. `archon update` updates it on a quick-installer install; otherwise
+update it with `archon plugin update coleam00/Archon/plugins/forge-github`.
 Docker and source installs run the GitHub forge plugin from source too, so it
 always matches the checkout.
 
@@ -44,10 +46,11 @@ token until it is resumed ([who the credential source answers](/adapters/github-
 Resuming a run gives it a fresh credential. So let the install go quiet before
 you update, and resume what waited afterward.
 
-On a source install, [`archon update`](#from-source) holds, waits, backs up,
-updates, checks and lifts for you; you restart the server, and resume what
-failed (step 8). Its wake watcher restarts on the new code by itself. On a
-Homebrew, quick-installer or Docker install, follow these steps by hand:
+On a source or quick-installer install, `archon update` ([from source](#from-source),
+[quick installer](#quick-installer)) holds, waits, backs up, updates, checks and
+lifts for you; you restart the server, and resume what failed (step 10). Its
+wake watcher restarts on the new code by itself. On a Homebrew or Docker
+install, follow these steps by hand:
 
 1. Hold new work. Nothing new starts; running and paused runs carry on.
 
@@ -254,8 +257,51 @@ archon version
 
 ## Quick installer
 
-Re-run the installer to download and replace the executable with the latest release.
-`archon update` does not update a quick-installer install; it prints this step.
+Run `archon update`. It does what a source install's update does: holds new
+starts, waits for live runs to end, backs up a SQLite database, checks the
+install on the new code, waits for the wake job to pass again on it, and lifts
+the hold, only if it set the hold and every step passed. In place of the git
+fast-forward it:
+
+- reads the latest release, or the one `--ref` names;
+- downloads the archon asset for this machine, checks it against the release's
+  `checksums.txt` as the installer does, and runs its `version`, all before it
+  holds anything: a failure here changes nothing;
+- replaces the executable, keeping the old one beside it as `archon.previous`
+  (`archon.previous.exe` on Windows);
+- reinstalls the providers you had installed and updates the GitHub forge and
+  other `coleam00/Archon` plugins to the new release, on the new binary.
+
+Read the plan first:
+
+```bash
+archon update --dry-run
+archon update
+archon update --ref v0.20.0   # a named release instead of the latest
+archon version
+```
+
+- This works from the first release that ships it: the binary you run does the
+  update. To reach that release, run the installer one last time (below).
+- The update writes the new binary into the folder the old one is in. If that
+  folder needs `sudo`, such as `/usr/local/bin`, it refuses: reinstall with the
+  installer's `INSTALL_DIR` set to a folder you own, then use `archon update`.
+- It does not go back to an older release. To go back after an update, stop the
+  archon processes, move `archon.previous` back over `archon`, and reinstall the
+  providers at the old version with `archon provider add`. When an update stops
+  after the swap, its report prints these commands.
+- On Windows a running `archon.exe` cannot be overwritten, so the update renames
+  it to `archon.previous.exe` and then moves the new one into place. If the
+  process is killed between the two renames, `archon.exe` is missing: rename
+  `archon.previous.exe` back to `archon.exe`.
+- On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
+  run `archon update --database-backed-up`.
+
+See [`update`](/reference/cli/#update) for every step and the `--json` report.
+
+To update with the installer instead, follow the steps of
+[update without breaking running work](#update-without-breaking-running-work)
+by hand, and in step 5 re-run the installer:
 
 ### macOS / Linux
 

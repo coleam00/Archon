@@ -36,13 +36,16 @@ export const installHelp: HelpGroup = {
       command: 'update',
       spec: 'update',
       description:
-        'Update a source install: hold new starts, wait for live runs, back up, fast-forward,\ncheck, and lift only the hold it set; other installs are told what to run',
+        'Update a source or quick-installer install: hold new starts, wait for live runs, back up,\nmove to the new code, check, and lift only the hold it set; Homebrew and Docker are told what to run',
       scopedFlags: [
-        { spec: '--dry-run', description: 'Print the plan; change nothing, not even a fetch' },
+        {
+          spec: '--dry-run',
+          description: 'Print the plan; change nothing, not even a fetch or a download',
+        },
         {
           spec: '--ref <ref>',
           description:
-            "A commit the checkout knows to move to (default: its branch's upstream, read from the remote)",
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
         },
         {
           spec: '--backup-dir <dir>',

@@ -76,7 +76,7 @@ test('the update reads the install through the engine and lifts only the hold se
   await closeDatabase();
   await bindPack(join(root, 'pack'), join(root, 'project'));
 
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   // Engine state is read in-process: no command runs for it.
   const spawned = spyOn(Bun, 'spawn');
   try {
@@ -110,7 +110,7 @@ test('the update reads the install through the engine and lifts only the hold se
 });
 
 test('a home with no database yet is read as empty and left without one', async () => {
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   expect(deps.store).toMatchObject({ kind: 'sqlite', exists: false });
   expect(await deps.runs()).toEqual({ live: [], paused: 0 });
   expect(await deps.currentHold()).toBeNull();
@@ -121,6 +121,6 @@ test('a home with no database yet is read as empty and left without one', async 
 test('a trigger file that does not read refuses discovery instead of being skipped', async () => {
   await bindPack(join(root, 'pack'), join(root, 'project'));
   await writeFile(join(root, 'home', 'triggers', 'broken.json'), 'not json');
-  const deps = await connectUpdateDeps(join(root, 'checkout'), {});
+  const deps = await connectUpdateDeps(['archon'], {});
   await expect(deps.discoverSources()).rejects.toThrow('broken.json');
 });

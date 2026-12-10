@@ -1,0 +1,88 @@
+/**
+ * What one kind of install changes in `archon update`. The update's sequence (preflight,
+ * hold, drain, backup, checks, wake restart, lift) is the same for every kind it updates and
+ * lives in `Update`; a `Move` is the part that differs: how the install's code is read,
+ * prepared and replaced. A source checkout fast-forwards (`CheckoutMove`); a quick-installer
+ * binary is swapped for a verified release (`ReleaseMove`).
+ */
+import type { CommandResult } from './update';
+import type { Step, StepStatus } from './update-report';
+
+/** Thrown to end the update at a step; the report records it. */
+export class StepFailure extends Error {}
+
+/** The report's steps: each step records itself, and a failed one throws `StepFailure`. */
+export class Steps {
+  constructor(private readonly report: { steps: Step[] }) {}
+
+  record(name: string, status: StepStatus, summary: string, output?: string): void {
+    this.report.steps.push({ name, status, summary, ...(output ? { output } : {}) });
+  }
+
+  fail(name: string, summary: string, output?: string): never {
+    this.record(name, 'failed', summary, output);
+    throw new StepFailure(summary);
+  }
+
+  /** Whether a step of that name (and summary, when given) passed. */
+  passed(name: string, summary?: string): boolean {
+    return this.report.steps.some(
+      step =>
+        step.name === name &&
+        step.status === 'done' &&
+        (summary === undefined || step.summary === summary)
+    );
+  }
+}
+
+const OUTPUT_TAIL_LINES = 40;
+// A `--json` check prints its report on one line, so lines alone do not bound the tail.
+const OUTPUT_TAIL_CHARS = 4000;
+
+export function tail(result: CommandResult): string {
+  const text = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n');
+  return text.split('\n').slice(-OUTPUT_TAIL_LINES).join('\n').slice(-OUTPUT_TAIL_CHARS);
+}
+
+export const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** A step the dry run plans, or a check, with the command it runs and where. */
+export interface Planned {
+  name: string;
+  summary: string;
+}
+
+export interface Check extends Planned {
+  args: string[];
+  cwd: string;
+}
+
+export interface Move {
+  /** The step that changes the install's code; once it passed, stopping leaves new code. */
+  readonly changeStep: string;
+  /** What the update changes, as a stop message names it: "The checkout". */
+  readonly subject: string;
+  /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */
+  inspect(): Promise<void>;
+  /** Reads only: sets `report.target` and `report.targetRef`; equal to `from` means there. */
+  resolve(): Promise<void>;
+  /** Preflight's lines about the move. */
+  describe(): string[];
+  /** The dry run's steps: those before the hold, and those that change the code. */
+  planned(): { prepare: Planned[]; apply: Planned[] };
+  /** Work that must pass before the hold; it changes nothing the install runs. */
+  prepare(): Promise<void>;
+  /** Change the code; returns when the new code is in place. */
+  apply(): Promise<Date>;
+  /** Checks of the move's own, after doctor and the trigger check. */
+  checks(): Check[];
+  /** The move's own steps that did not pass, as an operator runs them by hand. */
+  handSteps(): string[];
+  /** The stop message once the code changed: where it is, and what is left to run. */
+  stoppedAfterChange(remaining: string[], holdNote: string): string;
+  /** The message of an update that passed every step. */
+  updated(): string;
+  /** Remove what `prepare` left; runs however the update ends. */
+  discard(): Promise<void>;
+}

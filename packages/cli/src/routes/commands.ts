@@ -332,22 +332,36 @@ export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): P
   const { resolveInstallKind } = await import('@archon/paths/install-kind');
   const { parseUpdateFlags, runningCheckout, updateCommand } = await import('../commands/update');
   const flags = parseUpdateFlags(values, getArchonHome());
-  // Read first: any other install kind is refused before the checkout or the store is read.
+  const json = values.json === true;
+  // Read first: Homebrew and Docker are refused before the install or the store is read.
   const installKind = resolveInstallKind();
-  if (installKind !== 'source')
-    return await updateCommand(values.json === true, flags, { installKind });
+  if (installKind === 'homebrew' || installKind === 'docker')
+    return await updateCommand(json, flags, { installKind });
+  const connect = async (archon: string[]) => {
+    const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
+      database: true,
+    });
+    return connectUpdateDeps(archon, forgeTrustedEnv);
+  };
+  // The directory the CLI loaded its environment from (cli.ts), as a real path.
+  const invokedFrom = realpathSync(process.cwd());
+  if (installKind === 'quick-installer') {
+    // The file the swap replaces, reached through any link to it.
+    const executable = realpathSync(process.execPath);
+    return await updateCommand(json, flags, {
+      installKind,
+      executable,
+      version: BUNDLED_VERSION,
+      invokedFrom,
+      connect: () => connect([executable]),
+    });
+  }
   const checkout = runningCheckout();
-  return await updateCommand(values.json === true, flags, {
+  return await updateCommand(json, flags, {
     installKind,
     checkout,
-    // The directory the CLI loaded its environment from (cli.ts), as a real path.
-    invokedFrom: realpathSync(process.cwd()),
-    connect: async () => {
-      const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
-        database: true,
-      });
-      return connectUpdateDeps(checkout, forgeTrustedEnv);
-    },
+    invokedFrom,
+    connect: () => connect([process.execPath, `${checkout}/packages/cli/src/cli.ts`]),
   });
 }
 
