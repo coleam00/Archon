@@ -187,7 +187,7 @@ Add Pi with `archon provider add pi`. The provider embeds the Pi SDK, so you nee
 
 Archon reads your Pi credentials from `~/.pi/agent/auth.json`, written by `pi /login`, and from environment variables. Environment variables win per request, so codebase-scoped overrides work. A per-user credential that Archon delivers wins over all of them.
 
-`pi /login` covers these OAuth subscriptions: OpenAI ChatGPT Plus or Pro, GitHub Copilot, Google Gemini CLI and Google Antigravity.
+`pi /login` covers these OAuth subscriptions: OpenAI ChatGPT Plus or Pro, GitHub Copilot, Google Gemini CLI, Google Antigravity and the Google AI Ultra plan (`google-ai-ultra`). Archon cannot connect or deliver a Google AI Ultra login; it uses only the one Pi stored.
 
 Key-based backends read these variables:
 
@@ -230,9 +230,11 @@ assistants:
 
 `env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); repository `.archon/config.yaml` and per-run `--config` layers refuse both. Set them in `~/.archon/config.yaml`. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
 
-Model references can nest slashes, as in `openrouter/qwen/qwen3-coder`. Archon reads Pi's model catalog from `~/.pi/agent/models-store.json`, or `$PI_CODING_AGENT_DIR/models-store.json` when that variable is set. If a model is newer than your catalog, run `pi update --models` and retry. Archon never refreshes the catalog itself and never substitutes another model when a lookup fails.
+Model references can nest slashes, as in `openrouter/qwen/qwen3-coder`. Archon reads Pi's model catalog from `~/.pi/agent/models-store.json`, or `$PI_CODING_AGENT_DIR/models-store.json` when that variable is set. If a model is newer than your catalog, run `pi update --models` and retry. Pi releases also retire model ids, so a model you set in `assistants.pi.model` or on a node can stop resolving after you upgrade Archon; the error says the id is not in the catalog. Run `pi --list-models` to see the supported ids and set a replacement yourself. Archon never refreshes the catalog itself and never substitutes another model when a lookup fails.
 
 Pi names Azure models `azure/<model-id>`, including Foundry Chat Completions deployments. If you are upgrading from Pi 1.0.2 or earlier, change `azure-openai-responses` to `azure` in your Archon model references and in Pi's own `auth.json`, `models.json` and `settings.json`. Archon does not rewrite Pi's files. See the [Pi 1.0.3 release notes](https://github.com/earendil-works/pi/releases/tag/v1.0.3).
+
+If you are upgrading from Pi 1.7.0 or earlier and a custom entry in Pi's `models.json` uses `"api": "openrouter-images"` for a chat-completions image model, change it to `"api": "openrouter-chat-images"`. Since Pi 1.8.0, `openrouter-images` sends requests to OpenRouter's `/images` endpoint instead. Archon does not rewrite Pi's files. See the [Pi 1.8.0 release notes](https://github.com/earendil-works/pi/releases/tag/v1.8.0).
 
 ### Pi settings and context files
 
