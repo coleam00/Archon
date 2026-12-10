@@ -178,6 +178,56 @@ function differingFields(
   });
 }
 
+type FileAction =
+  | { action: 'add' | 'replace' | 'unchanged' | 'rewrite' | 'takeOver' }
+  | { action: 'refuse'; reason: string };
+
+/** What the apply does at the path of one file it wants, given what is there now. */
+function fileAction(
+  item: DesiredTriggerFile,
+  present: RegisteredTriggerFile | undefined,
+  scope: ApplyScope,
+  force: boolean
+): FileAction {
+  if (present === undefined) return { action: 'add' };
+  if (ownedBy(present.pack, scope))
+    return {
+      action: comparable(present.value) === comparable(item.document) ? 'unchanged' : 'replace',
+    };
+  if (present.pack !== undefined)
+    return {
+      action: 'refuse',
+      reason: `${present.file} belongs to pack '${present.pack.key}' for ${present.pack.repository}, not to this apply; move it out or apply that pack.`,
+    };
+  return withoutProvenance(item, present, force);
+}
+
+/**
+ * What the apply does with a file without provenance at a path the pack writes. Only the
+ * content tells the pack's own file in the format before `pack` from a hand-written one; the
+ * name never does.
+ */
+function withoutProvenance(
+  item: DesiredTriggerFile,
+  present: RegisteredTriggerFile,
+  force: boolean
+): FileAction {
+  const previous = previousFormat(item.document);
+  const fields =
+    isPlainObject(previous) && isPlainObject(present.value)
+      ? differingFields(present.value, previous)
+      : undefined;
+  if (fields?.length === 0) return { action: 'rewrite' };
+  if (force) return { action: 'takeOver' };
+  return {
+    action: 'refuse',
+    reason:
+      fields === undefined
+        ? `${present.file} has no pack provenance, so it counts as written by hand. Pass --force to replace it with the pack's file.`
+        : `${present.file} has no pack provenance, and differs from the binding the pack writes there in ${fields.join(', ')}. If it is the pack's own file from before files carried 'pack', bring those back to the pack's values and it is rewritten; otherwise pass --force to replace it with the pack's file.`,
+  };
+}
+
 /** What an apply of `desired` changes in a directory holding `registered`. */
 export function planApply(
   desired: readonly DesiredTriggerFile[],
@@ -197,35 +247,9 @@ export function planApply(
   const byName = new Map(registered.map(file => [file.name, file]));
   const wanted = new Set(desired.map(file => file.name));
   for (const item of desired) {
-    const present = byName.get(item.name);
-    if (present === undefined) plan.add.push(item);
-    else if (ownedBy(present.pack, scope))
-      (comparable(present.value) === comparable(item.document)
-        ? plan.unchanged
-        : plan.replace
-      ).push(item);
-    else if (present.pack !== undefined)
-      plan.refused.push(
-        `${present.file} belongs to pack '${present.pack.key}' for ${present.pack.repository}, not to this apply; move it out or apply that pack.`
-      );
-    else {
-      // Only the content tells the pack's own file from a hand-written one: the name never does.
-      const previous = previousFormat(item.document);
-      const fields =
-        isPlainObject(previous) && isPlainObject(present.value)
-          ? differingFields(present.value, previous)
-          : undefined;
-      if (fields?.length === 0) plan.rewrite.push(item);
-      else if (force) plan.takeOver.push(item);
-      else if (fields !== undefined)
-        plan.refused.push(
-          `${present.file} has no pack provenance, and differs from the binding the pack writes there in ${fields.join(', ')}. If it is the pack's own file from before files carried 'pack', bring those back to the pack's values and it is rewritten; otherwise pass --force to replace it with the pack's file.`
-        );
-      else
-        plan.refused.push(
-          `${present.file} has no pack provenance, so it counts as written by hand. Pass --force to replace it with the pack's file.`
-        );
-    }
+    const verdict = fileAction(item, byName.get(item.name), scope, force);
+    if (verdict.action === 'refuse') plan.refused.push(verdict.reason);
+    else plan[verdict.action].push(item);
   }
   for (const file of registered)
     if (ownedBy(file.pack, scope) && !wanted.has(file.name)) plan.remove.push(file);
