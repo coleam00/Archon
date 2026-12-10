@@ -97,6 +97,7 @@ export async function validateWorkflowResources(
     availableCommands,
     // The collapse moved every other workflow-level option onto the nodes.
     workflowOptions: { webSearchMode: workflow.webSearchMode },
+    budget: workflow.budget,
     issues,
   };
   validateWorkflowModel(validation, workflow);

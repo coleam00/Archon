@@ -543,13 +543,14 @@ export interface IResourceStartStore {
   listHolds(): Promise<Holds>;
   /**
    * Hold the scope; a hold already set is kept as it was. Refused (`HoldRefusedError`) on a
-   * scope an allow opens: lift the allow first.
+   * scope an allow opens: lift the allow first. `setId` names this set of the hold, for
+   * `liftHold`'s `expected`; null for an install hold an older binary set.
    */
   setHold(input: {
     target: HoldTarget;
     setBy: string;
     reason: string | null;
-  }): Promise<{ hold: Hold; alreadySet: boolean }>;
+  }): Promise<{ hold: Hold; alreadySet: boolean; setId: string | null }>;
   /**
    * Except the scope from every broader hold that keeps it now, one allow per hold. Refused
    * (`HoldRefusedError`) when the scope is held itself, or no broader hold keeps it.
@@ -559,8 +560,13 @@ export interface IResourceStartStore {
     setBy: string;
     reason: string | null;
   }): Promise<{ allows: HoldAllow[]; alreadySet: boolean }>;
-  /** Remove what the scope has set: its hold, with the allows that except it, or its allows. */
-  liftHold(target: HoldTarget): Promise<HoldLift>;
+  /**
+   * Remove what the scope has set: its hold, with the allows that except it, or its allows.
+   * With `expected`, only the scope's hold, and only while it is the set `setHold` named
+   * `expected.setId`; otherwise nothing is lifted (`lifted: null`). A caller that set a hold
+   * lifts it this way, so a hold set again by someone else in between is kept.
+   */
+  liftHold(target: HoldTarget, expected?: { setId: string }): Promise<HoldLift>;
   /** The holds that keep a new start in its project on its item now (`keepingHolds`). */
   holdsKeeping(start: HoldStart): Promise<Hold[]>;
   /** Every start waiting to start: unprepared bindings, then queued requests, with what holds each. */

@@ -2,9 +2,10 @@ import { mock } from 'bun:test';
 import { serveProvider } from '@archon/provider-contract/plugin';
 import { installProviderLogSink } from '../../shared/plugin-logging';
 
-// Stands in for Claude Code: the agent types `archon version` in its shell, a child
-// process holding the environment the provider spawns Claude Code with, so `archon`
-// resolves through that environment's PATH. The output lands in the node's cwd.
+// Stands in for Claude Code: the agent types ARCHON_TEST_AGENT_COMMAND in its shell, a
+// child process holding the environment the provider spawns Claude Code with, so `archon`
+// resolves through that environment's PATH and carries the node's run identity. The
+// command runs in the node's cwd.
 const sdk = await import('@anthropic-ai/claude-agent-sdk');
 mock.module('@anthropic-ai/claude-agent-sdk', () => ({
   ...sdk,
@@ -12,7 +13,9 @@ mock.module('@anthropic-ai/claude-agent-sdk', () => ({
     Object.assign(
       (async function* () {
         yield { type: 'system', subtype: 'init', session_id: 'agent-shell-session', plugins: [] };
-        const shell = Bun.spawn(['/bin/sh', '-c', 'archon version > agent-version.txt'], {
+        const command = process.env.ARCHON_TEST_AGENT_COMMAND;
+        if (!command) throw new Error('ARCHON_TEST_AGENT_COMMAND names no command');
+        const shell = Bun.spawn(['/bin/sh', '-c', command], {
           cwd: options.cwd,
           env: options.env,
           stdout: 'ignore',
