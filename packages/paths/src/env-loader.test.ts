@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { getArchonEnvNames, getPluginsPath, loadArchonEnv } from './env-loader';
+import {
+  getArchonEnvNames,
+  getPluginsPath,
+  loadArchonEnv,
+  loadSourceCheckoutEnv,
+} from './env-loader';
 import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
@@ -266,6 +271,45 @@ describe('loadArchonEnv', () => {
     loadArchonEnv(repoDir);
 
     for (const key of GITHUB_APP_KEYS) expect(process.env[key]).toBe(`from-home-${key}`);
+  });
+
+  it('keeps GitHub App keys from the process environment when no env file exists', () => {
+    process.env.GITHUB_APP_CLIENT_ID = 'from-process';
+
+    loadArchonEnv(repoDir);
+
+    expect(process.env.GITHUB_APP_CLIENT_ID).toBe('from-process');
+  });
+
+  it('loads a source checkout .env without overriding the process environment', () => {
+    const checkoutEnv = join(tmpRoot, 'checkout.env');
+    writeFileSync(checkoutEnv, 'TEST_EL_OTHER=from-checkout\nTEST_EL_OVERLAP=from-checkout\n');
+    process.env.TEST_EL_OVERLAP = 'from-process';
+
+    loadSourceCheckoutEnv(checkoutEnv);
+
+    expect(process.env.TEST_EL_OTHER).toBe('from-checkout');
+    expect(process.env.TEST_EL_OVERLAP).toBe('from-process');
+  });
+
+  it('refuses a source checkout .env that sets a GitHub App key', () => {
+    const checkoutEnv = join(tmpRoot, 'checkout.env');
+    writeFileSync(checkoutEnv, 'TEST_EL_OTHER=from-checkout\nGITHUB_APP_ID=1\n');
+    const errors: string[] = [];
+    const errorSpy = spyOn(console, 'error').mockImplementation((msg: unknown) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+    try {
+      expect(() => loadSourceCheckoutEnv(checkoutEnv)).toThrow('process.exit called');
+      expect(errors.join('\n')).toContain(`${checkoutEnv} sets GITHUB_APP_ID`);
+      expect(process.env.TEST_EL_OTHER).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 
   it('refuses a refused key in any case on Windows, where env names ignore case', () => {

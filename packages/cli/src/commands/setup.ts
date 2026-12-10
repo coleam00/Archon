@@ -40,6 +40,8 @@ import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
 import { updateGlobalConfig } from '@archon/core/config/config-loader';
 import { getArchonConfigPath } from '@archon/paths';
+import { repoScopeRefusal } from '@archon/paths/env-loader';
+import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
 import {
   SetupExit,
@@ -167,6 +169,7 @@ async function runSetup(options: SetupOptions): Promise<void> {
   const target = { scope, force, repoPath: options.repoPath, targetEnvPath };
 
   reportLegacyRepoEnv(options.repoPath);
+  refuseUnloadableProjectEnv(options.repoPath);
   const existing = checkExistingConfig(targetEnvPath);
   const mode = await selectSetupMode(existing, force);
   const s = spinner();
@@ -233,6 +236,24 @@ function reportLegacyRepoEnv(repoPath: string): void {
         '      Put archon env vars in ~/.archon/.env (home scope) or ' +
         `${join(repoPath, '.archon', '.env')} (project scope).`
     );
+  }
+}
+
+/**
+ * Stop before any question when the project's `.archon/.env` is one the env loader
+ * refuses. Setup merges into that file and keeps its keys, so it would report success
+ * for a project Archon then cannot start in.
+ */
+function refuseUnloadableProjectEnv(repoPath: string): void {
+  const projectEnvPath = resolveScopedEnvPath('project', repoPath);
+  if (!existsSync(projectEnvPath)) return;
+  const refusal = repoScopeRefusal(
+    projectEnvPath,
+    parseDotenv(readFileSync(projectEnvPath, 'utf8'))
+  );
+  if (refusal) {
+    cancel(`${refusal} No env files were changed.`);
+    exitSetup(1);
   }
 }
 

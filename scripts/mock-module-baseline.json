@@ -1291,7 +1291,6 @@
       "spawn",
       "spawnSync"
     ],
-    "dotenv": ["configDotenv", "decrypt", "parse", "populate"],
     "fs": [
       "Dir",
       "Dirent",

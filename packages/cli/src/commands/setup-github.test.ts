@@ -265,6 +265,21 @@ describe('GitHub setup wizard', () => {
     }
   );
 
+  it.each(['home', 'project'] as const)(
+    'refuses a project env the loader refuses before writing at %s scope',
+    async selectedScope => {
+      fixture.scope = selectedScope;
+      fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);
+      const projectPath = resolveScopedEnvPath('project', fixture.root);
+      const original = 'GITHUB_APP_SLUG=\nCUSTOM_KEY=keep\n';
+      writeFileSync(projectPath, original);
+      expect(await fixture.run()).toBe(1);
+      expect(readFileSync(projectPath, 'utf8')).toBe(original);
+      expect(existsSync(resolveScopedEnvPath('home', fixture.root))).toBe(false);
+      expect(fixture.output.join('\n')).toContain(`${projectPath} sets GITHUB_APP_SLUG`);
+    }
+  );
+
   it('project scope collects a PAT without offering App mode', async () => {
     fixture.scope = 'project';
     fixture.target = resolveScopedEnvPath(fixture.scope, fixture.root);

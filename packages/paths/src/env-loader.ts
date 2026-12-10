@@ -148,6 +148,32 @@ export function loadArchonEnv(
   if (keys.length > 0) createLogger('env').debug({ cwd, files, keys }, 'env.cwd_keys_stripped');
 }
 
+/** The keys in `parsed` that `refusedKeys` names. Windows env names ignore case, so `Path=` there is PATH. */
+function refusedKeysIn(parsed: Record<string, string>, refusedKeys: readonly string[]): string[] {
+  return Object.keys(parsed).filter(key =>
+    refusedKeys.includes(process.platform === 'win32' ? key.toUpperCase() : key)
+  );
+}
+
+/**
+ * The message refusing a repository's `.archon/.env` at `repoPath` when its `parsed`
+ * content sets any of {@link REPO_SCOPE_REFUSED_KEYS}, or undefined when it may load. The
+ * loader and `archon setup`, which writes that file, apply this one rule.
+ */
+export function repoScopeRefusal(
+  repoPath: string,
+  parsed: Record<string, string>,
+  homePath: string = getArchonEnvPath()
+): string | undefined {
+  const refused = refusedKeysIn(parsed, REPO_SCOPE_REFUSED_KEYS);
+  if (refused.length === 0) return undefined;
+  return (
+    `${repoPath} sets ${refused.join(', ')}. A repository's .archon/.env cannot set ` +
+    `${REPO_SCOPE_REFUSED_KEYS.join(', ')}; set them in the environment or in ` +
+    `${displayPath(homePath)} instead.`
+  );
+}
+
 function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv): void {
   if (existsSync(repoPath)) {
     // Parse without applying, so a refused file changes nothing.
@@ -158,16 +184,9 @@ function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv)
       process.exit(1);
     }
     const parsed = result.parsed ?? {};
-    // Windows env names are case-insensitive, so `Path=` there is PATH.
-    const refused = Object.keys(parsed).filter(key =>
-      REPO_SCOPE_REFUSED_KEYS.includes(process.platform === 'win32' ? key.toUpperCase() : key)
-    );
-    if (refused.length > 0) {
-      console.error(
-        `${repoPath} sets ${refused.join(', ')}. A repository's .archon/.env cannot set ` +
-          `${REPO_SCOPE_REFUSED_KEYS.join(', ')}; set them in the environment or in ` +
-          `${displayPath(homePath)} instead.`
-      );
+    const refusal = repoScopeRefusal(repoPath, parsed, homePath);
+    if (refusal) {
+      console.error(refusal);
       process.exit(1);
     }
     Object.assign(env, parsed);
@@ -177,6 +196,36 @@ function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv)
         `[archon] loaded ${count} keys from ${displayPath(repoPath)} (repo scope, overrides user scope)\n`
       );
     }
+  }
+}
+
+/**
+ * Load the `.env` of the Archon checkout a source server runs from, without overriding
+ * values already in `env`. Call before {@link loadArchonEnv}. The file configures
+ * development settings, but not the GitHub App: the App is the install's identity, which
+ * the CLI reads only from the install env, so a checkout file that sets any
+ * {@link GITHUB_APP_KEYS} would give server runs an App CLI runs do not see. Such a file
+ * is refused before any of its keys apply.
+ */
+export function loadSourceCheckoutEnv(path: string, env: NodeJS.ProcessEnv = process.env): void {
+  const result = config({ path, processEnv: {}, quiet: true });
+  if (result.error) {
+    console.error(`Failed to load .env from ${path}: ${result.error.message}`);
+    console.error('Hint: Copy .env.example to .env and configure your credentials.');
+    return;
+  }
+  const parsed = result.parsed ?? {};
+  const refused = refusedKeysIn(parsed, GITHUB_APP_KEYS);
+  if (refused.length > 0) {
+    console.error(
+      `${path} sets ${refused.join(', ')}. The Archon checkout's .env cannot set the GitHub ` +
+        `App keys (${GITHUB_APP_KEYS.join(', ')}); set them in the environment or in ` +
+        `${displayPath(getArchonEnvPath(env))} instead.`
+    );
+    process.exit(1);
+  }
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!(key in env)) env[key] = value;
   }
 }
 
