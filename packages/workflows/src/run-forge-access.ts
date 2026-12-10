@@ -406,7 +406,8 @@ export async function forgeThroughCli(
 export function readForgeAnswer(
   subcommand: string,
   stdout: string,
-  ended: { exitCode: number | null; signalCode: string | null }
+  // The signal type follows Bun's own Subprocess type, so it moves when Bun moves.
+  ended: { exitCode: number | null; signalCode: Bun.Subprocess['signalCode'] }
 ): ForgeCliAnswer {
   let raw: unknown;
   try {

@@ -342,7 +342,7 @@ describe('runRepositorySource', () => {
 describe('forgeCheckFailure', () => {
   const checked = (
     stdout: string,
-    ended: { exitCode: number | null; signalCode: string | null },
+    ended: { exitCode: number | null; signalCode: Bun.Subprocess['signalCode'] },
     request: { remote: string; operations: string[] }
   ) => forgeCheckFailure(readForgeAnswer('check', stdout, ended), request);
   const answer = (value: object): string => JSON.stringify({ operationId: 'op', ...value });

@@ -570,7 +570,11 @@ mock.module('@archon/workflows/utils/tool-formatter', () => ({
 
 // fs mock for existsSync
 const mockExistsSync = mock<typeof import('fs').existsSync>(() => true);
+const realFs = await import('node:fs');
+
 mock.module('fs', () => ({
+  // The real module first, so an export this mock does not name keeps its implementation.
+  ...realFs,
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
   // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves

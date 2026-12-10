@@ -11,7 +11,12 @@ beforeEach(() => setPlatformPolicies([{ id: 'web', workspaceRetention: 'age-base
 // ---------------------------------------------------------------------------
 
 const mockLstat = mock(() => Promise.resolve());
-mock.module('node:fs/promises', () => ({ lstat: mockLstat }));
+const realFsPromises = await import('node:fs/promises');
+
+mock.module('node:fs/promises', () => ({
+  ...realFsPromises,
+  lstat: mockLstat,
+}));
 
 const mockListAllActiveWithCodebase = mock<typeof IsolationDb.listAllActiveWithCodebase>(() =>
   Promise.resolve([])
