@@ -335,7 +335,8 @@ function modelNotFoundError(
   const remedy = catalogProvider
     ? 'The provider is configured, but this model id is not in the Pi model catalog. ' +
       'Pi releases retire model ids, so an id that worked before an upgrade may be gone: ' +
-      'list the supported ids with `pi --list-models` and set one explicitly. ' +
+      'pick a supported id from the Pi model list in Archon (console Settings, or ' +
+      '`GET /api/providers/pi/models`) and set it explicitly. ' +
       'If the model is newer than your catalog, refresh it with `pi update --models`; ' +
       `Archon reads the refreshed store at ${getUserModelsStorePath()}.`
     : extensionProvider
