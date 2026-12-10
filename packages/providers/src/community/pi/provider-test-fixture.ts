@@ -295,6 +295,7 @@ mock.module('@earendil-works/pi-coding-agent', () => ({
   createLsTool: mockCreateLsTool,
   createPowerShellTool: mockCreatePowerShellTool,
   defineTool: mockDefineTool,
+  SHELL_COMMAND_ENV_VAR: 'PI_BASH_COMMAND',
 }));
 
 export async function consume(generator: AsyncGenerator<unknown>): Promise<{
