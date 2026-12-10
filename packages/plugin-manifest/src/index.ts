@@ -79,9 +79,31 @@ const manifestBase = {
   compatibility: z.object({ archon: versionRange }).optional(),
 };
 
+/**
+ * A file a provider plugin's executable reads beside itself once installed, such
+ * as a WebAssembly module a dependency loads from its own folder. It is published
+ * as a release asset named by `pluginCompanionAsset` and installed beside the
+ * executable under this name. It is not in place while install initializes the
+ * staged executable, so the executable must not need it to answer `initialize`.
+ * A single path segment with an extension: it cannot leave the plugins directory,
+ * take an executable's `archon-` name, or collide with the `installed` and `packs`
+ * folders or a dot-prefixed staging or lock file.
+ */
+const companionFile = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$/,
+    'must be a file name with an extension, such as photon_rs_bg.wasm'
+  )
+  .refine(file => !file.startsWith('archon-'), 'must not start with archon-');
+
 export const providerManifestSchema = z.object({
   ...manifestBase,
   kind: z.literal('provider'),
+  companions: z
+    .array(companionFile)
+    .refine(files => new Set(files).size === files.length, 'must not repeat a file')
+    .optional(),
   executable: z
     .string()
     .regex(/^archon-provider-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-provider-<name>'),
@@ -334,4 +356,26 @@ export function pluginExecutableFile(
   platform: NodeJS.Platform
 ): string {
   return platform === 'win32' ? `${manifest.executable}.exe` : manifest.executable;
+}
+
+/**
+ * The release asset a companion file is published as, e.g.
+ * `archon-provider-pi-photon_rs_bg.wasm`. A companion is the same file on every
+ * target, so its asset name carries no platform. build-binaries.sh names the
+ * asset with this and the installer requests it, like `pluginReleaseAsset`.
+ */
+export function pluginCompanionAsset(executable: string, file: string): string {
+  return `${executable}-${file}`;
+}
+
+/**
+ * Every file a binary plugin install owns in the plugins directory on
+ * `platform`, executable first, then a provider's companion files. The installer
+ * writes and records exactly these.
+ */
+export function pluginInstalledFiles(
+  manifest: { executable: string; companions?: readonly string[] },
+  platform: NodeJS.Platform
+): string[] {
+  return [pluginExecutableFile(manifest, platform), ...(manifest.companions ?? [])];
 }
