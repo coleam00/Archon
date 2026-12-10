@@ -2,11 +2,13 @@ import { SLACK_PLUGIN } from '@archon/adapters/retired-adapters';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   chatReceiptSchema,
   isBinaryReceipt,
   isChatReceipt,
   pluginExecutableFile,
+  pluginInstalledFiles,
   type ChatReceipt,
   type PluginReceipt,
 } from '@archon/plugin-manifest';
@@ -58,10 +60,14 @@ export async function provisionImageSlack(
         `${ref.id} is installed with a different kind or platform; remove it before provisioning Slack`
       );
     }
-    const executable = pluginExecutableFile(bundle.manifest, process.platform);
-    const file = bundle.files[0];
-    if (bundle.files.length !== 1 || file?.path !== executable) {
-      throw new Error('Image Slack receipt must own exactly its executable');
+    const files = pluginInstalledFiles(bundle.manifest, process.platform);
+    if (
+      !isDeepStrictEqual(
+        bundle.files.map(file => file.path),
+        files
+      )
+    ) {
+      throw new Error('Image Slack receipt must own exactly the files its manifest installs');
     }
     await installBinaryPlugin(
       ref,
@@ -70,12 +76,16 @@ export async function provisionImageSlack(
       broken,
       undefined,
       env,
-      async () => ({
-        bytes: await readFile(join(bundleDir, executable)),
-        sha256: file.sha256,
-        label: executable,
-        digestSource: 'the image bundle receipt',
-      }),
+      async () =>
+        Promise.all(
+          bundle.files.map(async file => ({
+            path: file.path,
+            bytes: await readFile(join(bundleDir, file.path)),
+            sha256: file.sha256,
+            label: file.path,
+            digestSource: 'the image bundle receipt',
+          }))
+        ),
       bundle.descriptor
     );
     console.log(

@@ -79,8 +79,32 @@ const manifestBase = {
   compatibility: z.object({ archon: versionRange }).optional(),
 };
 
-export const providerManifestSchema = z.object({
+/**
+ * Files a binary plugin's executable needs beside itself, such as a WebAssembly
+ * module its code reads from its own folder. Each is published as a release
+ * asset named by `pluginCompanionAsset` and installed beside the executable
+ * under this name. A single path segment with an extension: it cannot leave the
+ * plugins directory, take an executable's `archon-` name, or collide with the
+ * `installed` and `packs` folders or a dot-prefixed staging or lock file.
+ */
+const companionFile = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$/,
+    'must be a file name with an extension, such as photon_rs_bg.wasm'
+  )
+  .refine(file => !file.startsWith('archon-'), 'must not start with archon-');
+
+const binaryManifestBase = {
   ...manifestBase,
+  companions: z
+    .array(companionFile)
+    .refine(files => new Set(files).size === files.length, 'must not repeat a file')
+    .optional(),
+};
+
+export const providerManifestSchema = z.object({
+  ...binaryManifestBase,
   kind: z.literal('provider'),
   executable: z
     .string()
@@ -88,7 +112,7 @@ export const providerManifestSchema = z.object({
 });
 
 export const chatManifestSchema = z.object({
-  ...manifestBase,
+  ...binaryManifestBase,
   kind: z.literal('chat'),
   executable: z
     .string()
@@ -96,7 +120,7 @@ export const chatManifestSchema = z.object({
 });
 
 export const forgeManifestSchema = z.object({
-  ...manifestBase,
+  ...binaryManifestBase,
   kind: z.literal('forge'),
   executable: forgeExecutable,
 });
@@ -334,4 +358,25 @@ export function pluginExecutableFile(
   platform: NodeJS.Platform
 ): string {
   return platform === 'win32' ? `${manifest.executable}.exe` : manifest.executable;
+}
+
+/**
+ * The release asset a companion file is published as, e.g.
+ * `archon-provider-pi-photon_rs_bg.wasm`. A companion is the same file on every
+ * target, so its asset name carries no platform. build-binaries.sh names the
+ * asset with this and the installer requests it, like `pluginReleaseAsset`.
+ */
+export function pluginCompanionAsset(executable: string, file: string): string {
+  return `${executable}-${file}`;
+}
+
+/**
+ * Every file a binary plugin install owns in the plugins directory on
+ * `platform`, executable first. The installer writes and records exactly these.
+ */
+export function pluginInstalledFiles(
+  manifest: { executable: string; companions?: readonly string[] },
+  platform: NodeJS.Platform
+): string[] {
+  return [pluginExecutableFile(manifest, platform), ...(manifest.companions ?? [])];
 }
