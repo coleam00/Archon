@@ -113,13 +113,12 @@ test("the reserved 'other' option is an instruction in the message, never a cont
         options: [{ id: 'use-main' }, { id: 'other', label: 'Other' }],
         other: true,
       },
-    }),
-    '/fixture-workflow '
+    })
   );
   expect(projected).toMatchObject({
     options: [{ id: 'use-main' }],
     message:
-      'Pick a base\n\nNone of these? Answer in your own words: `/fixture-workflow respond run other <your answer>`',
+      'Pick a base\n\nNone of these? Answer in your own words: `archon workflow respond run other <your answer>`',
   });
 });
 

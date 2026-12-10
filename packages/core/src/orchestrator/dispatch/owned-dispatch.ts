@@ -15,7 +15,6 @@ import {
   continuesImplicitly,
   detectContinuation,
   resolveDispatchAdoption,
-  resolveRequestedWorkflow,
   type Continuation,
 } from './request';
 import { continueResume } from './resume';
@@ -46,8 +45,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   };
   const { conversation, codebase } = scope;
 
-  const requested = await resolveRequestedWorkflow(scope, target.request);
-  if (requested === undefined) return;
+  const requested = target.request.definition;
   // Continuation first: a declared adoption beside the conversation's open runs is refused
   // before the adoption resolver reads the target's worktree or its holder.
   const continuation = await detectContinuation(scope, target.request, requested);
@@ -56,13 +54,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   const adoptionLane = adoption?.lane;
   const { willContinueExistingRun } = continuation;
 
-  const executable = await prepareExecutableSource(
-    scope,
-    target.request,
-    requested,
-    adoption,
-    continuation
-  );
+  const executable = await prepareExecutableSource(scope, requested, adoption, continuation);
   if (executable === undefined) return;
   const { workflow } = executable;
 
@@ -162,16 +154,15 @@ async function checkLaunchForge(
 }
 
 /**
- * A prior run that is neither paused nor explicitly resumed is not continued
- * implicitly: show the resume / abandon / force choice instead. True when shown.
+ * A prior run that is not paused is not continued implicitly: show the
+ * resume / abandon / force choice instead. True when shown.
  */
 async function offerResumeChoice(
   scope: DispatchScope,
   workflow: ResolvedWorkflow,
-  { resumableRun, explicitResumeRequested }: Continuation
+  { resumableRun }: Continuation
 ): Promise<boolean> {
-  if (!resumableRun?.working_path || continuesImplicitly(resumableRun) || explicitResumeRequested)
-    return false;
+  if (!resumableRun?.working_path || continuesImplicitly(resumableRun)) return false;
   getLog().info(
     {
       workflowName: workflow.name,

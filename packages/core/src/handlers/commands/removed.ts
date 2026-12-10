@@ -1,0 +1,63 @@
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import type { CommandResult } from '../../types';
+
+/**
+ * A chat command that once operated runs or worktrees. Chat has no command that performs
+ * an operator operation: a removed name answers as an unknown command and names the CLI
+ * command that replaces it. It is data, not a handler, so it cannot run anything.
+ */
+export interface RemovedCommand {
+  /** The name as typed: after `/` for a top-level command, after `/workflow` for a verb. */
+  readonly name: string;
+  /** The CLI commands that replace it. */
+  readonly instead: readonly string[];
+}
+
+const cli = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
+
+/** Removed `/workflow` verbs. Routing, the `/workflow` dispatcher and `/help` read this. */
+export const REMOVED_WORKFLOW_SUBCOMMANDS: readonly RemovedCommand[] = [
+  { name: 'status', instead: [cli('status')] },
+  { name: 'get', instead: [cli('get <run-id>')] },
+  { name: 'cancel', instead: [cli('cancel <run-id>')] },
+  { name: 'resume', instead: [cli('resume <run-id>')] },
+  { name: 'abandon', instead: [cli('abandon <run-id>')] },
+  { name: 'approve', instead: [cli('approve <run-id> [comment]')] },
+  { name: 'reject', instead: [cli('reject <run-id> [reason]')] },
+  { name: 'respond', instead: [cli('respond <run-id> <decision> [text]')] },
+];
+
+/** Removed top-level chat commands. */
+export const REMOVED_CHAT_COMMANDS: readonly RemovedCommand[] = [
+  {
+    name: 'worktree',
+    instead: [
+      'archon isolation list',
+      'archon isolation cleanup [days]',
+      'archon isolation cleanup --merged',
+      'archon complete <branch>',
+    ],
+  },
+];
+
+export function findRemoved(
+  table: readonly RemovedCommand[],
+  name: string | undefined
+): RemovedCommand | undefined {
+  return table.find(entry => entry.name === name);
+}
+
+/** The reply to a removed command typed as `typed` (e.g. `/workflow cancel`). */
+export function removedCommandReply(typed: string, removed: RemovedCommand): CommandResult {
+  return {
+    success: false,
+    message: [
+      `Unknown command: ${typed}`,
+      '',
+      'Chat no longer operates runs or worktrees. Use the CLI:',
+      ...removed.instead.map(command => `  ${command}`),
+      '',
+      'Run controls are also on the run in the Web UI. Type /help to see chat commands.',
+    ].join('\n'),
+  };
+}

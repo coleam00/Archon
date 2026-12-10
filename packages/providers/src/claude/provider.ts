@@ -548,7 +548,7 @@ async function* buildQueryOptions(
 }
 
 /**
- * Register in-process native tools (e.g. manage_run) as an archon MCP server,
+ * Register in-process native tools (e.g. attention) as an archon MCP server,
  * alongside the file-based MCP servers.
  */
 function registerNativeTools(
