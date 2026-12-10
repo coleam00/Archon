@@ -122,8 +122,8 @@ export function registerApiRoutes(
   // boundary so a reverse-proxy auth sidecar can retire. Public exceptions:
   //   - /api/auth/* — the login/status/device-flow surface (can't gate login)
   //   - /api/health* — the Docker/uptime healthcheck MUST stay reachable
-  // /webhooks/* (HMAC-verified) and /internal/* (loopback-guarded) are outside
-  // /api/* and untouched. No-op when web auth is disabled (solo/local unchanged).
+  // /webhooks/* (HMAC-verified) is outside /api/* and untouched. No-op when web
+  // auth is disabled (solo/local unchanged).
   //
   // SECURITY: resolveAuthContext also accepts the trusted reverse-proxy header
   // (`webAuthHeaderName()`) as an identity. That header
