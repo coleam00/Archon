@@ -50,10 +50,6 @@ const manifest = (extra: Record<string, unknown> = {}): Record<string, unknown> 
   ...extra,
 });
 
-// v5.0.0 to v7.0.0 declare a companion file, published as one asset for every target.
-const COMPANION = 'photon.wasm';
-const companionAsset = `archon-forge-github-${COMPANION}`;
-
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const checksumsFor = (assets: Record<string, Uint8Array>): string =>
   Object.entries(assets)
@@ -78,9 +74,6 @@ beforeAll(async () => {
     { tag: 'v2.0.0' },
     { tag: 'v3.0.0' },
     { tag: 'v4.0.0' },
-    { tag: 'v5.0.0' },
-    { tag: 'v6.0.0' },
-    { tag: 'v7.0.0' },
   ]);
   for (const [tag, commit] of fixtureCommits) commits.set(tag, commit);
 
@@ -120,9 +113,6 @@ beforeAll(async () => {
   manifests.set(commit('v2.0.0'), manifest());
   manifests.set(commit('v3.0.0'), manifest({ compatibility: { archon: '>=99.0.0' } }));
   manifests.set(commit('v4.0.0'), manifest());
-  for (const tag of ['v5.0.0', 'v6.0.0', 'v7.0.0']) {
-    manifests.set(commit(tag), manifest({ companions: [COMPANION] }));
-  }
   manifests.set(commit('pack-0.1.0'), {
     schemaVersion: 1,
     kind: 'workflow-pack',
@@ -142,25 +132,6 @@ beforeAll(async () => {
   releases.set('v4.0.0', {
     assets: { [hostAsset]: new Uint8Array([4, 4]) },
     checksums: checksumsFor({ [hostAsset]: new Uint8Array([4]) }),
-  });
-  releases.set('v5.0.0', {
-    assets: { [hostAsset]: new Uint8Array([5]), [companionAsset]: new Uint8Array([5, 5]) },
-  });
-  // The companion was replaced after checksums.txt was generated.
-  releases.set('v6.0.0', {
-    assets: { [hostAsset]: new Uint8Array([6]), [companionAsset]: new Uint8Array([6, 6]) },
-    checksums: checksumsFor({
-      [hostAsset]: new Uint8Array([6]),
-      [companionAsset]: new Uint8Array([6]),
-    }),
-  });
-  // The companion asset was never published.
-  releases.set('v7.0.0', {
-    assets: { [hostAsset]: new Uint8Array([7]) },
-    checksums: checksumsFor({
-      [hostAsset]: new Uint8Array([7]),
-      [companionAsset]: new Uint8Array([7, 7]),
-    }),
   });
 }, 60_000);
 
@@ -371,64 +342,6 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
     for (const target of ['owner', 'owner/../x', 'owner/repo/..', 'owner/repo@', '-x/repo']) {
       expect((await run(env, 'add', target)).err).toContain('Invalid plugin');
     }
-  });
-});
-
-describe('archon plugin with a companion file', () => {
-  test('installs it beside the executable, drops it on an update that no longer declares it, and removes it', async () => {
-    const env = await environment();
-    expect((await run(env, 'add', `${ID}@v5.0.0`)).code).toBe(0);
-    expect(new Uint8Array(await readFile(join(env.pluginsDir, COMPANION)))).toEqual(
-      new Uint8Array([5, 5])
-    );
-    expect((await receiptOf(env)).files).toEqual([
-      { path: `archon-forge-github${hostExe}`, sha256: sha256(new Uint8Array([5])) },
-      { path: COMPANION, sha256: sha256(new Uint8Array([5, 5])) },
-    ]);
-
-    expect((await run(env, 'update', `${ID}@v2.0.0`)).code).toBe(0);
-    expect(await Bun.file(join(env.pluginsDir, COMPANION)).exists()).toBe(false);
-
-    expect((await run(env, 'update', `${ID}@v5.0.0`)).code).toBe(0);
-    expect((await run(env, 'remove', ID)).code).toBe(0);
-    expect(await snapshot(env.pluginsDir)).toEqual({});
-  });
-
-  test.each([
-    ['v6.0.0', 'archon-forge-github-photon.wasm does not match checksums.txt of release v6.0.0'],
-    ['v7.0.0', 'Release v7.0.0 of owner/repo has no archon-forge-github-photon.wasm'],
-  ])('a companion that cannot be verified (%s) installs nothing', async (tag, reason) => {
-    const env = await environment();
-    const result = await run(env, 'add', `${ID}@${tag}`);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain(reason);
-    expect(await snapshot(env.pluginsDir)).toEqual({});
-  });
-
-  test("never overwrites another plugin's companion", async () => {
-    const env = await environment();
-    const other = receiptPath(env.pluginsDir, 'acme/other');
-    await mkdir(dirname(other), { recursive: true });
-    await writeFile(
-      other,
-      JSON.stringify({
-        schemaVersion: 1,
-        id: 'acme/other',
-        manifest: manifest({ executable: 'archon-forge-other', companions: [COMPANION] }),
-        tag: 'v1.0.0',
-        commit: 'a'.repeat(40),
-        installedAt: new Date().toISOString(),
-        files: [
-          { path: 'archon-forge-other', sha256: 'b'.repeat(64) },
-          { path: COMPANION, sha256: 'b'.repeat(64) },
-        ],
-      })
-    );
-    await writeFile(join(env.pluginsDir, COMPANION), 'other');
-    const before = await snapshot(env.pluginsDir);
-    const result = await run(env, 'add', `${ID}@v5.0.0`);
-    expect(result.err).toContain('belongs to acme/other');
-    expect(await snapshot(env.pluginsDir)).toEqual(before);
   });
 });
 

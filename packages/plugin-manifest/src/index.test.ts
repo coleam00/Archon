@@ -215,10 +215,22 @@ describe('forge release asset', () => {
 });
 
 describe('companion files', () => {
-  test('a binary manifest declares file names that stay beside the executable', () => {
-    const accepted = { ...manifest, companions: ['photon_rs_bg.wasm', 'data.v2.bin'] };
+  const provider = {
+    schemaVersion: 1,
+    kind: 'provider',
+    name: 'provider-example',
+    description: 'Example provider',
+    executable: 'archon-provider-example',
+  };
+
+  test('a provider manifest declares file names that stay beside the executable', () => {
+    const accepted = { ...provider, companions: ['photon_rs_bg.wasm', 'data.v2.bin'] };
     expect(pluginManifestSchema.parse(accepted)).toMatchObject(accepted);
     expect(unknownManifestKeys(accepted)).toEqual([]);
+    // Only providers declare companions; another kind does not know the key.
+    expect(unknownManifestKeys({ ...manifest, companions: ['photon_rs_bg.wasm'] })).toEqual([
+      'companions',
+    ]);
     for (const companions of [
       ['lib/photon.wasm'],
       ['..\\photon.wasm'],
@@ -229,7 +241,7 @@ describe('companion files', () => {
       ['archon-forge-other.wasm'],
       ['photon.wasm', 'photon.wasm'],
     ]) {
-      expect(pluginManifestSchema.safeParse({ ...manifest, companions }).success).toBe(false);
+      expect(pluginManifestSchema.safeParse({ ...provider, companions }).success).toBe(false);
     }
   });
 

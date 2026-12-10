@@ -78,23 +78,6 @@ To build a forge plugin, start with [Write a forge plugin](/contributing/writing
 
 Publish a GitHub release with `<executable>-<os>-<arch>` assets (`.exe` on Windows), and `checksums.txt` in `sha256sum` format covering the asset names. Supported platform names are `linux`, `darwin`, and `windows`; architectures are `x64` and `arm64`. Build assets for the platforms you support. An untagged forge install uses the latest GitHub release. A tag without the required platform asset cannot install on that platform. Checksums detect damaged downloads; they do not establish publisher trust.
 
-### Companion files
-
-An executable that reads a file from its own folder at run time, such as a WebAssembly module a dependency loads, declares that file in `companions`. A forge, chat or provider manifest can declare them:
-
-```json
-{
-  "schemaVersion": 1,
-  "kind": "provider",
-  "name": "example-provider",
-  "description": "Example agent provider",
-  "executable": "archon-provider-example",
-  "companions": ["image_codec.wasm"]
-}
-```
-
-Each companion is a file name with an extension, not a path, and must not start with `archon-`. Publish it once per release, not once per platform, as the asset `<executable>-<file>`, here `archon-provider-example-image_codec.wasm`, and cover it in `checksums.txt`. Install downloads and verifies every companion with the executable, writes each beside it under its own name, and records all of them in the receipt. A missing or mismatched companion installs nothing. Remove deletes them with the executable, and an update to a release that no longer declares one deletes it. Install refuses a companion file that another plugin owns or that was put in the plugins directory by hand.
-
 ### Build and release an executable
 
 These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
@@ -112,7 +95,7 @@ For another platform, change both the `--target` and the end of the file name: `
 
 The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
 
-Collect the executables and any [companion files](#companion-files), under their asset names, in `dist/`, write the checksums and create the release from the commit you built:
+Collect the executables, and a provider's [companion files](#provider-companion-files) under their asset names, in `dist/`, write the checksums and create the release from the commit you built:
 
 ```sh
 (cd dist && sha256sum archon-* > checksums.txt)
@@ -191,6 +174,25 @@ See [building a community provider](/contributing/adding-a-community-provider/) 
 
 Provider receipts are additive, but older Archon binaries reject their unknown kind.
 Remove provider plugins before downgrading to a release without provider-plugin support.
+
+### Provider companion files
+
+A provider executable that reads a file from its own folder at run time, such as a WebAssembly module a dependency loads, declares that file in `companions`:
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "provider",
+  "name": "example-provider",
+  "description": "Example agent provider",
+  "executable": "archon-provider-example",
+  "companions": ["image_codec.wasm"]
+}
+```
+
+Each companion is a file name with an extension, not a path, and must not start with `archon-`. Publish it once per release, not once per platform, as the asset `<executable>-<file>`, here `archon-provider-example-image_codec.wasm`, and cover it in `checksums.txt`. Install downloads and verifies every companion with the executable, writes each beside it under its own name, and records all of them in the receipt. A missing or mismatched companion installs nothing. Remove deletes them with the executable, and an update to a release that no longer declares one deletes it. Install refuses a companion file that another plugin owns or that was put in the plugins directory by hand.
+
+Companions are in place only once the install completes. Install runs the staged executable's `initialize` handshake before that, so the executable must not need a companion to start; read it when a session uses it.
 
 ## Chat plugins
 

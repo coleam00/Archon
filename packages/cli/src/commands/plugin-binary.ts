@@ -11,7 +11,6 @@ import {
   isMaintainedProviderPlugin,
   maintainedProviderPluginId,
   pluginCompanionAsset,
-  pluginExecutableFile,
   pluginInstalledFiles,
   pluginReleaseAsset,
   isBinaryReceipt,
@@ -164,10 +163,9 @@ export async function downloadBinary(
       digestSource: `checksums.txt of release ${tag}`,
     };
   };
-  const artifacts = [
-    artifact(pluginExecutableFile(manifest, platform), executableAsset, executable),
-  ];
-  for (const file of manifest.companions ?? []) {
+  const [executableFile, ...companions] = pluginInstalledFiles(manifest, platform);
+  const artifacts = [artifact(executableFile, executableAsset, executable)];
+  for (const file of companions) {
     const asset = pluginCompanionAsset(manifest.executable, file);
     const bytes = await download(`${releaseUrl}/${asset}`);
     if (!bytes) throw new Error(`Release ${tag} of ${ref.owner}/${ref.repo} has no ${asset}`);

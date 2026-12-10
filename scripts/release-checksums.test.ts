@@ -98,3 +98,20 @@ test('build job uploads the server and provider plugin assets for every release 
     }
   }
 });
+
+test('the release publishes every asset `archon provider add` downloads', () => {
+  const targets = [...workflow.matchAll(/^ +target: (\S+)$/gm)].map(match => match[1]);
+  const releaseFiles = workflow.match(
+    /- name: Create Release\n[\s\S]*?\n {10}files: \|\n((?: {12}[^\n]+\n)+)/
+  )?.[1];
+  if (targets.length === 0 || releaseFiles === undefined) {
+    throw new Error('Missing release build matrix or Create Release files');
+  }
+  const patterns = releaseFiles
+    .trim()
+    .split(/\s*\n\s*/)
+    .map(pattern => new Bun.Glob(pattern));
+  for (const asset of [...targets.flatMap(providerPluginAssets), ...providerCompanionAssets]) {
+    expect(patterns.some(pattern => pattern.match(`dist/${asset}`))).toBe(true);
+  }
+});

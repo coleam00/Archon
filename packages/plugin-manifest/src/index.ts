@@ -80,12 +80,14 @@ const manifestBase = {
 };
 
 /**
- * Files a binary plugin's executable needs beside itself, such as a WebAssembly
- * module its code reads from its own folder. Each is published as a release
- * asset named by `pluginCompanionAsset` and installed beside the executable
- * under this name. A single path segment with an extension: it cannot leave the
- * plugins directory, take an executable's `archon-` name, or collide with the
- * `installed` and `packs` folders or a dot-prefixed staging or lock file.
+ * A file a provider plugin's executable reads beside itself once installed, such
+ * as a WebAssembly module a dependency loads from its own folder. It is published
+ * as a release asset named by `pluginCompanionAsset` and installed beside the
+ * executable under this name. It is not in place while install initializes the
+ * staged executable, so the executable must not need it to answer `initialize`.
+ * A single path segment with an extension: it cannot leave the plugins directory,
+ * take an executable's `archon-` name, or collide with the `installed` and `packs`
+ * folders or a dot-prefixed staging or lock file.
  */
 const companionFile = z
   .string()
@@ -95,24 +97,20 @@ const companionFile = z
   )
   .refine(file => !file.startsWith('archon-'), 'must not start with archon-');
 
-const binaryManifestBase = {
+export const providerManifestSchema = z.object({
   ...manifestBase,
+  kind: z.literal('provider'),
   companions: z
     .array(companionFile)
     .refine(files => new Set(files).size === files.length, 'must not repeat a file')
     .optional(),
-};
-
-export const providerManifestSchema = z.object({
-  ...binaryManifestBase,
-  kind: z.literal('provider'),
   executable: z
     .string()
     .regex(/^archon-provider-[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be archon-provider-<name>'),
 });
 
 export const chatManifestSchema = z.object({
-  ...binaryManifestBase,
+  ...manifestBase,
   kind: z.literal('chat'),
   executable: z
     .string()
@@ -120,7 +118,7 @@ export const chatManifestSchema = z.object({
 });
 
 export const forgeManifestSchema = z.object({
-  ...binaryManifestBase,
+  ...manifestBase,
   kind: z.literal('forge'),
   executable: forgeExecutable,
 });
@@ -372,7 +370,8 @@ export function pluginCompanionAsset(executable: string, file: string): string {
 
 /**
  * Every file a binary plugin install owns in the plugins directory on
- * `platform`, executable first. The installer writes and records exactly these.
+ * `platform`, executable first, then a provider's companion files. The installer
+ * writes and records exactly these.
  */
 export function pluginInstalledFiles(
   manifest: { executable: string; companions?: readonly string[] },
