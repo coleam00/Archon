@@ -14,6 +14,7 @@ import { retryCommand } from '@archon/workflows/attention-text';
 import type { WorkflowHost } from './host-store';
 import {
   asksCheckoutMetadata,
+  formOfSource,
   sourceReceiptAcceptanceSchema,
   type CheckoutHandoff,
   type EndedCheckout,
@@ -33,7 +34,7 @@ import {
   startRevision,
   type OnBinding,
 } from './run-ended';
-import { formOfSource, rebuildStart, registeredStartFile } from './waiting-start';
+import { rebuildStart, registeredStartFile } from './waiting-start';
 
 /**
  * Retry the refused start of binding `bindingId` of receipt `receiptId`, or of its one refused

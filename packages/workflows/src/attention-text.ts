@@ -201,6 +201,9 @@ function stopCauseLines(item: StoppedItem): string[] {
     return [
       `${ended(workflow, outcome)}; its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
       `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
+      // Only a start a run caused is refused onto its stop, so retry accepts every one; a
+      // stop recorded before the limit named its receipt has none to name.
+      ...(limit.receiptId === undefined ? [] : [retryLine(limit.receiptId)]),
     ];
   // A refused start says only what was refused: others the end caused may have started.
   if (refused !== undefined)
@@ -513,13 +516,11 @@ function refusedStartItemLines(
   if (causedBy !== undefined)
     lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
   lines.push(...refusalFixLines(item.start));
-  // Only a start a run caused has a recorded cause to rebuild from; a fire fires again.
-  if (limit === undefined)
-    lines.push(
-      causedBy === undefined
-        ? 'archon trigger retry does not apply: no recorded run caused it, so nothing records the inputs to rebuild it from'
-        : retryLine(receiptId)
-    );
+  lines.push(
+    item.start.retryable
+      ? retryLine(receiptId)
+      : 'archon trigger retry does not apply: no recorded run caused it, so nothing records the inputs to rebuild it from'
+  );
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)

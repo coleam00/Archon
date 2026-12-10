@@ -330,7 +330,8 @@ test('a refused start names its item, its reason and what moves it on', () => {
       used: number;
       bindingId: string;
       workflow: string;
-    }
+    },
+    retryable = false
   ) =>
     attentionItemLines(
       {
@@ -342,6 +343,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
           reason,
           reasonText: reason,
           ...(limit === undefined ? {} : { limit }),
+          retryable,
         },
       },
       'brief'
@@ -359,15 +361,21 @@ test('a refused start names its item, its reason and what moves it on', () => {
   // A fire has no recorded cause to rebuild from, and the text says so.
   expect(provider).toContain('archon trigger retry does not apply: no recorded run caused it');
   expect(provider).not.toContain('archon trigger retry r-1');
-  const limited = lines('start_limit', {
+  const rounds = {
     name: 'rounds',
     starts: 1,
     granted: 0,
     used: 1,
     bindingId: 'build',
     workflow: 'build',
-  });
+  };
+  const limited = lines('start_limit', rounds);
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
+  // Retry is named exactly when it accepts the receipt, at a limit too.
+  expect(limited).not.toContain('archon trigger retry r-1');
+  expect(lines('start_limit', rounds, true)).toContain(
+    'start it again as its binding would: archon trigger retry r-1'
+  );
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
   // A linked start names the run on another item that caused it.
@@ -381,6 +389,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
         reason: 'no_default_provider',
         reasonText: 'no default AI provider is set',
         causedBy: { runId: 'run-7', workflow: 'deliver' },
+        retryable: true,
       },
     },
     'brief'
@@ -584,11 +593,14 @@ test('a stopped item names its stage and outcome, and its commands work from any
         used: 3,
         bindingId: 'b',
         workflow: 'build',
+        receiptId: 'r-limit',
       },
     },
     'brief'
   ).join('\n');
   expect(limited).toContain("'build-rounds'");
+  // A start refused onto a stop was caused by its run, so retry accepts it.
+  expect(limited).toContain('archon trigger retry r-limit');
   expect(limited).toContain('3 of 3');
   expect(limited).toContain("archon workflow run build --item 'release 1' --cwd '/srv/acme web'");
 

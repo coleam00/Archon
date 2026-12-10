@@ -680,6 +680,7 @@ export async function refusedStartItems(
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
         ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
+        retryable: start.retryable,
       },
     });
   }

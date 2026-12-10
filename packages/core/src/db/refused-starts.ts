@@ -13,6 +13,7 @@ import {
   type BindingRefusal,
   type RefusalCause,
 } from '@archon/workflows/schemas/binding-refusal';
+import { formOfSource, sourceReceiptInputSchema } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
 import { launchRunsStep, stepRun } from './item-step';
@@ -34,6 +35,8 @@ export interface StoredRefusedStart {
   refusedAt: string;
   /** The run on another item whose end or settled asks caused the start, or null. */
   causedBy: RefusalCause | null;
+  /** `archon trigger retry` accepts it: its receipt names a run as its cause (`formOfSource`). */
+  retryable: boolean;
 }
 
 /**
@@ -46,7 +49,7 @@ export interface StoredRefusedStart {
  * Oldest refusal first, as `listStoredRefusedStarts` reads it.
  */
 export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent,
-            b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
+            r.source_actor, b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
        FROM remote_agent_start_receipt_bindings b
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
@@ -64,6 +67,7 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
     binding_id: string;
     host_id: string | null;
     intent: unknown;
+    source_actor: unknown;
     item_key: string;
     refusal: unknown;
     updated_at: string | Date;
@@ -101,9 +105,18 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       refusedAt: toIsoTimestamp(row.updated_at),
       causedBy:
         causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
+      retryable: formOfSource(sourceOf(row.source_actor)) !== undefined,
     });
   }
   return starts;
+}
+
+/** The receipt's source, or undefined when its actor does not read. */
+function sourceOf(stored: unknown): string | undefined {
+  const actor = sourceReceiptInputSchema.shape.sourceActor.safeParse(
+    stored == null ? null : parseStoredJson(stored)
+  );
+  return actor.success ? actor.data?.source : undefined;
 }
 
 /**

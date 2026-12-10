@@ -95,6 +95,19 @@ export const RUN_FAILED_SOURCE_ACTOR = 'archon-run-failed';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
+ * The `on` form whose start a receipt's source actor names, or none for another cause. A
+ * start with one has a recorded run to rebuild it from: `archon trigger retry` accepts it,
+ * and attention names that command for it.
+ */
+export function formOfSource(
+  source: string | undefined
+): 'runEnded' | 'runFailed' | 'asksSettled' | undefined {
+  if (source === RUN_ENDED_SOURCE_ACTOR) return 'runEnded';
+  if (source === RUN_FAILED_SOURCE_ACTOR) return 'runFailed';
+  return source === ASKS_SETTLED_SOURCE_ACTOR ? 'asksSettled' : undefined;
+}
+
+/**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
  * run left settling, a node that fired, or another source (a schedule, a webhook, an
  * operator's fire).
