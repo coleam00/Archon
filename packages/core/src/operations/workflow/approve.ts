@@ -183,7 +183,8 @@ export async function approveWorkflow(
   let events: GateResolutionEvent[];
   switch (approval.type) {
     case 'writeback': {
-      // Engine-level container write-back gate: record the approval so the
+      // Legacy container write-back gate, for runs paused at it before write-back became
+      // an attention wait (removed by #7494). Record the approval so the
       // resumed executor applies the overlay diff to the live root. The gate discriminates
       // on the gate's OWN `metadata.approval.resolved` (set here) — NOT the run-wide
       // `approval_response`, which is kept only for backward-compat/telemetry (H1). NO

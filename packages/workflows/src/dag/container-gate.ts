@@ -1,9 +1,9 @@
 /**
  * Container run lifecycle: the lifecycle events, suspend-on-pause, and the engine-level
- * write-back gate that runs after the last node before a container run completes.
+ * write-back decision that runs after the last node before a container run completes.
  */
+import { randomUUID } from 'node:crypto';
 import {
-  pauseGateRespectingExternalTransition,
   sendPauseNotice,
   publishContainerPause,
   type ContainerPauseBoundary,
@@ -16,8 +16,13 @@ import {
   type ContainerRunContext,
   type OverlayChangeSummary,
 } from '../container-context';
-import { gateOccurrence } from '../schemas/workflow-run';
+import {
+  attentionOccurrence,
+  readWorkflowWaitContext,
+  type WorkflowAttentionWaitContext,
+} from '../schemas/workflow-run';
 import { isApprovalContext } from '../schemas';
+import { attentionNotification } from './nodes/wait/attention-message';
 import { getWorkflowEventEmitter } from '../event-emitter';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
@@ -62,15 +67,13 @@ type ContainerLifecyclePhase =
   | 'writeback_applied'
   | 'writeback_discarded';
 
-/**
- * DB `workflow_events.event_type` values written best-effort beside the lifecycle signal.
- * `writeback_requested` is not one: it commits with the write-back pause.
- */
+/** DB `workflow_events.event_type` values written best-effort beside the lifecycle signal. */
 type ContainerLifecycleDbEvent =
   | 'container_created'
   | 'container_stopped'
   | 'container_resumed'
   | 'container_destroyed'
+  | 'writeback_requested'
   | 'writeback_applied'
   | 'writeback_discarded';
 
@@ -147,7 +150,7 @@ export async function recordContainerSuspendWarning(
 
 /**
  * Sanitize an AGENT-CONTROLLED string (a file path or symlink target) before it is
- * interpolated into the approval-gate message (R2-F3). The container agent chooses
+ * interpolated into the write-back wait's message (R2-F3). The container agent chooses
  * these, so a raw newline could forge extra lines in the approver's view and Markdown
  * could forge formatting/links. We (1) replace every control char (C0/C1, incl.
  * newline/CR/tab) with a visible `?`, then (2) wrap the result in inline code with
@@ -161,7 +164,7 @@ function sanitizeGateText(value: string): string {
   return `\`${capped.replace(/`/g, "'")}\``;
 }
 
-/** Render the write-back change summary + approve/reject instructions for the gate message. */
+/** Render the write-back change summary and what each answer does, for the wait's message. */
 function renderWriteBackSummary(summary: OverlayChangeSummary): string {
   const { added, modified, deleted, symlinks, skipped, totalCount, truncated } = summary;
   // Faithfully represent what apply will do (M1): files by kind, symlinks as
@@ -193,19 +196,61 @@ function renderWriteBackSummary(summary: OverlayChangeSummary): string {
     }
     if (skipped.length > 10) lines.push(`  … and ${skipped.length - 10} more`);
   }
-  lines.push('', 'Approve to APPLY these changes to the live folder, or reject to discard them.');
+  lines.push(
+    '',
+    'Answer approve to APPLY these changes to the live folder, or reject to discard them (the live folder stays untouched).'
+  );
   return lines.join('\n');
 }
 
 /**
- * The engine-level container write-back gate (Phase C). Runs after the last node
- * succeeds, and again on each resume (the DAG re-runs with every node skipped and
- * lands here). Returns:
- *  - pause receipt — pending an approval decision; suspension was attempted.
- *  - `applied`   — the overlay diff landed on the live root (auto policy, or
- *                  resume-after-approve). Fall through to complete the run.
- *  - `discarded` — the overlay was discarded (resume-after-reject). Complete.
+ * The write-back decision recorded for a run waiting on one: `apply`, `discard`, or
+ * undefined while none is recorded. The only reader of what resolves write-back.
+ *
+ * It reads the write-back attention wait's own answer (approve applies, reject discards)
+ * and NEVER the run-wide `approval_response`: a stale value from an earlier approval node
+ * must not apply the overlay, and a bare `workflow resume` carries no decision.
+ */
+function recordedWriteBackDecision(
+  metadata: Record<string, unknown>
+): 'apply' | 'discard' | undefined {
+  if (metadata.pending_writeback === undefined) return undefined;
+  const wait = readWorkflowWaitContext(metadata.wait);
+  if (
+    wait?.kind === 'attention' &&
+    wait.owner === 'node' &&
+    wait.nodeId === WRITEBACK_GATE_NODE_ID &&
+    wait.form === 'approval'
+  ) {
+    const answer = wait.answer;
+    if (answer === undefined || !('decision' in answer)) return undefined;
+    if (answer.decision === 'approve') return 'apply';
+    if (answer.decision === 'reject') return 'discard';
+    return undefined;
+  }
+  // A run paused at the legacy `type:'writeback'` approval gate before write-back became
+  // an attention wait still resolves through approve and reject. Issue 7494 removes this
+  // branch with those verbs.
+  const approval = isApprovalContext(metadata.approval) ? metadata.approval : undefined;
+  if (approval?.type !== 'writeback') return undefined;
+  if (approval.resolved === 'approved') return 'apply';
+  if (approval.resolved === 'rejected') return 'discard';
+  return undefined;
+}
+
+/**
+ * The engine-level container write-back decision (Phase C). Runs after the last node
+ * succeeds, and again on each resume (the DAG re-runs with every node skipped and lands
+ * here). Returns:
+ *  - pause receipt — the run waits at the write-back attention wait; suspension was
+ *                  attempted.
+ *  - `applied`   — the overlay diff landed on the live root (auto policy, or a resume
+ *                  after the wait was answered approve).
+ *  - `discarded` — the overlay was discarded (a resume after reject). Complete.
  *  - `skipped`   — empty diff; nothing to apply. Complete normally.
+ *
+ * A resume with no recorded decision (a bare `workflow resume`) inspects the overlay
+ * again and raises a fresh wait, so the live root is never touched without one.
  */
 export async function runContainerWriteBackGate(
   deps: WorkflowDeps,
@@ -217,49 +262,24 @@ export async function runContainerWriteBackGate(
 ): Promise<ContainerPauseReceipt | 'applied' | 'discarded' | 'skipped'> {
   const run = await deps.store.getWorkflowRun(runId);
   const meta = run?.metadata ?? {};
-  const pending = meta.pending_writeback as { envId: string } | undefined;
   // Idempotent re-entry: a resume after the decision already applied/discarded on a
-  // prior invocation just completes (L2 — never re-pause a resolved gate). Return the
+  // prior invocation just completes (L2 — never re-pause a resolved decision). Return the
   // HONEST outcome (`writeback_outcome`) so a re-entered DISCARDED run isn't mislabeled
   // as applied.
   if (meta.writeback_resolved === true) {
     return meta.writeback_outcome === 'discarded' ? 'discarded' : 'applied';
   }
 
-  const rawApproval = meta.approval;
-  const approval = isApprovalContext(rawApproval) ? rawApproval : undefined;
-  const isWriteBackGate = approval?.type === 'writeback';
-
-  // RESUME after the gate was raised. Decide STRICTLY on THIS gate's own resolution
-  // (`metadata.approval.resolved` for the `type:'writeback'` context) — NEVER the
-  // run-wide `approval_response` (a stale value from an earlier mid-DAG approval node
-  // would auto-apply) and NEVER "anything but rejected" (a plain `/workflow resume`
-  // carries no decision → must not apply). Unresolved ⇒ FAIL CLOSED (re-pause).
-  if (pending && isWriteBackGate) {
-    if (approval.resolved === 'approved') {
-      return applyApprovedWriteBack(deps, platform, conversationId, runId, containerCtx);
-    }
-    if (approval.resolved === 'rejected') {
-      return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
-    }
-    // FAIL CLOSED: a resume reached the still-open gate with no decision (e.g. a bare
-    // `/workflow resume`). Re-raise the gate rather than touching the live root. The
-    // overlay is inspected again rather than read from an earlier pause, so the gate
-    // always shows what this binary's apply would do.
-    getLog().warn({ runId }, 'dag.writeback_resume_unresolved_repause');
-    const summary = (await containerCtx.backend.finalize(containerCtx.envId)).changeSummary;
-    return raiseWriteBackGate(
-      deps,
-      platform,
-      conversationId,
-      runId,
-      containerCtx,
-      execContext,
-      summary
-    );
+  const decision = recordedWriteBackDecision(meta);
+  if (decision === 'apply') {
+    return applyApprovedWriteBack(deps, platform, conversationId, runId, containerCtx);
+  }
+  if (decision === 'discard') {
+    return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
   }
 
-  // FIRST arrival: inspect the overlay diff.
+  // No decision yet: inspect the overlay diff. A re-raised wait shows what this binary's
+  // apply would do, never a summary an earlier pause or binary recorded.
   const finalize = await containerCtx.backend.finalize(containerCtx.envId);
   const summary = finalize.changeSummary;
   if (!finalize.requiresApproval || !summary) {
@@ -272,8 +292,8 @@ export async function runContainerWriteBackGate(
     return autoApplyWriteBack(deps, platform, conversationId, runId, containerCtx);
   }
 
-  // `approve` policy (default): suspend, then raise the write-back gate.
-  return raiseWriteBackGate(
+  // `approve` policy (default): suspend, then raise the write-back wait.
+  return raiseWriteBackWait(
     deps,
     platform,
     conversationId,
@@ -400,75 +420,65 @@ async function autoApplyWriteBack(
 }
 
 /**
- * Raise (or re-raise) the write-back approval gate: pause the run with a synthetic
- * `type:'writeback'` ApprovalContext, persist `pending_writeback`, emit the events +
- * live pause signal, and message the user, after attempting suspension. Reused by the
- * first-arrival approve path AND the fail-closed re-pause on an unresolved resume.
+ * Raise the write-back attention wait: an approval-form wait owned by the synthetic
+ * `__writeback__` node, whose message is the change summary. Approve applies the overlay
+ * and reject discards it, on the resume that follows the answer.
+ *
+ * `pending_writeback` is written first, the ordering `autoApplyWriteBack` uses. A run is
+ * therefore never paused for write-back without it, and a crash between the two writes
+ * leaves a running run whose teardown preserves the volume (`hasUnresolvedWriteback`)
+ * and whose resume raises the wait again. A lost pause throws: it must never fall
+ * through toward completion and teardown.
  */
-async function raiseWriteBackGate(
+async function raiseWriteBackWait(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   runId: string,
   containerCtx: ContainerRunContext,
   execContext: Extract<ExecutionContext, { kind: 'container' }>,
-  summary: OverlayChangeSummary | undefined
+  summary: OverlayChangeSummary
 ): Promise<ContainerPauseReceipt> {
-  const message = summary
-    ? renderWriteBackSummary(summary)
-    : 'Container run finished — review before applying to the live folder.';
-  // Fold `pending_writeback` into the SAME pause write so there is no window where the
-  // run is paused-for-writeback without the resume marker (M3): pass it via the shared
-  // pause helper's `extraMetadata`, one merged write. `failClosed: true` preserves this
-  // gate's existing fail-closed contract — a lost pause here must never fall through
-  // toward the apply/teardown path (throwing is the safe behavior, and the H2
-  // teardown-preserve logic keeps the overlay volume for a retry), so it rethrows
-  // instead of tolerating the CAS miss the way the other four gate types do. This also
-  // emits the `approval_pending` live pause signal on success (same event the approval
-  // node emits, so the existing pause UI shows approve/reject). The `writeback_requested`
-  // row commits with the pause, so the pause reaches the event feed; only the live
-  // container-lifecycle signal follows it.
+  await deps.store.updateWorkflowRun(runId, {
+    metadata: { pending_writeback: { envId: containerCtx.envId } },
+  });
+  const wait: WorkflowAttentionWaitContext = {
+    owner: 'node',
+    nodeId: WRITEBACK_GATE_NODE_ID,
+    kind: 'attention',
+    form: 'approval',
+    pauseId: randomUUID(),
+    waitingSince: new Date().toISOString(),
+    message: renderWriteBackSummary(summary),
+  };
   const outcome = await suspendContainerForPause(containerCtx);
   const boundary: ContainerPauseBoundary = {};
   const receipt = await publishContainerPause(
     runId,
     boundary,
     async () => {
-      const paused = await pauseGateRespectingExternalTransition(
+      await deps.store.pauseWorkflowRunForWait(runId, wait, {
+        kind: 'started',
+        stepName: WRITEBACK_GATE_NODE_ID,
+      });
+      boundary.receipt = { kind: 'container_pause', pause: { kind: 'wait', context: wait } };
+      emitContainerLifecycleEvent(
         deps,
         runId,
-        { nodeId: WRITEBACK_GATE_NODE_ID, message, type: 'writeback' },
-        {
-          event: {
-            workflow_run_id: runId,
-            event_type: 'writeback_requested',
-            step_name: 'container',
-            data: { total_count: summary?.totalCount ?? 0 },
-          },
-          extraMetadata: {
-            pending_writeback: { envId: containerCtx.envId },
-          },
-          failClosed: true,
-          boundary,
-        }
+        'writeback_requested',
+        'writeback_requested',
+        undefined,
+        { total_count: summary.totalCount }
       );
-      getWorkflowEventEmitter().emit({
-        type: 'container_lifecycle',
-        runId,
-        phase: 'writeback_requested',
-      });
-
-      // failClosed makes a lost pause throw above, so this guards the type, not a reachable state.
-      if (paused === undefined) throw new Error(`Write-back gate for run ${runId} did not pause`);
       await sendPauseNotice(
         deps,
         platform,
         conversationId,
         runId,
         WRITEBACK_GATE_NODE_ID,
-        gateOccurrence(paused),
-        'container',
-        message
+        attentionOccurrence(wait),
+        WRITEBACK_GATE_NODE_ID,
+        attentionNotification(platform, runId, wait)
       );
     },
     async () => {
@@ -484,7 +494,7 @@ async function raiseWriteBackGate(
       );
     }
   );
-  if (receipt === undefined) throw new Error(`Write-back gate for run ${runId} did not pause`);
+  if (receipt === undefined) throw new Error(`Write-back wait for run ${runId} did not pause`);
   return receipt;
 }
 

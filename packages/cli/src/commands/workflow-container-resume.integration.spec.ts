@@ -24,6 +24,7 @@ import { captureCommand } from '../test-support/command';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import * as receipts from '../utils/detached-resume-receipt';
 import { workflowRunCommand } from './workflow-run-owned';
+import { workflowAnswerCommand } from './workflow-control';
 import * as preflight from './workflow-run-preflight';
 import * as launch from './workflow-run-launch';
 import { OwnedRunLease } from '../utils/owned-run-lease';
@@ -151,6 +152,41 @@ async function prepare(root: string) {
     if (!candidate) throw new Error('Missing paused run');
     return candidate;
   }
+  /** A run paused at the engine-raised write-back attention wait, with every node done. */
+  async function pausedAtWriteBack() {
+    const run = await store.createWorkflowRun({
+      workflow_name: 'resume',
+      user_message: '',
+      codebase_id: codebase.id,
+      metadata: { isolation: 'container', isolation_env_id: envId },
+    });
+    await store.claimPendingWorkflowRun(run.id, cwd);
+    for (const node of ['first', 'second'])
+      await store.persistWorkflowEvent({
+        workflow_run_id: run.id,
+        event_type: 'node_completed',
+        step_name: node,
+        data: { node_output: node },
+      });
+    await store.updateWorkflowRun(run.id, { metadata: { pending_writeback: { envId } } });
+    const pauseId = 'writeback-pause';
+    await store.pauseWorkflowRunForWait(
+      run.id,
+      {
+        owner: 'node',
+        nodeId: '__writeback__',
+        kind: 'attention',
+        form: 'approval',
+        pauseId,
+        waitingSince: new Date().toISOString(),
+        message: 'Review the changes',
+      },
+      { kind: 'started', stepName: '__writeback__' }
+    );
+    return { runId: run.id, pauseId };
+  }
+  /** A second host on the same store: what a restarted server or CLI process opens. */
+  const restarted = () => createFileWorkflowHost(join(root, 'store'));
   const accepted = mock((_runId: string) => {});
   watch(spyOn(receipts, 'consumeDetachedResumeReceiptRequest')).mockReturnValue(accepted);
   const command = (run: WorkflowRun) =>
@@ -178,6 +214,8 @@ async function prepare(root: string) {
     execute,
     node,
     paused,
+    pausedAtWriteBack,
+    restarted,
     command,
   };
 }
@@ -294,6 +332,33 @@ test.each([undefined, 'approved', 'rejected'] as const)(
         )?.data
       ).toMatchObject({ overlayMode: 'native', containerId: 'restarted' });
       expect(f.destroy).toHaveBeenCalledTimes(1);
+    });
+  }
+);
+
+test.each(['approve', 'reject'] as const)(
+  'answering the write-back wait with %s after a restart applies or discards once and completes',
+  async decision => {
+    await fixture(async f => {
+      const { runId, pauseId } = await f.pausedAtWriteBack();
+      const host = await f.restarted();
+      await workflowAnswerCommand(host, runId, pauseId, { choose: [decision] }, undefined);
+      const done = await host.deps.store.getWorkflowRun(runId);
+      expect(done?.status).toBe('completed');
+      expect(done?.metadata.approval).toBeUndefined();
+      expect(done?.metadata.writeback_outcome).toBe(
+        decision === 'approve' ? 'applied' : 'discarded'
+      );
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'reject' ? 1 : 0);
+      expect(f.execute).not.toHaveBeenCalled();
+      expect(f.destroy).toHaveBeenCalledTimes(1);
+      // A second answer cannot apply or discard again.
+      await expect(
+        workflowAnswerCommand(host, runId, pauseId, { choose: ['approve'] }, undefined)
+      ).rejects.toThrow();
+      expect(f.apply).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
+      expect(f.discard).toHaveBeenCalledTimes(decision === 'reject' ? 1 : 0);
     });
   }
 );

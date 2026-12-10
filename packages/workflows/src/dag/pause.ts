@@ -185,7 +185,6 @@ export async function statusAfterPauseFailure(
 /**
  * A same-run gate that loses the running-to-paused CAS stays unfinished for resume.
  * External stops retain ownership of terminal state; other store failures propagate.
- * Write-back requires a successful pause before its apply/teardown path can proceed.
  * `event` commits with the pause, so every gate pause reaches the event feed the
  * attention watch follows. Returns the persisted context, including its minted
  * `pauseId`; undefined when the gate did not pause.
@@ -196,17 +195,14 @@ export async function pauseGateRespectingExternalTransition(
   approvalContext: ApprovalContext,
   options: {
     event: GatePauseEventInput;
-    extraMetadata?: Record<string, unknown>;
-    failClosed?: boolean;
     boundary?: ContainerPauseBoundary;
   }
 ): Promise<ApprovalContext | undefined> {
-  const { extraMetadata, failClosed = false } = options;
   approvalContext = { ...approvalContext, pauseId: randomUUID() };
   try {
-    await deps.store.pauseWorkflowRun(runId, approvalContext, extraMetadata, options.event);
+    await deps.store.pauseWorkflowRun(runId, approvalContext, undefined, options.event);
   } catch (pauseErr) {
-    if (failClosed || !(pauseErr instanceof WorkflowRunPauseConflictError)) throw pauseErr;
+    if (!(pauseErr instanceof WorkflowRunPauseConflictError)) throw pauseErr;
     return recoverGatePauseConflict(deps, runId, approvalContext, pauseErr);
   }
   if (options.boundary !== undefined) {

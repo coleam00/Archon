@@ -1,4 +1,8 @@
-import { waitMessageRenderer } from './attention-message';
+import {
+  attentionNotification,
+  waitMessageRenderer,
+  type DiscardedAnswer,
+} from './attention-message';
 import { runOrStagePause, sendPauseNotice, statusAfterPauseFailure } from '../../pause';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,12 +15,9 @@ import {
   recordDerivedNodeState,
   recordNodeState,
 } from '../../../node-event-write';
-import type { IWorkflowPlatform } from '../../../deps';
-import { attentionAnswerLines, spellWorkflowCommand } from '../../../deps';
 import {
   attentionForm,
   attentionOccurrence,
-  attentionOptions,
   type AttentionAnswer,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
@@ -48,12 +49,6 @@ export interface WaitLoopOwner {
   sessionProvider: string | null;
   bodySessionCursors?: Record<string, SessionCursor>;
   bodySessionCursorAncestry?: BodySessionCursorAncestry;
-}
-
-/** An answer a resume discarded: the occurrence it answered and what changed since. */
-interface DiscardedAnswer {
-  readonly occurrence: string;
-  readonly changed: readonly string[];
 }
 
 /**
@@ -452,33 +447,4 @@ function attentionOutput(
   if (!('decision' in answer) || attentionForm(wait) !== 'select') return answer;
   const value = wait.options?.find(option => option.id === answer.decision)?.value;
   return value === undefined ? answer : { ...answer, value };
-}
-
-/** The message an attention wait sends when it pauses: the question and how to answer it. */
-function attentionNotification(
-  surface: IWorkflowPlatform,
-  runId: string,
-  wait: WorkflowAttentionWaitContext,
-  discarded?: DiscardedAnswer
-): string {
-  const answer = attentionAnswerLines(surface, {
-    runId,
-    form: attentionForm(wait),
-    options: [...attentionOptions(wait)],
-    ...(wait.other === true ? { other: true } : {}),
-    ...(wait.recommendation !== undefined ? { recommendation: wait.recommendation } : {}),
-    occurrence: attentionOccurrence(wait),
-  });
-  const changed =
-    discarded === undefined
-      ? []
-      : [
-          `Your earlier answer was discarded because ${discarded.changed.length > 0 ? discarded.changed.join(', ') : 'what this question is built from'} changed, so the question below is not the one you answered.`,
-        ];
-  return [
-    `⏸️ **Workflow run \`${runId}\` needs attention**`,
-    ...changed,
-    wait.message,
-    [...answer, `Abandon: \`${spellWorkflowCommand(surface, `abandon ${runId}`)}\``].join('\n'),
-  ].join('\n\n');
 }

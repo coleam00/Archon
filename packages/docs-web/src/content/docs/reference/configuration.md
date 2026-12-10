@@ -755,7 +755,7 @@ container:
 ```yaml
 # In a workflow YAML (.archon/workflows/*.yaml):
 container:
-  write_back: approve # 'approve' (default) pauses at a write-back gate; 'auto' applies without pausing
+  write_back: approve # 'approve' (default) pauses at a write-back attention wait; 'auto' applies without pausing
 ```
 
 **Prerequisites:** Docker, and the runner image built with `bun run build:runner-image` (tags `archon-runner:<version>` + `:latest`). Rebuild existing and custom runner images after upgrading Archon: native fallback requires the current entrypoint's dedicated FUSE mount failure status (78). Docker startup failures, including a missing `/dev/fuse`, and older images returning a generic failure status stop preparation without native fallback. Container mode is **folder-project-only** (a repo project errors). Pausing workflows (approval/interactive gates) **are** supported — a normal gate pause `docker stop`s the container (near-zero resources once stopped) and resume rediscovers and restarts it. Failed resume setup marks the run failed. Failed setup or suspension can leave its container running and consuming resources; see [Pause economics](/guides/container-isolation/#pause-economics). `$ARTIFACTS_DIR` is bound read-write at its host path; `$STATE_DIR` is not mounted — see [Container runs and run output](#container-runs-and-run-output) below. For the full flow, pause economics, and security posture, see the [Container isolation guide](/guides/container-isolation/) and `packages/isolation/docker/SECURITY.md`.
@@ -774,7 +774,7 @@ also bound at its host path, read-only. Archon does not mount all of `ARCHON_HOM
 `$STATE_DIR` is not mounted. Files written there inside the container stay in its ephemeral
 layer and disappear when the container is removed. Use `$ARTIFACTS_DIR` for host-visible
 run output; use the project working directory for changes that should pass through the
-overlay diff and write-back gate.
+overlay diff and write-back wait.
 
 On rootful Linux daemons, artifact files are initially owned by the container's root user.
 Archon attempts to restore host ownership when suspending or destroying the container.
