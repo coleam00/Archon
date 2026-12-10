@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { parseOpenAiAuthorizationInput } from './openai-oauth';
 import {
   credentialString,
+  OAUTH_MIN_VALIDITY_MS,
+  authorizationCodeFromPaste,
   subscriptionTokenRequest,
   SubscriptionOAuthError,
   type OAuthLoginCallbacks,
@@ -48,13 +49,13 @@ async function tokenRequest(
       'Anthropic token response missing access_token/refresh_token/expires_in.'
     );
   }
-  // Pi stores expiry five minutes early; existing blobs use the same epoch-ms clock.
+  // Pi's stored format for this vendor: expiry five minutes early (storedExpiry 'early').
   return {
     ...previous,
     type: 'oauth',
     access,
     refresh,
-    expires: Date.now() + expiresIn * 1000 - 300_000,
+    expires: Date.now() + expiresIn * 1000 - OAUTH_MIN_VALIDITY_MS,
   };
 }
 
@@ -144,13 +145,9 @@ async function login(
       instructions:
         'Complete login in your browser, then paste the code or final redirect URL if needed.',
     });
-    const manual = callbacks.onManualCodeInput().then(input => {
-      const parsed = parseOpenAiAuthorizationInput(input);
-      if (parsed.state && parsed.state !== verifier)
-        throw new SubscriptionOAuthError('OAuth state mismatch.');
-      if (!parsed.code) throw new SubscriptionOAuthError('Missing authorization code.');
-      return parsed.code;
-    });
+    const manual = callbacks
+      .onManualCodeInput()
+      .then(input => authorizationCodeFromPaste(input, verifier));
     const code = await Promise.race([codePromise, manual]);
     return await tokenRequest(
       {
@@ -180,6 +177,7 @@ async function login(
 export function createAnthropicOAuthProvider(callbackPort = CALLBACK_PORT): OAuthProviderInterface {
   return {
     usesCallbackServer: true,
+    storedExpiry: 'early',
     login: callbacks => login(callbacks, callbackPort),
     refreshToken: (credentials, options) =>
       tokenRequest(

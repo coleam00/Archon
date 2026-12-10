@@ -7,7 +7,7 @@ description: Common prompt mistakes when invoking Archon workflows or writing no
 
 ## General
 
-1. Agents are smart — take advantage of that. Each command node runs a real
+1. Agents are smart; take advantage of that. Each command node runs a real
    coding-agent harness under the hood, with all its capabilities.
 2. Agents inside Archon do not necessarily know about Archon itself, this run,
    or past failures. Do not reference context the agent has no awareness of.
@@ -24,10 +24,10 @@ command/prompt nodes** you author.
    looks like and where context lives: "Fix issue #42. Use the issue, comments,
    and current source as evidence. Preserve the documented login behavior."
 2. **Smuggling your diagnosis.** If you want the run's investigation tested,
-   ask for the fix in ordinary language — do not hand it your suspected root
+   ask for the fix in ordinary language. Do not hand it your suspected root
    cause as fact unless you have proven it.
 3. **Narrating to nobody.** Unattended nodes produce artifacts, commits, and
-   declared fields — not chat. Prompts that say "report to me below" produce
+   declared fields, not chat. Prompts that say "report to me below" produce
    output nothing ever reads. Point every instruction at the artifact it serves.
 4. **No evidence bar.** A judging prompt without "cite the causal line / drop
    anything that rests on 'might'" collects plausible filler. State what counts
@@ -50,6 +50,6 @@ command/prompt nodes** you author.
 
 ## The one-line test
 
-Before sending any prompt — invocation or node — ask: *could a competent engineer
+Before sending any prompt, invocation or node, ask: *could a competent engineer
 who has never seen this conversation act on exactly this text?* If the answer
 needs context that lives only in your head, the prompt is not done.

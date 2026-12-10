@@ -81,7 +81,7 @@ test.each([
     stderr: { value: null },
   });
   const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
-  const terminate = spyOn(processTools, 'terminateTree').mockImplementation(async () => {
+  const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
     if (terminationFails) throw new Error('termination failed');
   });
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
@@ -118,7 +118,11 @@ test.each([
       await pending;
       await trees.end();
       expect(terminate).not.toHaveBeenCalled();
-    } else expect(terminate).toHaveBeenCalledWith(424242);
+    } else
+      expect(terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ pid: 424242 }),
+        expect.any(Number)
+      );
 
     await expect(run()).rejects.toThrow(
       'The run owner is terminating; node subprocess not started'
@@ -148,7 +152,7 @@ test.each([false, true])(
     );
     const [older, live] = children;
     const spawn = spyOn(childProcess, 'spawn').mockReturnValueOnce(older).mockReturnValueOnce(live);
-    const terminate = spyOn(processTools, 'terminateTree').mockImplementation(async () => {
+    const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
       if (terminationFails) throw new Error('termination failed');
     });
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
@@ -177,7 +181,10 @@ test.each([false, true])(
         await trees.end();
       }
       expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(424242);
+      expect(terminate).toHaveBeenCalledWith(
+        expect.objectContaining({ pid: 424242 }),
+        expect.any(Number)
+      );
     } finally {
       for (const child of children) child.emit('close', 0, null);
       await Promise.all(pending);

@@ -34,7 +34,7 @@ import {
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
-import type { StoppedRefusal } from './schemas/run-metadata';
+import type { StoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
 
@@ -125,7 +125,7 @@ const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
  */
 export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] {
   return refused.flatMap(start => [
-    `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${start.fileSetting === undefined ? REFUSAL_REASONS[start.reason] : fileSettingReason(start.fileSetting)}`,
+    `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${refusalReasonText(start)}`,
     ...refusalFixLines(start),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
@@ -147,14 +147,35 @@ export function checkoutHeldText(held: CheckoutHeld): string {
   return `run ${held.runId} ${what}${release === undefined ? '' : ` (${release})`}`;
 }
 
+/**
+ * Why a start was refused: what its binding or the setting it is about names, else its code.
+ * The binding's own reason beats the code, which says only the stage that failed.
+ */
+function refusalReasonText({
+  reason,
+  fileSetting,
+  binding,
+}: {
+  reason: string;
+  fileSetting?: FileSettingRefusal;
+  binding?: TriggerFileReport;
+}): string {
+  if (binding !== undefined) return binding.reason;
+  return fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting);
+}
+
 /** What clears a refusal, for the reasons whose fix the text can name. */
 function refusalFixLines({
   reason,
   fileSetting,
+  binding,
 }: {
   reason: string;
   fileSetting?: FileSettingRefusal;
+  binding?: TriggerFileReport;
 }): string[] {
+  // A binding that cannot start, such as one naming a stage its project no longer has.
+  if (binding !== undefined) return [`its binding is ${binding.file}`, `fix: ${binding.fix}`];
   if (reason === 'no_default_provider') return ['set one: archon ai default <provider>'];
   return fileSetting === undefined ? [] : [fileSettingFix(fileSetting)];
 }
@@ -228,7 +249,11 @@ export function endItemCommand(item: StoppedItem & { item: { key: string } }): s
  */
 function stoppedLines(item: StoppedItem): string[] {
   const { runId } = item.stoppedIn;
-  const lines = [...stopCauseLines(item), ...refusedStartLines(item.refused ?? [])];
+  const lines = [
+    ...stopCauseLines(item),
+    ...refusedStartLines(item.refused ?? []),
+    ...handOffIncompleteLines(item.handOffIncomplete ?? []),
+  ];
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
     `show the run: ${command(`get ${runId}`)}`,
@@ -246,6 +271,39 @@ function stoppedLines(item: StoppedItem): string[] {
     `or end the item, which closes this: ${endItemCommand({ ...item, item: item.item })}`
   );
   return lines;
+}
+
+/**
+ * The trigger files that did not read when a run completed and may have been bindings of its
+ * end: a start may be missing. Each file, why, and its fix, then how to start what is missing.
+ */
+export function handOffIncompleteLines(files: readonly TriggerFileReport[]): string[] {
+  if (files.length === 0) return [];
+  return [
+    `its hand-off may be incomplete: ${files.length === 1 ? 'a trigger file that may bind its end does' : `${String(files.length)} trigger files that may bind its end do`} not read`,
+    ...unreadTriggerFileLines(files),
+    'once fixed, start a missing stage on the item by hand or run this workflow again on it',
+  ];
+}
+
+/** Each trigger file that does not read: the file, why, and the command that fixes it. */
+function unreadTriggerFileLines(files: readonly TriggerFileReport[]): string[] {
+  return files.flatMap(({ file, reason, fix }) => [
+    `  ${file}: ${oneLine(reason)}`,
+    `    fix: ${fix}`,
+  ]);
+}
+
+/** The install's trigger files that do not read, and what refuses only their own starts. */
+function unreadTriggerFilesLines(
+  item: Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>
+): string[] {
+  const count = item.files.length;
+  return [
+    `${count === 1 ? '1 trigger file does' : `${String(count)} trigger files do`} not read; each starts nothing, and every other binding runs:`,
+    ...unreadTriggerFileLines(item.files),
+    'check them all: archon trigger check',
+  ];
 }
 
 /** A stopped item's lines: a failed run's, or a stop's. */
@@ -474,15 +532,17 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return usageLimitedStartLines(item);
     case 'no_waker':
       return noWakerLines(item);
+    case 'unread_trigger_files':
+      return unreadTriggerFilesLines(item);
     case 'attention':
       return refItemLines(item);
   }
 }
 
 /**
- * A start listed on its own item that was refused and is that item's newest step: what it was
- * for, the run on another item that caused it when one did, why, and what moves the item on.
- * A run on the item, or the binding starting on it, closes it.
+ * A start listed on its own item that was refused and that no step there has answered since:
+ * what it was for, the run that caused it when one did, why, what fixes it, and what moves the
+ * item on. A run on the item, or the binding starting on it, closes it.
  */
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
@@ -498,7 +558,7 @@ function refusedStartItemLines(
       : [`${what}: ${startRefusalText(item.start)}`];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
-    lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
+    lines.push(`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`);
   lines.push(...refusalFixLines(item.start));
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
@@ -513,14 +573,11 @@ function refusedStartItemLines(
   return lines;
 }
 
-/** Why the start was refused: the setting or the holder its refusal names, else its code. */
-function startRefusalText({
-  reason,
-  fileSetting,
-  checkoutHeld,
-}: RefusedStartQueueItem['start']): string {
-  if (fileSetting !== undefined) return fileSettingReason(fileSetting);
-  return checkoutHeld === undefined ? refusalText(reason) : checkoutHeldText(checkoutHeld);
+/** Why the start was refused: the holder its refusal names, else `refusalReasonText`. */
+function startRefusalText(start: RefusedStartQueueItem['start']): string {
+  return start.checkoutHeld === undefined
+    ? refusalReasonText(start)
+    : checkoutHeldText(start.checkoutHeld);
 }
 
 /**
@@ -573,7 +630,7 @@ function usageLimitedStartLines(
   const { requestId, resource, hostId, workflow } = item.start;
   return [
     `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
-    `the first drain after the reset admits it in queue order; show it: archon trigger inspect ${requestId}`,
+    `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];
 }
 

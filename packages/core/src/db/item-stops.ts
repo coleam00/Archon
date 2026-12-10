@@ -226,6 +226,27 @@ function laterRunOfSameWork(later: string, failed: string, tie: string): string 
              AND ${startedAfter(later, failed, tie)}`;
 }
 
+/**
+ * Whether a step started on run `runId`'s item after it, or one since deleted moved the item
+ * on: its stop is then no longer the item's, so it shows nothing it recorded.
+ */
+export async function steppedPast(query: Query, runId: string): Promise<boolean> {
+  const tie = getDialect().rowOrderTieBreaker;
+  const result = await query(
+    `SELECT 1 FROM remote_agent_workflow_runs r
+      WHERE r.id = $1
+        AND (EXISTS (SELECT 1 FROM remote_agent_workflow_runs n
+                      WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
+                        AND ${startedAfter('n', 'r', tie)})
+          OR EXISTS (SELECT 1 FROM remote_agent_items i
+                      WHERE i.id = r.item_id
+                        AND (i.moved_on_at > r.started_at
+                          OR (i.moved_on_at = r.started_at AND i.moved_on_tie > r.${tie}))))`,
+    [runId]
+  );
+  return result.rows.length > 0;
+}
+
 /** SQL true when run `later` started after run `earlier`, in the order the stops use. */
 function startedAfter(later: string, earlier: string, tie: string): string {
   return `${later}.started_at >= ${earlier}.started_at

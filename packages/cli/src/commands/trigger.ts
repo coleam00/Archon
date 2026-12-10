@@ -9,6 +9,7 @@ import {
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -71,12 +72,14 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  fired?: { receiptId: string; source: BindingSource }
 ): Promise<void> {
   return drainResourceStartHost({
     ...host,
     hostId,
     startAdmitted: requestId => dispatch(requestId, hostId),
+    fired,
   });
 }
 
@@ -371,7 +374,9 @@ async function triggerFire(
         );
       throw error;
     });
-  await drainReceipt(host, receipt.receiptId, dispatch);
+  // A replay keeps the binding of its first acceptance, which this file may not have made.
+  const source = receipt.replay ? undefined : firedSource({ file: bindingFile, ...config });
+  await drainReceipt(host, receipt.receiptId, dispatch, source);
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }
@@ -461,7 +466,8 @@ function admittedStartNote(disposition: StartBindingInspection['disposition']): 
 async function drainReceipt(
   host: WorkflowHost,
   receiptId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  source?: BindingSource
 ): Promise<void> {
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
@@ -471,7 +477,8 @@ async function drainReceipt(
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;
     });
-    for (const hostId of new Set(hostIds)) await drainHost(host, hostId, dispatch);
+    for (const hostId of new Set(hostIds))
+      await drainHost(host, hostId, dispatch, source && { receiptId, source });
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(
