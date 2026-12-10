@@ -263,7 +263,6 @@ export class ReleaseMove implements Move {
         executable: install.executable,
         staged: this.staged,
         previous,
-        platform: this.platform,
       });
     } catch (error) {
       steps.fail(

@@ -290,10 +290,10 @@ archon version
   archon processes, move `archon.previous` back over `archon`, and reinstall the
   providers at the old version with `archon provider add`. When an update stops
   after the swap, its report prints these commands.
-- On Windows a running `archon.exe` cannot be overwritten, so the update renames
-  it to `archon.previous.exe` and then moves the new one into place. If the
-  process is killed between the two renames, `archon.exe` is missing: rename
-  `archon.previous.exe` back to `archon.exe`.
+- The swap gives the old binary a second name, `archon.previous`, then moves the
+  new one into place with one rename. If the update is interrupted, `archon`
+  is still the old binary or the new one, never missing. The folder must allow
+  hard links, as local disks do.
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
 
