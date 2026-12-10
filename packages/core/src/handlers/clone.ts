@@ -38,7 +38,10 @@ import {
 } from '../services/registration-remote';
 export { ProjectRegistrationError } from '../services/registration-remote';
 
-import { findCodebaseForCheckoutPath } from '../services/codebase-checkout-resolver';
+import {
+  findCodebaseForCheckoutPath,
+  primaryCheckoutPath,
+} from '../services/codebase-checkout-resolver';
 import { assertAbsoluteDefaultCwd } from '../utils/codebase-path';
 import {
   allocateProjectName,
@@ -559,13 +562,7 @@ export async function registerRepository(
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
   localPath = await canonicalPath(localPath);
-  await trustRegisteredPath(localPath);
-  // Validate path exists and is a git repo
-  try {
-    await execFileAsync('git', ['-C', localPath, 'rev-parse', '--git-dir']);
-  } catch (error) {
-    throw new Error(`Path is not a git repository: ${localPath} (${(error as Error).message})`);
-  }
+  await assertRegistrableCheckout(localPath);
 
   // Git's physical common directory proves linked-checkout ownership without
   // conflating separate clones, remotes, names, or branches (#1192).
@@ -575,23 +572,51 @@ export async function registerRepository(
   });
   if (existing) return existingRepository(existing, options);
 
-  const remoteUrl = await unclaimedRegistrationRemote(codebases, localPath);
-  await validateRegistrationChoice(localPath, options);
+  // A project lives at its repository's primary checkout, so a first registration from a
+  // linked worktree records the primary and every sibling worktree resolves to it. A
+  // `--separate-git-dir` worktree has no pointer back to a primary and records itself.
+  const registeredPath = (await primaryCheckoutPath(localPath)) ?? localPath;
+  if (registeredPath !== localPath) {
+    await assertRegistrableCheckout(registeredPath);
+    // The lookup above found no repository there, so any row is a folder project, whose
+    // identity a worktree does not inherit; a second row at one path would split the project.
+    const folder = await codebases.findCodebaseByDefaultCwd(registeredPath);
+    if (folder) {
+      throw new ProjectRegistrationError(
+        `Project "${folder.name}" is registered as a folder project at ${folder.default_cwd}, ` +
+          `the primary checkout of ${localPath}. Use that project, or register this worktree ` +
+          'as a folder project.'
+      );
+    }
+  }
+
+  const remoteUrl = await unclaimedRegistrationRemote(codebases, registeredPath);
+  await validateRegistrationChoice(registeredPath, options);
   const name = await claimProjectName(codebases, {
     kind: 'repo',
-    name: options.name?.trim() || registrationName(localPath, remoteUrl),
-    default_cwd: localPath,
+    name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
+    default_cwd: registeredPath,
   });
-  await createRegisteredProjectStorage(name, localPath);
+  await createRegisteredProjectStorage(name, registeredPath);
 
   // default_cwd is the real local path (not the symlink)
   const codebase = await codebases.createCodebase({
     name,
     repository_url: remoteUrl ?? undefined,
-    default_cwd: localPath,
+    default_cwd: registeredPath,
     default_branch: options.baseBranch ?? null,
   });
-  return loadRepositoryCommands(codebases, codebase, localPath, remoteUrl, false);
+  return loadRepositoryCommands(codebases, codebase, registeredPath, remoteUrl, false);
+}
+
+/** Trust `path` for Git and refuse it unless Git reads it as a repository. */
+async function assertRegistrableCheckout(path: string): Promise<void> {
+  await trustRegisteredPath(path);
+  try {
+    await execFileAsync('git', ['-C', path, 'rev-parse', '--git-dir']);
+  } catch (error) {
+    throw new Error(`Path is not a git repository: ${path} (${(error as Error).message})`);
+  }
 }
 
 /** The answer for a checkout a project already holds: unchanged, its remote still the saved one. */

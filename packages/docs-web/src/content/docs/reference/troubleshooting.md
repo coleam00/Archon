@@ -441,7 +441,7 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000 archon workflow run ...
 - `Cannot adopt <path>: path contains a full git checkout, not a worktree.`
 - `Cannot adopt <path>: .git pointer is not a git-worktree reference.`
 
-**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. For a fresh run from the separate clone, bind it to the existing project instead:
+**Registration refusal:** `Project "<name>" is already registered at <path>` means this is another clone of a registered remote. Two clones of one remote cannot be separate Archon projects. Run from the named registered checkout and use `--branch` or `git worktree add` for parallel checkouts. When the registered path is a linked worktree that has since been removed, an older version registered the project there; the refusal then names your repository's primary checkout, and the `/update-project` command it suggests moves the project to it, which serves every worktree of the repository. For a fresh run from a separate clone, bind it to the existing project instead:
 
 ```bash
 archon workflow run archon-investigate --project owner/repo --cwd /other/clone --no-worktree

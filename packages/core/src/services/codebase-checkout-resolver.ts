@@ -27,10 +27,11 @@ type CheckoutLookupDeps = Pick<
 /**
  * Resolve a checkout to an existing codebase without remote or branch inference.
  *
- * Exact registration wins. Normal linked worktrees then use their Git-proven
- * primary checkout. A linked worktree backed by `--separate-git-dir` has no
- * reverse primary-path pointer, so the final tier matches Git's exact common
- * directory against registered repository checkouts and rejects ambiguity.
+ * Exact registration wins. A linked worktree then uses its Git-proven primary checkout.
+ * When that primary has no row, or Git cannot name it (`--separate-git-dir` keeps no
+ * reverse pointer), the final tier matches Git's exact common directory against registered
+ * repository checkouts and rejects ambiguity. That tier is how a sibling finds a project an
+ * older version registered at another linked worktree, while that worktree exists.
  */
 export async function findCodebaseForCheckoutPath(
   cwd: string,
@@ -39,8 +40,15 @@ export async function findCodebaseForCheckoutPath(
   cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact) return exact;
-  const primary = await findPrimaryCheckoutCodebase(cwd, deps);
-  if (primary !== undefined) return primary;
+  const primaryPath = await primaryCheckoutPath(cwd, deps);
+  // Not a linked worktree, or not a Git checkout at all: there is nothing to inherit, and a
+  // non-Git path must not reach the Git identity read below.
+  if (primaryPath === cwd) return null;
+  if (primaryPath !== undefined) {
+    const primary = await deps.findCodebaseByDefaultCwd(primaryPath);
+    // A folder row is exact-only: its identity is not inherited through a worktree.
+    if (primary) return primary.kind === 'repo' ? primary : null;
+  }
   return findCodebaseByCommonGitDir(cwd, deps);
 }
 
@@ -78,20 +86,17 @@ export async function findRegisteredCheckout(
 }
 
 /**
- * The repository codebase registered at the checkout's primary path, or null when there
- * is none. Undefined when Git cannot name a primary path (`--separate-git-dir`).
+ * The checkout's primary path in canonical form (the checkout itself when it is not a linked
+ * worktree), or undefined when Git cannot name one (`--separate-git-dir`).
  */
-async function findPrimaryCheckoutCodebase(
+export async function primaryCheckoutPath(
   cwd: string,
-  deps: CheckoutLookupDeps
-): Promise<Codebase | null | undefined> {
+  deps: Partial<Pick<CodebaseCheckoutResolverDeps, 'getCanonicalRepoPath'>> = {}
+): Promise<string | undefined> {
   try {
-    const canonicalCwd = await (deps.getCanonicalRepoPath ?? getCanonicalRepoPath)(cwd);
-    if (canonicalCwd === cwd) return null;
     // The primary path comes from `git worktree list` (forward slashes on
     // Windows); `default_cwd` is stored in canonical form.
-    const primary = await deps.findCodebaseByDefaultCwd(await canonicalPath(canonicalCwd));
-    return primary?.kind === 'repo' ? primary : null;
+    return await canonicalPath(await (deps.getCanonicalRepoPath ?? getCanonicalRepoPath)(cwd));
   } catch (error) {
     if (!(error instanceof CanonicalRepoPathUnavailableError)) throw error;
     return undefined;

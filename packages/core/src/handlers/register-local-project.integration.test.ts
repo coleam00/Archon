@@ -158,3 +158,81 @@ describe('registerLocalProject', () => {
     expect(own.status === 'registered' && own.result.defaultCwd).toBe(join(repo, 'pkg'));
   });
 });
+
+describe('registerLocalProject from linked worktrees', () => {
+  const remote = 'https://github.com/repro/origin.git';
+
+  function git(cwd: string, ...args: string[]): void {
+    execFileSync('git', ['-C', cwd, ...args], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@t',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@t',
+      },
+    });
+  }
+
+  /** A primary checkout with a remote and two linked worktrees beside it. */
+  async function worktrees(root: string): Promise<{ repo: string; wt1: string; wt2: string }> {
+    const repo = await repository(join(root, 'repo'));
+    git(repo, 'remote', 'add', 'origin', remote);
+    git(repo, 'commit', '--allow-empty', '-qm', 'Initial');
+    const wt1 = join(root, 'wt1');
+    const wt2 = join(root, 'wt2');
+    git(repo, 'worktree', 'add', '-q', wt1);
+    git(repo, 'worktree', 'add', '-q', wt2);
+    return { repo, wt1, wt2 };
+  }
+
+  async function codebaseId(
+    codebases: Awaited<ReturnType<typeof store>>,
+    path: string
+  ): Promise<string> {
+    const result = await registerLocalProject(codebases, { path });
+    if (result.status !== 'registered') throw new Error(`${path} was not registered`);
+    return result.result.codebaseId;
+  }
+
+  test('a first run from one worktree is shared by its siblings, before and after it is removed', async () => {
+    const { root, codebases } = await setup();
+    const { repo, wt1, wt2 } = await worktrees(root);
+
+    const first = await registerLocalProject(codebases, { path: wt1 });
+    expect(first.status === 'registered' && first.result.defaultCwd).toBe(repo);
+    const id = await codebaseId(codebases, wt1);
+    expect(await codebaseId(codebases, wt2)).toBe(id);
+
+    git(repo, 'worktree', 'remove', wt1);
+    expect(await codebaseId(codebases, wt2)).toBe(id);
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([repo]);
+
+    // A separate clone of the same remote has its own Git directory: still not this project.
+    const clone = await repository(join(root, 'clone'));
+    git(clone, 'remote', 'add', 'origin', remote);
+    await expect(registerLocalProject(codebases, { path: clone })).rejects.toThrow(
+      'a different clone of the same remote'
+    );
+  });
+
+  test('a row an older version stored at a worktree serves its siblings while it exists', async () => {
+    const { root, codebases } = await setup();
+    const { repo, wt1, wt2 } = await worktrees(root);
+    const old = await codebases.createCodebase({
+      name: 'repro/origin',
+      repository_url: remote,
+      default_cwd: wt1,
+      kind: 'repo',
+    });
+
+    expect(await codebaseId(codebases, wt2)).toBe(old.id);
+
+    // Once it is gone the row is left as stored, and the refusal names the primary checkout.
+    git(repo, 'worktree', 'remove', wt1);
+    const refusal = registerLocalProject(codebases, { path: wt2 });
+    await expect(refusal).rejects.toThrow(`/update-project "repro/origin" "${repo}"`);
+    await expect(refusal).rejects.not.toThrow(wt2);
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+  });
+});
