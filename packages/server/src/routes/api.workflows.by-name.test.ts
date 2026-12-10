@@ -540,6 +540,23 @@ describe('a name discovery reports as a load error', () => {
     expect(await exists(join(workflows, 'deploy.yaml'))).toBe(false);
   });
 
+  test("a renamed file with a node that fails validation is that name's load error on every route", async () => {
+    const broken = 'name: deploy\ndescription: d\nnodes:\n  - id: ship\n';
+    const dir = await project({ '.archon/workflows/deploy-v2.yaml': broken });
+    const app = makeApp();
+    const fetched = await app.request(`/api/workflows/deploy?cwd=${dir}`);
+    expect(fetched.status).toBe(500);
+    const { error } = (await fetched.json()) as { error: string };
+    expect(error).toContain("'ship'");
+    expect((await app.request(del('deploy', `cwd=${dir}`))).status).toBe(500);
+    expect((await app.request(put('deploy', `cwd=${dir}`, deployDefinition('x')))).status).toBe(
+      500
+    );
+    const workflows = join(dir, '.archon', 'workflows');
+    expect(await readFile(join(workflows, 'deploy-v2.yaml'), 'utf-8')).toBe(broken);
+    expect(await exists(join(workflows, 'deploy.yaml'))).toBe(false);
+  });
+
   test('two files declaring one name: GET reports the duplicate, PUT and DELETE change nothing', async () => {
     const dir = await project({
       '.archon/workflows/deploy-a.yaml': DEPLOY,
