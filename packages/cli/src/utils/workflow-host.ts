@@ -3,6 +3,11 @@ import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import type {
+  GitCredentialRunStore,
+  GitCredentialSource,
+} from '@archon/core/github-auth/git-credential-source';
+import type { IGitHubAppAuthProvider } from '@archon/core';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { trackerExit } from './tracker-exit';
@@ -31,24 +36,40 @@ export async function createCliWorkflowHost(
     const { drainAfterRunEnds } = await import('@archon/core/workflows/run-end-drain');
     return drainAfterRunEnds(store, await afterRunEnded(() => host, executorHost));
   };
+  const { createWorkflowDeps, initializeWorkflowGitHubAppAuth } = await import(
+    '@archon/core/workflows/store-adapter'
+  );
+  // Before any deps are built: `createWorkflowDeps` captures the registered provider.
+  const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
   if ((await loadStoreSelection()) === 'files') {
-    if (executesWorkflow) {
-      const { initializeWorkflowGitHubAppAuth } = await import(
-        '@archon/core/workflows/store-adapter'
-      );
-      initializeWorkflowGitHubAppAuth();
-    }
     const { createFileWorkflowHost } = await import('@archon/core/workflows/file-host');
     host = await createFileWorkflowHost(getFileStoreRoot(), wrapStore);
-    return host;
+  } else {
+    const { createSqlWorkflowHost } = await import('@archon/core/workflows/sql-host');
+    const deps = createWorkflowDeps();
+    host = createSqlWorkflowHost({ ...deps, store: await wrapStore(deps.store) });
   }
-  const { createSqlWorkflowHost } = await import('@archon/core/workflows/sql-host');
-  const { createWorkflowDeps } = await import('@archon/core/workflows/store-adapter');
-  const deps = executesWorkflow
-    ? (await import('./workflow-deps')).createCliWorkflowDeps()
-    : createWorkflowDeps();
-  host = createSqlWorkflowHost({ ...deps, store: await wrapStore(deps.store) });
+  if (githubApp) await serveGitCredentials(githubApp, host.deps.store);
   return host;
+}
+
+let gitCredentialSource: GitCredentialSource | undefined;
+
+/**
+ * Serve the runs this process executes their git and `gh` credentials, from the store their
+ * credential binding is written to. A CLI process executes on the last host it built (tests
+ * build one per command), so a source started for an earlier host stops first rather than
+ * leak a listener or keep reading that host's store.
+ */
+async function serveGitCredentials(
+  provider: IGitHubAppAuthProvider,
+  store: GitCredentialRunStore
+): Promise<void> {
+  const { startGitCredentialSource } = await import(
+    '@archon/core/github-auth/git-credential-source'
+  );
+  gitCredentialSource?.stop();
+  gitCredentialSource = startGitCredentialSource(provider, store);
 }
 
 /**

@@ -3,7 +3,10 @@
  * GitHub App credentials reach every node a CLI host executes.
  *
  * GitHub is a server in this process that GITHUB_URL points at, so the real App JWT and
- * Octokit path runs. Commands run in this process. Two cases keep a child process because
+ * Octokit path runs. It also serves git smart HTTP for the fixture repository through
+ * `git http-backend`, so a run's push goes through Archon's helper and the CLI process's
+ * credential source as it does against GitHub. Its tokens expire inside the refresh margin,
+ * so every resolution mints again and a refreshed token is visible as a new one. Commands run in this process. Two cases keep a child process because
  * the child's own App bootstrap is what they prove: the `--detach` child and the
  * `trigger execute` child `trigger fire` spawns. Their parents run here, with argv naming
  * the CLI entry the launcher re-runs.
@@ -25,6 +28,7 @@ import { AppPrivateKeyError } from '@archon/core';
 import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   claudeDescriptor,
@@ -41,7 +45,11 @@ import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
 import { prepareWorkflowRoute } from '../routes/workflow';
 import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import type { CliRouteContext } from '../routes/context';
-import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
+import {
+  workflowAnswerCommand,
+  workflowApproveCommand,
+  workflowResumeCommand,
+} from './workflow-control';
 import { workflowContinuationCommand } from './workflow-continuations';
 import { workflowRunCommand } from './workflow-run-owned';
 
@@ -87,6 +95,7 @@ afterEach(async () => {
 async function answerGitHub(request: Request): Promise<Response> {
   const f = current;
   const path = new URL(request.url).pathname;
+  if (f && path.startsWith(`${GIT_REPOSITORY}/`)) return await answerGit(f, request, path);
   if (!f || !request.headers.get('authorization')?.toLowerCase().startsWith('bearer '))
     return Response.json({ message: 'Unexpected GitHub request' }, { status: 401 });
   if (
@@ -99,8 +108,9 @@ async function answerGitHub(request: Request): Promise<Response> {
   if (request.method === 'POST' && path === '/api/v3/app/installations/42/access_tokens') {
     if (f.mintFailure)
       return Response.json({ message: 'Stub installation mint refused' }, { status: 403 });
-    const token = `stub-installation-${String(++minted)}`;
-    writeFileSync(f.expectedTokenFile, token);
+    // `ghs_`: the gh shim refreshes only installation tokens, which it knows by that prefix.
+    const token = `ghs_stub-${String(++minted)}`;
+    appendFileSync(f.mintedFile, `${token}\n`);
     appendFileSync(join(f.root, 'mint'), 'minted\n');
     const body = (await request.json().catch(() => ({}))) as { repositories?: string[] };
     writeFileSync(join(f.root, 'mint-repositories'), JSON.stringify(body.repositories ?? null));
@@ -109,6 +119,66 @@ async function answerGitHub(request: Request): Promise<Response> {
     return Response.json({ token, expires_at: expires }, { status: 201 });
   }
   return Response.json({ message: 'Unexpected GitHub request' }, { status: 404 });
+}
+
+const GIT_REPOSITORY = '/fixture-owner/fixture-repo.git';
+
+/** Every installation token the stub GitHub minted for the fixture, oldest first. */
+function mintedTokens(f: Fixture): string[] {
+  return lines(f.mintedFile);
+}
+
+function lines(file: string): string[] {
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+}
+
+/**
+ * Git smart HTTP for the fixture repository, as GitHub answers it: 401 with a Basic
+ * challenge unless the request carries a token the stub minted, then `git http-backend`
+ * over the bare repository, recording the token each request used.
+ */
+async function answerGit(f: Fixture, request: Request, path: string): Promise<Response> {
+  const basic = /^basic (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+  const [user, token] = basic ? atob(basic).split(':') : [];
+  if (user !== 'x-access-token' || !token || !mintedTokens(f).includes(token))
+    return new Response('Unauthorized', {
+      status: 401,
+      headers: { 'WWW-Authenticate': 'Basic realm="fixture"' },
+    });
+  appendFileSync(join(f.root, 'git-tokens'), `${token}\n`);
+  const body = new Uint8Array(await request.arrayBuffer());
+  const backend = Bun.spawn(['git', 'http-backend'], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: f.root,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_PROJECT_ROOT: join(f.root, 'github'),
+      GIT_HTTP_EXPORT_ALL: '1',
+      // http-backend enables receive-pack only for an authenticated user.
+      REMOTE_USER: user,
+      PATH_INFO: path,
+      QUERY_STRING: new URL(request.url).search.slice(1),
+      REQUEST_METHOD: request.method,
+      CONTENT_TYPE: request.headers.get('content-type') ?? '',
+      CONTENT_LENGTH: String(body.length),
+      HTTP_CONTENT_ENCODING: request.headers.get('content-encoding') ?? '',
+    },
+    stdin: body,
+    stdout: 'pipe',
+    stderr: 'ignore',
+  });
+  const output = Buffer.from(await new Response(backend.stdout).arrayBuffer());
+  await backend.exited;
+  const split = output.indexOf('\r\n\r\n');
+  const headers = new Headers();
+  let status = 200;
+  for (const line of output.subarray(0, split).toString('latin1').split('\r\n')) {
+    const colon = line.indexOf(':');
+    const [name, value] = [line.slice(0, colon).trim(), line.slice(colon + 1).trim()];
+    if (name.toLowerCase() === 'status') status = Number.parseInt(value, 10);
+    else headers.append(name, value);
+  }
+  return new Response(output.subarray(split + 4), { status, headers });
 }
 
 const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -122,13 +192,16 @@ interface Fixture {
   entry: string;
   env: NodeJS.ProcessEnv;
   ownerPidFile: string;
-  expectedTokenFile: string;
+  /** One line per installation token the stub GitHub minted. */
+  mintedFile: string;
   marker: string;
   mode: CredentialMode;
   deliveryMode: CredentialMode;
   mintFailure: boolean;
   codebaseId: string;
   triggerUserId: string;
+  /** A loopback port nothing listens on, for the `dead` push. */
+  deadPort: number;
 }
 interface RunRow {
   id: string;
@@ -178,29 +251,29 @@ function bashCredentialCheck(mode: CredentialMode): string {
       ? '[ "$GH_TOKEN" = "explicit-fixture" ] && [ "$GITHUB_TOKEN" = "explicit-fixture" ]'
       : mode === 'user'
         ? '[ "$GH_TOKEN" = "stub-user-credential" ] && [ "$GITHUB_TOKEN" = "$GH_TOKEN" ]'
-        : '[ "${GH_TOKEN#stub-installation-}" != "$GH_TOKEN" ] && [ "$GITHUB_TOKEN" = "$GH_TOKEN" ]';
+        : '[ "${GH_TOKEN#ghs_stub-}" != "$GH_TOKEN" ] && [ "$GITHUB_TOKEN" = "$GH_TOKEN" ]';
 }
 
-function scriptCredentialCheck(mode: CredentialMode, expectedTokenFile: string): string {
+function scriptCredentialCheck(mode: CredentialMode, mintedFile: string): string {
   return mode === 'scrub'
     ? '!process.env.GH_TOKEN && !process.env.GITHUB_TOKEN'
     : mode === 'absent'
       ? "process.env.GH_TOKEN === 'explicit-fixture' && process.env.GITHUB_TOKEN === 'explicit-fixture'"
       : mode === 'user'
         ? "process.env.GH_TOKEN === 'stub-user-credential' && process.env.GITHUB_TOKEN === process.env.GH_TOKEN"
-        : `process.env.GH_TOKEN === require('node:fs').readFileSync(${JSON.stringify(expectedTokenFile)}, 'utf8') && process.env.GITHUB_TOKEN === process.env.GH_TOKEN`;
+        : `require('node:fs').readFileSync(${JSON.stringify(mintedFile)}, 'utf8').split('\\n').includes(process.env.GH_TOKEN) && process.env.GITHUB_TOKEN === process.env.GH_TOKEN`;
 }
 
-function expectedAiCredential(f: Fixture): string {
+function aiCredentialDelivered(f: Fixture, token: string | undefined): boolean {
   switch (f.deliveryMode) {
     case 'user':
-      return 'stub-user-credential';
+      return token === 'stub-user-credential';
     case 'scrub':
-      return '';
+      return token === '';
     case 'absent':
-      return 'explicit-fixture';
+      return token === 'explicit-fixture';
     default:
-      return readFileSync(f.expectedTokenFile, 'utf8');
+      return mintedTokens(f).includes(token ?? '');
   }
 }
 
@@ -220,8 +293,10 @@ function useFakeClaude(f: Fixture): void {
         getCapabilities: () => claudeDescriptor.capabilities,
         checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
         async *sendQuery(_prompt, _cwd, _session, options) {
-          const expected = expectedAiCredential(f);
-          if (options?.env?.GH_TOKEN !== expected || options?.env?.GITHUB_TOKEN !== expected)
+          if (
+            !aiCredentialDelivered(f, options?.env?.GH_TOKEN) ||
+            options?.env?.GITHUB_TOKEN !== options?.env?.GH_TOKEN
+          )
             throw new Error('AI credential delivery failed');
           if (
             f.deliveryMode !== 'absent' &&
@@ -251,7 +326,7 @@ async function cli(
     },
     f.env
   );
-  expect(result.output.includes('stub-installation-')).toBe(false);
+  expect(result.output.includes('ghs_stub-')).toBe(false);
   expect(result.output.includes('stub-user-credential')).toBe(false);
   return result;
 }
@@ -290,7 +365,7 @@ function routeContext(f: Fixture, positionals: string[], values: Record<string, 
 }
 
 interface FixtureOptions {
-  wait?: 'event' | 'timer' | 'attention';
+  wait?: 'event' | 'timer' | 'attention' | 'approval';
   fail?: boolean;
   mintFailure?: boolean;
   git?: boolean;
@@ -298,27 +373,74 @@ interface FixtureOptions {
   mode?: CredentialMode;
   /** A child process has no fake AI provider, so its workflow stops before the AI node. */
   ai?: boolean;
+  /**
+   * Add a `push` node after the pause, so it runs in the segment the start path executes:
+   * `live` pushes to the stub GitHub twice and calls `gh` once (a repository project, whose
+   * reach includes the fixture repository); `dead` does the same against a credential
+   * source port nothing listens on, with an operator askpass and global helper that would
+   * answer if anything asked them.
+   */
+  push?: 'live' | 'dead';
 }
 
 const WAIT_BODY: Record<NonNullable<FixtureOptions['wait']>, string> = {
   attention: '      attention: Decide\n      form: message',
   event: '      event: ready\n      deadline_ms: 60000',
   timer: '      duration_ms: 1000',
+  approval: '',
 };
+
+/** The `push` node's script; see {@link FixtureOptions.push}. */
+function pushScript(f: Fixture, push: NonNullable<FixtureOptions['push']>): string {
+  const url = `${github.url.origin}${GIT_REPOSITORY}`;
+  const work = join(f.root, 'push-work');
+  const commit = `git -C '${work}' -c user.name=Fixture -c user.email=fixture@example.test commit -q --allow-empty`;
+  // The stub gh goes right after the gh shim's directory on the run's PATH, ahead of any gh
+  // installed on this machine.
+  const gh = `PATH="$(printf %s "$PATH" | sed 's|/gh-shim:|/gh-shim:${join(f.root, 'bin')}:|')" gh api user`;
+  const steps = [
+    "printf '%s\\n' \"$GH_TOKEN\" > '" + join(f.root, 'run-token') + "'",
+    `git init -q '${work}'`,
+    `${commit} -m first`,
+  ];
+  if (push === 'live')
+    return [
+      ...steps,
+      `git -C '${work}' push -q '${url}' HEAD:refs/heads/first`,
+      `${commit} -m second`,
+      `git -C '${work}' push -q '${url}' HEAD:refs/heads/second`,
+      gh,
+    ].join('\n');
+  return [
+    ...steps,
+    `export ${GIT_CREDENTIAL_PORT_ENV}=${String(f.deadPort)}`,
+    `export GIT_ASKPASS='${join(f.root, 'askpass')}' HOME='${join(f.root, 'operator-home')}'`,
+    `if git -C '${work}' push -q '${url}' HEAD:refs/heads/first 2> '${join(f.root, 'push-error')}'; then exit 51; fi`,
+    `if ${gh} 2> '${join(f.root, 'gh-error')}'; then exit 52; fi`,
+  ].join('\n');
+}
 
 /** The fixture workflow: every node checks the credential it was delivered. */
 function appWorkflow(f: Fixture, options: FixtureOptions): string {
   const check = bashCredentialCheck(f.deliveryMode);
-  const scriptCheck = scriptCredentialCheck(f.deliveryMode, f.expectedTokenFile);
-  const pause = options.wait
-    ? `  - id: pause\n    depends_on: [bash]\n    wait:\n${WAIT_BODY[options.wait]}\n`
-    : '';
+  const scriptCheck = scriptCredentialCheck(f.deliveryMode, f.mintedFile);
+  let pause = '';
+  if (options.wait === 'approval')
+    pause = '  - id: pause\n    depends_on: [bash]\n    approval: { message: Go on? }\n';
+  else if (options.wait)
+    pause = `  - id: pause\n    depends_on: [bash]\n    wait:\n${WAIT_BODY[options.wait]}\n`;
   const refuse = options.fail
     ? '  - id: refuse\n    depends_on: [bash]\n    bash: test -f allow\n'
     : '';
   let scriptAfter = 'bash';
   if (options.wait) scriptAfter = 'pause';
   else if (options.fail) scriptAfter = 'refuse';
+  let push = '';
+  if (options.push) {
+    const script = pushScript(f, options.push).replaceAll('\n', '\n      ');
+    push = `  - id: push\n    depends_on: [${scriptAfter}]\n    bash: |\n      ${script}\n`;
+    scriptAfter = 'push';
+  }
   const ai =
     options.ai === false
       ? ''
@@ -331,7 +453,7 @@ nodes:
     bash: |
       ${check} || exit 41
       echo bash >> '${f.marker.replaceAll('\\', '/')}'
-${refuse}${pause}  - id: script
+${refuse}${pause}${push}  - id: script
     depends_on: [${scriptAfter}]
     runtime: bun
     script: |
@@ -367,8 +489,12 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   let project = join(root, 'project');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   project = await canonicalPath(project);
-  if (options.git) initGit(project);
+  const repository = options.git === true || options.push === 'live';
+  if (repository) initGit(project);
   const mode = options.mode ?? 'bot';
+  const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const deadPort = closed.port ?? 0;
+  await closed.stop(true);
   const f: Fixture = {
     root,
     project,
@@ -376,13 +502,14 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     entry: join(root, 'entry.ts'),
     env: fixtureEnvironment(mode),
     ownerPidFile: join(root, 'owner.pid'),
-    expectedTokenFile: join(root, 'expected-token'),
+    mintedFile: join(root, 'minted'),
     marker: join(root, 'marker'),
     mode,
     deliveryMode: options.mintFailure ? 'absent' : mode,
     mintFailure: options.mintFailure === true,
     codebaseId: '',
     triggerUserId: '',
+    deadPort,
   };
   current = f;
   // A launched child records its PID so cleanup can stop exactly that owner.
@@ -397,16 +524,39 @@ await import(${JSON.stringify(CLI_ENTRY)});
   writeFileSync(
     join(project, '.archon/config.yaml'),
     'assistant: claude\nenv:\n  GH_TOKEN: explicit-fixture\n  GITHUB_TOKEN: explicit-fixture\n' +
-      (options.git ? 'worktree:\n  path: .worktrees\n  baseBranch: main\n' : '')
+      (repository ? 'worktree:\n  path: .worktrees\n  baseBranch: main\n' : '')
   );
-  if (options.git) publishGit(root, project);
+  if (repository) publishGit(root, project);
+  if (options.push) {
+    git(['init', '--bare', '-q', join(root, 'github', GIT_REPOSITORY)]);
+    // A script, never a copied system binary: records the token gh was run with.
+    mkdirSync(join(root, 'bin'));
+    writeFileSync(
+      join(root, 'bin', 'gh'),
+      `#!/bin/sh\nprintf '%s\\n' "$GH_TOKEN" >> '${join(root, 'gh-tokens')}'\n`,
+      { mode: 0o755 }
+    );
+    // What the operator's own credentials would answer with, if anything asked them.
+    writeFileSync(
+      join(root, 'askpass'),
+      `#!/bin/sh\ntouch '${join(root, 'askpass-asked')}'\necho operator-secret\n`,
+      {
+        mode: 0o755,
+      }
+    );
+    mkdirSync(join(root, 'operator-home'));
+    writeFileSync(
+      join(root, 'operator-home', '.gitconfig'),
+      `[credential]\n\thelper = "!f() { touch '${join(root, 'helper-asked')}'; echo username=operator; echo password=operator-secret; }; f"\n`
+    );
+  }
   await cliOk(f, async () => {
     const { createCodebase } = await import('@archon/core/db/codebases');
     const users = await import('@archon/core/db/users');
     const codebase = await createCodebase({
       name: 'fixture',
       default_cwd: project,
-      kind: options.git ? 'repo' : 'folder',
+      kind: repository ? 'repo' : 'folder',
       // On the host GITHUB_URL names: only its repositories get the App's token.
       repository_url:
         options.repositoryUrl ?? `${github.url.origin}/fixture-owner/fixture-repo.git`,
@@ -474,6 +624,27 @@ async function pausedRun(f: Fixture): Promise<RunRow> {
   return paused;
 }
 
+/**
+ * The `live` push node pushed twice and called `gh` once as the App, each with a token the
+ * source minted for that call: four distinct minted tokens counting the run's own.
+ */
+function expectPushedAsApp(f: Fixture): void {
+  const used = [
+    ...lines(join(f.root, 'run-token')),
+    ...new Set(lines(join(f.root, 'git-tokens'))),
+    ...lines(join(f.root, 'gh-tokens')),
+  ];
+  expect(used).toHaveLength(4);
+  expect(new Set(used).size).toBe(4);
+  for (const token of used) expect(mintedTokens(f)).toContain(token);
+  const bare = join(f.root, 'github', GIT_REPOSITORY);
+  for (const branch of ['first', 'second'])
+    git(['--git-dir', bare, 'rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
+}
+
+/** Mints beside the `live` push node's three (two pushes and a gh call). */
+const PUSH_MINTS = 3;
+
 function markers(f: Fixture): string {
   return existsSync(f.marker) ? readFileSync(f.marker, 'utf8') : '';
 }
@@ -481,9 +652,10 @@ const runForeground = (f: Fixture) =>
   cli(f, host => workflowRunCommand(host, f.project, 'app', 'verify', { noWorktree: true }));
 
 test('normal CLI execution joins bootstrap, repository resolution and bash/script/AI delivery', async () => {
-  const f = await fixture();
+  const f = await fixture({ push: 'live' });
   expect((await runForeground(f)).status).toBe(0);
   expect(markers(f)).toBe('bash\nscript\nai\n');
+  expectPushedAsApp(f);
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
   expect(row(f)?.status).toBe('completed');
 });
@@ -496,7 +668,7 @@ test('no App configuration preserves explicit environment over ambient credentia
 });
 
 test('a detached child bootstraps App auth independently without minting in the parent', async () => {
-  const f = await fixture({ ai: false });
+  const f = await fixture({ ai: false, push: 'live' });
   const args = ['workflow', 'run', 'app', 'verify', '--no-worktree', '--detach', '--json'];
   const launched = await asCli(f, args, () =>
     cli(f, host =>
@@ -514,15 +686,16 @@ test('a detached child bootstraps App auth independently without minting in the 
   while (row(f)?.status !== 'completed' && Date.now() < deadline) await Bun.sleep(25);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');
-  expect(readFileSync(join(f.root, 'mint'), 'utf8')).toBe('minted\n');
+  // The child's own source served the push and gh; the parent minted nothing.
+  expectPushedAsApp(f);
+  expect(mintedTokens(f)).toHaveLength(1 + PUSH_MINTS);
   await waitForDetachedTestOwnerExit(f.ownerPidFile);
   detachedRuns.pop();
-  if (ack.logPath)
-    expect(readFileSync(ack.logPath, 'utf8').includes('stub-installation-')).toBe(false);
+  if (ack.logPath) expect(readFileSync(ack.logPath, 'utf8').includes('ghs_stub-')).toBe(false);
 }, 30000);
 
 test('cold CLI resume resolves credentials again from captured workflow source', async () => {
-  const f = await fixture({ fail: true });
+  const f = await fixture({ fail: true, push: 'live' });
   expect((await runForeground(f)).status).not.toBe(0);
   const failed = row(f);
   if (!failed) throw new Error('Fixture run missing');
@@ -531,7 +704,8 @@ test('cold CLI resume resolves credentials again from captured workflow source',
   const resumed = await cli(f, host => workflowResumeCommand(host, failed.id, false, f.project));
   expect(resumed.status, resumed.output).toBe(0);
   expect(markers(f)).toBe('bash\nscript\nai\n');
-  expect(readFileSync(join(f.root, 'mint'), 'utf8')).toBe('minted\nminted\n');
+  expectPushedAsApp(f);
+  expect(mintedTokens(f)).toHaveLength(2 + PUSH_MINTS);
 });
 
 test.each(['user', 'scrub', 'fallback'] as const)(
@@ -552,7 +726,7 @@ test('wait auto-resume re-resolves through the same process provider', async () 
 });
 
 test('inline attention answer initializes App auth for the resumed script and AI nodes', async () => {
-  const f = await fixture({ wait: 'attention' });
+  const f = await fixture({ wait: 'attention', push: 'live' });
   expect((await runForeground(f)).status).toBe(0);
   const paused = row(f);
   if (!paused) throw new Error('Fixture run missing');
@@ -573,11 +747,39 @@ test('inline attention answer initializes App auth for the resumed script and AI
   expect(answered.status, answered.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\nai\n');
-  expect(readFileSync(join(f.root, 'mint'), 'utf8')).toBe('minted\nminted\n');
+  expectPushedAsApp(f);
+  expect(mintedTokens(f)).toHaveLength(2 + PUSH_MINTS);
+});
+
+test('approval resumes the run with a source serving its push and gh', async () => {
+  const f = await fixture({ wait: 'approval', push: 'live' });
+  expect((await runForeground(f)).status).toBe(0);
+  const paused = row(f);
+  expect(paused?.status).toBe('paused');
+  if (!paused) throw new Error('Fixture run missing');
+  const approved = await cli(f, host =>
+    workflowApproveCommand(host, paused.id, undefined, false, f.project)
+  );
+  expect(approved.status, approved.output).toBe(0);
+  expect(row(f)?.status).toBe('completed');
+  expect(markers(f)).toBe('bash\nscript\nai\n');
+  expectPushedAsApp(f);
+});
+
+test('a dead credential source fails the push and gh with their reasons, never the operator', async () => {
+  const f = await fixture({ push: 'dead' });
+  const result = await runForeground(f);
+  expect(result.status, result.output).toBe(0);
+  expect(readFileSync(join(f.root, 'push-error'), 'utf8')).toContain('git-credential-archon:');
+  expect(readFileSync(join(f.root, 'gh-error'), 'utf8')).toContain('gh (archon shim):');
+  expect(existsSync(join(f.root, 'gh-tokens'))).toBe(false);
+  expect(existsSync(join(f.root, 'git-tokens'))).toBe(false);
+  expect(existsSync(join(f.root, 'askpass-asked'))).toBe(false);
+  expect(existsSync(join(f.root, 'helper-asked'))).toBe(false);
 });
 
 test('cold signal preflights configuration before mutation, then admits with bot credentials', async () => {
-  const f = await fixture({ wait: 'event' });
+  const f = await fixture({ wait: 'event', push: 'live' });
   const paused = await pausedRun(f);
   const { resumeAt } = (JSON.parse(paused.metadata) as { wait: { resumeAt: string } }).wait;
   const signal = () =>
@@ -598,6 +800,7 @@ test('cold signal preflights configuration before mutation, then admits with bot
   const admitted = await cli(f, signal);
   expect(admitted.status, admitted.output).toBe(0);
   expect(markers(f)).toBe('bash\nscript\nai\n');
+  expectPushedAsApp(f);
 });
 
 test('invalid configuration prevents detached dispatch before a pending run exists', async () => {
@@ -617,7 +820,7 @@ test('invalid configuration prevents detached dispatch before a pending run exis
 });
 
 test('cold wake initializes credentials before admitting a due workflow', async () => {
-  const f = await fixture({ wait: 'timer' });
+  const f = await fixture({ wait: 'timer', push: 'live' });
   const paused = await pausedRun(f);
   const { resumeAt } = (JSON.parse(paused.metadata) as { wait: { resumeAt: string } }).wait;
   await Bun.sleep(Math.max(0, Date.parse(resumeAt) - Date.now() + 10));
@@ -625,6 +828,7 @@ test('cold wake initializes credentials before admitting a due workflow', async 
   expect(woken.status, woken.output).toBe(0);
   expect(row(f)?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\nai\n');
+  expectPushedAsApp(f);
 });
 
 test('default worktree CLI execution delivers repository-scoped App credentials to every node', async () => {
@@ -690,7 +894,7 @@ test('registered App auth leaves non-GitHub codebases using their existing envir
 });
 
 test('trigger execution in a cold child delivers repository-scoped App credentials', async () => {
-  const f = await fixture({ ai: false });
+  const f = await fixture({ ai: false, push: 'live' });
   const config = join(f.root, 'trigger.json');
   writeFileSync(
     config,
@@ -735,4 +939,5 @@ test('trigger execution in a cold child delivers repository-scoped App credentia
   expect(triggered?.status).toBe('completed');
   expect(markers(f)).toBe('bash\nscript\n');
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
+  expectPushedAsApp(f);
 }, 30000);

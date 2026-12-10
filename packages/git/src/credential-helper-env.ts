@@ -55,23 +55,16 @@ export function credentialHelperCommand(helperPath: string): string {
  */
 export function archonCredentialHelperEnv(
   helperPath: string,
-  fallback: 'installation-token' | 'none',
   env: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
   const github = resolveGitHubHost(env).webUrl;
   const helperKey = `credential.${github}.helper`;
-  // Archon's helper quits git when it gets no token, so it is the only helper in the list.
-  // Without the credential source's port it cannot answer: a run that holds its installation token in
-  // GH_TOKEN (a CLI run of a repository project) asks for that instead, never a host login. A
-  // run without one (a folder project) keeps Archon's helper, which quits. Neither stores.
-  const helper =
-    fallback === 'installation-token' && !env[GIT_CREDENTIAL_PORT_ENV]
-      ? GH_TOKEN_HELPER
-      : credentialHelperCommand(helperPath);
+  // Archon's helper quits git, with its reason, when the credential source does not answer,
+  // so it is the only helper in the list and nothing else answers or stores in its place.
   return {
     GIT_CONFIG_PARAMETERS: appendGitConfigParameters(env, [
       gitConfigParameter(helperKey, ''),
-      gitConfigParameter(helperKey, helper),
+      gitConfigParameter(helperKey, credentialHelperCommand(helperPath)),
       gitConfigParameter(`credential.${github}.useHttpPath`, 'true'),
     ]),
   };
@@ -139,5 +132,5 @@ export async function engineGitEnv(
   const dir = gitDirectory(args);
   const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
   if (!(await checkoutHasArchonHelper(checkout, env))) return env;
-  return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), 'none', env) };
+  return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), env) };
 }

@@ -35,6 +35,7 @@ export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
 /**
  * The loopback port of the git credential source that serves this run's GitHub App
  * token (`startGitCredentialSource` in `@archon/core`). Set only by a process that started
- * the source; a run that inherits none has no source to refresh from.
+ * the source: every App-mode process that executes runs (the server, or a CLI process through
+ * its workflow host) starts one, and an App-mode run without one fails before it starts.
  */
 export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';

@@ -156,11 +156,7 @@ async function archonHelperEnv(
     const project = githubAppProject(record);
     if (project?.kind !== 'folder' || !(await app.folderHasTokenReach(project.slug))) return {};
   }
-  return archonCredentialHelperEnv(
-    app.installCredentialHelper(),
-    installation ? 'installation-token' : 'none',
-    { ...process.env, ...envVars }
-  );
+  return archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
 }
 
 interface AppInstallation {
@@ -222,28 +218,30 @@ async function resolveAppInstallationForWorkflow(
 /**
  * Put the `gh` shim first on the run's PATH so each `gh` call gets a current
  * installation token instead of the dispatch-time one, which can expire
- * mid-run. The shim's only token source is the loopback git credential source, so
- * a process without one (`ARCHON_GIT_CREDENTIAL_PORT` unset, a standalone CLI run)
- * keeps the dispatch token. Codex shells also keep it: Codex's shell snapshot restores a
- * fixed PATH, and Archon does not override that provider setting. Windows keeps
- * it too: the shim is a POSIX script, and Windows env keys are case-insensitive,
- * so a PATH key here would sit beside the inherited `Path`.
+ * mid-run. The shim's only token source is the loopback git credential source, which every
+ * App-mode process that executes runs (the server, or the CLI process through its workflow
+ * host) starts, so a process without one is a wiring bug: the run fails here, before any
+ * node runs, rather than push and call `gh` with a token that expires. Codex shells keep the
+ * dispatch token: Codex's shell snapshot restores a fixed PATH, and Archon does not override
+ * that provider setting. Windows keeps it too: the shim is a POSIX script, and Windows env
+ * keys are case-insensitive, so a PATH key here would sit beside the inherited `Path`.
  */
 function resolveGithubCliShimEnv(
   installation: AppInstallation,
   runPath: string | undefined
 ): Record<string, string> {
-  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
-  if (process.platform === 'win32' || !port) {
+  if (process.platform === 'win32') {
     getLog().warn(
-      {
-        remote: installation.remote,
-        reason: process.platform === 'win32' ? 'windows_unsupported' : 'credential_source_unset',
-      },
+      { remote: installation.remote, reason: 'windows_unsupported' },
       'workflow.gh_token_refresh_unavailable'
     );
     return {};
   }
+  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
+  if (!port)
+    throw new Error(
+      `GitHub App mode is configured but this process serves no git credential source (${GIT_CREDENTIAL_PORT_ENV} is unset); the run would push and call gh with an expiring token`
+    );
   const basePath = runPath ?? process.env.PATH;
   const shimDir = installation.app.installCliShim();
   return {
