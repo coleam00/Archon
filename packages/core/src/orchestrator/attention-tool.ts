@@ -3,13 +3,18 @@ import { createLogger } from '@archon/paths';
 import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
-import { endItemCommand, runFailedLines, stalledLines } from '@archon/workflows/attention-text';
+import {
+  attentionItemWithoutRunLines,
+  endItemCommand,
+  runFailedLines,
+  stalledLines,
+} from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import { z } from 'zod';
 import {
   visibleAttentionItem,
   NOTHING_STARTED,
   type AttentionItemDeps,
+  type TakesNoAnswerItem,
 } from '../operations/attention-items';
 import {
   attentionOperations,
@@ -18,7 +23,6 @@ import {
   type AnswerAttentionItemResult,
   type AttentionRefusal,
   type AttentionStart,
-  type takesNoAnswerItemSchema,
 } from '../operations/attention-operations';
 import type { RunActor } from '../operations/run-authorization';
 import {
@@ -32,7 +36,6 @@ type AnswerRefusal = Extract<
   AttentionRefusal,
   { code: (typeof attentionOperations.answer.refusals)[number] | 'input_invalid' }
 >;
-type TakesNoAnswerItem = z.infer<typeof takesNoAnswerItemSchema>;
 
 /** The surface an answer from this tool is recorded under. */
 const SURFACE = 'attention_tool';
@@ -300,6 +303,12 @@ function takesNoAnswer(ref: string, item: TakesNoAnswerItem): string {
       return stoppedText(ref, item);
     case 'run_failed':
       return `attention: item '${ref}' is a failed run and takes no answer. ${runFailedLines(item).join('. ')}.`;
+    case 'refused_start':
+    case 'preparation_lost':
+    case 'unreadable_start':
+    case 'usage_limited_start':
+      // A start that never became a run: its own lines say what moves it.
+      return `attention: item '${ref}' is a start no run holds and takes no answer. ${attentionItemWithoutRunLines(item).join('. ')}.`;
     case 'no_waker':
       return `attention: item '${ref}' is ${String(item.continuations.length)} due continuation(s) (${item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${item.wakeWith.join(' or ')}.`;
     case 'unread_trigger_files':

@@ -1,23 +1,38 @@
 /**
  * How the CLI reaches each attention operation: the words that name its command, the flag
- * that selects it when its command also has another mode, and the flags it takes. The CLI's
- * dispatch, its project gate and its help usage all read this one table, so a new operation
- * is routed by its entry. Typed over the whole operation table: an operation with no entry
- * fails the type-check here. It imports no command code, so dispatch stays light.
+ * that selects it when its command also has another mode, and the flags that carry its input.
+ * The CLI's dispatch, its project gate, its flag check, its input and its help usage all read
+ * this one table, so a new operation is routed by its entry. Typed over the whole operation
+ * table: an operation with no entry, or a flag that is not one of its input's keys, fails the
+ * type-check here. It imports no command code, so dispatch stays light.
  */
-import type { AttentionOperationName } from '@archon/core/operations/attention-operations';
+import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
+import type {
+  AttentionOperation,
+  AttentionOperationName,
+  AttentionOperations,
+} from '@archon/core/operations/attention-operations';
+import { GLOBAL_FLAG_NAMES } from '../help-table/options';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
 type Flags = Record<string, unknown>;
 
-interface AttentionCommandRoute {
+type InputOf<Name extends AttentionOperationName> =
+  AttentionOperations[Name] extends AttentionOperation<string, infer Input, infer _R, infer _C>
+    ? Input
+    : never;
+
+interface AttentionCommandRoute<Name extends AttentionOperationName> {
   /** The words after `archon` that name the command. */
   argv: readonly ['workflow', string];
   /** Whether the command's flags select this operation rather than the command's other mode. */
   selects(flags: Flags): boolean;
-  /** The flags the operation reads; every other flag but the global ones is refused. */
-  flags: readonly string[];
+  /**
+   * The flags that carry the operation's input, each named as the input key it fills. These,
+   * `--data-file`, `--as` and the global flags are all the command takes.
+   */
+  input: readonly (keyof InputOf<Name> & string)[];
   usage: string;
 }
 
@@ -28,14 +43,14 @@ export const ATTENTION_COMMAND_ROUTES = {
   get: {
     argv: ['workflow', 'attention'],
     selects: byRef,
-    flags: ['ref', 'data-file', 'as'],
+    input: ['ref'],
     usage:
       'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
   },
   answer: {
     argv: ['workflow', 'answer'],
     selects: byRef,
-    flags: ['ref', 'choose', 'recommended', 'text', 'data-file', 'as'],
+    input: ['ref', 'choose', 'recommended', 'text'],
     usage:
       'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
       '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
@@ -43,14 +58,14 @@ export const ATTENTION_COMMAND_ROUTES = {
   withdraw: {
     argv: ['workflow', 'withdraw'],
     selects: () => true,
-    flags: ['ref', 'data-file', 'as'],
+    input: ['ref'],
     usage:
       'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
   },
-} as const satisfies Record<AttentionOperationName, AttentionCommandRoute>;
+} as const satisfies { [Name in AttentionOperationName]: AttentionCommandRoute<Name> };
 
-/** The flags every command takes: output, working directory and help. */
-const GLOBAL_FLAGS: readonly string[] = ['json', 'cwd', 'quiet', 'verbose', 'help'];
+/** The flags every operation takes besides its input flags: its input as JSON, and the answerer. */
+const OPERATION_FLAGS = ['data-file', 'as'];
 
 const NAMES = Object.keys(ATTENTION_COMMAND_ROUTES) as AttentionOperationName[];
 
@@ -75,9 +90,16 @@ export async function runAttentionOperation(
 ): Promise<number> {
   const { positionals, values, json, commands } = route;
   const { usage } = ATTENTION_COMMAND_ROUTES[name];
-  const flags: readonly string[] = ATTENTION_COMMAND_ROUTES[name].flags;
-  const stray = Object.keys(values).find(
-    flag => values[flag] !== undefined && !flags.includes(flag) && !GLOBAL_FLAGS.includes(flag)
+  const input: readonly string[] = ATTENTION_COMMAND_ROUTES[name].input;
+  const given = Object.keys(values).filter(flag => values[flag] !== undefined);
+  // A ref is read across the install; reading it within one project is not built yet.
+  if (given.includes(CHAT_PROJECT_ID_ARG))
+    return await fail(
+      json,
+      `--${CHAT_PROJECT_ID_ARG} does not apply to a ref: a ref names one item across the install, and project scope on refs comes in a later change.\n${usage}`
+    );
+  const stray = given.find(
+    flag => !input.includes(flag) && !OPERATION_FLAGS.includes(flag) && !GLOBAL_FLAG_NAMES.has(flag)
   );
   if (stray !== undefined)
     return await fail(json, `--${stray} does not apply to this command.\n${usage}`);

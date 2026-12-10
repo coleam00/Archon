@@ -8856,6 +8856,10 @@ export interface components {
             | components['schemas']['AttentionQueueOverdueWaitItem']
             | components['schemas']['AttentionQueueStoppedItem']
             | components['schemas']['AttentionQueueRunFailedItem']
+            | components['schemas']['AttentionQueueRefusedStartItem']
+            | components['schemas']['AttentionQueuePreparationLostItem']
+            | components['schemas']['AttentionQueueUnreadableStartItem']
+            | components['schemas']['AttentionQueueUsageLimitedStartItem']
             | components['schemas']['AttentionQueueNoWakerItem'];
         }
       | {

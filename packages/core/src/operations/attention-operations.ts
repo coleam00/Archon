@@ -20,6 +20,8 @@ import { z } from 'zod';
 import {
   answerAttentionItem,
   readAttentionItem,
+  takesNoAnswerItemSchema,
+  type TakesNoAnswerItem,
   settledWithNothingStarted,
   withdrawAttentionItem,
   type AttentionItemAnswerResult,
@@ -29,21 +31,11 @@ import type { RunActor } from './run-authorization';
 import { AttentionAnswerInvalidError, type AttentionAnswerRequest } from './workflow-operations';
 
 const refSchema = z.string().min(1);
+// Every input schema is strict: a key an operation does not take is refused as
+// `input_invalid`, so a misspelt `text` never drops the text silently.
 
 /** How an item that is no longer open closed, when the store says. */
 export const attentionClosedAsSchema = z.enum(['answered', 'withdrawn', 'replaced', 'met']);
-
-/** The kinds of item that are open but take no answer, each with what does move it. */
-export const takesNoAnswerItemSchema = z.discriminatedUnion('kind', [
-  attentionQueueItemVariants.usage_limit,
-  attentionQueueItemVariants.stalled,
-  attentionQueueItemVariants.unreadable,
-  attentionQueueItemVariants.owner_lost,
-  attentionQueueItemVariants.overdue_wait,
-  attentionQueueItemVariants.stopped,
-  attentionQueueItemVariants.run_failed,
-  attentionQueueItemVariants.no_waker,
-]);
 
 /**
  * Why an operation did not do what was asked. `message` is for whoever reads it; `code` and
@@ -179,6 +171,14 @@ function itemClosed(ref: string, closedAs: z.infer<typeof attentionClosedAsSchem
   });
 }
 
+function takesNoAnswerRefusal(ref: string, item: TakesNoAnswerItem) {
+  return refuse({
+    code: 'takes_no_answer',
+    message: `Item '${ref}' (${item.kind}) takes no answer.`,
+    item,
+  });
+}
+
 function itemMoved(ref: string, movedTo: string) {
   return refuse({
     code: 'item_moved',
@@ -187,7 +187,7 @@ function itemMoved(ref: string, movedTo: string) {
   });
 }
 
-export const getAttentionItemInputSchema = z.object({ ref: refSchema });
+export const getAttentionItemInputSchema = z.strictObject({ ref: refSchema });
 export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
 
 /** Read the open item a ref names. */
@@ -215,7 +215,7 @@ const get = operation({
 });
 
 export const answerAttentionItemInputSchema = z
-  .object({
+  .strictObject({
     ref: refSchema,
     /** The option ids to choose: one, except at a multi_select item. */
     choose: z.array(z.string().min(1)).optional(),
@@ -384,11 +384,7 @@ async function answerOutcome(
     case 'moved':
       return itemMoved(ref, result.item.ref);
     case 'takes_no_answer':
-      return refuse({
-        code: 'takes_no_answer',
-        message: `Item '${ref}' (${result.item.kind}) takes no answer.`,
-        item: result.item,
-      });
+      return takesNoAnswerRefusal(ref, result.item);
     case 'refused':
       return result.reason === 'already_answered'
         ? refuse({
@@ -421,7 +417,7 @@ const answer = operation({
   },
 });
 
-export const withdrawAttentionItemInputSchema = z.object({ ref: refSchema });
+export const withdrawAttentionItemInputSchema = z.strictObject({ ref: refSchema });
 
 /** A withdrawal's result: `unchanged` when it was already withdrawn. */
 export const withdrawAttentionItemResultSchema = z.object({
@@ -436,7 +432,7 @@ const withdraw = operation({
   name: 'withdraw',
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
-  refusals: ['unknown_ref', 'item_closed', 'not_withdrawable'],
+  refusals: ['unknown_ref', 'item_closed', 'takes_no_answer', 'not_withdrawable'],
   run: async (deps, { ref }, actor, via) => {
     const result = await withdrawAttentionItem(deps, ref, actor, via);
     const base = { ref, action: 'withdraw' as const };
@@ -450,6 +446,10 @@ const withdraw = operation({
         return { ok: true, result: { ...base, item: result.item, unchanged: true, starts: [] } };
       case 'unknown':
         return unknownRef(ref, 'withdraw');
+      case 'none':
+        return itemClosed(ref, undefined);
+      case 'takes_no_answer':
+        return takesNoAnswerRefusal(ref, result.item);
       case 'not_an_ask':
         return refuse({
           code: 'not_withdrawable',

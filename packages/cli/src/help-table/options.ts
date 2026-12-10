@@ -6,7 +6,8 @@ import type { FlagHelp } from './types';
 export const orderedFlags: FlagHelp[] = [
   {
     spec: `--${CHAT_PROJECT_ID_ARG} <id>`,
-    description: 'Confine chat workflow commands to a registered project ID',
+    description:
+      'Confine chat workflow commands to a registered project ID; refused by the ref commands\n(attention --ref, answer --ref, withdraw), which read a ref across the install',
     owners: [{ command: 'workflow' }],
   },
   {
@@ -338,3 +339,13 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'setup' }, { command: 'complete' }],
   },
 ];
+
+/** The name a flag's spec declares: `--quiet, -q` is `quiet`. */
+export function flagNameOf(spec: string): string {
+  return spec.slice(2).split(/[ ,<]/)[0] ?? spec;
+}
+
+/** The flags every command takes: those no command owns. `--help` is answered before any command runs. */
+export const GLOBAL_FLAG_NAMES: ReadonlySet<string> = new Set(
+  orderedFlags.filter(flag => flag.owners?.length === 0).map(flag => flagNameOf(flag.spec))
+);

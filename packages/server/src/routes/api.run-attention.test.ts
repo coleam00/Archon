@@ -144,13 +144,6 @@ describe('the attention queue over HTTP', () => {
     expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
       'archon workflow end-turn run-stalled'
     );
-    const withdraw = await app.request('/api/attention/withdraw', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: body.items[0]?.ref }),
-    });
-    expect(withdraw.status).toBe(409);
-    expect(await withdraw.json()).toMatchObject({ refusal: { code: 'not_withdrawable' } });
 
     // A process that died mid-call leaves the stall: only its `owner_lost` item shows the run.
     mockListAttentionQueueRows.mockImplementationOnce(async () => [
@@ -976,7 +969,8 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     expect(mockAnswerItemAsk.mock.calls.length).toBe(calls);
   });
 
-  test("a withdrawal is 200, an unknown ref is 404, and a paused run's item is 409", async () => {
+  // A paused gate's 409 `not_withdrawable` is the conformance suite's, over a real store.
+  test('a withdrawal is 200, and an unknown ref is 404', async () => {
     withAsk(open);
     mockWithdrawItemAsk.mockImplementationOnce(async () => ({
       kind: 'closed',
@@ -1005,9 +999,6 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     const missing = await post('/api/attention/withdraw', { ref: 'ask:missing' });
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ refusal: { code: 'unknown_ref' } });
-    const paused = await post('/api/attention/withdraw', { ref: `${left.id}:pause-1` });
-    expect(paused.status).toBe(409);
-    expect(await paused.json()).toMatchObject({ refusal: { code: 'not_withdrawable' } });
   });
 });
 

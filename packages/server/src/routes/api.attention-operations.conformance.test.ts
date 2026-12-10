@@ -25,7 +25,7 @@ runAttentionConformance('HTTP', ({ deps }) => {
       const response =
         route.method === 'get'
           ? await app.request(
-              `${route.path}?${new URLSearchParams(typeof input.ref === 'string' ? { ref: input.ref } : {})}`
+              `${route.path}?${new URLSearchParams(Object.entries(input).map(([key, value]): [string, string] => [key, String(value)]))}`
             )
           : await app.request(route.path, {
               method: 'POST',

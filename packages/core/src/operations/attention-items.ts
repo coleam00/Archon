@@ -7,6 +7,7 @@
  */
 import { askIdOfRef, waitRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import {
+  attentionQueueItemVariants,
   isHeldByRun,
   leftByRun,
   readAttentionQueueItemByRef,
@@ -26,6 +27,7 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { z } from 'zod';
 import { itemAct } from './item-act';
 import { RunActionForbiddenError, type RunActor } from './run-authorization';
 import {
@@ -54,6 +56,38 @@ export interface AttentionItemDeps {
 
 type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>;
 
+const variants = attentionQueueItemVariants;
+
+/**
+ * The kinds of item that are open but take no answer: each closes by what its own kind names
+ * (its event, a new run, a waker, a drain, a resume or abandon), never by an answer. The one
+ * list of them: the answer's refusal, its schema and every surface's text derive from it.
+ */
+export const takesNoAnswerItemSchema = z.discriminatedUnion('kind', [
+  variants.usage_limit,
+  variants.stalled,
+  variants.unreadable,
+  variants.owner_lost,
+  variants.overdue_wait,
+  variants.stopped,
+  variants.run_failed,
+  variants.refused_start,
+  variants.preparation_lost,
+  variants.unreadable_start,
+  variants.usage_limited_start,
+  variants.no_waker,
+]);
+export type TakesNoAnswerItem = z.infer<typeof takesNoAnswerItemSchema>;
+
+const TAKES_NO_ANSWER_KINDS: ReadonlySet<string> = new Set(
+  takesNoAnswerItemSchema.options.map(option => option.shape.kind.value)
+);
+
+/** Whether `item` is open but takes no answer. */
+export function takesNoAnswer(item: AttentionQueueItem): item is TakesNoAnswerItem {
+  return TAKES_NO_ANSWER_KINDS.has(item.kind);
+}
+
 /** What became of an answer to the item a ref names. */
 export type AttentionItemAnswerResult =
   /** Nothing the actor may answer has this ref: no such item, or one they may not answer. */
@@ -62,24 +96,7 @@ export type AttentionItemAnswerResult =
   | { kind: 'none'; closedAs?: ItemAskClosure }
   /** The pause the ref named is over; its run now holds `item`. */
   | { kind: 'moved'; item: AttentionQueueItem }
-  | {
-      kind: 'takes_no_answer';
-      item: Extract<
-        AttentionQueueItem,
-        {
-          kind:
-            | 'usage_limit'
-            | 'stalled'
-            | 'unreadable'
-            | 'owner_lost'
-            | 'overdue_wait'
-            | 'stopped'
-            | 'run_failed'
-            | 'no_waker'
-            | 'unread_trigger_files';
-        }
-      >;
-    }
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
   /**
    * A gate takes one of its decisions and has no recommendation to accept; an answered ask
    * keeps its answer, so a different one is refused.
@@ -147,16 +164,31 @@ export async function answerPermission(
 }
 
 /**
+ * Whether `item` is a start that never became a run: refused, lost in preparation, unreadable,
+ * or held by a usage limit. No run holds or left it, so no run's rule can hide it.
+ */
+function isStartWithoutRun(item: AttentionQueueItem): boolean {
+  return (
+    !isHeldByRun(item) &&
+    leftByRun(item) === undefined &&
+    item.kind !== 'attention' &&
+    item.kind !== 'no_waker'
+  );
+}
+
+/**
  * `item` as `actor` may see it, with the run whose rule lets them, or undefined when they may
  * see none of it. The install's `no_waker` item names other users' runs too, so it keeps only
- * the continuations whose run the actor may act on; any other item is seen whole by whoever
- * may answer it.
+ * the continuations whose run the actor may act on. A start that never became a run is seen
+ * by whoever sees the queue, and takes no answer. Any other item, an ask whose run is gone
+ * included, is seen whole by whoever may answer it.
  */
 export async function visibleAttentionItem(
   deps: AttentionItemDeps,
   item: AttentionQueueItem,
   actor: RunActor
-): Promise<{ item: AttentionQueueItem; run: WorkflowRun } | undefined> {
+): Promise<{ item: AttentionQueueItem; run?: WorkflowRun } | undefined> {
+  if (isStartWithoutRun(item)) return { item };
   if (item.kind !== 'no_waker') {
     const permission = await answerPermission(deps, item, actor);
     return permission.kind === 'allowed' ? { item, run: permission.run } : undefined;
@@ -212,25 +244,13 @@ export async function answerAttentionItem(
   const visible = await visibleAttentionItem(deps, read.item, actor);
   if (visible === undefined) return { kind: 'unknown' };
   const { item, run: holder } = visible;
-  // An overdue wait is closed by its event, a new run of its workflow, or a withdrawal;
-  // a stopped item by any new run on the item; a failed run that stopped no item by a later run
-  // of its workflow, its resume or its abandon; due continuations by a waker passing.
-  if (
-    item.kind === 'overdue_wait' ||
-    item.kind === 'stopped' ||
-    item.kind === 'run_failed' ||
-    item.kind === 'no_waker'
-  )
-    return { kind: 'takes_no_answer', item };
-  if (!isHeldByRun(item)) return { kind: 'unknown' };
+  // An ask is answered by its id above, so an item no run holds here takes no answer.
+  if (!isHeldByRun(item))
+    return takesNoAnswer(item) ? { kind: 'takes_no_answer', item } : { kind: 'unknown' };
   if (read.kind === 'moved') return read;
-  if (
-    item.kind === 'usage_limit' ||
-    item.kind === 'stalled' ||
-    item.kind === 'unreadable' ||
-    item.kind === 'owner_lost'
-  )
-    return { kind: 'takes_no_answer', item };
+  if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
+  // A held item is visible only through its run's rule, which hands that run back.
+  if (holder === undefined) return { kind: 'unknown' };
   try {
     return await answerHeldItem(deps, item, holder, answer, actor, via);
   } catch (error) {
@@ -372,6 +392,10 @@ async function answerAsk(
 export type AttentionItemWithdrawResult =
   /** Nothing the actor may withdraw has this ref. */
   | { kind: 'unknown' }
+  /** The item is no longer open. */
+  | { kind: 'none' }
+  /** The item is open and takes no answer, so nothing withdraws it either; `item` says what does. */
+  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
   /** Only an ask or the waits a completed run left can be withdrawn. */
   | { kind: 'not_an_ask' }
   /** The ask was answered or replaced, or the waits met or replaced; that close stands. */
@@ -403,7 +427,7 @@ export async function withdrawAttentionItem(
   const waitingRunId = waitRunIdOfRef(ref);
   if (waitingRunId !== undefined) return withdrawWaits(deps, waitingRunId, actor);
   const askId = askIdOfRef(ref);
-  if (askId === undefined) return { kind: 'not_an_ask' };
+  if (askId === undefined) return withdrawOther(deps, ref, actor);
   const found = await answerableAsk(deps, askId, actor);
   if (found === undefined) return { kind: 'unknown' };
   const result = await deps.queue.store.withdrawItemAsk({
@@ -428,6 +452,20 @@ export async function withdrawAttentionItem(
         closedAs: result.ask.closed?.as === 'answered' ? 'answered' : 'replaced',
       };
   }
+}
+
+/** What withdrawing a ref that names neither an ask nor waits meets: it is read as `get` reads it. */
+async function withdrawOther(
+  deps: AttentionItemDeps,
+  ref: string,
+  actor: RunActor
+): Promise<AttentionItemWithdrawResult> {
+  const read = await readAttentionItem(deps, ref, actor);
+  if (read.kind === 'unknown') return read;
+  if (read.kind === 'none') return { kind: 'none' };
+  return takesNoAnswer(read.item)
+    ? { kind: 'takes_no_answer', item: read.item }
+    : { kind: 'not_an_ask' };
 }
 
 async function withdrawWaits(

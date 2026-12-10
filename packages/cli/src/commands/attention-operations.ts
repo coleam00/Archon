@@ -47,13 +47,8 @@ export const ATTENTION_REFUSAL_EXIT = {
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type AttentionCommandFlags = Record<string, unknown>;
 
-/** How one operation reads as a CLI command. */
+/** How one operation's result reads as CLI text; its flags are its `ATTENTION_COMMAND_ROUTES` entry. */
 interface AttentionCommand<Result> {
-  /**
-   * The operation's input from its own flags, or undefined when none of them is given.
-   * Validated by the operation's input schema, not here.
-   */
-  fromFlags(flags: AttentionCommandFlags): Record<string, unknown> | undefined;
   /** What the command prints without `--json`. */
   text(result: Result, store: AnswerStore): Promise<string>;
 }
@@ -76,7 +71,7 @@ export function settlementText(
 }
 
 /**
- * What each attention operation reads from its command's flags and prints. Typed over the
+ * What each attention operation prints. Typed over the
  * whole table, so an operation with no entry fails the type-check here; how the CLI reaches
  * each one is `ATTENTION_COMMAND_ROUTES`.
  */
@@ -84,20 +79,9 @@ export const ATTENTION_OPERATION_COMMANDS: {
   [Name in AttentionOperationName]: CommandOf<(typeof attentionOperations)[Name]>;
 } = {
   get: {
-    fromFlags: flags => (flags.ref === undefined ? undefined : { ref: flags.ref }),
     text: async result => attentionItemLines(result.item, 'full').join('\n'),
   },
   answer: {
-    fromFlags: flags => {
-      if (['ref', 'choose', 'recommended', 'text'].every(flag => flags[flag] === undefined))
-        return undefined;
-      return {
-        ref: flags.ref,
-        ...(flags.choose === undefined ? {} : { choose: flags.choose }),
-        ...(flags.recommended === true ? { recommended: true } : {}),
-        ...(flags.text === undefined ? {} : { text: flags.text }),
-      };
-    },
     text: async (result, store) => {
       if (result.answered === 'ask')
         return result.unchanged
@@ -112,7 +96,6 @@ export const ATTENTION_OPERATION_COMMANDS: {
     },
   },
   withdraw: {
-    fromFlags: flags => (flags.ref === undefined ? undefined : { ref: flags.ref }),
     text: async (result, store) =>
       result.unchanged
         ? `${result.ref} was already withdrawn; nothing changed.`
@@ -120,12 +103,15 @@ export const ATTENTION_OPERATION_COMMANDS: {
   },
 };
 
-/** The operation's input: its own flags, or `--data-file`, never both. */
-async function readInput(
-  command: { fromFlags(flags: AttentionCommandFlags): Record<string, unknown> | undefined },
-  flags: AttentionCommandFlags
-): Promise<unknown> {
-  const fromFlags = command.fromFlags(flags);
+/**
+ * The operation's input: its input flags, each filling the key it is named for, or
+ * `--data-file`, never both. Undefined when neither is given. The operation's input schema
+ * validates it, not this.
+ */
+async function readInput(input: readonly string[], flags: AttentionCommandFlags): Promise<unknown> {
+  const given = input.filter(key => flags[key] !== undefined);
+  const fromFlags =
+    given.length === 0 ? undefined : Object.fromEntries(given.map(key => [key, flags[key]]));
   const dataFile = string(flags['data-file']);
   if (dataFile === undefined) return fromFlags;
   if (fromFlags !== undefined)
@@ -249,7 +235,13 @@ async function checkoutRecovery(
 /** Print a refusal and return its exit code. */
 async function printRefusal(refusal: AttentionRefusal, json: boolean | undefined): Promise<number> {
   if (json) await writeJsonLine({ ok: false, refusal });
-  else console.error(`Error: ${refusal.message}`);
+  else
+    console.error(
+      // An item that takes no answer says what does move it.
+      refusal.code === 'takes_no_answer'
+        ? [`Error: ${refusal.message}`, ...attentionItemLines(refusal.item, 'full')].join('\n')
+        : `Error: ${refusal.message}`
+    );
   return ATTENTION_REFUSAL_EXIT[refusal.code];
 }
 
@@ -260,15 +252,15 @@ async function execute<Input, Result, Code extends AttentionRefusalCode>(
   deps: AttentionCommandDeps,
   operation: AttentionOperation<string, Input, Result, Code>,
   command: AttentionCommand<Result>,
-  usage: string,
+  route: { input: readonly string[]; usage: string },
   flags: AttentionCommandFlags,
   json: boolean | undefined,
   env: NodeJS.ProcessEnv
 ): Promise<number> {
   let raw: unknown;
   try {
-    raw = await readInput(command, flags);
-    if (raw === undefined) throw new UsageError(usage);
+    raw = await readInput(route.input, flags);
+    if (raw === undefined) throw new UsageError(route.usage);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     if (json) await writeJsonLine({ ok: false, error: error.message });
@@ -297,15 +289,15 @@ export async function runAttentionCommand(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<number> {
   const commands = ATTENTION_OPERATION_COMMANDS;
-  const { usage } = ATTENTION_COMMAND_ROUTES[name];
+  const route = ATTENTION_COMMAND_ROUTES[name];
   const { get, answer, withdraw } = attentionOperations;
   switch (name) {
     case 'get':
-      return execute(deps, get, commands.get, usage, flags, json, env);
+      return execute(deps, get, commands.get, route, flags, json, env);
     case 'answer':
-      return execute(deps, answer, commands.answer, usage, flags, json, env);
+      return execute(deps, answer, commands.answer, route, flags, json, env);
     case 'withdraw':
-      return execute(deps, withdraw, commands.withdraw, usage, flags, json, env);
+      return execute(deps, withdraw, commands.withdraw, route, flags, json, env);
   }
 }
 

@@ -143,6 +143,55 @@ export function runAttentionConformance(
       return item.ref;
     }
 
+    /**
+     * The ref of a start that a fire wrote and its preparation refused: an item on its own,
+     * with no run behind it.
+     */
+    async function refusedStart(): Promise<string> {
+      items += 1;
+      const receiptId = crypto.randomUUID();
+      await host.store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'source',
+          deliveryId: null,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: null,
+          itemKey: `issue-${String(items)}`,
+        },
+        outcome: 'matched',
+        bindings: [
+          {
+            bindingId: 'build',
+            bindingRevision: null,
+            hostId: 'host',
+            runAsUserId: 'operator',
+            resource: 'pool',
+            capacity: 1,
+            overlap: 'queue',
+            launch: {
+              cwd: home,
+              workflowName: 'build',
+              inputs: {},
+              isolation: { kind: 'in-place' },
+            },
+          },
+        ],
+      });
+      const identity = { receiptId, bindingId: 'build', ownerId: crypto.randomUUID() };
+      if (!(await host.store.claimStartBindingPreparation(identity)))
+        throw new Error('the start was not claimed');
+      await host.store.failStartBindingPreparation({
+        ...identity,
+        error: 'launch_preparation_failed',
+        retryable: false,
+        refusal: 'no_default_provider',
+      });
+      return `refused:${receiptId}:build`;
+    }
+
     const asked = (ref: string) => expect.objectContaining({ ref, message: ASK.question });
 
     // The message is prose for whoever reads it, so only its presence is compared.
@@ -271,6 +320,11 @@ export function runAttentionConformance(
       );
       expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
       expect(await call('withdraw', { ref: '' })).toEqual(refused('input_invalid'));
+      // A misspelt key is refused, not dropped: the answer would lose its text.
+      expect(await call('answer', { ref, choose: ['keep'], txt: 'why' })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('get', { ref, extra: true })).toEqual(refused('input_invalid'));
       expect(await call('get', { ref })).toMatchObject({ ok: true });
     });
 
@@ -326,6 +380,16 @@ export function runAttentionConformance(
           );
         }
       );
+    });
+
+    test('a refused start no run holds reads, and refuses an answer or a withdrawal', async () => {
+      const ref = await refusedStart();
+      const item = expect.objectContaining({ ref, kind: 'refused_start' });
+      expect(await call('get', { ref })).toEqual({ ok: true, result: { item } });
+      expect(await call('answer', { ref, recommended: true })).toEqual(
+        refused('takes_no_answer', { item })
+      );
+      expect(await call('withdraw', { ref })).toEqual(refused('takes_no_answer', { item }));
     });
 
     test('a ref that names nothing is unknown to every operation', async () => {

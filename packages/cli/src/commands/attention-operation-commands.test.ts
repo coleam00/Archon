@@ -46,6 +46,8 @@ test.each([
   [['workflow', 'answer', '--ref', 'ask:a1', '--withdraw', 'ask:a2'], '--withdraw'],
   [['workflow', 'attention', '--ref', 'ask:a1', '--all'], '--all'],
   [['workflow', 'answer', '--ref', 'ask:a1', '--occurrence', 'p1'], '--occurrence'],
+  // A ref is read across the install: a project scope would be silently ignored.
+  [['workflow', 'withdraw', '--ref', 'ask:a1', '--chat-project-id', 'p1'], '--chat-project-id'],
 ])('%p is refused for %s, and no operation runs', async (argv, flag) => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-attention-commands-')));
   const runs = names.map(name => spyOn(attentionOperations[name], 'run'));

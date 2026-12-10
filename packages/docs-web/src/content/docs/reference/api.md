@@ -601,7 +601,7 @@ the attention operations `archon workflow attention --ref`, `workflow answer --r
 `workflow withdraw` call. A refusal answers `{ error, refusal: { code, message, ... } }`, with
 the same `refusal` the CLI prints ([codes](/reference/cli/#answering-by-ref)): 404 for
 `unknown_ref`; 409 for `item_closed`, `item_moved`, `takes_no_answer`, `not_withdrawable` and
-`already_answered`; 400 for `answer_invalid` and `input_invalid` (a query or body the operation's schema refuses, answered as a refusal like any other).
+`already_answered`; 400 for `answer_invalid` and `input_invalid` (a query or body the operation's schema refuses, a key it does not take included, answered as a refusal like any other).
 
 List and count responses add a `degraded` array when a paused row or a descendant needed
 to project its attention item cannot be read:

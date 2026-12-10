@@ -1623,7 +1623,9 @@ mean its block has cleared. An unknown run id prints `error: "not_found"` and
 exits `1`. The item shape is described in the [Operate page](/getting-started/operate/#queue-items).
 
 `--ref <ref>` reads the open item the queue lists under that ref, from any directory, held to
-the rule an answer is: an item the caller may not answer reads as unknown. It is the `get`
+the rule an answer is: an item the caller may not answer reads as unknown. A start no run holds
+(refused, lost in preparation, unreadable, or held by a usage limit) has no run whose rule could
+hide it, so whoever sees the queue reads it; it takes no answer. It is the `get`
 attention operation, so it prints and exits as [answering by ref](#answering-by-ref) does:
 `{ ok: true, item }`, or a refusal with exit `2`: `unknown_ref`, `item_closed` (with
 `closedAs` for an ask: `answered`, `withdrawn` or `replaced`) or `item_moved` (the pause the
@@ -2287,16 +2289,17 @@ on `code`, never on `message`:
 | `unknown_ref` | Nothing the caller may see has the ref |
 | `item_closed` | The item is no longer open; `closedAs` (`answered`, `withdrawn`, `replaced`, `met`) says how, when the store records it |
 | `item_moved` | The pause the ref named is over; `movedTo` is the ref of what its run asks now |
-| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop); `item` is the item, with what does |
+| `takes_no_answer` | The item is open but no answer moves it (a stall, an overdue wait, a stop, or a start no run holds, such as a refused start); `item` is the item, with what does. The text prints the item's lines |
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
 | `already_answered` | The ask was answered differently; that answer stands |
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
-| `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together or an empty `ref` |
+| `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together, an empty `ref`, or a key the operation does not take (a misspelt `text` is refused, not dropped) |
 
 Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
 flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
 attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
-`--verbose`; `--chat-project-id` is refused, since project scope on refs is not enforced yet).
+`--verbose`; `--chat-project-id` is refused, since a ref names one item across the install and
+project scope on refs comes in a later change).
 It is also a failure of Archon's own. The HTTP
 equivalents are `GET /api/attention/item`, `POST /api/attention/answer` and
 `POST /api/attention/withdraw`, which answer the same refusal with an HTTP status.
@@ -2324,7 +2327,9 @@ echo '{"ref":"ask:<id>"}' | archon workflow withdraw --data-file - --json
 as [answering by ref](#answering-by-ref) does. Withdrawing what is
 already withdrawn exits `0` with `unchanged: true`. A refusal exits `2` with
 `{ ok: false, refusal }`: `unknown_ref`, `item_closed` (an ask answered or replaced, or waits
-already met or replaced, with `closedAs`) or `not_withdrawable` (any other item). The HTTP
+already met or replaced, with `closedAs`), `takes_no_answer` (an open item no answer moves,
+such as a stall or a refused start, with the item and what does move it) or `not_withdrawable`
+(any other item, such as a paused gate). The HTTP
 equivalent is `POST /api/attention/withdraw`.
 
 ### `workflow approve`

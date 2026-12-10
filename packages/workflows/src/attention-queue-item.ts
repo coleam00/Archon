@@ -359,25 +359,6 @@ const unreadTriggerFilesItemSchema = z
   })
   .meta({ id: 'AttentionQueueUnreadTriggerFilesItem' });
 
-/** Each kind of item, by its `kind`, for a schema that admits only some of them. */
-export const attentionQueueItemVariants = {
-  attention: attentionItemSchema,
-  awaiting_response: awaitingResponseItemSchema,
-  usage_limit: usageLimitItemSchema,
-  stalled: stalledItemSchema,
-  unreadable: unreadableItemSchema,
-  owner_lost: ownerLostItemSchema,
-  overdue_wait: overdueWaitItemSchema,
-  stopped: stoppedItemSchema,
-  run_failed: runFailedItemSchema,
-  refused_start: refusedStartItemSchema,
-  preparation_lost: preparationLostItemSchema,
-  unreadable_start: unreadableStartItemSchema,
-  usage_limited_start: usageLimitedStartItemSchema,
-  no_waker: noWakerItemSchema,
-  unread_trigger_files: unreadTriggerFilesItemSchema,
-};
-
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
  * `answer`; `awaiting_response` is a gate, answered by ref with one of its `decisions`;
@@ -440,3 +421,28 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
 /** Named, so every API schema that holds an item refers to one component. */
 export const attentionQueueItemSchema = attentionQueueItemKinds.meta({ id: 'AttentionQueueItem' });
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
+
+/**
+ * Each kind of item, by its `kind`, for a schema that admits only some of them. Checked
+ * against the union above: a kind missing here, one the union lacks, or a schema under the
+ * wrong kind fails the type-check.
+ */
+export const attentionQueueItemVariants = {
+  attention: attentionItemSchema,
+  awaiting_response: awaitingResponseItemSchema,
+  usage_limit: usageLimitItemSchema,
+  stalled: stalledItemSchema,
+  unreadable: unreadableItemSchema,
+  owner_lost: ownerLostItemSchema,
+  overdue_wait: overdueWaitItemSchema,
+  stopped: stoppedItemSchema,
+  run_failed: runFailedItemSchema,
+  refused_start: refusedStartItemSchema,
+  preparation_lost: preparationLostItemSchema,
+  unreadable_start: unreadableStartItemSchema,
+  usage_limited_start: usageLimitedStartItemSchema,
+  no_waker: noWakerItemSchema,
+  unread_trigger_files: unreadTriggerFilesItemSchema,
+} satisfies {
+  [Kind in AttentionQueueItem['kind']]: z.ZodType<Extract<AttentionQueueItem, { kind: Kind }>>;
+};

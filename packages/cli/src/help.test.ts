@@ -8,7 +8,7 @@ import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts
 import { formatSpecLine, helpEntries, renderHelp, renderHelpFor } from './help';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { cliArgOptions } from './args';
-import { orderedFlags } from './help-table/options';
+import { flagNameOf, orderedFlags } from './help-table/options';
 import { attachmentCommands } from './attachment-commands';
 
 const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
@@ -67,7 +67,7 @@ it('renders every scopedFlags entry in its own scoped --help Options block', () 
 
 it('advertises only flags the strict parser accepts', () => {
   for (const { spec } of orderedFlags) {
-    const name = spec.slice(2).split(/[ ,<]/)[0];
+    const name = flagNameOf(spec);
     expect(cliArgOptions[name], `${spec} is missing from cliArgOptions`).toBeDefined();
   }
 });
@@ -649,7 +649,8 @@ Commands:
   help                       Show this help message
 
 Options:
-  --chat-project-id <id>     Confine chat workflow commands to a registered project ID
+  --chat-project-id <id>     Confine chat workflow commands to a registered project ID; refused by the ref commands
+                             (attention --ref, answer --ref, withdraw), which read a ref across the install
   --cwd <path>               Override working directory (default: current directory)
   --project <id|name>        Bind to a registered repository (see project list). Definitions come from the base branch
                              with --cwd's uncommitted changes on top; isolated execution uses the registered checkout.
