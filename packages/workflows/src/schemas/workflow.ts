@@ -27,22 +27,6 @@ import { workflowDisplaySchema } from './display';
 // Shared enum schemas
 // ---------------------------------------------------------------------------
 
-/**
- * DEPRECATED (#2556). The Codex-only spelling of reasoning depth.
- *
- * This is an ACCEPTED-INPUT alias only: the loader translates
- * `modelReasoningEffort:` into `effort:` and never emits it, so a
- * `WorkflowDefinition` produced by `parseWorkflow` never carries the field.
- * It stays on the schema so `KNOWN_WORKFLOW_KEYS` still recognises it — dropping
- * it would turn an author's deprecated-but-valid line into an "unknown key"
- * warning and silently discard the value instead of honouring it.
- *
- * It derives from the shared ladder while the deprecated field remains accepted.
- */
-export const modelReasoningEffortSchema = effortLevelSchema;
-
-export type ModelReasoningEffort = z.infer<typeof modelReasoningEffortSchema>;
-
 export const webSearchModeSchema = z.enum(['disabled', 'cached', 'live']);
 
 /**
@@ -214,7 +198,6 @@ export const workflowBaseSchema = z.object({
   description: z.string().min(1),
   provider: z.string().trim().min(1).optional(),
   model: modelRefSchema.optional(),
-  modelReasoningEffort: modelReasoningEffortSchema.optional(),
   webSearchMode: webSearchModeSchema.optional(),
   effort: effortLevelSchema.optional(),
   fallbackModel: z.string().min(1).optional(),

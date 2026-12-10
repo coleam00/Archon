@@ -136,7 +136,7 @@ describe('validateWorkflowResources — command nodes', () => {
     const workflow = makeTestWorkflow({
       name: 'test',
       nodes: [
-        { id: 'repeat', loop: { command: 'turn', until: 'DONE', max_iterations: 1 } },
+        { id: 'repeat', loop: { command: 'turn', until_bash: 'true', max_iterations: 1 } },
         { id: 'ship', command: publish },
       ],
     });
@@ -407,7 +407,7 @@ describe('validateWorkflowResources — loop.command', () => {
       kind: 'loop',
       loop: {
         command: loopCommand,
-        until: 'DONE',
+        until_bash: 'true',
         max_iterations: 5,
         fresh_context: false,
       },
@@ -646,7 +646,7 @@ nodes:
         id: 'group',
         mcp: mcpPath,
         loop_group: {
-          until: 'DONE',
+          until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
         },
@@ -894,7 +894,7 @@ describe('scriptRuntimesOf', () => {
         {
           id: 'group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'py', script: 'print(1)', runtime: 'uv' }],
           },
@@ -1154,7 +1154,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
         prompt: 'produce output',
         kind: 'loop',
         loop: {
-          until: 'DONE',
           until_bash: "status='$emit.output.status'",
         },
       } as unknown as DagNode,
@@ -1288,7 +1287,7 @@ describe('validateWorkflowResources — skills search roots', () => {
           id: 'group',
           skills: ['my-skill'],
           loop_group: {
-            until: 'DONE',
+            until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
           },
@@ -2616,7 +2615,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     const issues = await validate(
       [
         { id: 'top', prompt: 'Write.', model: '@stateless' },
-        { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: [body] } },
+        { id: 'group', loop_group: { until_bash: 'true', max_iterations: 2, nodes: [body] } },
       ],
       { persist_sessions: true }
     );
@@ -2679,7 +2678,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         `  - id: ${id}`,
         `    provider: ${provider}`,
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
         '        - id: inc',
@@ -2842,7 +2841,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
           '    depends_on: [a]',
           '    model: large',
           '    loop_group:',
-          '      until: DONE',
+          '      until_bash: "true"',
           '      max_iterations: 1',
           '      nodes:',
           '        - id: b',
@@ -2863,7 +2862,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       const group = (id: string, model: string) => [
         `  - id: ${id}`,
         '    loop_group:',
-        '      until: DONE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
         '        - id: s',

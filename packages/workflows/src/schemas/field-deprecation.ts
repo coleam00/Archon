@@ -7,18 +7,13 @@ export type LegacyPauseShape =
   | 'capture_response'
   | 'interactive_loop';
 
-export type FieldDeprecation = { readonly since: string } & (
-  | {
-      readonly kind: 'legacy_pause';
-      readonly shape: LegacyPauseShape;
-      readonly subject: (path: readonly string[]) => string;
-      readonly replacement: string;
-    }
-  | {
-      readonly kind: 'prose_until';
-      readonly replacement: Readonly<Record<'loop' | 'loop_group', string>>;
-    }
-);
+export interface FieldDeprecation {
+  readonly since: string;
+  readonly kind: 'legacy_pause';
+  readonly shape: LegacyPauseShape;
+  readonly subject: (path: readonly string[]) => string;
+  readonly replacement: string;
+}
 
 const deprecations = z.registry<FieldDeprecation>();
 
@@ -51,17 +46,12 @@ export function deprecatedFields(
   while (true) {
     const metadata = deprecations.get(current);
     if (metadata !== undefined && !found) {
-      const replacement = deprecationReplacement(metadata, path);
-      const subject =
-        metadata.kind === 'prose_until'
-          ? `the prose '${path.join('.')}' completion signal is deprecated.`
-          : metadata.subject(path);
       fields.push({
         path,
         schema: current,
         metadata,
-        replacement,
-        message: `${subject} ${replacement}`,
+        replacement: metadata.replacement,
+        message: `${metadata.subject(path)} ${metadata.replacement}`,
       });
       found = true;
     }
@@ -75,16 +65,4 @@ export function deprecatedFields(
     }
   }
   return fields;
-}
-
-export function deprecationReplacement(
-  metadata: FieldDeprecation,
-  path: readonly string[]
-): string {
-  if (metadata.kind === 'legacy_pause') return metadata.replacement;
-  const owner = path[0];
-  if (owner !== 'loop' && owner !== 'loop_group') {
-    throw new Error('Prose-until deprecation requires a loop owner');
-  }
-  return metadata.replacement[owner];
 }

@@ -627,9 +627,7 @@ its run id:
   as `store_key` in its `workflow_source` metadata. A run captured before the store existed
   holds its own copy.
 
-Deleting a run removes all three, through `archon workflow cleanup <days>` or
-[`DELETE /api/workflows/runs/{runId}`](/reference/api/), which returns any path it left in
-`files.failed`. [Run-file retention](/reference/configuration/#run-file-retention) removes
+Deleting a run removes all three, through `archon workflow cleanup <days>`. [Run-file retention](/reference/configuration/#run-file-retention) removes
 all three from runs that ended more than `retention.days` days ago (default 14) and keeps
 the row:
 `archon serve` and `archon workflow wake --watch` run it every `CLEANUP_INTERVAL_HOURS`,

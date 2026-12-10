@@ -10,7 +10,6 @@ import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SignalWorkflowWaitRequest } from '../schemas/workflow-run';
-import type { RunFilesReport } from '../services/cleanup/run-files';
 import type { RunActor, RunAction } from './run-authorization';
 import { createOperationContext, type WorkflowOperationsDeps } from './workflow/context';
 import type { GateAnswerOrigin } from './workflow/answer-admission';
@@ -36,7 +35,6 @@ import { cancelWorkflow, type CancelWorkflowResult } from './workflow/cancel';
 import { pauseWorkflow, type PauseWorkflowResult } from './workflow/pause';
 import type { AbandonOwnerOutcome, AbandonWorkflowResult } from './workflow/teardown';
 import {
-  deleteWorkflowRun,
   getWorkflowStatus,
   resetWorkflowNodeSessions,
   resumeWorkflow,
@@ -98,8 +96,6 @@ export interface WorkflowOperations {
     request: SignalWorkflowWaitRequest,
     actor: RunActor
   ) => Promise<{ signaled: boolean }>;
-  /** Deletes the row, then removes the run's files; the report names any it left. */
-  deleteWorkflowRun: (runId: string, actor: RunActor) => Promise<RunFilesReport>;
   /** Active runs; `every` drops the dashboard bound for a read whose answer must be complete. */
   getWorkflowStatus: (options?: {
     codebaseId?: string;
@@ -165,7 +161,6 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     getWorkflowStatus: options => getWorkflowStatus(ctx, options),
     assertRunActionAllowed: ctx.assertMayAct,
     signalWorkflowWait: (runId, request, actor) => signalWorkflowWait(ctx, runId, request, actor),
-    deleteWorkflowRun: (runId, actor) => deleteWorkflowRun(ctx, runId, actor),
     resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),

@@ -18,12 +18,9 @@ import {
 import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-run';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import {
-  TERMINAL_WORKFLOW_STATUSES,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { endTurnRequestSchema } from '@archon/workflows/end-turn-request';
-import { WorkflowRunDeleteRefusedError, checkedResumeCursor } from '@archon/workflows/store';
+import { checkedResumeCursor } from '@archon/workflows/store';
 import { installHasDistinctUsers } from '../auth';
 import {
   resumeWorkflowRunFromServer,
@@ -44,7 +41,6 @@ import {
   resetWorkflowNodeSessionsQuerySchema,
   resetWorkflowNodeSessionsResponseSchema,
   workflowRunActionResponseSchema,
-  deleteWorkflowRunResponseSchema,
 } from './schemas/workflow.schemas';
 import {
   RESUME_REFUSAL_STATUS,
@@ -188,24 +184,6 @@ const abandonWorkflowRunRoute = createRoute({
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
     409: jsonError('Abandonment or worktree release refused; inspect the reported reason'),
-    500: jsonError('Server error'),
-  },
-});
-
-const deleteWorkflowRunRoute = createRoute({
-  method: 'delete',
-  path: '/api/workflows/runs/{runId}',
-  tags: ['Workflows'],
-  summary: 'Delete a workflow run, its events and its files',
-  request: { params: z.object({ runId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: deleteWorkflowRunResponseSchema } },
-      description: 'Deleted; files lists any of its paths still on disk',
-    },
-    400: jsonError('Bad request'),
-    403: jsonError('Run action forbidden'),
-    404: jsonError('Not found'),
     500: jsonError('Server error'),
   },
 });
@@ -428,46 +406,10 @@ export function registerRunControlRoutes(
 
 export function registerRunCleanupRoutes(
   app: OpenAPIHono,
-  operations: Pick<
-    WorkflowOperations,
-    'assertRunActionAllowed' | 'deleteWorkflowRun' | 'resetWorkflowNodeSessions'
-  >
+  operations: Pick<WorkflowOperations, 'resetWorkflowNodeSessions'>
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
-  const { assertRunActionAllowed, deleteWorkflowRun, resetWorkflowNodeSessions } = operations;
-
-  // DELETE /api/workflows/runs/:runId - Delete a workflow run
-  registerOpenApiRoute(deleteWorkflowRunRoute, async c => {
-    const runId = c.req.param('runId') ?? '';
-    try {
-      const authorized = await authorizeRunAction(c, runId, 'delete', assertRunActionAllowed);
-      if (authorized instanceof Response) return authorized;
-      const { run, actor } = authorized;
-      if (!TERMINAL_WORKFLOW_STATUSES.includes(run.status)) {
-        return apiError(
-          c,
-          400,
-          `Cannot delete workflow in '${run.status}' status — cancel it first`
-        );
-      }
-      const files = await deleteWorkflowRun(runId, actor);
-      const failed = files.failed.length;
-      const message =
-        failed === 0
-          ? `Deleted workflow run: ${run.workflow_name}`
-          : `Deleted workflow run: ${run.workflow_name}, but ${String(failed)} of its file path(s) could not be removed (see files.failed). Once the cause is fixed, archon workflow cleanup --orphans --yes removes them, once each is 6 hours past its last change.`;
-      return c.json({
-        success: true,
-        message,
-        files,
-      });
-    } catch (error) {
-      if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      if (error instanceof WorkflowRunDeleteRefusedError) return apiError(c, 400, error.message);
-      getLog().error({ err: error, runId }, 'api.workflow_run_delete_failed');
-      return apiError(c, 500, 'Failed to delete workflow run');
-    }
-  });
+  const { resetWorkflowNodeSessions } = operations;
 
   // DELETE /api/workflows/:name/node-sessions - Reset persisted per-node provider sessions
   registerOpenApiRoute(resetWorkflowNodeSessionsRoute, async c => {

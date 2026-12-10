@@ -58,7 +58,7 @@ describe('DAG output ref validation', () => {
             {
               id: 'refine',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'true',
                 max_iterations: 2,
                 nodes: [
                   {
@@ -147,7 +147,7 @@ description: Nested structured output from a prior iteration
 nodes:
   - id: refine
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: work
@@ -165,7 +165,7 @@ description: Prior iteration condition
 nodes:
   - id: refine
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 2
       nodes:
         - id: work
@@ -337,7 +337,7 @@ nodes:
         \`\`\`
         $other-node.output
         \`\`\`
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
 `,
       ['$other-node.output'],
@@ -473,7 +473,7 @@ ${producers}
   it('rejects it for a loop producer', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until: DONE\n      max_iterations: 3',
+        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until_bash: "true"\n      max_iterations: 3',
         "$refine.output == 'DONE'",
         'refine'
       )
@@ -488,7 +488,7 @@ ${producers}
   it('rejects it for a loop_group producer', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop_group:\n      until: DONE\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
+        '  - id: refine\n    loop_group:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
         "$refine.output == 'DONE'",
         'refine'
       )
@@ -510,7 +510,7 @@ ${producers}
         status:
           type: string
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: body
@@ -533,7 +533,7 @@ nodes:
   - id: refine
     depends_on: [analyze]
     loop_group:
-      until: DONE
+      until_bash: "true"
       max_iterations: 3
       nodes:
         - id: body
@@ -597,7 +597,7 @@ nodes:
           type: string
     loop:
       prompt: "Refine until done"
-      until: DONE
+      until_bash: "true"
       max_iterations: 3`,
       "$refine.output == 'DONE'",
       'refine',
@@ -815,7 +815,7 @@ ${bodyNodes}`);
 
   it('checks a loop command body', () => {
     const yaml = body(`  - id: l
-    loop: { command: hello, until: DONE, max_iterations: 2 }
+    loop: { command: hello, until_bash: "true", max_iterations: 2 }
 `);
     expect(check(yaml, { hello: 'Use $nosuch.output' })).toContain(
       "Node 'l' field 'loop.command hello.md' references unknown node '$nosuch.output'"

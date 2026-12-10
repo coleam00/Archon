@@ -29,7 +29,6 @@ import {
 } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
-import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
 import {
   describeSqlRunEventRetentionConformance,
   replyChunk,
@@ -434,7 +433,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);
-  describeSqlRunDeleteConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
@@ -933,25 +931,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       }
     }
   );
-  test('explicit deletion retains SQL feed payloads from an earlier cursor', async () => {
-    const harness = await makeHarness();
-    try {
-      const { store } = harness;
-      const run = await store.createWorkflowRun({ workflow_name: 'delete-feed', user_message: '' });
-      const head = await store.getWorkflowEventHead();
-      await store.cancelWorkflowRun(run.id);
-      const committed = await store.listWorkflowEvents(run.id);
-      const { deleteWorkflowRun } = await import('./workflows');
-      await deleteWorkflowRun(run.id);
-      expect(await store.getWorkflowRun(run.id)).toBeNull();
-      expect(await store.listWorkflowEvents(run.id)).toEqual([]);
-      expect(
-        (await store.readWorkflowEventsAfter(head, { limit: 1 })).events.map(row => row.event)
-      ).toEqual(committed);
-    } finally {
-      await harness.close();
-    }
-  });
   test('an event removed before commit retains final commit order in the archive', async () => {
     const harness = await makeHarness();
     try {

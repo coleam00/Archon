@@ -67,7 +67,7 @@ async function createHost(): Promise<WorkflowHost> {
     }),
     operations: createWorkflowOperations({
       getUserRole: async () => undefined,
-      store: { ...store, deleteWorkflowRun: unused },
+      store,
       hostStore: records,
       requestDetachedRunStop: unused,
       isRunOwnedByThisProcess: () => false,

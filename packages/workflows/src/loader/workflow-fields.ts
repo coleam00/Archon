@@ -485,62 +485,18 @@ export function parseWorkflowResource(raw: unknown): ParsedField<WorkflowResourc
 }
 
 /**
- * The workflow-level `effort:`, with the deprecated `modelReasoningEffort:` translated into it.
- *
- * `effort:` is a workflow-level fallback field, warn-and-drop like `modelReasoningEffort` /
- * `webSearchMode`. It is declared on `workflowBaseSchema` and consumed by the DAG executor's
- * `workflowLevelOptions` (the object literal at the top of `executeDagWorkflow`, reading
- * `workflow.effort` etc.) as a default that per-node options inherit when unset. Without this
- * parser, a workflow YAML that sets e.g. `effort: high` at the root would be dropped at load
- * and a node without its own `effort` would never inherit the workflow-level default.
- *
- * Deprecated by #2556: `modelReasoningEffort:` was a second, Codex-only
- * spelling of reasoning depth. It is TRANSLATED into `effort:` here rather
- * than carried onto the workflow, so nothing downstream ever sees it.
- *
- * Translating at load time (rather than honouring it at execution time) is
- * what makes the deprecation terminal instead of indefinite: `effort:` has a
- * node-level counterpart and `modelReasoningEffort:` does not, so any pass
- * that collapses workflow-level config onto nodes — #1764's Task 1 — can
- * handle the translated form and could never have handled the original.
- *
- * Every `modelReasoningEffort` value is a valid `effort` rung, so the
- * translation is total. When both are declared, `effort:` wins and the old
- * field is dropped: the loader cannot know which nodes resolve to Codex, so
- * preserving the old field's Codex-only precedence is not expressible here.
+ * The workflow-level `effort:`, warn-and-drop like `webSearchMode`. The DAG executor's
+ * `workflowLevelOptions` reads `workflow.effort` as the default a node without its own
+ * `effort` inherits.
  */
-export function resolveEffort(
-  raw: unknown,
-  modelReasoningEffort: EffortLevel | undefined,
-  workflowName: string,
-  filename: string,
-  warnings: string[]
-): EffortLevel | undefined {
-  const declaredEffort = parseOptionalField(
+export function parseWorkflowEffort(raw: unknown, filename: string): EffortLevel | undefined {
+  return parseOptionalField(
     raw,
     effortLevelSchema,
     filename,
     'invalid_workflow_effort_value_ignored',
     { valid: effortLevelSchema.options }
   );
-  const effort = declaredEffort ?? modelReasoningEffort;
-  if (modelReasoningEffort !== undefined) {
-    const message =
-      declaredEffort === undefined
-        ? `Workflow '${workflowName}': 'modelReasoningEffort: ${modelReasoningEffort}' is deprecated and ` +
-          `has been applied as 'effort: ${modelReasoningEffort}'. NOTE: 'effort:' applies to EVERY node ` +
-          'in this workflow, including non-Codex ones, where the old Codex-only field applied to none. ' +
-          "Set 'effort:' per node if only some nodes should reason that deeply."
-        : `Workflow '${workflowName}': 'modelReasoningEffort: ${modelReasoningEffort}' is deprecated and was ` +
-          `IGNORED because this workflow also declares 'effort: ${declaredEffort}', which now applies on ` +
-          "every provider including Codex. Delete the 'modelReasoningEffort:' line.";
-    warnings.push(message);
-    // Carry the prose, not just the payload, so the warning is legible on both
-    // channels: the log stream, and `parseWarnings` — which `executeWorkflow`
-    // persists verbatim as a `workflow_parse_warnings` event (#2213).
-    getLog().debug({ filename, warning: message }, 'workflow_model_reasoning_effort_deprecated');
-  }
-  return effort;
 }
 
 /**

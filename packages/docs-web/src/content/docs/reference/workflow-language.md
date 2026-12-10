@@ -83,7 +83,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Proj
 | `deprecated` | `{ message }` announces removal at every run start. See [Deprecating a workflow](#deprecating-a-workflow). |
 | `display` | What a person reads about the workflow, served by the pack graph (`GET /api/packs/{pack}/graph`, `archon pack graph`) and never read by the executor. `label` (required, up to 80 characters), `short` (up to 24), `blurb` (up to 300) and `story` (one sentence of up to 160, or `{ withChange, withoutChange }`, for a run whose outcome tells none). `outcomes` gives each value of the declared outcome (`returns.outcome`) an optional `label` and `story`. An ask option's words are its `label` in `returns.options`, not here. `phases` tells the workflow as numbered phases of cards (`{ title, text, icon, kind, covers }`, `covers` naming the steps by the ids their runs record). `marks` (`{ node, outcome, means }`), `results` (a name to a JSON pointer into the workflow's result) and `replaces` (a retired workflow whose runs a reader counts as this one's, with its own `loops`, `marks` and `results`) tell a reader how to read the workflow's runs. `icon`, `kind` and the names are slugs a reader gives its own meaning; `means` is `returns` (the run sent its item back) or `approves` (it passed it on). Words never stop a run: an unknown key is ignored, a malformed field is dropped, a missing or malformed `label` drops the whole block, and a field naming an outcome the workflow cannot end with or a step it does not have is dropped, each with a load warning; the workflow still loads and runs. `archon validate` warns on an in-flow stage of a pack, one of its steps, outcome values or asks-settled options with no words, and refuses a mark whose `means` is neither `returns` nor `approves` (in `marks` or a `replaces` entry's), a `results` pointer that does not reach a property the returns node's `output_format` declares, a `replaces` naming a workflow the pack still has, and a retired workflow that one stage or two name twice. |
 
-Some fields are retired. Workflow-level `interactive:` loads with a warning and has no effect. `modelReasoningEffort:` is applied as `effort:` with a warning. The old sequential `steps:` format fails to load, and so does `thinking:` on a workflow, node, tier or alias, with an error pointing at `effort:`. Workflow-level `evidence_policy:` also fails to load: it only checked that a file named `evidence.json` existed, so use a `bash:` or `script:` node that exits non-zero when a check must fail the run.
+Some fields are retired. Workflow-level `interactive:` loads with a warning and has no effect. The old sequential `steps:` format fails to load, and so do workflow-level `modelReasoningEffort:` and `thinking:` on a workflow, node, tier or alias, with an error pointing at `effort:`. Workflow-level `evidence_policy:` also fails to load: it only checked that a file named `evidence.json` existed, so use a `bash:` or `script:` node that exits non-zero when a check must fail the run.
 
 ### Execution order
 
@@ -999,8 +999,8 @@ nodes:
       max_attempts: 1
       delay_ms: 0            # No wait for ordinary transient failures
     loop:
-      prompt: "Finish the task and output <promise>DONE</promise>"
-      until: DONE
+      prompt: "Finish the task"
+      until_bash: "bun run test"
       max_iterations: 5
 
   - id: deploy               # bash/script only retry when retry: is set
@@ -2733,7 +2733,7 @@ An included workflow's outcome declaration never becomes the composer's outcome,
 The run row carries two columns. `completed_outcome` holds the outcome of both forms, and is the
 one to read: when it is set, the run is over. `outcome` holds `succeeded` or `failed` for the
 boolean form only, for readers that predate `completed_outcome`; both are written by the same
-write. The REST run list, detail, by-worker, and dashboard JSON expose both beside `status`.
+write. The REST run list, detail, and dashboard JSON expose both beside `status`.
 CLI, console, chat, and adapter result surfaces show a non-null outcome separately from
 execution status. A foreground CLI execution handoff reports only its observed status, omitting
 the outcome and usage; its zero exit does not prove completion. Use `archon workflow wait <run-id>`
@@ -4562,7 +4562,7 @@ Archon keeps no allow-list of literal model ids. The provider's API decides at r
 
 `webSearchMode:` controls Codex's built-in web-search tool: `disabled` (the default), `cached` or `live`. It is not a network switch; Codex nodes always run with network access, so `disabled` stops Codex from searching, not from reaching the network. It is workflow level only, and on a node that resolves to another provider it warns and does nothing.
 
-Workflow-level `modelReasoningEffort:` is deprecated. The loader applies it as `effort:` and warns; if both are declared, `effort:` wins. `assistants.codex.modelReasoningEffort` in `.archon/config.yaml` is a different setting and is not deprecated.
+Workflow-level `modelReasoningEffort:` has been removed: a workflow that sets it fails to load with an error pointing at `effort:`. `assistants.codex.modelReasoningEffort` in `.archon/config.yaml` is a different setting and stays.
 
 ### Web Execution Mode
 
@@ -4641,9 +4641,7 @@ These fields remain accepted during their compatibility window. They keep their 
 <!-- node-deprecations:start -->
 | Field | Deprecated since | Replacement |
 | --- | --- | --- |
-| `loop.until` | 0.10.0 | `the prose 'loop.until' completion signal is deprecated. Declare 'loop.until_bash' (deterministic check) or 'loop.until_field' (a declared boolean in output_format) instead (#2707 step 3). While supported, emit legacy signals as '<promise>SIGNAL</promise>' or a final standalone signal line.` |
 | `loop.interactive` | 0.10.0 | `'loop.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'.` |
-| `loop_group.until` | 0.10.0 | `the prose 'loop_group.until' completion signal is deprecated. Declare 'loop_group.until_bash' instead — it can read a body node's structured output (e.g. 'value=$body-node.output.field; test "$value" = "true"') (#2707 step 3). While supported, emit legacy signals as '<promise>SIGNAL</promise>' or a final standalone signal line.` |
 | `loop_group.interactive` | 0.10.0 | `'loop_group.interactive' with 'gate_message' and '$LOOP_USER_INPUT' is deprecated. Write a 'loop_group' whose body ends in a 'wait: attention' node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' checks the answer at '$<id>.output'.` |
 | `approval` | 0.12.0 | `'approval:' is deprecated. Write 'wait: { attention: <message>, form: approval }' instead; the next node reads '$<id>.output.decision' and '$<id>.output.text'. A legacy reject cancels the run, while an attention wait continues with decision 'reject', so add a 'cancel:' node with when: "$<id>.output.decision == 'reject'" where rejecting should end the run.` |
 | `approval.decisions` | 0.12.0 | `'approval.decisions' is deprecated. Write 'wait: { attention: <message>, form: select, options: <the same decisions> }' instead; the output is the same {decision, text}.` |

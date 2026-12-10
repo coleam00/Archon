@@ -75,7 +75,7 @@ nodes:
   - id: refine
     loop:
       prompt: Refine.
-      until: APPROVED
+      until_bash: "true"
       max_iterations: 3
       fresh_context: false
 `);
@@ -85,7 +85,7 @@ nodes:
     const node: LoopNode = {
       id: `fan__${instance.identity}__refine`,
       kind: 'loop',
-      loop: { prompt: 'Refine.', until: 'APPROVED', max_iterations: 3, fresh_context: false },
+      loop: { prompt: 'Refine.', until_bash: 'true', max_iterations: 3, fresh_context: false },
     };
     const start = startNodeExecution({
       runId,
@@ -118,7 +118,7 @@ nodes:
     const snapshot = await store.getDagResumeSnapshot(runId);
     expect(snapshot.loopUsageBaselines?.has(execution.invocation.id)).toBe(true);
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: '<promise>APPROVED</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Approved.' };
       yield {
         type: 'result',
         sessionId: 'continued',
@@ -209,7 +209,7 @@ nodes:
   - id: prior
     loop:
       prompt: Already completed.
-      until: DONE
+      until_bash: "true"
       max_iterations: 1
   - id: work
     prompt: New work.
@@ -230,7 +230,12 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
               node: {
                 id: 'prior',
                 kind: 'loop',
-                loop: { prompt: 'Prior', until: 'DONE', max_iterations: 1, fresh_context: false },
+                loop: {
+                  prompt: 'Prior',
+                  until_bash: 'true',
+                  max_iterations: 1,
+                  fresh_context: false,
+                },
               },
               invocation: newNodeInvocation(),
               provider: 'claude',
@@ -365,7 +370,7 @@ nodes:
   - id: prior
     loop:
       prompt: Prior work.
-      until: DONE
+      until_bash: "true"
       max_iterations: 1
   - id: work
     prompt: New work.
@@ -390,7 +395,12 @@ nodes:
                 node: {
                   id: 'prior',
                   kind: 'loop',
-                  loop: { prompt: 'Prior', until: 'DONE', max_iterations: 1, fresh_context: false },
+                  loop: {
+                    prompt: 'Prior',
+                    until_bash: 'true',
+                    max_iterations: 1,
+                    fresh_context: false,
+                  },
                 },
                 invocation: newNodeInvocation(),
                 provider: 'claude',

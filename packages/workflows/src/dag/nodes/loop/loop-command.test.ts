@@ -96,7 +96,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
         yield { type: 'agent_message_chunk', text: 'iter1 work output' };
         yield { type: 'result', sessionId: 'sid-once-1' };
       } else {
-        yield { type: 'agent_message_chunk', text: 'iter2 done. <promise>COMPLETE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'iter2 done.' };
         yield { type: 'result', sessionId: 'sid-once-2' };
       }
     });
@@ -119,7 +119,8 @@ describe('loop.command (command-file-backed loop nodes)', () => {
               kind: 'loop',
               loop: {
                 command: 'read-once-loop',
-                until: 'COMPLETE',
+                // Iteration 2 is the first to see a previous output.
+                until_bash: 'test -n "${LOOP_PREV_OUTPUT:-}"',
                 max_iterations: 5,
                 fresh_context: true,
               },
@@ -171,7 +172,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
         '  - id: repeat',
         '    loop:',
         '      command: turn',
-        '      until: COMPLETE',
+        '      until_bash: "true"',
         '      max_iterations: 1',
       ].join('\n')
     );
@@ -182,7 +183,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     expect(errors).toEqual([]);
     const workflow = workflows.find(entry => entry.workflow.name === 'repeat')!.workflow;
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'Turn done.' };
       yield { type: 'result', sessionId: 'turn-1' };
     });
     const store = createMockStore();
@@ -211,7 +212,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
       );
       const definitions = {
         ordinary: [{ id: 'ordinary', command: 'review' }],
-        loop: [{ id: 'loop', loop: { command: 'review', until: 'COMPLETE', max_iterations: 2 } }],
+        loop: [{ id: 'loop', loop: { command: 'review', until_bash: 'true', max_iterations: 2 } }],
         caller: [{ id: 'include', include: 'loop' }],
       };
       for (const [name, nodes] of Object.entries(definitions)) {
@@ -310,7 +311,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
               loop: {
                 fresh_context: false,
                 command: 'does-not-exist-anywhere',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             } as unknown as DagNode,
@@ -371,7 +372,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
               loop: {
                 fresh_context: false,
                 command: 'empty-loop',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             } as unknown as DagNode,
@@ -418,7 +419,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
               loop: {
                 fresh_context: false,
                 command: '../escape',
-                until: 'COMPLETE',
+                until_bash: 'true',
                 max_iterations: 3,
               },
             } as unknown as DagNode,
@@ -461,7 +462,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
         yield { type: 'agent_message_chunk', text: 'iter1 result text' };
         yield { type: 'result', sessionId: 'sid-subst-1' };
       } else {
-        yield { type: 'agent_message_chunk', text: 'done. <promise>COMPLETE</promise>' };
+        yield { type: 'agent_message_chunk', text: 'done.' };
         yield { type: 'result', sessionId: 'sid-subst-2' };
       }
     });
@@ -483,7 +484,8 @@ describe('loop.command (command-file-backed loop nodes)', () => {
               kind: 'loop',
               loop: {
                 command: 'subst-loop',
-                until: 'COMPLETE',
+                // Iteration 2 is the first to see a previous output.
+                until_bash: 'test -n "${LOOP_PREV_OUTPUT:-}"',
                 max_iterations: 5,
                 fresh_context: true,
               },
@@ -521,7 +523,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     await writeFile(cmdPath, 'ORIGINAL gated body. USER=<<$LOOP_USER_INPUT>>');
 
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'iteration output, no signal yet' };
+      yield { type: 'agent_message_chunk', text: 'iteration output' };
       yield { type: 'result', sessionId: 'sid-gated-1' };
     });
 
@@ -538,7 +540,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
           loop: {
             fresh_context: false,
             command: 'gated-loop',
-            until: 'COMPLETE',
+            until_bash: 'false',
             max_iterations: 5,
             interactive: true,
             gate_message: 'Review this iteration.',
@@ -573,7 +575,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     // resumed iteration rather than a bare-approve finalize).
     mockSendQueryDag.mockClear();
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'refined. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'refined.' };
       yield { type: 'result', sessionId: 'sid-gated-2' };
     });
     const resumedRun = makeWorkflowRun(workflowRun.id, {
@@ -612,7 +614,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
 
   it('reuses the pause-time prompt snapshot after a composed loop prompt is rediscovered', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'iteration output, no signal yet' };
+      yield { type: 'agent_message_chunk', text: 'iteration output' };
       yield { type: 'result', sessionId: 'sid-prompt-1' };
     });
 
@@ -628,7 +630,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
           loop: {
             fresh_context: false,
             command: 'materialized-loop-command',
-            until: 'COMPLETE',
+            until_bash: 'false',
             max_iterations: 5,
             interactive: true,
             gate_message: 'Review materialized prompt.',
@@ -683,7 +685,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
 
     mockSendQueryDag.mockClear();
     mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'refined. <promise>COMPLETE</promise>' };
+      yield { type: 'agent_message_chunk', text: 'refined.' };
       yield { type: 'result', sessionId: 'sid-prompt-2' };
     });
     // Cold filesystem rediscovery after the source command was deleted still returns the
@@ -746,7 +748,7 @@ describe('loop.command (command-file-backed loop nodes)', () => {
   it('fails before provider invocation when compiled loop metadata is malformed', async () => {
     const loop: Extract<DagNode, { loop: unknown }>['loop'] & LoopWithCompiledCommand = {
       command: 'malformed-compiled-command',
-      until: 'DONE',
+      until_bash: 'true',
       max_iterations: 1,
       fresh_context: false,
     };

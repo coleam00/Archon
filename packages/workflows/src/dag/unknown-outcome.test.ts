@@ -451,7 +451,7 @@ describe('a failure whose outcome is unknown', () => {
               id: 'refine',
               kind: 'loop_group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 2,
                 nodes: [write, { id: 'check', kind: 'exec', runtime: 'bun', script: 'check' }],
               },
@@ -852,7 +852,7 @@ describe('a failure whose outcome is unknown', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 3,
             nodes: [
               { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1', ...write },
@@ -910,7 +910,7 @@ describe('a failure whose outcome is unknown', () => {
             id: 'refine',
             kind: 'loop_group',
             loop_group: {
-              until: 'DONE',
+              until_bash: 'false',
               max_iterations: 3,
               nodes: [
                 { id: 'write', kind: 'exec', runtime: 'sh', script: 'exit 1' },
@@ -948,7 +948,7 @@ describe('a failure whose outcome is unknown', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 3,
             nodes: [
               {
@@ -1011,7 +1011,7 @@ describe('a failure whose outcome is unknown', () => {
           id: 'refine',
           kind: 'loop_group',
           loop_group: {
-            until: 'DONE',
+            until_bash: 'false',
             max_iterations: 2,
             nodes: [
               {
@@ -1072,7 +1072,7 @@ describe('a failure whose outcome is unknown', () => {
         id: 'prep',
         kind: 'loop_group',
         loop_group: {
-          until: 'DONE',
+          until_bash: 'false',
           max_iterations: 1,
           nodes: [{ id: 'step', kind: 'exec', runtime: 'sh', script: 'exit 1' }],
         },

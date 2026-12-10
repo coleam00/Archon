@@ -209,7 +209,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
                   id,
                   loop: {
                     prompt: 'Review',
-                    until: 'COMPLETE',
+                    until_bash: 'true',
                     interactive: true,
                     gate_message: 'Feedback?',
                     max_iterations: 2,
@@ -219,7 +219,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
                 ? {
                     id,
                     loop_group: {
-                      until: 'COMPLETE',
+                      until_bash: 'true',
                       interactive: true,
                       gate_message: 'Feedback?',
                       max_iterations: 2,
@@ -342,14 +342,14 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
               dagNodeSchema.parse({
                 id: 'group',
                 loop_group: {
-                  until: 'COMPLETE',
+                  until_bash: 'true',
                   max_iterations: 1,
                   nodes: [
                     {
                       id: 'review',
                       loop: {
                         prompt: 'Review',
-                        until: 'COMPLETE',
+                        until_bash: 'true',
                         interactive: true,
                         gate_message: 'Feedback?',
                         max_iterations: 2,
@@ -426,7 +426,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
             dagNodeSchema.parse({
               id: 'group',
               loop_group: {
-                until: 'DONE',
+                until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
                   { id: 'work', prompt: 'Work' },
@@ -560,7 +560,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
                 loop: {
                   fresh_context: false,
                   prompt: 'User said: $LOOP_USER_INPUT. Refine the plan.',
-                  until: 'APPROVED',
+                  until_bash: 'false',
                   max_iterations: 10,
                   interactive: true,
                   gate_message: 'Review the plan and provide feedback.',
@@ -605,7 +605,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
               loop: {
                 fresh_context: false,
                 prompt: 'Refine the plan.',
-                until: 'APPROVED',
+                until_bash: 'false',
                 max_iterations: 10,
                 interactive: true,
                 gate_message: 'Review the plan.',
@@ -641,7 +641,7 @@ describe('executeDagWorkflow -- gate pause vs external transition (#1123)', () =
             dagNodeSchema.parse({
               id: 'refine',
               loop_group: {
-                until: 'APPROVED',
+                until_bash: 'false',
                 max_iterations: 2,
                 interactive: true,
                 gate_message: 'Review the result.',

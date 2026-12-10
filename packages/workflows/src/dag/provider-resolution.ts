@@ -531,9 +531,8 @@ export function ignoredNodeFields(
   // ProviderCapabilities axis for one provider's one field, so capChecks above
   // cannot see it.
   //
-  // Reasoning depth is NOT in this category any more: the loader translates the
-  // deprecated `modelReasoningEffort:` into `effort:`, so the executor sees one
-  // provider-agnostic field and needs no Codex branch for it.
+  // Reasoning depth is NOT in this category: workflow-level `effort:` is one
+  // provider-agnostic field and needs no Codex branch.
   if (provider !== 'codex' && workflowOptions.webSearchMode !== undefined) {
     ignored.push({ field: 'webSearchMode', source: 'workflow' });
   }

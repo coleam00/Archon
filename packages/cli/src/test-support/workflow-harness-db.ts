@@ -146,7 +146,6 @@ mock.module('@archon/core/db/workflows', () => ({
   listDashboardRuns: mockListDashboardRuns,
   findOpenWorkRuns: mock(() => Promise.resolve([])),
   deleteOldWorkflowRuns: mock(() => Promise.resolve({ runs: [] })),
-  deleteWorkflowRun: mock(() => Promise.resolve()),
 }));
 
 // The engine reads the live checkout paths before a claim or resume (`resolveCheckoutPath`).

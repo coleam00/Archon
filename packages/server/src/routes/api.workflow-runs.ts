@@ -36,7 +36,6 @@ import {
   dashboardRunsQuerySchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
-  workflowRunByWorkerResponseSchema,
   workflowRunDetailSchema,
   workflowRunListResponseSchema,
   workflowRunsQuerySchema,
@@ -55,22 +54,6 @@ const getDashboardRunsRoute = createRoute({
       description: 'OK',
     },
     400: jsonError('Bad request'),
-    500: jsonError('Server error'),
-  },
-});
-
-const getWorkflowRunByWorkerRoute = createRoute({
-  method: 'get',
-  path: '/api/workflows/runs/by-worker/{platformId}',
-  tags: ['Workflows'],
-  summary: 'Look up a workflow run by its worker conversation platform ID',
-  request: { params: z.object({ platformId: z.string() }) },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: workflowRunByWorkerResponseSchema } },
-      description: 'Workflow run',
-    },
-    404: jsonError('Not found'),
     500: jsonError('Server error'),
   },
 });
@@ -239,22 +222,6 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
     } catch (error) {
       getLog().error({ err: error }, 'list_workflow_runs_failed');
       return apiError(c, 500, 'Failed to list workflow runs');
-    }
-  });
-
-  // GET /api/workflows/runs/by-worker/:platformId - Look up run by worker conversation
-  // Must be registered before :runId to avoid "by-worker" matching as a runId
-  registerOpenApiRoute(getWorkflowRunByWorkerRoute, async c => {
-    try {
-      const platformId = c.req.param('platformId') ?? '';
-      const run = await workflowDb.getWorkflowRunByWorkerPlatformId(platformId);
-      if (!run) {
-        return apiError(c, 404, 'No workflow run found for this worker');
-      }
-      return c.json({ run: toApiWorkflowRun(run) });
-    } catch (error) {
-      getLog().error({ err: error }, 'workflow_run_by_worker_lookup_failed');
-      return apiError(c, 500, 'Failed to look up workflow run');
     }
   });
 
