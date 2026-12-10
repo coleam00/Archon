@@ -1,8 +1,15 @@
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import {
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '@archon/workflows/node-execution';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import type { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import type { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
 const scan = mock<typeof wakeDueWorkflowContinuations>(async () => []);
@@ -41,6 +48,22 @@ afterEach(() => {
   resume.mockResolvedValue(NOT_ACCEPTED);
   recordWakePass.mockClear();
 });
+
+/** One executed node that is not an AI node: the run recorded no spend for a card to report. */
+function executedNonAiNodeEvent(runId: string): WorkflowEventRow {
+  const started = startNodeExecution({
+    runId,
+    path: 'build',
+    node: { id: 'build', kind: 'exec', runtime: 'sh', script: 'true' },
+    invocation: newNodeInvocation(),
+  });
+  return {
+    ...serializeNodeStateRecord(finishNodeExecution(started, { status: 'completed' })),
+    id: 'build',
+    created_at: '2026-11-25T00:00:00Z',
+    step_index: 0,
+  };
+}
 
 test('routes a scheduled continuation to its execution destination and delivers the settled result', async () => {
   const due: WorkflowRun = {
@@ -119,7 +142,16 @@ test('routes a scheduled continuation to its execution destination and delivers 
     () => ({ unref: () => undefined }) as unknown as ReturnType<typeof setInterval>
   );
   spyOn(globalThis, 'clearInterval').mockImplementation(() => undefined);
-  startWorkflowContinuationScheduler(createSqlWorkflowHost(), resolver);
+  const host = createSqlWorkflowHost();
+  spyOn(host.deps.store, 'getWorkflowRun').mockResolvedValue({
+    ...freshRun,
+    status: 'completed',
+    completed_at: new Date(),
+  });
+  spyOn(host.deps.store, 'listEventsForRuns').mockResolvedValue(
+    new Map([[due.id, [executedNonAiNodeEvent(due.id)]]])
+  );
+  startWorkflowContinuationScheduler(host, resolver);
   await delivery;
   expect(sendMessage).toHaveBeenCalledWith('visible-parent', 'Scheduled work finished', {
     category: 'workflow_result',
