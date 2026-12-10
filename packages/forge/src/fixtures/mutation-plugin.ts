@@ -431,7 +431,8 @@ else {
 
   // `temporary`: each call adds its request as a JSON line to `--calls`; the first `--fail`
   // of them fail with `--kind`, a write with `--outcome` (default `outcome_unknown`), and
-  // `--retry-at` when given. `--message` replaces the error message.
+  // `--retry-at` when given. `--message` replaces the error message. With `--until-reset`,
+  // a call also fails while the clock is before `--retry-at`, as a forge's limit holds.
   const callsFile = args[args.indexOf('--calls') + 1];
   const option = (name: string): string | undefined =>
     args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
@@ -439,8 +440,9 @@ else {
   if (mode === 'temporary') appendFileSync(callsFile, `${JSON.stringify(input)}\n`);
   if (
     mode === 'temporary' &&
-    readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).length <=
-      Number(args[args.indexOf('--fail') + 1])
+    (readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).length <=
+      Number(args[args.indexOf('--fail') + 1]) ||
+      (args.includes('--until-reset') && Date.now() < Date.parse(retryAt ?? '')))
   ) {
     process.stdout.write(
       JSON.stringify({

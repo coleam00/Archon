@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { delimiter } from 'node:path';
 import { installArchonCliShim } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
-import { buildAiNodeEnvironment, hostCliEnvironment } from './exec-environment';
+import { hostCliEnvironment } from './exec-environment';
 
 const host = { kind: 'host' } as const;
 
@@ -63,20 +63,5 @@ describe('hostCliEnvironment', () => {
     expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({ ARCHON_CLI_COMMAND: '' });
     process.env.ARCHON_CLI_COMMAND = 'not json';
     expect(hostCliEnvironment(host, { PATH: '/x' })).toEqual({ ARCHON_CLI_COMMAND: 'not json' });
-  });
-});
-
-describe('buildAiNodeEnvironment', () => {
-  it("gives an agent's shell this run and node, the keys a node's `archon forge` call waits on", () => {
-    const execution = {
-      runId: 'run-1',
-      path: 'review',
-      invocation: { id: 'inv-1', startedAt: '2026-12-10T10:00:00Z', loopPath: [] },
-      attempt: { id: 'attempt-1', startedAt: '2026-12-10T10:00:00Z' },
-    };
-    const env = buildAiNodeEnvironment(execution, { ARCHON_CLI_COMMAND: '["archon"]' });
-    expect(env.WORKFLOW_ID).toBe('run-1');
-    expect(JSON.parse(env.ARCHON_NODE_EXECUTION ?? '')).toEqual(execution);
-    expect(env.ARCHON_CLI_COMMAND).toBe('["archon"]');
   });
 });

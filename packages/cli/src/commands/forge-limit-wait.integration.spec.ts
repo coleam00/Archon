@@ -1,14 +1,15 @@
 // @archon-test-isolated
 /**
  * A node's forge call refused by a rate limit is waited out and sent again, on the file
- * store too: the real CLI runs a workflow against a plugin that refuses the first call. The
- * host records the refused attempt and a notice on the run before it waits, through the store
- * the install selects. A script node's call is then sent once more and the run completes. A
+ * store too: the real CLI runs a workflow against a plugin that refuses calls until the
+ * reset, so a resend sent early is refused again. The host records the refused attempt and a
+ * notice on the run before it waits, through the store the install selects. A script node's
+ * call, and an agent's call from its shell, are then sent once more and the run completes. A
  * bash node's call that receives SIGTERM during the wait, as an agent's shell tool sends at
  * its timeout, answers with the refusal instead, and the run is told the wait ended.
  */
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
@@ -16,6 +17,9 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 
 const track = trackTempRoots();
 const cli = join(import.meta.dir, '..', 'cli.ts');
+// The real CLI whose Claude provider runs a stand-in for Claude Code: the agent's shell runs
+// ARCHON_TEST_AGENT_COMMAND with the environment the provider hands Claude Code.
+const agentShellCli = join(import.meta.dir, 'fixtures', 'workflow-cli-with-agent-shell.ts');
 const plugin = join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts');
 
 interface RunEvent {
@@ -25,12 +29,14 @@ interface RunEvent {
 
 /**
  * A project whose one workflow, `limited`, runs `node`, against a file-store home whose forge
- * plugin refuses the first call as rate limited until `retryAt`. Returns the run's forge
- * audits and notices, in order, once the workflow has run.
+ * plugin refuses the first call, and any call before `retryAt`, as rate limited until
+ * `retryAt`. With `agentCommand`, an agent node's shell runs that command. Returns the run's
+ * forge audits and notices, in order, once the workflow has run.
  */
 async function runLimited(
   node: string,
-  retryAt: string
+  retryAt: string,
+  agentCommand?: string
 ): Promise<{ root: string; calls: number; events: RunEvent[] }> {
   const root = track(await mkdtemp(join(tmpdir(), 'forge-limit-wait-')));
   const project = join(root, 'project');
@@ -39,7 +45,7 @@ async function runLimited(
   await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
   await mkdir(home, { recursive: true });
   const args = [plugin, '--mode', 'temporary', '--calls', calls, '--fail', '1']
-    .concat(['--kind', 'rate_limited', '--retry-at', retryAt])
+    .concat(['--kind', 'rate_limited', '--retry-at', retryAt, '--until-reset'])
     .map(value => JSON.stringify(value));
   await writeFile(
     join(home, 'config.yaml'),
@@ -49,12 +55,18 @@ async function runLimited(
     join(project, '.archon', 'workflows', 'limited.yaml'),
     `name: limited
 description: A node reads the forge under a rate limit
+provider: claude
 worktree:
   enabled: false
 nodes:
 ${node.replaceAll('ROOT', root)}`
   );
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: project }).exitCode).toBe(0);
+  // The provider lists Claude plugins before a session starts; an empty inventory keeps the
+  // test off the host's Claude Code binary.
+  const claude = join(root, 'claude');
+  await writeFile(claude, "#!/bin/sh\necho '[]'\n");
+  await chmod(claude, 0o755);
   const env = {
     ...process.env,
     ARCHON_HOME: home,
@@ -62,13 +74,16 @@ ${node.replaceAll('ROOT', root)}`
     WORKFLOW_ID: '',
     ARCHON_NODE_EXECUTION: '',
     ARCHON_TELEMETRY_DISABLED: '1',
+    ARCHON_TEST_AGENT_SHELL: 'agent-shell-command',
+    ARCHON_TEST_AGENT_COMMAND: agentCommand?.replaceAll('ROOT', root) ?? '',
+    CLAUDE_BIN_PATH: claude,
     // The fixture plugin serves every call; no real GitHub credential reaches the CLI.
     ...Object.fromEntries(
       [...GITHUB_APP_CREDENTIAL_KEYS, ...GITHUB_PAT_KEYS].map(key => [key, ''])
     ),
   };
   const run = async (argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
-    const child = Bun.spawn([process.execPath, cli, ...argv], {
+    const child = Bun.spawn([process.execPath, agentCommand ? agentShellCli : cli, ...argv], {
       cwd: project,
       env,
       stdin: 'ignore',
@@ -132,6 +147,36 @@ test('on the file store, a rate-limited forge read is announced, waited out and 
     node: 'read',
     text: `Waiting on a forge rate limit (pr.view); archon forge sends it again at ${resendAt}.`,
   });
+  expect(events[2].data).toMatchObject({ operation: 'pr.view', result: { ok: true } });
+  expect(events[2].data.operationId).toBe(events[0].data.operationId);
+}, 60_000);
+
+test("an agent's own archon forge call is waited out and sent again after the reset", async () => {
+  const retryAt = new Date(Math.ceil(Date.now() / 1000) * 1000 + 2_000).toISOString();
+  const { root, calls, events } = await runLimited(
+    `  - id: review
+    prompt: Read the pull request.
+`,
+    retryAt,
+    `archon forge pr.view --data '${view}' > ROOT/answer.json`
+  );
+  // The plugin refuses any call before the reset, so an answer that is not a refusal was sent
+  // after it.
+  expect(calls).toBe(2);
+  expect(JSON.parse(await readFile(join(root, 'answer.json'), 'utf8'))).toMatchObject({
+    ok: true,
+    result: { op: 'pr.view' },
+  });
+  expect(events.map(event => event.event_type)).toEqual([
+    'integration_operation',
+    'workflow_notice',
+    'integration_operation',
+  ]);
+  expect(events[0].data).toMatchObject({
+    result: { ok: false, error: { kind: 'rate_limited', retryAt } },
+    limitWait: { until: new Date(Date.parse(retryAt) + 2_000).toISOString() },
+  });
+  expect(events[1].data).toMatchObject({ node: 'review' });
   expect(events[2].data).toMatchObject({ operation: 'pr.view', result: { ok: true } });
   expect(events[2].data.operationId).toBe(events[0].data.operationId);
 }, 60_000);
