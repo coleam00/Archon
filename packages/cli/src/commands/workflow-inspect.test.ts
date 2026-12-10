@@ -288,7 +288,6 @@ describe('workflowStatusCommand', () => {
       );
   });
 
-  // The same attention lines chat and manage_run print, spelled for the CLI.
   it.each(RUN_ATTENTION_CASES)('shows the shared attention lines for %s', async (_, fields) => {
     const run = {
       id: 'run-att',

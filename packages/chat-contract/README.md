@@ -93,8 +93,10 @@ action result.
 The descriptor declares retention, streaming defaults and their environment key,
 an optional allowlist environment key, optional footer, run-event, attention-notice
 and stall-notice support, and
-`workflowCommand.prefix`. Hosts format workflow commands as `prefix + command`;
-the prefix's trailing space is significant.
+`workflowCommand.prefix`. Hosts spell the chat `/workflow` commands (`list`, `run <name>`)
+as `prefix + command`; the prefix's trailing space is significant. A run operation
+(cancel, resume, approve and the rest) keeps the CLI spelling `archon workflow <command>`,
+because chat has no command that operates runs.
 
 ## Splitting a reply
 

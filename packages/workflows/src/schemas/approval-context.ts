@@ -123,7 +123,7 @@ const approvalContextBaseSchema = z.object({
   resolved: z.enum(['approved', 'rejected']).nullable().optional(),
   /**
    * Audit facts of the answer that set `resolved`: the surface it arrived through
-   * (`cli`, `api`, `manage_run`, or a chat platform id) and when it was committed. Never
+   * (`cli`, `api`, `attention_tool`, or a chat platform id) and when it was committed. Never
    * who answered. Replaced with the rest of the context by the next pause.
    */
   answeredVia: recordSurfaceSchema.optional(),

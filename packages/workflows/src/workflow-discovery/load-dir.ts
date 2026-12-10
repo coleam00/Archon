@@ -262,7 +262,7 @@ async function loadDirEntry(
     into.errors.push({
       filename: entry,
       workflowName: result.workflow.name,
-      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/<workflow>/<workflow>.yaml); move the workflow into one.`,
+      error: `Node '${packDirReader}' references $PACK_DIR, but this workflow is not in a pack. $PACK_DIR names the pack folder of a packaged workflow (.archon/workflows/<pack>/[<group>/]<workflow>/<workflow>.yaml); move the workflow into one.`,
       errorType: 'validation_error',
     });
     return;
@@ -405,15 +405,19 @@ export async function loadPackagedWorkflowsFromDir(
 /**
  * Load one pack into a scope's packaged result. Two workflows of the scope's packs with
  * one filename both fail: a scope keys workflows by filename, so either would silently
- * replace the other. A pack-folder source is loaded through this too, so a pack folder
- * and a pack in `.archon/workflows` fail a filename collision the same way.
+ * replace the other. A grouped workflow is keyed by its path in the scope
+ * (`<pack>/<group>/<workflow>/<file>`), as installed discovery keys it, so file names stay
+ * local to their workflow folders and its authored `name:` alone identifies it. A
+ * pack-folder source is loaded through this too, so a pack folder and a pack in
+ * `.archon/workflows` key and collide the same way. Returns the workflow files the pack
+ * loaded, before any collision drops one.
  */
 export async function addPackToScope(
   context: WorkflowParseContext,
   result: DirLoadResult,
   collided: Set<string>,
   pack: { name: string; path: string; source: WorkflowSource; published?: PublishedPackIdentity }
-): Promise<void> {
+): Promise<readonly PackWorkflowFile[]> {
   const loaded = await loadPackWorkflows(
     {
       ...context,
@@ -425,7 +429,9 @@ export async function addPackToScope(
     pack.path
   );
   result.errors.push(...loaded.errors);
-  for (const { filename, parsed } of loaded.files) {
+  for (const { folder, filename: file, parsed } of loaded.files) {
+    // A grouped folder is `<group>/<workflow>`; a flat pack's workflows keep the file name.
+    const filename = folder.includes('/') ? `${pack.name}/${folder}/${file}` : file;
     const kept = result.workflows.get(filename);
     if (kept !== undefined || collided.has(filename)) {
       result.workflows.delete(filename);
@@ -440,6 +446,7 @@ export async function addPackToScope(
     }
     result.workflows.set(filename, parsed);
   }
+  return loaded.files;
 }
 
 /**

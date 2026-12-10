@@ -9,7 +9,6 @@ import {
   mockUpdateConversation,
   mockGetActiveSession,
   mockDeactivateSession,
-  mockCancelWorkflowRun,
   mockCancelResumableRunsForConversation,
   mockGetWorkflowRun,
   mockFindChildRuns,
@@ -158,34 +157,6 @@ describe('CommandHandler', () => {
         expect(mockUpdateConversation).not.toHaveBeenCalled();
       });
 
-      for (const action of ['approve', 'reject', 'respond', 'cancel', 'abandon', 'resume']) {
-        test(`chat ${action} refuses another member without writes`, async () => {
-          const users = await import('../../db/users');
-          const roleLookup = spyOn(users, 'getUserById').mockResolvedValue({
-            id: 'other',
-            display_name: null,
-            email: null,
-            role: 'member',
-            created_at: new Date(),
-            updated_at: new Date(),
-          });
-          mockGetWorkflowRun.mockResolvedValue(
-            makeWorkflowRun({ id: 'run-auth', user_id: 'starter', status: 'paused' })
-          );
-          try {
-            const result = await handleCommand(
-              baseConversation,
-              `/workflow ${action} run-auth custom`,
-              { kind: 'user', userId: 'other' }
-            );
-            expect(result.success).toBe(false);
-            expect(result.message).toContain('Only the user who started this run or an admin');
-            expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
-          } finally {
-            roleLookup.mockRestore();
-          }
-        });
-      }
       test('should deactivate active session', async () => {
         mockGetActiveSession.mockResolvedValue(
           makeSession({

@@ -25,10 +25,9 @@ import { ConversationNotFoundError } from '../types';
 import { getLog } from './cleanup/log';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
-import { checkRemoval, sweepRemoteTips } from './cleanup/run-lock';
+import { sweepRemoteTips } from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
 import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
-import { recordCleanupRemoval, type CleanupOperationResult } from './cleanup/merged-sweep';
 import { sweepScheduledEnvironment, type CleanupReport } from './cleanup/scheduled-sweep';
 import { cleanupIntervalHours, readPositiveIntegerEnv } from './cleanup/cleanup-interval';
 
@@ -328,60 +327,6 @@ async function inspectWorktreeMerge(
     errors.push(`Patch equivalence: ${reason}`);
   }
   return errors.length > 0 ? { status: 'failed', errors } : { status: 'unmerged' };
-}
-
-/**
- * Clean up stale worktrees for a codebase
- * Respects uncommitted changes and live workflow runs
- */
-export async function cleanupStaleWorktrees(
-  codebaseId: string,
-  mainRepoPath: string
-): Promise<CleanupOperationResult> {
-  const result: CleanupOperationResult = {
-    errors: [],
-    removed: [],
-    skipped: [],
-    warnings: [],
-    releasedFailedRuns: [],
-  };
-  const repoPath = toRepoPath(mainRepoPath);
-  const remoteTips = sweepRemoteTips();
-  getRegisteredPlatformPolicies();
-  const environments = (await isolationEnvDb.listByCodebaseWithAge(codebaseId)).filter(
-    env => env.provider === 'worktree'
-  );
-
-  for (const env of environments) {
-    const reason = unknownPlatformReason(env.created_by_platform);
-    if (reason) {
-      result.skipped.push({ branchName: env.branch_name, reason });
-      continue;
-    }
-    if (retainsWorkspace(env.created_by_platform)) continue;
-
-    // Check if stale
-    if (env.days_since_activity < STALE_THRESHOLD_DAYS) continue;
-
-    try {
-      const check = await checkRemoval(env, repoPath, {
-        kind: 'stale',
-        staleDays: STALE_THRESHOLD_DAYS,
-        remoteTips,
-      });
-      if (check.blocker) {
-        result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });
-        continue;
-      }
-      const removeResult = await removeEnvironment(env, { release: check.release });
-      recordCleanupRemoval(result, env.branch_name, removeResult, check.released);
-    } catch (error) {
-      const err = error as Error;
-      result.errors.push({ branchName: env.branch_name, error: err.message });
-    }
-  }
-
-  return result;
 }
 
 /**
