@@ -9,6 +9,7 @@ import {
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
@@ -54,7 +55,7 @@ import { cliRunAsUser } from '../utils/cli-run-as';
 import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
-import { scheduleTimer } from './trigger-schedule';
+import { assertKnownRunAsUser, scheduleTimer } from './trigger-schedule';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -68,20 +69,17 @@ async function loadFireConfig(path: string): Promise<TriggerConfig> {
   return fireConfig(JSON.parse(await readFile(path, 'utf8')) as unknown);
 }
 
-async function assertKnownRunAsUser(host: WorkflowHost, config: TriggerConfig): Promise<void> {
-  if (!(await host.records.users.getUserById(config.binding.runAsUserId)))
-    throw new Error('Trigger binding names an unknown run-as user.');
-}
-
 export function drainHost(
   host: WorkflowHost,
   hostId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  fired?: { receiptId: string; source: BindingSource }
 ): Promise<void> {
   return drainResourceStartHost({
     ...host,
     hostId,
     startAdmitted: requestId => dispatch(requestId, hostId),
+    fired,
   });
 }
 
@@ -376,7 +374,9 @@ async function triggerFire(
         );
       throw error;
     });
-  await drainReceipt(host, receipt.receiptId, dispatch);
+  // A replay keeps the binding of its first acceptance, which this file may not have made.
+  const source = receipt.replay ? undefined : firedSource({ file: bindingFile, ...config });
+  await drainReceipt(host, receipt.receiptId, dispatch, source);
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
 }
@@ -466,7 +466,8 @@ function admittedStartNote(disposition: StartBindingInspection['disposition']): 
 async function drainReceipt(
   host: WorkflowHost,
   receiptId: string,
-  dispatch: TriggerDispatch
+  dispatch: TriggerDispatch,
+  source?: BindingSource
 ): Promise<void> {
   try {
     const retained = await host.deps.store.getStartReceipt(receiptId);
@@ -476,7 +477,8 @@ async function drainReceipt(
       if (!binding.hostId) throw new Error('The retained binding has no execution host.');
       return binding.hostId;
     });
-    for (const hostId of new Set(hostIds)) await drainHost(host, hostId, dispatch);
+    for (const hostId of new Set(hostIds))
+      await drainHost(host, hostId, dispatch, source && { receiptId, source });
   } catch (error) {
     if (!(error instanceof ResourceStartDrainError)) {
       throw new Error(
@@ -607,6 +609,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   await writeJsonLine({
     ...value,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
+    usageLimit: await heldForUsageLimit(host, value),
     run: runId
       ? {
           ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
@@ -637,6 +640,20 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
         }
       : null,
   });
+}
+
+/** The usage limit holding a queued start in its next drain (`listUsageLimitedStarts`), or null. */
+async function heldForUsageLimit(
+  host: WorkflowHost,
+  request: { id: string; status: string }
+): Promise<{ provider: string; resetAt: string; runId: string } | null> {
+  if (request.status !== 'queued') return null;
+  const held = (await host.deps.store.listUsageLimitedStarts()).find(
+    start => start.requestId === request.id
+  );
+  if (!held) return null;
+  const { provider, resumeAt, runId } = held.usageLimit;
+  return { provider, resetAt: resumeAt, runId };
 }
 
 async function recoverTriggerPreparation(

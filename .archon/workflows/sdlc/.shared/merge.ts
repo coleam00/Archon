@@ -284,8 +284,9 @@ export function eventWaits(facts: PrFacts, ci: CiMode, reran: boolean): EventWai
 }
 
 /**
- * The run's base branch (`runBase`), its head commit and the checks on it. The forge
- * reads checks only at a revision or on the default branch, so the head is fetched first.
+ * The run's base branch (`runBase`), its head commit and the checks on it. The head is
+ * fetched with git and its checks read at that revision; `checks.commit` can also read a
+ * named branch's head directly (`at: {kind: 'branch'}`), which this has not moved to yet.
  */
 export function readBase(repo: QualifiedPr['repo']): BaseFacts {
   const branch = runBase();

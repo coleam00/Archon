@@ -150,8 +150,8 @@ function heldSince(item: RunAttentionQueueItem): string {
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
-  const project =
-    item.kind === 'no_waker' ? 'this install' : (item.project?.name ?? '(no project)');
+  const install = item.kind === 'no_waker' || item.kind === 'unread_trigger_files';
+  const project = install ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
     return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${heldSince(item)}${mark}`;
@@ -163,9 +163,11 @@ function headingLine(item: AttentionQueueItem): string {
       ? item.lastPass === null
         ? 'no wake pass recorded'
         : `last wake pass ${formatAge(item.lastPass)} ago`
-      : item.pausedAt === null
-        ? `${event} time not recorded`
-        : `${event} ${formatAge(item.pausedAt)} ago`;
+      : item.kind === 'unread_trigger_files'
+        ? 'open until each file is fixed or removed'
+        : item.pausedAt === null
+          ? `${event} time not recorded`
+          : `${event} ${formatAge(item.pausedAt)} ago`;
   return `  ${item.ref}  ${what}  ${project}${key}  ${at}${mark}`;
 }
 
@@ -178,8 +180,11 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   refused_start: ['refused start', 'refused'],
   preparation_lost: ['preparer gone', 'claimed'],
   unreadable_start: ['unreadable start', 'queued'],
+  usage_limited_start: ['start held for a usage limit', 'queued'],
   // Its time is the last wake pass, not when it opened.
   no_waker: ['no waker', 'opened'],
+  // It records no time: nothing records when a file stopped reading.
+  unread_trigger_files: ['unread trigger files', 'opened'],
 };
 
 /** An item's heading line, then what its run is part of and its labels. */

@@ -73,7 +73,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 | `worktree.enabled` | `false` always runs in the live checkout, and `--branch` or `--from` is an error. `true` always uses a worktree, and `--no-worktree` is an error. Omit it to let the caller decide; the default is a worktree. |
 | `container` | `enabled` and `write_back` (`approve` or `auto`) for container runs of folder projects. |
 | `mutates_checkout` | `false` asserts that runs of this workflow never write to their checkout, so the engine skips the checkout rule and several runs can share one checkout. Default `true`. See [Running sub-runs side by side](#running-sub-runs-side-by-side). |
-| `resource` | The resource every run of this workflow holds a slot on, however it starts, including a binding start: `resource: build`, or `resource: { name: build, capacity: 3 }` to set the capacity its hand starts declare, and its binding starts when the binding sets none (default 1). A start waits while the resource is full; `archon workflow run --no-wait` refuses instead. A start also waits while another run holds its checkout, even with a slot free; a workflow that declares `mutates_checkout: false` waits only for a run of the same resource there. An included workflow, and a `workflow:` sub-run whose ancestor holds the same resource, share the parent's slot. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource). |
+| `resource` | The resource every run of this workflow holds a slot on, however it starts, including a binding start: `resource: build`, or `resource: { name: build, capacity: 3 }` to set the capacity its hand starts declare, and its binding starts when the binding sets none (default 1). A start waits while the resource is full; `archon workflow run --no-wait` refuses instead. A start also waits while another run holds its checkout, even with a slot free; a workflow that declares `mutates_checkout: false` waits only for a run of the same resource there that does not declare it. An included workflow, and a `workflow:` sub-run whose ancestor holds the same resource, share the parent's slot. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource). |
 | `budget` | Ceiling on the run's total work and spend. See [Run budgets](#run-budgets). |
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
 | `requires` | `[github]` refuses the run before any work unless the triggering user has connected a GitHub identity. Enforced only when per-user GitHub is enabled (GitHub App mode with `TOKEN_ENCRYPTION_KEY`). `github` is the only value. |
@@ -151,8 +151,8 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 
 When a host `bash:` or `script:` node reaches its `timeout`, Archon signals the node's
 process tree, including work behind a wrapper such as `bun run` or `uv run`.
-On Windows it runs `taskkill /T /F` on the node's process, then reads the process table and
-ends, by PID, any descendant still running, including one whose parent already exited. On macOS and Linux, foreground
+On Windows it reads the process table and ends the node's process and every descendant,
+including one whose parent already exited, each identified by its process ID and creation time. On macOS and Linux, foreground
 CLI commands and `archon serve` start each node in its own process group and send that
 group `SIGTERM`. Detached CLI runs now use separate node groups too.
 `until_bash` checks end only their own process. A container node's timeout ends only the
@@ -176,7 +176,7 @@ out. Dependents follow their `trigger_rule` as for any failed node.
 
 Cancelling a run that `archon serve` executes ends the process tree of each of that run's
 running host `bash:` and `script:` nodes and `until_bash` checks within about a second
-(`SIGKILL` to the node's process group on macOS and Linux, `taskkill /T /F` on Windows), and
+(`SIGKILL` to the node's process group on macOS and Linux, the process-table stop above on Windows), and
 records the node failed as cancelled. Other runs' processes are not touched. A process that
 left the node's group with `setsid` escapes. On Windows, background work whose node process
 already exited is not reached. A container node's command is not reached.
@@ -296,7 +296,7 @@ nodes:
 
 The node reads, in order:
 
-1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node.
+1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two, or a structured-output correction in it, continues after the failed attempt rather than from where round two started.
 2. **Otherwise, the run's item.** The newest session this workflow and node left on the run's item, in whichever run, is forked. The earlier run's session stays as it was, so two runs never append to one session. The node's path names it (`deliver.build` inside the group above), so a differently named node, or the same name in another workflow, never shares it.
 3. **Otherwise, a fresh session.** This includes a run with no item, and every run on the file store, which has no items. Inside a loop, such a node still continues between rounds.
 
@@ -1044,8 +1044,8 @@ Claude's typed `overloaded` code and Codex's `serverOverloaded` map to `overload
 
 Every built-in provider reports a typed class:
 
-- **Claude** reports every class, from its SDK's error codes, result subtypes, HTTP status, process-exit fields and the reason Claude Code gives when it refuses to start. A sign-in the organization rejects is `auth`. A configuration problem is `misconfigured`: an invalid proxy URL, a CLI below the minimum version, invalid managed settings, a provider the managed settings disallow, an unusable temp or working directory, a missing shell tool, bypass permissions as root, an unknown model, a Claude Code executable that is missing or cannot launch, an unreadable MCP config file, a declared MCP server that cannot connect, a declared skill Claude cannot reach, a named plugin that is not installed or that Claude Code cannot list, or a session whose loaded plugins do not match the node's `plugins:`. Claude reports `schema_unmet` when its SDK gives up on structured output (result subtype `error_max_structured_output_retries`).
-- **Codex** reports a failed turn from Codex's own error code: `auth` for missing or rejected credentials, `quota_exhausted` for a used-up usage limit (with `resetAt` when Codex reports a full window), `rate_limited`, `overloaded` for capacity exhaustion, `transient` for a dropped connection or a Codex process that exits mid-turn, and `budget_exceeded` for Codex's session budget. It reports `misconfigured` when its binary cannot be found or run (a bad `CODEX_BIN_PATH` or `codexBinaryPath`, no binary in a compiled install, a file that is not executable or built for another architecture), when the Codex process exits before answering anything (a binary without `app-server`, or one that rejects a flag; its stderr is the evidence), when Codex reports the node's model as not found for the account (`modelNotFound`; choose another model), or when its MCP config file cannot be read. A workflow node is also `misconfigured` when a declared MCP server cannot connect, when a named plugin is not installed, when its `mcp:` file reuses a server name from the Codex config, or when Codex reports a live MCP server the node did not declare. Every other failure is `unknown`, including a thread that can no longer be resumed.
+- **Claude** reports every class, from its SDK's error codes, result subtypes, HTTP status, process-exit fields and the reason Claude Code gives when it refuses to start. A sign-in the organization rejects or has ended, and an account that must first accept updated Consumer Terms, is `auth`. A configuration problem is `misconfigured`: an invalid proxy URL, a launch option that managed settings refuse, a CLI below the minimum version, invalid managed settings, a provider the managed settings disallow, an unusable temp or working directory, a missing shell tool, bypass permissions as root, an unknown model, a Claude Code executable that is missing or cannot launch, an unreadable MCP config file, a declared MCP server that cannot connect, a declared skill Claude cannot reach, a named plugin that is not installed or that Claude Code cannot list, or a session whose loaded plugins do not match the node's `plugins:`. Claude reports `schema_unmet` when its SDK gives up on structured output (result subtype `error_max_structured_output_retries`).
+- **Codex** reports a failed turn from Codex's own error code: `auth` for missing or rejected credentials, `quota_exhausted` for a used-up usage limit (with `resetAt` when Codex reports a full window) and for a reached OpenAI API key, project or organization spend cap (never with `resetAt`: the run fails without a retry or a scheduled wait, and you resume it once the spend limit is raised), `rate_limited`, `overloaded` for capacity exhaustion, `transient` for a dropped connection or a Codex process that exits mid-turn, and `budget_exceeded` for Codex's session budget. It reports `misconfigured` when its binary cannot be found or run (a bad `CODEX_BIN_PATH` or `codexBinaryPath`, no binary in a compiled install, a file that is not executable or built for another architecture), when the Codex process exits before answering anything (a binary without `app-server`, or one that rejects a flag; its stderr is the evidence), when Codex reports the node's model as not found for the account (`modelNotFound`; choose another model), or when its MCP config file cannot be read. A workflow node is also `misconfigured` when a declared MCP server cannot connect, when a named plugin is not installed, when its `mcp:` file reuses a server name from the Codex config, or when Codex reports a live MCP server the node did not declare. Every other failure is `unknown`, including a thread that can no longer be resumed.
 - **Pi** reports `misconfigured` when a node has no model, the model ref is malformed, or the model is not in Pi's catalog, and `auth` when it has no credentials for the model's provider. Pi may already have retried a failed request inside its own agent loop (see [Pi retries inside its own runtime](#pi-retries-inside-its-own-runtime)). The turn reaches Archon as a stop reason and message text. When that text starts with an HTTP status in one of the two forms above, the turn is classified from the status alone, through the same status table Claude uses: `auth` for 401/403, `rate_limited` for 429, and `transient` for any 5xx. Every other Pi failure is `unknown`, including a dropped connection, which Pi's SDK reports as text with no status, and an error whose SDK text starts some other way even when the response was a 429 or 5xx: a Google Generative AI error, for one, starts with its JSON body. A used-up usage limit that returns 429 with the status at the start of its text is `rate_limited`, so once the node's retries are spent it can take [the rate-limit wait](/reference/configuration/#workflow-attention-and-continuation-settings); Pi reports no reset time, so it cannot be `quota_exhausted`.
 
 Set `on_error: schema_unmet` on a node that should retry a final output that did not meet its schema, and `on_error: all` on one that should also retry `unknown` failures.
@@ -1321,7 +1321,7 @@ If the stored session is gone (for example, a Pi JSONL file was moved), the prov
 
 The node still completes on that fresh session, and its new session id is persisted so the *next* run continues from it. The node is **not** re-run: the fresh session is already a clean start, so re-running would only repeat it. Expect this only when a resumed session became unavailable; warm resumes and first-time runs are unaffected.
 
-Claude does not fall back on its own: it rejects a resume whose session transcript no longer exists. When Archon confirms on the host that the transcript is gone and the rejection arrived before any output or tool call, it runs the node once more on a fresh session and shows the same warning. This covers `persist_session` nodes, sessions threaded from an earlier node in the run, and plain `loop:` iterations with `fresh_context: false`, which get a loop-specific notice instead. A second rejection, a rejection after output, or a run inside a container fails the node as before. A named resume (`context: { resume }`) never falls back and fails.
+Claude does not fall back on its own: it rejects a resume whose session it cannot find. When Claude Code reports that refusal by its typed startup reason (`resume_target_not_found`) and the rejection arrived before any output or tool call, Archon runs the node once more on a fresh session and shows the same warning, on the host and in a container run alike. This covers `persist_session` nodes, sessions threaded from an earlier node in the run, and plain `loop:` iterations with `fresh_context: false`, which get a loop-specific notice instead. A second rejection or a rejection after output fails the node. A configured or installed Claude Code older than 2.1.334 does not report the reason, so Archon does not retry its rejected resume on a fresh session: the node fails with Claude Code's own error (see [Binary path configuration](/getting-started/ai-assistants/#binary-path-configuration-compiled-binaries-only)). A named resume (`context: { resume }`) never falls back and fails.
 
 Codex does not fall back: a thread it cannot resume or fork fails the node as `unknown`, with Codex's own error as evidence (for example `no rollout found for thread id …`). Codex reports a missing thread with the same JSON-RPC code as any other invalid request, so Archon cannot tell it apart safely enough to start over on its own. A `persist_session` node on Codex forks the thread an earlier run saved, so once that thread is gone (its rollout under the Codex home was deleted, or the run uses another `CODEX_HOME`) the node fails on every run in that scope. Clear the saved session with [`archon workflow reset-sessions`](/reference/cli/#workflow-reset-sessions) to start the node fresh.
 
@@ -1947,10 +1947,12 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
 `archon workflow runs --item <key>` shows, for each run, `hasResult`: whether a reader would
 get a value from it, `resultCommit`: the commit its result holds at, and `changeSize`: how
 large the change was when the run completed or failed (`files`, `added`, `removed`) from
-`base`, the commit the item's work was cut from, to `commit`, the clean commit it ended on.
-A run on a checkout another run left (a hand-off, or `--adopt`) keeps that run's base.
-`changeSize` is `null` when the checkout ended on no clean commit or no cut-from is known for
-its work, such as a branch reused with `--branch`, never zeros.
+`base`, the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), to
+`commit`, the clean commit it ended on: what a pull request to that branch shows. A merge of
+the landing branch into the change adds nothing to it. `changeSize` is `null`, never zeros,
+when the checkout ended on no clean commit, the run resolved no landing branch or no single
+remote, or the landing branch shares no commit with the change. The landing branch is read
+as last fetched; the [CLI reference](/reference/cli/#items) says where and lists every case.
 
 ### The result that holds at this run's commit
 
@@ -2326,7 +2328,7 @@ and then removed from the definition, so nothing can fall back to an outer file'
 
 | Field | Composed behaviour |
 |---|---|
-| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes. A node's own value always wins. |
+| `provider`, `model`, `effort`, `fallbackModel`, `betas`, `sandbox`, `persist_sessions` | **Travel** with the workflow, onto its own nodes that reach a provider: agent and loop nodes, `loop_group` nodes, and an approval gate's rework turn. `persist_sessions` goes only to agent nodes outside a `loop_group` body that are not `context: same`, so a rework turn never gets it. A `bash:`, `script:` or other node that takes no AI turn gets none of them. A node's own value always wins. `archon validate` and the builder judge this same collapsed graph; a finding about a field that travelled tells you to change it at workflow level. |
 | `requires` | **Unions** into the composing workflow, so a missing capability refuses the run at invocation instead of failing mid-block. |
 | `inputs`, `returns` | **Consumed** by composition: `inputs:` validates the caller's `with:`, `returns:` selects `$includeId.output`. |
 | `returns.outcome` | **Owned by the workflow being run.** An included workflow's declaration does not propagate to its composer. A top-level composer may declare its own outcome in its own `returns:`; an include alias is rebound before that contract is validated. |
@@ -4561,13 +4563,13 @@ A workflow started from the Web UI runs in the background in a worker conversati
 
 ### Provider Validation
 
-Loading a workflow checks that the workflow-level `provider:` and every node's `provider:` name a registered provider:
+A provider that is not installed does not stop a workflow from loading or saving, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` and `POST /api/workflows/validate` (with a project `cwd`) report it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
 
 ```
 Unknown provider: 'claud'. Available: claude, codex, pi
 ```
 
-The list shows the providers registered on your install. Tier and alias model refs are resolved during validation, so malformed `tiers:` or `aliases:` config, unknown aliases and missing tier presets fail before execution. Literal model strings are not checked by Archon; the provider's API accepts or rejects them at request time.
+The list shows the providers registered on your install. A `provider:` that no node runs on does not stop a run: a workflow-level one on a workflow with no AI node, or one a node's tier or alias resolves to another provider (that case is reported as a provider conflict). Tier and alias model refs are resolved during validation, so malformed `tiers:` or `aliases:` config, unknown aliases and missing tier presets fail before execution. Literal model strings are not checked by Archon; the provider's API accepts or rejects them at request time.
 
 ### Resource Validation (CLI)
 

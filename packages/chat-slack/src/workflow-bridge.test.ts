@@ -33,12 +33,13 @@ afterEach(async () => {
   if (saved.app === undefined) delete process.env.SLACK_APP_TOKEN;
   else process.env.SLACK_APP_TOKEN = saved.app;
 });
-async function started(): Promise<void> {
+async function started(runId = 'run', triggerMessageId = '1'): Promise<void> {
   await plugin.onRunEvent({
     type: 'workflow_started',
-    runId: 'run',
+    runId,
     workflowName: 'assist',
     conversationId: 'C1:1',
+    triggerMessageId,
   });
 }
 async function approval(): Promise<void> {
@@ -201,7 +202,7 @@ test('invalid button values never dispatch an action', async () => {
   expect(runAction).not.toHaveBeenCalled();
 });
 for (const status of ['completed', 'failed', 'cancelled'] as const) {
-  test(`${status} removes controls, closes approvals, shows final facts and clears trigger`, async () => {
+  test(`${status} removes controls, closes approvals, shows final facts and marks its trigger`, async () => {
     await started();
     await approval();
     await plugin.onRunEvent({
@@ -223,13 +224,39 @@ for (const status of ['completed', 'failed', 'cancelled'] as const) {
     expect(rendered()).toContain('Authored outcome');
     expect(rendered()).toContain('0.0234');
     expect(JSON.stringify(slack.updates.slice(-2))).not.toContain('cancel:run');
-    expect(adapter.getTriggeringMessage('C1:1')).toBeUndefined();
     expect(slack.removed[0]?.name).toBe('arrows_counterclockwise');
     if (status === 'completed')
       expect(slack.added.map(reaction => reaction.name)).toContain('white_check_mark');
     expect(slack.added.map(reaction => reaction.name)).toContain('x');
   });
 }
+// One thread, two runs from two messages: each run's reactions mark the message that started
+// it, and a resumed run keeps its first trigger.
+test('each run marks the message that started it', async () => {
+  await started('run-1', '10');
+  await started('run-2', '20');
+  await plugin.onRunEvent({
+    type: 'workflow_started',
+    runId: 'run-1',
+    workflowName: 'assist',
+    conversationId: 'C1:1',
+  });
+  await plugin.onRunEvent({ type: 'terminal', runId: 'run-1', status: 'completed' });
+  await plugin.onRunEvent({ type: 'terminal', runId: 'run-2', status: 'failed', error: 'no' });
+  const marks = (list: { name: string; timestamp?: string }[]) =>
+    list.map(reaction => `${reaction.timestamp}:${reaction.name}`);
+  expect(marks(slack.added)).toEqual([
+    '10:arrows_counterclockwise',
+    '20:arrows_counterclockwise',
+    '10:arrows_counterclockwise',
+    '10:white_check_mark',
+    '20:x',
+  ]);
+  expect(marks(slack.removed)).toEqual([
+    '10:arrows_counterclockwise',
+    '20:arrows_counterclockwise',
+  ]);
+});
 test('event rendering preserves emission order through a slow initial post', async () => {
   let release = (): void => {};
   slack.postBarrier = new Promise<void>(resolve => {

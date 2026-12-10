@@ -43,13 +43,15 @@ describe.skipIf(process.platform === 'win32')('provider inspection cleanup', () 
   test('stops the plugin while it is still running, after the handshake closed', async () => {
     const executable = fixture();
     const realStop = pluginProcess.stopOwnedGroup;
-    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async child => {
-      // A running leader keeps its group id ours; an exited one may have handed it on.
-      await new Promise(resolve => setTimeout(resolve, 200));
-      expect(child.exitCode).toBeNull();
-      expect(child.signalCode).toBeNull();
-      await realStop(child);
-    });
+    const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(
+      async (child, spawnedAt) => {
+        // A running leader keeps its group id ours; an exited one may have handed it on.
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(child.exitCode).toBeNull();
+        expect(child.signalCode).toBeNull();
+        await realStop(child, spawnedAt);
+      }
+    );
     try {
       await expectInspection(executable);
       expect(stop).toHaveBeenCalledTimes(1);

@@ -90,7 +90,10 @@ else {
     conditions?: { head?: string };
     revision?: string;
     path?: string;
-    at?: { kind: 'revision'; revision: string } | { kind: 'default_branch' };
+    at?:
+      | { kind: 'revision'; revision: string }
+      | { kind: 'default_branch' }
+      | { kind: 'branch'; name: string };
     units?: {
       unit: { kind: string; id: string; name: string };
       rerun: { id: string; attempt: number } | null;
@@ -172,17 +175,32 @@ else {
       mergeable: 'clean',
       merge_commit: null,
     });
-  const commitChecks = (revision: string): unknown =>
-    read({
+  const noChecks = {
+    state: 'none',
+    counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
+  };
+  /**
+   * The checks at the commit `input.at` names. `mismatch` answers about another commit or
+   * branch; `no-required` answers a named branch without its required set.
+   */
+  const commitChecks = (): unknown => {
+    const at = input.at;
+    const branch =
+      at?.kind === 'branch'
+        ? { branch: mode === 'mismatch' ? 'another-branch' : at.name }
+        : { branch: at?.kind === 'default_branch' ? 'dev' : null };
+    return read({
       repo,
-      branch: input.at?.kind === 'default_branch' ? 'dev' : null,
-      revision,
+      ...branch,
+      revision:
+        mode === 'mismatch' ? 'another-revision' : at?.kind === 'revision' ? at.revision : 'devsha',
       units: [],
-      summary: {
-        state: 'none',
-        counts: { total: 0, green: 0, red: 0, pending: 0, gated: 0, unknown: 0 },
-      },
+      summary: noChecks,
+      ...(at?.kind === 'branch' && mode !== 'no-required'
+        ? { required: { units: [], summary: noChecks }, requiredUnknownReason: null }
+        : {}),
     });
+  };
 
   /** An applied answer that does not answer the request it was sent. */
   const mismatched = (): unknown => {
@@ -229,14 +247,7 @@ else {
   });
   const editReply = (): unknown => answer(ref, { pr, bodyDigest: digest(stored) });
   const readHandlers = {
-    'checks.commit': () =>
-      commitChecks(
-        mode === 'mismatch'
-          ? 'another-revision'
-          : input.at?.kind === 'revision'
-            ? input.at.revision
-            : 'devsha'
-      ),
+    'checks.commit': commitChecks,
     'pr.merge-state': () => mergeState(mode === 'mismatch' ? ref.number + 1 : ref.number),
     'pr.files': () =>
       read({
@@ -418,25 +429,51 @@ else {
   const applied = (): unknown =>
     Object.hasOwn(appliedReplies, input.op) ? appliedReplies[input.op]() : editReply();
 
-  // `temporary`: each call adds a line to `--calls`; the first `--fail` of them fail.
+  // `temporary`: each call adds its request as a JSON line to `--calls`; the first `--fail`
+  // of them fail with `--kind`, a write with `--outcome` (default `outcome_unknown`), and
+  // `--retry-at` when given. `--message` replaces the error message.
   const callsFile = args[args.indexOf('--calls') + 1];
-  if (mode === 'temporary') appendFileSync(callsFile, '\n');
+  const option = (name: string): string | undefined =>
+    args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+  const retryAt = option('--retry-at');
+  if (mode === 'temporary') appendFileSync(callsFile, `${JSON.stringify(input)}\n`);
   if (
     mode === 'temporary' &&
-    readFileSync(callsFile, 'utf8').length <= Number(args[args.indexOf('--fail') + 1])
+    readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).length <=
+      Number(args[args.indexOf('--fail') + 1])
   ) {
     process.stdout.write(
       JSON.stringify({
         operationId: input.operationId,
         ok: false,
-        error: { kind: args[args.indexOf('--kind') + 1], message: 'the forge is down' },
+        error: {
+          kind: args[args.indexOf('--kind') + 1],
+          message: option('--message') ?? 'the forge is down',
+          ...(retryAt ? { retryAt } : {}),
+        },
         ...(input.op === 'pr.view'
           ? {}
-          : { mutation: { op: input.op, target: ref, outcome: 'outcome_unknown' } }),
+          : {
+              mutation: {
+                op: input.op,
+                target: ref,
+                outcome: option('--outcome') ?? 'outcome_unknown',
+                ...(input.op === 'pr.merge'
+                  ? { merge: { method: input.method, conditions: input.conditions } }
+                  : {}),
+                ...(option('--outcome') === 'verification_failed'
+                  ? { leaveBehind: 'a merge that may have landed' }
+                  : {}),
+              },
+            }),
       })
     );
     process.exit(1);
-  } else if (mode === 'view-content' || mode === 'closed' || mode === 'temporary') {
+  } else if (
+    mode === 'view-content' ||
+    mode === 'closed' ||
+    (mode === 'temporary' && input.op === 'pr.view')
+  ) {
     process.stdout.write(
       JSON.stringify({
         operationId: input.operationId,

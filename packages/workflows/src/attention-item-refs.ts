@@ -80,8 +80,18 @@ export function unreadableStartRef(requestId: string): string {
   return `${UNREADABLE_START_REF_PREFIX}${requestId}`;
 }
 
+const USAGE_LIMITED_START_REF_PREFIX = 'usage-limited-start:';
+
+/** The ref of a queued start a provider's usage limit holds; nothing reads it back. */
+export function usageLimitedStartRef(requestId: string): string {
+  return `${USAGE_LIMITED_START_REF_PREFIX}${requestId}`;
+}
+
 /** The ref of the install's one item of due continuations no waker resumes. */
 export const NO_WAKER_REF = 'no-waker';
+
+/** The ref of the install's one item of trigger files that do not read. */
+export const UNREAD_TRIGGER_FILES_REF = 'unread-trigger-files';
 
 /** True when `ref` has the form of an item no run holds, open or closed. */
 export function isItemWithoutRunRef(ref: string): boolean {
@@ -94,6 +104,9 @@ export function isItemWithoutRunRef(ref: string): boolean {
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
       ref.length > UNREADABLE_START_REF_PREFIX.length) ||
-    ref === NO_WAKER_REF
+    (ref.startsWith(USAGE_LIMITED_START_REF_PREFIX) &&
+      ref.length > USAGE_LIMITED_START_REF_PREFIX.length) ||
+    ref === NO_WAKER_REF ||
+    ref === UNREAD_TRIGGER_FILES_REF
   );
 }

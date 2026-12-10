@@ -3,13 +3,13 @@
  * the run limit, each as admission would decide it now. The holds themselves are in `holds.ts`.
  */
 import { z } from 'zod';
-import type { HeldStart } from '@archon/workflows/resource-start-store';
+import type { HeldStart, UsageLimitedStart } from '@archon/workflows/resource-start-store';
 import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
 import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import { getDatabase } from './connection';
-import { lockAdmission } from './resource-slots';
+import { lockAdmission, type TransactionQuery } from './resource-slots';
 import { readHoldCover, readHoldsNow } from './holds';
-import { readRunLimitWaiting } from './run-room';
+import { readRunLimitWaiting, readUsageLimitedStarts } from './run-room';
 import { parseStoredJson } from './stored-intent';
 import { storedWorkflowName } from './resource-starts';
 import { toIsoTimestamp } from './timestamps';
@@ -28,14 +28,27 @@ import { loadRunLimit } from '../config/concurrency-config';
  */
 export async function getRunLimit(): Promise<RunLimitState | null> {
   if ((await loadRunLimit()) === undefined) return null;
+  return readAdmissionReport(readRunLimitWaiting);
+}
+
+/** The queued starts a provider's usage limit holds now, read as `getRunLimit` reads. */
+export function listUsageLimitedStarts(): Promise<UsageLimitedStart[]> {
+  return readAdmissionReport(readUsageLimitedStarts);
+}
+
+/**
+ * A report read from the admission decision: under `lockAdmission` on PostgreSQL, a read-only
+ * snapshot on SQLite (see `getRunLimit`).
+ */
+function readAdmissionReport<T>(
+  read: (query: TransactionQuery, options: { readOnly?: boolean }) => Promise<T>
+): Promise<T> {
   const db = getDatabase();
   if (db.dialect === 'sqlite')
-    return db.withTransaction(query => readRunLimitWaiting(query, { readOnly: true }), {
-      readOnly: true,
-    });
+    return db.withTransaction(query => read(query, { readOnly: true }), { readOnly: true });
   return db.withTransaction(async query => {
     await lockAdmission(query);
-    return readRunLimitWaiting(query);
+    return read(query, {});
   });
 }
 

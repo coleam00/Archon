@@ -56,6 +56,17 @@ export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefine
 }
 
 /**
+ * How large the item's change is, as the newest of its runs that recorded a size measured it
+ * when it ended: the change's own diff over its landing branch, as `archon workflow runs
+ * --item` prints it. Undefined when no run recorded one. Runs are listed oldest first.
+ */
+export function changeSizeText(read: ItemRead): string | undefined {
+  const size = [...read.runs].reverse().find(run => run.changeSize !== null)?.changeSize;
+  if (size == null) return undefined;
+  return `${size.files} file${size.files === 1 ? '' : 's'}, +${size.added} -${size.removed}`;
+}
+
+/**
  * The run of the item that is stalled, or the first of several. It can be a live sub-run of a
  * run that waits or lost its owner, so the item's state does not say whether it has one.
  */

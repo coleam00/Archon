@@ -116,7 +116,7 @@ export async function launchDetachedOwnedRun(
   const declaration = await resolveContinuationDeclaration(host, options, detachCodebase);
   if (declaration && 'lane' in declaration) {
     assertAdoptionWorktreePolicy(declaration, admission.workflow);
-    admission.aiConfigurationRun = declaration.adoptedRun;
+    admission.aiConfigurationRun ??= declaration.adoptedRun;
   }
   // The item's landing branch is checked here so a missing one refuses before `Started`;
   // the child resolves it again when it cuts the worktree.
@@ -387,7 +387,7 @@ async function bindContinuationLane(
   };
   if (declaration && 'lane' in declaration && codebase) {
     assertAdoptionWorktreePolicy(declaration, admission.workflow);
-    admission.aiConfigurationRun = declaration.adoptedRun;
+    admission.aiConfigurationRun ??= declaration.adoptedRun;
     await bindAdoptionLane(request, admission, declaration, codebase, workspace, continuation);
   } else if (declaration && 'superseded' in declaration) {
     console.log(`Superseding run ${declaration.superseded.id} — fresh lane, provenance recorded.`);

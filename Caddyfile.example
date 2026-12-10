@@ -8,10 +8,6 @@
 #   None (default) — no authentication required
 
 {$DOMAIN} {
-	handle /internal/* {
-		respond "Not Found" 404
-	}
-
 	# ── Public paths — always bypass auth ─────────────────────────────────────
 	handle /webhooks/* {
 		reverse_proxy app:{$PORT:3000}
@@ -51,7 +47,7 @@
 	# CADDY_BASIC_AUTH='basic_auth @protected {
 	#   admin REPLACE_WITH_COMPLETE_HASH_OUTPUT
 	# }'
-	@protected not path /internal/* /webhooks/* /api/health
+	@protected not path /webhooks/* /api/health
 	{$CADDY_BASIC_AUTH:}
 
 	# ── No auth (default) ─────────────────────────────────────────────────────

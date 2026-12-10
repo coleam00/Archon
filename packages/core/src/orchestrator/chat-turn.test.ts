@@ -16,7 +16,7 @@ import {
   mockCaptureChatTurn,
   mockCreateCodebase,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
@@ -28,7 +28,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockRegisterFolder,
   mockRegisterRepository,
   mockSendQuery,
@@ -468,7 +467,7 @@ describe('assistant command examples are ordinary text', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockDispatchBackgroundWorkflow.mockClear();
+    mockLaunchRun.mockClear();
     mockExecuteWorkflow.mockClear();
     mockTransitionSession.mockClear();
     mockGetRecentWorkflowResultMessages.mockReset();
@@ -479,7 +478,6 @@ describe('assistant command examples are ordinary text', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
-    mockParseCommand.mockReset();
     mockCreateCodebase.mockClear();
     mockRegisterRepository.mockClear();
   });
@@ -539,7 +537,7 @@ describe('assistant command examples are ordinary text', () => {
             .join('');
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
-          expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+          expect(mockLaunchRun).not.toHaveBeenCalled();
           expect(mockExecuteWorkflow).not.toHaveBeenCalled();
           expect(mockRegisterFolder).not.toHaveBeenCalled();
           expect(mockRegisterRepository).not.toHaveBeenCalled();
@@ -816,7 +814,7 @@ describe('message persistence for non-web platforms', () => {
     });
     const platform = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'telegram'),
       getStreamingMode: mock(() => 'stream' as const),
     };
@@ -843,7 +841,7 @@ describe('message persistence for non-web platforms', () => {
       test(`new adapter ${owner} persistence in ${mode} mode`, async () => {
         const platform: IPlatformAdapter = {
           ...makePlatform(),
-          capabilities: { messagePersistence: owner, defaultWorkflowDispatch: 'foreground' },
+          capabilities: { messagePersistence: owner },
           getPlatformType: () => 'matrix-chat',
           getStreamingMode: () => mode,
         };
@@ -860,7 +858,7 @@ describe('message persistence for non-web platforms', () => {
   ] as const)('%s delivery is not blocked when persistence rejects', async (mode, type) => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => type),
       getStreamingMode: mock(() => mode),
     };
@@ -876,7 +874,7 @@ describe('message persistence for non-web platforms', () => {
   test('passes userId to addMessage when context provides it', async () => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
@@ -904,11 +902,10 @@ describe('message persistence for non-web platforms', () => {
   test('does NOT persist a user row for a deterministic slash command (no orphan)', async () => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
-    mockParseCommand.mockReturnValueOnce({ command: 'status', args: [] });
     mockHandleCommand.mockReturnValueOnce(
       Promise.resolve({ success: true, message: 'status ok', workflow: undefined })
     );
@@ -922,13 +919,8 @@ describe('message persistence for non-web platforms', () => {
 });
 
 test('direct explicit folder command uses the folder primitive and refuses an existing repo', async () => {
-  mockParseCommand.mockReset();
   mockRegisterFolder.mockClear();
   mockListCodebases.mockResolvedValueOnce([]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   const platform = makePlatform();
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
@@ -941,10 +933,6 @@ test('direct explicit folder command uses the folder primitive and refuses an ex
   mockListCodebases.mockResolvedValueOnce([
     { ...makeCodebase(), name: 'Platform', kind: 'repo', default_cwd: '/' },
   ]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
   });
@@ -963,10 +951,6 @@ describe('explicit registration results', () => {
   });
 
   test('registers under the claimed name when the requested storage is taken', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockResolvedValueOnce({
       codebaseId: 'repo-id',
       name: '_local/app-2',
@@ -985,10 +969,6 @@ describe('explicit registration results', () => {
   });
 
   test('a repository registration refusal is reported without confirming a new project', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockRejectedValueOnce(
       new Error('Project "acme/app" is already registered at /prod/app; use worktrees')
     );

@@ -28,6 +28,7 @@ import {
   apiError,
   getLog,
   getValidatedBody,
+  getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
@@ -57,6 +58,7 @@ const listMessagesRoute = createRoute({
       content: { 'application/json': { schema: messageListResponseSchema } },
       description: 'Message list',
     },
+    400: jsonError('Bad request'),
     404: jsonError('Not found'),
     401: jsonError('Authentication required'),
     500: jsonError('Server error'),
@@ -143,7 +145,7 @@ export function registerMessageRoutes(
   // GET /api/conversations/:id/messages - Message history
   registerOpenApiRoute(listMessagesRoute, async c => {
     const platformConversationId = c.req.param('id') ?? '';
-    const limit = Math.min(Number(c.req.query('limit') ?? '200'), 500);
+    const { limit } = getValidatedQuery(c, listMessagesQuerySchema);
     try {
       const access = await authorizeConversation(c, { platformId: platformConversationId }, 'read');
       if ('error' in access) return access.error;
@@ -373,8 +375,9 @@ async function readJsonMessage(
   let body: unknown;
   try {
     body = await c.req.json();
-  } catch (parseErr: unknown) {
-    getLog().warn({ err: parseErr, conversationId }, 'message.json_parse_failed');
+  } catch {
+    // The parse error quotes the body, so it is not logged.
+    getLog().warn({ conversationId }, 'message.json_parse_failed');
     return c.json({ error: 'Invalid JSON in request body' }, 400);
   }
 

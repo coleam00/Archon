@@ -1,8 +1,8 @@
 /**
  * The packaged-workflow layout, `<root>/<pack>/<workflow>/<file>.yaml`: which packs a
  * workflows root holds, and what each workflow folder of a pack holds (a workflow,
- * no YAML, or a load error). Discovery, the server's by-name lookup and the bundle
- * inventory all read the tree through this module so they cannot disagree about it.
+ * no YAML, or a load error). Discovery and the bundle inventory read the tree through
+ * this module so they cannot disagree about it.
  * Nothing here parses: each reader reads and parses the located file on its own terms.
  */
 import { readdir, stat } from 'fs/promises';
@@ -69,13 +69,7 @@ export type PackWorkflowFolder =
   | PackWorkflowLocation
   /** No YAML (tests, docs, assets): no workflow. Discovery skips it; the bundle inventory rejects it. */
   | { readonly kind: 'empty'; readonly folder: string }
-  | {
-      readonly kind: 'error';
-      readonly folder: string;
-      readonly error: WorkflowLoadError;
-      /** The folder's YAML files, sorted; empty when it could not be read. A by-name lookup matches on their stems. */
-      readonly yamlFiles: readonly string[];
-    };
+  | { readonly kind: 'error'; readonly folder: string; readonly error: WorkflowLoadError };
 
 export type PackListing =
   | { readonly folders: PackWorkflowFolder[] }
@@ -174,26 +168,21 @@ async function readPackWorkflowFolder(
     if (!(await stat(path)).isDirectory()) return undefined;
   } catch (error) {
     const pathError = pathReadError(folderLabel, { workflowPath: path }, error);
-    return pathError && { kind: 'error', folder, error: pathError, yamlFiles: [] };
+    return pathError && { kind: 'error', folder, error: pathError };
   }
-  const yamlFiles = await listYamlFiles(path, folderLabel);
   if (!isValidWorkflowFolderSegment(folder)) {
     const error: WorkflowLoadError = {
       filename: folderLabel,
       error: `Invalid packaged workflow directory '${folderLabel}'.`,
       errorType: 'validation_error',
     };
-    return { kind: 'error', folder, error, yamlFiles: Array.isArray(yamlFiles) ? yamlFiles : [] };
+    return { kind: 'error', folder, error };
   }
-  if (!Array.isArray(yamlFiles)) return { kind: 'error', folder, error: yamlFiles, yamlFiles: [] };
+  const yamlFiles = await listYamlFiles(path, folderLabel);
+  if (!Array.isArray(yamlFiles)) return { kind: 'error', folder, error: yamlFiles };
   if (yamlFiles.length === 0) return { kind: 'empty', folder };
   if (yamlFiles.length !== 1) {
-    return {
-      kind: 'error',
-      folder,
-      error: yamlCountError(folderLabel, yamlFiles.length),
-      yamlFiles,
-    };
+    return { kind: 'error', folder, error: yamlCountError(folderLabel, yamlFiles.length) };
   }
   return { kind: 'workflow', folder, path, filename: yamlFiles[0] };
 }

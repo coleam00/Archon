@@ -1,27 +1,18 @@
 import { existsSync } from 'fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, IGitHubAppAuthProvider } from '@archon/core';
-import { resolveGitHubHost } from '@archon/git';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
 import type { WebAdapter } from './adapters/web';
 import { type ApiRoutes, registerApiRoutes } from './routes/api';
+import { appErrorHandler } from './routes/openapi-defaults';
 import type { AppCommit } from './routes/schemas/system.schemas';
 import type { AttentionRouter } from './services/attention-router';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
-import {
-  type GitCredentialRun,
-  publishEngineGitCredential,
-  registerGitCredentialRoute,
-} from './git-credential-route';
-import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
-import { installCredentialHelperScript } from '@archon/core/github-auth/credential-helper-install';
-import { getCodebase } from '@archon/core/db/codebases';
-import { githubAppProject } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -48,11 +39,7 @@ export interface ServerRouteDeps {
 export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): ApiRoutes {
   const { adapters } = deps;
 
-  // Global error handler for unhandled exceptions
-  app.onError((err, c) => {
-    getLog().error({ err, path: c.req.path, method: c.req.method }, 'unhandled_request_error');
-    return c.json({ error: 'Internal server error' }, 500);
-  });
+  app.onError(appErrorHandler);
 
   mountWebAuth(app);
 
@@ -76,19 +63,6 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
   if (deps.webhookSources) {
     registerWebhookSourceRoutes(app, deps.webhookSources, deps.requestResourceStartDrain);
     getLog().info('webhook_sources_registered');
-  }
-  if (deps.githubAppAuthProvider) {
-    // Archon's own git asks this helper for the GitHub host (`engineGitEnv`).
-    installCredentialHelperScript();
-    registerGitCredentialRoute(
-      app,
-      {
-        host: resolveGitHubHost(),
-        tokens: deps.githubAppAuthProvider,
-        readRun: readGitCredentialRun,
-      },
-      publishEngineGitCredential()
-    );
   }
 
   // Serve web UI static files in production
@@ -145,25 +119,4 @@ function mountWebAuth(app: OpenAPIHono): void {
       'web_auth.signup_disabled_no_allowlist'
     );
   }
-}
-
-/** A run as the git credential endpoint checks it: its status, metadata and GitHub project. */
-async function readGitCredentialRun(runId: string): Promise<GitCredentialRun | null> {
-  const run = await getWorkflowRun(runId);
-  if (!run) return null;
-  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
-  let project: GitCredentialRun['project'] = null;
-  if (codebase) {
-    try {
-      project = githubAppProject(codebase);
-    } catch (err) {
-      // The remote is on the GitHub host but names no owner/repo, so the run has no project
-      // to reach. The error never carries the remote, which may embed a credential.
-      getLog().warn(
-        { err, runId, codebaseId: codebase.id },
-        'internal.git_credential_project_unreadable'
-      );
-    }
-  }
-  return { status: run.status, metadata: run.metadata, project };
 }

@@ -5,7 +5,7 @@ import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
-import type { Fetch } from './api';
+import { rateLimitRetryAt, type Fetch } from './api';
 import { pull } from './lifecycle-fixture';
 
 const invalidRemotePaths = [
@@ -444,6 +444,64 @@ test('passes the public read conformance kit for an external-status-only reposit
           revision: 'fixture-revision',
           state: 'green',
           units: [{ kind: 'commit_status', id: '55' }],
+        },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
+});
+
+test('passes the public read conformance kit for the head of an unprotected branch', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const failures = await runForgeReadConformance(
+    request =>
+      handleGithubOperation(request, {
+        token: 'fixture',
+        fetch: async (input, init) => {
+          const url = String(input);
+          // The default branch `main` has another head, so reading it instead of `release` fails.
+          if (url.endsWith('/graphql')) {
+            const { query, variables } = JSON.parse(String(init?.body)) as {
+              query: string;
+              variables: Record<string, unknown>;
+            };
+            return query.includes('ref(qualifiedName') && variables.ref === 'refs/heads/release'
+              ? json({
+                  data: {
+                    repository: { ref: { name: 'release', target: { oid: 'release-head' } } },
+                  },
+                })
+              : json({
+                  data: {
+                    repository: {
+                      defaultBranchRef: { name: 'main', target: { oid: 'main-head' } },
+                    },
+                  },
+                });
+          }
+          if (url.endsWith('/branches/release')) return json({});
+          if (url.includes('/rules/branches/')) return json([]);
+          if (!url.includes('release-head')) return json({ message: 'Not Found' }, 404);
+          if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+          if (url.includes('/check-runs')) return json({ check_runs: [] });
+          return json([{ id: 55, context: 'external/status', state: 'success' }]);
+        },
+      }),
+    [
+      {
+        name: 'release head',
+        request: {
+          operationId: 'conformance',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'release' },
+        },
+        expected: {
+          revision: 'release-head',
+          state: 'green',
+          units: [{ kind: 'commit_status', id: '55' }],
+          settled: 'green',
         },
       },
     ]
@@ -1474,5 +1532,52 @@ describe('temporary failures are told apart by status, header or error type', ()
       }
     );
     expect(response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
+  });
+});
+
+describe('a rate limit carries when it ends, from its headers', () => {
+  const receivedAt = Date.parse('2026-12-08T12:00:00.000Z');
+  const headers =
+    (values: Record<string, string>) =>
+    (name: string): string | undefined =>
+      values[name];
+
+  test.each([
+    [
+      'retry-after wins over the quota reset',
+      { 'retry-after': '60', 'x-ratelimit-reset': String(receivedAt / 1000 + 3600) },
+      '2026-12-08T12:01:00.000Z',
+    ],
+    [
+      'the quota reset alone',
+      { 'x-ratelimit-reset': String(receivedAt / 1000 + 3600) },
+      '2026-12-08T13:00:00.000Z',
+    ],
+    ['a reset already past', { 'x-ratelimit-reset': String(receivedAt / 1000 - 1) }, undefined],
+    ['a retry-after of zero', { 'retry-after': '0' }, undefined],
+    ['neither header', {}, undefined],
+  ] as const)('%s', (_name, values, expected) => {
+    expect(rateLimitRetryAt(headers(values), receivedAt)).toBe(expected);
+  });
+
+  test('a rate-limited answer reports retryAt, and another kind none', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    const view = {
+      operationId: 'view',
+      op: 'pr.view',
+      selector: { kind: 'number', ref: { repo: { host: 'github.com', path: 'a/b' }, number: 1 } },
+    } satisfies ForgeRequest;
+    const answer = (status: number) => async (): Promise<Response> =>
+      Response.json(
+        { message: 'limited' },
+        { status, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }
+      );
+    expect(await handleGithubOperation(view, { token: 't', fetch: answer(403) })).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt: new Date(reset * 1000).toISOString() },
+    });
+    const missing = await handleGithubOperation(view, { token: 't', fetch: answer(404) });
+    expect(missing).toMatchObject({ ok: false, error: { kind: 'not_found' } });
+    expect(missing.ok ? undefined : missing.error.retryAt).toBeUndefined();
   });
 });

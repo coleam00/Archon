@@ -33,7 +33,7 @@ import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
-import { quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
 import { getAgentProvider } from '../services/provider-admission';
 import { buildManageRunTool } from './manage-run-tool';
 import { buildAttentionTool } from './attention-tool';
@@ -86,7 +86,7 @@ function chatCommandOf(
   workflowName: string | undefined
 ): { command: commandHandler.ChatCommand; args: string[] } | undefined {
   if (workflowName !== undefined || !trimmedMessage.startsWith('/')) return undefined;
-  const { command, args } = commandHandler.parseCommand(trimmedMessage);
+  const { command, args } = parseSlashCommand(trimmedMessage);
   const entry = commandHandler.findChatCommand(command);
   return entry && { command: entry, args };
 }
@@ -108,7 +108,7 @@ export async function handleMessage(
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
-  // AI turn. Mirrors the trim already done inside commandHandler.parseCommand.
+  // AI turn. Mirrors the trim already done inside parseSlashCommand.
   const trimmedMessage = message.trim();
   try {
     // First, and for commands too: a message refused later would leave a conversation
@@ -368,7 +368,7 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs }
+      { inputs, onRunDetached: context.onRunDetached }
     );
   }
 }
@@ -460,7 +460,8 @@ async function runChatTurn(
         gateResolution.resolved.run,
         gateResolution.resolved.action,
         context.actor,
-        context.isolationHints
+        context.isolationHints,
+        context.onRunDetached
       );
     }
   }
@@ -529,6 +530,7 @@ async function handleDeterministicCommand(
         adoptRunId: context.workflowAdoptRunId,
         supersedesRunId: context.workflowSupersedesRunId,
         reportLaunch: context.onLaunchOutcome,
+        onRunDetached: context.onRunDetached,
       }
     );
   };
@@ -688,7 +690,7 @@ function attachNativeTools(
   // object because a `let` assigned only from a callback narrows to `null`.
   const gateResolution: { resolved: ResolvedGate | null } = { resolved: null };
   // Written by `invoke_workflow` and dispatched once the turn ends, for the same
-  // reason: on a foreground surface the run would otherwise block the agent loop.
+  // reason: a launch is dispatched only once the turn it was queued in ended.
   const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
 
   // Providers with in-process native tools launch workflows, register projects and

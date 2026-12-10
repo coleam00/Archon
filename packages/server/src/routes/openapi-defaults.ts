@@ -2,6 +2,10 @@
  * Shared OpenAPIHono configuration used by both the server and tests.
  */
 import type { OpenAPIHono, z } from '@hono/zod-openapi';
+import type { ErrorHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { getLog } from '../server-log';
+import type { ErrorResponse } from './schemas/common.schemas';
 
 type DefaultHook = NonNullable<ConstructorParameters<typeof OpenAPIHono>[0]>['defaultHook'];
 
@@ -18,4 +22,17 @@ export const validationErrorHook: DefaultHook = (result, c): Response | undefine
     return c.json({ error: formatValidationIssues(result.error) }, 400);
   }
   return undefined;
+};
+
+/** App-wide error handler: turns an error thrown during a request into the `{ error }` response. */
+export const appErrorHandler: ErrorHandler = (err, c) => {
+  // The only HTTPException a route raises is the JSON body validator's 400 for an
+  // unparsable body: no route validates a form body at runtime, and Archon code
+  // throws none. Its message is not forwarded, so no exception text reaches the client.
+  if (err instanceof HTTPException && err.status === 400) {
+    getLog().warn({ path: c.req.path, method: c.req.method }, 'request_body_malformed_json');
+    return c.json({ error: 'Malformed JSON in request body' } satisfies ErrorResponse, 400);
+  }
+  getLog().error({ err, path: c.req.path, method: c.req.method }, 'unhandled_request_error');
+  return c.json({ error: 'Internal server error' } satisfies ErrorResponse, 500);
 };

@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { delimiter } from 'path';
 import { githubAppProject, resolveWorkflowGithubEnvironment } from './run-credential-env';
@@ -14,7 +15,7 @@ const archonHelper = expect.stringMatching(
   /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
 );
 
-/** Without the server's port, a repository run's git asks for its own start-time token. */
+/** Without a credential source, a repository run's git asks for its own start-time token. */
 const startTokenHelper = expect.stringMatching(
   /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get \|\| exit 0; test -n "\$GH_TOKEN"/
 );
@@ -22,11 +23,11 @@ const startTokenHelper = expect.stringMatching(
 describe('gh shim activation', () => {
   let previousPort: string | undefined;
   beforeEach(() => {
-    previousPort = process.env.ARCHON_PORT;
+    previousPort = process.env[GIT_CREDENTIAL_PORT_ENV];
   });
   afterEach(() => {
-    if (previousPort === undefined) delete process.env.ARCHON_PORT;
-    else process.env.ARCHON_PORT = previousPort;
+    if (previousPort === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    else process.env[GIT_CREDENTIAL_PORT_ENV] = previousPort;
   });
 
   function githubDeps(
@@ -57,9 +58,9 @@ describe('gh shim activation', () => {
   }
 
   it.skipIf(process.platform === 'win32')(
-    'puts the shim first on PATH when ARCHON_PORT names the App server',
+    'puts the shim first on PATH when a credential source port is set',
     async () => {
-      process.env.ARCHON_PORT = '3090';
+      process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
       const deps = githubDeps();
       const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {
         envVars: { PATH: '/run/bin' },
@@ -69,7 +70,7 @@ describe('gh shim activation', () => {
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         PATH: `/archon/bin/gh-shim${delimiter}/run/bin`,
-        ARCHON_PORT: '3090',
+        [GIT_CREDENTIAL_PORT_ENV]: '3090',
         ARCHON_GITHUB_APP_REPO: 'acme/demo',
         ARCHON_GITHUB_APP_URL: 'https://github.com',
       });
@@ -82,7 +83,7 @@ describe('gh shim activation', () => {
   );
 
   it('on an Enterprise Server, mints for its repositories only and puts the token where gh reads it', async () => {
-    delete process.env.ARCHON_PORT;
+    delete process.env[GIT_CREDENTIAL_PORT_ENV];
     const previous = process.env.GITHUB_URL;
     process.env.GITHUB_URL = 'https://github.example.com';
     try {
@@ -114,9 +115,9 @@ describe('gh shim activation', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'keeps the dispatch token and warns once without ARCHON_PORT',
+    'keeps the dispatch token and warns once without a credential source',
     async () => {
-      delete process.env.ARCHON_PORT;
+      delete process.env[GIT_CREDENTIAL_PORT_ENV];
       const deps = githubDeps();
       mockLogFn.mockClear();
       const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {});
@@ -131,7 +132,7 @@ describe('gh shim activation', () => {
       );
       expect(warnings).toEqual([
         [
-          { remote: 'https://github.com/acme/demo', reason: 'archon_port_unset' },
+          { remote: 'https://github.com/acme/demo', reason: 'credential_source_unset' },
           'workflow.gh_token_refresh_unavailable',
         ],
       ]);
@@ -143,7 +144,7 @@ describe('gh shim activation', () => {
     ['the per-user scrub', undefined, ''],
   ] as const) {
     it(`leaves ${name} unrefreshed`, async () => {
-      process.env.ARCHON_PORT = '3090';
+      process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
       const deps = githubDeps({ token });
       const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', 'u-1', {});
       expect(environment.envVars?.GH_TOKEN).toBe(expected);

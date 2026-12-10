@@ -20,6 +20,7 @@ import {
   dagOptions,
   makeWorkflowRun,
   readTranscript,
+  failedLoopIterations,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
 import type { IWorkflowStore } from '../store';
@@ -658,78 +659,109 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     }
   });
 
-  it('idle-timeout with zero output fails a structured loop immediately, without transient retries', async () => {
-    // A loop declaring output_format owns its own timeout failure: retrying it would
-    // spend another full idle_timeout window per attempt for no new information, and
-    // the single-shot AI node fails such a node on its first attempt.
-    mockSendQueryDag.mockImplementation(async function* (
-      _prompt: string,
-      _cwd: string,
-      _resumeSessionId?: string,
-      options?: { abortSignal?: AbortSignal }
-    ) {
-      await new Promise<void>(resolve => {
-        if (options?.abortSignal?.aborted) resolve();
-        else options?.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
+  it.each(['agent', 'loop'] as const)(
+    'retries a structured %s node that idles out like any other timeout',
+    async kind => {
+      mockSendQueryDag.mockImplementation(async function* (
+        _prompt: string,
+        _cwd: string,
+        _resumeSessionId?: string,
+        options?: { abortSignal?: AbortSignal }
+      ) {
+        await new Promise<void>(resolve => {
+          if (options?.abortSignal?.aborted) resolve();
+          else options?.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
+        });
       });
-    });
 
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-    const realSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
-    try {
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          cwd: testDir,
-          workflow: {
-            name: 'structured-loop-idle-timeout',
-            nodes: [
-              {
-                id: 'implement',
-                kind: 'loop',
-                output_format: {
-                  type: 'object',
-                  properties: { done: { type: 'boolean' } },
-                  required: ['done'],
-                },
-                loop: {
-                  fresh_context: false,
-                  prompt: 'Implement the change.',
-                  max_iterations: 3,
-                  until_field: 'done',
-                },
-                idle_timeout: 50,
+      const store = createMockStore();
+      const platform = createMockPlatform();
+      const outputFormat = {
+        type: 'object',
+        properties: { done: { type: 'boolean' } },
+        required: ['done'],
+      };
+      const retry = { max_attempts: 2, delay_ms: 0 };
+      const realSetTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
+      try {
+        const loopIterations = await failedLoopIterations('implement', () =>
+          executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              platform,
+              cwd: testDir,
+              workflow: {
+                name: 'structured-idle-timeout',
+                nodes: [
+                  kind === 'agent'
+                    ? {
+                        id: 'implement',
+                        kind: 'agent',
+                        source: { kind: 'inline', prompt: 'Implement the change.' },
+                        output_format: outputFormat,
+                        retry,
+                        idle_timeout: 50,
+                      }
+                    : {
+                        id: 'implement',
+                        kind: 'loop',
+                        output_format: outputFormat,
+                        retry,
+                        loop: {
+                          fresh_context: false,
+                          prompt: 'Implement the change.',
+                          max_iterations: 3,
+                          until_field: 'done',
+                        },
+                        idle_timeout: 50,
+                      },
+                ],
               },
-            ],
-          },
-          workflowRun,
-        })
-      );
+              workflowRun: makeWorkflowRun(),
+            })
+          )
+        );
 
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-      const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-      const failed = eventCalls.find(
-        (call: unknown[]) =>
-          (call[0] as Record<string, unknown>).event_type === 'node_failed' &&
-          (call[0] as Record<string, unknown>).step_name === 'implement'
-      );
-      expect(failed).toBeDefined();
-      expect(
-        String(((failed![0] as Record<string, unknown>).data as Record<string, unknown>).error)
-      ).toContain('timed out before producing the required structured output');
-      const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
-        (call: unknown[]) => String(call[1])
-      );
-      expect(notices.some(text => text.includes('completed via idle timeout'))).toBe(false);
-    } finally {
-      globalThis.setTimeout = realSetTimeout;
+        expect(mockSendQueryDag).toHaveBeenCalledTimes(3);
+        const rows = persistedEvents(store);
+        const retries = rows.filter(row => row.event_type === 'node_retry_scheduled');
+        // The stored event keeps its field set; a loop adds only its iteration.
+        expect(retries.map(row => Object.keys(row.data ?? {}).sort())).toEqual(
+          Array(2).fill(
+            [
+              'delay_ms',
+              ...(kind === 'loop' ? ['iteration'] : []),
+              'max_retries',
+              'nodeId',
+              'retry_attempt',
+              'retry_class',
+            ].sort()
+          )
+        );
+        expect(retries.map(row => row.data?.retry_class)).toEqual(['transient', 'transient']);
+        expect(retries.map(row => row.data?.iteration)).toEqual(
+          kind === 'loop' ? [1, 1] : [undefined, undefined]
+        );
+        // Each retry is announced, for either node kind.
+        const retryNotices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+          .map((call: unknown[]) => String(call[1]))
+          .filter(text => text.includes('Retrying in'));
+        expect(retryNotices).toHaveLength(2);
+        const failed = rows.filter(
+          row => row.event_type === 'node_failed' && row.step_name === 'implement'
+        );
+        expect(failed.at(-1)?.data?.failure_kind).toBe('timeout');
+        expect(String(failed.at(-1)?.data?.error)).toContain(
+          'before producing the required structured output'
+        );
+        // The failed iteration counts once, however many attempts it took.
+        if (kind === 'loop') expect(loopIterations).toBe(1);
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
     }
-  });
+  );
 
   it.each([
     ['claude', 1],
@@ -1313,6 +1345,68 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
       "Node 'step1' failed: the provider stream ended without signalling that its turn settled. Its work may be incomplete."
     );
   });
+
+  it.each(['agent', 'loop'] as const)(
+    'fails a structured %s turn whose reply never settled instead of asking a correction',
+    async kind => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'result', sessionId: 'sid', structuredOutput: { note: 'no done key' } };
+      });
+      const outputFormat = {
+        type: 'object',
+        properties: { done: { type: 'boolean' } },
+        required: ['done'],
+      };
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          // The raw mock never settles; the Pi capabilities would otherwise allow a correction.
+          deps: {
+            ...createMockDeps(store),
+            getAgentProvider: provider => ({
+              ...mockGetAgentProviderDag(provider),
+              getCapabilities: () => getProviderCapabilities(provider),
+            }),
+          },
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflow: {
+            name: 'unsettled-structured',
+            nodes: [
+              kind === 'agent'
+                ? {
+                    id: 'step1',
+                    kind: 'agent',
+                    provider: 'pi',
+                    source: { kind: 'inline', prompt: 'Work.' },
+                    output_format: outputFormat,
+                  }
+                : {
+                    id: 'step1',
+                    kind: 'loop',
+                    provider: 'pi',
+                    output_format: outputFormat,
+                    loop: {
+                      prompt: 'Work.',
+                      fresh_context: false,
+                      max_iterations: 2,
+                      until_field: 'done',
+                    },
+                  },
+            ],
+          },
+          workflowRun: makeWorkflowRun(),
+          workflowProvider: 'pi',
+          config: { ...minimalConfig, assistant: 'pi' },
+        })
+      );
+
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+      const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
+      expect(failed?.data?.failure_kind).toBe('unknown');
+      expect(String(failed?.data?.error)).toContain('without signalling that its turn settled');
+    }
+  );
 
   it('excludes intermediate nodes with dependents from terminal set (fan-in DAG)', async () => {
     let callCount = 0;

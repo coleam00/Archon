@@ -117,9 +117,9 @@ function ProviderCheck(): ReactElement | null {
 }
 
 /**
- * When the wake watcher last read, what it reported failing, and the last time a watcher
- * process died, in the record's own facts. A record that exists but does not read
- * (`lastPassUnreadable`) says so, not "never".
+ * When the wake watcher last read, what it reported failing, when it could not record its
+ * passes, and the last time a watcher process died, in the record's own facts. A record
+ * that exists but does not read (`lastPassUnreadable`) says so, not "never".
  */
 export function watcherLine(
   observing: Pick<Observing, 'lastPass' | 'lastPassUnreadable'>,
@@ -129,12 +129,16 @@ export function watcherLine(
   if (lastPassUnreadable !== null)
     return `The wake watcher's last-pass record could not be read: ${lastPassUnreadable}`;
   if (lastPass === null) return 'The wake watcher has never recorded a pass on this install.';
-  const { lastExit } = lastPass;
+  const { lastExit, lastRecordFailure: gap } = lastPass;
+  const unrecorded =
+    gap === undefined
+      ? ''
+      : ` It could not record its passes from ${relativeTime(gap.since, now)} to ${relativeTime(gap.at, now)} in ${gap.path}: ${gap.error}.`;
   const exit =
     lastExit === undefined
       ? ''
       : ` A watcher (pid ${String(lastExit.pid)}) exited with code ${String(lastExit.code)} ${relativeTime(lastExit.at, now)}: ${lastExit.reason}`;
-  return `${passLine(lastPass, now)}${exit}`;
+  return `${passLine(lastPass, now)}${unrecorded}${exit}`;
 }
 
 function passLine(lastPass: NonNullable<Observing['lastPass']>, now: number): string {

@@ -33,7 +33,11 @@ import {
 } from './schemas/workflow-run';
 import { readRootRun } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
-import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
+import {
+  stoppedLimitSchema,
+  stoppedRefusalSchema,
+  triggerFileReportSchema,
+} from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
 import {
@@ -144,10 +148,15 @@ const startCheckoutSchema = z.string().nullable();
  * its role or the item's state, until a later run of its workflow on the item, its resume or
  * abandon; or one on no item, until a later top-level run of its workflow on no item in the
  * same project, its resume or abandon;
- * `refused_start` is a start no run caused that was refused and is its item's newest step;
+ * `refused_start` is a refused start that no step on its item has answered since;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
- * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
- * continuations while no waker can pass (`noWakerItems`), which takes no answer.
+ * `archon trigger recover-preparation` returns to pending; `usage_limited_start` is a queued
+ * start a provider's usage limit (`resetAt`, the paused run `heldBy`) holds, which the first
+ * drain after the reset decides again and which takes no answer; `no_waker` is the install's due
+ * continuations while no waker can pass (`noWakerItems`), which takes no answer;
+ * `unread_trigger_files` is the install's trigger files with `on` that do not read
+ * (`unreadTriggerFilesItems`), each refusing only the starts it would make, which takes no
+ * answer and closes once each file is fixed or removed.
  *
  * `run` is the run that holds the item. A gate, a usage-limit wait, a stall and an
  * unreadable pause are always a run. A question may have none: then nothing is paused on
@@ -248,6 +257,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     /** Set when the start the run caused was refused: at its limit, or before launch. */
     limit: stoppedLimitSchema.optional(),
     refused: z.array(stoppedRefusalSchema).optional(),
+    /**
+     * Set when trigger files that may bind the run's end did not read when it completed, so a
+     * start it should have caused may be missing: each file, why, and the command that fixes it.
+     */
+    handOffIncomplete: z.array(triggerFileReportSchema).optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
     /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
@@ -278,9 +292,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     ...itemBase,
     /**
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
-     * run caused (a fire, a schedule, a webhook or a label), or that a run on another item
-     * caused (`causedBy`, a linked start; that run's stop shows it too). `pausedAt` is when
-     * it was refused. It takes no answer; a run on the item, or a later start of the same
+     * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
+     * that run's stop shows it too): one on another item, or one on this item once a later
+     * step moved it on, or always when the binding itself cannot start, when `binding` names
+     * the file, why and the fix. `pausedAt` is when it was refused. It takes no answer; a run
+     * on the item other than a sibling start of the same end, or a later start of the same
      * binding on it, closes it.
      */
     start: z.object({
@@ -332,6 +348,20 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     }),
   }),
   z.object({
+    kind: z.literal('usage_limited_start'),
+    ...itemBase,
+    /** A queued start with no run yet; `pausedAt` is when it queued, null if not recorded. */
+    start: z.object({
+      requestId: z.string(),
+      resource: z.string(),
+      hostId: z.string(),
+      workflow: z.string(),
+    }),
+    provider: z.string(),
+    resetAt: z.string().datetime(),
+    heldBy: z.string(),
+  }),
+  z.object({
     kind: z.literal('no_waker'),
     ...itemBase,
     /** Every due continuation a wake pass would take, in the order it takes them. */
@@ -344,6 +374,17 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     lastPass: z.string().nullable(),
     /** The commands that start a waker on this install's store. */
     wakeWith: z.array(z.string()).min(1),
+  }),
+  z.object({
+    kind: z.literal('unread_trigger_files'),
+    ...itemBase,
+    /**
+     * Every trigger file with `on` in `ARCHON_HOME/triggers` that does not read, or the
+     * directory itself when it cannot be listed: the file, why, and the command that fixes
+     * it. Each refuses only the starts it would make; a run whose end it may bind records it
+     * on its stop (`handOffIncomplete`).
+     */
+    files: z.array(triggerFileReportSchema).min(1),
   }),
 ]);
 export type AttentionQueueItem = z.infer<typeof attentionQueueItemSchema>;
@@ -394,7 +435,9 @@ export type AttentionQueueItemWithoutRun =
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
-          | 'no_waker';
+          | 'usage_limited_start'
+          | 'no_waker'
+          | 'unread_trigger_files';
       }
     >;
 /** An overdue wait's queue item. */

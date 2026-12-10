@@ -93,7 +93,6 @@ mock.module('@archon/core', () => ({
   loadConfig: mock(() =>
     Promise.resolve({ defaults: {}, assistant: 'claude', assistants: { claude: {} }, commands: {} })
   ),
-  generateAndSetTitle: mock(() => Promise.resolve()),
   resolveTitleRequest: mock((provider: string) => Promise.resolve({ provider, options: {} })),
   loadRepoConfig: mock(() => Promise.resolve({})),
   getUserAiPrefs: mock(() => Promise.resolve({})),

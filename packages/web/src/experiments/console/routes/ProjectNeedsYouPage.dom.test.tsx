@@ -305,6 +305,11 @@ const refused = stopped('run-2', 'issue-300', {
       workflow: 'attend',
       reason: 'launch_preparation_failed',
       refusedAt: '2026-12-01T10:00:00.000Z',
+      binding: {
+        file: '/home/triggers/attend.json',
+        reason: "workflow 'attend' is not in this project",
+        fix: 'archon trigger remove b-1',
+      },
     },
     {
       receiptId: 'receipt-1',
@@ -312,6 +317,13 @@ const refused = stopped('run-2', 'issue-300', {
       workflow: 'notify',
       reason: 'checkout_refused',
       refusedAt: '2026-12-01T10:00:00.000Z',
+    },
+  ],
+  handOffIncomplete: [
+    {
+      file: '/home/triggers/broken.json',
+      reason: 'not readable JSON',
+      fix: 'fix the JSON in /home/triggers/broken.json or delete it',
     },
   ],
 });
@@ -349,8 +361,13 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
     [failed, 'provider stream ended before settled', ['archon workflow run --supersedes run-1']],
     [
       refused,
-      'the start of attend was refused (launch preparation failed)',
-      ['archon trigger inspect receipt-1', ...step('issue-300')],
+      "the start of attend was refused (/home/triggers/attend.json: workflow 'attend' is not in this project)",
+      [
+        'archon trigger inspect receipt-1',
+        'archon trigger remove b-1',
+        'fix the JSON in /home/triggers/broken.json or delete it',
+        ...step('issue-300'),
+      ],
     ],
     [unfollowed, 'nothing followed', step('issue-301')],
     [limited, "refused at start limit 'fixes' (3 of 3 starts used)", step("it'\\''s", "'fix'")],
@@ -364,6 +381,10 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
       ...commands,
     ]);
   }
+  // A file that does not read may have bound the run's end: a start may be missing.
+  expect(card(refused)?.textContent).toContain(
+    'its hand-off may be incomplete: /home/triggers/broken.json does not read (not readable JSON)'
+  );
   expect(card(failed)?.textContent).toContain('#198');
   // The badge counts what the tab draws: two asks and five stops.
   expect(root.querySelector('[data-needs-count]')?.textContent).toBe('7');

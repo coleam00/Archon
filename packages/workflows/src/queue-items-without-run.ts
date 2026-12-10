@@ -23,11 +23,13 @@ import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
+  UNREAD_TRIGGER_FILES_REF,
   runFailedRef,
   preparingItemRef,
   refusedStartRef,
   stoppedItemRef,
   unreadableStartRef,
+  usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
 import { refusalText } from './attention-text';
@@ -52,7 +54,7 @@ import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
-import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
+import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { restartFrom } from './schemas/start-checkout';
 import { recordedResumeRefusal } from './schemas/workflow-run';
@@ -300,6 +302,9 @@ export async function stoppedQueueItem(
     summary: stopped.summary,
     ...(stopped.limit === undefined ? {} : { limit: stopped.limit }),
     ...(stopped.refused === undefined ? {} : { refused: stopped.refused }),
+    ...(stopped.handOffIncomplete === undefined
+      ? {}
+      : { handOffIncomplete: stopped.handOffIncomplete }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownNodes) } : {}),
     ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     checkout: codebase?.default_cwd ?? null,
@@ -434,8 +439,8 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
  * Whether `run` stops an item whose work goes on elsewhere, so it is not listed. An item that
  * depends on an open item waits for it (`waitsOn`), whatever its stop names, as its standing
  * reads it: only a failure counts ahead of the wait. An item with parts goes on in them, and
- * standing rests it, for a quiet stop (completed or cancelled, naming no refused start or
- * limit); one that names a refusal or a limit is still listed there.
+ * standing rests it, for a quiet stop (completed or cancelled, naming no refused start, limit
+ * or incomplete hand-off); one that names one is still listed there.
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;
@@ -446,6 +451,7 @@ async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promi
   return (
     stopped?.limit === undefined &&
     stopped?.refused === undefined &&
+    stopped?.handOffIncomplete === undefined &&
     links.some(link => isPartLink(link, itemId))
   );
 }
@@ -593,13 +599,61 @@ export async function unreadableStartItems(
   return items;
 }
 
+/** The store reads a usage-limited start's queue item needs. */
+export type UsageLimitedStartItemStore = Pick<
+  IWorkflowStore,
+  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase'
+>;
+
+/**
+ * The queued starts a provider's usage limit holds (`listUsageLimitedStarts`), as queue items,
+ * for `AttentionQueueSource.itemsWithoutRun`: each names its request, the provider, the reset
+ * and the paused run that waits for it. On its item, and in that item's project, when its item
+ * reads; otherwise in the project of the codebase its launch runs in, as a project's own view
+ * lists it.
+ */
+export async function usageLimitedStartItems(
+  store: UsageLimitedStartItemStore
+): Promise<Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[]> {
+  const items: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[] = [];
+  for (const start of await store.listUsageLimitedStarts()) {
+    const { item, priority } = await queueItemOf(store, start.itemId);
+    const codebase = item === null ? await store.getCodebase(start.codebaseId) : null;
+    items.push({
+      kind: 'usage_limited_start',
+      ref: usageLimitedStartRef(start.requestId),
+      project:
+        item !== null
+          ? projectRef(item.projectKey, null)
+          : codebase === null
+            ? null
+            : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+      ...(item === null ? {} : { item }),
+      priority,
+      revision: 1,
+      labels: {},
+      pausedAt: start.queuedAt,
+      start: {
+        requestId: start.requestId,
+        resource: start.resource,
+        hostId: start.hostId,
+        workflow: start.workflow,
+      },
+      provider: start.usageLimit.provider,
+      resetAt: start.usageLimit.resumeAt,
+      heldBy: start.usageLimit.runId,
+    });
+  }
+  return items;
+}
+
 /** The store read a refused start's queue item needs. */
 export type RefusedStartItemStore = Pick<IWorkflowStore, 'listRefusedStarts' | 'getItemPriority'>;
 
 /**
- * The refused starts listed on their own item (`RefusedStart`) that are still its newest step, as queue items,
- * for `AttentionQueueSource.itemsWithoutRun`. The store decides which those are; nothing
- * here changes them.
+ * The refused starts listed on their own item (`RefusedStart`) that no step on it has answered
+ * since, as queue items, for `AttentionQueueSource.itemsWithoutRun`. The store decides which
+ * those are; nothing here changes them.
  */
 export async function refusedStartItems(
   store: RefusedStartItemStore
@@ -630,6 +684,7 @@ export async function refusedStartItems(
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
         ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
+        ...(refusal.binding === undefined ? {} : { binding: refusal.binding }),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });
@@ -657,6 +712,30 @@ function wakerCommands(kind: WorkflowStoreKind): string[] {
  */
 export interface WakerAbsence {
   lastPass: string | null;
+}
+
+/**
+ * The install's trigger files with `on` that do not read, as its one queue item, for
+ * `AttentionQueueSource.itemsWithoutRun`; none when every file reads. The host reads the
+ * files: the workflow package knows no trigger directory. The item records no time, since
+ * nothing records when a file stopped reading; it closes once every file is fixed or removed.
+ */
+export function unreadTriggerFilesItems(
+  files: readonly TriggerFileReport[]
+): Extract<AttentionQueueItem, { kind: 'unread_trigger_files' }>[] {
+  if (files.length === 0) return [];
+  return [
+    {
+      kind: 'unread_trigger_files',
+      ref: UNREAD_TRIGGER_FILES_REF,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      files: [...files],
+    },
+  ];
 }
 
 /** What a host supplies for the `no_waker` item. */

@@ -8,6 +8,7 @@ import { ZodError } from 'zod';
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
 import type { IResourceStartStore } from '@archon/workflows/resource-start-store';
 import type { FileSettingRefusal } from '@archon/workflows/schemas/pack-settings';
+import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDialect } from './connection';
 import { recordRefusedStartStop } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
@@ -53,7 +54,7 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
         workflow,
         reason: refusal,
         refusedAt: new Date().toISOString(),
-        ...fileSettingDetail(input),
+        ...refusalDetail(input),
       },
     });
     return true;
@@ -73,7 +74,7 @@ async function markFailed(query: Query, input: FailedPreparation): Promise<boole
       input.forgeRefusal ? JSON.stringify(input.forgeRefusal) : null,
       !input.retryable && input.refusal !== undefined
         ? storedBindingRefusal(input.refusal, {
-            ...fileSettingDetail(input),
+            ...refusalDetail(input),
             ...(input.checkoutHeld === undefined ? {} : { checkoutHeld: input.checkoutHeld }),
           })
         : null,
@@ -82,9 +83,16 @@ async function markFailed(query: Query, input: FailedPreparation): Promise<boole
   return result.rowCount === 1;
 }
 
-/** The setting a `file_setting_missing` refusal names, on the binding row and the stop alike. */
-function fileSettingDetail({ fileSetting }: FailedPreparation): {
+/**
+ * What a refusal names beside its reason, on the binding row and the stop alike: the setting
+ * of a `file_setting_missing` refusal, and the binding's own report when it cannot start.
+ */
+function refusalDetail({ fileSetting, binding }: FailedPreparation): {
   fileSetting?: FileSettingRefusal;
+  binding?: TriggerFileReport;
 } {
-  return fileSetting === undefined ? {} : { fileSetting };
+  return {
+    ...(fileSetting === undefined ? {} : { fileSetting }),
+    ...(binding === undefined ? {} : { binding }),
+  };
 }

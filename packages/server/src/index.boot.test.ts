@@ -17,8 +17,10 @@ import {
   retainsWorkspace,
   getRegisteredPlatformPolicies,
 } from '@archon/core/platforms/registry';
-import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_ENV_KEY } from '@archon/workflows/run-git-credential-binding';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
@@ -72,7 +74,7 @@ async function writeChatReceipt(
         id,
         displayName: 'Fixture',
         version: '1',
-        capabilities: { defaultWorkflowDispatch: 'background' },
+        capabilities: {},
         policy,
       },
     })
@@ -97,7 +99,11 @@ mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
 mock.module('dotenv', () => ({ config: (): object => ({}) }));
-mock.module('@archon/paths/env-loader', () => ({ loadArchonEnv: (): void => undefined }));
+// Only the load is stubbed; the rest reads paths and files and stays real.
+mock.module('@archon/paths/env-loader', async () => ({
+  ...(await import('@archon/paths/env-loader')),
+  loadArchonEnv: (): void => undefined,
+}));
 // In-process boots must not publish a store id or server record into the real home.
 mock.module('@archon/paths/server-discovery', () => ({
   getStoreIdPath: (): string => '/nonexistent/archon-home/store-id',
@@ -332,6 +338,7 @@ mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
 mock.module('./routes/openapi-defaults', () => ({
   formatValidationIssues: (): string => '',
   validationErrorHook: (): void => undefined,
+  appErrorHandler: (): Response => new Response(null, { status: 500 }),
 }));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
@@ -383,17 +390,18 @@ mock.module('./services/workflow-resume-service', () => ({
     throw new Error('No resume expected during boot');
   },
 }));
+const mockAssertWebAuthAtBoot = mock((): void => undefined);
 mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
   // The real predicate, so telemetry is checked against the env it reads.
   installHasDistinctUsers: realInstallHasDistinctUsers,
-  assertWebAuthAtBoot: (): void => undefined,
+  assertWebAuthAtBoot: mockAssertWebAuthAtBoot,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
-// The git credential endpoint's run lookup reads one run and its codebase; the rest of each
+// The git credential source's run lookup reads one run and its codebase; the rest of each
 // module stays real.
 const credentialRun = {
   id: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
@@ -443,7 +451,8 @@ mock.module('@archon/git', () => ({
 
 const envKeys = [
   'ARCHON_WEBHOOK_SOURCES',
-  'ARCHON_PORT',
+  GIT_CREDENTIAL_PORT_ENV,
+  GIT_CREDENTIAL_ENV_KEY,
   'PORT',
   'MAX_CONCURRENT_CONVERSATIONS',
   'DEFAULT_AI_ASSISTANT',
@@ -455,7 +464,6 @@ const envKeys = [
   'GITHUB_TOKEN',
   'GH_TOKEN',
   'HOST',
-  'ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND',
   'SLACK_BOT_TOKEN',
   'TELEGRAM_BOT_TOKEN',
   'WEB_UI_DEV',
@@ -492,6 +500,12 @@ afterAll(async () => {
       }
     }
   }
+});
+
+// An App-mode start publishes its credential source for every later test of this process.
+afterEach(() => {
+  delete process.env[GIT_CREDENTIAL_PORT_ENV];
+  delete process.env[GIT_CREDENTIAL_ENV_KEY];
 });
 
 /** Stands in for the listener; startup reads only the bound port back. */
@@ -875,38 +889,6 @@ describe('server platform composition', () => {
     }
   );
 
-  test.each([
-    { HOST: '0.0.0.0', allow: undefined, rejects: true, WEBHOOK_SECRET: 'test-webhook' },
-    { HOST: '0.0.0.0', allow: undefined, rejects: true, WEBHOOK_SECRET: undefined },
-    { HOST: '0.0.0.0', allow: '1', rejects: false, WEBHOOK_SECRET: 'test-webhook' },
-    { HOST: 'localhost', allow: undefined, rejects: false, WEBHOOK_SECRET: 'test-webhook' },
-  ])('App credentials refuse a public bind before listening: %j', async env => {
-    process.env.GITHUB_APP_ID = '123';
-    process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
-    if (env.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = env.WEBHOOK_SECRET;
-    process.env.HOST = env.HOST;
-    if (env.allow) process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND = env.allow;
-    const serveSpy = stubServe();
-    try {
-      const { startServer } = await import('./index');
-      const started = startServer({ port: 12345 });
-      if (env.rejects) {
-        await expect(started).rejects.toThrow(/non-loopback/);
-        expect(serveSpy).not.toHaveBeenCalled();
-      } else {
-        await started;
-        expect(serveSpy).toHaveBeenCalledTimes(1);
-      }
-    } finally {
-      serveSpy.mockRestore();
-      process.env.HOST = '127.0.0.1';
-      delete process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND;
-      delete process.env.GITHUB_APP_ID;
-      delete process.env.GITHUB_APP_PRIVATE_KEY;
-      delete process.env.WEBHOOK_SECRET;
-    }
-  });
-
   test("server startup wakes the dashboard poller it starts on this process's workflow events", async () => {
     const serveSpy = stubServe(12345);
     startedPollers.length = 0;
@@ -923,26 +905,114 @@ describe('server platform composition', () => {
     }
   });
 
-  test('server publishes the bound port to credential-helper children', async () => {
-    process.env.ARCHON_PORT = '3090';
-    process.env.PORT = '3000';
+  test('a rejected web-auth configuration stops App startup before the credential source starts', async () => {
+    process.env.GITHUB_APP_ID = '123';
+    process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+    process.env.WEBHOOK_SECRET = 'test-webhook';
+    mockAssertWebAuthAtBoot.mockImplementationOnce(() => {
+      throw new Error('BETTER_AUTH_SECRET is too short');
+    });
+    const serveSpy = stubServe();
+    try {
+      const { startServer } = await import('./index');
+      await expect(startServer({ port: 12345 })).rejects.toThrow('BETTER_AUTH_SECRET');
+      expect(serveSpy).not.toHaveBeenCalled();
+      expect(process.env[GIT_CREDENTIAL_PORT_ENV]).toBeUndefined();
+      expect(process.env[GIT_CREDENTIAL_ENV_KEY]).toBeUndefined();
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.GITHUB_APP_ID;
+      delete process.env.GITHUB_APP_PRIVATE_KEY;
+      delete process.env.WEBHOOK_SECRET;
+    }
+  });
+
+  test('App mode publishes a credential source port apart from the public listener', async () => {
+    process.env.GITHUB_APP_ID = '123';
+    process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+    process.env.WEBHOOK_SECRET = 'test-webhook';
+    let ports = 43210;
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: ports++,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345 });
+      expect(serveSpy.mock.calls.map(([options]) => options.hostname)).toEqual([
+        '127.0.0.1',
+        '127.0.0.1',
+      ]);
+      expect(serveSpy.mock.calls[0]?.[0]).toMatchObject({ port: 0 });
+      expect(process.env[GIT_CREDENTIAL_PORT_ENV]).toBe('43210');
+      expect(process.env[GIT_CREDENTIAL_ENV_KEY]).toStartWith('engine.');
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.GITHUB_APP_ID;
+      delete process.env.GITHUB_APP_PRIVATE_KEY;
+      delete process.env.WEBHOOK_SECRET;
+    }
+  });
+
+  test('without the App, no credential source port is published', async () => {
     const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true });
-      expect(process.env.ARCHON_PORT).toBe('43210');
+      expect(serveSpy).toHaveBeenCalledTimes(1);
+      expect(process.env[GIT_CREDENTIAL_PORT_ENV]).toBeUndefined();
     } finally {
       serveSpy.mockRestore();
-      delete process.env.ARCHON_PORT;
-      delete process.env.PORT;
     }
   });
 
-  // Without WEBHOOK_SECRET there is no webhook adapter, and App credentials still serve the helper.
+  test('the public listener serves no git credential, even on a public bind', async () => {
+    process.env.GITHUB_APP_ID = '123';
+    process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+    process.env.WEBHOOK_SECRET = 'test-webhook';
+    process.env.HOST = '0.0.0.0';
+    const realServe = Bun.serve.bind(Bun);
+    const listeners: ReturnType<typeof Bun.serve>[] = [];
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((options => {
+      const listener = realServe(options);
+      listeners.push(listener);
+      return listener;
+    }) as typeof Bun.serve);
+    mockInstallationToken.mockClear();
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 0 });
+      const publicListener = listeners.at(-1);
+      expect(publicListener?.port).not.toBe(Number(process.env[GIT_CREDENTIAL_PORT_ENV]));
+      const credential = process.env[GIT_CREDENTIAL_ENV_KEY];
+      for (const path of ['/internal/git-credential', '/git-credential']) {
+        const response = await fetch(`http://127.0.0.1:${publicListener?.port}${path}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            protocol: 'https',
+            host: 'github.com',
+            path: 'acme/demo.git',
+            credential,
+          }),
+        });
+        expect(await response.text()).not.toContain('inherited-port-token');
+      }
+      expect(mockInstallationToken).not.toHaveBeenCalled();
+    } finally {
+      serveSpy.mockRestore();
+      for (const listener of listeners) listener.stop(true);
+      process.env.HOST = '127.0.0.1';
+      delete process.env.GITHUB_APP_ID;
+      delete process.env.GITHUB_APP_PRIVATE_KEY;
+      delete process.env.WEBHOOK_SECRET;
+    }
+  });
+
+  // Without WEBHOOK_SECRET there is no webhook adapter, and App credentials still start the source.
   test
     .skipIf(process.platform === 'win32')
     .each([{ WEBHOOK_SECRET: 'test-secret' }, { WEBHOOK_SECRET: undefined }])(
-    "installed Git helper inherits the port and the engine's credential published by server startup: %j",
+    "installed Git helper reaches the credential source and the engine's credential published by server startup: %j",
     async secret => {
       const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'server-credential-handoff-')));
       const repoPath = join(root, 'repo');
@@ -971,12 +1041,13 @@ describe('server platform composition', () => {
       );
       expect(install.exitCode, install.stderr.toString()).toBe(0);
       const realServe = Bun.serve.bind(Bun);
-      let listener: ReturnType<typeof Bun.serve> | undefined;
+      const listeners: ReturnType<typeof Bun.serve>[] = [];
       const serveSpy = spyOn(Bun, 'serve').mockImplementation((options => {
-        listener = realServe(options);
+        const listener = realServe(options);
+        listeners.push(listener);
         return listener;
       }) as typeof Bun.serve);
-      process.env.ARCHON_PORT = '3090';
+      process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
       process.env.PORT = '3000';
       process.env.GITHUB_APP_ID = '123';
       process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
@@ -985,12 +1056,12 @@ describe('server platform composition', () => {
       try {
         const { startServer } = await import('./index');
         await startServer({ port: 0 });
-        expect(listener?.port).not.toBe(3090);
+        expect(process.env[GIT_CREDENTIAL_PORT_ENV]).not.toBe('3090');
         const fill = async (path: string, credential?: string) => {
           const child = Bun.spawn(['git', '-C', repoPath, 'credential', 'fill'], {
             env: {
               ...process.env,
-              ...(credential ? { ARCHON_GIT_CREDENTIAL: credential } : {}),
+              ...(credential ? { [GIT_CREDENTIAL_ENV_KEY]: credential } : {}),
               ARCHON_HOME: root,
               GIT_CONFIG_GLOBAL: '/dev/null',
               GIT_CONFIG_SYSTEM: '/dev/null',
@@ -1038,12 +1109,10 @@ describe('server platform composition', () => {
       } finally {
         credentialRun.status = 'running';
         serveSpy.mockRestore();
-        listener?.stop(true);
+        for (const listener of listeners) listener.stop(true);
         delete process.env.GITHUB_APP_ID;
         delete process.env.GITHUB_APP_PRIVATE_KEY;
         delete process.env.WEBHOOK_SECRET;
-        delete process.env.ARCHON_PORT;
-        delete process.env.ARCHON_GIT_CREDENTIAL;
         delete process.env.PORT;
       }
     }
