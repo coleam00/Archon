@@ -737,12 +737,8 @@ export async function validateCommandsCommand(
   );
 
   // Validate all scripts
-  // A script's runtime is looked up on the PATH a run gets, the project's `env:` included.
-  const { envVars } = await loadConfig(cwd);
   const allScripts = await discoverAvailableScripts(cwd);
-  const scriptResults = await Promise.all(
-    allScripts.map(s => validateScript(s.name, cwd, { cwd, envVars }))
-  );
+  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd)));
 
   const totalCommandErrors = commandResults.filter(r => !r.valid).length;
   const totalScriptErrors = scriptResults.filter(r => !r.valid).length;

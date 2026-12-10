@@ -35,8 +35,8 @@ export interface ScriptRuntimeHost {
 /**
  * Whether a script run on this host would find `runtime`. It is the spawn's own lookup on
  * the env a host run gets (the project's `env:` over the process env, as `runSubprocess`
- * merges it) from the run's working directory, so doctor, `archon validate` and the run
- * cannot disagree.
+ * merges it) from the run's working directory, so doctor, `archon validate workflows` and
+ * the run cannot disagree.
  */
 export function scriptRuntimeOnHostPath(runtime: ScriptRuntime, host: ScriptRuntimeHost): boolean {
   return findableCommand(runtime, { cwd: host.cwd, env: { ...process.env, ...host.envVars } });
