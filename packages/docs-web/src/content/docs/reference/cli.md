@@ -43,13 +43,15 @@ After you pick the default assistant, the wizard offers an optional default chat
 
 ### `doctor`
 
-Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, telemetry state, AI credentials connected in Archon, and adapter token pings (Slack, best-effort). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
+Verify your Archon setup. Runs a checklist of common failure points: installed provider versions and unavailable-plugin reasons, diagnostics for each provider in use, the configured assistant's native login, database reachability, how Archon was installed (a source checkout, Homebrew, the quick installer or Docker, which decides how it is [updated](#update)), workspace writability, bundled defaults, the project a run from this directory would use (a folder project with its contained repos, or a repository not registered yet), the target repo `.env` keys kept out of runs, the script runtimes discovered workflows need, telemetry state, AI credentials connected in Archon, and adapter token pings (Slack, best-effort). Doctor exits 1 when any check fails and 0 when every check passes or is skipped. A warning does not change the exit code; the summary line counts warnings instead of reporting that all checks passed. Adapter pings report `skip` on network errors, so a flaky connection does not fail the run. `archon setup` offers to run doctor when it finishes.
 
 ```bash
 archon doctor
 ```
 
 The Forge config check fails when the `forge:` block of `~/.archon/config.yaml` is not valid, with the error every use of the forge gives. The Chat config check fails when the server would refuse a [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command) entry before starting it. Both name the plugins the config runs from a command. They start no plugin and contact no forge or chat platform.
+
+The Script runtimes check warns when a discovered workflow has a `bun` or `uv` script node, including in a loop group or a composed fan-out body, and that runtime is not found on the PATH a run from the current directory gets on this host: the project's `env:` over Archon's own environment, looked up as the run looks it up before it spawns. A run's checkout can be a worktree, so a relative PATH entry is resolved against the current directory. It warns once per missing runtime, names how many workflows need it and how to install it, and does not change the exit code. Workflows from installed plugins count.
 
 Doctor does not check forge access for the bundled SDLC pack. The engine checks it when a run of a pack workflow starts, and [`archon forge check`](/reference/forge/#check-forge-access-before-a-run-spends) answers the same question without starting one. See [Use the forge path in the SDLC pack](/reference/forge/#use-the-forge-path-in-the-sdlc-pack).
 
@@ -313,7 +315,12 @@ archon serve --port 4000
 
 # Download the server and web UI without starting the server (binary installs only)
 archon serve --download-only
+
+# Serve the API and web UI, but continue no paused runs
+archon serve --no-wake
 ```
+
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (`approve`, `reject` and `respond` with `--detach` start their own process, and an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 
@@ -326,6 +333,43 @@ Show version, platform, build type, database, and the Archon commit it was built
 ```bash
 archon version
 ```
+
+### `update`
+
+Update an install that runs from a source checkout without breaking running work. Run it from that checkout: Archon reads its settings from the directory you run it in, so from anywhere else it refuses. It runs the steps of [update without breaking running work](/getting-started/updating/#update-without-breaking-running-work) in order, and stops at the first step that fails:
+
+1. **preflight** only reads: it opens the database read-only (a SQLite database that does not exist yet stays absent), writes no startup files in the home, reads git status without refreshing the index, and moves no git ref or object into the checkout. It refuses a checkout with local changes, PostgreSQL without `--database-backed-up`, a wake job the scheduler has not loaded, and a trigger file that does not read. Then it resolves the target: `--ref` names a commit the checkout already knows; without it, the upstream of the checkout's branch is read from its remote with `git ls-remote`, and its objects are fetched into a scratch object directory that is removed afterwards, so the checkout gets them, with its remote-tracking ref, only in the **fast-forward** step. A detached HEAD, or a branch with no upstream, needs `--ref`. A target that is not a fast-forward of the checkout is refused. Last, it reads the install hold, the live runs and a running `archon serve`. A database last opened by another Archon version is refused rather than upgraded.
+2. **hold** opens the install for writes and sets the install hold, like `archon hold set`. A hold that is already set is kept, and this update will not lift it.
+3. **drain** waits up to `--wait-minutes` for live runs to end on their own. A run is live while it is `running` or `pending`; a start the hold keeps, such as a waiting hand start or a queued start, is not. Paused runs stay paused. Nothing is cancelled.
+4. **backup** copies the SQLite database to `archon-<time>-<commit>.db` in `--backup-dir` and requires `PRAGMA quick_check` on the copy to print `ok`.
+5. **fast-forward** checks once more that no run is live, updates the upstream's remote-tracking ref, then moves the checkout with `git merge --ff-only`.
+6. **install** runs `bun install --frozen-lockfile`.
+7. **doctor**, **trigger-check** and **validate** run `archon doctor`, `archon trigger check` and `archon validate workflows` with the checkout's new code, in the checkout and, for each pack source, in the project its binding launches in. Every check runs; its exit code decides it.
+8. **wake-restart** waits for an installed wake job to record a successful wake pass from a new process after the install: its watch exits when the code changes, and its scheduler starts it again. A failed wake pass, or a record that shows only the watch's retention pass, keeps it waiting, up to two minutes.
+9. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the set id the hold recorded when this update set it). The lift is the update's last write.
+10. **start-held** starts what the hold kept, like `archon hold lift`. If a host does not drain, the hold is already lifted; the step names the `archon trigger drain` command to run.
+
+When a step before the lift fails, the hold this update set stays set, and the report names the step and what to do next. If the checkout did not move, fix the failure, lift the hold with `archon hold lift`, and run `archon update` again (an update run under a hold it did not set keeps that hold). If the checkout already moved, the report lists what is left to run in the checkout (the dependency install, each check that did not pass, the wake job's status); lift the hold only once each passes. `archon update` never restarts `archon serve` or an archon process you started by hand, such as `workflow wake --watch`; it names them so you can restart them.
+
+On a Homebrew, quick-installer or Docker install, `archon update` reads and changes nothing and prints the commands that update that install, from [Updating Archon](/getting-started/updating/). Archon's image is recognised by `ARCHON_INSTALL_KIND=docker`, which its Dockerfile sets; for Docker the commands cover both Compose and a container started with `docker run`.
+
+```bash
+archon update --dry-run                                   # print the plan; change nothing, not even a fetch
+archon update                                             # update to the upstream of the checkout's branch
+git fetch origin main && archon update --ref origin/main  # update to another commit
+```
+
+| Option | Effect |
+|---|---|
+| `--dry-run` | Print the plan from local refs; no fetch and no write |
+| `--ref <ref>` | A commit the checkout knows to move to. Default: the upstream of the checkout's branch, read from its remote |
+| `--backup-dir <dir>` | Where the SQLite backup goes. Default: `$ARCHON_HOME/backups` |
+| `--database-backed-up` | PostgreSQL: you took a backup with `pg_dump` or your provider; the update cannot take one |
+| `--wait-minutes <n>` | How long to wait for live runs to end. Default: 60 |
+| `--workflow-source <path>` | Also validate the workflows of this pack source |
+| `--json` | Print the report as one JSON object |
+
+It exits 0 when the checkout was updated and every step passed, or was already at the target, and 1 otherwise. With `--json` the report on a source install has `ok`, `dryRun`, `installKind` (`source`), `checkout`, `from`, `target`, `targetRef`, `hold` (`before`, `setByThisUpdate` and `liftedByThisUpdate`), `steps` (each with `name`, `status` of `done`, `failed`, `skipped` or `planned`, `summary`, and for a command the tail of its output as `output`), `restart` (`{ "kind": "serve", "pid", "port" }` for a running server, and always `{ "kind": "hand-started" }` for the archon processes you started yourself) and `message`. On any other install it has `ok: false`, `installKind`, `instead` (the commands to run) and `message`. The report is printed only; the backup is the one file the update writes.
 
 ### `telemetry`
 
@@ -2145,7 +2189,7 @@ the value, so it is attribution, not proof: do not let an approval or a permissi
 depend on it. Like `approve`,
 human mode continues the run inline unless a continuation host claims it first, and `--json` records the answer and returns
 `{ ok, runId, action: "answer", answer, workflowName, resumable }` without continuing
-it; `archon serve` or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
+it; `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
 is `POST /api/workflows/runs/<run-id>/answer` with
 `{ occurrence, choose?, recommended?, text?, as? }`, where `recommended: true` takes the
 place of `choose`.
@@ -2226,7 +2270,7 @@ archon workflow approve <run-id> --occurrence <occurrence> --json   # refused if
 archon workflow approve <run-id> --json   # record approval + ack; does NOT auto-resume inline
 ```
 
-In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
+In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
 
 #### Detached control verbs
 

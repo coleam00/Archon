@@ -151,8 +151,9 @@ they may contain credentials or user messages.
 
 Native tool specifications travel with the session; their handlers run in the host
 through `_archon/tool_call`. Calls after settlement or cancellation are rejected. A provider
-that rotates one of the request's `userCredentials` reports the new grant through
-`_archon/credential_rotated`, so the host can save it.
+never refreshes one of the request's `userCredentials` itself: it asks the host for the
+current grant through `_archon/current_credential`, and the host refreshes it and saves the
+rotation once.
 `serveProvider` passes a structured log sink to its `create(log)` factory. Await that
 sink with `{ level, msg, bindings }` to send metadata through `_archon/log`.
 The host logs `provider.plugin.log` at the supplied severity through `provider.<id>`,

@@ -243,10 +243,6 @@ archon workflow list
 archon workflow run my-review
 ```
 
-In the Web UI workflow builder, add a command node and enter the command name in
-the inspector. The builder does not currently provide source-grouped command
-browsing.
-
 ## Migrating from the old path
 
 Earlier versions of Archon stored global workflows at `~/.archon/.archon/workflows/`

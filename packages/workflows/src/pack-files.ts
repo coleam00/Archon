@@ -1,6 +1,7 @@
 import { lstat, readFile, readdir, realpath, stat } from 'fs/promises';
 import { dirname, join } from 'path';
 import { isPathInside } from '@archon/paths';
+import { liveFiles } from './workflow-discovery/files';
 import { readPackWorkflowFolders } from './workflow-discovery/pack-layout';
 import {
   isValidWorkflowFolderSegment,
@@ -361,7 +362,7 @@ export function isLookupResourcePath(packPath: string, workflows: readonly strin
 
 /** Every folder the pack layout lists, workflow or not, as the lookup's default scan. */
 async function packFolders(root: string): Promise<string[]> {
-  const listing = await readPackWorkflowFolders(root, root);
+  const listing = await readPackWorkflowFolders(liveFiles, root, root);
   // An unreadable pack root is the capture walk's to report; it cannot copy it either.
   return 'error' in listing ? [] : listing.folders.map(entry => entry.folder);
 }

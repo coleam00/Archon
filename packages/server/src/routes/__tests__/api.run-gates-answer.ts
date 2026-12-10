@@ -90,8 +90,8 @@ export function registerAnswerTests() {
         },
       },
     });
-    const post = async (path: string, body: unknown): Promise<Response> =>
-      makeApp().app.request(path, {
+    const post = async (path: string, body: unknown, wakes = true): Promise<Response> =>
+      makeApp(undefined, wakes).app.request(path, {
         method: 'POST',
         body: JSON.stringify(body),
         headers: { 'Content-Type': 'application/json' },
@@ -120,6 +120,22 @@ export function registerAnswerTests() {
         answer: { decision: 'use-dev', text: 'dev is ahead' },
         answeredVia: 'api',
       });
+    });
+
+    test('a server that does not wake names the wakers instead of promising a continuation', async () => {
+      mockGetWorkflowRun.mockResolvedValue(askRun());
+      const response = await post(
+        '/api/workflows/runs/run-ask/answer',
+        { occurrence: 'pause-1', choose: ['use-dev'] },
+        false
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { message: string };
+      expect(body.message).toBe(
+        `Workflow answered: ${MOCK_PAUSED_RUN.workflow_name}. This server continues no runs (it runs with --no-wake). ` +
+          '`archon workflow wake`, `archon workflow wake --watch` or the installed wake job continues it.'
+      );
+      expect(mockAnswerAttentionWait).toHaveBeenCalledTimes(1);
     });
 
     test('recommended answers with the recommended option, as the declared answerer', async () => {

@@ -33,6 +33,8 @@ export interface ServerRouteDeps {
   requestResourceStartDrain: () => void;
   webDistPath: string | undefined;
   commit: AppCommit | undefined;
+  /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
+  wakes: boolean;
 }
 
 /** Registers every HTTP route in precedence order; the SPA fallback comes last. */
@@ -52,7 +54,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.attention,
     { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
-    deps.webhookSources?.observing
+    { observing: deps.webhookSources?.observing, wakes: deps.wakes }
   );
 
   // GitHub webhook endpoint

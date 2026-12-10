@@ -5,6 +5,7 @@ import { dirname, join } from 'path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { workflowPackManifestSchema } from '@archon/plugin-manifest';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
+import { liveFiles } from './files';
 import { readPackWorkflowFolders, yamlCountError } from './pack-layout';
 
 const roots: string[] = [];
@@ -23,7 +24,7 @@ async function pack(files: Record<string, string>): Promise<string> {
 }
 
 async function listed(root: string) {
-  const listing = await readPackWorkflowFolders(root, 't');
+  const listing = await readPackWorkflowFolders(liveFiles, root, 't');
   if ('error' in listing) throw new Error(listing.error.error);
   return listing.folders.map(entry =>
     entry.kind === 'workflow'

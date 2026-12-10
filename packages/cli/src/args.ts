@@ -65,6 +65,7 @@ export const cliArgOptions: CliArgOptions = {
   after: { type: 'string' },
   port: { type: 'string' },
   'download-only': { type: 'boolean' },
+  'no-wake': { type: 'boolean' },
   scope: { type: 'string' },
   node: { type: 'string' },
   yes: { type: 'boolean' },
@@ -113,6 +114,11 @@ export const cliArgOptions: CliArgOptions = {
   effort: { type: 'string' },
   full: { type: 'boolean' },
   'dry-run': { type: 'boolean' },
+  // `archon update`: where the SQLite backup goes, how long to wait for live runs, and the
+  // operator's word that a PostgreSQL backup exists.
+  'backup-dir': { type: 'string' },
+  'wait-minutes': { type: 'string' },
+  'database-backed-up': { type: 'boolean' },
   // `archon workflow types`: compare instead of writing. `--out` is the file it writes,
   // and the directory `archon pack bindings` writes into.
   check: { type: 'boolean' },

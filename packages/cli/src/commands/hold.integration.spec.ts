@@ -11,7 +11,7 @@ import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { holdCommand } from './hold';
 import { triggerCommand } from './trigger';
-import { readHeldStarts } from './workflow-held-starts';
+import { listLiveRuns, readHeldStarts } from './workflow-held-starts';
 import { workflowStatusCommand } from './workflow-query';
 
 const saved = {
@@ -211,6 +211,12 @@ test('the oldest held hand start is listed behind more newer pending runs than o
     holds: { holds: [hold], allows: [] },
     heldStarts: [{ kind: 'run', runId: hand.id, workflow: 'oldest', holds: [hold] }],
   });
+  // What `archon update` waits on: the running parent and its pending children, read past
+  // one page, and not the hand start the hold keeps.
+  const { live } = await listLiveRuns(host);
+  expect(live).toHaveLength(401);
+  expect(live).toContain(parent.id);
+  expect(live).not.toContain(hand.id);
 });
 
 test('a project hold outlives the install lift, which names it as what still keeps the start', async () => {

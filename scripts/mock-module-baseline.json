@@ -563,12 +563,6 @@
     "packages/workflows/src/script-discovery.test.ts": ["@archon/paths", "fs/promises"],
     "packages/workflows/src/script-node-deps.test.ts": ["@archon/git", "@archon/paths"],
     "packages/workflows/src/tool-call-attention.test.ts": ["@archon/paths"],
-    "packages/workflows/src/validator/runtime-check.test.ts": [
-      "../command-validation",
-      "../defaults/bundled-defaults",
-      "@archon/git",
-      "@archon/paths"
-    ],
     "packages/workflows/src/workflow-variables.test.ts": ["@archon/paths"]
   },
   "exports": {
@@ -2025,7 +2019,6 @@
       "createConversation",
       "deleteEnvVar",
       "deleteProviderKey",
-      "deleteWorkflow",
       "disconnectGithub",
       "fetchArtifact",
       "getConfig",
@@ -2037,7 +2030,6 @@
       "getUserAiPrefs",
       "getWorkflowGraph",
       "interpretPollStatus",
-      "isInstalledPackWorkflow",
       "listConversations",
       "listEnvVarKeys",
       "listMessages",
@@ -2049,14 +2041,12 @@
       "listRuns",
       "listRunsNeedingAttention",
       "listWorkflows",
-      "loadWorkflow",
       "pollGithubDeviceFlow",
       "pollProviderOAuth",
       "removeProject",
       "renameProject",
       "respondRun",
       "resumeRun",
-      "saveWorkflow",
       "seedAliasRows",
       "sendMessage",
       "setEnvVar",
@@ -2069,11 +2059,10 @@
       "updateTiers",
       "updateUserAliases",
       "updateUserDefault",
-      "updateUserTiers",
-      "validateWorkflow"
+      "updateUserTiers"
     ],
     "packages/web/src/lib/auth-client.ts": ["authClient", "signOut"],
-    "packages/workflows/src/command-validation.ts": ["MAX_DISCOVERY_DEPTH", "isValidWorkflowName"],
+    "packages/workflows/src/command-validation.ts": ["MAX_DISCOVERY_DEPTH"],
     "packages/workflows/src/defaults/bundled-defaults.ts": [
       "BUNDLED_SCRIPT_PACKS",
       "BUNDLED_WORKFLOWS",

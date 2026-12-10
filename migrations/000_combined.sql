@@ -630,6 +630,9 @@ CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
   set_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS reason TEXT;
+-- One value per set of the install hold, so a lift or an allow can name the set it means; the
+-- row's id is always 'install', and set_at can repeat. NULL on a row an older binary wrote.
+ALTER TABLE remote_agent_install_hold ADD COLUMN IF NOT EXISTS set_id TEXT;
 
 CREATE TABLE IF NOT EXISTS remote_agent_resource_slot_holders (
   resource_key TEXT NOT NULL REFERENCES remote_agent_resource_slots(resource_key),
@@ -953,6 +956,10 @@ CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
   CHECK ((scope = 'item') = (item_id IS NOT NULL)),
   CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
 );
+-- The set_id of the install hold an allow excepts. An allow that has one matches by it; one an
+-- older binary wrote, or one against an install hold an older binary set, matches by
+-- excepts_install_at.
+ALTER TABLE remote_agent_hold_allows ADD COLUMN IF NOT EXISTS excepts_install_set_id TEXT;
 
 -- One row per item tracker destination ('tracker:<project>'). The row exists once the
 -- destination's activation baseline is committed, so a later activation does not baseline

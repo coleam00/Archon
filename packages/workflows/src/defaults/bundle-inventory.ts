@@ -18,6 +18,7 @@ import {
   type PackWorkflowLocation,
   yamlCountError,
 } from '../workflow-discovery/pack-layout';
+import { liveFiles } from '../workflow-discovery/files';
 import { getRuntimeForExtension } from '../script-runtime';
 import { directoryPackFiles, scanPackLookup, packSchemaName } from '../pack-files';
 import { ITEM_METRICS_FILE } from '../schemas/item-metric';
@@ -200,7 +201,7 @@ async function collectPack(workflowsRoot: string, pack: string, add: AddSource):
     throw new Error(`Indexed bundle pack "${pack}" directory not found: ${packRoot}`);
   const scope: PackScope = { workflowsRoot, pack, packRoot, add };
   await collectDeclaration(scope);
-  const listing = await readPackWorkflowFolders(packRoot, pack);
+  const listing = await readPackWorkflowFolders(liveFiles, packRoot, pack);
   if ('error' in listing) throw loadErrorToError(listing.error);
   const ownScripts = new Map<string, ReadonlySet<string>>();
   for (const entry of listing.folders) {

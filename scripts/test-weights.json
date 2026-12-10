@@ -680,7 +680,6 @@
     "src/tool-call-attention.test.ts": 0.2,
     "src/unbound-exec-inputs.test.ts": 0.6,
     "src/validator.test.ts": 1.1,
-    "src/validator/runtime-check.test.ts": 0.3,
     "src/wait-completion-events.test.ts": 0.2,
     "src/workflow-discovery-command-scan.test.ts": 0.5,
     "src/workflow-discovery.test.ts": 0.9,

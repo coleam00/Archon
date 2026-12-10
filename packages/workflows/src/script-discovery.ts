@@ -29,6 +29,7 @@ import {
   parsePackagedResourceReference,
   unqualifiedResourceName,
 } from './packaged-workflow';
+import { liveFiles } from './workflow-discovery/files';
 import { isReservedScopeDirName, readPackWorkflowFolders } from './workflow-discovery/pack-layout';
 import type { ExecNode, WorkflowSource } from './schemas';
 import { extensionsForRuntime, getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
@@ -299,7 +300,7 @@ async function packScriptFolders(
   pack: string,
   onMissing?: (path: string, error: unknown) => void
 ): Promise<string[]> {
-  const listing = await readPackWorkflowFolders(packPath, pack);
+  const listing = await readPackWorkflowFolders(liveFiles, packPath, pack);
   if ('error' in listing) {
     const err = listing.error.cause as NodeJS.ErrnoException | undefined;
     if (err?.code === 'ENOENT') {

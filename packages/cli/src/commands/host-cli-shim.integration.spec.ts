@@ -49,7 +49,8 @@ nodes:
       ARCHON_NODE_EXECUTION: '',
       ARCHON_CLI_COMMAND: '',
       ARCHON_TELEMETRY_DISABLED: '1',
-      ARCHON_TEST_AGENT_SHELL: 'agent-shell-archon-version',
+      ARCHON_TEST_AGENT_SHELL: 'agent-shell-command',
+      ARCHON_TEST_AGENT_COMMAND: 'archon version > agent-version.txt',
       CLAUDE_BIN_PATH: claude,
     };
     const output = async (argv: string[]): Promise<{ code: number; out: string }> => {

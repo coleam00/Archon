@@ -17,6 +17,7 @@ import {
 } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, RECEIPT_FILE } from '@archon/plugin-manifest/store';
 import { readPackWorkflowFolders } from '@archon/workflows/pack-layout';
+import { liveFiles } from '@archon/workflows/workflow-files';
 import type { PluginRef, resolveSource } from './plugin-source';
 import { assertCompatible, stagingName, type PluginEnvironment } from './plugin-common';
 
@@ -210,7 +211,7 @@ async function assertEntrypointFolders(
   manifest: WorkflowPackManifest,
   tree: string
 ): Promise<void> {
-  const listing = await readPackWorkflowFolders(tree, ref.id);
+  const listing = await readPackWorkflowFolders(liveFiles, tree, ref.id);
   if ('error' in listing) throw new Error(`Refusing ${ref.id}: ${listing.error.error}`);
   // A declared group the tree breaks (missing, or holding YAML of its own) is refused
   // whether or not an entrypoint sits in it, as local validation reports it.

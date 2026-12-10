@@ -27,7 +27,8 @@ import {
   type WorkflowModelScope,
 } from './node-model-resolution';
 import type { DagNode, IncludeDirective } from './schemas';
-import { isIncludeDirective } from './schemas';
+import { isExecNode, isIncludeDirective } from './schemas';
+import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
 import type {
@@ -96,6 +97,7 @@ export async function validateWorkflowResources(
     availableCommands,
     // The collapse moved every other workflow-level option onto the nodes.
     workflowOptions: { webSearchMode: workflow.webSearchMode },
+    budget: workflow.budget,
     issues,
   };
   validateWorkflowModel(validation, workflow);
@@ -128,6 +130,20 @@ export async function validateWorkflowResources(
   validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
+}
+
+/**
+ * The script runtimes a workflow's nodes run: top level, loop-group bodies and composed
+ * fan-out bodies. The node's declared `runtime` is what runs, for a named script too: a
+ * file that disagrees with it is a `runtime_mismatch` error at validation and at run start.
+ */
+export function scriptRuntimesOf(workflow: ValidatedWorkflow): ReadonlySet<ScriptRuntime> {
+  const runtimes = new Set<ScriptRuntime>();
+  for (const node of [...allNodes(workflow.nodes), ...composedBodyNodes(workflow.nodes)]) {
+    if (isIncludeDirective(node) || !isExecNode(node) || node.runtime === 'sh') continue;
+    runtimes.add(node.runtime);
+  }
+  return runtimes;
 }
 
 /** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */
@@ -227,7 +243,7 @@ function resolveInvocations(
           validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
         } else if (resolved.error instanceof UnknownProviderError) {
           // A warning, not an error: a workflow may be written before its provider is
-          // installed, and the builder must still save it. A run and a dry run refuse it.
+          // installed, and a save must still accept it. A run and a dry run refuse it.
           validation.issues.push(
             missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
           );

@@ -46,6 +46,7 @@ import {
   assistantModelDefaults,
 } from '../node-model-resolution';
 import { safeSendMessage } from '../platform-messages';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import { getLog } from './log';
 import type { RunLayersContext, WorkflowLevelOptions } from './run-context';
 import type { ScopedCapabilityMismatch } from './capability-preflight';
@@ -258,6 +259,7 @@ type ProviderResolutionContext = Pick<
   | 'aiProfile'
   | 'workflowPreset'
   | 'execContext'
+  | 'runBudget'
 >;
 
 /**
@@ -421,7 +423,7 @@ async function warnProviderConflict(
 
 /** Capabilities a node cannot run without fail the dispatch instead of warning. */
 function assertDispatchCapabilities(
-  ctx: Pick<ProviderResolutionContext, 'execContext'>,
+  ctx: Pick<ProviderResolutionContext, 'execContext' | 'runBudget'>,
   node: DagNode,
   provider: string,
   caps: ProviderCapabilities
@@ -442,6 +444,16 @@ function assertDispatchCapabilities(
       scopedCapabilityMismatchMessage([{ nodeId: node.id, provider, capabilities: unscoped }])
     );
   }
+
+  // Backstop for the run-start refusal: before the attempt reserves a work unit or calls
+  // the provider, so a spend ceiling is never charged with a cost it cannot see.
+  const spendProblem = spendCeilingCapabilityProblem(
+    ctx.runBudget?.limits,
+    node.id,
+    provider,
+    caps
+  );
+  if (spendProblem !== undefined) throw new Error(spendProblem);
 }
 
 /** What the ignored-field decision reads besides the node and its provider. */
@@ -496,7 +508,6 @@ export function ignoredNodeFields(
             ? 'workflow'
             : 'node',
     ],
-    ['maxBudgetUsd', 'costControl', inherited(node.maxBudgetUsd, undefined)],
     [
       'fallbackModel',
       'fallbackModel',
@@ -689,14 +700,21 @@ function reportedEffort(
 }
 
 /**
- * Node fields that name a capability for the node to load. Each is also the key of
+ * Node fields that name a requirement the provider must honour. Each is also the key of
  * the provider capability that honours it. Running the node without what it named
- * would produce output from a setup its author did not intend, so a mismatch fails
- * the run instead of warning like the other capability axes. An `mcp:` or skill
- * declared `optional: true` names no requirement; resolution records its absence.
- * `tools:` is honoured by the `nativeTools` capability.
+ * would produce output from a setup its author did not intend, or spend past a cap its
+ * author set, so a mismatch fails the run instead of warning like the other capability
+ * axes. An `mcp:` or skill declared `optional: true` names no requirement; resolution
+ * records its absence. `tools:` is honoured by the `nativeTools` capability and
+ * `maxBudgetUsd` by `costControl`.
  */
-export const SCOPED_CAPABILITIES = ['mcp', 'skills', 'plugins', 'nativeTools'] as const;
+export const SCOPED_CAPABILITIES = [
+  'mcp',
+  'skills',
+  'plugins',
+  'nativeTools',
+  'costControl',
+] as const;
 
 export type ScopedCapability = (typeof SCOPED_CAPABILITIES)[number];
 
@@ -714,6 +732,8 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
       return 'plugins' in node && (node.plugins?.length ?? 0) > 0;
     case 'nativeTools':
       return node.kind === 'agent' && node.tools !== undefined;
+    case 'costControl':
+      return node.maxBudgetUsd !== undefined;
   }
 }
 
@@ -732,7 +752,7 @@ export function scopedCapabilityMismatchMessage(
     .join('; ');
   return (
     `${list}, but ${mismatches.length === 1 ? 'that provider cannot' : 'those providers cannot'} ` +
-    'load what the node names. Remove the field from the node or use a provider whose ' +
+    'honour what the node names. Remove the field from the node or use a provider whose ' +
     'capability is true (see the provider capability matrix).'
   );
 }
