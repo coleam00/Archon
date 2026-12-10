@@ -12,19 +12,18 @@ import { getWorkflowFolderSearchPaths, getHomeWorkflowsPath, isPathInside } from
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import {
-  liveConfiguredEnvNames,
-  parseAsDiscovered,
-  readWorkflowOrigin,
-} from '@archon/workflows/workflow-origin';
+import { readWorkflowOrigin } from '@archon/workflows/workflow-origin';
 import { AmbiguousSourcePackError, sourcePackFolder } from '@archon/workflows/workflow-source';
 import {
   isShipped,
   originOf,
+  proposedFiles,
   saveDestination,
+  saveVerdict,
   scopeFile,
   workflowByName,
   type SaveDestination,
+  type WorkflowFiles,
 } from '@archon/workflows/workflow-save';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
@@ -306,8 +305,8 @@ const OUTSIDE_PROJECT_WORKFLOWS = "Workflow path leads outside the project's wor
  * The list and every by-name route read this one result, so a name resolves to what
  * the list shows.
  */
-function discover(cwd: string | null): Promise<WorkflowLoadResult> {
-  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+function discover(cwd: string | null, files?: WorkflowFiles): Promise<WorkflowLoadResult> {
+  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry, undefined, { files });
 }
 
 /**
@@ -450,8 +449,9 @@ async function writeSaved(
 }
 
 /**
- * Discovery picks the file a save acts on (`saveDestination`). The new text is parsed by the
- * rule discovery reads that file with, and a create never replaces a file.
+ * Discovery picks the file a save acts on (`saveDestination`) and judges the save: it must
+ * load the workflow under `name` from that file and keep every other workflow loading
+ * (`saveVerdict`). A refused save writes nothing, and a create never replaces a file.
  */
 async function saveWorkflowFile(
   c: Context,
@@ -459,7 +459,8 @@ async function saveWorkflowFile(
   target: WorkflowTarget,
   definition: z.infer<typeof saveWorkflowBodySchema>['definition']
 ): Promise<Response> {
-  const destination = await saveDestination(await discover(target.discoveryCwd), name, target);
+  const before = await discover(target.discoveryCwd);
+  const destination = await saveDestination(before, name, target);
   if (destination.kind === 'refused') {
     return apiError(c, destination.status, destination.reason, destination.detail);
   }
@@ -474,16 +475,11 @@ async function saveWorkflowFile(
   );
   if (yaml instanceof Response) return yaml;
 
-  // Parsed with the env names discovery reads the file with, so a save it lists is accepted.
-  const envNames = await liveConfiguredEnvNames(target.discoveryCwd, loadConfig);
-  // A create is always a flat or grouped file of the scope, parsed alone.
-  const parsed =
-    destination.kind === 'update'
-      ? await parseAsDiscovered(destination.entry, yaml, providerRegistry, envNames)
-      : parseWorkflow(yaml, basename(destination.relativePath), providerRegistry, envNames);
-  if (parsed.error) {
-    return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
-  }
+  // Discovery itself judges the save, over the disk with the new file in it, before
+  // anything is written.
+  const after = await discover(target.discoveryCwd, proposedFiles(destination.path, yaml));
+  const verdict = saveVerdict(before, after, name, target, destination);
+  if (verdict.kind === 'refused') return apiError(c, 400, verdict.reason, verdict.detail);
   if (!(await writeSaved(destination, yaml))) {
     return apiError(
       c,
@@ -491,8 +487,12 @@ async function saveWorkflowFile(
       `Cannot create workflow '${name}': ${destination.relativePath} already exists`
     );
   }
+  if (verdict.entry.definition === undefined) {
+    throw new Error(`Discovered workflow '${name}' has no definition`);
+  }
   return c.json({
-    workflow: parsed.workflow,
+    // The file's own definition, as discovery parsed it and GET serves it.
+    workflow: verdict.entry.definition,
     filename: destination.relativePath,
     source: target.source,
   });

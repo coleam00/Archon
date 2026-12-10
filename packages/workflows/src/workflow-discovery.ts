@@ -41,6 +41,7 @@ import {
   type ScopeFiles,
 } from './workflow-discovery/scopes';
 import { getLog } from './workflow-discovery/log';
+import { liveFiles, type WorkflowFiles } from './workflow-discovery/files';
 import { configEnvVarNames, configuredEnvNames } from './workflow-discovery/env-names';
 // Re-exported here because this is the module callers already import to discover with.
 export { liveSourceRoots } from './workflow-source';
@@ -85,6 +86,11 @@ export async function discoverWorkflows(
     envVarNames?: readonly string[];
     /** Continuing a run already admitted; see `DiscoveryContext.admittedRun`. */
     admittedRun?: boolean;
+    /**
+     * The filesystem to read workflow folders through. Defaults to the disk; a save is
+     * judged by discovering over the disk with its proposed file in it (`proposedFiles`).
+     */
+    files?: WorkflowFiles;
   }
 ): Promise<WorkflowLoadResult> {
   const roots = options.sourceRoots ?? liveSourceRoots(cwd);
@@ -108,6 +114,7 @@ export async function discoverWorkflows(
     },
     allErrors: [],
     admittedRun: options.admittedRun,
+    files: options.files ?? liveFiles,
   };
   // Map of filename -> workflow + source + parse warnings, for deduplication.
   // A later scope's `set()` replaces all three together, so a clean project file
@@ -201,7 +208,7 @@ export async function discoverWorkflowsWithConfig(
    * when the capture was taken, not the target's.
    */
   sourceRoots?: WorkflowSourceRoots,
-  options: { admittedRun?: boolean } = {}
+  options: { admittedRun?: boolean; files?: WorkflowFiles } = {}
 ): Promise<WorkflowLoadResult> {
   const sourceConfig = sourceRoots && workflowSourceConfigForRoots(sourceRoots);
   let loadDefaults = sourceConfig?.load_default_workflows ?? true;
@@ -228,5 +235,6 @@ export async function discoverWorkflowsWithConfig(
     envVarNames,
     sourceRoots,
     admittedRun: options.admittedRun,
+    files: options.files,
   });
 }

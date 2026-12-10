@@ -300,8 +300,97 @@ test('PUT of a new name never replaces a file another workflow occupies', async 
   const response = await makeApp().request(
     put('deploy-v2', `cwd=${dir}`, { name: 'deploy-v2', description: 'd', nodes: [NODE] })
   );
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: "Saving 'deploy-v2' would stop 'deploy' from loading",
+  });
   expect(await readFile(join(dir, '.archon', 'workflows', 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
+});
+
+test('PUT of a new name whose file already exists, holding no workflow, is a conflict', async () => {
+  // Discovery reports this file's parse error under `notes`, not `team/notes`, so the save
+  // is judged a create; the write then finds the file and refuses to replace it.
+  const occupant = 'not: [a workflow\n';
+  const dir = await project({ '.archon/workflows/team/notes.yaml': occupant });
+  const definition = { name: 'team/notes', description: 'd', nodes: [NODE] };
+  const response = await makeApp().request(put('team/notes', `cwd=${dir}`, definition));
+  expect(response.status).toBe(409);
+  const file = join(dir, '.archon', 'workflows', 'team', 'notes.yaml');
+  expect(await readFile(file, 'utf-8')).toBe(occupant);
+});
+
+describe('a save discovery would not load under its name is refused and writes nothing', () => {
+  async function expectRefused(
+    files: Record<string, string>,
+    name: string,
+    definition: Record<string, unknown>,
+    created: string,
+    error: string
+  ): Promise<void> {
+    const dir = await project(files);
+    const app = makeApp();
+    const listedBefore = await listedNames(app, dir);
+    const response = await app.request(put(name, `cwd=${dir}`, definition));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error });
+    expect(await exists(join(dir, '.archon', 'workflows', created))).toBe(false);
+    expect(await listedNames(app, dir)).toEqual(listedBefore);
+  }
+
+  test('a body declaring another name', async () => {
+    await expectRefused(
+      {},
+      'fresh',
+      { name: 'other', description: 'd', nodes: [NODE] },
+      'fresh.yaml',
+      "Workflow not saved: fresh.yaml would load as 'other', not 'fresh'"
+    );
+  });
+
+  test('a top-level file a grouped file of the same file name would replace', async () => {
+    await expectRefused(
+      {
+        '.archon/workflows/group/fresh.yaml':
+          'name: x\ndescription: X\nnodes:\n  - id: a\n    bash: echo a\n',
+      },
+      'fresh',
+      { name: 'fresh', description: 'd', nodes: [NODE] },
+      'fresh.yaml',
+      "Workflow not saved: fresh.yaml would not load as 'fresh'"
+    );
+  });
+
+  test('a namespaced create that would replace a top-level workflow of the same file name', async () => {
+    await expectRefused(
+      {
+        '.archon/workflows/review.yaml':
+          'name: review\ndescription: R\nnodes:\n  - id: a\n    bash: echo a\n',
+      },
+      'triage/review',
+      { name: 'triage/review', description: 'd', nodes: [NODE] },
+      'triage/review.yaml',
+      "Saving 'triage/review' would stop 'review' from loading"
+    );
+  });
+
+  test("a group folder named after the project's own pack, which would make a second copy of it", async () => {
+    await expectRefused(
+      {
+        'archon-plugin.json': JSON.stringify({
+          schemaVersion: 1,
+          kind: 'workflow-pack',
+          name: 'demo-pack',
+          description: 'demo',
+          entrypoints: { one: 'one/one.yaml' },
+        }),
+        'one/one.yaml': 'name: one\ndescription: One\nnodes:\n  - id: a\n    bash: echo a\n',
+      },
+      'demo-pack/two',
+      { name: 'demo-pack/two', description: 'd', nodes: [NODE] },
+      'demo-pack/two.yaml',
+      "Saving 'demo-pack/two' would stop 'one' from loading"
+    );
+  });
 });
 
 test('DELETE of a name discovery does not know is 404 and removes nothing', async () => {

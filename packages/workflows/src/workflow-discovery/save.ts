@@ -1,11 +1,12 @@
 /**
  * Acting on a workflow by name, decided by discovery. `workflowByName` reads one discovery
  * result for the file, load error or nothing a name resolves to, and `saveDestination`
- * plans where a save of a name into a scope lands from it. A save is parsed by the rule
- * discovery reads that file with (`parseAsDiscovered`); nothing re-reads the tree after
- * writing.
+ * plans where a save of a name into a scope lands from it. A save is then judged by
+ * discovery itself: the caller discovers again over `proposedFiles`, the disk with the new
+ * file in it, and `saveVerdict` compares that result with the one before. Nothing here
+ * knows how discovery lays workflows out.
  */
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type {
   WorkflowLoadError,
@@ -15,8 +16,11 @@ import type {
 } from '../schemas';
 import { findWorkflowLoadError } from '../schemas/workflow';
 import { resolveWorkflowName } from '../router';
+import { liveFiles, withFile, type WorkflowFiles } from './files';
 import { readWorkflowOrigin } from './origin';
 import { usesPackResources } from './pack-dependency';
+
+export type { WorkflowFiles } from './files';
 
 /** What discovery holds for a name: its workflow, its load error, or nothing. */
 export type WorkflowByName =
@@ -85,14 +89,7 @@ export interface SaveScope {
  * name. A name no scope holds gets `<name>.yaml`.
  */
 export type SaveDestination =
-  | {
-      kind: 'update';
-      path: string;
-      relativePath: string;
-      existing: string;
-      /** The workflow discovery found there, whose parse rule the new text is held to. */
-      entry: WorkflowWithSource;
-    }
+  | { kind: 'update'; path: string; relativePath: string; existing: string }
   | { kind: 'create'; path: string; relativePath: string }
   | { kind: 'refused'; status: 400 | 500; reason: string; detail?: string };
 
@@ -125,7 +122,7 @@ export async function saveDestination(
   const file = scopeFile(entry, scope.source);
   if (file) {
     const existing = await readWorkflowOrigin(file);
-    return { kind: 'update', path: file.path, relativePath: file.relativePath, existing, entry };
+    return { kind: 'update', path: file.path, relativePath: file.relativePath, existing };
   }
   if (usesPackResources(entry.workflow)) {
     return {
@@ -136,4 +133,70 @@ export async function saveDestination(
   }
   const relativePath = basename(originOf(entry).relativePath);
   return { kind: 'create', path: join(scope.dir, relativePath), relativePath };
+}
+
+/** The disk with `content` written at `path`, for discovering what a save would load. */
+export function proposedFiles(path: string, content: string): WorkflowFiles {
+  return withFile(liveFiles, path, content);
+}
+
+export type SaveVerdict =
+  | { kind: 'accepted'; entry: WorkflowWithSource }
+  | { kind: 'refused'; reason: string; detail?: string };
+
+/**
+ * Whether a save may be written, judged from two discovery results of the same scope:
+ * `before`, the disk as it is, and `after`, the disk with the saved file in it
+ * (`proposedFiles`). The save is accepted only when `after` loads `name` from the
+ * destination file in the target scope, and every other workflow `before` lists is still
+ * listed, so a save never makes the saved workflow or another one vanish.
+ */
+export function saveVerdict(
+  before: WorkflowLoadResult,
+  after: WorkflowLoadResult,
+  name: string,
+  scope: SaveScope,
+  destination: { path: string; relativePath: string }
+): SaveVerdict {
+  const found = workflowByName(after, name);
+  if (found.kind === 'invalid') {
+    return { kind: 'refused', reason: 'Workflow definition is invalid', detail: found.error.error };
+  }
+  const path = resolve(destination.path);
+  const loadsFrom = (entry: WorkflowWithSource): boolean =>
+    entry.source === scope.source && entry.origin?.kind === 'file' && entry.origin.path === path;
+  if (found.kind === 'missing' || !loadsFrom(found.entry)) {
+    return { kind: 'refused', reason: notLoadedReason(after, found, name, destination, loadsFrom) };
+  }
+  const listed = new Set(after.workflows.map(entry => entry.workflow.name));
+  for (const { workflow } of before.workflows) {
+    if (workflow.name === name || listed.has(workflow.name)) continue;
+    const error = findWorkflowLoadError(after.errors, workflow.name);
+    return {
+      kind: 'refused',
+      reason: `Saving '${name}' would stop '${workflow.name}' from loading`,
+      ...(error ? { detail: error.error } : {}),
+    };
+  }
+  return { kind: 'accepted', entry: found.entry };
+}
+
+/** Why `after` does not load `name` from the destination: what discovery holds instead. */
+function notLoadedReason(
+  after: WorkflowLoadResult,
+  found: Exclude<WorkflowByName, { kind: 'invalid' }>,
+  name: string,
+  destination: { relativePath: string },
+  loadsFrom: (entry: WorkflowWithSource) => boolean
+): string {
+  const file = destination.relativePath;
+  const loaded = after.workflows.find(loadsFrom);
+  if (loaded !== undefined) {
+    return `Workflow not saved: ${file} would load as '${loaded.workflow.name}', not '${name}'`;
+  }
+  if (found.kind === 'workflow') {
+    const winner = found.entry.origin?.relativePath ?? found.entry.workflow.name;
+    return `Workflow not saved: '${name}' would still load from the ${found.entry.source} file ${winner}, not ${file}`;
+  }
+  return `Workflow not saved: ${file} would not load as '${name}'`;
 }
