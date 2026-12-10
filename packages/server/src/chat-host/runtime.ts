@@ -7,6 +7,7 @@ import { ChatAttentionDestination } from './attention-destination';
 import { ChatPluginPlatform } from './platform';
 import { readChatAllowlist, registerChatInbound } from './inbound';
 import { subscribeChatRunEvents } from './run-events';
+import { RunTriggers } from './run-triggers';
 
 export function createChatHost(
   plugins: readonly LoadedChatPlugin[],
@@ -24,6 +25,7 @@ export function createChatHost(
   attentionDestinations: ChatAttentionDestination[];
 } {
   const supervisors = new Map<string, ChatSupervisor>();
+  const triggers = new RunTriggers();
   const states = new Map<string, ChatPluginState>();
   for (const plugin of plugins) {
     const { descriptor } = plugin;
@@ -33,7 +35,15 @@ export function createChatHost(
     const supervisor = new ChatSupervisor(
       plugin,
       connection => {
-        registerChatInbound(connection, descriptor, allowlist, platform, locks, platforms);
+        registerChatInbound(
+          connection,
+          descriptor,
+          allowlist,
+          platform,
+          locks,
+          platforms,
+          triggers
+        );
       },
       state => {
         states.set(descriptor.id, state);
@@ -66,7 +76,7 @@ export function createChatHost(
     attentionDestinations,
     start(): void {
       unsubscribe ??= plugins.length
-        ? subscribeChatRunEvents(supervisors, platforms)
+        ? subscribeChatRunEvents(supervisors, platforms, triggers)
         : (): void => undefined;
       for (const supervisor of supervisors.values()) supervisor.start();
     },

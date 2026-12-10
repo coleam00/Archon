@@ -1,6 +1,6 @@
 // @archon-test-isolated
 // @archon-test-scheduled
-import { afterEach, expect, test, mock, spyOn } from 'bun:test';
+import { afterEach, expect, test, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { listCodebaseRegistrations } from '@archon/core/db/codebases';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
@@ -21,9 +21,6 @@ import { findRepoRoot } from '@archon/git';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
 const roots: string[] = [];
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 

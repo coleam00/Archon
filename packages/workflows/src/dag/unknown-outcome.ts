@@ -31,6 +31,8 @@ export async function failRunOnUnknownOutcome(
     | 'conversationId'
     | 'logDir'
     | 'cwd'
+    | 'baseBranch'
+    | 'config'
     | 'execContext'
     | 'totalCostUsd'
     | 'totalTokens'
@@ -52,12 +54,7 @@ export async function failRunOnUnknownOutcome(
   await safeSendMessage(platform, ctx.conversationId, `❌ ${failMsg}`, {
     workflowId: workflowRun.id,
   });
-  const changeSize = await measureFailedChangeSize(
-    deps.store,
-    workflowRun,
-    ctx.cwd,
-    ctx.execContext
-  );
+  const changeSize = await measureFailedChangeSize(workflowRun, ctx, ctx.execContext);
   await failRun(
     deps,
     workflowRun,

@@ -63,7 +63,7 @@ input.on('line', line => {
   const request = JSON.parse(line);
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
     protocol: 'archon-chat/1', id: 'fixture', displayName: 'Fixture', version: '1',
-    capabilities: { defaultWorkflowDispatch: 'background' },
+    capabilities: {},
     policy: { workspaceRetention: 'retain' } } }) + '\\n', () => { ${after} });
 });
 input.on('close', () => process.exit(0));

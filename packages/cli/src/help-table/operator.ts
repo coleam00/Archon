@@ -68,7 +68,7 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'bindings',
       spec: 'pack bindings <pack>',
       description:
-        "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also register its run-ended and asks-settled set. Needs --repo; prints each default it uses",
+        "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also bring its triggers, files and timers in step with the pack. Needs --repo; prints each default it uses",
       scopedFlags: [
         { spec: '--repo <host>/<owner>/<name>', description: 'The repository the bindings act on' },
         {
@@ -107,13 +107,20 @@ export const operatorHelp: HelpGroup = {
         {
           spec: '--apply',
           description:
-            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended and asks-settled files for --repo: add, replace and remove its own files; a hand-written file is never removed",
+            "Make ARCHON_HOME/triggers hold exactly the pack's run-ended and asks-settled files for --repo, remove its dropped files from --out, unschedule its dropped timers and reschedule changed ones, and name dropped event bindings; a hand-written file or timer is never touched",
         },
-        { spec: '--dry-run', description: 'With --apply: print the plan and write nothing' },
+        {
+          spec: '--schedule',
+          description: 'With --apply: also install the timers the pack added',
+        },
+        {
+          spec: '--dry-run',
+          description: 'With --apply: print the plan, schedules included, and change nothing',
+        },
         {
           spec: '--force',
           description:
-            'Replace binding files that already exist; with --apply, also hand-written trigger files at the paths the pack writes',
+            'Replace binding files that already exist; with --apply, also hand-written files at the paths the pack writes',
         },
       ],
     },

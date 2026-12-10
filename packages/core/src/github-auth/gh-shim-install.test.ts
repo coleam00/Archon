@@ -4,6 +4,7 @@
  * engine's GitHub seam, the shim is the installed script, the token comes from
  * a real loopback server, and a fake `gh` reports the token it received.
  */
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdir, mkdtemp, writeFile, unlink, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -22,7 +23,7 @@ const CREDENTIAL = `0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b.${'a'.repeat(64)}`;
 describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () => {
   let root: string;
   let fakeBin: string;
-  let previous: Record<'ARCHON_HOME' | 'ARCHON_PORT' | 'GITHUB_URL', string | undefined>;
+  let previous: Record<string, string | undefined>;
   let requests: unknown[];
   let respond: () => Response;
   let server: ReturnType<typeof Bun.serve>;
@@ -30,7 +31,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
   beforeEach(async () => {
     previous = {
       ARCHON_HOME: process.env.ARCHON_HOME,
-      ARCHON_PORT: process.env.ARCHON_PORT,
+      [GIT_CREDENTIAL_PORT_ENV]: process.env[GIT_CREDENTIAL_PORT_ENV],
       GITHUB_URL: process.env.GITHUB_URL,
     };
     delete process.env.GITHUB_URL;
@@ -55,7 +56,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
         return respond();
       },
     });
-    process.env.ARCHON_PORT = String(server.port);
+    process.env[GIT_CREDENTIAL_PORT_ENV] = String(server.port);
   });
 
   afterEach(() => {
@@ -119,7 +120,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     expect(stdout).toBe('ghs_fresh|ghs_fresh|pr checks 7');
     expect(requests).toEqual([
       {
-        path: '/internal/git-credential',
+        path: '/git-credential',
         body: { protocol: 'https', host: 'github.com', path: 'acme/demo', credential: CREDENTIAL },
       },
     ]);
@@ -144,7 +145,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
       if (!succeeds) expect(stderr).toContain('cannot refresh the GitHub App token');
       expect(requests).toEqual([
         {
-          path: '/internal/git-credential',
+          path: '/git-credential',
           body: {
             protocol: 'https',
             host: 'github.com',
@@ -173,7 +174,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     expect(token.stdout).toBe('ghs_fresh\n');
     expect(requests).toEqual(
       Array(2).fill({
-        path: '/internal/git-credential',
+        path: '/git-credential',
         body: {
           protocol: 'https',
           host: 'github.example.com:8443',

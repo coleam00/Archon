@@ -49,7 +49,7 @@ import type {
   WorkflowEventType,
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
-import type { DagResumeSnapshot } from './store/resume-snapshot';
+import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
@@ -172,6 +172,7 @@ export interface IWorkflowStore
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,
     IStateDocumentStore,
+    IUsageHistoryStore,
     IWorkflowEventFeed {
   setToolCallAttention(
     runId: string,
@@ -813,15 +814,6 @@ export interface IWorkflowStore
     data: WorkflowEventInput,
     options?: { allowPaused?: boolean }
   ): Promise<{ persisted: boolean }>;
-
-  /**
-   * Return completed node outputs and cumulative token usage from a prior DAG
-   * workflow run. Used for resume hydration so completed nodes are skipped and
-   * the run-level token tally includes every execution of the run.
-   *
-   * Throws on DB error — caller (executor.ts) owns the degradation policy.
-   */
-  getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot>;
 
   /**
    * A run's provider events, one node's or all of them, as served. Records come grouped

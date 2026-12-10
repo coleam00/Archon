@@ -84,9 +84,6 @@ describe('title-generator', () => {
     }));
 
     mockUpdateConversationTitle.mockImplementation(() => Promise.resolve());
-
-    // Clean env
-    delete process.env.TITLE_GENERATION_MODEL;
   });
 
   test.each([
@@ -100,7 +97,7 @@ describe('title-generator', () => {
       yield { type: 'result' };
     });
 
-    await generateAndSetTitle('conv-clean', 'Fix the login bug', 'claude', '/tmp');
+    await generateAndSetTitle('conv-clean', 'Fix the login bug', 'claude', '/tmp', undefined, {});
 
     expect(mockUpdateConversationTitle).toHaveBeenCalledWith('conv-clean', expectedTitle);
   });
@@ -125,7 +122,7 @@ describe('title-generator', () => {
 
       const logOutput = captureStubLogOutput(mockLogger);
       try {
-        await generateAndSetTitle('conv-private', userMessage, 'claude', '/tmp');
+        await generateAndSetTitle('conv-private', userMessage, 'claude', '/tmp', undefined, {});
       } finally {
         logOutput.restore();
       }
@@ -158,14 +155,14 @@ describe('title-generator', () => {
       };
     });
 
-    await generateAndSetTitle('conv-5b', 'Fix the login bug', 'claude', '/tmp');
+    await generateAndSetTitle('conv-5b', 'Fix the login bug', 'claude', '/tmp', undefined, {});
 
     expect(mockUpdateConversationTitle).toHaveBeenCalledTimes(1);
     expect(mockUpdateConversationTitle).toHaveBeenCalledWith('conv-5b', 'Fix the login bug');
   });
 
   test('includes workflow name in prompt when provided', async () => {
-    await generateAndSetTitle('conv-6', 'Add dark mode', 'claude', '/tmp', 'archon-plan');
+    await generateAndSetTitle('conv-6', 'Add dark mode', 'claude', '/tmp', 'archon-plan', {});
 
     // Verify the prompt passed to sendQuery includes the workflow name
     const promptArg = mockSendQuery.mock.calls[0][0] as string;
@@ -173,7 +170,7 @@ describe('title-generator', () => {
   });
 
   test('does not include workflow context when workflowName not provided', async () => {
-    await generateAndSetTitle('conv-7', 'Add dark mode', 'claude', '/tmp');
+    await generateAndSetTitle('conv-7', 'Add dark mode', 'claude', '/tmp', undefined, {});
 
     const promptArg = mockSendQuery.mock.calls[0][0] as string;
     expect(promptArg).not.toContain('Workflow:');
@@ -186,34 +183,15 @@ describe('title-generator', () => {
       yield { type: 'result' };
     });
 
-    await generateAndSetTitle('conv-8', 'Some message', 'claude', '/tmp');
+    await generateAndSetTitle('conv-8', 'Some message', 'claude', '/tmp', undefined, {});
 
     const savedTitle = mockUpdateConversationTitle.mock.calls[0][1] as string;
     expect(savedTitle.length).toBeLessThanOrEqual(100);
     expect(savedTitle).toEndWith('...');
   });
 
-  test('uses TITLE_GENERATION_MODEL env var when set', async () => {
-    process.env.TITLE_GENERATION_MODEL = 'haiku';
-
-    await generateAndSetTitle('conv-9', 'Some message', 'claude', '/tmp');
-
-    // Verify model was passed in options
-    const optionsArg = mockSendQuery.mock.calls[0][3] as { model?: string; tools?: string[] };
-    expect(optionsArg.model).toBe('haiku');
-  });
-
-  test('passes undefined model when TITLE_GENERATION_MODEL not set', async () => {
-    delete process.env.TITLE_GENERATION_MODEL;
-
-    await generateAndSetTitle('conv-10', 'Some message', 'claude', '/tmp');
-
-    const optionsArg = mockSendQuery.mock.calls[0][3] as { model?: string; tools?: string[] };
-    expect(optionsArg.model).toBeUndefined();
-  });
-
   test('marks title requests without inventing a workflow node', async () => {
-    await generateAndSetTitle('conv-11', 'Some message', 'claude', '/tmp');
+    await generateAndSetTitle('conv-11', 'Some message', 'claude', '/tmp', undefined, {});
 
     const optionsArg = mockSendQuery.mock.calls[0][3];
     expect(optionsArg).toMatchObject({ purpose: 'title-generation' });
@@ -221,26 +199,8 @@ describe('title-generator', () => {
     expect(optionsArg?.nodeConfig?.allowed_tools).toEqual([]);
   });
 
-  test('passes assistantConfig through to the provider', async () => {
-    const assistantConfig = { model: 'gpt-5.4', modelReasoningEffort: 'medium' };
-
-    await generateAndSetTitle(
-      'conv-12',
-      'Some message',
-      'codex',
-      '/tmp',
-      'figma-mcp-smoke',
-      assistantConfig
-    );
-
-    const optionsArg = mockSendQuery.mock.calls[0][3] as {
-      assistantConfig?: Record<string, unknown>;
-    };
-    expect(optionsArg.assistantConfig).toEqual(assistantConfig);
-  });
-
   test('preserves resolved request options while marking title intent', async () => {
-    await generateAndSetTitle('conv-13', 'Some message', 'claude', '/tmp', undefined, undefined, {
+    await generateAndSetTitle('conv-13', 'Some message', 'claude', '/tmp', undefined, {
       model: 'haiku',
       assistantConfig: { settingSources: ['project'] },
       nodeConfig: { effort: 'high' },
@@ -272,7 +232,7 @@ describe('title-generator', () => {
 
     const logOutput = captureStubLogOutput(mockLogger);
     try {
-      await generateAndSetTitle('conv-12', userMessage, 'claude', '/tmp');
+      await generateAndSetTitle('conv-12', userMessage, 'claude', '/tmp', undefined, {});
     } finally {
       logOutput.restore();
     }
@@ -292,7 +252,7 @@ describe('title-generator', () => {
       yield { type: 'result' };
     });
 
-    await generateAndSetTitle('conv-13', 'Debug the auth module', 'claude', '/tmp');
+    await generateAndSetTitle('conv-13', 'Debug the auth module', 'claude', '/tmp', undefined, {});
 
     expect(mockUpdateConversationTitle).toHaveBeenCalledWith('conv-13', 'Debug Auth Module');
   });

@@ -381,6 +381,34 @@ describe('loop configuration failure accounting', () => {
   }
 });
 
+describe('unreadable usage rows', () => {
+  const build: DagResumeEvent = {
+    step_name: 'build',
+    event_type: 'node_completed',
+    data: { type: 'agent', node_output: 'built', cost_usd: 0.25 },
+  };
+
+  it('reruns a node whose completion is not JSON, with cost partial', async () => {
+    const snapshot = await foldDagResumeSnapshot(
+      [build, { step_name: 'review', event_type: 'node_completed', data: '{' }],
+      'run'
+    );
+    expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+    expect(snapshot.budget.costUnavailable).toBeUndefined();
+    expect(snapshot.completedNodeOutputs.has('review')).toBe(false);
+    expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('built');
+  });
+
+  it('resumes past a deferred usage row that is not JSON, with cost partial', async () => {
+    const snapshot = await foldDagResumeSnapshot(
+      [build, { step_name: 'review', event_type: 'node_deferred_usage', data: '{' }],
+      'run'
+    );
+    expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+    expect(snapshot.budget.costUnavailable).toBeUndefined();
+  });
+});
+
 describe('a failed attempt followed by a scheduled retry', () => {
   const agent = { id: 'agent', kind: 'agent', source: { kind: 'inline', prompt: 'p' } } as const;
   const start = startNodeExecution({

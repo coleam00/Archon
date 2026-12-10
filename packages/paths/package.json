@@ -32,6 +32,7 @@
     "./process-owner": "./src/process-owner.ts",
     "./server-discovery": "./src/server-discovery.ts",
     "./duration": "./src/duration.ts",
+    "./rate-limit-backoff": "./src/rate-limit-backoff.ts",
     "./regexp": "./src/regexp.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",

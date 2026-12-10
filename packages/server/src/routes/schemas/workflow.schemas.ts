@@ -13,6 +13,7 @@ import {
 } from '@archon/workflows/schemas/terminal-record';
 import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@archon/workflows/schemas/provider-event';
 import { z } from '@hono/zod-openapi';
+import { pageLimitSchema } from './common.schemas';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
@@ -725,23 +726,21 @@ export const listArtifactsResponseSchema = z
 
 /** GET /api/dashboard/runs query params. */
 export const dashboardRunsQuerySchema = z.object({
-  // z.string() — handler validates the enum value and ignores invalid values
-  status: z.string().optional(),
+  status: workflowRunStatusSchema.optional(),
   codebaseId: z.string().optional(),
   search: z.string().optional(),
   after: z.string().optional(),
   before: z.string().optional(),
-  limit: z.string().optional(),
-  offset: z.string().optional(),
+  limit: pageLimitSchema({ fallback: 50, max: 200 }),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 
 /** GET /api/workflows/runs query params. */
 export const workflowRunsQuerySchema = z.object({
   conversationId: z.string().optional(),
-  // z.string() — handler validates the enum value and ignores invalid values
-  status: z.string().optional(),
+  status: workflowRunStatusSchema.optional(),
   codebaseId: z.string().optional(),
-  limit: z.string().optional(),
+  limit: pageLimitSchema({ fallback: 50, max: 200 }),
   // Non-enforcing "mine" filter: 'true' restricts to the caller's own runs
   // when an identity resolves. Default lists everything. Enum makes the boolean
   // contract explicit (the handler treats only 'true' as on).

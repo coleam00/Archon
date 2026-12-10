@@ -339,6 +339,32 @@ export function rateLimited(
   );
 }
 
+/**
+ * When a GitHub rate limit ends, as an ISO time, from the response's headers and the time
+ * it arrived (`receivedAt`, epoch ms). `retry-after` (whole seconds from now) is used when
+ * it parses, because GitHub sends it as the explicit instruction for a secondary limit;
+ * otherwise `x-ratelimit-reset` (epoch seconds), the end of the primary quota window.
+ * Undefined when neither parses or the time is not after `receivedAt`.
+ */
+export function rateLimitRetryAt(
+  header: (name: string) => string | null | undefined,
+  receivedAt: number
+): string | undefined {
+  const seconds = (name: string): number | undefined => {
+    const value = header(name)?.trim();
+    return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
+  };
+  const retryAfter = seconds('retry-after');
+  const reset = seconds('x-ratelimit-reset');
+  const at =
+    retryAfter !== undefined
+      ? receivedAt + retryAfter * 1000
+      : reset !== undefined
+        ? reset * 1000
+        : undefined;
+  return at !== undefined && at > receivedAt ? new Date(at).toISOString() : undefined;
+}
+
 function responseKind(response: Response): ForgeError['kind'] {
   const { status } = response;
   if (rateLimited(status, name => response.headers.get(name))) return 'rate_limited';
@@ -349,12 +375,19 @@ function responseKind(response: Response): ForgeError['kind'] {
   return 'forge_error';
 }
 
-export function githubResponseError(response: Response): GitHubError {
+/** `receivedAt` is when the response arrived (epoch ms); a rate limit's `retryAt` counts from it. */
+export function githubResponseError(response: Response, receivedAt = Date.now()): GitHubError {
+  const kind = responseKind(response);
+  const retryAt =
+    kind === 'rate_limited'
+      ? rateLimitRetryAt(name => response.headers.get(name), receivedAt)
+      : undefined;
   return new GitHubError(
     {
-      kind: responseKind(response),
+      kind,
       message: `GitHub API request failed with HTTP ${String(response.status)}`,
       status: response.status,
+      ...(retryAt !== undefined ? { retryAt } : {}),
     },
     response.status >= 400 && response.status < 500
   );

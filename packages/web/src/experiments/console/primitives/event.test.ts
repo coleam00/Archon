@@ -186,6 +186,28 @@ describe('toRunEvent — tool calls (regression guard)', () => {
     );
     expect(event).toMatchObject({ result: { ok: false, message: 'No credential configured' } });
   });
+
+  test('a refused attempt the forge host waits out says when it resends', () => {
+    const limitWait = { until: '2026-12-09T12:30:02.000Z' };
+    const event = toRunEvent(
+      raw({
+        event_type: 'integration_operation',
+        data: {
+          integration: 'forge',
+          operation: 'pr.merge',
+          result: {
+            ok: false,
+            error: { kind: 'rate_limited', message: 'API rate limit exceeded' },
+          },
+          limitWait,
+        },
+      })
+    );
+    expect(event).toMatchObject({
+      args: { limitWait },
+      result: { ok: false, message: 'Rate limited; the host resends at 2026-12-09T12:30:02.000Z' },
+    });
+  });
 });
 
 describe('toRunEvent — approvals (server writes approval_requested/approval_received)', () => {

@@ -6,6 +6,7 @@ import {
   type PluginMetadata,
 } from './operations';
 import {
+  runForgeMutationConformance,
   runForgeOverviewConformance,
   runForgePrHeadConformance,
   runForgeReadConformance,
@@ -24,9 +25,10 @@ const check: CheckObservation = {
   state: 'green',
   rerun: { id: 'build-run', attempt: 2 },
 };
+const stateRequest = { operationId: 'observe', op: 'checks.state', ref } as const;
 const fixture: ForgeReadConformanceCase = {
   name: 'build',
-  request: { operationId: 'observe', op: 'checks.state', ref },
+  request: stateRequest,
   expected: {
     revision: 'head',
     state: 'green',
@@ -60,7 +62,7 @@ test('read conformance accepts matching unit identity and rerun attempt', async 
 test('read conformance accepts an observation at the revision the request names', async () => {
   const requested: ForgeReadConformanceCase = {
     ...fixture,
-    request: { ...fixture.request, revision: 'pinned' },
+    request: { ...stateRequest, revision: 'pinned' },
     expected: { ...fixture.expected, revision: 'pinned' },
   };
   expect(
@@ -71,7 +73,7 @@ test('read conformance accepts an observation at the revision the request names'
 test('read conformance rejects an observation for another revision than the request names', async () => {
   const requested: ForgeReadConformanceCase = {
     ...fixture,
-    request: { ...fixture.request, revision: 'pinned' },
+    request: { ...stateRequest, revision: 'pinned' },
     expected: { ...fixture.expected, revision: 'pinned' },
   };
   expect(
@@ -96,6 +98,60 @@ test('read conformance keeps every unit failure in fixture order', async () => {
     'build: rerun identity or attempt differs',
     'build: enumerated unit identities differ',
   ]);
+});
+
+const branchRead: ForgeReadConformanceCase = {
+  name: 'release head',
+  request: {
+    operationId: 'observe',
+    op: 'checks.commit',
+    repo: ref.repo,
+    at: { kind: 'branch', name: 'release' },
+  },
+  expected: { revision: 'head', state: 'green', units: [check.unit], settled: 'green' },
+};
+
+/** The checks at the head of `branch`, with `required` when given. */
+function branchHead(branch: string, required?: CheckObservation[]): ForgeResponse {
+  const units = [{ ...check, rerun: null }];
+  return {
+    operationId: 'observe',
+    ok: true,
+    result: {
+      op: 'checks.commit',
+      value: {
+        repo: ref.repo,
+        branch,
+        revision: 'head',
+        units,
+        summary: summarizeChecks(units),
+        runsPending: false,
+        ...(required ? { required: { units: required, summary: summarizeChecks(required) } } : {}),
+      },
+    },
+  };
+}
+
+test('read conformance accepts a named branch head with its required set and verdict', async () => {
+  expect(
+    await runForgeReadConformance(async () => branchHead('release', []), [branchRead])
+  ).toEqual([]);
+});
+
+test.each([
+  ['without the set the branch requires', branchHead('release')],
+  ['about another branch', branchHead('main', [])],
+])('read conformance rejects a branch head answered %s', async (_, answer) => {
+  expect(await runForgeReadConformance(async () => answer, [branchRead])).toContain(
+    'release head: correlation, target, revision or state differs'
+  );
+});
+
+test('read conformance rejects a branch head whose verdict differs', async () => {
+  const pending = { ...check, unit: { ...check.unit, id: 'deploy' }, state: 'pending' } as const;
+  expect(
+    await runForgeReadConformance(async () => branchHead('release', [pending]), [branchRead])
+  ).toEqual(['release head: settled verdict differs']);
 });
 
 const repo = ref.repo;
@@ -202,5 +258,48 @@ test('pr.head conformance reports another head, another pull request and a malfo
   ).toEqual(['fork head: no valid head of the requested pull request']);
   expect(await headFailures({ pr: ref, revision: headSha, ref: 'pull/1/head' })).toEqual([
     'fork head: no valid head of the requested pull request',
+  ]);
+});
+
+test('mutation conformance accepts a merge refused as rate-limited, with and without retryAt', async () => {
+  const merge = {
+    operationId: 'merge',
+    op: 'pr.merge',
+    ref,
+    method: 'squash',
+    conditions: { head: 'head' },
+  } as const;
+  const refusal = (retryAt?: string): ForgeResponse => ({
+    operationId: 'merge',
+    ok: false,
+    error: { kind: 'rate_limited', message: 'limited', ...(retryAt ? { retryAt } : {}) },
+    mutation: {
+      op: 'pr.merge',
+      target: ref,
+      outcome: 'refused',
+      merge: { method: 'squash', conditions: { head: 'head' } },
+    },
+  });
+  const metadata = {
+    ...overviewMetadata,
+    capabilities: ['pr.merge'],
+    mutationConditions: { 'pr.merge': ['head'] },
+  } satisfies PluginMetadata;
+  const conformance = (answer: ForgeResponse, retryAt: string | undefined) =>
+    runForgeMutationConformance(async () => answer, metadata, [
+      {
+        name: 'rate limited',
+        request: merge,
+        expectedOutcome: 'refused',
+        expectedError: { kind: 'rate_limited', retryAt },
+      },
+    ]);
+  const resetAt = '2026-12-08T13:00:00Z';
+  // The reset survives validation; an older plugin that sends none stays conformant.
+  expect(await conformance(refusal(resetAt), resetAt)).toEqual([]);
+  expect(await conformance(refusal(), undefined)).toEqual([]);
+  // A boundary that drops the reset the fixture set up is reported.
+  expect(await conformance(refusal(), resetAt)).toEqual([
+    `rate limited: expected error rate_limited until ${resetAt}, received rate_limited until undefined`,
   ]);
 });

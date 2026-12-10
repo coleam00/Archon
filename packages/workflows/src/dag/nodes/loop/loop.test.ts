@@ -1523,7 +1523,7 @@ describe('loop node execution', () => {
     );
     expect(failed?.data?.failure_kind).toBe('unknown');
     expect(failed?.data?.error).toBe(
-      'Loop iteration 1 failed: the provider stream ended without signalling that its turn settled. Its work may be incomplete.'
+      "Loop iteration 1 failed: Loop 'my-loop' iteration 1 failed: the provider stream ended without signalling that its turn settled. Its work may be incomplete."
     );
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     // Like any failed iteration, it is recorded as one.

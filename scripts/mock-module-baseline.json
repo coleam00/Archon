@@ -217,26 +217,6 @@
       "node:fs/promises"
     ],
     "packages/core/src/orchestrator/chat-context-paused.integration.test.ts": ["../db/connection"],
-    "packages/core/src/orchestrator/dispatch/background.test.ts": [
-      "../../config/config-loader",
-      "../../db/codebases",
-      "../../db/conversations",
-      "../../db/isolation-environments",
-      "../../db/sessions",
-      "../../handlers/command-handler",
-      "../../services/cleanup-service",
-      "../../utils/error-formatter",
-      "../../workflows/store-adapter",
-      "../prompt-builder",
-      "@archon/git",
-      "@archon/isolation",
-      "@archon/paths",
-      "@archon/providers",
-      "@archon/workflows/run-resume",
-      "@archon/workflows/run-source",
-      "@archon/workflows/utils/tool-formatter",
-      "fs"
-    ],
     "packages/core/src/orchestrator/manage-run-tool.test.ts": ["@archon/paths"],
     "packages/core/src/orchestrator/orchestrator.test.ts": [
       "../config/config-loader",
@@ -1700,7 +1680,6 @@
       "inspectProjectBaseBranch",
       "resolveForgeAuth"
     ],
-    "packages/core/src/handlers/command-handler.ts": ["startWorkflow"],
     "packages/core/src/handlers/sql-registration.ts": [
       "ProjectRegistrationError",
       "cloneRepository",
@@ -1731,7 +1710,6 @@
       "createWorkflowStore",
       "deleteUserGithubToken",
       "deleteUserProviderKey",
-      "generateAndSetTitle",
       "generateTitleForUser",
       "getDatabaseType",
       "getDbNotificationListener",
@@ -1790,7 +1768,6 @@
       "resolveRegisteredWorktree"
     ],
     "packages/core/src/orchestrator/prompt-builder.ts": [
-      "buildOrchestratorSystemAppend",
       "buildRoutingRulesWithProject",
       "buildRunManagementSection",
       "formatPausedGateSection",
@@ -1830,6 +1807,7 @@
       "GitFailure",
       "InvalidBaseBranchError",
       "addSafeDirectory",
+      "chooseRemote",
       "cloneRepository",
       "countCommitsAhead",
       "countCommitsNotReachedBy",
@@ -1859,6 +1837,7 @@
       "isSameWorktreePath",
       "isWorktreePath",
       "isWorktreeRegistered",
+      "landingBranchRef",
       "listChildRepos",
       "listWorktrees",
       "localBranchExists",

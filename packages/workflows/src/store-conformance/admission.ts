@@ -1,6 +1,7 @@
 import { resourceStartFixtures } from '../resource-start-conformance';
 import { DIRECT_START_HOST_ID } from '../resource-start-store';
-import type { ResourceStartIntent } from '../schemas/resource-start';
+import { type ResourceStartIntent } from '../schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from '../schemas/prepared-launch';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   WorkflowNotResumableError,
@@ -595,6 +596,94 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       );
       expect(await store.releasePausedRunSlot(id, deadlineWaitCursor(again))).toEqual({
         released: true,
+      });
+    });
+    test('a start whose provider waits for a usage limit is held before it has a run, and admitted in order after the reset', async () => {
+      // Capacity is never what holds a start here. Each start asks for a worktree of its own,
+      // the lane a held start must not get.
+      const on = (provider: string | undefined, overlap: 'queue' | 'skip' = 'queue') => {
+        const intent = start(overlap, 'host', 8, { isolation: { kind: 'worktree' } });
+        if (provider) intent.launch.run.metadata[START_PROVIDERS_METADATA_KEY] = [provider];
+        return intent;
+      };
+      /** A run on its own resource, paused on a usage limit its node's failure records. */
+      const pausedOnLimit = async (failure: Record<string, string>) => {
+        const intent = { ...on(undefined), resource: 'elsewhere' };
+        const id = intent.launch.run.id;
+        expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
+        await store.claimPendingWorkflowRun(id);
+        await store.persistWorkflowEvent({
+          workflow_run_id: id,
+          event_type: 'node_failed',
+          step_name: 'implement',
+          data: failure,
+        });
+        const limit: Extract<WorkflowWaitContext, { kind: 'quota' }> = {
+          owner: 'node',
+          nodeId: 'implement',
+          kind: 'quota',
+          pauseId: 'limit',
+          waitingSince: new Date().toISOString(),
+          resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+        };
+        await store.pauseWorkflowRunForWait(id, limit, { kind: 'started', stepName: 'implement' });
+        expect(await store.releasePausedRunSlot(id, deadlineWaitCursor(limit))).toEqual({
+          released: true,
+        });
+        return { id, limit };
+      };
+      // The wait records no provider: the waiting node's failure does.
+      const { id, limit } = await pausedOnLimit({ provider: 'claude', error: 'usage limit' });
+      // A failure that names no provider holds nothing, whatever its text says.
+      await pausedOnLimit({ error: 'codex usage limit reached; resets in 1 hour' });
+
+      // A skip binding held only by the limit keeps its place in the queue too.
+      const [first, second, third] = [on('claude'), on('claude', 'skip'), on('claude')];
+      for (const intent of [first, second, third])
+        expect(await store.admitResourceStart(intent)).toMatchObject({
+          status: 'queued',
+          blocker: { kind: 'run', id },
+        });
+      for (const intent of [first, second, third])
+        expect(await store.getWorkflowRun(intent.launch.run.id)).toBeNull();
+      // The report says which starts are held, by request; its order promises nothing.
+      expect(
+        new Map(
+          (await store.listUsageLimitedStarts()).map(held => [held.requestId, held.usageLimit])
+        )
+      ).toEqual(
+        new Map(
+          [first, second, third].map(intent => [
+            intent.launch.run.id,
+            { provider: 'claude', runId: id, resumeAt: limit.resumeAt },
+          ])
+        )
+      );
+      // Another provider, or none recorded, is admitted at once, past the held starts of its host.
+      expect(await store.admitResourceStart(on('codex'))).toMatchObject({ status: 'admitted' });
+      expect(await store.admitResourceStart(on(undefined))).toMatchObject({
+        status: 'admitted',
+      });
+      expect(await drain()).toEqual([]);
+
+      // The reset passes: the held starts are admitted in queue order.
+      await store.updateWorkflowRun(id, {
+        metadata: { wait: { ...limit, resumeAt: new Date(Date.now() - 1000).toISOString() } },
+      });
+      expect(await store.listUsageLimitedStarts()).toEqual([]);
+      expect(await drain()).toEqual(
+        [first, second, third].map(intent => ({
+          status: 'admitted',
+          requestId: intent.launch.run.id,
+          runId: intent.launch.run.id,
+        }))
+      );
+
+      // A loop group's failure names the provider of the body failure it forwarded.
+      const forwarded = await pausedOnLimit({ failure_provider: 'pi', error: 'group failed' });
+      expect(await store.admitResourceStart(on('pi'))).toMatchObject({
+        status: 'queued',
+        blocker: { kind: 'run', id: forwarded.id },
       });
     });
     test('release refuses another pause and a run that holds no slot', async () => {

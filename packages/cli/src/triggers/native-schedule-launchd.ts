@@ -106,6 +106,15 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
   const recorded = { path: plistPath, read: readMacosLaunchAgent };
   return {
     scheduler: 'launchd',
+    interval: {
+      path: plistPath,
+      read: plist => {
+        const seconds = /<key>StartInterval<\/key>\s*<integer>(\d+)<\/integer>/.exec(
+          plist.toString('utf8')
+        )?.[1];
+        return seconds === undefined ? undefined : Number(seconds);
+      },
+    },
     filePaths: label => [plistPath(label)],
     render: job => [{ path: plistPath(job.label), contents: renderMacosLaunchAgent(job) }],
     recorded,

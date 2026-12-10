@@ -1,6 +1,7 @@
 import { captureApprovalResolved } from '@archon/paths';
 import { noExecutorCanWrite, releaseRunScratch } from '@archon/workflows/run-scratch';
 import {
+  DEFAULT_ON_REJECT_MAX_ATTEMPTS,
   isApprovalContext,
   isGateResolved,
   runAttention,
@@ -282,7 +283,7 @@ function rejectionPlan(
   reason: string | undefined
 ): RejectionPlan {
   const currentCount = (run.metadata.rejection_count as number | undefined) ?? 0;
-  const maxAttempts = approval?.onRejectMaxAttempts ?? 3;
+  const maxAttempts = approval?.onRejectMaxAttempts ?? DEFAULT_ON_REJECT_MAX_ATTEMPTS;
   // `!= null` (not `!== undefined`): "no on_reject" reaches this read in two stored
   // shapes. Absent — every pause since #2673 (the approval object is replaced
   // wholesale, so an unset field is simply not there), and every SQLite pause before

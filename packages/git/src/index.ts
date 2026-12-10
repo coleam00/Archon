@@ -47,6 +47,7 @@ export type {
 // Branch operations
 export {
   getDefaultBranch,
+  landingBranchRef,
   getUniqueCommitCount,
   getCurrentBranch,
   getCurrentBranchStrict,
@@ -74,6 +75,7 @@ export type { GitHubHost } from './github-host';
 // Repository operations
 export {
   findRepoRoot,
+  chooseRemote,
   getDefaultRemote,
   listChildRepos,
   syncWorkspace,
@@ -83,7 +85,7 @@ export {
   syncRepository,
 } from './repo';
 export { addSafeDirectory, removeSafeDirectory } from './safe-directory';
-export type { CloneCredentials, CloneRepositoryOptions } from './repo';
+export type { CloneCredentials, CloneRepositoryOptions, RemoteChoice } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 
 export {

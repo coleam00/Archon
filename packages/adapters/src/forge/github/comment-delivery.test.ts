@@ -311,15 +311,57 @@ describe('per-user attribution', () => {
         retryDelayMs: () => 0,
         getUserToken: async () => 'user-token',
       });
-      delivery.rememberActor('owner/repo#7', 'user-1');
-
-      await delivery.send('owner/repo#7', 'hello');
+      await delivery.asActor('user-1', () => delivery.send('owner/repo#7', 'hello'));
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const [request] = fetchSpy.mock.calls[0] as [string | URL | Request];
       const url = request instanceof Request ? request.url : String(request);
       expect(url).toBe('https://ghe.example/api/v3/repos/owner/repo/issues/7/comments');
       expect(createComment).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  // A run detaches from the comment that started it and posts later, after another user's
+  // comment was handled on the same thread.
+  test("a run's later posts stay authored as the user whose comment started it", async () => {
+    const createComment = makeCreateCommentMock();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ id: 1 }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+    const tokensFor: string[] = [];
+    try {
+      const delivery = new CommentDelivery({
+        appMode: true,
+        apiBaseUrl: 'https://api.github.com',
+        callApi: (_owner, _repo, fn) =>
+          fn({ rest: { issues: { createComment } } } as unknown as GitHubApi),
+        retryDelayMs: () => 0,
+        getUserToken: async userId => {
+          tokensFor.push(userId);
+          return `${userId}-token`;
+        },
+      });
+      let release: () => void = () => {};
+      const later = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let detachedRun: Promise<void> = Promise.resolve();
+      await delivery.asActor('starter', async () => {
+        detachedRun = later.then(() => delivery.send('owner/repo#7', 'result'));
+      });
+      await delivery.asActor('teammate', () => delivery.send('owner/repo#7', 'reply'));
+      release();
+      await detachedRun;
+      // Outside any comment's handling, a post comes from the installation.
+      await delivery.send('owner/repo#7', 'notice');
+
+      expect(tokensFor).toEqual(['teammate', 'starter']);
+      expect(createComment).toHaveBeenCalledTimes(1);
     } finally {
       fetchSpy.mockRestore();
     }

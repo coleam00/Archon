@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { spyOn, mock, describe, test, expect, beforeEach } from 'bun:test';
+import { spyOn, mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
 import { testTimeout } from '@archon/paths/test-utils';
 import { createMockQuery, mockPostgresDialect } from '../test/mocks/database';
@@ -60,9 +60,7 @@ mock.module('./openai-oauth', () => ({
   refreshOpenAiOAuthCredentials: async (creds: Record<string, unknown>) => creds,
 }));
 
-const { startOAuth, pollOAuth, cancelOAuth, resetOAuthSessionsForTest } = await import(
-  './oauth-bridge'
-);
+const { startOAuth, pollOAuth, resetOAuthSessionsForTest } = await import('./oauth-bridge');
 
 function tick(ms = 15): Promise<void> {
   return new Promise(r => setTimeout(r, ms));
@@ -158,6 +156,61 @@ describe('oauth-bridge', () => {
     expect(res.detail).toContain('user denied');
   });
 
+  describe('a failure carrying credentials', () => {
+    const original = process.env.GH_ENTERPRISE_TOKEN;
+    afterEach(() => {
+      if (original === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+      else process.env.GH_ENTERPRISE_TOKEN = original;
+    });
+
+    test('poll surfaces the error with env secrets and URL userinfo redacted', async () => {
+      process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+      loginImpl = async cb => {
+        cb.onAuth({ url: 'https://auth.example/login' });
+        await cb.onManualCodeInput!();
+        throw new Error('failed with entsecret123 and ghs_ABCDEF https://tok@github.com/o/r.git');
+      };
+      const start = await startOAuth('u1', 'claude');
+      pollOAuth(start.sessionId, 'u1', 'CODE');
+      await tick();
+      const res = pollOAuth(start.sessionId, 'u1');
+      expect(res.status).toBe('error');
+      expect(res.detail).toBe(
+        'failed with [REDACTED] and [REDACTED] https://***@github.com/o/r.git'
+      );
+    });
+
+    test('the login_failed warning is written without the secrets in its message or stack', async () => {
+      process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+      loginImpl = async cb => {
+        cb.onAuth({ url: 'https://auth.example/login' });
+        await cb.onManualCodeInput!();
+        throw new Error('failed with entsecret123 and ghs_ABCDEF');
+      };
+      const start = await startOAuth('u1', 'claude');
+      pollOAuth(start.sessionId, 'u1', 'CODE');
+      await tick();
+      const warning = mockLogger.warn.mock.calls.find(
+        call => call[1] === 'oauth_bridge.login_failed'
+      );
+      expect(warning).toBeDefined();
+      // The bridge hands the error to the logger, which owns redaction: replay the exact
+      // warning through the real logger and read the line it writes. It is replayed at `fatal`
+      // so the test's log level cannot hide it; redaction does not depend on the level.
+      const lines: string[] = [];
+      const previous = paths.setLogSink(line => lines.push(line));
+      try {
+        paths.rootLogger.child({ module: 'oauth-bridge' }).fatal(...(warning as [object, string]));
+      } finally {
+        paths.setLogSink(previous);
+      }
+      const { err } = JSON.parse(lines[0]) as { err: { message: string; stack: string } };
+      expect(err.message).toBe('failed with [REDACTED] and [REDACTED]');
+      expect(err.stack).toContain('failed with [REDACTED] and [REDACTED]');
+      for (const secret of ['entsecret123', 'ghs_ABCDEF']) expect(lines[0]).not.toContain(secret);
+    });
+  });
+
   test("a different user's poll cannot resolve someone else's session", async () => {
     loginImpl = async cb => {
       cb.onAuth({ url: 'https://x' });
@@ -173,21 +226,6 @@ describe('oauth-bridge', () => {
       throw new Error('boom early');
     };
     await expect(startOAuth('u1', 'claude')).rejects.toThrow(/boom early/);
-  });
-
-  test('cancelOAuth drops the session', async () => {
-    loginImpl = async cb => {
-      cb.onAuth({ url: 'https://x' });
-      await cb.onManualCodeInput!();
-      return { access: 'a' };
-    };
-    const start = await startOAuth('u1', 'claude');
-    cancelOAuth(start.sessionId, 'u1');
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      { userId: 'u1', provider: 'anthropic', sessionId: start.sessionId, reason: 'cancelled' },
-      'oauth_bridge.login_aborted'
-    );
-    expect(pollOAuth(start.sessionId, 'u1').status).toBe('error');
   });
 
   test('a new login for the same user aborts the prior session (I3)', async () => {
@@ -290,8 +328,8 @@ describe('oauth-bridge', () => {
       return { access: 'SECRET-ACCESS', refresh: 'SECRET-REFRESH', id_token: 'SECRET-ID-TOKEN' };
     };
     const start = await startOAuth('alice', 'copilot');
-    cancelOAuth(start.sessionId, 'alice');
-    expect(mockLogger.info.mock.calls).toEqual([
+    const next = startOAuth('alice', 'copilot');
+    expect(mockLogger.info.mock.calls.slice(0, 2)).toEqual([
       [
         { userId: 'alice', provider: 'github-copilot', sessionId: start.sessionId, mode: 'device' },
         'oauth_bridge.login_started',
@@ -301,36 +339,19 @@ describe('oauth-bridge', () => {
           userId: 'alice',
           provider: 'github-copilot',
           sessionId: start.sessionId,
-          reason: 'cancelled',
+          reason: 'superseded-same-user',
         },
         'oauth_bridge.login_aborted',
       ],
     ]);
     finish();
+    await next;
     await tick();
     expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('SECRET');
     expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('https://');
   });
 
   // ---- #1963: abandoned logins must not wedge the fixed callback port ----
-
-  test('aborting a session rejects the manual-code deferred so a manual login releases its callback server (#1963)', async () => {
-    let serverClosed = false;
-    loginImpl = async cb => {
-      cb.onAuth({ url: 'https://x' });
-      try {
-        await cb.onManualCodeInput!();
-      } finally {
-        serverClosed = true;
-      }
-      return { access: 'a' };
-    };
-    const start = await startOAuth('u1', 'claude');
-    expect(serverClosed).toBe(false);
-    cancelOAuth(start.sessionId, 'u1');
-    await tick();
-    expect(serverClosed).toBe(true);
-  });
 
   test("a callback-server vendor start supersedes another user's abandoned session (#1963)", async () => {
     let serversClosed = 0;
@@ -370,9 +391,9 @@ describe('oauth-bridge', () => {
     expect(pollOAuth(b.sessionId, 'bob').status).toBe('connected');
   });
 
-  test('cancel AFTER the code was submitted → the credential persists exactly once (S1)', async () => {
+  test('an abort AFTER the code was submitted → the credential persists exactly once (S1)', async () => {
     // abortSession claims rejecting an already-resolved deferred is a no-op;
-    // pin that a post-submit cancel can neither lose nor double-persist.
+    // pin that a post-submit supersede can neither lose nor double-persist.
     loginImpl = async cb => {
       cb.onAuth({ url: 'https://x' });
       const code = await cb.onManualCodeInput!();
@@ -381,8 +402,9 @@ describe('oauth-bridge', () => {
     const start = await startOAuth('u1', 'claude');
     mockQuery.mockClear();
     pollOAuth(start.sessionId, 'u1', 'CODE'); // resolves the deferred
-    cancelOAuth(start.sessionId, 'u1'); // cancel races the in-flight login
+    const next = startOAuth('u1', 'claude'); // the supersede races the in-flight login
     await tick();
+    await next;
     // persistProviderOAuth → saveUserProviderKey → exactly one INSERT.
     expect(mockQuery).toHaveBeenCalledTimes(1);
     const sql = mockQuery.mock.calls[0]?.[0] as string;
@@ -523,14 +545,6 @@ describe('oauth-bridge', () => {
     const res = pollOAuth(start.sessionId, 'u1');
     expect(res.status).toBe('error');
     expect(res.detail).toContain('invalid_grant');
-  });
-
-  test('openai flow: abort cancels cleanly (no callback server involved)', async () => {
-    exchangeImpl = async () => ({ access: 'a' });
-    const start = await startOAuth('u1', 'openai');
-    cancelOAuth(start.sessionId, 'u1');
-    await tick();
-    expect(pollOAuth(start.sessionId, 'u1').status).toBe('error'); // session dropped
   });
 
   test('openai flow: state-only paste (no code) → Missing authorization code, no exchange (S1)', async () => {

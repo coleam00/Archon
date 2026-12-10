@@ -447,6 +447,7 @@ describe('CLI help output', () => {
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },
         { repo, at: { kind: 'default_branch' } },
+        { repo, at: { kind: 'branch', name: '<name>' } },
       ],
       check: [
         { operations: ['<operations>'], host: '<host>' },
@@ -515,7 +516,7 @@ Commands:
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             with --apply, also register its run-ended and asks-settled set. Needs --repo; prints each default it uses
+                             with --apply, also bring its triggers, files and timers in step with the pack. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]

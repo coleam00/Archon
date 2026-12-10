@@ -638,7 +638,7 @@ test('a persisted malformed guard stays inspectable without stalling independent
   // The queue reports the malformed request; nothing reads it as a holder.
   const named = logs.filter(entry => entry.requestId === id || entry.runId === id);
   expect(named.map(entry => entry.msg)).toEqual(
-    named.map(() => 'resource_start.invalid_queued_guard')
+    named.map(() => 'resource_start.invalid_queued_admission_metadata')
   );
   expect(named.length).toBeGreaterThan(0);
   expect(await store.getResourceStartRequest(id)).toMatchObject({

@@ -11,7 +11,7 @@ import {
 import { createLogger } from '@archon/paths';
 import { toBranchName } from '@archon/git';
 import type { OwnedWorktree } from '@archon/workflows/schemas/workflow-run';
-import { IPlatformAdapter, Conversation, Codebase, ConversationNotFoundError } from '../../types';
+import { IPlatformAdapter, Conversation, Codebase } from '../../types';
 import * as db from '../../db/conversations';
 import { createIsolationStore } from '../../db/isolation-environments';
 import { toError } from '../../utils/error';
@@ -67,7 +67,7 @@ function getResolver(): IsolationResolver {
  */
 export async function validateAndResolveIsolation(
   conversation: Conversation,
-  codebase: Codebase | null,
+  codebase: Codebase,
   platform: IPlatformAdapter,
   conversationId: string,
   hints?: IsolationHints,
@@ -78,17 +78,15 @@ export async function validateAndResolveIsolation(
   const result = await getResolver().resolve({
     setupExecutor,
     existingEnvId: conversation.isolation_env_id,
-    codebase: codebase
-      ? {
-          id: codebase.id,
-          defaultCwd: codebase.default_cwd,
-          name: codebase.name,
-          defaultBranch: codebase.default_branch?.trim()
-            ? toBranchName(codebase.default_branch.trim())
-            : null,
-          kind: codebase.kind,
-        }
-      : null,
+    codebase: {
+      id: codebase.id,
+      defaultCwd: codebase.default_cwd,
+      name: codebase.name,
+      defaultBranch: codebase.default_branch?.trim()
+        ? toBranchName(codebase.default_branch.trim())
+        : null,
+      kind: codebase.kind,
+    },
     hints,
     platformType: platform.getPlatformType(),
     userId,
@@ -96,14 +94,13 @@ export async function validateAndResolveIsolation(
 
   switch (result.status) {
     case 'resolved':
-      await linkResolvedEnvironment(conversation, result);
+      await linkResolvedEnvironment(conversation, codebase, result);
       await sendResolutionNotices(platform, conversationId, result);
       return toIsolationResolution(result);
 
     case 'stale_cleaned': {
       await clearStaleReference(conversation, codebase, platform, conversationId);
       // Retry without existing env (guard against infinite recursion)
-      if (!codebase) return { status: 'none', cwd: conversation.cwd ?? '/workspace', env: null };
       if (_isRetry) {
         throw new Error(
           `Isolation resolution stuck in stale_cleaned loop for conversation ${conversation.id}`
@@ -136,13 +133,17 @@ export async function validateAndResolveIsolation(
 /** Link env to conversation; a failed link releases the environment the resolver made. */
 async function linkResolvedEnvironment(
   conversation: Conversation,
+  codebase: Codebase,
   result: ResolvedIsolation
 ): Promise<void> {
   try {
-    await db.updateConversation(conversation.id, {
-      isolation_env_id: result.env.id,
-      cwd: result.cwd,
-    });
+    // A conversation switched to another project while this checkout was prepared keeps the
+    // binding the switch gave it; the run keeps its checkout.
+    await db.updateConversation(
+      conversation.id,
+      { isolation_env_id: result.env.id, cwd: result.cwd },
+      { whileProject: codebase.id }
+    );
   } catch (updateError) {
     const err = toError(updateError);
     getLog().error(
@@ -199,21 +200,20 @@ function toIsolationResolution(result: ResolvedIsolation): IsolationResolution {
 
 async function clearStaleReference(
   conversation: Conversation,
-  codebase: Codebase | null,
+  codebase: Codebase,
   platform: IPlatformAdapter,
   conversationId: string
 ): Promise<void> {
-  await db.updateConversation(conversation.id, { isolation_env_id: null }).catch(e => {
-    if (!(toError(e) instanceof ConversationNotFoundError)) {
+  await db
+    .updateConversation(conversation.id, { isolation_env_id: null }, { whileProject: codebase.id })
+    .catch((e: unknown) => {
       getLog().error(
         { err: toError(e), conversationId: conversation.id },
         'stale_isolation_clear_failed'
       );
-    }
-  });
-  const staleMsg = codebase
-    ? 'Detected a stale isolated workspace reference and cleared it. Creating a new isolated workspace now.'
-    : 'Detected a stale isolated workspace reference and cleared it. Continuing without an isolated workspace.';
+    });
+  const staleMsg =
+    'Detected a stale isolated workspace reference and cleared it. Creating a new isolated workspace now.';
   await platform.sendMessage(conversationId, staleMsg).catch(e => {
     getLog().error({ err: toError(e), conversationId }, 'stale_isolation_notice_failed');
   });
