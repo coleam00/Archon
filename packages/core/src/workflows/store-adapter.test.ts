@@ -158,11 +158,13 @@ mock.module('../config/config-loader', () => ({
 const mockStoredProviderCredentials = mock<
   (_userId: string) => Promise<{ provider: string; cred: ResolvedCredential }[]>
 >(async () => []);
-const mockRotationSaver = mock(
-  (_userId: string, _delivered: readonly unknown[]) => async (_credential: unknown) => {}
+const mockCredentialReader = mock(
+  (_userId: string, _delivered: readonly unknown[]) => async (): Promise<ResolvedCredential> => {
+    throw new Error('no test reads the stored credential again');
+  }
 );
 mock.module('../db/user-provider-key-store', () => ({
-  providerRotationSaver: mockRotationSaver,
+  storedCredentialReader: mockCredentialReader,
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
   listUserProviderKeys: mock(async (userId: string) =>
@@ -337,11 +339,11 @@ describe('createWorkflowDeps', () => {
             { vendor: 'openrouter', kind: 'api_key', key: 'or-k' },
             { vendor: 'google', kind: 'api_key', key: 'g-k' },
           ],
-          // A grant Pi rotates is saved back under the user's stored credential.
-          onRotated: expect.any(Function),
+          // Pi asks the key store for a grant's current value instead of refreshing it.
+          current: expect.any(Function),
         },
       });
-      expect(mockRotationSaver).toHaveBeenCalledWith('u-1', [
+      expect(mockCredentialReader).toHaveBeenCalledWith('u-1', [
         { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-k' } },
         { provider: 'google', cred: { kind: 'api_key', apiKey: 'g-k' } },
       ]);

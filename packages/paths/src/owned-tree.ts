@@ -90,8 +90,14 @@ const LEADER = `k=$1; shift
 exec 3>&-
 exec "$@"`;
 
-/** Whether `command` names an executable `spawn` would find, so a missing one fails natively. */
-function findable(command: string, options: OwnedTreeOptions): boolean {
+/**
+ * Whether `command` names an executable `spawn` would find, so a missing one fails natively.
+ * Exported so a check that a command is available asks the question the spawn asks.
+ */
+export function findableCommand(
+  command: string,
+  options: Pick<OwnedTreeOptions, 'cwd' | 'env'>
+): boolean {
   const cwd = options.cwd ?? process.cwd();
   if (command.includes('/')) {
     return Bun.which(isAbsolute(command) ? command : resolve(cwd, command)) !== null;
@@ -107,7 +113,7 @@ export function spawnOwnedTree(
   const base = { cwd: options.cwd, env: options.env, windowsHide: true };
   // A command `spawn` cannot start keeps its native error ('error' with ENOENT or EACCES).
   // Nothing runs then, so there is no tree to own.
-  if (process.platform === 'win32' || !findable(command, options)) {
+  if (process.platform === 'win32' || !findableCommand(command, options)) {
     const spawnedAt = Date.now();
     const child = spawn(command, [...args], {
       ...base,

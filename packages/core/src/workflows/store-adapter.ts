@@ -102,7 +102,7 @@ import {
   listUserProviderKeys,
   getDecryptedProviderCredential,
   getStoredCredentialStatus,
-  providerRotationSaver,
+  storedCredentialReader,
 } from '../db/user-provider-key-store';
 import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
@@ -647,7 +647,7 @@ export function createWorkflowDeps(
             return deliverUserCredentials(
               creds,
               destinations,
-              providerRotationSaver(userId, creds)
+              storedCredentialReader(userId, creds)
             );
           },
           getUserAiPrefs: requireUserAiPrefs,

@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import type { ProviderChunk } from '../events';
 import { connectProvider } from './connect';
-import baseline from './fixtures/protocol-6-baseline.schema.json';
+import baseline from './fixtures/protocol-7-baseline.schema.json';
 import { descriptor, fixtureProvider } from './fixtures/provider';
 import { streamPair } from './fixtures/streams';
 import { PluginProtocolMismatchError, PluginRpc } from './rpc';
 import { serveProvider } from './serve';
 import { PROVIDER_PLUGIN_PROTOCOL, type ProviderSessionRequest } from './wire';
 
-// The published schema at the first protocol-6 release. Every protocol-6 peer must keep
+// The published schema at the first protocol-7 release. Every protocol-7 peer must keep
 // speaking with the current code; a protocol bump replaces this snapshot.
 function baselineDef(name: keyof typeof baseline.$defs): z.ZodType {
   // JSON imports widen literal schema keywords such as type to string.
@@ -77,6 +77,8 @@ test.each([
   [4, 'minimal'],
   [5, 'full'],
   [5, 'minimal'],
+  [6, 'full'],
+  [6, 'minimal'],
 ] as const)(
   'a protocol-%s host with a %s envelope gets the current descriptor and cannot start a session',
   async (protocol, envelope) => {
@@ -155,7 +157,7 @@ test('baseline-shaped requests reach the current plugin', async () => {
     async *sendQuery(prompt, cwd, resumeSessionId, options): AsyncGenerator<ProviderChunk> {
       const {
         abortSignal: _abortSignal,
-        onUserCredentialRotated: _onRotated,
+        currentUserCredential: _current,
         nativeTools,
         ...rest
       } = options ?? {};

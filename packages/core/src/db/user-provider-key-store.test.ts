@@ -407,6 +407,41 @@ describe('user-provider-key-store', () => {
       expect(mockMintSubscription).toHaveBeenCalledTimes(1);
     });
 
+    test('a read that starts during a refresh joins it, even when its row read would end after it', async () => {
+      mockMintSubscription.mockClear();
+      let mintStarted!: () => void;
+      const minting = new Promise<void>(resolve => {
+        mintStarted = resolve;
+      });
+      let releaseMint!: () => void;
+      const released = new Promise<void>(resolve => {
+        releaseMint = resolve;
+      });
+      mockMintSubscription.mockImplementationOnce(async (_provider, creds) => {
+        mintStarted();
+        await released;
+        return { newCredentials: creds, apiKey: 'minted-oauth-key' };
+      });
+      // The first read's row arrives at once; any later row read arrives only after the
+      // first read is done, when another refresh could already have spent the stored token.
+      let first: ReturnType<typeof getDecryptedProviderCredential> | undefined;
+      mockQuery.mockImplementation(async () => {
+        if (mockQuery.mock.calls.length > 1) await first;
+        return createQueryResult([oauthRow()]);
+      });
+      try {
+        first = getDecryptedProviderCredential('user-1', 'claude');
+        await minting;
+        const second = getDecryptedProviderCredential('user-1', 'claude');
+        releaseMint();
+        expect(await second).toEqual(await first);
+        expect(mockMintSubscription).toHaveBeenCalledTimes(1);
+        expect(mockQuery).toHaveBeenCalledTimes(1);
+      } finally {
+        mockQuery.mockImplementation(() => Promise.resolve(createQueryResult([])));
+      }
+    });
+
     // ---- openai: the blob keeps Codex's id_token (#1924) ----
 
     function openaiBlob(): Record<string, unknown> {

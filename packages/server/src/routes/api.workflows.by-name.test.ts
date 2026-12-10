@@ -300,8 +300,130 @@ test('PUT of a new name never replaces a file another workflow occupies', async 
   const response = await makeApp().request(
     put('deploy-v2', `cwd=${dir}`, { name: 'deploy-v2', description: 'd', nodes: [NODE] })
   );
-  expect(response.status).toBe(409);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: "Saving 'deploy-v2' would stop 'deploy' from loading",
+  });
   expect(await readFile(join(dir, '.archon', 'workflows', 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
+});
+
+test('a refused update leaves the existing file byte-for-byte unchanged', async () => {
+  const dir = await project({ '.archon/workflows/deploy-v2.yaml': DEPLOY });
+  const app = makeApp();
+  const response = await app.request(
+    put('deploy', `cwd=${dir}`, { name: 'other', description: 'd', nodes: [NODE] })
+  );
+  expect(response.status).toBe(400);
+  expect(await readFile(join(dir, '.archon', 'workflows', 'deploy-v2.yaml'), 'utf-8')).toBe(DEPLOY);
+  await expectServed(app, dir, 'deploy', 'deploy-v2.yaml', 'Deploy v2');
+});
+
+test('a home save the requesting project would not list is refused and writes nothing', async () => {
+  // The project file of the same file name declares another workflow, so it would hide the
+  // home file: the project's GET of `global-fresh` would find nothing.
+  const dir = await project({ '.archon/workflows/global-fresh.yaml': DEPLOY });
+  const app = makeApp();
+  const listedBefore = await listedNames(app, dir);
+  const response = await app.request(
+    put('global-fresh', `cwd=${dir}&source=global`, {
+      name: 'global-fresh',
+      description: 'd',
+      nodes: [NODE],
+    })
+  );
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({
+    error: "Workflow not saved: the project would not list 'global-fresh'",
+  });
+  expect(await exists(join(home, 'workflows', 'global-fresh.yaml'))).toBe(false);
+  expect((await app.request(`/api/workflows/global-fresh?cwd=${dir}`)).status).toBe(404);
+  expect(await listedNames(app, dir)).toEqual(listedBefore);
+});
+
+test('PUT of a new name whose file already exists, holding no workflow, is a conflict', async () => {
+  // Discovery reports this file's parse error under `notes`, not `team/notes`, so the save
+  // is judged a create; the write then finds the file and refuses to replace it.
+  const occupant = 'not: [a workflow\n';
+  const dir = await project({ '.archon/workflows/team/notes.yaml': occupant });
+  const definition = { name: 'team/notes', description: 'd', nodes: [NODE] };
+  const response = await makeApp().request(put('team/notes', `cwd=${dir}`, definition));
+  expect(response.status).toBe(409);
+  const file = join(dir, '.archon', 'workflows', 'team', 'notes.yaml');
+  expect(await readFile(file, 'utf-8')).toBe(occupant);
+});
+
+describe('a save discovery would not load under its name is refused and writes nothing', () => {
+  async function expectRefused(
+    files: Record<string, string>,
+    name: string,
+    definition: Record<string, unknown>,
+    created: string,
+    error: string
+  ): Promise<void> {
+    const dir = await project(files);
+    const app = makeApp();
+    const listedBefore = await listedNames(app, dir);
+    const response = await app.request(put(name, `cwd=${dir}`, definition));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error });
+    expect(await exists(join(dir, '.archon', 'workflows', created))).toBe(false);
+    expect(await listedNames(app, dir)).toEqual(listedBefore);
+  }
+
+  test('a body declaring another name', async () => {
+    await expectRefused(
+      {},
+      'fresh',
+      { name: 'other', description: 'd', nodes: [NODE] },
+      'fresh.yaml',
+      "Workflow not saved: fresh.yaml would load as 'other', not 'fresh'"
+    );
+  });
+
+  test('a top-level file a grouped file of the same file name would replace', async () => {
+    await expectRefused(
+      {
+        '.archon/workflows/group/fresh.yaml':
+          'name: x\ndescription: X\nnodes:\n  - id: a\n    bash: echo a\n',
+      },
+      'fresh',
+      { name: 'fresh', description: 'd', nodes: [NODE] },
+      'fresh.yaml',
+      "Workflow not saved: fresh.yaml would not load as 'fresh'"
+    );
+  });
+
+  test('a namespaced create that would replace a top-level workflow of the same file name', async () => {
+    await expectRefused(
+      {
+        '.archon/workflows/review.yaml':
+          'name: review\ndescription: R\nnodes:\n  - id: a\n    bash: echo a\n',
+      },
+      'triage/review',
+      { name: 'triage/review', description: 'd', nodes: [NODE] },
+      'triage/review.yaml',
+      "Saving 'triage/review' would stop 'review' from loading"
+    );
+  });
+
+  test("a group folder named after the project's own pack, which would make a second copy of it", async () => {
+    await expectRefused(
+      {
+        'archon-plugin.json': JSON.stringify({
+          schemaVersion: 1,
+          kind: 'workflow-pack',
+          name: 'demo-pack',
+          description: 'demo',
+          entrypoints: { one: 'one/one.yaml' },
+        }),
+        'one/one.yaml': 'name: one\ndescription: One\nnodes:\n  - id: a\n    bash: echo a\n',
+      },
+      'demo-pack/two',
+      { name: 'demo-pack/two', description: 'd', nodes: [NODE] },
+      'demo-pack/two.yaml',
+      "Saving 'demo-pack/two' would stop 'one' from loading"
+    );
+  });
 });
 
 test('DELETE of a name discovery does not know is 404 and removes nothing', async () => {
@@ -621,7 +743,7 @@ test('saving a home workflow into a project overrides it under its file name, le
 });
 
 test('source=global saves and deletes the home file, even when a project file shadows it', async () => {
-  await writeTree(home, { 'workflows/home-flow.yml': DEPLOY.replace('deploy', 'home-flow') });
+  await writeTree(home, { 'workflows/home-flow.yaml': DEPLOY.replace('deploy', 'home-flow') });
   const dir = await project({
     '.archon/workflows/home-flow.yaml': DEPLOY.replace('deploy', 'home-flow'),
   });
@@ -635,14 +757,16 @@ test('source=global saves and deletes the home file, even when a project file sh
     })
   );
   expect(saved.status).toBe(200);
-  expect(await saved.json()).toMatchObject({ filename: 'home-flow.yml', source: 'global' });
-  // The project file shadows the home one in every listing, so the home file is read back.
-  expect(await readFile(join(home, 'workflows', 'home-flow.yml'), 'utf-8')).toContain(
+  expect(await saved.json()).toMatchObject({ filename: 'home-flow.yaml', source: 'global' });
+  // The project file of the same file name overrides the home one in the project's listing,
+  // so the project still serves its own, and the home file is read back.
+  await expectServed(app, dir, 'home-flow', 'home-flow.yaml', 'Deploy v2');
+  expect(await readFile(join(home, 'workflows', 'home-flow.yaml'), 'utf-8')).toContain(
     'description: Home after'
   );
 
   expect((await app.request(del('home-flow', `cwd=${dir}&source=global`))).status).toBe(200);
-  expect(await exists(join(home, 'workflows', 'home-flow.yml'))).toBe(false);
+  expect(await exists(join(home, 'workflows', 'home-flow.yaml'))).toBe(false);
 });
 
 test('a bundled workflow opens read-only: GET returns it, and DELETE is refused', async () => {

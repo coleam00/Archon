@@ -202,7 +202,7 @@ test('serializable options and container environment survive', async () => {
     env,
     abortSignal: _signal,
     onAdmission: _observer,
-    onUserCredentialRotated: _onRotated,
+    currentUserCredential: _current,
     ...actual
   } = received?.options ?? {};
   expect(actual).toEqual(data);
@@ -212,15 +212,15 @@ test('serializable options and container environment survive', async () => {
   expect(received?.options?.onAdmission).toBeUndefined();
 });
 
-test("a credential the plugin's provider rotates reaches the host's callback during the turn", async () => {
+test("the plugin's provider reads a delivered credential's current value from the host during the turn", async () => {
   const delivered = { vendor: 'openai', kind: 'oauth', grant: { refresh: 'old' } } as const;
-  const rotated = { vendor: 'openai', kind: 'oauth', grant: { refresh: 'new' } } as const;
-  const saved: unknown[] = [];
+  const current = { vendor: 'openai', kind: 'oauth', grant: { refresh: 'new' } } as const;
+  const asked: string[] = [];
+  const answers: unknown[] = [];
   await withProvider(
     fixtureProvider({
       async *sendQuery(_prompt, _cwd, _resume, options) {
-        // The provider continues only after the host has taken the rotation.
-        await options?.onUserCredentialRotated?.(rotated);
+        answers.push(await options?.currentUserCredential?.('openai'));
         yield* chunks;
       },
     }),
@@ -228,14 +228,36 @@ test("a credential the plugin's provider rotates reaches the host's callback dur
       await collect(
         client.sendQuery('prompt', '/workspace', undefined, {
           userCredentials: [delivered],
-          onUserCredentialRotated: async credential => {
-            saved.push(credential);
+          currentUserCredential: async vendor => {
+            asked.push(vendor);
+            return current;
           },
         })
       );
     }
   );
-  expect(saved).toEqual([rotated]);
+  expect(asked).toEqual(['openai']);
+  expect(answers).toEqual([current]);
+});
+
+test('a turn whose host names no owner of its credentials refuses a current credential request', async () => {
+  let refusal: unknown;
+  await withProvider(
+    fixtureProvider({
+      async *sendQuery(_prompt, _cwd, _resume, options) {
+        refusal = await options?.currentUserCredential?.('openai').catch((err: unknown) => err);
+        yield* chunks;
+      },
+    }),
+    async client => {
+      await collect(
+        client.sendQuery('prompt', '/workspace', undefined, {
+          userCredentials: [{ vendor: 'openai', kind: 'oauth', grant: { refresh: 'r' } }],
+        })
+      );
+    }
+  );
+  expect(String(refusal)).toContain('the turn has no delivered credentials');
 });
 
 test('host abort reaches a suspended provider and ends without synthetic settled', async () => {
