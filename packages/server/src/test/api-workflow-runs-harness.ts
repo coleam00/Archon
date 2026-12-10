@@ -20,7 +20,7 @@ import type {
 } from '@archon/workflows/schemas/provider-event';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WebAdapter } from '../adapters/web';
-import { validationErrorHook } from '../routes/openapi-defaults';
+import { appErrorHandler, validationErrorHook } from '../routes/openapi-defaults';
 import { makeIdleLockStats } from './conversation-lock-fixtures';
 import { makeListDashboardRunsMock, mockAllWorkflowModules } from './workflow-mock-factories';
 
@@ -681,6 +681,7 @@ export function makeApp(lockManager?: ConversationLockManager): {
   mockWebAdapter: WebAdapter;
 } {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+  app.onError(appErrorHandler);
   const mockWebAdapter = {
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),

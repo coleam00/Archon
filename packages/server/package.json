@@ -56,6 +56,9 @@
       "src/routes/api.conversations.test.ts"
     ],
     [
+      "src/routes/openapi-defaults.test.ts"
+    ],
+    [
       "src/routes/api.codebases.test.ts"
     ],
     [

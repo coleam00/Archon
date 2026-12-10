@@ -1097,3 +1097,20 @@ test('a linked refused start keeps the run that caused it in the body and its li
     mockListAttentionQueueRows.mockReset();
   }
 });
+
+describe('malformed JSON body', () => {
+  // The harness app installs the production appErrorHandler, so this is the response a client gets.
+  test.each([
+    ['POST', '/api/runs/run-1/attention/labels'],
+    ['PATCH', '/api/conversations/conv-1'],
+  ])('%s %s answers 400 saying the JSON did not parse', async (method, path) => {
+    const { app } = makeApp();
+    const response = await app.request(path, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: '{"ref":',
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Malformed JSON in request body' });
+  });
+});
