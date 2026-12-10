@@ -639,3 +639,25 @@ integration.each([
   },
   testTimeout(15_000)
 );
+
+integration(
+  'upgrading an executable-only older-protocol Pi install refuses a hand-copied companion until it is moved aside',
+  async () => {
+    // The shape 0.18.0 wrote: protocol 4, no companion, the issue's workaround copied beside it.
+    const env = await environment(['pi']);
+    const self = oldReceipt('pi');
+    await writeReceipt(env, self.id, { ...self, descriptor: { ...self.descriptor, protocol: 4 } });
+    const handCopied = join(env.pluginsDir, COMPANION);
+    await fs.writeFile(handCopied, 'copied by hand');
+    const before = await snapshot(env);
+    expect(await providerCommand('add', ['pi'], env)).toBe(1);
+    expect(error.mock.calls.flat().join('\n')).toContain('was not installed by archon plugin');
+    expect(await snapshot(env)).toEqual(before);
+
+    await fs.rename(handCopied, join(env.projectDir, COMPANION));
+    expect(await providerCommand('add', ['pi'], env), error.mock.calls.flat().join('\n')).toBe(0);
+    await assertUpgraded(env, 'pi');
+    expect(new Uint8Array(await fs.readFile(handCopied))).toEqual(COMPANION_BYTES);
+  },
+  testTimeout(15_000)
+);

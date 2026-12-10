@@ -290,8 +290,13 @@ export async function installBinaryPlugin(
   const platform = env.platform ?? process.platform;
   // The executable first, then the manifest's companion files.
   const files = pluginInstalledFiles(manifest, platform);
-  for (const file of files) {
-    await assertTargetClaimable(ref, file, join(env.pluginsDir, file), receipts, broken);
+  const [executable, ...companions] = files;
+  await assertTargetClaimable(ref, executable, join(env.pluginsDir, executable), receipts, broken);
+  // A broken receipt's repair allowances cover the executable it was written for. An
+  // existing companion is replaced only when a readable receipt of this plugin owns it,
+  // so a file copied in by hand is refused rather than overwritten.
+  for (const file of companions) {
+    await assertTargetClaimable(ref, file, join(env.pluginsDir, file), receipts, []);
   }
 
   const artifacts = await acquire();
