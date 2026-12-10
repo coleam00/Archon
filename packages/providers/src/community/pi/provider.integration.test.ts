@@ -91,7 +91,7 @@ beforeAll(() => {
           baseUrl: `http://127.0.0.1:${server.port}/v1`,
           api: 'openai-completions',
           apiKey: '${MY_KEY}',
-          models: [{ id: 'm1' }],
+          models: [{ id: 'm1' }, { id: 'm2', reasoning: true }],
         },
       },
     })
@@ -104,6 +104,13 @@ beforeAll(() => {
     api: 'openai-completions',
     apiKey: 'ext-key',
     models: [{ id: 'x1', name: 'x1', reasoning: false, input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 }],
+  });
+  pi.registerProvider('ext-thinking', {
+    baseUrl: 'http://127.0.0.1:${server.port}/v1',
+    api: 'openai-completions',
+    apiKey: 'ext-key',
+    models: [{ id: 'x2', name: 'x2', reasoning: true, input: ['text'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 }],
   });
   pi.registerTool({
@@ -441,6 +448,61 @@ test('a resumed or forked Pi node without tool restrictions gets the tools of a 
   } finally {
     void stub.stop(true);
     writeFileSync(modelsPath, savedModels);
+    rmSync(settingsPath);
+  }
+});
+
+test('a Pi node’s effort sets the thinking level for extension and catalog models', async () => {
+  // Runs after the first test, so the shared stub answers with plain text.
+  const settingsPath = join(agentDir, 'settings.json');
+  // Both of Pi's fallbacks differ from the requested level.
+  const settings = JSON.stringify({
+    defaultThinkingLevel: 'high',
+    modelThinkingLevels: { 'ext-thinking/x2': 'medium' },
+  });
+  writeFileSync(settingsPath, settings);
+  try {
+    /** The last thinking level change before the first reply, and that reply's level. */
+    async function thinkingLevels(model: string, effort?: 'low') {
+      let sessionId: string | undefined;
+      for await (const chunk of new PiProvider().sendQuery('reply done', repoDir, undefined, {
+        model,
+        env: { MY_KEY: 'sk' },
+        nodeConfig: { allowed_tools: [], ...(effort ? { effort } : {}) },
+      })) {
+        if (chunk.type === 'result') {
+          expect(chunk.failure).toBeUndefined();
+          sessionId = chunk.sessionId;
+        }
+      }
+      const file = sessionId && SessionManager.findById(repoDir, sessionId);
+      if (!file) throw new Error('missing Pi session file');
+      const entries = readFileSync(file, 'utf8')
+        .trim()
+        .split('\n')
+        .map(
+          line =>
+            JSON.parse(line) as {
+              type: string;
+              thinkingLevel?: string;
+              message?: { role: string; thinkingLevel?: string };
+            }
+        );
+      const reply = entries.findIndex(e => e.type === 'message' && e.message?.role === 'assistant');
+      const changes = entries.slice(0, reply).filter(e => e.type === 'thinking_level_change');
+      return {
+        change: changes.at(-1)?.thinkingLevel,
+        reply: entries[reply]?.message?.thinkingLevel,
+      };
+    }
+
+    expect(await thinkingLevels('ext-thinking/x2', 'low')).toEqual({ change: 'low', reply: 'low' });
+    // Without an effort, Pi's per-model preference still applies.
+    expect(await thinkingLevels('ext-thinking/x2')).toEqual({ change: 'medium', reply: 'medium' });
+    expect(await thinkingLevels('mycustom/m2', 'low')).toEqual({ change: 'low', reply: 'low' });
+    // The node's level is not persisted to the user's Pi settings.
+    expect(readFileSync(settingsPath, 'utf8')).toBe(settings);
+  } finally {
     rmSync(settingsPath);
   }
 });
