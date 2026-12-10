@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { readTriggerJson } from '@archon/core/workflows/trigger-files';
+import { isTriggerFileName, readTriggerJson } from '@archon/core/workflows/trigger-files';
 
 /**
  * Places one trigger file in `directory` under its own name and returns where it went.
@@ -16,7 +16,7 @@ import { readTriggerJson } from '@archon/core/workflows/trigger-files';
  */
 export async function addTriggerFile(file: string, directory: string): Promise<string> {
   const name = basename(file);
-  if (!name.endsWith('.json'))
+  if (!isTriggerFileName(name))
     throw new Error(
       `${file} does not end in .json; the engine reads only trigger files that do, so it would never apply.`
     );

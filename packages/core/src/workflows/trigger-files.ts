@@ -7,7 +7,7 @@
  * (`readStartFiles`).
  */
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
 import {
@@ -97,6 +97,15 @@ type TriggerFileRead = { file: string; value: unknown } & (
 );
 
 /**
+ * Whether a file in the triggers directory is a registration: the one rule for which files
+ * every reader of the directory reads, `trigger remove` included. Anything else, such as a
+ * `.tmp` an add is still writing, is not.
+ */
+export function isTriggerFileName(name: string): boolean {
+  return name.endsWith('.json');
+}
+
+/**
  * Every `.json` file in `directory`, each read on its own, in file-name order; undefined
  * when the directory is missing. Any other error listing the directory throws as it is: it
  * is no one file's fault. A file listed but gone by its read is left out (`readListedFile`).
@@ -104,7 +113,7 @@ type TriggerFileRead = { file: string; value: unknown } & (
 async function readTriggerFiles(directory: string): Promise<TriggerFileRead[] | undefined> {
   let names: string[];
   try {
-    names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
+    names = (await readdir(directory)).filter(isTriggerFileName).sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -229,14 +238,15 @@ export function bindingSource(file: OnBindingFile): BindingSource {
 }
 
 /**
- * The file `trigger fire --binding` fired. One in the triggers directory is a registration,
- * fixed as one (`bindingSource`). Any other file, such as a timer's config, is fixed in place
- * and fired again: `trigger remove` would reach a registration of the same binding id
- * instead.
+ * The file `trigger fire --binding` fired. A registration (`isTriggerFileName` in the triggers
+ * directory, the files `trigger remove` reaches) is fixed as one (`bindingSource`). Any other
+ * file, such as a timer's config, even one kept in that directory, is fixed in place and fired
+ * again: `trigger remove` would reach a registration of the same binding id instead.
  */
 export function firedSource(file: OnBindingFile): BindingSource {
   const path = resolve(file.file);
-  if (dirname(path) === resolve(getTriggersPath())) return bindingSource({ ...file, file: path });
+  if (dirname(path) === resolve(getTriggersPath()) && isTriggerFileName(basename(path)))
+    return bindingSource({ ...file, file: path });
   return {
     file: path,
     fix: `fix ${path}, then fire it again: archon trigger fire --binding ${path}`,

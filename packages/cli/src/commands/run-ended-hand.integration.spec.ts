@@ -479,6 +479,35 @@ bindings:
     ]);
   });
 
+  // A file kept in the triggers directory that is no registration (not `.json`), such as a
+  // timer's config, is repaired as a fired file: `trigger remove` would reach the healthy
+  // registration of the same binding id instead.
+  test('a fired timer config in the triggers directory is not repaired by removing a registration', async () => {
+    const fixture = await makeFixture(track, 'config-in-registry');
+    const healthy = fixture.fireConfig('one', 'stage-b', 'r', undefined, 'other-host', true);
+    const config = join(fixture.archonHome, 'triggers', 'timer.config');
+    copyFileSync(fixture.fireConfig('one', 'missing-stage', 'r'), config);
+    const fired = await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--binding', config, '--item', 'issue-9'],
+    ]);
+    expect(fired.exitCode).not.toBe(0);
+
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
+    ) as { items: { kind: string; start?: { binding?: { file: string; fix: string } } }[] };
+    const binding = attention.items.find(item => item.kind === 'refused_start')?.start?.binding;
+    expect(binding).toMatchObject({
+      file: config,
+      fix: `fix ${config}, then fire it again: archon trigger fire --binding ${config}`,
+    });
+    expect(binding?.fix).not.toContain('trigger remove');
+    expect(readdirSync(join(fixture.archonHome, 'triggers')).sort()).toEqual([
+      'one.json',
+      'timer.config',
+    ]);
+    expect(healthy).toBe(join(fixture.archonHome, 'triggers', 'one.json'));
+  });
+
   // A start fired from a file outside the triggers directory reports that file: the fire
   // hands it to its own preparation. Its fix repairs that file and leaves the registration
   // of the same binding id alone.
