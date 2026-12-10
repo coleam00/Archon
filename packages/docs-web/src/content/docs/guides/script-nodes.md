@@ -279,7 +279,9 @@ Write `input('<name>')` with a string literal. Archon checks at load that every 
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
-**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome.
+**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome. `retryAt` is when a `rate_limited` limit ends, when the forge reported it.
+
+**Forge rate limits.** In a script or bash node, the host waits out a call the forge refused as `rate_limited` without applying anything (a read, or a write whose outcome is `refused`) and sends it once more, so `forge()` and `archon forge` can block for up to 65 minutes. A node `timeout` shorter than that ends the wait with the node. A `ForgeError` with kind `rate_limited` means the limit outlasted that wait, or the resend was refused too. While it waits, the run's latest [notice](/reference/cli/#workflow-notice) says so and until when. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries).
 
 ```typescript
 import { ForgeError, forge } from 'archon:script';

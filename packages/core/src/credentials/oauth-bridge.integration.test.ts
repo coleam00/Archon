@@ -8,9 +8,7 @@ const logger = createMockLogger();
 mock.module('@archon/paths', () => ({ ...paths, createLogger: () => logger }));
 const persist = mock(async () => ({ provider: 'github-copilot', kind: 'oauth' as const }));
 mock.module('./connect-service', () => ({ persistProviderOAuth: persist }));
-const { startOAuth, pollOAuth, cancelOAuth, resetOAuthSessionsForTest } = await import(
-  './oauth-bridge'
-);
+const { startOAuth, pollOAuth, resetOAuthSessionsForTest } = await import('./oauth-bridge');
 const realFetch = globalThis.fetch;
 
 afterEach(() => {
@@ -22,23 +20,15 @@ afterEach(() => {
 
 test('real Anthropic callback capability supersedes another user and releases the port', async () => {
   const alice = await startOAuth('alice', 'anthropic');
-  try {
-    expect(alice.url).toContain('https://claude.ai/oauth/authorize');
-    expect(pollOAuth(alice.sessionId, 'alice').status).toBe('pending');
-    const bob = await startOAuth('bob', 'anthropic');
-    try {
-      expect(pollOAuth(alice.sessionId, 'alice')).toEqual({
-        status: 'error',
-        detail: 'Login session not found or expired.',
-      });
-      expect(bob.url).toContain('https://claude.ai/oauth/authorize');
-      expect(pollOAuth(bob.sessionId, 'bob').status).toBe('pending');
-    } finally {
-      cancelOAuth(bob.sessionId, 'bob');
-    }
-  } finally {
-    cancelOAuth(alice.sessionId, 'alice');
-  }
+  expect(alice.url).toContain('https://claude.ai/oauth/authorize');
+  expect(pollOAuth(alice.sessionId, 'alice').status).toBe('pending');
+  const bob = await startOAuth('bob', 'anthropic');
+  expect(pollOAuth(alice.sessionId, 'alice')).toEqual({
+    status: 'error',
+    detail: 'Login session not found or expired.',
+  });
+  expect(bob.url).toContain('https://claude.ai/oauth/authorize');
+  expect(pollOAuth(bob.sessionId, 'bob').status).toBe('pending');
   expect(persist).not.toHaveBeenCalled();
 });
 

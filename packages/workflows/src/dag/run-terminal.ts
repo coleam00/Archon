@@ -55,6 +55,7 @@ export type RunTerminalContext = Pick<
   | 'cwd'
   | 'returnsCheckout'
   | 'config'
+  | 'baseBranch'
   | 'workflowRun'
   | 'artifactsDir'
   | 'logDir'
@@ -381,12 +382,7 @@ async function failOnNodeOutcome(
   await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
     workflowId: workflowRun.id,
   });
-  const changeSize = await measureFailedChangeSize(
-    deps.store,
-    workflowRun,
-    ctx.cwd,
-    ctx.execContext
-  );
+  const changeSize = await measureFailedChangeSize(workflowRun, ctx, ctx.execContext);
   await failRun(
     deps,
     workflowRun,
@@ -509,7 +505,7 @@ async function completeRun(
     asksCheckout
   );
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
-  const changeSize = await measureChangeSize(deps.store, workflowRun, ctx.cwd, endCommit);
+  const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
   let written: Awaited<ReturnType<WorkflowDeps['store']['completeWorkflowRun']>>;
   try {

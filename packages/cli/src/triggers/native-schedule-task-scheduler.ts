@@ -158,16 +158,6 @@ function utf16le(value: string): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(value, 'utf16le')]);
 }
 
-/** The interval of the task XML `renderTaskDefinition` writes; undefined for any other file. */
-export function readTaskDefinitionInterval(definition: Buffer): number | undefined {
-  const bom = definition.subarray(0, 2).equals(Buffer.from([0xff, 0xfe]));
-  if (!bom) return undefined;
-  const minutes = /<Interval>PT(\d+)M<\/Interval>/.exec(
-    definition.subarray(2).toString('utf16le')
-  )?.[1];
-  return minutes === undefined ? undefined : Number(minutes) * 60;
-}
-
 function defaultUserId(): string {
   const { username } = userInfo();
   const domain = process.env.USERDOMAIN;
@@ -193,9 +183,18 @@ export function taskSchedulerBackend(
   };
   return {
     scheduler: 'Task Scheduler',
+    interval: {
+      path: label => definitionPath(archonHome, label),
+      // `utf16le` writes a byte-order mark before the XML.
+      read: definition => {
+        const minutes = /<Interval>PT(\d+)M<\/Interval>/.exec(
+          definition.subarray(2).toString('utf16le')
+        )?.[1];
+        return minutes === undefined ? undefined : Number(minutes) * 60;
+      },
+    },
     filePaths: label => [definitionPath(archonHome, label), wrapperPath(archonHome, label)],
     recorded,
-    readInterval: readTaskDefinitionInterval,
     render: job => [
       {
         path: definitionPath(archonHome, job.label),

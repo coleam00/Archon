@@ -45,10 +45,12 @@ describe('getWorkflowGraph', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('draws each node under the kind the server serves', async () => {
+  test('draws each node under the kind the server serves, reading the given project', async () => {
     // The list route sends normalized engine nodes with their closed kind under `kind`.
-    globalThis.fetch = ((_input: RequestInfo | URL, _init?: RequestInit) =>
-      Promise.resolve(
+    const requested: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, _init?: RequestInit) => {
+      requested.push(String(input));
+      return Promise.resolve(
         new Response(
           JSON.stringify({
             workflows: [
@@ -69,14 +71,16 @@ describe('getWorkflowGraph', () => {
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
-      )) as typeof fetch;
+      );
+    }) as typeof fetch;
 
-    await expect(getWorkflowGraph('deliver')).resolves.toEqual([
+    await expect(getWorkflowGraph('deliver', '/repo')).resolves.toEqual([
       { id: 'sh', dependsOn: [], kind: 'bash' },
       { id: 'child', dependsOn: ['sh'], kind: 'workflow' },
       { id: 'rounds', dependsOn: ['child'], kind: 'loop_group' },
       { id: 'fan', dependsOn: ['sh'], kind: 'compose_fan_out' },
     ]);
+    expect(requested).toEqual(['/api/workflows?cwd=%2Frepo']);
   });
 });
 

@@ -12,6 +12,15 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/**
+ * Where a landing (base) branch is read: the remote-tracking ref when the repository has a
+ * remote, the local branch otherwise. A worktree is cut from it and a change is measured
+ * against it, so the two agree on what the landing branch is.
+ */
+export function landingBranchRef(remote: string | null, branch: string): string {
+  return remote === null ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`;
+}
+
 /** Resolve the advertised remote default; never guess or use a stale cached HEAD. */
 export async function getDefaultBranch(
   repoPath: RepoPath,
@@ -364,38 +373,49 @@ async function isCommitAncestor(
   }
 }
 
+/** Git's exit status for `symbolic-ref --quiet` when HEAD is detached. */
+function isDetachedHeadExit(error: unknown): boolean {
+  const code = (error as { code?: number | string }).code;
+  return code === 1 || code === '1';
+}
+
 /**
- * Get the currently checked-out branch name.
+ * The checked-out branch as Git displays it (`symbolic-ref --short`): an unborn branch
+ * reads as its name, and a branch that shares a tag's name reads `heads/<name>`.
  *
- * Returns null for expected errors (detached HEAD, path not found, not a git repo).
- * Returns null on any error since callers use this for non-destructive read-only
- * decisions (ff-merge guard, reminder reporting) and the safe default is "unknown branch".
+ * Returns null only for Git's detached-HEAD result. Other failures (missing path, not a
+ * repository, timeout) throw, so a caller can tell a detached checkout from an unreadable
+ * one. For an exact local branch ref, use `getCurrentBranchStrict`.
  */
 export async function getCurrentBranch(
   workingPath: RepoPath | WorktreePath
 ): Promise<BranchName | null> {
+  let stdout: string;
   try {
-    const { stdout } = await execFileAsync(
+    ({ stdout } = await execFileAsync(
       'git',
-      ['-C', workingPath, 'symbolic-ref', '--short', 'HEAD'],
+      ['-C', workingPath, 'symbolic-ref', '--quiet', '--short', 'HEAD'],
       { timeout: 10000 }
-    );
-    const branch = stdout.trim();
-    return branch ? toBranchName(branch) : null;
+    ));
   } catch (error) {
-    // Expected: detached HEAD, missing path, not a git repo.
-    // Unexpected (permission denied, timeout): same safe default; log for debugging.
-    getLog().debug({ workingPath, err: error as Error }, 'get_current_branch_failed');
-    return null;
+    if (isDetachedHeadExit(error)) return null;
+    throw new Error(
+      `Failed to read the current branch at ${workingPath}: ${(error as Error).message}`,
+      { cause: error }
+    );
   }
+  const branch = stdout.trim();
+  if (!branch) throw new Error(`Git returned no branch for checkout ${workingPath}`);
+  return toBranchName(branch);
 }
 
 /**
  * Read the checked-out branch for an ownership decision.
  *
- * Unlike `getCurrentBranch`, this returns `null` only for Git's explicit
- * detached-HEAD result. Infrastructure and repository errors remain errors so
- * callers never mistake an unreadable checkout for a different branch.
+ * Unlike `getCurrentBranch`, which returns Git's display label (`heads/main` when a tag
+ * shares the branch's name), this returns the exact local branch from `refs/heads/`
+ * (`main`), and refuses a HEAD that points anywhere else. Like it, this returns `null`
+ * only for Git's detached-HEAD result and throws on other failures.
  */
 export async function getCurrentBranchStrict(
   workingPath: RepoPath | WorktreePath
@@ -416,8 +436,8 @@ export async function getCurrentBranchStrict(
     }
     return toBranchName(branch);
   } catch (error) {
-    const err = error as Error & { code?: number | string };
-    if (err.code === 1 || err.code === '1') return null;
+    if (isDetachedHeadExit(error)) return null;
+    const err = error as Error;
     throw new Error(`Failed to inspect the current branch at ${workingPath}: ${err.message}`, {
       cause: error,
     });

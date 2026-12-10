@@ -10,10 +10,16 @@ export {
 } from './checkout-keys';
 import { createLogger } from '@archon/paths';
 import {
-  AdmissionCheckoutGuardError,
+  AdmissionMetadataError,
   DEFAULT_RESOURCE_CAPACITY,
   readAdmissionCheckoutGuard,
 } from './schemas/resource-start';
+import { readStartProviders } from './schemas/prepared-launch';
+import {
+  usageLimitHolder,
+  type ProviderUsageLimits,
+  type UsageLimit,
+} from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -216,6 +222,23 @@ export interface PreparingStart {
   claimedAt: string;
 }
 
+/**
+ * A queued start that a provider's usage limit holds now, as the next drain of its host
+ * decides it (`decideHostStarts`), with that limit. `queuedAt` is null where the store records
+ * no time.
+ */
+export interface UsageLimitedStart {
+  requestId: string;
+  resource: string;
+  hostId: string;
+  workflow: string;
+  /** The codebase its launch runs in: the start's project when it names no item. */
+  codebaseId: string;
+  itemId: string | null;
+  queuedAt: string | null;
+  usageLimit: UsageLimit;
+}
+
 /** A queued request whose stored launch does not read, and what it holds behind it. */
 export interface UnreadableQueuedStart {
   requestId: string;
@@ -414,6 +437,11 @@ export interface ResourceSlotOccupancy {
   heldItems: ReadonlyMap<string, string>;
   /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
   priorityItems: ReadonlySet<string>;
+  /**
+   * Every provider's live usage limit across the install (`liveUsageLimits`): a start that
+   * invokes a limited provider waits for its reset (`usageLimitHolder`).
+   */
+  usageLimits: ProviderUsageLimits;
 }
 
 /** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
@@ -436,19 +464,23 @@ export function queuedItemHolder(
   });
 }
 
-/** The queued starts whose admission guard reads; a corrupt one is logged and passed over. */
+/**
+ * The queued starts whose admission facts (checkout guard, providers) read; a corrupt one is
+ * logged and passed over.
+ */
 export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
   return slot.queue.filter(start => {
     try {
       readAdmissionCheckoutGuard(start.launch);
+      readStartProviders(start.launch);
       return true;
     } catch (error) {
-      if (!(error instanceof AdmissionCheckoutGuardError)) throw error;
+      if (!(error instanceof AdmissionMetadataError)) throw error;
       // Keep the corrupt request inspectable and withdrawable, without letting it
-      // stall valid work. Never infer a guard value from malformed persisted data.
+      // stall valid work. Never infer an admission fact from malformed persisted data.
       createLogger('resource-start').error(
         { err: error, requestId: start.id },
-        'resource_start.invalid_queued_guard'
+        'resource_start.invalid_queued_admission_metadata'
       );
       return false;
     }
@@ -457,14 +489,16 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
 
 /**
  * The queued requests that could run now, in queue order. A request whose checkout or item a
- * live run holds keeps its place and is passed over until that frees, so FIFO holds per
- * checkout and per item, and the slot goes to the next request that can run.
+ * live run holds, or whose provider waits for a usage limit, keeps its place and is passed over
+ * until that frees, so FIFO holds per checkout, per item and per provider, and the slot goes to
+ * the next request that can run.
  */
 export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
   return validQueuedStarts(slot).filter(
     start =>
       checkoutHolder(slot, start.launch) === undefined &&
-      queuedItemHolder(slot.heldItems, start) === undefined
+      queuedItemHolder(slot.heldItems, start) === undefined &&
+      usageLimitHolder(slot.usageLimits, start.launch) === undefined
   );
 }
 
@@ -631,6 +665,12 @@ export interface IResourceStartStore {
   withdrawQueuedResourceStart(
     id: string
   ): Promise<{ launch: PreparedWorkflowLaunch | null } | null>;
+  /**
+   * Every queued start a provider's usage limit holds now (`UsageLimitedStart`), as the next
+   * drain decides it: none while the install hold is set, since the drain admits nothing then.
+   * In no particular order.
+   */
+  listUsageLimitedStarts(): Promise<UsageLimitedStart[]>;
   /**
    * The queued requests whose stored launch does not read, oldest first. Admission keeps
    * queue order, so each holds every request queued behind it on its resource and host until

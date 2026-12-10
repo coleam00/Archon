@@ -86,12 +86,6 @@ export function readSystemdService(service: string): InstalledJob | undefined {
   };
 }
 
-/** The interval of the `.timer` `renderSystemdUnits` writes; undefined for any other file. */
-export function readSystemdTimerInterval(timer: Buffer): number | undefined {
-  const seconds = /^OnUnitActiveSec=(\d+)s$/m.exec(timer.toString('utf8'))?.[1];
-  return seconds === undefined ? undefined : Number(seconds);
-}
-
 function userUnitDirectory(): string {
   const configHome = process.env.XDG_CONFIG_HOME;
   return join(
@@ -116,9 +110,15 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
   };
   return {
     scheduler: 'systemctl --user',
+    interval: {
+      path: label => paths(label)[0],
+      read: unit => {
+        const seconds = /^OnUnitActiveSec=(\d+)s$/m.exec(unit.toString('utf8'))?.[1];
+        return seconds === undefined ? undefined : Number(seconds);
+      },
+    },
     filePaths: paths,
     recorded,
-    readInterval: readSystemdTimerInterval,
     render: job => {
       const [timerPath, servicePath] = paths(job.label);
       const units = renderSystemdUnits(job);

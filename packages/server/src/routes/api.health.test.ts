@@ -178,6 +178,7 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
   listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
@@ -619,5 +620,35 @@ describe('GET /api/openapi.json', () => {
     expect(health?.required).toContain('is_wsl');
     expect(health?.required).not.toContain('wsl_distro');
     expect(health?.properties?.['storeId']).toBeDefined();
+  });
+
+  test('publishes the page limits and the 400 the list routes enforce', async () => {
+    const response = await makeApp().request('/api/openapi.json');
+    const doc = (await response.json()) as {
+      paths: Record<
+        string,
+        {
+          get?: {
+            parameters?: { name: string; schema?: Record<string, unknown> }[];
+            responses?: Record<string, unknown>;
+          };
+        }
+      >;
+    };
+    for (const [path, maximum, fallback] of [
+      ['/api/workflows/runs', 200, 50],
+      ['/api/dashboard/runs', 200, 50],
+      ['/api/conversations/{id}/messages', 500, 200],
+    ] as const) {
+      const operation = doc.paths[path]?.get;
+      expect(operation?.responses?.['400']).toBeDefined();
+      const limit = operation?.parameters?.find(parameter => parameter.name === 'limit');
+      expect(limit?.schema).toMatchObject({
+        type: 'integer',
+        minimum: 1,
+        maximum,
+        default: fallback,
+      });
+    }
   });
 });

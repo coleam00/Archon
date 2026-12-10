@@ -14,7 +14,11 @@ import {
 } from '../../../node-record-serialization';
 import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
 import { spellWorkflowCommand } from '../../../deps';
-import { approvalContextSchema, gateOccurrence } from '../../../schemas/workflow-run';
+import {
+  approvalContextSchema,
+  DEFAULT_ON_REJECT_MAX_ATTEMPTS,
+  gateOccurrence,
+} from '../../../schemas/workflow-run';
 import type { GateNode } from '../../../schemas';
 import type { NodeExecutionRecord } from '../../../schemas/node-execution';
 import { isApprovalContext } from '../../../schemas';
@@ -67,7 +71,7 @@ export async function executeApprovalNode(
   const rejectDecision = node.decisions.find(d => d.id === 'reject');
   const rework = rejectDecision?.rework;
   if (rejectionReason !== '' && rework) {
-    const maxAttempts = rework.maxAttempts ?? 3;
+    const maxAttempts = rework.maxAttempts ?? DEFAULT_ON_REJECT_MAX_ATTEMPTS;
     const rejectionCount = (workflowRun.metadata?.rejection_count as number | undefined) ?? 0;
 
     // Check if max attempts exhausted

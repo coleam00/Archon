@@ -130,6 +130,9 @@ async function recordGroupResult(
         ...(result.providerFailure !== undefined
           ? { providerFailure: result.providerFailure }
           : {}),
+        ...(result.failureProvider !== undefined
+          ? { failureProvider: result.failureProvider }
+          : {}),
       };
       break;
     case 'skipped':

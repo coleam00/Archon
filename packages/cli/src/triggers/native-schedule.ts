@@ -107,8 +107,8 @@ export interface ScheduleBackend {
   filePaths(label: string): readonly [string, ...string[]];
   /** The owned file that records the job's command and ARCHON_HOME, and how to read it back. */
   recorded: { path(label: string): string; read(contents: string): InstalledJob | undefined };
-  /** The interval held by the definition file, `filePaths(label)[0]`; undefined for any other file. */
-  readInterval(definition: Buffer): number | undefined;
+  /** The owned file that records the job's interval in seconds, and how to read it back. */
+  interval: { path(label: string): string; read(contents: Buffer): number | undefined };
   /** The same paths as `filePaths`, in order. Throws for a job the scheduler cannot express. */
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
@@ -141,6 +141,13 @@ export function scheduleLabel(id: string): string {
     );
   }
   return `${LABEL_PREFIX}${id}`;
+}
+
+/** The id `scheduleLabel` made `label` from, so a listed job is removed by what was listed. */
+export function scheduleId(label: string): string {
+  if (!label.startsWith(LABEL_PREFIX))
+    throw new Error(`'${label}' is not a native schedule label Archon wrote`);
+  return label.slice(LABEL_PREFIX.length);
 }
 
 /**
@@ -385,6 +392,26 @@ async function existingPaths(paths: readonly string[]): Promise<string[]> {
 }
 
 /**
+ * The job and the files install would write, without touching the host: throws, as install
+ * does, for a job this host's scheduler cannot express.
+ */
+function renderNativeSchedule(config: NativeScheduleConfig, options: NativeScheduleOptions) {
+  const platform = options.platform ?? process.platform;
+  const job = scheduledJob(config, platform);
+  const backend = backendFor(platform, job.archonHome, options);
+  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
+  return { job, backend, files: backend.render(job) };
+}
+
+/** Throws why install would refuse `config` before it reaches the scheduler; changes nothing. */
+export function checkNativeSchedule(
+  config: NativeScheduleConfig,
+  options: NativeScheduleOptions = {}
+): void {
+  renderNativeSchedule(config, options);
+}
+
+/**
  * Idempotent: an identical, loaded job is left alone, an identical job the scheduler has not
  * loaded is loaded, and a different one is refused with the remove command.
  */
@@ -392,11 +419,7 @@ export async function installNativeSchedule(
   config: NativeScheduleConfig,
   options: NativeScheduleOptions = {}
 ): Promise<{ path: string; log: string }> {
-  const platform = options.platform ?? process.platform;
-  const job = scheduledJob(config, platform);
-  const backend = backendFor(platform, job.archonHome, options);
-  if (!backend) throw scheduleByHand(job, `platform ${platform}`);
-  const files = backend.render(job);
+  const { job, backend, files } = renderNativeSchedule(config, options);
   if (backend.probe) {
     try {
       await backend.probe();
@@ -445,7 +468,7 @@ export async function inspectNativeSchedule(
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error;
   }
-  const definition = await readExisting(paths[0]);
+  const definition = await readExisting(backend.interval.path(label));
   const recorded = await readExisting(backend.recorded.path(label));
   const executable =
     recorded && backend.recorded.read(recorded.toString('utf8'))?.programArguments[0];
@@ -454,7 +477,7 @@ export async function inspectNativeSchedule(
     registered: await backend.isRegistered(label),
     log,
     lastRunAt,
-    intervalSeconds: (definition && backend.readInterval(definition)) ?? null,
+    intervalSeconds: (definition && backend.interval.read(definition)) ?? null,
     ...(executable
       ? { executable, executableMissing: !(await pathExists(executable)) }
       : { executable: null, executableMissing: false }),
@@ -485,6 +508,16 @@ export function nativeScheduleDefinition(
   return backend?.filePaths(scheduleLabel(target.id))[0];
 }
 
+/** The interval an installed job fires at, as its scheduler's files record it; undefined when unreadable. */
+export async function installedScheduleInterval(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<number | undefined> {
+  const { interval } = requireBackend(target, options);
+  const contents = await readExisting(interval.path(scheduleLabel(target.id)));
+  return contents === undefined ? undefined : interval.read(contents);
+}
+
 /** Removes the job and the files install created; keeps the log. `false` when not installed. */
 export async function removeNativeSchedule(
   target: NativeScheduleTarget,
@@ -498,6 +531,41 @@ export async function removeNativeSchedule(
   for (const path of existing) await unlink(path);
   await backend.afterRemove?.();
   return true;
+}
+
+/**
+ * Replaces the installed job `target` with `config`'s, which may have another id. When the
+ * install fails, the old job's files are put back, unloaded, so the job stays listed: a
+ * later replace finds it again, rather than a timer that is simply gone.
+ */
+export async function replaceNativeSchedule(
+  target: NativeScheduleTarget,
+  config: NativeScheduleConfig,
+  options: NativeScheduleOptions = {}
+): Promise<void> {
+  const backend = requireBackend(target, options);
+  const label = scheduleLabel(target.id);
+  const old: [string, Buffer][] = [];
+  for (const path of backend.filePaths(label)) {
+    const contents = await readExisting(path);
+    if (contents !== undefined) old.push([path, contents]);
+  }
+  // The removal and the install are one step to recover from: a failure anywhere after the
+  // old job starts going puts its files back.
+  try {
+    if (old.length > 0) {
+      await backend.unregister(label);
+      for (const [path] of old) await unlink(path);
+    }
+    // No `afterRemove`: registering the new job reloads the scheduler itself.
+    await installNativeSchedule(config, options);
+  } catch (error) {
+    for (const [path, contents] of old) await writeFile(path, contents, { mode: 0o600 });
+    throw new Error(
+      `${errorMessage(error)} The timer it replaces is unloaded and its files are kept, so running the same command again replaces it.`,
+      { cause: error }
+    );
+  }
 }
 
 /**

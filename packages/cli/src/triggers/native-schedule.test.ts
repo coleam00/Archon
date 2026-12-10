@@ -21,6 +21,8 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
+  installedScheduleInterval,
+  replaceNativeSchedule,
   scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
@@ -29,17 +31,9 @@ import {
   type NativeScheduleConfig,
   type NativeScheduleOptions,
 } from './native-schedule';
-import {
-  readMacosLaunchAgent,
-  readMacosLaunchAgentInterval,
-  renderMacosLaunchAgent,
-} from './native-schedule-launchd';
-import { readSystemdTimerInterval, renderSystemdUnits } from './native-schedule-systemd';
-import {
-  readTaskDefinitionInterval,
-  renderTaskDefinition,
-  renderTaskWrapper,
-} from './native-schedule-task-scheduler';
+import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
+import { renderSystemdUnits } from './native-schedule-systemd';
+import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
 import { scheduledCliProgramArguments, stableExecutable } from '../utils/cli-program-arguments';
 
 const execFileAsync = promisify(execFile);
@@ -399,40 +393,6 @@ describe('an installed job across an upgrade', () => {
   );
 });
 
-describe('reading the installed interval back', () => {
-  it.each([7200, 60])('reads back the %i seconds each backend rendered', seconds => {
-    const job = config({ schedule: { intervalSeconds: seconds, runAtLoad: true } });
-    expect(
-      readMacosLaunchAgentInterval(Buffer.from(renderMacosLaunchAgent(scheduledJob(job, 'darwin'))))
-    ).toBe(seconds);
-    expect(
-      readSystemdTimerInterval(Buffer.from(renderSystemdUnits(scheduledJob(job, 'linux')).timer))
-    ).toBe(seconds);
-    const windowsJob = scheduledJob(
-      config({
-        ...job,
-        programArguments: ['C:\\archon\\archon.exe', 'workflow', 'wake'],
-        workingDirectory: 'C:\\Users\\example',
-        archonHome: 'C:\\Users\\example\\.archon',
-      }),
-      'win32'
-    );
-    const xml = renderTaskDefinition(windowsJob, 'EXAMPLE\\user', ['C:\\archon\\archon.exe']);
-    expect(
-      readTaskDefinitionInterval(
-        Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, 'utf16le')])
-      )
-    ).toBe(seconds);
-  });
-
-  it('has no interval for a file Archon did not write', () => {
-    const other = Buffer.from('<plist><dict/></plist>');
-    expect(readMacosLaunchAgentInterval(other)).toBeUndefined();
-    expect(readSystemdTimerInterval(other)).toBeUndefined();
-    expect(readTaskDefinitionInterval(other)).toBeUndefined();
-  });
-});
-
 describe('systemd user timer', () => {
   it('renders the environment, argv, output and timing as systemd reads them', () => {
     const units = renderSystemdUnits(
@@ -789,6 +749,9 @@ describe('reading installed jobs back', () => {
       expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL, archonHome, programArguments }),
       ]);
+      expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, scheduler)).toBe(
+        37
+      );
       // A job an older version recorded under another spelling of the home is still listed.
       expect(await listNativeSchedules(`${archonHome}/`, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL }),
@@ -829,7 +792,39 @@ describe('reading installed jobs back', () => {
         programArguments: [...programArguments],
       }),
     ]);
+    expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, win32)).toBe(300);
   });
+
+  itOnPosixHost(
+    'replace puts the old job back when the scheduler fails after removing it',
+    async () => {
+      const root = await scratchDirectory();
+      const archonHome = join(root, 'home');
+      const healthy = {
+        platform: 'linux' as const,
+        systemdUserDirectory: join(root, 'units'),
+        runCommand: recorder().runCommand,
+      };
+      const every = (intervalSeconds: number) =>
+        config({ archonHome, schedule: { intervalSeconds, runAtLoad: false } });
+      await installNativeSchedule(every(600), healthy);
+      const reloadFails = recorder(command => command.includes('daemon-reload'));
+
+      await expect(
+        replaceNativeSchedule({ id: 'source-refresh', archonHome }, every(900), {
+          ...healthy,
+          runCommand: reloadFails.runCommand,
+        })
+      ).rejects.toThrow('running the same command again replaces it');
+      expect(reloadFails.commands.some(command => command.includes('disable'))).toBe(true);
+      expect(await listNativeSchedules(archonHome, healthy)).toEqual([
+        expect.objectContaining({ label: LABEL }),
+      ]);
+      expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, healthy)).toBe(
+        600
+      );
+    }
+  );
 
   itOnPosixHost('keeps a job file it cannot read, as unreadable', async () => {
     const directory = await scratchDirectory();
