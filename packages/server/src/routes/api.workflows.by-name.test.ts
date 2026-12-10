@@ -501,7 +501,7 @@ test('editing only the description of a packaged workflow that names a pack sche
     [packaged]: JSON.stringify(authored),
   });
   const app = makeApp();
-  // The builder sends back what GET returned, with one field changed.
+  // A client sends back what GET returned, with one field changed.
   const fetched = (await (await app.request(`/api/workflows/check?cwd=${dir}`)).json()) as {
     authored: Record<string, unknown>;
   };

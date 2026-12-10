@@ -335,7 +335,7 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
     expect(result.success).toBe(false);
   });
 
-  describe('channel verdict matrix (twin: builder structural.test.ts)', () => {
+  describe('channel verdict matrix', () => {
     const cases: Array<[string, Record<string, string>, boolean]> = [
       ['neither declared', {}, false],
       ['until only, real', { until: 'COMPLETE' }, true],
