@@ -27,6 +27,7 @@ import {
   resolveNodeModelScope,
 } from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { SequentialSessionCursor } from './run-context';
 import { dispatches, type ReplayPlan } from './replay-plan';
 import { readComposedFanOutBody } from '../compiled-command';
@@ -424,7 +425,9 @@ function runsThisPass(node: DagNode, continuation: RunContinuation | undefined):
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
  * a run that a later node would fail: a node whose MCP servers, skills or plugins cannot
- * load, a `context: same` or `persist_session` node whose provider cannot resume a
+ * load, a node whose provider cannot report cost in a run with `budget.max_spend_usd`
+ * (every node counts, including one on a `when:` branch the run may not take), a
+ * `context: same` or `persist_session` node whose provider cannot resume a
  * session, a `context.resume` node whose source runs on another provider or whose
  * provider cannot fork a session, a container run whose AI nodes resolve to a provider
  * that cannot spawn in-container (no silent downgrade to the host: the user asked for
@@ -436,7 +439,7 @@ function runsThisPass(node: DagNode, continuation: RunContinuation | undefined):
  */
 export function assertRunCapabilities(
   providers: ProviderRegistry,
-  workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions'>,
+  workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions' | 'budget'>,
   start: RunModelStart,
   execContext: ExecutionContext,
   continuation?: RunContinuation
@@ -456,6 +459,13 @@ export function assertRunCapabilities(
       const descriptor = provider === undefined ? undefined : providers.get(provider);
       if (provider === undefined || !descriptor) return;
       resolvedProviders.set(node, provider);
+      const spendProblem = spendCeilingCapabilityProblem(
+        workflow.budget,
+        node.id,
+        provider,
+        descriptor.capabilities
+      );
+      if (spendProblem !== undefined) throw new Error(spendProblem);
       const problem = sessionCapabilityProblem(
         node,
         persistSessionsDefault,

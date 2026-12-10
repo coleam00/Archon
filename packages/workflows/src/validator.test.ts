@@ -2230,6 +2230,19 @@ describe('validateWorkflowResources — what the run decides about the resolved 
   const summary = (issues: Awaited<ReturnType<typeof validate>>) =>
     issues.map(({ level, nodeId, field }) => ({ level, nodeId, field }));
 
+  test('a spend ceiling refuses a node whose provider cannot report cost, as run start does', async () => {
+    const nodes = [
+      { id: 'priced', prompt: 'p' },
+      { id: 'unpriced', prompt: 'p', provider: 'codex', when: "'a' == 'b'" },
+    ];
+    const issues = await validate(nodes, { budget: { max_spend_usd: 5 } });
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: 'unpriced', field: 'budget' }]);
+    expect(issues[0]?.message).toContain(
+      "node 'unpriced' runs on provider 'codex', which does not report cost"
+    );
+    expect(await validate(nodes, { budget: { max_work_units: 3 } })).toEqual([]);
+  });
+
   /** Write the workflow files and return one as discovery loads it. */
   async function discover(files: Record<string, string[]>, name: string) {
     const dir = join(tmpDir, '.archon', 'workflows');

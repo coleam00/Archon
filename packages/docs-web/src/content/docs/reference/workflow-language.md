@@ -1114,10 +1114,16 @@ consumed, and a message naming the node that was not started.
 finishes. Work units are exact, even across a parallel layer. Spend can exceed `max_spend_usd`
 by the cost of the attempts that were already running when the ceiling was crossed.
 
-**Unknown cost is not zero.** With `max_spend_usd`, every AI attempt must report a complete
-cost. The run fails as soon as one does not, before later work starts:
+**Providers that cannot report cost are refused before the run spends.** With
+`max_spend_usd`, every node that can call a provider must resolve to one whose
+`costReporting` capability is true. Otherwise the run is refused at start, before any node
+runs, and `archon validate workflows` reports the same error. Every such node counts,
+including one on a `when:` branch the run may not take and an approval gate's `on_reject`
+rework turn. The refusal names the node and its provider.
 
-- providers that do not report cost (their `costReporting` capability is false);
+**Unknown cost is not zero.** With `max_spend_usd`, every AI attempt must also report a
+complete cost. The run fails as soon as one does not, before later work starts:
+
 - Claude after resuming a session that an earlier process created, which reports no cost for
   that query;
 - an attempt where only some provider calls reported cost (for example a structured-output

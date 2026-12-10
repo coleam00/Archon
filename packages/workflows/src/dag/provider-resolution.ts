@@ -46,6 +46,7 @@ import {
   assistantModelDefaults,
 } from '../node-model-resolution';
 import { safeSendMessage } from '../platform-messages';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import { getLog } from './log';
 import type { RunLayersContext, WorkflowLevelOptions } from './run-context';
 import type { ScopedCapabilityMismatch } from './capability-preflight';
@@ -258,6 +259,7 @@ type ProviderResolutionContext = Pick<
   | 'aiProfile'
   | 'workflowPreset'
   | 'execContext'
+  | 'runBudget'
 >;
 
 /**
@@ -421,7 +423,7 @@ async function warnProviderConflict(
 
 /** Capabilities a node cannot run without fail the dispatch instead of warning. */
 function assertDispatchCapabilities(
-  ctx: Pick<ProviderResolutionContext, 'execContext'>,
+  ctx: Pick<ProviderResolutionContext, 'execContext' | 'runBudget'>,
   node: DagNode,
   provider: string,
   caps: ProviderCapabilities
@@ -442,6 +444,16 @@ function assertDispatchCapabilities(
       scopedCapabilityMismatchMessage([{ nodeId: node.id, provider, capabilities: unscoped }])
     );
   }
+
+  // Backstop for the run-start refusal: before the attempt reserves a work unit or calls
+  // the provider, so a spend ceiling is never charged with a cost it cannot see.
+  const spendProblem = spendCeilingCapabilityProblem(
+    ctx.runBudget?.limits,
+    node.id,
+    provider,
+    caps
+  );
+  if (spendProblem !== undefined) throw new Error(spendProblem);
 }
 
 /** What the ignored-field decision reads besides the node and its provider. */

@@ -15,6 +15,7 @@ import {
 } from '../dag/provider-resolution';
 import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
+import { spendCeilingCapabilityProblem } from '../run-budget';
 import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
@@ -103,6 +104,22 @@ export function validateProviderCapabilities(
       message: scopedCapabilityMismatchMessage([
         { nodeId, provider: invocation.provider, capabilities: [capability] },
       ]),
+    });
+  }
+  // Named by the authored node, as run start names it: a gate, not its rework turn.
+  const spendProblem = spendCeilingCapabilityProblem(
+    validation.budget,
+    node.id,
+    invocation.provider,
+    capabilities
+  );
+  if (spendProblem !== undefined) {
+    issues.push({
+      level: 'error',
+      nodeId: node.id,
+      field: 'budget',
+      message: spendProblem,
+      hint: 'Run the node on a provider whose costReporting capability is true, or drop budget.max_spend_usd and keep budget.max_work_units',
     });
   }
   const session = sessionCapabilityProblem(

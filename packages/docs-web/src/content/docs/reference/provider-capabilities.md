@@ -29,7 +29,9 @@ cannot fork a session or differs from its source's. A resumed run checks only th
 nodes it may run again; a source it may reuse is judged on the provider it recorded.
 An `mcp:` declared `optional: true` instead runs the node without its servers and
 records why. A skill declared `{ name, optional: true }` runs the node without that
-skill and records why.
+skill and records why. A workflow whose `budget:` sets `max_spend_usd` is refused
+before any node starts when a node that can call a provider resolves to one without
+cost reporting, since the ceiling could not be enforced.
 
 The columns are the providers built from this repository. Release binaries install
 Claude, Codex and Pi as provider plugins, with the same capabilities. A third-party
