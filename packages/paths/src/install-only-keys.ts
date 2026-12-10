@@ -35,9 +35,9 @@ export function installOnlyKeysIn(keys: readonly string[]): string[] {
 }
 
 /**
- * Stop a source run whose Archon checkout has a `.env` or `.env.*` file at its root that
+ * Stop a source run whose Archon checkout has a file at its root whose name starts with `.env` that
  * names an install-only key, whatever its value. Every such file present counts, not a
- * list of what Bun autoloads: Bun picks its files by NODE_ENV and version, and has already
+ * list of what Bun autoloads (`.envrc` and any other `.env*` name count too): Bun picks its files by NODE_ENV and version, and has already
  * put their values into the process when this runs. An unreadable file stops the run too,
  * since it may hold one. Nothing is deleted from the process.
  *
@@ -46,7 +46,7 @@ export function installOnlyKeysIn(keys: readonly string[]): string[] {
  */
 export function refuseCheckoutInstallKeys(checkoutRoot: string): void {
   const envFiles = readdirSync(checkoutRoot)
-    .filter(name => name === '.env' || name.startsWith('.env.'))
+    .filter(name => name.startsWith('.env'))
     .map(name => join(checkoutRoot, name))
     .filter(path => statSync(path).isFile())
     .sort();

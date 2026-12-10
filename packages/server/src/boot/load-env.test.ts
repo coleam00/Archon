@@ -10,8 +10,9 @@ const repoRoot = resolve(import.meta.dir, '..', '..', '..', '..');
 /**
  * Start the source server's env boot from the root of a scratch checkout: the boot module
  * from a copy of `packages/paths/src`, then a copy of the real `load-env.ts`, so both find
- * the scratch root as their checkout. Bun's dotenv autoload stays on. The OS home's
- * `.archon/.env` and the exported ARCHON_HOME hold different App IDs, and 1111 is exported.
+ * the scratch root as their checkout. Bun's dotenv autoload stays on. Each source holds its
+ * own App ID: the exported ARCHON_HOME's `.env` 1111, the OS home's `.archon/.env` 2222,
+ * the shell 4444. The install file overrides the shell, so 1111 proves it was read.
  */
 async function serverBootAtScratchRoot(
   checkoutFiles: Record<string, string>
@@ -56,7 +57,7 @@ console.log(JSON.stringify({
       HOME: osHome,
       USERPROFILE: osHome,
       ARCHON_HOME: installHome,
-      GITHUB_APP_ID: '1111',
+      GITHUB_APP_ID: '4444',
     },
     stdout: 'pipe',
     stderr: 'pipe',

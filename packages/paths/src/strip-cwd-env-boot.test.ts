@@ -27,7 +27,11 @@ async function bootAtScratchRoot(
   writeFileSync(
     join(checkout, 'boot.ts'),
     `import './packages/paths/src/strip-cwd-env-boot.ts';
-console.log(JSON.stringify({ home: process.env.ARCHON_HOME, app: process.env.GITHUB_APP_ID }));
+console.log(JSON.stringify({
+  home: process.env.ARCHON_HOME,
+  app: process.env.GITHUB_APP_ID,
+  dev: process.env.TEST_DEV_SETTING ?? null,
+}));
 `
   );
   for (const [file, content] of Object.entries(checkoutFiles)) {
@@ -60,6 +64,8 @@ test.each([
   ['.env', 'GITHUB_APP_ID', undefined],
   ['.env.local', 'GITHUB_APP_ID', undefined],
   ['.env.test', 'ARCHON_HOME', 'test'],
+  ['.envrc', 'GITHUB_APP_ID', undefined],
+  ['.env.review-fixture', 'GITHUB_APP_ID', undefined],
 ])('a source boot refuses a checkout %s that sets %s', async (file, key, nodeEnv) => {
   const { exitCode, stderr, checkout } = await bootAtScratchRoot(
     { [file]: `${key}=/from-checkout\n` },
@@ -76,4 +82,7 @@ test('a source boot keeps exported install keys when no checkout env file names 
   const env = JSON.parse(stdout);
   expect(env.app).toBe('1111');
   expect(env.home).toEndWith('install-home');
+  // A CLI started at the checkout root does not take its development settings: the strip
+  // keeps the CWD's .env keys out, as on dev. Only the source server fills them.
+  expect(env.dev).toBeNull();
 });
