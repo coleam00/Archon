@@ -24,7 +24,13 @@ import { packCopyLines } from './pack-copies';
 import { loadWorkflows } from './workflow-list';
 import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { listNativeSchedules, type NativeScheduleOptions } from '../triggers/native-schedule';
+import {
+  installedScheduleInterval,
+  listNativeSchedules,
+  scheduleId,
+  type NativeScheduleOptions,
+  type RunCommand,
+} from '../triggers/native-schedule';
 import { timerConfigPath } from '../triggers/timer-job';
 import { installTimer } from './trigger-schedule';
 
@@ -918,19 +924,36 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     else process.env.ARCHON_WEBHOOK_SOURCES = originalSources;
   });
 
-  /** A launchd backend in the scratch tree whose launchctl calls are recorded, not run. */
+  /**
+   * The host's scheduler, writing its job files in the scratch tree, its commands recorded,
+   * not run. A job is validated by its scheduler's path rules, so the scheduler must be one
+   * whose rules accept the host paths a job here carries (the CLI program, the checkout,
+   * ARCHON_HOME): Task Scheduler on Windows, launchd elsewhere. `definitions` is the
+   * directory its job files go in; `register` and `unregister` are the verbs its commands
+   * start with.
+   */
   function scheduler() {
     const calls: string[][] = [];
-    const agents = join(root, 'LaunchAgents');
+    const runCommand: RunCommand = async (executable, args) => {
+      calls.push([executable, ...args]);
+    };
+    if (process.platform === 'win32') {
+      const schedules: NativeScheduleOptions = {
+        platform: 'win32',
+        windowsUserId: 'me',
+        runCommand,
+      };
+      const definitions = join(process.env.ARCHON_HOME ?? '', 'schedules');
+      return { calls, definitions, schedules, register: '/Create', unregister: '/Delete' };
+    }
+    const definitions = join(root, 'LaunchAgents');
     const schedules: NativeScheduleOptions = {
       platform: 'darwin',
       uid: 501,
-      launchAgentsDirectory: agents,
-      runCommand: async (executable, args) => {
-        calls.push([executable, ...args]);
-      },
+      launchAgentsDirectory: definitions,
+      runCommand,
     };
-    return { calls, agents, schedules };
+    return { calls, definitions, schedules, register: 'bootstrap', unregister: 'bootout' };
   }
 
   /** `pack bindings fixture --apply` for github.com/acme/widgets as a user the install knows. */
@@ -974,12 +997,15 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     ).applied;
   }
 
-  /** Every file under `dir`, by name, with its bytes: what a dry run must leave as it was. */
-  async function tree(dir: string): Promise<Record<string, string>> {
+  /**
+   * Every file under `dir`, by name, with its bytes: what a dry run must leave as it was.
+   * Bytes, not text: Task Scheduler's definition is UTF-16.
+   */
+  async function tree(dir: string): Promise<Record<string, Buffer>> {
     if (!existsSync(dir)) return {};
     const names = (await readdir(dir)).sort();
     return Object.fromEntries(
-      await Promise.all(names.map(async name => [name, await readFile(join(dir, name), 'utf8')]))
+      await Promise.all(names.map(async name => [name, await readFile(join(dir, name))]))
     );
   }
 
@@ -992,9 +1018,39 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       .sort();
   }
 
-  /** The plist of the job that fires `file`. */
-  async function plistFiring(agents: string, file: string): Promise<string | undefined> {
-    return Object.values(await tree(agents)).find(plist => plist.includes(`>${file}<`));
+  /** The installed job that fires `file`. */
+  async function jobFiring(schedules: NativeScheduleOptions, file: string) {
+    return (await listNativeSchedules(process.env.ARCHON_HOME ?? '', schedules)).find(
+      job => 'programArguments' in job && timerConfigPath(job.programArguments) === file
+    );
+  }
+
+  /** The interval, in seconds, of the job that fires `file`, as its scheduler's files record it. */
+  async function intervalFiring(
+    schedules: NativeScheduleOptions,
+    file: string
+  ): Promise<number | undefined> {
+    const job = await jobFiring(schedules, file);
+    return job && 'archonHome' in job
+      ? installedScheduleInterval(
+          { id: scheduleId(job.label), archonHome: job.archonHome },
+          schedules
+        )
+      : undefined;
+  }
+
+  /** The bytes of each file in `definitions` of the job that fires `file`, by name. */
+  async function jobFilesFiring(
+    schedules: NativeScheduleOptions,
+    definitions: string,
+    file: string
+  ): Promise<Record<string, Buffer>> {
+    const label = (await jobFiring(schedules, file))?.label;
+    return Object.fromEntries(
+      Object.entries(await tree(definitions)).filter(
+        ([name]) => name.slice(0, name.lastIndexOf('.')) === label
+      )
+    );
   }
 
   /**
@@ -1056,7 +1112,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   }
 
   it('unschedules and removes a dropped timer, reschedules a changed one, and names a dropped event binding, leaving hand-written ones', async () => {
-    const { calls, agents, schedules } = scheduler();
+    const { calls, definitions, schedules, unregister } = scheduler();
     await writePack(PACK);
     await apply(schedules, { schedule: true });
     const sweep = join(out, await fileFor('sweep'));
@@ -1076,15 +1132,17 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     const sourcesBytes = await readFile(sources, 'utf8');
 
     await writePack(UPDATED);
-    const before = { out: await tree(out), agents: await tree(agents) };
+    const before = { out: await tree(out), definitions: await tree(definitions) };
+    const handJob = await jobFilesFiring(schedules, definitions, handConfig);
+    expect(Object.keys(handJob)).not.toEqual([]);
     const callsBefore = calls.length;
     logSpy.mockClear();
     await apply(schedules, { dryRun: true });
     expect(calls.length).toBe(callsBefore);
-    expect({ out: await tree(out), agents: await tree(agents) }).toEqual(before);
+    expect({ out: await tree(out), definitions: await tree(definitions) }).toEqual(before);
     const planned = logSpy.mock.calls.flat().join('\n');
     expect(planned).toContain(`(${nightly})`);
-    expect(planned).toContain(`unschedule ${agents}`);
+    expect(planned).toContain(`unschedule ${definitions}`);
     expect(planned).toContain(`reschedule ${sweep} (interval 300s -> 600s)`);
     expect(hasLine(planned, `replace (out) ${basename(sweep)}`)).toBe(true);
     for (const dropped of [nightly, followUp, opened])
@@ -1094,10 +1152,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     );
 
     // The job is taken off the scheduler while its file is still there.
+    const nightlyLabel = (await jobFiring(schedules, nightly))?.label ?? '';
+    expect(nightlyLabel).not.toBe('');
     const nightlyBootedOut: boolean[] = [];
     const recording = schedules.runCommand;
     schedules.runCommand = async (executable, args) => {
-      if (args[0] === 'bootout' && (await readFile(args[2] ?? '', 'utf8')).includes(nightly))
+      if (args[0] === unregister && args.some(arg => arg.includes(nightlyLabel)))
         nightlyBootedOut.push(existsSync(nightly));
       await recording?.(executable, args);
     };
@@ -1107,10 +1167,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     for (const dropped of [nightly, followUp, opened]) expect(existsSync(dropped)).toBe(false);
     // What `trigger check` reads for timers: no job fires the dropped binding's file.
     expect(await firedFiles(schedules)).toEqual([handConfig, sweep].sort());
-    expect(await plistFiring(agents, sweep)).toContain('<integer>600</integer>');
-    expect(await plistFiring(agents, handConfig)).toBe(
-      Object.values(before.agents).find(plist => plist.includes(`>${handConfig}<`))
-    );
+    expect(await intervalFiring(schedules, sweep)).toBe(600);
+    expect(await jobFilesFiring(schedules, definitions, handConfig)).toEqual(handJob);
     expect(await readFile(join(out, 'mine.json'), 'utf8')).toBe('{"hand":true}\n');
     // Archon reads the plugin config and never writes it.
     expect(await readFile(sources, 'utf8')).toBe(sourcesBytes);
@@ -1133,7 +1191,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   });
 
   it("touches no file or timer of another pack or repository, and finds this pack's timer by the job, whatever its file is named", async () => {
-    const { agents, schedules } = scheduler();
+    const { definitions, schedules } = scheduler();
     await writePack(PACK);
     await apply(schedules, { schedule: true });
     const nightly = join(out, await fileFor('nightly'));
@@ -1153,10 +1211,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       foreign: await readFile(foreign, 'utf8'),
       other: await readFile(otherRepo, 'utf8'),
     };
-    const plists = {
-      foreign: await plistFiring(agents, foreign),
-      other: await plistFiring(agents, otherRepo),
+    const jobs = {
+      foreign: await jobFilesFiring(schedules, definitions, foreign),
+      other: await jobFilesFiring(schedules, definitions, otherRepo),
     };
+    expect(Object.keys(jobs.foreign)).not.toEqual([]);
+    expect(Object.keys(jobs.other)).not.toEqual([]);
 
     await writePack(UPDATED);
     await apply(schedules);
@@ -1166,8 +1226,8 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     );
     expect(await readFile(foreign, 'utf8')).toBe(before.foreign);
     expect(await readFile(otherRepo, 'utf8')).toBe(before.other);
-    expect(await plistFiring(agents, foreign)).toBe(plists.foreign);
-    expect(await plistFiring(agents, otherRepo)).toBe(plists.other);
+    expect(await jobFilesFiring(schedules, definitions, foreign)).toEqual(jobs.foreign);
+    expect(await jobFilesFiring(schedules, definitions, otherRepo)).toEqual(jobs.other);
   });
 
   it('leaves the schedule of a kept timer whose file changed at the same interval', async () => {
@@ -1185,7 +1245,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   });
 
   it('reschedules by the interval the installed job records, after --force rewrote the file', async () => {
-    const { agents, schedules } = scheduler();
+    const { schedules } = scheduler();
     await writePack(PACK.replace(/ {2}nightly:[\s\S]*$/, ''));
     await apply(schedules, { schedule: true });
     const sweep = join(out, await fileFor('sweep'));
@@ -1197,16 +1257,16 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
       options({ repo: 'github.com/acme/widgets', force: true }),
       schedules
     );
-    expect(await plistFiring(agents, sweep)).toContain('<integer>300</integer>');
+    expect(await intervalFiring(schedules, sweep)).toBe(300);
     await apply(schedules);
-    expect(await plistFiring(agents, sweep)).toContain('<integer>600</integer>');
+    expect(await intervalFiring(schedules, sweep)).toBe(600);
   });
 
   it('refuses a replacement timer its install would refuse before removing the installed one', async () => {
-    const { agents, schedules } = scheduler();
+    const { definitions, schedules } = scheduler();
     await writePack(PACK);
     await apply(schedules, { schedule: true });
-    const before = { out: await tree(out), agents: await tree(agents) };
+    const before = { out: await tree(out), definitions: await tree(definitions) };
 
     await writePack(UPDATED);
     await expect(
@@ -1217,7 +1277,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
         schedules
       )
     ).rejects.toThrow('unknown run-as user');
-    expect({ out: await tree(out), agents: await tree(agents) }).toEqual(before);
+    expect({ out: await tree(out), definitions: await tree(definitions) }).toEqual(before);
   });
 
   it('retires every timer and file of a pack that now declares no bindings', async () => {
@@ -1271,12 +1331,12 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   });
 
   it('previews a timer --schedule would install, and installs, writes and opens nothing', async () => {
-    const { calls, agents, schedules } = scheduler();
+    const { calls, definitions, schedules } = scheduler();
     await writePack(UPDATED);
     const github = { repo: 'github.com/acme/widgets', apply: true, dryRun: true };
     await packCommand('bindings', ['fixture'], options({ ...github, schedule: true }), schedules);
     expect(calls).toEqual([]);
-    expect(existsSync(agents)).toBe(false);
+    expect(existsSync(definitions)).toBe(false);
     expect(existsSync(out)).toBe(false);
     // The run-as user is not looked up, so no database is created.
     expect(await readdir(join(root, 'home')).catch(() => [])).not.toContain('archon.db');
@@ -1290,7 +1350,7 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   });
 
   it('installs a new timer only when the command line opts in with --schedule, and never in a dry run', async () => {
-    const { calls, agents, schedules } = scheduler();
+    const { calls, definitions, schedules, register } = scheduler();
     await writePack(UPDATED);
     const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
     const run = async (...flags: string[]) => {
@@ -1325,18 +1385,18 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     // A preview registers nothing and writes nothing, even with the opt-in.
     await run('--schedule', '--dry-run');
     expect(calls).toEqual([]);
-    expect(existsSync(agents)).toBe(false);
+    expect(existsSync(definitions)).toBe(false);
     expect(existsSync(out)).toBe(false);
     await run();
     expect(calls).toEqual([]);
-    expect(existsSync(agents)).toBe(false);
+    expect(existsSync(definitions)).toBe(false);
     await run('--schedule');
-    expect(calls.some(call => call[1] === 'bootstrap')).toBe(true);
+    expect(calls.some(call => call[1] === register)).toBe(true);
     expect(await firedFiles(schedules)).toEqual([join(out, await fileFor('sweep'))]);
   });
 
   it('keeps the old job listed when installing its replacement fails, so the same apply again replaces it', async () => {
-    const { agents, schedules } = scheduler();
+    const { schedules, register } = scheduler();
     await writePack(UPDATED.replace('interval_seconds: 600', 'interval_seconds: 300'));
     await apply(schedules, { schedule: true });
     const sweep = join(out, await fileFor('sweep'));
@@ -1344,15 +1404,15 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     await writePack(UPDATED);
     const recording = schedules.runCommand;
     schedules.runCommand = async (executable, args) => {
-      if (args[0] === 'bootstrap') throw new Error('launchctl bootstrap failed');
+      if (args[0] === register) throw new Error(`${executable} ${register} failed`);
       await recording?.(executable, args);
     };
     await expect(apply(schedules)).rejects.toThrow('running the same command again replaces it');
-    expect(await plistFiring(agents, sweep)).toContain('<integer>300</integer>');
+    expect(await intervalFiring(schedules, sweep)).toBe(300);
 
     schedules.runCommand = recording;
     await apply(schedules);
-    expect(await plistFiring(agents, sweep)).toContain('<integer>600</integer>');
+    expect(await intervalFiring(schedules, sweep)).toBe(600);
   });
 
   it("moves a kept timer's job that fires another file of its binding onto the binding's own file", async () => {
@@ -1383,11 +1443,11 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
   });
 
   it('reports a new timer without --schedule and installs nothing', async () => {
-    const { calls, agents, schedules } = scheduler();
+    const { calls, definitions, schedules } = scheduler();
     await writePack(UPDATED);
     await apply(schedules);
     expect(calls).toEqual([]);
-    expect(existsSync(agents)).toBe(false);
+    expect(existsSync(definitions)).toBe(false);
     expect(logSpy.mock.calls.flat().join('\n')).toContain(
       `new timer, not scheduled: archon trigger schedule install --config '${join(out, await fileFor('sweep'))}'`
     );
