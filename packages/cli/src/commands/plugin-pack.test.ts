@@ -108,7 +108,8 @@ beforeAll(async () => {
   await write('packs/crowded/go/other.yml', 'name: other\n');
   await write('packs/grouped/archon-plugin.json', manifest('grouped', { go: 'flows/go/go.yaml' }));
   await write('packs/grouped/flows/go/go.yaml', 'name: go\n');
-  await write('packs/grouped/steps/a/a.yaml', 'name: step-a\n');
+  await write('packs/grouped/steps/a/block.yaml', 'name: step-a\n');
+  await write('packs/grouped/.pack/pack.yaml', 'groups: [flows, steps]\n');
   git(['add', '.']);
   git(['update-index', '--chmod=+x', `${kit}/review/scripts/check.ts`]);
   git(['commit', '-q', '-m', 'v1']);

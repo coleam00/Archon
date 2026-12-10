@@ -325,13 +325,15 @@ nodes:
       await mkdir(join(main, 'scripts'), { recursive: true });
       await mkdir(join(step, 'commands'), { recursive: true });
       await mkdir(join(pack, '.shared', 'scripts'), { recursive: true });
+      await mkdir(join(pack, '.pack'), { recursive: true });
+      await writeFile(join(pack, '.pack', 'pack.yaml'), 'groups: [flows, steps]\n');
       await writeFile(
         join(main, 'main.yaml'),
         `name: main\ndescription: main\nnodes:\n  - id: prep\n    script: prepare\n    runtime: bun\n  - id: a\n    include: step-a\n    depends_on: [prep]\n`
       );
       await writeFile(join(main, 'scripts', 'prepare.ts'), 'console.log("prepare");\n');
       await writeFile(
-        join(step, 'a.yaml'),
+        join(step, 'block.yaml'),
         `name: step-a\ndescription: step\nnodes:\n  - id: assemble\n    script: assemble\n    runtime: bun\n  - id: run\n    command: inspect\n    depends_on: [assemble]\n`
       );
       await writeFile(join(step, 'commands', 'inspect.md'), 'Grouped step prompt.');
@@ -362,6 +364,8 @@ nodes:
       const yaml = 'name: shared-name\ndescription: d\nnodes:\n  - id: n\n    bash: echo hi\n';
       await mkdir(join(pack, 'flows', 'first'), { recursive: true });
       await mkdir(join(pack, 'steps', 'second'), { recursive: true });
+      await mkdir(join(pack, '.pack'), { recursive: true });
+      await writeFile(join(pack, '.pack', 'pack.yaml'), 'groups: [flows, steps]\n');
       await writeFile(join(pack, 'flows', 'first', 'first.yaml'), yaml);
       await writeFile(join(pack, 'steps', 'second', 'second.yaml'), yaml);
 
@@ -1130,7 +1134,10 @@ nodes:
     it('does NOT descend past a pack group folder', async () => {
       const nestedDir = join(homeDir, 'workflows', 'a', 'b', 'c', 'd');
       await mkdir(nestedDir, { recursive: true });
-      // A workflow folder `d` in every respect but its depth: pack `a`, group `b`, then `c`.
+      await mkdir(join(homeDir, 'workflows', 'a', '.pack'), { recursive: true });
+      await writeFile(join(homeDir, 'workflows', 'a', '.pack', 'pack.yaml'), 'groups: [b]\n');
+      // A workflow folder `d` in every respect but its depth: pack `a`, declared group `b`,
+      // then `c`, which a group's folder never is.
       await writeFile(
         join(nestedDir, 'd.yaml'),
         'name: too-deep\ndescription: Nested too deep\nnodes:\n  - id: n\n    bash: echo deep\n'

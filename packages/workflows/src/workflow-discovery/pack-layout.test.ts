@@ -40,36 +40,66 @@ describe('readPackWorkflowFolders', () => {
       'main/main.yaml': '',
       'main/commands/x.md': '',
       'docs/readme.md': '',
-      // Data YAML below a folder with none of its own never becomes a workflow.
-      'tests/cases/example.yaml': 'expected: passed\n',
+      // A folder the pack does not declare as a group is never read deeper.
+      'tests/cases/cases.yaml': 'expected: passed\n',
+      'steps/a/a.yaml': '',
       '.shared/scripts/a.ts': '',
       'fixtures/case/x.yaml': '',
     });
     expect(await listed(root)).toEqual([
       { kind: 'empty', folder: 'docs' },
       { kind: 'workflow', folder: 'main', filename: 'main.yaml' },
+      { kind: 'empty', folder: 'steps' },
       { kind: 'empty', folder: 'tests' },
     ]);
   });
 
-  it('reads a group folder holding a YAML file named after it as a workflow, one level deep (#7302)', async () => {
+  it('reads each declared group one level deep, with any file name (#7302)', async () => {
     const root = await pack({
+      '.pack/pack.yaml': 'groups: [flows, steps]\n',
       'flows/main/main.yaml': '',
-      'steps/a/a.yaml': '',
-      'steps/b/b.yaml': '',
-      'steps/b/other.yaml': '',
-      'steps/notes/draft.yaml': '',
+      'steps/a/block.yaml': '',
+      'steps/b/one.yaml': '',
+      'steps/b/two.yaml': '',
+      'steps/notes/readme.md': '',
       'steps/fixtures/case.yaml': '',
-      'assets/img/logo.png': '',
-      'deep/group/sub/x.yaml': '',
+      'steps/c/deeper/x.yaml': '',
+      'tests/cases/cases.yaml': 'expected: passed\n',
     });
     expect(await listed(root)).toEqual([
-      { kind: 'empty', folder: 'assets' },
-      { kind: 'empty', folder: 'deep' },
       { kind: 'workflow', folder: 'flows/main', filename: 'main.yaml' },
-      { kind: 'workflow', folder: 'steps/a', filename: 'a.yaml' },
+      { kind: 'workflow', folder: 'steps/a', filename: 'block.yaml' },
       { kind: 'error', folder: 'steps/b', error: yamlCountError('t/steps/b', 2).error },
+      { kind: 'empty', folder: 'steps/c' },
       { kind: 'empty', folder: 'steps/notes' },
+      { kind: 'empty', folder: 'tests' },
+    ]);
+  });
+
+  it('refuses a declared group that is missing or holds YAML of its own', async () => {
+    const root = await pack({
+      '.pack/pack.yaml': 'groups: [flows, steps]\n',
+      'steps/stray.yaml': '',
+      'steps/a/a.yaml': '',
+    });
+    const folders = await listed(root);
+    expect(folders.map(entry => [entry.kind, entry.folder])).toEqual([
+      ['error', 'flows'],
+      ['error', 'steps'],
+    ]);
+  });
+
+  it('lists only the root when the declaration does not read, and carries its error when nothing is found there', async () => {
+    const declaration = { '.pack/pack.yaml': 'groups: flows\n', 'flows/main/main.yaml': '' };
+    // Each root workflow fails on the declaration itself when it loads.
+    expect(await listed(await pack({ ...declaration, 'main/main.yaml': '' }))).toEqual([
+      { kind: 'empty', folder: 'flows' },
+      { kind: 'workflow', folder: 'main', filename: 'main.yaml' },
+    ]);
+    const folders = await listed(await pack(declaration));
+    expect(folders.map(entry => [entry.kind, entry.folder])).toEqual([
+      ['empty', 'flows'],
+      ['error', '.pack'],
     ]);
   });
 });

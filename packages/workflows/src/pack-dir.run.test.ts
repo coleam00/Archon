@@ -58,6 +58,10 @@ async function writePackWorkflow(
   }
   await mkdir(join(packRoot(pack), '.shared'), { recursive: true });
   await writeFile(join(packRoot(pack), '.shared', 'doc.md'), `doc of ${pack}`);
+  if (group !== undefined) {
+    await mkdir(join(packRoot(pack), '.pack'), { recursive: true });
+    await writeFile(join(packRoot(pack), '.pack', 'pack.yaml'), `groups: [${group}]\n`);
+  }
 }
 
 async function discover(name: string): Promise<ResolvedWorkflow> {

@@ -1,22 +1,26 @@
 /**
  * The packaged-workflow layout, `<root>/<pack>/[<group>/]<workflow>/<file>.yaml`: which
  * packs a workflows root holds, which folders of a pack are workflow folders, and what
- * each holds (a workflow, no YAML, or a load error). A pack folder with no direct YAML is
- * a group, read one level deep (`MAX_DISCOVERY_DEPTH`, the grouping rule projects use), so
- * a pack can keep `flows/<workflow>/` apart from `steps/<workflow>/`. In a group, a folder
- * is a workflow folder only when it holds a YAML file named after it (`steps/a/a.yaml`):
- * a pack's `tests/cases/x.yaml` or `docs/examples/x.yaml` stays data, as it was before
- * packs could group. Discovery, script
- * discovery, the pack lookup, capture and the bundle inventory read the tree through this
- * module so they cannot disagree about it.
- * Nothing here parses: each reader reads and parses the located file on its own terms.
+ * each holds (a workflow, no YAML, or a load error). A pack may declare group folders
+ * (`groups:` in `.pack/pack.yaml`) that hold workflow folders one level down, so it can
+ * keep `flows/<workflow>/` apart from `steps/<workflow>/`. A pack declares them because its
+ * root also holds whatever else its repository carries (tests, docs), which a project's
+ * dedicated workflows folder does not; only declared folders are read deeper. Discovery,
+ * script discovery, the pack lookup, capture and the bundle inventory read the tree
+ * through this module so they cannot disagree about it.
+ * Nothing here parses a workflow: each reader reads and parses the located file on its own
+ * terms.
  */
 import { readdir, stat } from 'fs/promises';
 import { dirname, join } from 'path';
 import type { WorkflowLoadError } from '../schemas';
-import { MAX_DISCOVERY_DEPTH } from '../command-validation';
-import { isValidWorkflowFolder, isValidWorkflowFolderSegment } from '../packaged-workflow';
+import {
+  isValidWorkflowFolder,
+  isValidWorkflowFolderSegment,
+  PACK_DECLARATION_PATH,
+} from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
+import { loadPackDeclaration, PackSettingsError } from '../pack-settings';
 import { getLog } from './log';
 
 export function isYamlFile(entry: string): boolean {
@@ -79,8 +83,8 @@ export interface PackWorkflowLocation {
 export type PackWorkflowFolder =
   | PackWorkflowLocation
   /**
-   * No YAML at the root or one group deep (tests, docs, assets): no workflow. Discovery
-   * skips it; the bundle inventory rejects it.
+   * No YAML (tests, docs, assets, or a declared group holding no workflow folder): no
+   * workflow. Discovery skips it; the bundle inventory rejects it.
    */
   | { readonly kind: 'empty'; readonly folder: string }
   | { readonly kind: 'error'; readonly folder: string; readonly error: WorkflowLoadError };
@@ -152,24 +156,50 @@ async function readScopePack(
 
 /**
  * The workflow folders of one pack directory, in sorted order; `label` names the pack in
- * errors. A folder with no direct YAML is a group: its own folders are listed in its
- * place, and a group with no workflow or error below it is listed as one `empty` folder.
- * A group's folder without a YAML file named after it is `empty`, whatever else it holds.
+ * errors. Each group the pack declares (`groups:` in `.pack/pack.yaml`) lists its own
+ * workflow folders in its place, or is one `empty` folder when it holds none. A folder the
+ * pack does not declare as a group is read as it always was, so a root-layout pack's
+ * `tests/cases/x.yaml` stays data.
+ *
+ * Without a readable declaration the groups are unknown, so only the pack root is listed.
+ * Each workflow found there fails on the declaration when it loads, under its own file, as
+ * it always has; when none is found, the listing carries the declaration's error itself,
+ * so a pack whose workflows are all grouped still reports it.
  */
 export async function readPackWorkflowFolders(
   packPath: string,
   label: string
 ): Promise<PackListing> {
-  const listed = await readFolderLevel(packPath, label, '', 0);
-  return 'error' in listed ? listed : { folders: listed };
+  let groups: readonly string[] = [];
+  let declarationError: WorkflowLoadError | undefined;
+  try {
+    groups = (await loadPackDeclaration(packPath, label)).groups ?? [];
+  } catch (error) {
+    if (!(error instanceof PackSettingsError)) throw error;
+    declarationError = {
+      filename: `${label}/${PACK_DECLARATION_PATH}`,
+      error: error.message,
+      errorType: 'validation_error',
+      cause: error,
+    };
+  }
+  const listed = await readFolders(packPath, label, '', groups);
+  if ('error' in listed) return listed;
+  if (declarationError !== undefined && !listed.some(entry => entry.kind === 'workflow')) {
+    listed.push({ kind: 'error', folder: dirname(PACK_DECLARATION_PATH), error: declarationError });
+  }
+  return { folders: listed };
 }
 
-/** The folders of `dir`, which is `prefix` within the pack and `depth` groups deep. */
-async function readFolderLevel(
+/**
+ * The folders of `dir`, which is `prefix` within the pack, with each of `groups` read as a
+ * group whether or not it exists, so a declared group that is missing is reported.
+ */
+async function readFolders(
   dir: string,
   label: string,
   prefix: string,
-  depth: number
+  groups: readonly string[]
 ): Promise<PackWorkflowFolder[] | { error: WorkflowLoadError }> {
   let entries: string[];
   try {
@@ -178,36 +208,52 @@ async function readFolderLevel(
     return { error: fileSystemError(`${label}${prefix && `/${prefix}`}`, 'Directory read', error) };
   }
   const folders: PackWorkflowFolder[] = [];
-  for (const name of sorted(entries)) {
+  for (const name of sorted([...new Set([...entries, ...groups])])) {
     // A dot directory (`.shared`, `.github`, ...) is never a workflow folder: a workflow
     // folder name cannot start with a dot. A pack installed from a repository root
     // carries that repository's other directories, so these are expected, not errors.
     if (name.startsWith('.') || name === FIXTURES_DIR) continue;
     const folder = prefix ? `${prefix}/${name}` : name;
-    const read = await readPackWorkflowFolder(
-      join(dir, name),
-      `${label}/${folder}`,
-      folder,
-      depth > 0 ? name : undefined
-    );
-    if (read?.kind !== 'empty' || depth >= MAX_DISCOVERY_DEPTH) {
-      if (read !== undefined) folders.push(read);
+    if (groups.includes(name)) {
+      folders.push(...(await readGroup(join(dir, name), label, folder)));
       continue;
     }
-    const grouped = await readFolderLevel(join(dir, name), label, folder, depth + 1);
-    if ('error' in grouped) folders.push({ kind: 'error', folder, error: grouped.error });
-    // A folder with neither a workflow nor an error below it is one empty folder, as before.
-    else folders.push(...(grouped.some(entry => entry.kind !== 'empty') ? grouped : [read]));
+    const read = await readPackWorkflowFolder(join(dir, name), `${label}/${folder}`, folder);
+    if (read !== undefined) folders.push(read);
   }
   return folders;
 }
 
-/** @param namedAfter in a group, the name a workflow folder's YAML file must have. */
+/** A declared group: a folder of workflow folders, holding no YAML of its own. */
+async function readGroup(
+  path: string,
+  label: string,
+  folder: string
+): Promise<PackWorkflowFolder[]> {
+  const folderLabel = `${label}/${folder}`;
+  const read = await readPackWorkflowFolder(path, folderLabel, folder);
+  if (read?.kind === 'error') return [read];
+  if (read?.kind !== 'empty') {
+    const problem =
+      read === undefined
+        ? 'is not a folder of the pack'
+        : 'holds YAML of its own; a group holds only workflow folders';
+    const error: WorkflowLoadError = {
+      filename: folderLabel,
+      error: `Group '${folderLabel}' declared in ${PACK_DECLARATION_PATH} ${problem}.`,
+      errorType: 'validation_error',
+    };
+    return [{ kind: 'error', folder, error }];
+  }
+  const children = await readFolders(path, label, folder, []);
+  if ('error' in children) return [{ kind: 'error', folder, error: children.error }];
+  return children.some(entry => entry.kind !== 'empty') ? children : [read];
+}
+
 async function readPackWorkflowFolder(
   path: string,
   folderLabel: string,
-  folder: string,
-  namedAfter?: string
+  folder: string
 ): Promise<PackWorkflowFolder | undefined> {
   try {
     if (!(await stat(path)).isDirectory()) return undefined;
@@ -225,11 +271,7 @@ async function readPackWorkflowFolder(
   }
   const yamlFiles = await listYamlFiles(path, folderLabel);
   if (!Array.isArray(yamlFiles)) return { kind: 'error', folder, error: yamlFiles };
-  const isWorkflowFolder =
-    namedAfter === undefined
-      ? yamlFiles.length > 0
-      : yamlFiles.some(file => file === `${namedAfter}.yaml` || file === `${namedAfter}.yml`);
-  if (!isWorkflowFolder) return { kind: 'empty', folder };
+  if (yamlFiles.length === 0) return { kind: 'empty', folder };
   if (yamlFiles.length !== 1) {
     return { kind: 'error', folder, error: yamlCountError(folderLabel, yamlFiles.length) };
   }

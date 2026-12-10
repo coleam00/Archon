@@ -252,6 +252,10 @@ async function gitPack(files: Record<string, string>, workflow = 'flow') {
   for (const [path, text] of Object.entries({
     'archon-plugin.json': JSON.stringify(manifest),
     [`${workflow}/flow.yaml`]: flow('flow', { command: 'check' }),
+    // A grouped workflow's group is declared, as the pack layout requires.
+    ...(workflow.includes('/')
+      ? { '.pack/pack.yaml': `groups: [${workflow.split('/')[0]}]\n` }
+      : {}),
     ...files,
   })) {
     await mkdir(dirname(join(dir, path)), { recursive: true });

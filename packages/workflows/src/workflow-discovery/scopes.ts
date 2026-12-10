@@ -146,7 +146,7 @@ export function parseBundledWorkflow(
       error: { filename, error: error.message, errorType: 'validation_error' },
     };
   }
-  const { warnings = [], ...settings } = declared;
+  const { warnings = [], groups: _layout, ...settings } = declared;
   const parsed = parseWorkflow(content, filename, providers, configuredEnvNames, {
     pack: { key: owner.pack, source: 'bundled', ...settings },
     schemas,
