@@ -2,8 +2,12 @@ import { scriptInvocation } from '../../script-invocation';
 import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
 import { resolveBashPath } from '@archon/git';
-import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
-import { discoverScriptsForCwd } from '../../script-discovery';
+import { certifyExecOutput, execNodeLabel } from '../../dag/nodes/exec/exec-output';
+import {
+  discoverScriptsForCwd,
+  resolveNamedScript,
+  type NamedScriptResolution,
+} from '../../script-discovery';
 import {
   formatHostSpawnFailure,
   formatSubprocessFailure,
@@ -99,7 +103,9 @@ export async function executeCodeNode(
         retention: { standalone: true },
       });
     } catch (error) {
-      return { error: codeNodeFailure(node, command, error as RawSubprocessRejection) };
+      return {
+        error: codeNodeFailure(node, command, ctx.execWorkspace, error as RawSubprocessRejection),
+      };
     }
     // The real run's gate, so a fixture cannot pass a node whose stdout the engine would reject.
     return certifyExecOutput(node, result.stdout.replace(/\n$/, ''), result.credentialValues);
@@ -108,15 +114,49 @@ export async function executeCodeNode(
   }
 }
 
-function codeNodeFailure(node: ExecNode, command: string, err: RawSubprocessRejection): string {
-  const label = `${node.runtime === 'sh' ? 'Bash' : 'Script'} node '${node.id}'`;
+function codeNodeFailure(
+  node: ExecNode,
+  command: string,
+  cwd: string,
+  err: RawSubprocessRejection
+): string {
+  const label = execNodeLabel(node);
   if (isSubprocessTimeout(err))
     return `${label} timed out after ${String(node.timeout ?? 300_000)}ms`;
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);
-  const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label);
+  const spawnMessage = formatHostSpawnFailure(spawnFailure, node.runtime, command, label, cwd);
   if (spawnMessage !== undefined) return spawnMessage;
   const { userMessage } = formatSubprocessFailure(err, label);
   return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
+}
+
+/** A script node's named script, resolved as the run resolves it; undefined for inline code. */
+async function resolveDryRunScript(
+  node: ExecNode,
+  code: string,
+  ctx: DryRunContext
+): Promise<NamedScriptResolution | undefined> {
+  if (node.runtime === 'sh' || isInlineScript(code)) return undefined;
+  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
+  // Discover only the selected name, as the executor does, so an unrelated duplicate
+  // cannot fail a node the real run would accept.
+  const scripts = await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots, new Set([code]));
+  return resolveNamedScript(scripts, code, node);
+}
+
+/**
+ * The run's refusal of a named script whose file disagrees with the node's `runtime:`,
+ * checked without launching anything so a stubbed node is refused as the run would be.
+ */
+export async function scriptRuntimeMismatch(
+  node: ExecNode,
+  code: string,
+  ctx: DryRunContext
+): Promise<string | undefined> {
+  const resolved = await resolveDryRunScript(node, code, ctx);
+  return resolved?.ok === false && resolved.reason === 'runtime_mismatch'
+    ? resolved.message
+    : undefined;
 }
 
 async function resolveCodeInvocation(
@@ -127,15 +167,15 @@ async function resolveCodeInvocation(
   if (node.runtime === 'sh') {
     return { command: resolveBashPath(), ...bashInvocation(code) };
   }
-  if (isInlineScript(code)) {
+  const resolved = await resolveDryRunScript(node, code, ctx);
+  if (resolved === undefined) {
     return scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir);
   }
-  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const script = (await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots)).get(code);
-  if (!script) throw new Error(`Named script '${code}' was not found`);
+  if (!resolved.ok && resolved.reason === 'runtime_mismatch') throw new Error(resolved.message);
+  if (!resolved.ok) throw new Error(`Named script '${code}' was not found`);
   return scriptInvocation(
-    script.runtime,
-    { kind: 'file', path: script.path },
+    resolved.script.runtime,
+    { kind: 'file', path: resolved.script.path },
     node.deps,
     ctx.artifactsDir
   );

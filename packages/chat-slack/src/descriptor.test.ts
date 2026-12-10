@@ -7,9 +7,9 @@ test('Slack declares the installed host policy', () => {
     capabilities: {
       attentionNotices: true,
       canDetachProject: true,
-      defaultWorkflowDispatch: 'foreground',
       resultFooter: true,
       runEvents: true,
+      stallNotices: true,
     },
     workflowCommand: { prefix: '/archon-workflow ' },
     policy: {

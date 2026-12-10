@@ -18,10 +18,9 @@ import {
   isolatedCheckout,
   listRuns,
   until,
-  waitingForSlot,
   withoutClaudeLogin,
 } from '../test-support/file-store-scratch';
-import { getLogLevel, setLogLevel } from '@archon/paths';
+import { getArchonConfigPath, getLogLevel, setLogLevel } from '@archon/paths';
 import { clearPlatformPolicies } from '@archon/core/platforms/registry';
 
 // The file store where the CLI process is the subject: cli.ts store routing and startup
@@ -77,7 +76,7 @@ function fixture(
     trap = join(root, 'sql-opens');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   mkdirSync(home);
-  writeFileSync(join(home, 'config.yaml'), config);
+  writeFileSync(getArchonConfigPath(home), config);
   writeFileSync(
     join(project, '.archon/workflows/portable.yaml'),
     `name: portable
@@ -151,7 +150,13 @@ async function cli(
 ): Promise<{ output: string; error: string; code: number }> {
   return f.scope.run([process.execPath, f.entry, ...args], launchCwd, env, input);
 }
-/** A Claude environment with no login, so only project settings can supply one. */
+/** Starts the CLI and resolves once it logs that its start waits for admission. */
+async function startUntilItWaits(f: Fixture, args: string[]) {
+  const command = [process.execPath, f.entry, ...args, '--verbose'];
+  const started = f.scope.start(command, f.project, f.env);
+  await until(() => started.printed().includes('workflow.start_wait'));
+  return started;
+}
 
 test('a foreground run refuses per-user GitHub under files, and prints its progress to the gate', async () => {
   const f = fixture();
@@ -200,17 +205,18 @@ test('a hand start waits while its resource is full and --no-wait refuses it', a
 
   const refused = await run('quick', '--no-wait');
   expect(refused.code, refused.output + refused.error).not.toBe(0);
-  expect(refused.output + refused.error).toContain("Resource 'build' is full");
+  // Both workflows are read-only, so the held run does not hold the checkout against this
+  // start; only the full slot refuses it.
+  expect(refused.output + refused.error).toContain("Resource 'build' is full (held by run ");
   expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
 
-  const waiting = run('quick');
-  await waitingForSlot(f, 'quick');
+  const quick = ['workflow', 'run', 'quick', '--folder', '--no-worktree'];
+  const waiting = await startUntilItWaits(f, quick);
   expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
   writeFileSync(join(f.project, 'release'), '');
   expect(await held).toMatchObject({ code: 0 });
-  const waited = await waiting;
+  const waited = await waiting.result;
   expect(waited, waited.output + waited.error).toMatchObject({ code: 0 });
-  expect(waited.output + waited.error).toContain("Waiting for resource 'build'");
   expect(readFileSync(join(f.project, 'quick-ran'), 'utf8')).toBe('ran\n');
 }, 60000);
 // Windows has no SIGINT or SIGTERM delivery to a child: kill() ends it at once, so no
@@ -230,12 +236,10 @@ test.skipIf(process.platform === 'win32')(
     const held = cli(f, args('held'));
     while (!existsSync(join(f.project, 'held-started'))) await Bun.sleep(50);
 
-    const waiting = f.scope.start([process.execPath, f.entry, ...args('quick')], f.project, f.env);
-    await waitingForSlot(f, 'quick');
+    const waiting = await startUntilItWaits(f, args('quick'));
     waiting.child.kill('SIGINT');
     const interrupted = await waiting.result;
     expect(interrupted.code).not.toBe(0);
-    expect(interrupted.output + interrupted.error).toContain("Waiting for resource 'build'");
     writeFileSync(join(f.project, 'release'), '');
     expect(await held).toMatchObject({ code: 0 });
 

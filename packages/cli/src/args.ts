@@ -157,6 +157,8 @@ export const cliArgOptions: CliArgOptions = {
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
+  // `trigger check --require-bindings`: fail when no `on` binding is registered.
+  'require-bindings': { type: 'boolean' },
   // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
   // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
   // `--config` and `--workflow-source`, declared above.
@@ -164,6 +166,11 @@ export const cliArgOptions: CliArgOptions = {
   'run-as': { type: 'string' },
   only: { type: 'string' },
   labellers: { type: 'string' },
+  // `archon pack bindings --apply`: bring the triggers directory, `--out` and the installed
+  // timers in step with the pack's set for the repository. With `--dry-run` it prints the
+  // plan only; with `--schedule` it also installs the timers the pack added.
+  apply: { type: 'boolean' },
+  schedule: { type: 'boolean' },
   // Private sealed handoff appended by the parent of a detached workflow run.
   'internal-detached-run-config': { type: 'string' },
   // Private handoff: the run row the detached parent created before forking (#2872).

@@ -10,6 +10,9 @@ import { mkdir } from 'fs/promises';
 import { readFileSync } from 'fs';
 import { createLogger } from './logger';
 
+// The keys that decide the home live in a module with no imports; see there for why.
+export { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -189,9 +192,11 @@ export function getFileStoreRoot(): string {
 }
 
 /**
- * Get the global worktrees directory (~/.archon/worktrees/).
- * Used as the legacy fallback for repos not registered under workspaces/.
- * New project registrations use getProjectWorktreesPath(owner, repo) instead.
+ * Get `<ARCHON_HOME>/worktrees`, where older versions put worktrees. Nothing
+ * creates worktrees here now: `getWorktreeBase` in `@archon/git` puts them under
+ * the project's workspace by default, or under the repo when a repo-local path
+ * is configured. Kept so the home report can measure what older versions left
+ * here and the startup log can name it.
  */
 export function getArchonWorktreesPath(): string {
   return join(getArchonHome(), 'worktrees');

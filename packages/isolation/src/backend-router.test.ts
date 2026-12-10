@@ -31,19 +31,18 @@ const repoCodebase = {
 };
 
 describe('resolveFolderBackend', () => {
-  test('folder codebase → in-place backend by default', () => {
-    const backend = resolveFolderBackend(folderCodebase);
-    expect(backend).toBeInstanceOf(InPlaceBackend);
-    expect(backend.id).toBe('in-place');
+  test('folder codebase → in-place backend unless a container is requested', () => {
+    expect(resolveFolderBackend(folderCodebase)).toBeInstanceOf(InPlaceBackend);
+    expect(resolveFolderBackend(folderCodebase, { container: false })).toBeInstanceOf(
+      InPlaceBackend
+    );
   });
 
-  test('folder codebase with { container: false } → in-place backend', () => {
-    const backend = resolveFolderBackend(folderCodebase, { container: false });
-    expect(backend.id).toBe('in-place');
-  });
-
-  test('repo codebase → throws (the seam is folder-only)', () => {
+  test('repo codebase → throws, even with a container requested (the seam is folder-only)', () => {
     expect(() => resolveFolderBackend(repoCodebase)).toThrow(/folder-only/);
+    expect(() =>
+      resolveFolderBackend(repoCodebase, { container: true, store: stubStore, containerConfig })
+    ).toThrow(/folder-only/);
   });
 
   test('container requested with store + config → container backend', () => {
@@ -53,7 +52,6 @@ describe('resolveFolderBackend', () => {
       containerConfig,
     });
     expect(backend).toBeInstanceOf(ContainerBackend);
-    expect(backend.id).toBe('container');
   });
 
   test('container requested WITHOUT store/config → throws (no silent host downgrade)', () => {
@@ -67,11 +65,5 @@ describe('resolveFolderBackend', () => {
     expect(() =>
       resolveFolderBackend(folderCodebase, { container: true, containerConfig })
     ).toThrow(/not wired up/);
-  });
-
-  test('repo codebase + container → throws (seam is folder-only, checked first)', () => {
-    expect(() =>
-      resolveFolderBackend(repoCodebase, { container: true, store: stubStore, containerConfig })
-    ).toThrow(/folder-only/);
   });
 });

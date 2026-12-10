@@ -1,29 +1,25 @@
-import { canonicalizeProjectPath } from '@archon/paths';
-import type { Codebase } from '@archon/core';
+import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { doctorLog, type CheckResult } from './doctor-check';
 
-type FolderCodebase = Pick<Codebase, 'name' | 'default_cwd' | 'kind'>;
-
 export interface FolderProjectDeps {
-  findCodebaseByDefaultCwd: (cwd: string) => Promise<FolderCodebase | null>;
-  findCodebaseByPathPrefix: (cwd: string) => Promise<FolderCodebase | null>;
+  codebases: Parameters<typeof resolveCodebaseForPath>[1];
   listChildRepos: (rootPath: string) => Promise<string[]>;
 }
 
 async function loadFolderProjectDeps(): Promise<FolderProjectDeps> {
-  const codebaseDb = await import('@archon/core/db/codebases');
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { listChildRepos } = await import('@archon/git');
-  return {
-    findCodebaseByDefaultCwd: codebaseDb.findCodebaseByDefaultCwd,
-    findCodebaseByPathPrefix: codebaseDb.findCodebaseByPathPrefix,
-    listChildRepos,
-  };
+  // No execution context: a read-only host, as the CLI cwd gate builds.
+  const host = await createCliWorkflowHost();
+  return { codebases: host.records.codebases, listChildRepos };
 }
 
 /**
- * When the current directory is a registered folder project, report it and list
- * the git repos contained under its root. Skips quietly (not a failure) for a
- * normal git-repo cwd, an unregistered directory, or when the DB is unavailable.
+ * Report the project a run started in `cwd` would use, as `resolveCodebaseForPath`
+ * (the resolver runs use) decides it: a folder project with its contained git repos,
+ * or a repository root not registered yet. Skips for a registered repository project
+ * or an unregistered non-git directory. A resolver error fails, because a run here
+ * fails with the same error.
  */
 export async function checkFolderProject(
   cwd: string = process.cwd(),
@@ -37,18 +33,24 @@ export async function checkFolderProject(
     doctorLog().debug({ err }, 'doctor.folder_project_module_load_failed');
     return { label, status: 'skip', message: 'unavailable (module load failed)' };
   }
-  // Same canonicalizer as the CLI gate and as registration, so doctor reports
-  // the project the rest of the CLI will actually resolve here — a raw cwd
-  // misses a symlinked or Windows short-name root that is registered (#2927).
-  const canonicalCwd = await canonicalizeProjectPath(cwd);
-  let codebase: FolderCodebase | null;
+  let resolved: Awaited<ReturnType<typeof resolveCodebaseForPath>>;
   try {
-    codebase =
-      (await deps.findCodebaseByDefaultCwd(canonicalCwd)) ??
-      (await deps.findCodebaseByPathPrefix(canonicalCwd));
+    resolved = await resolveCodebaseForPath(cwd, deps.codebases);
   } catch (err) {
-    doctorLog().debug({ err, cwd: canonicalCwd }, 'doctor.folder_project_lookup_failed');
-    return { label, status: 'skip', message: 'could not check (database unavailable)' };
+    doctorLog().debug({ err, cwd }, 'doctor.folder_project_lookup_failed');
+    return {
+      label,
+      status: 'fail',
+      message: `a run here would be refused: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  const { codebase, repoRoot } = resolved;
+  if (codebase === null && repoRoot !== null) {
+    return {
+      label,
+      status: 'pass',
+      message: `a run here will use ${repoRoot} (not registered yet)`,
+    };
   }
   if (codebase?.kind !== 'folder') {
     return { label, status: 'skip', message: 'cwd is not a registered folder project' };

@@ -11,26 +11,30 @@ type RawMessage = Pick<
 
 import type { ProviderEvent } from '../lib/provider-events';
 
-export type MessageRole = 'user' | 'assistant' | 'system';
+export type MessageRole = components['schemas']['Message']['role'];
 
-export interface InlineToolCall {
-  /** The tool's own name (`Bash`, `command_execution`, an MCP tool). */
-  name: string;
+export interface InlineToolCall
+  extends Partial<
+    Pick<
+      Extract<ProviderEvent, { type: 'tool_call_update' }>,
+      'output' | 'outputTruncated' | 'status' | 'refused' | 'exitCode'
+    >
+  > {
+  /**
+   * The tool's own name (`Bash`, `command_execution`, an MCP tool). Absent only for a
+   * refusal the turn never started: the provider declined a call it never announced, so
+   * no name was ever recorded.
+   */
+  name?: string;
   /** The provider's display title for this call when it gave one, such as the command it runs. */
   title?: string;
   input: Extract<ProviderEvent, { type: 'tool_call' }>['rawInput'];
-  output?: string;
-  /** The provider cut `output` at the contract's cap. */
-  outputTruncated?: true;
   durationMs?: number;
-  /** How the call ended, when the provider reported it. Older messages have none. */
-  status?: 'completed' | 'failed' | 'cancelled';
   /**
    * The call's node finished and no outcome was recorded for it (its update row was
    * lost), so the call is not shown as still running.
    */
   outcomeUnrecorded?: true;
-  exitCode?: number;
 }
 
 export interface InlineError {
@@ -133,11 +137,6 @@ function parseMetadata(raw: string): ParsedMetadata {
   }
 }
 
-function toMessageRole(s: string): MessageRole {
-  if (s === 'user' || s === 'assistant' || s === 'system') return s;
-  return 'assistant';
-}
-
 export function toMessage(raw: RawMessage): Message {
   const meta = parseMetadata(raw.metadata);
   const toolCalls: InlineToolCall[] = (meta.toolCalls ?? []).map(tc => ({
@@ -176,7 +175,7 @@ export function toMessage(raw: RawMessage): Message {
       : null;
   return {
     id: raw.id,
-    role: toMessageRole(raw.role),
+    role: raw.role,
     content: raw.content,
     timestamp: raw.created_at,
     toolCalls,

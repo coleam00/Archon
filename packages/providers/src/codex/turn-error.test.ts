@@ -67,6 +67,9 @@ describe('classifyTurnError', () => {
   test.each([
     ['unauthorized', 'auth'],
     ['usageLimitExceeded', 'quota_exhausted'],
+    ['apiKeySpendLimitExceeded', 'quota_exhausted'],
+    ['projectSpendLimitExceeded', 'quota_exhausted'],
+    ['organizationSpendLimitExceeded', 'quota_exhausted'],
     ['rateLimitExceeded', 'rate_limited'],
     ['serverOverloaded', 'overloaded'],
     ['internalServerError', 'transient'],
@@ -92,6 +95,7 @@ describe('classifyTurnError', () => {
     ['responseTooManyFailedAttempts', 503, 'transient'],
     ['httpConnectionFailed', null, 'transient'],
     ['httpConnectionFailed', 400, 'unknown'],
+    ['responseStreamDisconnected', 600, 'unknown'],
   ] satisfies [string, number | null, ProviderFailureClass][])(
     '%s with status %p is %s',
     (variant, httpStatusCode, expected) => {
@@ -107,6 +111,8 @@ describe('classifyTurnError', () => {
       { activeTurnNotSteerable: { turnKind: 'review' } },
     ],
     ['an unknown object variant', { futureFailure: { httpStatusCode: 401 } }],
+    ['an HTTP variant without its status field', { httpConnectionFailed: {} }],
+    ['an HTTP variant with a string status', { httpConnectionFailed: { httpStatusCode: '503' } }],
     ['null', null],
   ])('%s is unknown', (_label, info) => {
     expect(classifyTurnError(info, undefined).failureClass).toBe('unknown');
@@ -131,5 +137,11 @@ describe('classifyTurnError', () => {
     expect(classifyTurnError('usageLimitExceeded', undefined)).toEqual({
       failureClass: 'quota_exhausted',
     });
+  });
+
+  test('a spend-limit stop has no reset time, even with a full usage window', () => {
+    expect(
+      classifyTurnError('apiKeySpendLimitExceeded', snapshot({ usedPercent: 100, resetsAt: 1 }))
+    ).toEqual({ failureClass: 'quota_exhausted' });
   });
 });

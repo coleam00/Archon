@@ -16,15 +16,15 @@ import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
-import { kindedPackBinding } from './schemas/pack-bindings';
+import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { resolvedBodyNodes } from './graph-plan';
-import { fanOutBlocks, stageNodes } from './pack-graph-nodes';
+import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
+import { triggerFileReportSchema } from './schemas/run-metadata';
 import {
-  nodeDisplaySchema,
   outcomeDisplaySchema,
   outcomeWords,
   stageDisplay,
@@ -41,28 +41,6 @@ import {
   type WorkflowWithSource,
 } from './schemas/workflow';
 import { packDirectory, splitInstalledPackKey, type WorkflowSourceRoots } from './workflow-source';
-
-const packGraphNodeSchema = z.object({
-  /** The id the engine runs the node under: `<include>__<id>` for an included node. */
-  id: z.string(),
-  kind: z.string(),
-  dependsOn: z.array(z.string()),
-  /**
-   * The loop group whose body the node is in, by that group's id here; null at the top of
-   * the stage. A body node's `id` and `dependsOn` are step names, `<group>.<body id>`, the
-   * names its runs are recorded under.
-   */
-  loopGroup: z.string().nullable(),
-  /** The include blocks the node came from, outermost first; empty when the stage authored it. */
-  blocks: z.array(z.object({ include: z.string(), workflow: z.string() })),
-  /**
-   * An `include:` with `fan_out:` stays one node, because its width is known only at run
-   * time; `workflow` names its body in the graph's `fanOutBlocks`. Null for any other node.
-   */
-  fanOut: z.object({ workflow: z.string() }).nullable(),
-  /** The node's `display:`, an included node's as its included workflow authored it. */
-  display: nodeDisplaySchema.optional(),
-});
 
 const packGraphStageSchema = z.object({
   name: z.string(),
@@ -166,8 +144,8 @@ const installedSourceSchema = z.object({
   file: z.string(),
   sourceInstanceId: z.string(),
   /**
-   * What the check a run gets before it starts finds wrong with the file. Non-empty means
-   * a run of `from.stage` on an item is refused before it starts, so the arrow starts nothing.
+   * What `trigger check` finds wrong with the file. Non-empty means the arrow's own starts
+   * are refused, or never made, until the file is fixed; nothing else is.
    */
   problems: z.array(z.string()),
 });
@@ -302,6 +280,12 @@ export const packGraphSchema = z.object({
   discoveryErrors: z.array(
     z.object({ filename: z.string(), workflowName: z.string().nullable(), error: z.string() })
   ),
+  /**
+   * The trigger files with `on` in this install that do not read and may be about the pack:
+   * each names one of its workflows loosely, or names none a reader can tell. Such a file
+   * draws no arrow and starts nothing, so a non-empty list means `arrows` may be incomplete.
+   */
+  unreadTriggerFiles: z.array(triggerFileReportSchema),
 });
 
 export type PackGraph = z.infer<typeof packGraphSchema>;
@@ -615,8 +599,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
     }
     const stage = stageName(kinded.binding.run_ended.workflow);
     const to = stageName(kinded.binding.workflow);
-    const { outcome, linked } = kinded.binding.run_ended;
-    return (typeof outcome === 'string' ? [outcome] : outcome).map(value => ({
+    const { linked } = kinded.binding.run_ended;
+    return runEndedOutcomes(kinded.binding.run_ended).map(value => ({
       binding: { binding: id, problems: [...problems] },
       from: { stage, outcome: value },
       to,
@@ -689,7 +673,7 @@ function graphStage(
   stage: Stage,
   started: ReadonlySet<string>,
   startedOnItem: ReadonlySet<string>,
-  flow: { entries: ReadonlySet<string>; arrows: readonly PackGraphArrow[] }
+  flow: { entries: ReadonlySet<string>; inFlow: ReadonlySet<string> }
 ): PackGraph['stages'][number] {
   const declared = declaredOutcome(stage);
   let outcome: PackGraph['stages'][number]['outcome'] = null;
@@ -715,9 +699,7 @@ function graphStage(
     workflow: stage.pack?.workflow ?? stage.name,
     entry: flow.entries.has(stage.name),
     roles: stageRoles(stage.nodes),
-    inFlow:
-      flow.entries.has(stage.name) ||
-      flow.arrows.some(arrow => arrow.from.stage === stage.name || arrow.to === stage.name),
+    inFlow: flow.inFlow.has(stage.name),
     returns: stage.returns ?? null,
     outcome,
     observes: observesItem(stage),
@@ -787,6 +769,7 @@ export function buildPackGraph(
   | 'settings'
   | 'settingsFile'
   | 'capacity'
+  | 'unreadTriggerFiles'
 > {
   const arrows = graphArrows(input);
   // Only an outcome arrow starts something for an outcome; an asks arrow starts on answers.
@@ -796,7 +779,10 @@ export function buildPackGraph(
   const startedOnItem = itemStepStarts(
     input.installed.filter(entry => entry.problems.length === 0)
   );
-  const flow = { entries: new Set(entryStages(input)), arrows };
+  const entries = entryStages(input);
+  // Work reaches a stage as an entry or along an arrow.
+  const inFlow = new Set([...entries, ...arrows.flatMap(arrow => [arrow.from.stage, arrow.to])]);
+  const flow = { entries: new Set(entries), inFlow };
   const staged = inFlowOrder(input, arrows).map(stage =>
     graphStage(stage, started, startedOnItem, flow)
   );

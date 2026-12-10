@@ -1,5 +1,5 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -287,11 +287,33 @@ test.each(['', 'unknown/repo', '@cwd/unknown', '_folder/unknown', 'not a key'])(
   }
 );
 
-test('refuses ambiguous names', async () => {
+test('refuses ambiguous names, naming both ids', async () => {
   const result = await invoke({ project: repo.name }, [repo, { ...repo, id: 'duplicate' }]);
   expect(result.exitCode).toBe(1);
   expect(result.output).toContain('matches 2 codebases');
+  expect(result.output).toContain(repo.id);
+  expect(result.output).toContain('duplicate');
   expect(result.run).not.toHaveBeenCalled();
+});
+
+describe('with acme/web and web-tools registered', () => {
+  const acmeWeb = { ...repo, id: 'acme-web-id', name: 'acme/web' };
+  const webTools = { ...repo, id: 'web-tools-id', name: 'web-tools' };
+
+  test('a part of a name is not registered and launches nothing', async () => {
+    const result = await invoke({ project: 'web' }, [acmeWeb, webTools]);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('is not registered');
+    expect(result.run).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['acme/web', 'acme-web-id'],
+    ['web-tools', 'web-tools-id'],
+  ])('%s selects its own project', async (project, id) => {
+    const result = await invoke({ project }, [acmeWeb, webTools]);
+    expect(result.run.mock.calls[0]?.[4]?.codebaseId).toBe(id);
+  });
 });
 
 test('refuses folder project selection', async () => {
@@ -492,28 +514,33 @@ test('without a workflow name, --supersedes starts the run from its record', asy
     adoptRunId: undefined,
     fromBranch: undefined,
     recordedInputs: { note: "it's $x" },
+    configFromRun: failedRun({}).id,
   });
 });
 
-test('without a workflow name, --supersedes passes a recorded number or boolean as its text', async () => {
+test('without a workflow name, --supersedes passes a recorded number or boolean unchanged', async () => {
   const result = await restart(runInputsMetadata({ count: 12, enabled: true, note: 'x' }));
   expect(result.exitCode, result.output).toBe(0);
   expect(result.run.mock.calls[0]?.[4]?.recordedInputs).toEqual({
-    count: '12',
-    enabled: 'true',
+    count: 12,
+    enabled: true,
     note: 'x',
   });
 });
 
-test('without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item', async () => {
-  const result = await restart(handoff('continue'));
-  expect(result.exitCode, result.output).toBe(0);
-  expect(result.run.mock.calls[0]?.[4]).toMatchObject({
-    adoptRunId: 'landed-run',
-    supersedesRunId: undefined,
-    item: 'item-7',
-  });
-});
+test.each([false, true])(
+  'without a workflow name, a continue hand-off restarts as adoption of the hand-off run on the same item (detach: %p)',
+  async detach => {
+    const result = await restart(handoff('continue'), { detach });
+    expect(result.exitCode, result.output).toBe(0);
+    expect(result.run.mock.calls[0]?.[4]).toMatchObject({
+      adoptRunId: 'landed-run',
+      supersedesRunId: undefined,
+      item: 'item-7',
+      configFromRun: failedRun({}).id,
+    });
+  }
+);
 
 test('without a workflow name, a copy hand-off restarts on a fresh worktree at its commit', async () => {
   const result = await restart(handoff('copy'));
@@ -524,12 +551,30 @@ test('without a workflow name, a copy hand-off restarts on a fresh worktree at i
   });
 });
 
+test('without a workflow name, --supersedes --detach starts the same run from its record', async () => {
+  const result = await restart({ inputs: { note: 'x' } }, { detach: true });
+  expect(result.exitCode, result.output).toBe(0);
+  const call = result.run.mock.calls[0];
+  expect(call?.slice(1, 4)).toEqual(['/launch', '@probe', 'the message']);
+  expect(call?.[4]).toMatchObject({
+    detach: true,
+    restartOf: failedRun({}).id,
+    supersedesRunId: failedRun({}).id,
+    recordedInputs: { note: 'x' },
+  });
+});
+
 test.each([
   ['input', ['note=other']],
-  ['detach', true],
-])('without a workflow name, --supersedes refuses --%s', async (flag, value) => {
-  const result = await restart({}, { [flag]: value });
-  expect(result.exitCode).toBe(1);
-  expect(result.output).toContain(`--${flag}`);
-  expect(result.run).not.toHaveBeenCalled();
+  ['input-file', ['note=inputs.txt']],
+  ['workflow-source', '/elsewhere'],
+  ['adopt', 'landed-run'],
+  ['from', 'a'.repeat(40)],
+  ['from-branch', 'feature'],
+])('without a workflow name, --supersedes refuses --%s, detached or not', async (flag, value) => {
+  for (const detach of [false, true]) {
+    const result = await restart({}, { [flag]: value, detach });
+    expect(result.exitCode).toBe(1);
+    expect(result.run).not.toHaveBeenCalled();
+  }
 });

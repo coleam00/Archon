@@ -7,27 +7,34 @@ import {
 } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
-  buildAiProfile,
+  buildBaseAiProfile,
+  UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from '@archon/workflows/base-ai-profile';
+import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
+import {
   isLiteralSpec,
   isTierName,
+  resolveInstallModel,
   resolveModelSpec,
   resolveTierWithFallback,
   resolvePresetEffort,
+  tierResolutionMessage,
+  TierResolutionError,
   type ModelAliasPreset,
+  type ResolvedAiProfile,
   type TierName,
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
-import { deliverCredential } from '../credentials/delivery';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
-import {
-  ConnectedCredentialUnavailableError,
-  type CredentialFailure,
-} from '../credentials/unavailable-error';
+import { consumesStoredCredential, withUserCredentials } from '@archon/provider-contract';
+import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
+import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { providerRotationSaver } from '../db/user-provider-key-store';
+import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
@@ -71,7 +78,7 @@ interface ResolvedModelRequest {
 }
 
 export function resolveModelRequest(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   modelRef: string,
   fallbackProvider: string
 ): ResolvedModelRequest {
@@ -86,6 +93,8 @@ export function resolveModelRequest(
   return { provider: spec.provider, model: spec.model, preset: spec };
 }
 
+type ChatAiPrefs = UserAiPrefs & Pick<UserAiPrefsLayer, 'unusableDefault'>;
+
 /**
  * Resolve the model request for the MAIN chat turn (#1998).
  *
@@ -94,10 +103,12 @@ export function resolveModelRequest(
  *      `default_provider` matches the effective provider (a stale pin must
  *      never ride a different provider). Routed through resolveModelRequest so
  *      `@alias` and tier refs keep working; an unresolvable ref (e.g. deleted
- *      alias) degrades to the tier path with a warning instead of failing chat.
+ *      alias) throws `UserAiPrefsError`, since another model is not the one pinned,
+ *      and so does a pin whose stored default cannot be used.
  *   2. tier `large` from CONFIGURED tiers (user > repo > global).
  *   3. install `assistants.<p>.model` — outranks the BUILT-IN tier default
- *      only, never a configured tier ('inherit' means "SDK default", skip).
+ *      only, never a configured tier ('inherit' means "SDK default", skip). A tier or
+ *      `@alias` there resolves as it does for a workflow node (`resolveInstallModel`).
  *   4. built-in tier default.
  *
  * Title generation is NOT routed through this — it keeps the `small` tier.
@@ -105,25 +116,29 @@ export function resolveModelRequest(
  * to the previous `resolveModelRequest(aiProfile, 'large', provider)` call.
  */
 export function resolveChatModelRequest(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   configuredProviderKey: string,
-  userAiPrefs: UserAiPrefs,
+  userAiPrefs: ChatAiPrefs,
   config: Pick<MergedConfig, 'assistants' | 'tiers'>
 ): ResolvedModelRequest {
+  if (userAiPrefs.defaultModel !== undefined && userAiPrefs.unusableDefault) {
+    throw userAiPrefs.unusableDefault;
+  }
   if (
     userAiPrefs.defaultModel !== undefined &&
     userAiPrefs.defaultProvider === configuredProviderKey
   ) {
     try {
       return resolveModelRequest(aiProfile, userAiPrefs.defaultModel, configuredProviderKey);
-    } catch (err) {
-      getLog().warn(
-        { err: err as Error, defaultModel: userAiPrefs.defaultModel },
-        'orchestrator.user_default_model_invalid'
+    } catch {
+      // The resolution error names the pin, and a cause is logged.
+      throw new UserAiPrefsError(
+        'default provider or model',
+        new Error('The stored default model does not resolve')
       );
     }
   }
-  const request = resolveModelRequest(aiProfile, 'large', configuredProviderKey);
+  const request = resolveTierRequestFor(aiProfile, 'large', configuredProviderKey, 'chat');
   if (request.matchedTier === undefined) return request;
 
   const tierConfigured =
@@ -133,9 +148,32 @@ export function resolveChatModelRequest(
 
   const installModel = config.assistants[request.provider]?.model;
   if (typeof installModel === 'string' && installModel !== '' && installModel !== 'inherit') {
-    return { ...request, model: installModel };
+    const install = resolveInstallModel(aiProfile, request.provider, installModel);
+    return install.preset ? install : { ...request, model: install.model };
   }
   return request;
+}
+
+/**
+ * Resolve `tier` for one chat-side use. When no tier resolves, the
+ * TierResolutionError names the use and the tier it needs (`large` for chat,
+ * `small` for titles) and where to set it. Tiers stay the one contract chat
+ * resolves through (#3007): a missing tier is never filled from `assistants.<p>.model`.
+ */
+function resolveTierRequestFor(
+  aiProfile: ResolvedAiProfile,
+  tier: TierName,
+  provider: string,
+  purpose: string
+): ResolvedModelRequest {
+  try {
+    return resolveModelRequest(aiProfile, tier, provider);
+  } catch (err) {
+    if (!(err instanceof TierResolutionError)) throw err;
+    throw new TierResolutionError(
+      tierResolutionMessage(tier, aiProfile.defaultProvider ?? provider, purpose)
+    );
+  }
 }
 
 /** A resolved title-generation request: which provider to call, with fully resolved options. */
@@ -149,12 +187,17 @@ export interface TitleRequest {
  * the caller passes one.
  */
 export function titleRequestOptions(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   providerKey: string,
   config: Pick<MergedConfig, 'assistants'>,
   env?: Record<string, string>
 ): TitleRequest {
-  const titleRequest = resolveModelRequest(aiProfile, 'small', providerKey);
+  const titleRequest = resolveTierRequestFor(
+    aiProfile,
+    'small',
+    providerKey,
+    'conversation titles'
+  );
   const options: SendQueryOptions = {
     model: titleRequest.model,
     assistantConfig: { ...(config.assistants[titleRequest.provider] ?? {}) },
@@ -164,6 +207,21 @@ export function titleRequestOptions(
     applyPresetToRequestOptions(titleRequest.provider, titleRequest.preset, options);
   }
   return { provider: titleRequest.provider, options };
+}
+
+/**
+ * A chat turn's title request; undefined when the `small` tier needs preferences that cannot
+ * be used. The turn's own model already resolved, so the title is skipped, not the reply.
+ */
+function usableTitleRequest(
+  ...args: Parameters<typeof titleRequestOptions>
+): TitleRequest | undefined {
+  try {
+    return titleRequestOptions(...args);
+  } catch (err) {
+    if (err instanceof UserAiPrefsError) return undefined;
+    throw err;
+  }
 }
 
 /**
@@ -178,38 +236,25 @@ export function titleRequestOptions(
  * already-loaded config and profile instead; both paths build options through
  * `titleRequestOptions`.
  *
- * NEVER THROWS — degrades to `{ provider: fallbackProvider, options: {} }`
- * (the legacy behavior) so fire-and-forget callers stay safe.
+ * NEVER THROWS, so fire-and-forget callers stay safe. Returns undefined when the user's
+ * AI preferences cannot be used: the title is skipped, not generated on another model. Any
+ * other failure degrades to `{ provider: fallbackProvider, options: {} }`.
  */
 export async function resolveTitleRequest(
   fallbackProvider: string,
   userId?: string,
   repoPath?: string
-): Promise<TitleRequest> {
+): Promise<TitleRequest | undefined> {
   try {
     const config = await loadConfig(repoPath);
-    const userAiPrefs = userId ? await resolveUserAiPrefsForChat(userId) : {};
-    let configuredProviderKey = userAiPrefs.defaultProvider ?? fallbackProvider;
-    let aiProfile: ReturnType<typeof buildAiProfile>;
-    try {
-      aiProfile = buildAiProfile(configuredProviderKey, {
-        repoTiers: config.tiers,
-        repoAliases: config.aliases,
-        userTiers: userAiPrefs.tiers,
-        userAliases: userAiPrefs.aliases,
-      });
-    } catch (profileErr) {
-      // Structurally invalid STORED prefs must not break title generation —
-      // degrade to config-only (mirrors prepareChatTurnRequest).
-      getLog().warn({ err: profileErr as Error, userId }, 'orchestrator.title_prefs_invalid');
-      configuredProviderKey = fallbackProvider;
-      aiProfile = buildAiProfile(configuredProviderKey, {
-        repoTiers: config.tiers,
-        repoAliases: config.aliases,
-      });
-    }
+    const { configuredProviderKey, aiProfile } = await resolveChatProfile(
+      userId,
+      fallbackProvider,
+      config
+    );
     return titleRequestOptions(aiProfile, configuredProviderKey, config);
   } catch (err) {
+    if (err instanceof UserAiPrefsError) return undefined;
     getLog().warn(
       { err: err as Error, fallbackProvider },
       'orchestrator.title_request_resolve_failed'
@@ -218,62 +263,55 @@ export async function resolveTitleRequest(
   }
 }
 
-/**
- * Resolve the per-user AI-provider credential env for a direct-chat turn
- * (Phase 2). Every usable connected credential is delivered as env, the ChatGPT
- * subscription included, so chat and workflows authenticate the same way.
- *
- * A connected credential that cannot be used is returned in `failed`, keyed by
- * vendor, with a reason that is safe to show. The caller refuses a turn whose own
- * vendor failed: running it would authenticate with the host's login instead of
- * the user's. Throws when the user's credentials cannot be listed, for the same
- * reason.
- */
-export async function resolveUserProviderEnvForChat(userId: string): Promise<{
-  env: Record<string, string>;
-  failed: Map<string, CredentialFailure>;
-  credentials: UserProviderCredential[];
-}> {
-  const env: Record<string, string> = {};
-  const failed = new Map<string, CredentialFailure>();
-  const credentials = await resolveUserProviderCredentials(userId);
-  for (const { provider, vendor, stored } of credentials) {
-    if (stored.state === 'usable') {
-      try {
-        Object.assign(env, deliverCredential(provider, stored.credential).env);
-      } catch (err) {
-        getLog().error(
-          { err: err as Error, userId, provider },
-          'orchestrator.provider_creds_deliver_failed'
-        );
-        failed.set(vendor, { reason: (err as Error).message, retryable: false });
-      }
-    } else if (stored.state !== 'not_connected') {
-      // `not_connected` here means the row was deleted after the listing: the user has
-      // no credential for this vendor, so the host login is theirs to use, as before.
-      failed.set(vendor, {
-        reason: stored.evidence,
-        retryable: stored.state === 'check_failed',
-      });
-    }
-  }
-  return { env, failed, credentials };
-}
+const NO_CREDENTIAL: CredentialDelivery = { providers: {}, protectedValues: [] };
 
 /**
- * Resolve the user's personal AI prefs (tiers / aliases / default assistant)
- * for a direct-chat turn (Phase 3). Folded into `buildAiProfile` as the
- * highest-precedence layer.
+ * Deliver the user's credential for the turn's own vendor, by the rule workflow preflight
+ * uses: the vendor is the provider's `vendorFor(model)`, and a stored credential the
+ * provider does not consume is not delivered. With nothing delivered the turn runs on
+ * the host's login, as a workflow node does. Other vendors' credentials are never
+ * delivered, so one of them being broken cannot stop the turn.
  *
- * NEVER THROWS — returns `{}` on any failure so model resolution falls back
- * to install-wide config exactly as before.
+ * Throws `ConnectedCredentialUnavailableError` when the turn's vendor has a connected
+ * credential that cannot be used: running it would authenticate with the host's login
+ * instead of the user's.
  */
-export async function resolveUserAiPrefsForChat(userId: string): Promise<UserAiPrefs> {
+function deliverChatCredential(
+  userId: string,
+  credentials: readonly UserProviderCredential[],
+  provider: string,
+  model: string | undefined
+): CredentialDelivery {
+  // An unregistered provider fails where it is used; the credential check must not mask it.
+  if (!isRegisteredProvider(provider)) return NO_CREDENTIAL;
+  const spec = getRegistration(provider).credentials;
+  // A dynamic catalog or an unparsed Pi model has no static vendor and consumes no
+  // stored credential, as in workflow preflight.
+  const vendor = spec.vendorFor(model);
+  if (vendor === undefined) return NO_CREDENTIAL;
+  const record = credentials.find(entry => entry.vendor === vendor);
+  // `not_connected` here means the row was deleted after the listing.
+  if (!record || record.stored.state === 'not_connected') return NO_CREDENTIAL;
+  const { stored } = record;
+  if (stored.state !== 'usable') {
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: stored.evidence,
+      retryable: stored.state === 'check_failed',
+    });
+  }
+  if (!consumesStoredCredential(spec, vendor, stored.credential.kind)) return NO_CREDENTIAL;
   try {
-    return await getUserAiPrefs(userId);
+    const delivered = [{ provider: record.provider, cred: stored.credential }];
+    return deliverUserCredentials(delivered, [provider], providerRotationSaver(userId, delivered));
   } catch (err) {
-    getLog().warn({ err: err as Error, userId }, 'orchestrator.user_ai_prefs_resolve_failed');
-    return {};
+    getLog().error(
+      { err: err as Error, userId, provider: record.provider },
+      'orchestrator.provider_creds_deliver_failed'
+    );
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: (err as Error).message,
+      retryable: false,
+    });
   }
 }
 
@@ -290,8 +328,8 @@ interface ChatTurnRequestInput {
   conversation: Conversation;
   message: string;
   trimmedMessage: string;
-  /** The message sender, when the adapter resolved one. */
-  userId: string | undefined;
+  /** The message sender; undefined when the message names no user. */
+  senderUserId: string | undefined;
   codebases: readonly Codebase[];
   workflows: readonly ResolvedWorkflow[];
   config: MergedConfig;
@@ -312,7 +350,8 @@ export interface ChatTurnRequest {
 /**
  * Resolve the provider, model, env and system prompt for one direct-chat turn, and start
  * title generation for an untitled conversation. Throws `ConnectedCredentialUnavailableError`
- * when the turn's vendor has a connected credential that cannot be used.
+ * when the turn's vendor has a connected credential that cannot be used, and
+ * `UserAiPrefsError` when the user's stored AI preferences cannot be used.
  */
 export async function prepareChatTurnRequest(
   input: ChatTurnRequestInput
@@ -323,22 +362,18 @@ export async function prepareChatTurnRequest(
     conversation,
     message,
     trimmedMessage,
-    userId,
+    senderUserId,
     codebases,
     workflows,
     config,
     cwd,
   } = input;
-  const executionUserId = resolveChatExecutionUser(userId, conversation, conversationId);
-  // Per-user AI prefs (Phase 3): the user's tiers/aliases/default-assistant
-  // override install config (highest precedence). `{}` (no identity, no row,
-  // or DB failure) keeps config-only behavior byte-for-byte.
-  const userAiPrefs = executionUserId ? await resolveUserAiPrefsForChat(executionUserId) : {};
-  const { configuredProviderKey, aiProfile } = resolveChatProfile(
-    userAiPrefs,
+  const executionUserId = resolveChatExecutionUser(senderUserId, conversation, conversationId);
+  // The user's tiers, aliases and default assistant override install config.
+  const { userAiPrefs, configuredProviderKey, aiProfile } = await resolveChatProfile(
+    executionUserId,
     conversation.ai_assistant_type,
-    config,
-    executionUserId
+    config
   );
   // Main chat model: per-user default_model > configured `large` tier >
   // install assistants.<p>.model > built-in tier default (#1998).
@@ -349,124 +384,113 @@ export async function prepareChatTurnRequest(
   await reportTierFallback(platform, conversationId, conversation.id, chatRequest);
   const providerKey = chatRequest.provider;
   const dbEnvVars = await loadChatCodebaseEnv(conversation.codebase_id);
-  // Per-user AI-provider credentials (Phase 2), delivered as env. Merged LAST
-  // so a connected user's keys win over file/db env. No-op when the feature is
-  // disabled or no execution identity resolved (sender, else creator).
-  //
-  // A request whose vendor has a connected credential that failed must not run: it
-  // would authenticate with the host's login. A provider whose credentials have no
-  // static vendor for the model (OpenCode, an unparsed Pi model) consumes no stored
-  // credential, so it is not checked, as in workflow preflight.
+  // Per-user AI-provider credentials (Phase 2): env for Claude and Codex, merged LAST so
+  // a connected user's keys win over file/db env, and request data for Pi. No-op when no execution
+  // identity resolved (sender, else creator). The full list also feeds the
+  // title call, which selects its own vendor. Throws when the list cannot be read:
+  // without it the turn cannot tell whether the user has a credential of their own.
+  const credentials = executionUserId
+    ? await resolveUserProviderCredentials(executionUserId)
+    : undefined;
   const delivery =
-    isPerUserProviderKeysEnabled() && executionUserId
-      ? await resolveUserProviderEnvForChat(executionUserId)
-      : { env: {}, failed: new Map<string, CredentialFailure>(), credentials: undefined };
-  refuseFailedChatCredential(providerKey, chatRequest.model, delivery.failed);
-  const userProviderEnv: Record<string, string> = delivery.env;
-  const protectedEnvKeys = Object.keys(userProviderEnv);
-  const effectiveEnv = { ...(config.envVars ?? {}), ...dbEnvVars, ...userProviderEnv };
-
+    credentials && executionUserId
+      ? deliverChatCredential(executionUserId, credentials, providerKey, chatRequest.model)
+      : NO_CREDENTIAL;
+  const baseEnv = { ...(config.envVars ?? {}), ...dbEnvVars };
   const caps = getProviderCapabilities(providerKey);
-  // Warn if provider doesn't support env injection but env vars are configured
-  if (Object.keys(effectiveEnv).length > 0) {
-    if (!caps.envInjection) {
-      getLog().warn(
-        { provider: providerKey, envVarCount: Object.keys(effectiveEnv).length },
-        'orchestrator.unsupported_env_injection'
-      );
-    }
-  }
-
   const systemAppend = await buildOrchestratorSystemAppend(
     conversation,
     codebases,
     workflows,
     caps.nativeTools ? 'tools' : 'cli'
   );
-  const requestOptions: SendQueryOptions = {
-    assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
-    env: Object.keys(effectiveEnv).length > 0 ? effectiveEnv : undefined,
-    protectedEnvKeys: protectedEnvKeys.length > 0 ? protectedEnvKeys : undefined,
-    userCredentialEnvKeys: Object.keys(userProviderEnv),
-    model: chatRequest.model,
-    appendSystemPrompt: systemAppend,
-    abortSignal: input.abortSignal,
-  };
+  const requestOptions: SendQueryOptions = withUserCredentials(
+    {
+      assistantConfig: { ...(config.assistants[providerKey] ?? {}) },
+      env: Object.keys(baseEnv).length > 0 ? baseEnv : undefined,
+      model: chatRequest.model,
+      appendSystemPrompt: systemAppend,
+      abortSignal: input.abortSignal,
+    },
+    delivery.providers[providerKey]
+  );
+  // Warn if provider doesn't support env injection but env vars are configured
+  const envVarCount = Object.keys(requestOptions.env ?? {}).length;
+  if (envVarCount > 0 && !caps.envInjection) {
+    getLog().warn({ provider: providerKey, envVarCount }, 'orchestrator.unsupported_env_injection');
+  }
   if (chatRequest.preset) {
     applyPresetToRequestOptions(providerKey, chatRequest.preset, requestOptions);
   }
 
-  if (!conversation.title && !trimmedMessage.startsWith('/')) {
+  const titleRequest =
+    !conversation.title && !trimmedMessage.startsWith('/')
+      ? usableTitleRequest(aiProfile, configuredProviderKey, config, {
+          ...(config.envVars ?? {}),
+          ...dbEnvVars,
+        })
+      : undefined;
+  if (titleRequest) {
     void generateTitleForUser(
       conversation.id,
       message,
-      titleRequestOptions(aiProfile, configuredProviderKey, config, {
-        ...(config.envVars ?? {}),
-        ...dbEnvVars,
-      }),
+      titleRequest,
       cwd,
       executionUserId,
       undefined,
-      delivery.credentials
+      credentials
     );
   }
   return { providerKey, requestOptions, caps };
 }
 
 function resolveChatExecutionUser(
-  userId: string | undefined,
+  senderUserId: string | undefined,
   conversation: Conversation,
   conversationId: string
 ): string | undefined {
+  if (senderUserId) return senderUserId;
   // Execution identity: the message sender when the adapter resolved one,
   // else the conversation creator (solo installs / legacy rows / surfaces
   // without auth). Sender-first mirrors the workflow executor, which
   // resolves prefs from the run starter — without it, a multi-user thread
   // would execute every turn on the creator's credentials (#1976).
-  const executionUserId = userId ?? conversation.user_id ?? undefined;
-  if (!userId && conversation.user_id && isPerUserProviderKeysEnabled()) {
-    // No sender identity arrived with this turn while per-user credentials
-    // are active — the turn executes (and bills) as the conversation
-    // CREATOR. Distinguishes a degraded auth resolution from the normal
-    // solo-install path (where per-user keys are off and this stays silent).
+  if (conversation.user_id) {
+    // No sender identity arrived with this turn — it executes (and bills)
+    // with the conversation CREATOR's credentials.
     getLog().warn(
       { conversationId, fallbackUserId: conversation.user_id },
       'orchestrator.execution_identity_creator_fallback'
     );
   }
-  return executionUserId;
+  return conversation.user_id ?? undefined;
 }
 
-function resolveChatProfile(
-  userAiPrefs: UserAiPrefs,
+/**
+ * The profile a chat turn or title resolves through. Both always need the user's
+ * preferences (the default provider and a tier), so preferences that cannot be used throw.
+ */
+async function resolveChatProfile(
+  userId: string | undefined,
   fallbackProvider: string,
-  config: MergedConfig,
-  executionUserId: string | undefined
-): { configuredProviderKey: string; aiProfile: ReturnType<typeof buildAiProfile> } {
-  let configuredProviderKey = userAiPrefs.defaultProvider ?? fallbackProvider;
-  let aiProfile: ReturnType<typeof buildAiProfile>;
-  try {
-    aiProfile = buildAiProfile(configuredProviderKey, {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
-      userTiers: userAiPrefs.tiers,
-      userAliases: userAiPrefs.aliases,
-    });
-  } catch (profileErr) {
-    // Structurally invalid STORED prefs (corrupt DB row) must not break the
-    // user's chat — degrade to config-only. A broken config layer still
-    // fails fast: the rebuild rethrows the same error.
-    getLog().error(
-      { err: profileErr as Error, userId: executionUserId },
-      'orchestrator.user_ai_prefs_profile_invalid'
-    );
-    configuredProviderKey = fallbackProvider;
-    aiProfile = buildAiProfile(configuredProviderKey, {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
-    });
-  }
-  return { configuredProviderKey, aiProfile };
+  config: MergedConfig
+): Promise<{
+  userAiPrefs: ChatAiPrefs;
+  configuredProviderKey: string;
+  aiProfile: ResolvedAiProfile;
+}> {
+  const userAiPrefs = await loadUserAiPrefs({ getUserAiPrefs: requireUserAiPrefs }, userId);
+  if (userAiPrefs instanceof UserAiPrefsError) throw userAiPrefs;
+  const aiProfile = buildBaseAiProfile(userAiPrefs, {
+    assistant: fallbackProvider,
+    tiers: config.tiers,
+    aliases: config.aliases,
+  });
+  return {
+    userAiPrefs,
+    configuredProviderKey: aiProfile.defaultProvider ?? fallbackProvider,
+    aiProfile,
+  };
 }
 
 async function reportTierFallback(
@@ -524,18 +548,4 @@ async function loadChatCodebaseEnv(codebaseId: string | null): Promise<Record<st
     }
   }
   return dbEnvVars;
-}
-
-function refuseFailedChatCredential(
-  provider: string,
-  model: string | undefined,
-  failed: ReadonlyMap<string, CredentialFailure>
-): void {
-  // An unregistered provider fails where it is used; the credential check must not mask it.
-  if (failed.size === 0 || !isRegisteredProvider(provider)) return;
-  const vendor = getRegistration(provider).credentials.vendorFor(model);
-  const failure = vendor !== undefined ? failed.get(vendor) : undefined;
-  if (vendor !== undefined && failure !== undefined) {
-    throw new ConnectedCredentialUnavailableError(vendor, failure);
-  }
 }

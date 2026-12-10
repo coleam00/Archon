@@ -5,7 +5,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, afterAll, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { SSEStreamingApi } from 'hono/streaming';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
@@ -44,7 +44,7 @@ mock.module('../auth', () => ({
   isWebAuthEnabled: () => false,
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => apiGateEnabled,
-  isConversationOwnershipEnforced: () => ownershipEnforced,
+  installHasDistinctUsers: () => ownershipEnforced,
 }));
 
 // `X-Archon-User: alice` resolves to `user-alice`. `usersDown` simulates the
@@ -53,10 +53,11 @@ let usersDown = false;
 let identityCalls = 0;
 let firstIdentityLookupFails = false;
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mock(async (_platform: string, platformUserId: string) => {
     identityCalls++;
     if (firstIdentityLookupFails && identityCalls === 1) throw new Error('transient failure');
-    if (usersDown) throw new Error('connection refused');
+    if (usersDown) throw new Error('connection refused: private-detail');
     return {
       id: `user-${platformUserId}`,
       display_name: null,
@@ -163,7 +164,12 @@ mock.module('@archon/core/db/workflows', () => ({
   isRunTranscriptConversation: mockIsRunTranscriptConversation,
 }));
 
-const mockHandleMessage = mock(async (..._args: unknown[]) => {});
+// A dispatch that starts its run, so a run launch gets its answer.
+const mockHandleMessage = mock(
+  async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
+    context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+  }
+);
 const mockAddMessage = mock(async (..._args: unknown[]) => ({ id: 'msg-1' }));
 const mockListMessages = mock(async () => []);
 
@@ -192,21 +198,24 @@ mock.module('@archon/core', () => ({
   createLogger: noopLogger,
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => path,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
   createLogger: noopLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   getArchonHome: () => mockArchonHome,
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    `/tmp/.archon/workspaces/${owner}/${repo}/artifacts/runs/${runId}`,
 }));
 
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -224,11 +233,14 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
@@ -255,7 +267,6 @@ const mockCancel = mock((_conversationId: string) => false);
 function makeApp(): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const webAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
     registerStream: mock(() => {}),
@@ -585,23 +596,18 @@ describe('conversation list', () => {
   const list = (user?: string, query = '') =>
     makeApp().request(`/api/conversations${query}`, { headers: headersFor(user) });
 
-  test('an enforced install lists only the caller-owned conversations', async () => {
-    ownershipEnforced = true;
-    expect((await list('alice')).status).toBe(200);
-    expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
-      kind: 'owner',
-      userId: 'user-alice',
-    });
-  });
-
-  test('`mine=false` cannot widen an enforced list', async () => {
-    ownershipEnforced = true;
-    expect((await list('alice', '?mine=false')).status).toBe(200);
-    expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
-      kind: 'owner',
-      userId: 'user-alice',
-    });
-  });
+  // `mine=false` cannot widen it, and `mine=true` also narrows chat and forge rows to the caller.
+  test.each(['', '?mine=false', '?mine=true'])(
+    'an enforced install lists only the caller-owned conversations: %p',
+    async query => {
+      ownershipEnforced = true;
+      expect((await list('alice', query)).status).toBe(200);
+      expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
+        kind: 'owner',
+        userId: 'user-alice',
+      });
+    }
+  );
 
   test('an unresolved identity is 401, never the whole install', async () => {
     ownershipEnforced = true;
@@ -626,21 +632,6 @@ describe('conversation list', () => {
   test('off enforcement, `mine=true` narrows every platform to a resolved identity', async () => {
     expect((await list('alice', '?mine=true')).status).toBe(200);
     expect(mockListConversations.mock.calls[0]?.[0]).toEqual({ kind: 'all' });
-    expect(mockListConversations.mock.calls[0]?.[1]).toEqual({
-      platformType: undefined,
-      codebaseId: undefined,
-      excludeEmpty: true,
-      userId: 'user-alice',
-    });
-  });
-
-  test('on an enforced install, `mine=true` also narrows chat and forge rows to the caller', async () => {
-    ownershipEnforced = true;
-    expect((await list('alice', '?mine=true')).status).toBe(200);
-    expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
-      kind: 'owner',
-      userId: 'user-alice',
-    });
     expect(mockListConversations.mock.calls[0]?.[1]).toEqual({
       platformType: undefined,
       codebaseId: undefined,
@@ -743,6 +734,26 @@ describe('conversation identity collisions', () => {
 });
 
 describe('dispatch identity and lookup failures', () => {
+  const create = (app: OpenAPIHono, user?: string) =>
+    app.request('/api/conversations', {
+      method: 'POST',
+      headers: headersFor(user, json),
+      body: JSON.stringify({ message: 'hello' }),
+    });
+  for (const { name, call } of [...DISPATCHES, { name: 'create', call: create }]) {
+    test(`${name}: off enforcement, a failed identity lookup is a 503 that writes nothing`, async () => {
+      usersDown = true;
+      const response = await call(makeApp(), 'alice');
+      expect(response.status).toBe(503);
+      const body = await response.text();
+      expect(body).toContain('archon doctor');
+      expect(body).not.toContain('private-detail');
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+    });
+  }
+
   for (const ingress of DISPATCHES) {
     test(`${ingress.name}: a transient identity failure cannot accept an unattributed action`, async () => {
       ownershipEnforced = true;
@@ -768,14 +779,41 @@ describe('dispatch identity and lookup failures', () => {
       expectNoEffects(ingress);
     });
   }
+
+  for (const { name, call } of [...DISPATCHES, { name: 'create', call: create }]) {
+    for (const enforced of [true, false]) {
+      test(`${name}: with the whole store down the answer is the same 503 (enforced: ${enforced})`, async () => {
+        ownershipEnforced = enforced;
+        usersDown = true;
+        mockGetConversationByPlatformId.mockRejectedValueOnce(new Error('database down'));
+        const response = await call(makeApp(), 'alice');
+        expect(response.status).toBe(503);
+        const body = await response.text();
+        expect(body).toContain('archon doctor');
+        expect(body).not.toContain('private-detail');
+      });
+    }
+  }
+
+  test('cancel: a stop starts nothing, so a failed identity lookup does not refuse it', async () => {
+    usersDown = true;
+    const cancel = INGRESSES.find(i => i.name === 'cancel')!;
+    expect((await cancel.call(makeApp(), 'alice')).status).toBe(200);
+  });
 });
 
 describe('refused uploads', () => {
   // The upload directory is per conversation and shared by every request into it,
   // so a refused request must not write into it, nor delete what the owner wrote.
-  for (const route of ['send', 'workflow run'] as const) {
-    test(`${route}: a refused multipart request leaves the owner's directory untouched`, async () => {
-      ownershipEnforced = true;
+  for (const [route, refusal] of [
+    ['send', 'not the owner'],
+    ['workflow run', 'not the owner'],
+    ['send', 'failed lookup'],
+    ['workflow run', 'failed lookup'],
+  ] as const) {
+    test(`${route}: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
+      ownershipEnforced = refusal === 'not the owner';
+      usersDown = refusal === 'failed lookup';
       const home = await mkdtemp(join(tmpdir(), 'archon-ownership-uploads-'));
       mockArchonHome = home;
       const uploadDir = join(home, 'artifacts', 'uploads', PLATFORM_ID);
@@ -800,7 +838,7 @@ describe('refused uploads', () => {
             body: form,
           });
         }
-        expect(res.status).toBe(404);
+        expect(res.status).toBe(refusal === 'failed lookup' ? 503 : 404);
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(await readdir(uploadDir)).toEqual(['owner-attachment.txt']);
       } finally {

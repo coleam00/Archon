@@ -12,11 +12,7 @@ import { drainResourceStartHost } from '@archon/core/workflows/resource-start-ho
 import { getTriggersPath, readTriggerFileHosts } from '@archon/core/workflows/run-ended';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { engineChangedSinceLoad } from './engine-fingerprint';
-import { sanitizeCredentials } from '@archon/core/utils/credential-sanitizer';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 
 /**
  * The hosts a drain from this process covers, and the trigger files that did not read.
@@ -83,7 +79,7 @@ export async function drainInstallHosts(
 /**
  * The messages behind drain failures, for the operator's terminal. The store keeps only
  * the failed stage because configuration and provider errors can carry credentials, so
- * the text is redacted with the same policy as subprocess output before it is shown.
+ * the text is redacted by `redactCredentialText` before it is shown.
  * Flattens the nested `AggregateError`s the drain builds, which carry no reason of their own.
  */
 export function drainFailureReasons(errors: readonly unknown[]): string {
@@ -91,9 +87,8 @@ export function drainFailureReasons(errors: readonly unknown[]): string {
     error instanceof AggregateError
       ? error.errors.flatMap(messages)
       : [error instanceof Error ? error.message : String(error)];
-  const credentials = collectCredentialValues(process.env);
   return errors
     .flatMap(messages)
-    .map(message => sanitizeCredentials(redactCredentialValues(message, credentials)))
+    .map(message => redactCredentialText(message))
     .join('; ');
 }

@@ -1,6 +1,7 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
+import type { StoredAiPrefProblem } from '@archon/core/schemas/stored-ai-pref-problem';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -32,7 +33,7 @@ mock.module('../auth', () => ({
   isWebAuthEnabled: () => false,
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
-  isConversationOwnershipEnforced: () => false,
+  installHasDistinctUsers: () => false,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---
@@ -45,6 +46,7 @@ const mockFindOrCreateUser = mock(async (_platform: string, platformUserId: stri
   updated_at: new Date(),
 }));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
 }));
 
@@ -72,6 +74,12 @@ function applyPatch(
   return merged;
 }
 
+/** What the store reports a write removed. */
+let storeDrops: DroppedUserAiPrefs | undefined;
+
+/** What the store reports cannot be used. */
+let storeProblems: StoredAiPrefProblem[] | undefined;
+
 const mockGetPrefs = mock(async (userId: string): Promise<Prefs> => prefsByUser[userId] ?? {});
 const mockSetTiers = mock(async (userId: string, patch: Record<string, Entry | null>) => {
   const cur = prefsByUser[userId] ?? {};
@@ -80,6 +88,7 @@ const mockSetTiers = mock(async (userId: string, patch: Record<string, Entry | n
     ...cur,
     ...(Object.keys(tiers).length ? { tiers } : { tiers: undefined }),
   };
+  return storeDrops;
 });
 const mockSetAliases = mock(async (userId: string, patch: Record<string, Entry | null>) => {
   const cur = prefsByUser[userId] ?? {};
@@ -88,6 +97,7 @@ const mockSetAliases = mock(async (userId: string, patch: Record<string, Entry |
     ...cur,
     ...(Object.keys(aliases).length ? { aliases } : { aliases: undefined }),
   };
+  return storeDrops;
 });
 const mockSetDefault = mock(
   async (userId: string, provider: string | null, model: string | null) => {
@@ -118,7 +128,6 @@ mock.module('@archon/core', () => ({
   isPerUserGitHubEnabled: () => false,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: noopLogger,
-  isPerUserProviderKeysEnabled: () => false,
   persistProviderApiKey: mock(async () => ({})),
   InvalidProviderKeyError: class InvalidProviderKeyError extends Error {},
   listUserProviderKeys: mock(async () => []),
@@ -129,28 +138,40 @@ mock.module('@archon/core', () => ({
   SUBSCRIPTION_PROVIDERS: new Set<string>(['anthropic']),
   startOAuth: mock(async () => ({})),
   pollOAuth: mock(() => ({ status: 'pending' })),
-  // Per-user AI prefs surface under test:
+}));
+
+// The per-user AI prefs surface under test.
+mock.module('@archon/core/db/user-ai-prefs-store', () => ({
   getUserAiPrefs: mockGetPrefs,
+  getUserAiPrefsWithProblems: async (userId: string) => ({
+    ...(await mockGetPrefs(userId)),
+    ...(storeProblems ? { problems: storeProblems } : {}),
+  }),
   setUserTiers: mockSetTiers,
   setUserAliases: mockSetAliases,
   setUserDefault: mockSetDefault,
+  requireUserAiPrefs: mock(async () => ({})),
+  clearUserAiPrefs: mock(async () => {}),
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => path,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
   createLogger: noopLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   getArchonHome: () => '/tmp/.archon',
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    `/tmp/.archon/workspaces/${owner}/${repo}/artifacts/runs/${runId}`,
 }));
 
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -172,6 +193,7 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
 }));
@@ -189,6 +211,8 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
@@ -215,7 +239,6 @@ registerBuiltinProviders();
 function makeApp(): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const mockWebAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;
@@ -235,6 +258,8 @@ const JSON_HEADERS = { ...ALICE, 'Content-Type': 'application/json' };
 
 beforeEach(() => {
   prefsByUser = {};
+  storeDrops = undefined;
+  storeProblems = undefined;
   mockGetPrefs.mockClear();
   mockSetTiers.mockClear();
   mockSetAliases.mockClear();
@@ -264,6 +289,19 @@ describe('GET /api/auth/me/ai-prefs', () => {
       tiers: { large: { provider: 'claude', model: 'opus' } },
       defaultProvider: 'codex',
     });
+  });
+
+  test('serves what cannot be used; a write response does not', async () => {
+    storeProblems = [{ part: 'tiers', name: 'large', problem: 'Cannot be used.' }];
+    const app = makeApp();
+    const read = await app.request('/api/auth/me/ai-prefs', { headers: ALICE });
+    expect(await read.json()).toEqual({ problems: storeProblems });
+    const write = await app.request('/api/auth/me/ai-prefs/tiers', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ tiers: {} }),
+    });
+    expect(await write.json()).toEqual({});
   });
 
   test('path is exempt from the Better Auth catch-all', () => {
@@ -379,6 +417,41 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
     expect(res.status).toBe(400);
   });
 
+  test('@ alone as alias → 400 with the shared message', async () => {
+    const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ aliases: { '@': { provider: 'claude', model: 'haiku' } } }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
+    );
+    expect(mockSetAliases).not.toHaveBeenCalled();
+  });
+
+  test('an @ alias saved before the rule tightened can still be removed', async () => {
+    const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ aliases: { '@': null } }),
+    });
+    expect(res.status).toBe(200);
+    expect(mockSetAliases).toHaveBeenCalledWith('user-from-alice', { '@': null });
+  });
+
+  test('an unset of any other bad alias name is still refused', async () => {
+    for (const name of ['small', 'planner']) {
+      const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+        method: 'PATCH',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ aliases: { [name]: null } }),
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(mockSetAliases).not.toHaveBeenCalled();
+  });
+
   test('null unsets an alias', async () => {
     prefsByUser['user-from-alice'] = {
       aliases: { '@fast': { provider: 'claude', model: 'haiku' } },
@@ -390,6 +463,33 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({});
+  });
+});
+
+describe.each([
+  ['tiers', { tiers: { large: { provider: 'claude', model: 'opus' } } }],
+  ['aliases', { aliases: { '@keep': { provider: 'claude', model: 'haiku' } } }],
+])('entries a %s write removed because they were not valid', (column, body) => {
+  async function patch(): Promise<unknown> {
+    const res = await makeApp().request(`/api/auth/me/ai-prefs/${column}`, {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  test.each<[DroppedUserAiPrefs]>([[{ kind: 'entries', names: ['old'] }], [{ kind: 'all' }]])(
+    'the response passes on %j from the store',
+    async dropped => {
+      storeDrops = dropped;
+      expect(await patch()).toEqual({ ...body, dropped });
+    }
+  );
+
+  test('the field is absent when nothing was removed', async () => {
+    expect(await patch()).not.toHaveProperty('dropped');
   });
 });
 

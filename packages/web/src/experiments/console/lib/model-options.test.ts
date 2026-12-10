@@ -2,7 +2,6 @@ import { describe, test, expect } from 'bun:test';
 import {
   CLAUDE_MODEL_OPTIONS,
   CODEX_MODEL_OPTIONS,
-  COPILOT_MODEL_OPTIONS,
   curatedOptionsForAgent,
   effortOptionsForAgent,
   filterModelOptions,
@@ -10,19 +9,12 @@ import {
   modelPickerShape,
   modelRefBackend,
   normalizeEffortForAgent,
-  opencodeBackendOptions,
   piDisconnectedBackendHint,
   piModelHint,
   piModelOptions,
   usablePiBackends,
 } from './model-options';
-import type {
-  AgentCredentialStatus,
-  AgentCredentials,
-  OpencodeCredentialProvider,
-  PiModelInfo,
-  ProviderInfo,
-} from '../skills';
+import type { AgentCredentialStatus, AgentCredentials, PiModelInfo, ProviderInfo } from '../skills';
 
 /** Server-shaped row: a connection is consumed and the row usable unless the override says otherwise. */
 function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentCredentialStatus {
@@ -40,7 +32,7 @@ function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentC
 }
 
 function piAgent(credentials: AgentCredentialStatus[]): AgentCredentials {
-  return { id: 'pi', displayName: 'Pi', catalog: 'static', ready: true, credentials };
+  return { id: 'pi', displayName: 'Pi', catalog: 'static', readiness: 'ready', credentials };
 }
 
 function model(over: Partial<PiModelInfo> & { ref: string; provider: string }): PiModelInfo {
@@ -57,8 +49,6 @@ function model(over: Partial<PiModelInfo> & { ref: string; provider: string }): 
 describe('modelPickerShape', () => {
   test('maps each known agent to its shape', () => {
     expect(modelPickerShape('pi')).toBe('pi');
-    expect(modelPickerShape('opencode')).toBe('opencode');
-    expect(modelPickerShape('copilot')).toBe('select');
     expect(modelPickerShape('claude')).toBe('curated');
     expect(modelPickerShape('codex')).toBe('curated');
   });
@@ -70,16 +60,11 @@ describe('modelPickerShape', () => {
 });
 
 describe('curatedOptionsForAgent', () => {
-  test('claude/codex/copilot get their curated lists; others get none', () => {
+  test('claude/codex get their curated lists; others get none', () => {
     expect(curatedOptionsForAgent('claude')).toBe(CLAUDE_MODEL_OPTIONS);
     expect(curatedOptionsForAgent('codex')).toBe(CODEX_MODEL_OPTIONS);
-    expect(curatedOptionsForAgent('copilot')).toBe(COPILOT_MODEL_OPTIONS);
     expect(curatedOptionsForAgent('pi')).toEqual([]);
     expect(curatedOptionsForAgent('')).toEqual([]);
-  });
-
-  test("copilot's list includes 'auto' (the SDK default when nothing is configured)", () => {
-    expect(COPILOT_MODEL_OPTIONS.some(o => o.value === 'auto')).toBe(true);
   });
 });
 
@@ -90,8 +75,7 @@ const PROVIDERS = [
   { id: 'claude', effortLevels: LADDER },
   { id: 'codex', effortLevels: LADDER },
   { id: 'pi', effortLevels: LADDER },
-  { id: 'copilot', effortLevels: LADDER },
-  { id: 'opencode' },
+  { id: 'no-effort' },
 ];
 
 describe('effortOptionsForAgent', () => {
@@ -99,13 +83,13 @@ describe('effortOptionsForAgent', () => {
   // who shows the field. Pi and Copilot were previously hidden despite having
   // the control, so a tier's effort silently vanished on them.
   test('returns the ladder supplied by the provider API', () => {
-    for (const id of ['claude', 'codex', 'pi', 'copilot']) {
+    for (const id of ['claude', 'codex', 'pi']) {
       expect(effortOptionsForAgent(id, PROVIDERS)).toEqual(LADDER);
     }
   });
 
   test('agents with no reasoning control get null (field hidden)', () => {
-    expect(effortOptionsForAgent('opencode', PROVIDERS)).toBeNull();
+    expect(effortOptionsForAgent('no-effort', PROVIDERS)).toBeNull();
     expect(effortOptionsForAgent('', PROVIDERS)).toBeNull();
     expect(effortOptionsForAgent('claude', [])).toBeNull();
   });
@@ -123,7 +107,7 @@ describe('normalizeEffortForAgent', () => {
   });
 
   test('clears any value for agents without an effort concept', () => {
-    expect(normalizeEffortForAgent('opencode', 'high', PROVIDERS)).toBe('');
+    expect(normalizeEffortForAgent('no-effort', 'high', PROVIDERS)).toBe('');
     expect(normalizeEffortForAgent('', 'high', PROVIDERS)).toBe('');
   });
 });
@@ -314,37 +298,5 @@ describe('filterModelOptions', () => {
     expect(filterModelOptions(options, 'OP').map(o => o.value)).toEqual(['opus']);
     expect(filterModelOptions(options, '  ')).toHaveLength(3);
     expect(filterModelOptions(options, 'gpt')).toEqual([]);
-  });
-});
-
-describe('opencodeBackendOptions', () => {
-  const provider = (
-    over: Partial<OpencodeCredentialProvider> & { id: string }
-  ): OpencodeCredentialProvider => ({
-    name: over.id,
-    env: [],
-    connected: false,
-    modelCount: 0,
-    authMethods: [],
-    ...over,
-  });
-
-  test('connected backends sort first, then by model count, then id', () => {
-    const opts = opencodeBackendOptions([
-      provider({ id: 'zed', modelCount: 99 }),
-      provider({ id: 'anthropic', connected: true, modelCount: 5 }),
-      provider({ id: 'openai', connected: true, modelCount: 12 }),
-      provider({ id: 'alpha', modelCount: 99 }),
-    ]);
-    expect(opts.map(o => o.value)).toEqual(['openai/', 'anthropic/', 'alpha/', 'zed/']);
-  });
-
-  test('options are prefix completions with model-count + connected hints', () => {
-    const [opt] = opencodeBackendOptions([
-      provider({ id: 'anthropic', name: 'Anthropic', connected: true, modelCount: 1 }),
-    ]);
-    expect(opt?.value).toBe('anthropic/');
-    expect(opt?.prefix).toBe(true);
-    expect(opt?.hint).toBe('Anthropic · 1 model · connected');
   });
 });

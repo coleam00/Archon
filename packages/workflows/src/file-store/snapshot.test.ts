@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { commit } from './commit';
-import { readFileStoreSnapshot } from './snapshot';
+import { type FileStoreSnapshot, readFileStoreSnapshot } from './snapshot';
 import { createFileWorkflowStore } from './store';
 
 const roots = trackTempRoots();
@@ -61,28 +61,35 @@ test('reads runs, event rows and retention as the store does, under a held lock,
   expect(await snapshot.listRunFilesRetention(0)).toEqual(await store.listRunFilesRetention(0));
 });
 
-test("counts a deleted run's retained rows as the feed returns them, without making it a run", async () => {
+test("counts a run's rows as the feed returns them before and after deletion, and keeps the deleted run out of runs", async () => {
   const root = roots(await mkdtemp(join(tmpdir(), 'file-snapshot-')));
   const store = await createFileWorkflowStore({ root });
   const head = await store.getWorkflowEventHead();
   const run = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
   // Recovery from a fan-out cancellation retracts the cancel from the run's history; the
-  // feed still delivers it, so a deleted run's count must include it.
+  // feed still delivers it, so the run's count must include it, live and deleted.
   await store.claimPendingWorkflowRun(run.id);
   await store.cancelFanOutRun(run.id, 'fan_out_orphan');
   await store.recoverCancelledFanOutRun(run.id);
   await store.persistWorkflowEvent({ workflow_run_id: run.id, event_type: 'workflow_started' });
   await store.cancelWorkflowRun(run.id);
   const history = (await store.listWorkflowEvents(run.id)).length;
+  const read = async (): Promise<{ snapshot: FileStoreSnapshot; fed: number }> => {
+    const snapshot = await readFileStoreSnapshot(root, noCodebase);
+    if (snapshot === 'absent') throw new Error('store missing');
+    const { events } = await store.readWorkflowEventsAfter(head, { limit: 1000 });
+    const fed = events.filter(delivery => delivery.event.workflow_run_id === run.id).length;
+    return { snapshot, fed };
+  };
+
+  const live = await read();
+  expect(live.fed).toBeGreaterThan(history);
+  expect(live.snapshot.events.get(run.id)).toBe(live.fed);
   await store.deleteWorkflowRun(run.id);
 
-  const snapshot = await readFileStoreSnapshot(root, noCodebase);
-  if (snapshot === 'absent') throw new Error('store missing');
-  const fed = (await store.readWorkflowEventsAfter(head, { limit: 1000 })).events.filter(
-    delivery => delivery.event.workflow_run_id === run.id
-  );
-  expect(fed.length).toBeGreaterThan(history);
-  expect(snapshot.events.get(run.id)).toBe(fed.length);
+  const { snapshot, fed } = await read();
+  expect(snapshot.events.get(run.id)).toBe(fed);
+  expect(snapshot.events.get(run.id)).toBe(live.snapshot.events.get(run.id));
   expect(snapshot.runs.has(run.id)).toBe(false);
   const retention = await snapshot.listRunFilesRetention(0);
   expect(retention).toEqual(await store.listRunFilesRetention(0));

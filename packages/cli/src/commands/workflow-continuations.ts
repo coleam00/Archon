@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
@@ -6,8 +7,10 @@ import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-r
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeDueWorkflowContinuations,
+  wakeAdmission,
   type ContinuationWakeOutcome,
   type ContinuationAdmission,
+  type WakeAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
@@ -20,7 +23,6 @@ import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/w
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
@@ -118,7 +120,7 @@ type SettledOutcome = { runId: string; deferError?: string } & (
       status: 'handed_off';
       observedStatus: Exclude<WorkflowRunStatus, 'failed' | 'cancelled'> | null;
     }
-  | Exclude<ContinuationAdmission, { kind: 'accepted' }>
+  | Exclude<WakeAdmission, { kind: 'accepted' | 'failed' }>
   | { kind: 'failed'; error: string }
 );
 
@@ -251,7 +253,9 @@ export async function workflowContinuationCommand(
   action: 'wake' | 'signal',
   args: string[],
   values: Values,
-  observation?: () => Promise<WakeObservation | undefined>
+  observation?: () => Promise<WakeObservation | undefined>,
+  /** Told the error that fails the command, so a watch's exit record can name it. */
+  onFailure?: (reason: string) => void
 ): Promise<number> {
   const json = values.json === true;
   try {
@@ -263,6 +267,7 @@ export async function workflowContinuationCommand(
       process.env.ARCHON_WEBHOOK_SOURCES = values.sources.trim();
     return await wake(host, args, values, json, await observation?.());
   } catch (error) {
+    onFailure?.(errorMessage(error));
     if (action === 'wake' && values.watch === true)
       await recordWakeStartFailure(errorMessage(error));
     if (json)
@@ -327,7 +332,7 @@ async function signalEvent(
   try {
     outcome = {
       runId,
-      ...(await admit(host, run, deadlineWaitCursor(wait))),
+      ...wakeAdmission(await admit(host, run, deadlineWaitCursor(wait))),
     };
   } catch (error) {
     outcome = { runId, kind: 'failed', error };
@@ -341,7 +346,7 @@ async function signalEvent(
  * job starts it again on its interval after any exit; the code is nonzero for a
  * supervisor built by hand that restarts only on a failure.
  */
-const WAKE_ENGINE_CHANGED_EXIT = 75;
+export const WAKE_ENGINE_CHANGED_EXIT = 75;
 
 /**
  * A resident watcher runs every resume, and each run's terminal trigger read,
@@ -768,12 +773,18 @@ async function wake(
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
-  return wakeExitCode(control.moved(), [ok, observedOk, retainedOk]);
+  return wakeExitCode(values.watch === true, control.moved(), [ok, observedOk, retainedOk]);
 }
 
-/** 75 when the engine changed under the watch, so its supervisor restarts it; else 0 or 1. */
-function wakeExitCode(engineMoved: boolean, passes: readonly boolean[]): number {
+/**
+ * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
+ * only when it is told to stop (its job removed or replaced, its sources file changed, a
+ * signal), which is not a failure: its failed passes are in its record. A one-shot wake
+ * exits 1 when its pass failed.
+ */
+function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {
   if (engineMoved) return WAKE_ENGINE_CHANGED_EXIT;
+  if (watch) return 0;
   return passes.every(Boolean) ? 0 : 1;
 }
 

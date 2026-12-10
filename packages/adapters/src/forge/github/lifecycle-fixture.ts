@@ -4,8 +4,8 @@ import { expect } from 'bun:test';
 const repo = { host: 'github.com', path: 'archon/test' };
 const ROOT = 'https://api.github.com/repos/archon/test';
 
-export function json(value: unknown, status = 200): Response {
-  return Response.json(value, { status });
+export function json(value: unknown, status = 200, headers?: Record<string, string>): Response {
+  return Response.json(value, { status, headers });
 }
 
 interface PullState {
@@ -52,6 +52,8 @@ export function fakeGitHub(
     pull?: PullState;
     comments?: { id: number; body: string }[];
     lose?: boolean;
+    /** How the pull request stores a body it is sent; verbatim when absent. */
+    store?: (body: string) => string;
     status?: (url: string, method: string) => number | undefined;
     network?: (url: string, method: string) => boolean;
   } = {}
@@ -121,6 +123,13 @@ export function fakeGitHub(
     }
     return json(state);
   };
+  // The REST update carries either a new body or a new state.
+  const updatePull = (init?: RequestInit) => {
+    const update = JSON.parse(String(init?.body)) as Partial<PullState>;
+    if (update.body != null && options.store) update.body = options.store(update.body);
+    if (!options.lose) Object.assign(state, update);
+    return json(state);
+  };
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -150,13 +159,7 @@ export function fakeGitHub(
       });
     }
     if (url.includes('/pulls?')) return json([state]);
-    if (url.includes('/pulls/7')) {
-      // The REST update carries either a new body or a new state.
-      if (method === 'PATCH' && !options.lose) {
-        Object.assign(state, JSON.parse(String(init?.body)) as Partial<PullState>);
-      }
-      return json(state);
-    }
+    if (url.includes('/pulls/7')) return method === 'PATCH' ? updatePull(init) : json(state);
     if (url.endsWith('/pulls') && method === 'POST') {
       return createPull(init);
     }
@@ -172,6 +175,8 @@ export function mergeGitHub(
   options: {
     stale?: boolean;
     status?: number;
+    /** Headers on the `status` answer to the merge, such as a rate limit's. */
+    headers?: Record<string, string>;
     lost?: boolean;
     mismatch?: boolean;
     commitMismatch?: boolean;
@@ -190,7 +195,7 @@ export function mergeGitHub(
   const mergePull = (init: RequestInit) => {
     writes.push(JSON.parse(String(init.body)));
     if (options.lost) throw new Error('token must never escape');
-    if (options.status) return json({}, options.status);
+    if (options.status) return json({}, options.status, options.headers);
     wrote = true;
     return json({ merged: !options.mergedFalse, sha: 'landed' });
   };

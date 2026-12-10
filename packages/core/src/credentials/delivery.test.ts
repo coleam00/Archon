@@ -1,13 +1,17 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
 import { CODEX_CREDENTIAL_ENV } from '@archon/providers';
+import { registerInProcessProviders } from '@archon/providers/in-process';
 import {
   deliverCredential,
-  buildPiAuthJson,
+  deliverUserCredentials,
   KNOWN_VENDORS,
   normalizeCredentialVendor,
   type ResolvedCredential,
 } from './delivery';
+
+// Destinations resolve through the registry: which credentials each provider consumes.
+registerInProcessProviders();
 
 function apiKey(key = 'sk-test-123'): ResolvedCredential {
   return { kind: 'api_key', apiKey: key };
@@ -57,20 +61,20 @@ describe('credentials/delivery', () => {
   });
 
   test.each(['azure', 'azure-openai-responses'])('delivers an Azure key stored as %s', vendor => {
-    expect(deliverCredential(vendor, apiKey('azure-key'))).toEqual({
-      env: { AZURE_OPENAI_API_KEY: 'azure-key' },
+    expect(
+      deliverUserCredentials([{ provider: vendor, cred: apiKey('azure-key') }], ['pi'])
+    ).toEqual({
+      providers: {
+        pi: { env: {}, userCredentials: [{ vendor: 'azure', kind: 'api_key', key: 'azure-key' }] },
+      },
+      protectedValues: ['azure-key'],
     });
-    expect(JSON.parse(buildPiAuthJson([{ provider: vendor, cred: apiKey('azure-key') }])!)).toEqual(
-      {
-        azure: { type: 'api_key', key: 'azure-key' },
-      }
-    );
   });
 
   describe('anthropic', () => {
-    test('api_key → ANTHROPIC_API_KEY + CLAUDE_API_KEY (same value)', () => {
+    test('api_key → ANTHROPIC_API_KEY only', () => {
       const r = deliverCredential('anthropic', apiKey('sk-ant-xyz'));
-      expect(r).toEqual({ env: { ANTHROPIC_API_KEY: 'sk-ant-xyz', CLAUDE_API_KEY: 'sk-ant-xyz' } });
+      expect(r).toEqual({ env: { ANTHROPIC_API_KEY: 'sk-ant-xyz' } });
     });
 
     test('oauth (Claude Pro/Max subscription) → CLAUDE_CODE_OAUTH_TOKEN only, nothing Pi reads', () => {
@@ -93,9 +97,9 @@ describe('credentials/delivery', () => {
       return { kind: 'oauth', oauthApiKey: 'minted-bearer', rawCreds };
     }
 
-    test('api_key → OPENAI_API_KEY for Pi and CODEX_API_KEY for Codex', () => {
+    test('api_key → CODEX_API_KEY for Codex only', () => {
       const r = deliverCredential('openai', apiKey('sk-codex'));
-      expect(r).toEqual({ env: { OPENAI_API_KEY: 'sk-codex', CODEX_API_KEY: 'sk-codex' } });
+      expect(r).toEqual({ env: { CODEX_API_KEY: 'sk-codex' } });
     });
 
     test('oauth (ChatGPT subscription) → in-memory Codex login env, no CODEX_HOME and no files', () => {
@@ -128,90 +132,35 @@ describe('credentials/delivery', () => {
   });
 
   describe('github-copilot', () => {
-    test('api_key → COPILOT_GITHUB_TOKEN', () => {
-      const r = deliverCredential('github-copilot', apiKey('pat-x'));
-      expect(r.env).toEqual({ COPILOT_GITHUB_TOKEN: 'pat-x' });
+    test('api_key and oauth → no env: Pi receives them as request data', () => {
+      expect(deliverCredential('github-copilot', apiKey('pat-x')).env).toEqual({});
+      expect(deliverCredential('github-copilot', oauth('cop-tok')).env).toEqual({});
     });
 
-    test('oauth → COPILOT_GITHUB_TOKEN', () => {
-      const r = deliverCredential('github-copilot', oauth('cop-tok'));
-      expect(r.env).toEqual({ COPILOT_GITHUB_TOKEN: 'cop-tok' });
-    });
-
-    test("legacy 'copilot' id normalizes to the same delivery", () => {
-      const r = deliverCredential('copilot', apiKey('pat-y'));
-      expect(r.env).toEqual({ COPILOT_GITHUB_TOKEN: 'pat-y' });
-    });
-  });
-
-  describe('buildPiAuthJson', () => {
-    test('null when no credential maps to a Pi backend', () => {
-      expect(buildPiAuthJson([])).toBeNull();
-      expect(buildPiAuthJson([{ provider: 'totally-unknown', cred: apiKey('x') }])).toBeNull();
-    });
-
-    test('aggregates the api keys + subscriptions Pi consumes, keyed by Pi backend id', () => {
-      const json = buildPiAuthJson([
-        { provider: 'openrouter', cred: apiKey('sk-or') },
-        { provider: 'openai', cred: oauth('oa-tok') },
+    test("legacy 'copilot' id normalizes onto the vendor id", () => {
+      const delivery = deliverUserCredentials(
+        [{ provider: 'copilot', cred: apiKey('pat-y') }],
+        ['pi']
+      );
+      expect(delivery.providers.pi?.userCredentials).toEqual([
+        { vendor: 'github-copilot', kind: 'api_key', key: 'pat-y' },
       ]);
-      expect(json).not.toBeNull();
-      const data = JSON.parse(json!) as Record<
-        string,
-        { type: string; key?: string; access?: string }
-      >;
-      expect(data.openrouter).toEqual({ type: 'api_key', key: 'sk-or' });
-      expect(data.openai?.type).toBe('oauth');
-      expect(data.openai?.access).toBe('oa-tok');
-    });
-
-    test('a Claude subscription is not delivered to Pi; an Anthropic API key is', () => {
-      expect(buildPiAuthJson([{ provider: 'anthropic', cred: oauth('cl-tok') }])).toBeNull();
-      const json = buildPiAuthJson([{ provider: 'anthropic', cred: apiKey('sk-ant') }]);
-      expect(JSON.parse(json!)).toEqual({ anthropic: { type: 'api_key', key: 'sk-ant' } });
-    });
-
-    test('legacy agent-keyed rows normalize onto Pi backend ids', () => {
-      const json = buildPiAuthJson([
-        { provider: 'claude', cred: apiKey('sk-ant') },
-        { provider: 'codex', cred: apiKey('sk-oa') },
-      ]);
-      const data = JSON.parse(json!) as Record<string, { type: string }>;
-      expect(data.anthropic?.type).toBe('api_key');
-      expect(data.openai?.type).toBe('api_key');
     });
   });
 
   describe('Pi backends', () => {
-    test('openrouter api_key → OPENROUTER_API_KEY', () => {
-      const r = deliverCredential('openrouter', apiKey('or-key'));
-      expect(r.env).toEqual({ OPENROUTER_API_KEY: 'or-key' });
-    });
+    test.each(['openrouter', 'google', 'huggingface', 'deepseek', 'google-vertex'])(
+      '%s api_key → no env (Pi reads it as request data)',
+      vendor => {
+        expect(deliverCredential(vendor, apiKey('k')).env).toEqual({});
+      }
+    );
 
-    test('google api_key → GEMINI_API_KEY', () => {
-      const r = deliverCredential('google', apiKey('g-key'));
-      expect(r.env).toEqual({ GEMINI_API_KEY: 'g-key' });
-    });
-
-    test('huggingface api_key → HF_TOKEN (pi-ai upstream var, not HUGGINGFACE_API_KEY)', () => {
-      // Regression: the hand-maintained map drifted to HUGGINGFACE_API_KEY,
-      // which pi-ai never reads. The generated map fixed it (#1955).
-      const r = deliverCredential('huggingface', apiKey('hf-key'));
-      expect(r.env).toEqual({ HF_TOKEN: 'hf-key' });
-    });
-
-    test('newly covered backends deliver their env var (deepseek)', () => {
-      const r = deliverCredential('deepseek', apiKey('ds-key'));
-      expect(r.env).toEqual({ DEEPSEEK_API_KEY: 'ds-key' });
-    });
-
-    test('google-vertex api_key delivers (dual-kind vendor takes the env path, not the ambient throw)', () => {
-      const r = deliverCredential('google-vertex', apiKey('gv-key'));
-      expect(r.env).toEqual({ GOOGLE_CLOUD_API_KEY: 'gv-key' });
-    });
-
-    test('Pi backend oauth → throws (subscriptions reach Pi via auth.json, not env)', () => {
-      expect(() => deliverCredential('openrouter', oauth())).toThrow(/auth\.json/);
+    test('a subscription Pi does not consume → throws without the value', () => {
+      expect(() => deliverCredential('openrouter', oauth('or-secret'))).toThrow(
+        /'openrouter' \(Pi backend\) has no subscription delivery/
+      );
+      expect(() => deliverCredential('openrouter', oauth('or-secret'))).not.toThrow(/or-secret/);
     });
   });
 
@@ -226,6 +175,98 @@ describe('credentials/delivery', () => {
       expect(() => deliverCredential('mystery', apiKey())).toThrow(
         /Unknown credential vendor 'mystery'/
       );
+    });
+  });
+
+  describe('deliverUserCredentials', () => {
+    const openAiSubscription: ResolvedCredential = {
+      kind: 'oauth',
+      oauthApiKey: 'oa-access',
+      rawCreds: { access: 'oa-access', refresh: 'oa-refresh', id_token: 'oa-id', accountId: 'acc' },
+    };
+    const openAiGrant = {
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: { access: 'oa-access', refresh: 'oa-refresh', id_token: 'oa-id', accountId: 'acc' },
+    } as const;
+
+    test('an OpenAI subscription to Pi is request data only, with no env', () => {
+      const delivery = deliverUserCredentials(
+        [{ provider: 'openai', cred: openAiSubscription }],
+        ['pi']
+      );
+      expect(delivery.providers).toEqual({ pi: { env: {}, userCredentials: [openAiGrant] } });
+      expect(delivery.protectedValues.sort()).toEqual(['oa-access', 'oa-id', 'oa-refresh']);
+    });
+
+    test('Codex gets its env and never the grant as data', () => {
+      const delivery = deliverUserCredentials(
+        [{ provider: 'openai', cred: openAiSubscription }],
+        ['codex']
+      );
+      expect(delivery.providers).toEqual({
+        codex: {
+          env: {
+            [CODEX_CREDENTIAL_ENV.chatgptAccessToken]: 'oa-access',
+            [CODEX_CREDENTIAL_ENV.chatgptAccountId]: 'acc',
+          },
+          userCredentials: [],
+        },
+      });
+    });
+
+    test("a run with Pi and Codex nodes gives each its own channel, and Pi none of Codex's env", () => {
+      const delivery = deliverUserCredentials(
+        [{ provider: 'openai', cred: openAiSubscription }],
+        ['pi', 'codex']
+      );
+      expect(Object.keys(delivery.providers.codex?.env ?? {}).sort()).toEqual(
+        [CODEX_CREDENTIAL_ENV.chatgptAccessToken, CODEX_CREDENTIAL_ENV.chatgptAccountId].sort()
+      );
+      expect(delivery.providers.codex?.userCredentials).toEqual([]);
+      expect(delivery.providers.pi).toEqual({ env: {}, userCredentials: [openAiGrant] });
+    });
+
+    test('a Copilot subscription is the refreshable OAuth grant, never a token in env', () => {
+      const cred: ResolvedCredential = {
+        kind: 'oauth',
+        oauthApiKey: 'cop-session',
+        rawCreds: { access: 'cop-session', refresh: 'gh-oauth' },
+      };
+      const delivery = deliverUserCredentials([{ provider: 'github-copilot', cred }], ['pi']);
+      expect(delivery.providers.pi?.env).toEqual({});
+      expect(delivery.providers.pi?.userCredentials).toEqual([
+        {
+          vendor: 'github-copilot',
+          kind: 'oauth',
+          grant: { access: 'cop-session', refresh: 'gh-oauth' },
+        },
+      ]);
+    });
+
+    test('an Anthropic key reaches Claude as env and Pi as data', () => {
+      const delivery = deliverUserCredentials(
+        [{ provider: 'anthropic', cred: apiKey('sk-ant') }],
+        ['claude', 'pi']
+      );
+      expect(delivery.providers).toEqual({
+        claude: { env: { ANTHROPIC_API_KEY: 'sk-ant' }, userCredentials: [] },
+        pi: {
+          env: {},
+          userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'sk-ant' }],
+        },
+      });
+    });
+
+    test('a Claude subscription reaches Claude only: Pi does not consume it', () => {
+      const delivery = deliverUserCredentials(
+        [{ provider: 'anthropic', cred: oauth('cl-tok') }],
+        ['claude', 'pi']
+      );
+      expect(delivery).toEqual({
+        providers: { claude: { env: { CLAUDE_CODE_OAUTH_TOKEN: 'cl-tok' }, userCredentials: [] } },
+        protectedValues: ['cl-tok'],
+      });
     });
   });
 });

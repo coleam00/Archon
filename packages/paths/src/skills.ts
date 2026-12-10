@@ -10,8 +10,8 @@ export interface ResolvedSkills {
 }
 
 /**
- * Cross-provider skill-discovery search order for a named skill. Pi and
- * Copilot use this compatibility resolver. A provider that declares its own
+ * Cross-provider skill-discovery search order for a named skill. Pi uses this
+ * compatibility resolver. A provider that declares its own
  * skill roots (Claude, whose CLI does not discover `.agents/skills`) resolves
  * against those instead.
  *
@@ -26,10 +26,10 @@ export interface ResolvedSkills {
  * Archon runs out of a subdirectory.
  */
 export function skillSearchRoots(cwd: string): string[] {
-  // Prefer `HOME` env var when set — Bun's os.homedir() bypasses `HOME` and
-  // reads from the system uid lookup, which is correct in production but
-  // makes tests using staged temp homes impossible.
-  const home = process.env.HOME ?? homedir();
+  // Read `HOME` before `homedir()`: Bun's homedir() reads `HOME` once at process
+  // start, so a HOME set later in the process (tests staging a temp home) would
+  // be ignored. An empty HOME is no home, so it falls through to homedir().
+  const home = process.env.HOME || homedir();
   return [
     ...projectSkillSearchRoots(cwd),
     join(home, '.agents', 'skills'),
@@ -127,6 +127,38 @@ export function findInstalledSkillNames(roots: string[], skillNames: string[]): 
     if (roots.some(root => existsSync(join(root, name)))) installed.push(rawName);
   }
   return installed;
+}
+
+/**
+ * Where a provider finds each named skill. `found` maps a name to the skill directory it
+ * loads from `enabledRoots`, first root wins. A name it cannot load is split by whether
+ * its directory exists anywhere a skill could be installed (`unreachable`: Archon's
+ * shared roots and the provider's `declaredRoots` in every scope) or nowhere on disk
+ * (`missing`: a built-in or `plugin:skill` name the provider may resolve itself). A
+ * provider refuses an unreachable name; workflow validation reports the same split.
+ */
+export function locateSkillNames(
+  cwd: string,
+  enabledRoots: string[],
+  declaredRoots: string[],
+  skillNames: string[]
+): { found: { name: string; path: string }[]; unreachable: string[]; missing: string[] } {
+  const found: { name: string; path: string }[] = [];
+  const notFound: string[] = [];
+  const seen = new Set<string>();
+  for (const rawName of skillNames) {
+    const name = rawName.trim();
+    if (name.length === 0 || seen.has(name)) continue;
+    seen.add(name);
+    const path = isSkillName(name) ? findSkillDirectory(enabledRoots, name) : undefined;
+    if (path) found.push({ name: rawName, path });
+    else notFound.push(rawName);
+  }
+  const unreachable = findInstalledSkillNames(
+    [...skillSearchRoots(cwd), ...declaredRoots],
+    notFound
+  );
+  return { found, unreachable, missing: notFound.filter(name => !unreachable.includes(name)) };
 }
 
 export const SETTING_SOURCES = ['project', 'user'] as const;

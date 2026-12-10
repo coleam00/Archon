@@ -1,19 +1,20 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath } from '@archon/paths';
+import { isRecord } from '@archon/paths/record';
 import { validateStructuredOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readComposedBindings } from './compiled-command';
 import { declaredOutcome, outcomeFromValue } from './completed-outcome';
-import { parseWholeExecutionCheckoutRef } from './output-ref';
+import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { resolveRunStartInputs, type RunStartInputs } from './pack-settings';
-import { unsuppliedResultInputs } from './run-result';
+import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
 import { runWithRunRepository } from './workflow-variables';
 import {
@@ -35,7 +36,6 @@ import {
 import {
   assertDisjointStubs,
   dryRunIterationStubsSchema,
-  isRecord,
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
@@ -141,10 +141,11 @@ interface DryRunOptions {
    * same contract a real run enforces before any cost. Pack settings and declared
    * defaults are layered under them here, by the function a real run starts with
    * (`resolveRunStartInputs`), so the effective `$INPUTS` map cannot diverge between
-   * simulation and execution (#2610). A `result_of` input left unsupplied previews as
-   * `null`: a dry run has no item to read it from.
+   * simulation and execution (#2610). A dry run has no item to read from, so an unsupplied
+   * `result_of` input previews as `null` and an unsupplied `history_of` input as `[]`: the
+   * values an item with no such run gives.
    */
-  inputs?: Record<string, string>;
+  inputs?: Record<string, JsonValue>;
   /**
    * Where exec-code nodes execute. Undefined means `cwd` — the direct
    * `--dry-run --exec-code` path. `workflow test` supplies an isolated scratch
@@ -213,6 +214,12 @@ function createDryRunContext(
     ),
     assistantModels,
     ...(options.aiProfile ? { aiProfile: options.aiProfile } : {}),
+    sessionScope: {
+      nodes: options.workflow.nodes,
+      entry: new Map(),
+      handles: new Map(),
+      bodyCursors: undefined,
+    },
   };
 }
 
@@ -234,12 +241,17 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
   // The same layering a real run fixes at its start: pack defaults, then declared
   // defaults, then the project's `.archon/packs/` file, then supplied values.
   const { inputs } = await resolveRunStartInputs(options.cwd, options.workflow, options.inputs);
-  const unread = unsuppliedResultInputs(options.workflow, inputs);
+  const unread = unsuppliedItemInputs(options.workflow, inputs);
   const ctx = createDryRunContext(options, tempRoot, {
     inputs:
       unread.size === 0
         ? inputs
-        : { ...Object.fromEntries([...unread.keys()].map(name => [name, null])), ...inputs },
+        : {
+            ...Object.fromEntries(
+              [...unread].map(([name, spec]) => [name, spec.kind === 'history' ? [] : null])
+            ),
+            ...inputs,
+          },
   });
   const outputs = new Map<string, NodeOutput>();
   try {
@@ -361,6 +373,10 @@ function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {
   if (entry.state === 'skipped' && entry.diagnostic)
     lines.push(`  diagnostic: ${entry.diagnostic}`);
   if (entry.resolution) lines.push(...formatDryRunResolution(entry.resolution));
+  if (entry.session) {
+    const dropped = entry.session.dropped ? ` (dropped ${entry.session.dropped.join(', ')})` : '';
+    lines.push(`  session: continues ${entry.session.continues}${dropped}`);
+  }
   if (entry.resolvedText) lines.push(`  resolved: ${entry.resolvedText}`);
   if (entry.attentionAsk) lines.push(`  ask: ${JSON.stringify(entry.attentionAsk)}`);
   if (entry.output !== undefined) lines.push(`  output: ${entry.output}`);

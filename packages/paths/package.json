@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bundled-build": "./src/bundled-build.ts",
+    "./canonical-path": "./src/canonical-path.ts",
     "./cli-command": "./src/cli-command.ts",
     "./workflow-scope": "./src/workflow-scope.ts",
     "./workflow-source": "./src/workflow-source.ts",
@@ -15,6 +16,8 @@
     "./source-tree-paths": "./src/source-tree-paths.ts",
     "./archon-paths": "./src/archon-paths.ts",
     "./path-bytes": "./src/path-bytes.ts",
+    "./missing-path": "./src/missing-path.ts",
+    "./record": "./src/record.ts",
     "./credential-redaction": "./src/credential-redaction.ts",
     "./logger": "./src/logger.ts",
     "./strip-cwd-env": "./src/strip-cwd-env.ts",
@@ -23,16 +26,22 @@
     "./test-utils": "./src/test-utils.ts",
     "./telemetry-events": "./src/telemetry-events.ts",
     "./plugin-process": "./src/plugin-process.ts",
+    "./owned-tree": "./src/owned-tree.ts",
+    "./plugin-command": "./src/plugin-command.ts",
     "./skills": "./src/skills.ts",
     "./process-owner": "./src/process-owner.ts",
     "./server-discovery": "./src/server-discovery.ts",
     "./duration": "./src/duration.ts",
+    "./rate-limit-backoff": "./src/rate-limit-backoff.ts",
     "./regexp": "./src/regexp.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
     "./home-identity": "./src/home-identity.ts",
     "./managed-script": "./src/managed-script.ts",
-    "./source-commit": "./src/source-commit.ts"
+    "./source-commit": "./src/source-commit.ts",
+    "./git-remote": "./src/git-remote.ts",
+    "./network-guard": "./src/network-guard.ts",
+    "./test-home-guard": "./src/test-home-guard.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -41,7 +50,8 @@
     "dotenv": "^17",
     "pino": "^9",
     "pino-pretty": "^13",
-    "posthog-node": "^5.29.2"
+    "posthog-node": "^5.29.2",
+    "zod": "^4.4.3"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

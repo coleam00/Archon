@@ -21,7 +21,7 @@ import { codexDescriptor } from '@archon/providers';
 import { parseProviderRunModel } from '@archon/provider-contract';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { replacePlugin } from './plugin-install';
 import { captureCli } from '../test-support/command';
 
@@ -133,11 +133,12 @@ afterAll(async () => {
   if (root) await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'archon-provider-install-')));
   const project = join(home, 'project');
   await mkdir(project);
   return {
+    configPath: join(home, 'home', 'config.yaml'),
     pluginsDir: join(home, 'home', 'plugins'),
     projectDir: project,
     archonVersion: '0.11.1',
@@ -147,7 +148,7 @@ async function environment(): Promise<PluginEnvironment> {
 }
 
 /** The home and provider configuration directories a CLI invocation in `env` uses. */
-function cliEnv(env: PluginEnvironment): NodeJS.ProcessEnv {
+function cliEnv(env: PluginCommandEnvironment): NodeJS.ProcessEnv {
   return {
     HOME: dirname(env.pluginsDir),
     USERPROFILE: dirname(env.pluginsDir),
@@ -160,7 +161,7 @@ function cliEnv(env: PluginEnvironment): NodeJS.ProcessEnv {
 
 /** A real CLI process: the subject is that the process registers its home's providers. */
 async function spawnCli(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   args: string[]
 ): Promise<{ code: number; output: string }> {
   const child = Bun.spawn([process.execPath, entry, ...args], {
@@ -178,7 +179,7 @@ async function spawnCli(
 
 /** The same invocation in process. */
 async function cli(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   args: string[]
 ): Promise<{ code: number; output: string }> {
   const { status, output } = await captureCli(args, cliEnv(env));
@@ -186,7 +187,7 @@ async function cli(
 }
 
 async function plugin(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   command: string,
   args: string[]
 ): Promise<{ code: number; out: string; err: string }> {
@@ -224,17 +225,17 @@ integration(
       descriptor: { id: 'test-provider' },
     });
     const registrations = await loadProviderPlugins(env.pluginsDir);
-    expect(
-      (
-        await checkAssistantLogin({}, async () => ({
-          assistant: registrations[0].id,
-          model: 'echo-model',
-          vendor: undefined,
-          connectedVendors: [],
-          provider: registrations[0].factory(),
-        }))
-      ).status
-    ).toBe('pass');
+    const [login] = await checkAssistantLogin(
+      {},
+      { models: new Map(), unresolved: [] },
+      async () => ({
+        assistant: registrations[0].id,
+        targets: [{ model: 'echo-model' }],
+        connectedVendors: [],
+        provider: registrations[0].factory(),
+      })
+    );
+    expect(login.status).toBe('pass');
     expect(parseProviderRunModel(registrations[0], 'echo-model')).toBe('echo-model');
     expect(() => parseProviderRunModel(registrations[0], '')).toThrow();
     await git(env.projectDir, 'init', '-q');
@@ -303,12 +304,13 @@ integration(
       expect(await pluginCommand('remove', [ID], env)).toBe(0);
       expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
       expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
-      for (const args of [
-        ['validate', 'workflows', 'echo'],
-        ['workflow', 'run', 'echo'],
-      ]) {
+      // A removed provider is a validate warning and a run refusal.
+      for (const [args, refused] of [
+        [['validate', 'workflows', 'echo'], false],
+        [['workflow', 'run', 'echo'], true],
+      ] as const) {
         const removed = await cli(env, [...args, '--cwd', env.projectDir]);
-        expect(removed.code).not.toBe(0);
+        expect(removed.code === 0, removed.output).toBe(!refused);
         expect(removed.output).toContain('test-provider');
         expect(removed.output.toLowerCase()).toContain('unknown provider');
       }
@@ -606,7 +608,11 @@ integration(
     ]);
     const doctor = await cli(env, ['doctor', '--json', '--cwd', env.projectDir]);
     expect(doctor.output).toContain('✓ Installed providers:');
-    expect(doctor.output).toContain('test-provider: Configuration: Configuration inspected');
+    // Doctor reads the workflows of the directory the test runs in, so the row may carry
+    // the label naming workflows whose model did not resolve; this test checks the row.
+    expect(doctor.output).toMatch(
+      /test-provider(?: \(model not resolved: [^\n]*\))?: Configuration: Configuration inspected/
+    );
     expect(doctor.output).not.toContain('opencode:');
     expect(doctor.output).not.toContain('Plugin mutation locked');
     expect((await spawnMutation('update', `${ID}@v2`))[0]).toBe(0);

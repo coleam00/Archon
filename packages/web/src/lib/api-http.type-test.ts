@@ -19,7 +19,7 @@ export function apiHttpTypeChecks(): void {
     params: { id: 'web-1' },
     body: new FormData(),
   });
-  requestJson('/api/dashboard/runs', 'get', { query: { limit: '5', codebaseId: 'p1' } });
+  requestJson('/api/dashboard/runs', 'get', { query: { limit: 5, codebaseId: 'p1' } });
   // @ts-expect-error unknown route
   requestJson('/api/nope', 'get');
   // @ts-expect-error unsupported method
@@ -36,6 +36,11 @@ export function apiHttpTypeChecks(): void {
     params: { id: 'web-1' },
     // @ts-expect-error wrong field
     body: { message: 1 },
+  });
+  requestJson('/api/workflows/{name}/run', 'post', {
+    params: { name: 'deploy' },
+    // @ts-expect-error the server refuses configPath; HTTP callers send config content
+    body: { conversationId: 'web-1', message: 'go', configPath: '/etc/passwd' },
   });
   // @ts-expect-error unsupported query
   requestJson('/api/dashboard/runs', 'get', { query: { imaginary: true } });

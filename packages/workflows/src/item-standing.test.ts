@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import type { ItemDependency } from './item-depends-on';
 import { itemStanding } from './item-standing';
+import type { QueuedItemRole } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 type Run = Pick<WorkflowRun, 'id' | 'status' | 'outcome' | 'completed_outcome' | 'metadata'>;
@@ -33,30 +35,68 @@ function standing(
     merged?: boolean;
     ended?: 'outcome' | 'operator';
     parts?: { done: boolean }[];
-    dependsOn?: { done: boolean }[];
+    /** The state of each item it depends on (`readItemState`). */
+    dependsOn?: ItemDependency['state'][];
+    queued?: QueuedItemRole[];
     stopped?: boolean;
+    /** The queue holds a stop for a failed run of the item. */
+    failed?: boolean;
     refused?: boolean;
+    refusedAtLimit?: boolean;
   } = {}
 ) {
   return itemStanding({
     runs,
-    queued: [],
+    queued: (facts.queued ?? []).map(role => ({ role })),
     held: [],
     waits: [],
     questions: [
-      ...(facts.stopped === true ? [{ kind: 'stopped' }] : []),
-      ...(facts.refused === true ? [{ kind: 'refused_start' }] : []),
+      ...(facts.stopped === true ? [{ kind: 'stopped' as const }] : []),
+      ...(facts.failed === true
+        ? [
+            {
+              kind: 'stopped' as const,
+              failed: { error: null },
+              // The stop names the newest failed run, as the stop rule lists it.
+              stoppedIn: {
+                runId: runs.filter(entry => entry.status === 'failed').at(-1)?.id ?? 'none',
+                workflow: 'build',
+                outcome: null,
+              },
+            },
+          ]
+        : []),
+      ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
+      ...(facts.refusedAtLimit === true
+        ? [
+            {
+              kind: 'refused_start' as const,
+              start: {
+                reason: 'start_limit',
+                reasonText: 'it reached its start limit',
+                receiptId: 'r1',
+                bindingId: 'build',
+                hostId: null,
+                workflow: 'build',
+                itemKey: 'order-1',
+              },
+            },
+          ]
+        : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
     parts: facts.parts ?? [],
-    dependsOn: facts.dependsOn ?? [],
+    dependsOn: (facts.dependsOn ?? []).map((state, index) => ({
+      item: { id: `d${String(index)}`, projectKey: 'acme/web', key: `d${String(index)}` },
+      state,
+    })),
   });
 }
 
 describe('where an item stands', () => {
   test('a merged change is done, whatever its last run did', () => {
-    expect(standing([run('r1', 'failed')], { merged: true }).state).toBe('done');
+    expect(standing([run('r1', 'failed')], { merged: true, failed: true }).state).toBe('done');
   });
 
   test('a last run an operator cancelled leaves the item at rest, not failed', () => {
@@ -72,9 +112,117 @@ describe('where an item stands', () => {
   });
 
   test('a start that failed, or one the engine recorded a stop for, needs a decision', () => {
-    expect(standing([run('r1', 'failed')]).state).toBe('failed');
+    expect(standing([run('r1', 'failed')], { failed: true }).state).toBe('failed');
     const refused = [run('r1', 'completed', { outcome: 'refused' })];
     expect(standing(refused, { stopped: true }).state).toBe('stopped');
+  });
+
+  test('a failed run fails the item only when the stop rule lists it', () => {
+    // Not listed: a later run moved the item on, the run has a parent, or it resumes later.
+    expect(standing([run('r1', 'failed')]).state).toBe('resting');
+    const resumeAt = new Date(Date.now() + 60_000).toISOString();
+    const schedule = {
+      reason: 'quota',
+      attempt: 1,
+      maxAttempts: 3,
+      resumeAt,
+      deadlineAt: resumeAt,
+    };
+    const scheduled = run('r1', 'failed', { metadata: { scheduled_resume: schedule } });
+    expect(standing([scheduled]).state).toBe('waiting');
+  });
+
+  test('a failed item stands at the run its stop names, not a later run', () => {
+    // A run that failed with an unknown outcome stays listed after a later run on the item.
+    const listed = itemStanding({
+      runs: [run('r1', 'failed'), run('r2', 'completed')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [
+        {
+          kind: 'stopped',
+          failed: { error: null },
+          stoppedIn: { runId: 'r1', workflow: 'build', outcome: null },
+        },
+      ],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(listed).toEqual({ runId: 'r1', state: 'failed', pack: null });
+  });
+
+  test('an item with a lost run and a lost preparation stands stopped at the lost run', () => {
+    // Attention lists the timed preparation loss before the run loss, and a newer run is healthy.
+    const read = itemStanding({
+      runs: [run('r1', 'running'), run('r2', 'running')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [
+        { kind: 'preparation_lost' },
+        {
+          kind: 'owner_lost',
+          run: {
+            id: 'r1',
+            workflow: 'build',
+            parentRunId: null,
+            fanOut: null,
+            context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+          },
+        },
+      ],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
+  test('a sub-run whose owner is gone stops the item where its own run stands', () => {
+    const read = itemStanding({
+      runs: [{ id: 'r1', status: 'paused', metadata: {} }],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [
+        {
+          kind: 'owner_lost',
+          run: {
+            id: 'sub-run',
+            workflow: 'check',
+            parentRunId: 'r1',
+            fanOut: null,
+            context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+          },
+        },
+      ],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
+  test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
+    const resumeAt = new Date(Date.now() + 60_000).toISOString();
+    const schedule = {
+      reason: 'quota',
+      attempt: 1,
+      maxAttempts: 3,
+      resumeAt,
+      deadlineAt: resumeAt,
+    };
+    const scheduled = run('r1', 'failed', { metadata: { scheduled_resume: schedule } });
+    // An older scheduled failure does not hide a newer listed failure.
+    expect(standing([scheduled, run('r2', 'failed')], { failed: true }).state).toBe('failed');
+    expect(standing([scheduled, run('r2', 'completed')]).state).toBe('resting');
+    // A merge still says done.
+    expect(standing([scheduled], { merged: true }).state).toBe('done');
   });
 
   test('a completed run with an outcome reads stopped only by the engine stop rule', () => {
@@ -94,22 +242,41 @@ describe('where an item stands', () => {
     const split = [run('r1', 'completed', { outcome: 'split' })];
     expect(standing(split, { parts }).state).toBe('resting');
     expect(standing(split, { parts, stopped: true }).state).toBe('resting');
-    expect(standing([run('r1', 'failed')], { parts }).state).toBe('resting');
+    expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('resting');
     expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
+    // Except a start refused on it: its parts go on, but nothing starts its next stage.
+    expect(standing(split, { parts, refused: true }).state).toBe('stopped');
+    // A start refused at its limit is the item's own decision made: it stays at rest.
+    expect(standing(split, { parts, refusedAtLimit: true }).state).toBe('resting');
+    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('done');
   });
 
   test('an item that waits on an item it depends on is waiting, not in need of a decision', () => {
     // Live 198: its link stage ended 'waiting' because 196, which it depends on, is open.
     const linked = [run('r1', 'completed', { outcome: 'waiting' })];
-    expect(standing(linked, { dependsOn: [{ done: false }] }).state).toBe('waiting');
-    expect(standing(linked, { dependsOn: [{ done: false }], stopped: true }).state).toBe('waiting');
-    // Once what it depends on is done, nothing moves it but a decision; a failure stays one.
-    expect(standing(linked, { dependsOn: [{ done: true }], stopped: true }).state).toBe('stopped');
-    expect(standing([run('r1', 'failed')], { dependsOn: [{ done: false }] }).state).toBe('failed');
+    expect(standing(linked, { dependsOn: ['open'] }).state).toBe('waiting');
+    expect(standing(linked, { dependsOn: ['open'], stopped: true }).state).toBe('waiting');
+    // Once what it depends on is merged, ended (by anyone) or done, nothing moves it but a
+    // decision: the stop list's rule (`waitsOn`). A failure stays one.
+    for (const state of ['merged', 'ended', 'done'] as const)
+      expect(standing(linked, { dependsOn: [state], stopped: true }).state).toBe('stopped');
+    expect(standing([run('r1', 'failed')], { dependsOn: ['open'], failed: true }).state).toBe(
+      'failed'
+    );
+  });
+
+  test('a queued start is the item queued only when it is a step, as a stop reads it', () => {
+    const done = [run('r1', 'cancelled')];
+    expect(standing(done, { queued: ['step'], stopped: true }).state).toBe('queued');
+    // A queued start of a workflow that observes the item moves it nowhere, as its run would
+    // not: the stop is listed, and the item stands where the stop puts it.
+    expect(standing(done, { queued: ['observer'], stopped: true }).state).toBe('stopped');
   });
 
   test('an item an operator ended is at rest, not failed or stopped, until work starts again', () => {
-    expect(standing([run('r1', 'failed')], { ended: 'operator' }).state).toBe('resting');
+    expect(standing([run('r1', 'failed')], { ended: 'operator', failed: true }).state).toBe(
+      'resting'
+    );
     expect(
       standing([run('r1', 'completed', { outcome: 'blocked' })], { ended: 'operator' }).state
     ).toBe('resting');
@@ -140,7 +307,9 @@ describe('where an item stands', () => {
         ...(outcome === undefined ? {} : { outcome }),
         metadata: { observes_item: true },
       });
-    const failed = standing([run('r1', 'failed'), observer('r2', 'completed', 'recorded')]);
+    const failed = standing([run('r1', 'failed'), observer('r2', 'completed', 'recorded')], {
+      failed: true,
+    });
     expect(failed).toEqual({ runId: 'r1', state: 'failed', pack: null });
     expect(standing([run('r1', 'completed'), observer('r2', 'running')]).state).toBe('resting');
     expect(standing([observer('r1', 'completed', 'recorded')]).runId).toBeNull();
@@ -149,7 +318,7 @@ describe('where an item stands', () => {
   test('a start refused on the item with nothing since needs a decision, not an answer', () => {
     expect(standing([], { refused: true }).state).toBe('stopped');
     expect(standing([run('r1', 'cancelled')], { refused: true }).state).toBe('stopped');
-    expect(standing([run('r1', 'failed')], { refused: true }).state).toBe('failed');
+    expect(standing([run('r1', 'failed')], { refused: true, failed: true }).state).toBe('failed');
   });
 
   test('the pack is the key its standing run recorded, even without the workflow name', () => {
@@ -170,4 +339,21 @@ describe('where an item stands', () => {
     expect(standing([run('r1', 'completed')]).pack).toBeNull();
     expect(standing([]).pack).toBeNull();
   });
+});
+
+test('a stalled run that only observes a resting item does not make the item wait', () => {
+  const observer = run('observer', 'running', { metadata: { observes_item: true } });
+  expect(
+    itemStanding({
+      runs: [run('build', 'completed'), observer],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'stalled' }],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    }).state
+  ).toBe('resting');
 });

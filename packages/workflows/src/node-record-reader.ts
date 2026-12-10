@@ -11,8 +11,9 @@ import {
 } from './schemas/node-execution';
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
-  NODE_EXECUTION_EVENT_TYPES,
   isPersistedExecType,
+  isExecutionEvent,
+  type NodeExecutionEventType,
   serializedDeferredNodeUsageDataSchema,
   serializedNodeDataSchema,
   type SerializedNodeData,
@@ -25,7 +26,7 @@ export interface NodeRecordEventEnvelope {
   workflow_run_id: string;
   step_name?: string | null;
   event_type: string;
-  data: unknown;
+  data?: unknown;
 }
 
 export interface ReadNodeRecordEvent {
@@ -46,7 +47,6 @@ export function isExecNodeRecord(record: ReadNodeRecordEvent): boolean {
 
 const eventDataSchema = z.record(z.string(), z.unknown());
 const eventTypes = new Set<string>(NODE_STATE_EVENT_TYPES);
-const executionEventTypes = new Set<string>(Object.values(NODE_EXECUTION_EVENT_TYPES));
 const metadataKeys = Object.keys(nodeExecutionMetadataPayloadSchema.shape);
 const requiredMetadataKeys = Object.entries(nodeExecutionMetadataPayloadSchema.shape)
   .filter(([, schema]) => !schema.isOptional())
@@ -118,10 +118,10 @@ export function readableRequestEvidence(
 const recordUsageKeys = { tokens: ['tokens'], spend: ['spend', 'loopBaseline'] };
 
 /**
- * The provider a usage-limit wait on `nodeId` waits for: the provider the node's latest
- * `node_failed` record was bound to. A loop group or composed fan-out is bound to none, and
- * no record says which descendant's limit it forwarded, so its wait names no provider
- * rather than a guessed one.
+ * The provider a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed`
+ * record: the provider a loop group recorded for the body failure it forwarded
+ * (`failure_provider`), else the provider the node was bound to. A composed fan-out records
+ * neither, so its wait names no provider rather than a guessed one.
  */
 export function limitFailureProvider(
   events: ReadonlyMap<
@@ -132,11 +132,90 @@ export function limitFailureProvider(
   nodeId: string
 ): string | undefined {
   const latest = (events.get(runId) ?? []).filter(event => event.step_name === nodeId).at(-1);
-  return serializedNodeDataSchema.shape.provider.safeParse(latest?.data.provider).data;
+  const { failure_provider: forwarded, provider: bound } = serializedNodeDataSchema.shape;
+  return (
+    forwarded.safeParse(latest?.data.failure_provider).data ??
+    bound.safeParse(latest?.data.provider).data
+  );
 }
 
+/** A stored row's `data` decoded once, or why it holds no record. */
+export type DecodedEventData =
+  | { readable: true; data: Record<string, unknown> }
+  | { readable: false; failure: 'not_json' | 'not_record'; error: Error };
+
+/**
+ * Decode a stored row's `data`: the one place that tells encoded text from a decoded value.
+ * Text is what a SQL read returns (they select `data` as text) and is parsed once; anything
+ * else is already decoded. A decoded value that is not a record, a JSON string included, is
+ * `not_record` and is never parsed again. The errors carry no row text.
+ */
+export function decodeEventData(value: unknown): DecodedEventData {
+  let decoded: unknown = value ?? {};
+  if (typeof decoded === 'string') {
+    try {
+      decoded = JSON.parse(decoded);
+    } catch {
+      // The parser's own error is dropped: its message quotes the rejected text.
+      return {
+        readable: false,
+        failure: 'not_json',
+        error: new SyntaxError('event data is not JSON'),
+      };
+    }
+  }
+  const parsed = eventDataSchema.safeParse(decoded);
+  return parsed.success
+    ? { readable: true, data: parsed.data }
+    : {
+        readable: false,
+        failure: 'not_record',
+        error: new TypeError('event data is not a record'),
+      };
+}
+
+/** A stored row's data as a record (`decodeEventData`); throws when it holds none. */
 export function readNodeRecordData(value: unknown): Record<string, unknown> {
-  return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : (value ?? {}));
+  const decoded = decodeEventData(value);
+  if (!decoded.readable) throw decoded.error;
+  return decoded.data;
+}
+
+/**
+ * The record in a node row's data. A row whose data is not JSON holds no record, so every
+ * node-row fold skips it, as resume reruns its node; the usage fold names it unreadable. Data
+ * that decodes to something other than a record fails the read.
+ */
+function readRecordData(data: unknown): Record<string, unknown> | undefined {
+  const decoded = decodeEventData(data);
+  if (decoded.readable) return decoded.data;
+  if (decoded.failure === 'not_json') return undefined;
+  throw decoded.error;
+}
+
+/**
+ * A stored row's data (`decodeEventData`), or undefined after a warning when it is not JSON.
+ * Every fold of a run's node rows treats such a row the same way: unreadable, so it folds by
+ * its type only and the rows after it still count. The warning carries the error's name and
+ * the data's length, never the data. Data that decodes to something other than a record fails.
+ */
+export function readNodeRowData(
+  runId: string,
+  row: { step_name?: string | null; data?: unknown }
+): Record<string, unknown> | undefined {
+  const decoded = decodeEventData(row.data);
+  if (decoded.readable) return decoded.data;
+  if (decoded.failure === 'not_record') throw decoded.error;
+  getLog().warn(
+    {
+      errorName: decoded.error.name,
+      dataLength: typeof row.data === 'string' ? row.data.length : undefined,
+      runId,
+      stepName: row.step_name,
+    },
+    'db.workflow_dag_node_output_parse_failed'
+  );
+  return undefined;
 }
 
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {
@@ -169,12 +248,13 @@ function failedLifecycle(
         ...(data.retryable === false ? { retryable: false } : {}),
         ...(data.failure_kind !== undefined ? { failureKind: data.failure_kind } : {}),
         ...(data.provider_failure !== undefined ? { providerFailure: data.provider_failure } : {}),
+        ...(data.failure_provider !== undefined ? { failureProvider: data.failure_provider } : {}),
       }
     : undefined;
 }
 
 function lifecycleFor(
-  eventType: SerializedNodeEvent['event_type'],
+  eventType: NodeExecutionEventType,
   data: SerializedNodeData
 ): NodeExecutionMetadata['lifecycle'] | undefined {
   switch (eventType) {
@@ -196,10 +276,6 @@ function lifecycleFor(
       );
       return point.success ? { status: 'suspended', point: point.data } : undefined;
     }
-    case 'node_skipped_prior_success':
-    case 'node_always_run_reset':
-    case 'node_prior_cache_invalidated':
-      return undefined;
   }
   return eventType satisfies never;
 }
@@ -209,15 +285,16 @@ export function readNodeRecordEvent(
 ): ReadNodeRecordEvent | undefined {
   if (!envelope.step_name || !eventTypes.has(envelope.event_type)) return undefined;
   const eventType = envelope.event_type as SerializedNodeEvent['event_type'];
-  const raw = readableRequestEvidence(readNodeRecordData(envelope.data), recordUsageKeys, {
+  const recordData = readRecordData(envelope.data);
+  if (recordData === undefined) return undefined;
+  const raw = readableRequestEvidence(recordData, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });
   const data = projectSerializedData(raw);
-  const isExecutionEvent = executionEventTypes.has(eventType);
-  const hasMetadata = isExecutionEvent && metadataKeys.some(key => Object.hasOwn(raw, key));
+  // A replay or retry row carries no execution of its own, so its metadata keys are never read.
   let metadata: NodeExecutionMetadata | undefined;
-  if (hasMetadata) {
+  if (isExecutionEvent(eventType) && metadataKeys.some(key => Object.hasOwn(raw, key))) {
     if (requiredMetadataKeys.some(key => !Object.hasOwn(raw, key)))
       throw new Error('Node execution metadata is incomplete');
     const lifecycle = lifecycleFor(eventType, data);
@@ -269,7 +346,9 @@ export function readDeferredNodeUsageEvent(envelope: NodeRecordEventEnvelope):
   | undefined {
   if (!envelope.step_name || envelope.event_type !== DEFERRED_NODE_USAGE_EVENT_TYPE)
     return undefined;
-  const raw = readableRequestEvidence(readNodeRecordData(envelope.data), recordUsageKeys, {
+  const recordData = readRecordData(envelope.data);
+  if (recordData === undefined) return undefined;
+  const raw = readableRequestEvidence(recordData, recordUsageKeys, {
     runId: envelope.workflow_run_id,
     path: envelope.step_name,
   });

@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
-import { workflowPathPriorityTime } from '@archon/workflows/workflow-path-lock';
 import {
   describeWorkflowStoreConformance,
   CONFORMANCE_CONVERSATION_ID,
@@ -15,10 +14,12 @@ import {
   makeSqlConformanceHarness,
   describeSqlStatusReadConformance,
 } from './workflow-store.conformance-harness';
+import { describeInstallHoldResumeConformance } from './install-hold-resume.conformance';
 import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeHoldConformance } from './holds.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import {
   describeLinkedStartConformance,
@@ -34,12 +35,22 @@ import {
   replyChunk,
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
+import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
+import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlRunFailureConformance } from './run-failures.conformance';
+import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
+import { stoppedItemRunsSql } from './item-stops';
+import { listItemLinksSql } from './item-links';
+import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import {
   describePostgresItemEndOverlap,
   describeSqlItemEndConformance,
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import {
   HEAD,
@@ -87,80 +98,69 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   };
   describeWorkflowStoreConformance('PostgreSQL', makeHarness);
-  test.each(['initial', 'resumed', 'recovered', 'legacy-writer'] as const)(
-    '%s preserves an admitted holder across submillisecond arrivals in either id order',
-    async mode => {
-      const harness = await makeHarness();
-      try {
-        const { db, store } = harness;
-        const activate = async (id: string) => {
-          await store.claimPendingWorkflowRun(id);
-          if (mode === 'resumed') {
-            await store.failWorkflowRun(id, 'retry');
-            await store.resumeWorkflowRun(id);
-          } else if (mode === 'recovered') {
-            await store.cancelFanOutRun(id, 'fan_out_orphan');
-            await store.recoverCancelledFanOutRun(id);
-          }
-        };
-        const setPriority = async (id: string, fraction: string) => {
-          const priority = `2021-01-01T00:00:00.${fraction}Z`;
-          const phaseOwnsPriority = mode === 'resumed' || mode === 'recovered';
-          await db.query(
-            'UPDATE remote_agent_workflow_runs SET started_at = $2, active_phase_started_at = $3 WHERE id = $1',
-            [
-              id,
-              phaseOwnsPriority ? '2020-01-01T00:00:00Z' : priority,
-              phaseOwnsPriority
-                ? priority
-                : mode === 'legacy-writer'
-                  ? '2020-01-01T00:00:00Z'
-                  : null,
-            ]
-          );
-        };
-        const blocker = async (id: string, path: string) => {
-          const hydrated = await store.getWorkflowRun(id);
-          if (!hydrated) throw new Error('Missing priority fixture');
-          return store.getActiveWorkflowRunByPath(path, {
-            id,
-            startedAt: workflowPathPriorityTime(hydrated),
-          });
-        };
-        for (const holderFirst of [false, true]) {
-          const path = `/submillisecond-priority/${holderFirst}`;
-          const firstId = randomUUID();
-          const secondId = randomUUID();
-          const ascending = firstId < secondId;
-          const [holderId, contenderId] =
-            ascending === holderFirst
-              ? ([firstId, secondId] as const)
-              : ([secondId, firstId] as const);
-          const create = (id: string) =>
-            store.createWorkflowRun({
-              id,
-              workflow_name: 'priority',
-              user_message: '',
-              working_path: path,
-            });
-          const holder = await create(holderId);
-          await activate(holder.id);
-          await setPriority(holder.id, '123100');
-          expect(await blocker(holder.id, path)).toBeNull();
+  // PostgreSQL uses a partial index only when the query implies its predicate, so this holds the
+  // read's `stepRun` term and the index's to one expression.
+  test("the stopped-item read seeks an item's steps through the steps index", async () => {
+    const harness = await makeHarness();
+    try {
+      // The indexes hold what the reads ask for and nothing more: steps, and active links. A
+      // broader predicate would still be chosen and read the rest.
+      const predicate = async (index: string): Promise<string | undefined> =>
+        (
+          await harness.db.query<{ predicate: string }>(
+            'SELECT pg_get_expr(indpred, indrelid) AS predicate FROM pg_index WHERE indexrelid = $1::regclass',
+            [index]
+          )
+        ).rows[0]?.predicate;
+      expect(await predicate('idx_workflow_runs_item_steps')).toBe(
+        `((item_id IS NOT NULL) AND ((metadata ->> '${OBSERVES_ITEM_METADATA_KEY}'::text) IS NULL))`
+      );
+      expect(await predicate('idx_item_links_active_to')).toBe('(ended_at IS NULL)');
 
-          const contender = await create(contenderId);
-          await activate(contender.id);
-          await setPriority(contender.id, '123900');
-          expect((await blocker(contender.id, path))?.id).toBe(holder.id);
-          expect(await blocker(holder.id, path)).toBeNull();
-          expect((await store.getActiveWorkflowRunByPath(path))?.id).toBe(holder.id);
-          expect((await store.getWorkflowRun(holder.id))?.status).toBe('running');
+      /** The plan node that reads `alias`, with its conditions and filters. */
+      const node = (plan: string[], alias: string): string => {
+        const at = plan.findIndex(line => new RegExp(` on \\S+ ${alias}(\\s|$)`).test(line));
+        if (at === -1) throw new Error(`no node reads ${alias}: ${plan.join('\n')}`);
+        const depth = plan[at]?.search(/\S/) ?? 0;
+        const details = plan
+          .slice(at + 1)
+          .findIndex(line => line.search(/\S/) <= depth || line.trimStart().startsWith('->'));
+        return plan.slice(at, details === -1 ? undefined : at + 1 + details).join('\n');
+      };
+      const explain = (sql: string, params: unknown[]): Promise<string[]> =>
+        harness.db.withTransaction(async query => {
+          // A tiny table is cheapest to scan; disabling that choice leaves the planner a
+          // scan only when the predicate cannot use the index at all.
+          await query('SET LOCAL enable_seqscan = off');
+          const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
+          return explained.rows.map(row => row['QUERY PLAN']);
+        });
+      const ids = (): string[] => [randomUUID(), randomUUID()];
+      for (const scope of [undefined, { runs: ids(), items: ids() }]) {
+        const params: unknown[] = [];
+        const plan = await explain(stoppedItemRunsSql(params, scope), params);
+        // The later-step check seeks from the run's start, and the last-step seek and it
+        // read only steps: neither filters observing runs out after the lookup.
+        const later = node(plan, 'n');
+        expect(later).toContain('using idx_workflow_runs_item_steps');
+        expect(later).toMatch(/Index Cond: .*started_at >= r\.started_at/);
+        expect(later).not.toContain(OBSERVES_ITEM_METADATA_KEY);
+        if (scope !== undefined) {
+          const last = node(plan, 'l');
+          expect(last).toContain('using idx_workflow_runs_item_steps');
+          expect(last).not.toContain(OBSERVES_ITEM_METADATA_KEY);
         }
-      } finally {
-        await harness.close();
       }
+      // An item's active links are read from each side's partial index, so its ended link
+      // history costs nothing.
+      const links = (await explain(listItemLinksSql({ active: true }), [randomUUID()])).join('\n');
+      expect(links).toContain('idx_item_links_active on remote_agent_item_links l');
+      expect(links).toContain('idx_item_links_active_to on remote_agent_item_links l');
+      expect(links).not.toMatch(/Filter: .*ended_at/);
+    } finally {
+      await harness.close();
     }
-  );
+  });
   test('a pre-phase schema upgrades legacy rows and accepts old-style inserts', async () => {
     const harness = await makeHarness();
     try {
@@ -292,6 +292,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             id: randomUUID(),
             working_path: '/shared',
           });
+          await store.claimPendingWorkflowRun(holder.id);
           for (const [mode, intent] of [
             [firstMode, first],
             [secondMode, second],
@@ -353,11 +354,13 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   }
 
   describeSqlStatusReadConformance(makeHarness);
+  describeInstallHoldResumeConformance(makeHarness);
   describeRunItemListingConformance(makeHarness);
   describeItemLinkConformance(makeHarness);
   describeItemLandingConformance(makeHarness);
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
+  describeHoldConformance(makeHarness);
   describeLinkedStartConformance(makeHarness);
   test('a linked start and an unlink of its link are ordered: the unlink waits for the completion', async () => {
     const harness = await makeHarness();
@@ -424,14 +427,81 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlDerivedItemStopConformance(makeHarness);
+  describeSqlCheckoutGoneWakeConformance(makeHarness);
+  describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlRunFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);
   describeSqlRunDeleteConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
+  describeSqlUsageHistoryConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
+    const harness = await makeHarness();
+    const other = new Pool({ connectionString: harness.url, max: 1 });
+    try {
+      const { store } = harness;
+      const { launch, start } = resourceStartFixtures(
+        CONFORMANCE_CODEBASE_ID,
+        CONFORMANCE_CONVERSATION_ID
+      );
+      const holder = start();
+      const holderId = holder.launch.run.id;
+      expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
+      const [first, second] = [launch(), launch()];
+      const admit = (waiter: typeof first) =>
+        store.admitPendingRun({ resource: 'resource', capacity: 1, launch: waiter });
+      for (const waiter of [first, second]) {
+        await store.createWorkflowRun({ ...waiter.run, working_path: waiter.execution.cwd });
+        expect(await admit(waiter)).toEqual({ kind: 'run', id: holderId, holds: 'slot' });
+      }
+      // A later poll, as `holdWorkflowResource` makes it: the read first, admission if it may fit.
+      const poll = async (waiter: typeof first) =>
+        (await store.pendingRunSlotFull({
+          resource: 'resource',
+          capacity: 1,
+          runId: waiter.run.id,
+        }))
+          ? 'full'
+          : admit(waiter);
+
+      // The release runs on another connection and holds the slot's lock, as a release does.
+      const release = await other.connect();
+      let overlapping: Promise<unknown> | undefined;
+      try {
+        await release.query('BEGIN');
+        await release.query(
+          "UPDATE remote_agent_resource_slots SET resource_key = resource_key WHERE resource_key = 'resource'"
+        );
+        await release.query(
+          "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1",
+          [holderId]
+        );
+        overlapping = poll(first);
+        // The read does not wait on the open release: it sees the holder at once.
+        expect(
+          await Promise.race([overlapping, Bun.sleep(1000).then(() => 'blocked' as const)])
+        ).toBe('full');
+        await release.query('COMMIT');
+      } finally {
+        await release.query('ROLLBACK').catch(() => undefined);
+        release.release();
+        await overlapping?.catch(() => undefined);
+      }
+      expect(await poll(second)).toBeNull();
+      // The earlier waiter is held again and keeps waiting; nothing fails it.
+      expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
+    } finally {
+      await endPgPool(other);
+      await harness.close();
+    }
+  });
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
+  describeSqlAdmissionOrderConformance(makeHarness);
+  describeEngineResumeCheckoutConformance(makeHarness);
   // Each claim locks the rows it selects, so a resume committed while it waits leaves the
   // row failing the claim's guards and nothing is claimed.
   test.each([
@@ -772,9 +842,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     const harness = await makeHarness();
     try {
       const { db, store } = harness;
-      const { listRunsNeedingAttention, listAttentionQueueRows } = await import(
-        './workflow-run-lists'
-      );
+      const { listAttentionQueueRows } = await import('./workflow-run-lists');
       const valid = await store.createWorkflowRun({ workflow_name: 'valid', user_message: '' });
       const bad = await store.createWorkflowRun({ workflow_name: 'bad', user_message: '' });
       await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
@@ -792,11 +860,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         events: (await db.query('SELECT * FROM remote_agent_workflow_events ORDER BY id')).rows,
       });
       const before = await snapshot();
-      for (const read of [
-        listRunsNeedingAttention,
-        listAttentionQueueRows,
-        () => store.listAttentionQueueRows(),
-      ]) {
+      for (const read of [listAttentionQueueRows, () => store.listAttentionQueueRows()]) {
         const { values, degraded } = splitAttentionRead(await read());
         expect(values.map(run => run.id)).toEqual([valid.id]);
         expect(degraded).toEqual([{ type: 'degraded', reason: 'run_unreadable', runId: bad.id }]);
@@ -1114,7 +1178,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             },
           })
         )
-      ).toEqual({ kind: 'run', id: slotHolder });
+      ).toEqual({ kind: 'run', id: slotHolder, holds: 'item' });
     } finally {
       await harness.close();
     }

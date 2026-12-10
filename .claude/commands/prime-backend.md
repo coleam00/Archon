@@ -22,7 +22,8 @@ platform messages. Maps messages to slash commands (via command-handler) or AI e
 the lazy logger pattern and MAX_BATCH constants.
 
 Read `packages/core/src/orchestrator/dispatch/isolation-resolver.ts` — `validateAndResolveIsolation` —
-and the top of `packages/core/src/orchestrator/dispatch/background.ts` — `dispatchBackgroundWorkflow`.
+and the top of `packages/core/src/orchestrator/dispatch/launch.ts` — `launchRun`, which every fresh
+workflow start from a conversation goes through, with its detached half in `detached-run.ts`.
 
 Read `packages/core/src/orchestrator/prompt-builder.ts` first 40 lines — how system prompts
 are assembled with codebase context.
@@ -90,7 +91,7 @@ Summarize (under 250 words):
 
 ### Server
 - Port allocation: 3090 default, auto-allocated worktree ports
-- Adapters wired: Telegram, GitHub, Discord, Web (SSE); Slack runs as a chat plugin
+- Adapters wired: GitHub, Web (SSE); Slack runs as a chat plugin
 
 ### Recent Changes
 - Last few backend commits

@@ -50,7 +50,16 @@
       "src/routes/api.workflows.test.ts"
     ],
     [
+      "src/routes/api.workflows.by-name.test.ts"
+    ],
+    [
+      "src/routes/api.workflows-save.test.ts"
+    ],
+    [
       "src/routes/api.conversations.test.ts"
+    ],
+    [
+      "src/routes/openapi-defaults.test.ts"
     ],
     [
       "src/routes/api.codebases.test.ts"
@@ -72,6 +81,9 @@
     ],
     [
       "src/routes/api.workflow-run-launch.test.ts"
+    ],
+    [
+      "src/routes/api.workflow-run-launch.schema-field.test.ts"
     ],
     [
       "src/routes/api.run-attention.test.ts"
@@ -152,12 +164,7 @@
       "src/index.boot.test.ts"
     ],
     [
-      "src/boot/claude-auth-posture.test.ts",
-      "src/boot/codex-auth-posture.test.ts",
       "src/boot/cleanup-env.test.ts"
-    ],
-    [
-      "src/github-auth-bootstrap.test.ts"
     ],
     [
       "src/routes/auth-poll-status.test.ts"
@@ -184,9 +191,6 @@
       "src/routes/webhooks.test.ts"
     ],
     [
-      "src/discord-mention.test.ts"
-    ],
-    [
       "src/host-command.test.ts"
     ],
     [
@@ -203,6 +207,9 @@
     ],
     [
       "src/adapters/web/console-attention.integration.test.ts"
+    ],
+    [
+      "src/adapters/web/dashboard-local-wake.integration.test.ts"
     ],
     [
       "src/chat-host/inbound.test.ts"
@@ -230,6 +237,9 @@
     ],
     [
       "src/routes/api.title-credentials.test.ts"
+    ],
+    [
+      "src/token-hygiene.test.ts"
     ]
   ]
 }

@@ -12,7 +12,7 @@ import { collectLoopGroupSinkWarnings } from '../loader/parse-warnings';
 import { withoutDisplayProblems } from '../loader/display-contract';
 import { expandWorkflowIncludes } from '../include-expander';
 import { attachHomeMcpDirectory } from '../compiled-command';
-import { resolveCatalogCommandContents } from './command-scan';
+import { emptyCommandProblems, resolveCatalogCommandContents } from './command-scan';
 import type { DiscoveryContext } from './context';
 import type { ScopeFile } from './load-dir';
 import { validateNamedScripts } from './named-scripts';
@@ -66,10 +66,26 @@ export async function expandScope(
   );
 
   const result: WorkflowWithSource[] = [];
-  for (const file of files.values()) {
+  for (const [filename, file] of files) {
     if (duplicateNames.has(file.workflow.name)) continue; // dropped as a duplicate-name collision
     const expanded = expandedByName.get(file.workflow.name);
     if (!expanded) continue; // expansion failed for this workflow — drop it
+    // A run admitted before its command was emptied keeps its graph and fails at the node.
+    const problems = context.admittedRun
+      ? []
+      : emptyCommandProblems(expanded.nodes, commandContents);
+    if (problems.length > 0) {
+      errors.push({
+        filename,
+        workflowName: file.workflow.name,
+        error: problems
+          .map(({ nodeId, field, message }) => `Node '${nodeId}' field '${field}': ${message}`)
+          .join('; '),
+        errorType: 'validation_error',
+        problems,
+      });
+      continue;
+    }
     result.push(expandedWorkflow(file, expanded));
   }
   return { workflows: result, errors };
@@ -116,8 +132,9 @@ function reportDuplicateNames(
 }
 
 function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void {
-  for (const { workflow, source, filePath } of files.values()) {
-    if (source !== 'global' || filePath === undefined) continue;
+  for (const { workflow, source, origin } of files.values()) {
+    if (source !== 'global' || origin.kind !== 'file') continue;
+    const filePath = origin.path;
     const attachDirectory = (nodes: WorkflowDefinition['nodes']): void => {
       for (const node of nodes) {
         if ('mcp' in node && node.mcp !== undefined)
@@ -131,7 +148,7 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
 }
 
 function expandedWorkflow(
-  { workflow, source, parseWarnings }: ScopeFile,
+  { workflow, definition, source, parseWarnings, origin }: ScopeFile,
   expanded: ResolvedWorkflow
 ): WorkflowWithSource {
   // Expansion collapses workflow-level node config onto the nodes and removes it
@@ -159,5 +176,7 @@ function expandedWorkflow(
     // surfaces: presence alone is the signal.
     ...(warnings.length > 0 ? { parseWarnings: warnings } : {}),
     ...(Object.keys(declared).length > 0 ? { declared } : {}),
+    origin,
+    definition,
   };
 }

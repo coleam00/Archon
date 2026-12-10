@@ -1,6 +1,7 @@
 import { captureApprovalResolved } from '@archon/paths';
 import { noExecutorCanWrite, releaseRunScratch } from '@archon/workflows/run-scratch';
 import {
+  DEFAULT_ON_REJECT_MAX_ATTEMPTS,
   isApprovalContext,
   isGateResolved,
   runAttention,
@@ -51,7 +52,7 @@ export interface RejectionOperationResult {
   /** true when cancelled specifically because max rejection attempts were reached (legacy on_reject only) */
   maxAttemptsReached: boolean;
   /**
-   * true when this was the engine-level container write-back gate (Phase C). The
+   * true when this was the engine-level container write-back gate. The
    * run stays resumable (never cancelled) so the resume DISCARDS the overlay and
    * completes with a note; lets the CLI/chat print "discarding" instead of the
    * on_reject-rework message.
@@ -222,7 +223,7 @@ export async function rejectWorkflow(
 }
 
 /**
- * Engine-level container write-back gate (Phase C): reject means DISCARD the
+ * Engine-level container write-back gate: reject means DISCARD the
  * overlay, but the RUN itself succeeded — keep it resumable (never cancel) so
  * the resumed executor discards + completes with a note. Distinct from a DAG
  * approval reject (which cancels or stages an on_reject rework).
@@ -282,7 +283,7 @@ function rejectionPlan(
   reason: string | undefined
 ): RejectionPlan {
   const currentCount = (run.metadata.rejection_count as number | undefined) ?? 0;
-  const maxAttempts = approval?.onRejectMaxAttempts ?? 3;
+  const maxAttempts = approval?.onRejectMaxAttempts ?? DEFAULT_ON_REJECT_MAX_ATTEMPTS;
   // `!= null` (not `!== undefined`): "no on_reject" reaches this read in two stored
   // shapes. Absent — every pause since #2673 (the approval object is replaced
   // wholesale, so an unset field is simply not there), and every SQLite pause before

@@ -1,5 +1,6 @@
 import { captureApprovalResolved } from '@archon/paths';
 import {
+  authoredGateDecisions,
   isApprovalContext,
   isGateResolved,
   runAttention,
@@ -128,12 +129,9 @@ export function assertDeclaredDecision(
   approval: ApprovalContext,
   decision: string
 ): void {
-  if (
-    (approval.type !== 'approval' && approval.type !== undefined) ||
-    approval.decisionsAuthored !== true
-  )
-    return;
-  const declaredIds = approval.decisions.map(d => d.id);
+  const declared = authoredGateDecisions(approval);
+  if (declared === undefined) return;
+  const declaredIds = declared.map(d => d.id);
   if (!declaredIds.includes(decision)) {
     throw new Error(
       `Run ${run.id}'s gate does not declare decision '${decision}'. Declared decisions: ` +
@@ -185,7 +183,7 @@ export async function approveWorkflow(
   let events: GateResolutionEvent[];
   switch (approval.type) {
     case 'writeback': {
-      // Engine-level container write-back gate (Phase C): record the approval so the
+      // Engine-level container write-back gate: record the approval so the
       // resumed executor applies the overlay diff to the live root. The gate discriminates
       // on the gate's OWN `metadata.approval.resolved` (set here) — NOT the run-wide
       // `approval_response`, which is kept only for backward-compat/telemetry (H1). NO

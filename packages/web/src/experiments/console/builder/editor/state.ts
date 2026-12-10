@@ -5,14 +5,13 @@
  * wrapper stamps `Date.now()`.
  *
  * The reducer owns the canonical `BuilderWorkflow` plus the UI-only canvas
- * state PR-1 deliberately excluded from the data layer: positions, selection,
+ * state the data layer deliberately leaves out: positions, selection,
  * undo history, and the clipboard envelope.
  */
-import { NODE_ID_PATTERN } from '@/lib/node-ref';
 import { VARIANT_REGISTRY } from '../variants';
 import type { BuilderNode, BuilderWorkflow, VariantId } from '../types';
 import { NODE_HEIGHT, NODE_WIDTH, layoutWithDagre } from '../flow/layout';
-import { builderToFlowEdges, edgeId } from '../flow/to-flow';
+import { EDGE_ID_SEPARATOR, builderToFlowEdges, edgeId } from '../flow/to-flow';
 import type { XYPosition } from '../flow/types';
 import {
   canRedo,
@@ -195,9 +194,10 @@ function validRenameTarget(ids: ReadonlySet<string>, id: string, nextId: string)
   if (!ids.has(id)) return null;
   const trimmed = nextId.trim();
   if (trimmed.length === 0 || trimmed === id) return null;
-  // The engine's id grammar (`@/lib/node-ref`), enforced here so a rename can
-  // never introduce the `->` edge-id separator or break `$<id>.output` refs.
-  if (!NODE_ID_PATTERN.test(trimmed)) return null;
+  // The canvas keys edges by `<source>-><target>`, so an id holding the separator
+  // would make two edges share an id. Every other id rule is the engine's: the
+  // server's validation reports a bad id on its node.
+  if (trimmed.includes(EDGE_ID_SEPARATOR)) return null;
   if (ids.has(trimmed)) return null;
   return trimmed;
 }

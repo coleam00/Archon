@@ -9,10 +9,8 @@ import {
   mutationAttempt,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
-  temporaryErrorKinds,
   type ForgeAccessRefusalKind,
   type ForgeError,
-  type ForgeMutationRequest,
   type ForgeRequest,
   type ForgeResponse,
   type PluginMetadata,
@@ -25,8 +23,9 @@ import {
   type PluginDiscovery,
   type SourcePlugin,
 } from './discovery';
-import { normalizeHost, type ForgePluginConfig } from './plugin-config';
+import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+import { retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
@@ -35,6 +34,7 @@ import {
   httpsDefaultPortRemoteHost,
   matchesForgeOperationResponse,
   mismatchedResultField,
+  storedBody,
 } from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
@@ -151,6 +151,7 @@ function retainHostClaim(response: ForgeResponse, host: string, claim: string): 
 }
 
 function discoveryFailure(error: unknown): ForgeError {
+  if (error instanceof ForgeConfigError) return { kind: 'process_failed', message: error.message };
   return error instanceof PluginDiscoveryError
     ? { kind: error.kind, message: error.message }
     : { kind: 'process_failed', message: 'forge plugin discovery failed' };
@@ -177,6 +178,15 @@ interface DispatchOptions {
   signal?: AbortSignal;
   /** How the host waits between repeats of a read; tests replace it so they do not sleep. */
   sleep?: (ms: number) => Promise<unknown>;
+  /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
+  now?: () => number;
+  /**
+   * Given only by a run-owned caller. Its presence turns the rate-limit wait on. It
+   * receives the refused attempt's audit, with `limitWait.until` set, before the host
+   * waits. If it throws, the host does not wait and answers with the refusal, because a
+   * wait nobody can see must not happen.
+   */
+  onLimitWait?: (refused: ForgeOperationAudit) => Promise<void>;
 }
 
 interface Dispatched {
@@ -198,8 +208,17 @@ export async function dispatchForge(
   input: ForgeRequest,
   options: DispatchOptions = {}
 ): Promise<ForgeDispatchResult> {
-  const started = performance.now();
   const request = forgeRequestSchema.parse(input);
+  return waitOutLimit(request, await dispatchOnce(request, options), options, () =>
+    dispatchOnce(request, options)
+  );
+}
+
+async function dispatchOnce(
+  request: ForgeRequest,
+  options: DispatchOptions
+): Promise<ForgeDispatchResult> {
+  const started = performance.now();
   const { response, plugin, credentialSource, retries = 0 } = await dispatch(request, options);
   return {
     ...finish(request, plugin, named(request, response, retries), retries, started),
@@ -247,29 +266,6 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     plugin: identity,
     credentialSource: selected?.source,
   };
-}
-
-/** The waits before each repeat of a read; their count is the number of repeats. */
-const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
-
-/**
- * Run a read, repeating it from its start while it fails with a temporary kind. A read
- * changes nothing, so a repeat is safe. The request type excludes every mutation, so a
- * write cannot be passed here.
- */
-async function retryRead(
-  read: Exclude<ForgeRequest, ForgeMutationRequest>,
-  run: (read: Exclude<ForgeRequest, ForgeMutationRequest>) => Promise<ForgeResponse>,
-  sleep: (ms: number) => Promise<unknown>
-): Promise<{ response: ForgeResponse; retries: number }> {
-  for (let retries = 0; ; retries++) {
-    const response = await run(read);
-    const delay = READ_RETRY_DELAYS_MS[retries];
-    const temporary =
-      !response.ok && temporaryErrorKinds.some(kind => kind === response.error.kind);
-    if (!temporary || delay === undefined) return { response, retries };
-    await sleep(delay);
-  }
 }
 
 /** A failure names its operation and subject, so its reader knows what it was about. */
@@ -697,6 +693,7 @@ async function runOperation(
     forge: plugin.metadata.forge,
     stdin: JSON.stringify(request),
     token,
+    remote: request.op === 'resolve' ? request.remote : null,
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
@@ -791,6 +788,7 @@ function finish(
     result: forgeAuditResponse(response),
     retries,
     durationMs: Math.max(0, performance.now() - started),
+    bodyStored: storedBody(request, response),
   });
   return { response, plugin, audit };
 }

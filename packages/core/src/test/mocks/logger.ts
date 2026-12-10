@@ -26,3 +26,18 @@ export function createMockLogger(): MockLogger {
   } as unknown as MockLogger;
   return logger;
 }
+
+/**
+ * Every argument the given logger mocks received, as text that keeps an Error's name,
+ * message and stack (`JSON.stringify` drops them), so a test can assert that no logged
+ * diagnostic carries a value.
+ */
+export function loggedText(...mocks: { mock: { calls: unknown[][] } }[]): string {
+  return JSON.stringify(
+    mocks.flatMap(m => m.mock.calls),
+    (_key, value: unknown) =>
+      value instanceof Error
+        ? { name: value.name, message: value.message, stack: value.stack }
+        : value
+  );
+}

@@ -12,6 +12,7 @@
 
 import { z } from 'zod';
 import {
+  contentDigestSchema as digest,
   forgeSubjectRefSchema,
   gitObjectIdSchema,
   prRefSchema,
@@ -264,7 +265,7 @@ export type ForgeWorkItemRecord = z.infer<typeof workItemRecordSchema>;
 /** An issue or a pull request, as a label operation or listing observed it. */
 export const subjectRecordSchema = workItemRecordSchema.extend({ kind: z.enum(['issue', 'pr']) });
 export type ForgeSubjectRecord = z.infer<typeof subjectRecordSchema>;
-export const labelRecordSchema = z.object({ name: text, color: text, descriptionDigest: text });
+export const labelRecordSchema = z.object({ name: text, color: text, descriptionDigest: digest });
 export type ForgeLabelRecord = z.infer<typeof labelRecordSchema>;
 export const mergeConditionsSchema = z.strictObject({
   head: gitObjectIdSchema.optional(),
@@ -340,7 +341,6 @@ export const reviewThreadSchema = z.object({
   line: z.number().int().nullable(),
   comments: z.array(reviewThreadCommentSchema),
 });
-export type ForgeReviewThread = z.infer<typeof reviewThreadSchema>;
 export const prThreadsSchema = z.object({ ref: prRefSchema, threads: z.array(reviewThreadSchema) });
 /** Every conversation comment on an issue or pull request, oldest first, read in full. */
 export const workItemCommentsRequestSchema = requestBase.extend({
@@ -385,6 +385,24 @@ export const prThreadResolveRequestSchema = requestBase.extend({
   op: z.literal('pr.thread.resolve'),
   ref: prRefSchema,
   thread: text,
+});
+/**
+ * The commit at a pull request's head, and a ref that brings it into a clone of `ref.repo`.
+ *
+ * `ref` names a ref in the pull request's own repository that the forge keeps at the
+ * head, wherever the head branch lives (a fork included), so fetching it from that
+ * repository's remote gets the head. A plugin whose forge keeps no such ref does not
+ * advertise `pr.head`, and the host refuses the request as `unsupported_op`. A pull
+ * request the forge does not have is a `not_found` error, never an answer.
+ */
+export const prHeadRequestSchema = requestBase.extend({
+  op: z.literal('pr.head'),
+  ref: prRefSchema,
+});
+export const prHeadSchema = z.object({
+  pr: prRefSchema,
+  revision: gitObjectIdSchema,
+  ref: z.string().regex(/^refs\/\S+$/, 'ref must be a full ref name under refs/'),
 });
 /** Every file a pull request changes, read in full: a partial list could hide a changed test. */
 export const prFilesRequestSchema = requestBase.extend({
@@ -518,6 +536,7 @@ export const lifecycleReadRequestSchemas = [
   workItemSearchRequestSchema,
   workItemCommentsRequestSchema,
   prMergeStateRequestSchema,
+  prHeadRequestSchema,
   prFilesRequestSchema,
   repoFileRequestSchema,
   actorSelfRequestSchema,
@@ -563,7 +582,7 @@ export const workItemViewSchema = subjectRecordSchema.extend({
 const timestamp = z.iso.datetime({ offset: true });
 /**
  * When a pull request was opened, merged and closed. A merged pull request's
- * `closed_at` is whatever the forge reports: GitHub sets it, GitLab does not.
+ * `closed_at` is whatever the forge reports; a forge may leave it unset.
  */
 export const prTimestampsSchema = z.object({
   created_at: timestamp,
@@ -658,9 +677,11 @@ export const commentRecordSchema = z.object({
   ref: prRefSchema,
   id: text,
   url: z.url(),
-  bodyDigest: text,
+  bodyDigest: digest,
 });
 export type ForgeCommentRecord = z.infer<typeof commentRecordSchema>;
+// Receipt `bodyDigest`s are of the stored body; `markerDigest` proves the upsert (upsertProvesMarker).
+const upsertReceipt = { comment: commentRecordSchema, markerDigest: digest.optional() };
 
 /** The repository or item addressed by a mutation. */
 export const mutationTargetSchema = z.union([prRefSchema, repoRefSchema]);
@@ -720,6 +741,7 @@ export const lifecycleReadResultSchemas = [
   z.object({ op: workItemSearchRequestSchema.shape.op, value: workItemSearchSchema }),
   z.object({ op: workItemCommentsRequestSchema.shape.op, value: workItemCommentsSchema }),
   z.object({ op: prMergeStateRequestSchema.shape.op, value: prMergeStateSchema }),
+  z.object({ op: prHeadRequestSchema.shape.op, value: prHeadSchema }),
   z.object({ op: prFilesRequestSchema.shape.op, value: prFilesSchema }),
   z.object({ op: repoFileRequestSchema.shape.op, value: repoFileSchema }),
   z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),
@@ -729,9 +751,9 @@ export const mutationResultSchemas = [
     op: workItemCreateRequestSchema.shape.op,
     value: appliedSchema.extend({
       workitem: workItemRecordSchema,
-      markerDigest: text,
-      titleDigest: text,
-      bodyDigest: text,
+      markerDigest: digest,
+      titleDigest: digest,
+      bodyDigest: digest,
       // The item's labels as read back, fresh or recovered. Must hold every name the request
       // named; a plugin that predates the field then fails the response check rather than
       // dropping them.
@@ -792,18 +814,15 @@ export const mutationResultSchemas = [
   z.object({ op: prCreateRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({
     op: prEditBodyRequestSchema.shape.op,
-    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: text }),
+    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: digest }),
   }),
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prCloseRequestSchema.shape.op, value: appliedPrSchema }),
-  z.object({
-    op: commentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ comment: commentRecordSchema }),
-  }),
+  z.object({ op: commentUpsertRequestSchema.shape.op, value: appliedSchema.extend(upsertReceipt) }),
   z.object({
     op: workItemCommentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ workitem: subjectRecordSchema, comment: commentRecordSchema }),
+    value: appliedSchema.extend({ workitem: subjectRecordSchema, ...upsertReceipt }),
   }),
   // `reason` is the close reason as read back after the write.
   z.object({
@@ -830,7 +849,7 @@ export const mutationResultSchemas = [
         url: z.url(),
         commit: gitObjectIdSchema,
         key: reviewKeySchema,
-        bodyDigest: text,
+        bodyDigest: digest,
       }),
       comments: z.array(
         z.object({
@@ -843,7 +862,7 @@ export const mutationResultSchemas = [
   }),
   z.object({
     op: workItemEditBodyRequestSchema.shape.op,
-    value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: text }),
+    value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: digest }),
   }),
   // `digest` is the sha256 hex of the stored bytes; `changed: false` means the forge
   // already held them. `url` renders as the image in a comment on `target`.
@@ -853,7 +872,7 @@ export const mutationResultSchemas = [
       target: repoRefSchema,
       attachment: z.object({
         url: z.url(),
-        digest: text,
+        digest,
         bytes: z.number().int().positive(),
         contentType: attachmentContentTypeSchema,
       }),

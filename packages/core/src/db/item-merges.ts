@@ -11,7 +11,7 @@ import {
 } from '@archon/workflows/schemas/item-merge';
 import { getDatabase, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { getLog } from './workflow-run-shared';
 
 interface MergeRow {
@@ -25,17 +25,12 @@ interface MergeRow {
   created_at: string | Date;
 }
 
-function isoTime(value: string | Date): string {
-  const time = toHydratedTimestamp(value);
-  return Number.isNaN(time.getTime()) ? String(value) : time.toISOString();
-}
-
 function mergeRead(row: MergeRow): ItemMerge | ItemMergeDegraded {
   const parsed = itemMergeSchema.safeParse({
     change: row.change,
     commit: row.merge_commit,
-    at: isoTime(row.merged_at),
-    recordedAt: isoTime(row.created_at),
+    at: toIsoTimestamp(row.merged_at),
+    recordedAt: toIsoTimestamp(row.created_at),
     via: row.via,
     fromRun:
       row.from_run_id === null

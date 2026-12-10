@@ -7,29 +7,34 @@ import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import {
   isAgentNode,
   isExecNode,
+  isNodeContextResume,
   type AgentNode,
   type ExecNode,
   type NodeOutput,
+  type SessionCursor,
 } from '../../schemas';
 import {
   TOLERATED_STUB_REASON,
   bindingShellContext,
   hasAuthoredStub,
   loadDryRunCommand,
-  nodeType,
   recordFailed,
   resolveText,
   stubFor,
   withResolution,
+  dryRunHandle,
   type DryRunContext,
 } from '../context';
+import { nodeTypeName } from '../../node-type-name';
+import type { DryRunTraceEntry } from '../schemas';
+import { namedStart, ownsBodySessionCursor } from '../../dag/resume-lineage';
 import { completedOutput, generatedStubFor, type DryRunStubValue } from '../stubs';
 import {
   assertAuthoredBindings,
   assertAuthoredOutput,
   authoredOutputReferences,
 } from '../output-provenance';
-import { executeCodeNode } from './exec';
+import { executeCodeNode, scriptRuntimeMismatch } from './exec';
 
 /** An agent or exec node: resolve its text, then hydrate a stub or, with `--exec-code`, run the code. */
 export async function simulateAgentOrExec(
@@ -40,12 +45,27 @@ export async function simulateAgentOrExec(
   execution?: NodeExecutionMetadata
 ): Promise<void> {
   const resolvedText = await resolveNodeText(node, outputs, ctx);
+  const named = isAgentNode(node) ? startNamedResume(node, outputs, ctx) : undefined;
+  if (named !== undefined && 'error' in named) {
+    recordFailed(node, outputs, ctx, named.error, resolvedText, iteration);
+    return;
+  }
+  const mismatch = isExecNode(node)
+    ? await scriptRuntimeMismatch(node, resolvedText, ctx)
+    : undefined;
+  if (mismatch !== undefined) {
+    recordFailed(node, outputs, ctx, mismatch, resolvedText, iteration);
+    return;
+  }
   const stub = stubFor(node, ctx, iteration);
   if (stub === undefined && isExecNode(node) && ctx.execCode) {
     await executeLocally(node, resolvedText, outputs, ctx, iteration, execution);
     return;
   }
-  hydrateStub(node, stub, resolvedText, outputs, ctx, iteration);
+  hydrateStub(node, stub, resolvedText, outputs, ctx, iteration, named?.trace ?? {});
+  if (named?.cursor !== undefined && outputs.get(node.id)?.state === 'completed') {
+    recordNamedSession(node, named.cursor, ctx);
+  }
 }
 
 async function resolveNodeText(
@@ -161,7 +181,7 @@ async function executeLocally(
   outputs.set(node.id, { state: 'completed', ...executed });
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: nodeType(node),
+    nodeType: nodeTypeName(node),
     state: 'completed',
     reason: 'executed locally',
     resolvedText,
@@ -176,7 +196,8 @@ function hydrateStub(
   resolvedText: string,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  iteration?: number
+  iteration: number | undefined,
+  sessionTrace: Pick<DryRunTraceEntry, 'session'>
 ): void {
   // `trigger_rule: all_done` declares this node a barrier/join that runs regardless
   // of upstream outcome — a real run reaches it independent of dry-run fixture data,
@@ -199,13 +220,14 @@ function hydrateStub(
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: nodeType(node),
+      nodeType: nodeTypeName(node),
       state: 'stubbed',
       ...(tolerated ? { reason: TOLERATED_STUB_REASON } : {}),
       resolvedText,
       output: hydrated.output,
       ...(iteration ? { iteration } : {}),
       ...withResolution(node, ctx),
+      ...sessionTrace,
     });
     return;
   }
@@ -218,4 +240,63 @@ function hydrateStub(
     resolvedText,
     iteration
   );
+}
+
+/**
+ * Where a named resume starts, chosen as the executor chooses it (`namedStart`): the trace
+ * of the session it continues and the simulated cursor it will end in, or the executor's
+ * refusal when the point it must fork left no session.
+ */
+function startNamedResume(
+  node: AgentNode,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  ctx: DryRunContext
+):
+  | { trace: Pick<DryRunTraceEntry, 'session'>; cursor: SessionCursor }
+  | { error: string }
+  | undefined {
+  if (!isNodeContextResume(node.context)) return undefined;
+  const source = node.context.resume;
+  const scope = ctx.sessionScope;
+  const { fork, record } = namedStart(
+    scope.nodes,
+    node.id,
+    source,
+    key => dryRunHandle(key, outputs, scope),
+    scope.entry.get(source),
+    scope.bodyCursors?.get(node.id)
+  );
+  if (record === undefined) {
+    const through = fork.forkKey === source ? '' : ` through '${fork.forkKey}'`;
+    return {
+      error: `Node '${node.id}' cannot resume '${source}'${through}: the completed source has no available provider session.`,
+    };
+  }
+  const sessionId = [
+    ...ctx.loopGroupPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
+    node.id,
+  ].join('/');
+  return {
+    trace: {
+      session: {
+        source,
+        continues: fork.forkKey,
+        ...(fork.dropped.length > 0 ? { dropped: [...fork.dropped] } : {}),
+      },
+    },
+    cursor: { sessionId, provider: 'dry-run', ...record },
+  };
+}
+
+/** A stubbed named resume left its simulated session, as a completed one does live. */
+function recordNamedSession(
+  node: AgentNode | ExecNode,
+  cursor: SessionCursor,
+  ctx: DryRunContext
+): void {
+  const scope = ctx.sessionScope;
+  scope.handles.set(node.id, cursor);
+  if (ownsBodySessionCursor(node, new Set(scope.nodes.map(n => n.id)))) {
+    scope.bodyCursors?.set(node.id, cursor);
+  }
 }

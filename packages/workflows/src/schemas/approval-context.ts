@@ -197,6 +197,13 @@ const approvalDecisionsSchema = z.union([
 ]);
 
 export const approvalContextSchema = approvalContextBaseSchema.and(approvalDecisionsSchema);
+
+/**
+ * Rejections an `on_reject` gate allows when it sets no `max_attempts`. A paused run
+ * stores no `onRejectMaxAttempts` in that case, so both the reject operation and the
+ * rework resume path read this, and changing it changes runs already paused.
+ */
+export const DEFAULT_ON_REJECT_MAX_ATTEMPTS = 3;
 export const expectedApprovalGateSchema = z.union([
   z.string().min(1),
   z.object({ nodeId: z.string().min(1), pauseId: z.string().min(1) }),
@@ -222,6 +229,17 @@ export interface LoopGateRunMetadata {
    * bare approve — finalize-eligible when the gate's completionSignaled is true.
    */
   loop_feedback_given?: boolean;
+}
+
+/**
+ * The decisions a gate's author declared, or undefined for an approve/reject gate. The
+ * one predicate both the refusal of an undeclared answer and every surface's advice read.
+ */
+export function authoredGateDecisions(
+  approval: ApprovalContext
+): NonNullable<ApprovalContext['decisions']> | undefined {
+  if (approval.type !== 'approval' && approval.type !== undefined) return undefined;
+  return approval.decisionsAuthored === true ? approval.decisions : undefined;
 }
 
 /**

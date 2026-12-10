@@ -1,14 +1,14 @@
 import { createLogger } from '@archon/paths';
-import type {
-  DagNode,
-  DagNodeBase,
-  IncludeDirective,
-  ResolvedWorkflow,
-  WorkflowBase,
-  WorkflowDefinition,
-} from '../schemas';
+import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowDefinition } from '../schemas';
 import { isIncludeDirective, isLoopGroupNode, isPersistableNode } from '../schemas';
-import { cloneNodeWithEngineMetadata } from '../compiled-command';
+import {
+  WORKFLOW_SCOPED_FIELDS,
+  type WorkflowScopedField,
+  attachWorkflowScopedFields,
+  cloneNodeWithEngineMetadata,
+} from '../compiled-command';
+import { providerInvocation } from '../dag/capability-preflight';
+import { attachAuthoredWorkflowModel } from '../node-model-resolution';
 
 /**
  * Resolve the logger on every call rather than caching it at module scope.
@@ -28,37 +28,6 @@ import { cloneNodeWithEngineMetadata } from '../compiled-command';
 function getLog(): ReturnType<typeof createLogger> {
   return createLogger('workflow.include-expander');
 }
-
-/**
- * Workflow-level fields that describe how a workflow's OWN NODES execute, paired with
- * the node-level field each lands on. Every one has a node-level equivalent the DAG
- * executor reads FIRST (`node.X ?? workflowLevelOptions.X`), so writing the value onto
- * the node is equivalent to the workflow-level path — which is what lets the
- * workflow-level layer be REMOVED afterwards (see `collapseWorkflowScope`).
- *
- * Absent on purpose:
- *   - Run-owned fields (`worktree`, `container`, `budget`,
- *     `mutates_checkout`) — decisions belonging to whoever started the run, not to the
- *     file that happens to hold a node. These stay workflow-level and are warned about
- *     when a composed workflow declares them.
- *   - `webSearchMode` — node-affecting in spirit but the ONE workflow-level field with
- *     no node-level counterpart (#2556 settled that it keeps none), so there is nowhere
- *     to write it. It is a real hole in the invariant, stated in the drop-warning and in
- *     the authoring guide rather than papered over with a node-level field.
- */
-const NODE_AFFECTING_WORKFLOW_FIELDS: readonly (readonly [
-  wfKey: keyof WorkflowBase,
-  nodeKey: keyof DagNodeBase,
-])[] = [
-  ['provider', 'provider'],
-  ['model', 'model'],
-  ['effort', 'effort'],
-  ['fallbackModel', 'fallbackModel'],
-  ['betas', 'betas'],
-  ['sandbox', 'sandbox'],
-  // The workflow-level default is plural; the node-level field is singular.
-  ['persist_sessions', 'persist_session'],
-];
 
 /**
  * `model:` travels only to nodes that will run on the workflow's OWN provider.
@@ -121,19 +90,27 @@ function pushWorkflowScopeOntoNode(
   node: DagNode,
   insideLoopGroup: boolean
 ): void {
+  // Workflow-level AI config means something only on a node that reaches a provider;
+  // anywhere else it would be inert, and a report would read it as the node's own.
+  if (providerInvocation(node).kind === 'none') return;
   const target = node as unknown as Record<string, unknown>;
-  for (const [wfKey, nodeKey] of NODE_AFFECTING_WORKFLOW_FIELDS) {
+  const pushed: WorkflowScopedField[] = [];
+  for (const [wfKey, nodeKey] of WORKFLOW_SCOPED_FIELDS) {
     const value = scope[wfKey];
     if (value === undefined) continue;
     if (target[nodeKey] !== undefined) continue; // the node's own value always wins
     if (!workflowFieldTravelsTo(scope, nodeKey, node, insideLoopGroup)) continue;
     target[nodeKey] = value;
+    pushed.push(nodeKey);
   }
+  // Only when something was pushed: collapsing a collapsed workflow pushes nothing and
+  // must keep the record the first collapse wrote.
+  if (pushed.length > 0) attachWorkflowScopedFields(node, pushed);
 }
 
 function workflowFieldTravelsTo(
   scope: Record<string, unknown>,
-  nodeKey: keyof DagNodeBase,
+  nodeKey: WorkflowScopedField,
   node: DagNode,
   insideLoopGroup: boolean
 ): boolean {
@@ -162,7 +139,11 @@ function workflowFieldTravelsTo(
  * depending on whether it happens to contain an `include:`. That is why the old
  * byte-for-byte fast path for include-free workflows had to go.
  */
-export function collapseWorkflowScope(raw: WorkflowDefinition): WorkflowDefinition {
+export function collapseWorkflowScope(
+  raw: Omit<WorkflowDefinition, 'nodes'> & {
+    readonly nodes: readonly (DagNode | IncludeDirective)[];
+  }
+): WorkflowDefinition {
   const collapsed: WorkflowDefinition = {
     ...raw,
     nodes: raw.nodes.map(cloneNodeWithEngineMetadata),
@@ -174,8 +155,13 @@ export function collapseWorkflowScope(raw: WorkflowDefinition): WorkflowDefiniti
   // and serialized by the workflows API, and a present-but-undefined key survives both.
   // (The drop-warning is indifferent: it already filters `!== undefined`.) The key set is
   // this module's own const tuple list, never caller input.
-  for (const [wfKey] of NODE_AFFECTING_WORKFLOW_FIELDS) {
+  for (const [wfKey] of WORKFLOW_SCOPED_FIELDS) {
     delete scope[wfKey];
+  }
+  // A `provider:` the workflow's `model:` overrides is one mistake at workflow level, so
+  // validate and the run report it there; they read what the author wrote from here.
+  if (raw.provider !== undefined || raw.model !== undefined) {
+    attachAuthoredWorkflowModel(collapsed, { provider: raw.provider, model: raw.model });
   }
   return collapsed;
 }
@@ -228,12 +214,13 @@ const SAFETY_WORKFLOW_KEYS: ReadonlySet<string> = new Set(['mutates_checkout', '
  *
  * The set is DERIVED from the child's own defined keys rather than hand-maintained, so a
  * future workflow-level field is covered automatically: it either travels (by joining
- * NODE_AFFECTING_WORKFLOW_FIELDS, which deletes it before this runs), is consumed by
+ * WORKFLOW_SCOPED_FIELDS, which deletes it before this runs), is consumed by
  * inlining (NON_DROPPED_WORKFLOW_KEYS), or shows up here.
  *
  * One case this does NOT report, by construction: PARTIAL travel. A travelling field is
- * deleted whether or not it reached every node — `workflowModelTravelsTo` skips a node
- * that switches provider, and `persist_session` skips a non-AI node or a loop_group body.
+ * deleted whether or not it reached every node: no field travels to a node that reaches
+ * no provider, `workflowModelTravelsTo` skips a node that switches provider, and
+ * `persist_session` skips a node that cannot resume a session or sits in a loop_group body.
  * Those skips are deliberate and behaviour-preserving (each mirrors a condition the
  * executor already applied), so there is nothing new to warn about; but do not read this
  * warning as proof that a field reached everything.

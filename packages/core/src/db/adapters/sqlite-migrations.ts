@@ -169,6 +169,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_checkout_pr_column_failed',
+    apply: addCheckoutPrColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_completed_outcome_column_failed',
     apply: addCompletedOutcomeColumn,
   },
@@ -195,6 +201,12 @@ const sqliteMigrations: readonly Migration[] = [
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_install_hold_reason_column_failed',
+    apply: addInstallHoldReasonColumn,
   },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
@@ -332,7 +344,7 @@ function addWorkflowRunColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
   );
-  // Live runs only, so admission's reads inside its write transaction and the path lock's
+  // Live runs only, so admission's reads inside its write transaction and the checkout rule's
   // lookup never read terminal history. SQLite uses a partial index only when the query states
   // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
   db.run(
@@ -347,6 +359,24 @@ function addWorkflowRunColumns(db: Database): void {
   // is that term's own text, and it keeps a write of malformed metadata from failing.
   db.run(
     "CREATE INDEX IF NOT EXISTS idx_workflow_runs_wake ON remote_agent_workflow_runs(status) WHERE (status = 'paused' OR (status = 'failed' AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.resumeAt') END IS NOT NULL AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.scheduled_resume.triggeredAt') END IS NULL))"
+  );
+  // The checkout holder read's lookups (isolation-env-users.ts), one per way a run is attached to
+  // a checkout, so it never reads run history. SQLite uses an expression index only when the
+  // query spells the expression the same way; the json_valid guard is as for idx_workflow_runs_wake.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_path ON remote_agent_workflow_runs(codebase_id, working_path) WHERE working_path IS NOT NULL'
+  );
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_env ON remote_agent_workflow_runs(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.isolation_env_id') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.isolation_env_id') END IS NOT NULL"
+  );
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_owned_env ON remote_agent_workflow_runs(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.owned_worktree.envId') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.owned_worktree.envId') END IS NOT NULL"
+  );
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_handoff_from ON remote_agent_workflow_runs(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.checkout_handoff.runId') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.checkout_handoff.runId') END IS NOT NULL"
+  );
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_asks_worktree ON remote_agent_workflow_runs(codebase_id, CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.asks_checkout.worktree') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.asks_checkout.worktree') END IS NOT NULL"
   );
 }
 
@@ -529,6 +559,24 @@ function addReceiptBindingColumns(db: Database): void {
   if (!columns.has('refusal')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN refusal TEXT');
   }
+  // The start ledger's three reads — the bindings being prepared, the held starts and the
+  // refusals — belong to the hold commands and the item readers, and each asks for one preparation
+  // status (or `pending` and `failed`) and names no host, so `idx_start_binding_preparation`, which
+  // leads with host_id, cannot serve any of them. The ordering column follows the status and the
+  // binding id closes it, so `preparing` and `rejected` — the two single-status reads, both ordered
+  // by `updated_at, binding_id` — neither scan nor sort. The held starts ask for two statuses and
+  // order by `created_at, binding_id`, so their rows are merged and sorted however they are
+  // indexed: one index serves them too, and a second on `created_at` would be write cost and
+  // schema surface for no read.
+  // See migrations/000_combined.sql.
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
+       ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id)`
+  );
+  // The starts handed one run's checkout: the holder read's lookup, as for idx_workflow_runs_env.
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from ON remote_agent_start_receipt_bindings(CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END) WHERE CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END IS NOT NULL"
+  );
 }
 
 // A binding's start limit and the limit it grants, beside the intent for the same reason,
@@ -549,6 +597,14 @@ function addStartLimitColumns(db: Database): void {
 function addStartOverridesColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('start_overrides')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN start_overrides TEXT');
+  }
+}
+
+// The pull request a `checkout: pr-head` binding starts on, beside the intent for the same
+// reason as `start_overrides`.
+function addCheckoutPrColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('checkout_pr')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN checkout_pr TEXT');
   }
 }
 
@@ -577,14 +633,26 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('moved_on_tie')) {
     db.run('ALTER TABLE remote_agent_items ADD COLUMN moved_on_tie INTEGER');
   }
-  // An item's runs, in start order. The stopped-item read's seek names `item_id` alone, so it
-  // still visits every run of the item; carrying `started_at` is what lets the "is a later step
-  // run still owed" check reject one from the key instead of reading its row and parsing its
-  // metadata. It replaces the single-column index rather than joining it, so the table keeps one.
+  // An item's runs, in start order. `(item_id)` alone left the stopped-item read visiting every
+  // run of the item to answer "is a later step run still owed", parsing each one's metadata; the
+  // start time is the key it compares, so the same seek answers from the index. It replaces the
+  // single-column index rather than joining it, so the table keeps one.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
   db.run('DROP INDEX IF EXISTS idx_workflow_runs_item');
+  // An item's steps, in start order: the stopped-item read's later-step and last-step seeks
+  // (`stoppedItemRunsSql`). Observing runs are left out, so an item a workflow keeps observing
+  // costs those seeks nothing; the predicate is `stepRun` as that read states it. Its
+  // json_valid guard keeps a row of malformed metadata from failing this migration and later
+  // writes, as for idx_workflow_runs_wake.
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.observes_item') END IS NULL"
+  );
+  // An item's active links from the other side; `idx_item_links_active` leads with the from side.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_item_links_active_to ON remote_agent_item_links(to_item_id) WHERE ended_at IS NULL'
+  );
   // The item read finds an item's starts by status and a receipt binding's start.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_item ON remote_agent_resource_start_requests(item_id, status)'
@@ -605,6 +673,13 @@ function addCompletedOutcomeColumn(db: Database): void {
 function addFilesRetiredAtColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('files_retired_at')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN files_retired_at TEXT');
+  }
+}
+
+// Why the install hold was set; see migrations/000_combined.sql.
+function addInstallHoldReasonColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_install_hold').has('reason')) {
+    db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN reason TEXT');
   }
 }
 

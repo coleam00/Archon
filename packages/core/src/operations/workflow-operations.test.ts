@@ -14,7 +14,7 @@ import {
   makePausedRun,
   createWorkflowOperations,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
 } from './workflow/test-harness';
 
 describe('supplied stores', () => {
@@ -38,7 +38,7 @@ describe('supplied stores', () => {
         hostStore: { isolation: isolationStore },
         requestDetachedRunStop: mockRequestDetachedRunStop,
         isRunOwnedByThisProcess,
-        isRunOwnerAnswering,
+        probeRunOwner,
         reclaimRunWorktree: async () => ({ warnings: [] }),
         reclaimContainerEnv: mockReclaimContainerEnv,
       });
@@ -87,7 +87,7 @@ describe('supplied stores', () => {
       hostStore: { isolation },
       requestDetachedRunStop: async () => ({ pid: 42, stop, release: () => {} }),
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: cleanup,
     });

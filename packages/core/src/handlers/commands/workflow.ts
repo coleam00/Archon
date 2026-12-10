@@ -7,7 +7,11 @@ import {
   type WorkflowWithSource,
   type WorkflowLoadError,
 } from '@archon/workflows/schemas/workflow';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import {
+  spellWorkflowChatCommand,
+  spellWorkflowCommand,
+  type WorkflowCommandSurface,
+} from '@archon/workflows/deps';
 import type { RunActor } from '../../operations/run-authorization';
 import type { WorkflowOperations } from '../../operations/workflow-operations';
 import { loadConfig } from '../../config/config-loader';
@@ -24,6 +28,113 @@ import {
   resumeWorkflowRun,
 } from './workflow-runs';
 import { approveWorkflowRun, rejectWorkflowRun, respondToWorkflowRun } from './workflow-gates';
+import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
+
+/** One `/workflow` subcommand: how it is spelled, what it does, and who runs it. */
+export interface WorkflowSubcommand {
+  /** The verb after `/workflow`, e.g. `approve`. */
+  readonly name: string;
+  /** Other verbs dispatched to the same handler. */
+  readonly aliases?: readonly string[];
+  /** The arguments after the verb, e.g. `<id> [comment]`; absent when it takes none. */
+  readonly args?: string;
+  readonly summary: string;
+  readonly handler: (input: WorkflowCommand) => Promise<CommandResult> | CommandResult;
+}
+
+/**
+ * The `/workflow` subcommands. Dispatch, the usage reply and `/help` all read
+ * this table, so a verb added here is routed and advertised at once.
+ */
+export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
+  {
+    name: 'list',
+    aliases: ['ls'],
+    summary: 'Show available workflows',
+    handler: ({ conversation }) => listWorkflows(conversation),
+  },
+  {
+    name: 'reload',
+    summary: 'Reload workflow definitions',
+    handler: ({ conversation }) => reloadWorkflows(conversation),
+  },
+  { name: 'status', summary: 'Show all active workflows', handler: listActiveWorkflowRuns },
+  {
+    name: 'get',
+    args: '<id>',
+    summary: 'Show one run, whatever its status',
+    handler: getWorkflowRun,
+  },
+  {
+    name: 'cancel',
+    args: '[id]',
+    summary: 'Cancel a running workflow (default: the one in this conversation)',
+    handler: cancelWorkflowRun,
+  },
+  {
+    name: 'resume',
+    args: '<id>',
+    summary: 'Resume a failed, paused or killed run',
+    handler: resumeWorkflowRun,
+  },
+  {
+    name: 'abandon',
+    args: '<id>',
+    summary: 'Abandon a running, failed, or paused run',
+    handler: abandonWorkflowRun,
+  },
+  {
+    name: 'approve',
+    args: '<id> [comment]',
+    summary: 'Approve a paused gate',
+    handler: approveWorkflowRun,
+  },
+  {
+    name: 'reject',
+    args: '<id> [reason]',
+    summary: 'Reject a paused gate',
+    handler: rejectWorkflowRun,
+  },
+  {
+    name: 'respond',
+    args: '<id> <decision> [text]',
+    summary: 'Answer a paused gate with one of its declared decisions',
+    handler: respondToWorkflowRun,
+  },
+  {
+    name: 'reset-sessions',
+    args: '<workflow-name> [<node-id>]',
+    summary: 'Clear persisted AI session memory for this conversation',
+    handler: resetWorkflowSessions,
+  },
+  {
+    name: 'run',
+    args: '<name> [message]',
+    summary: 'Run a workflow directly',
+    handler: runWorkflow,
+  },
+];
+
+/** A subcommand's verb with its arguments, e.g. `approve <id> [comment]`. */
+export function usageOf(subcommand: WorkflowSubcommand, verb = subcommand.name): string {
+  return subcommand.args ? `${verb} ${subcommand.args}` : verb;
+}
+
+/**
+ * The top-level chat command these subcommands belong to. A surface may spell it
+ * its own way (Slack's `/archon-workflow`), through `spellWorkflowChatCommand`.
+ */
+export const WORKFLOW_COMMAND = 'workflow';
+
+/** Every way an operator on `surface` can type a subcommand: its usage, then each alias. */
+export function spellingsOf(
+  surface: WorkflowCommandSurface,
+  subcommand: WorkflowSubcommand
+): string[] {
+  return [subcommand.name, ...(subcommand.aliases ?? [])].map(verb =>
+    spellWorkflowChatCommand(surface, usageOf(subcommand, verb))
+  );
+}
 
 export async function handleWorkflowCommand(
   operations: WorkflowOperations,
@@ -33,35 +144,11 @@ export async function handleWorkflowCommand(
   actor: RunActor
 ): Promise<CommandResult> {
   const input: WorkflowCommand = { operations, conversation, args, surface, actor };
-  switch (args[0]) {
-    case 'list':
-    case 'ls':
-      return listWorkflows(conversation);
-    case 'reload':
-      return reloadWorkflows(conversation);
-    case 'cancel':
-      return cancelWorkflowRun(input);
-    case 'get':
-      return getWorkflowRun(input);
-    case 'status':
-      return listActiveWorkflowRuns(input);
-    case 'resume':
-      return resumeWorkflowRun(input);
-    case 'abandon':
-      return abandonWorkflowRun(input);
-    case 'reset-sessions':
-      return resetWorkflowSessions(input);
-    case 'approve':
-      return approveWorkflowRun(input);
-    case 'reject':
-      return rejectWorkflowRun(input);
-    case 'respond':
-      return respondToWorkflowRun(input);
-    case 'run':
-      return runWorkflow(input);
-    default:
-      return workflowUsage(input);
-  }
+  const verb = args[0];
+  const subcommand = WORKFLOW_SUBCOMMANDS.find(
+    s => s.name === verb || (verb !== undefined && s.aliases?.includes(verb))
+  );
+  return subcommand ? subcommand.handler(input) : workflowUsage(input);
 }
 
 async function listWorkflows(conversation: Conversation): Promise<CommandResult> {
@@ -162,22 +249,13 @@ function runWorkflow(input: WorkflowCommand): Promise<CommandResult> | CommandRe
 }
 
 function workflowUsage(input: WorkflowCommand): CommandResult {
-  const cmd = (command: string): string => spell(input, command);
   return {
     success: false,
     message: [
       'Usage:',
-      `  ${cmd('list')} - Show available workflows`,
-      `  ${cmd('reload')} - Reload workflow definitions`,
-      `  ${cmd('status')} - Show all active workflows`,
-      `  ${cmd('get <id>')} - Show one run, whatever its status`,
-      `  ${cmd('cancel [id]')} - Cancel a running workflow (default: the one in this conversation)`,
-      `  ${cmd('resume <id>')} - Resume a failed, paused or killed run`,
-      `  ${cmd('abandon <id>')} - Abandon a running, failed, or paused run`,
-      `  ${cmd('approve <id> [comment]')} - Approve a paused gate`,
-      `  ${cmd('reject <id> [reason]')} - Reject a paused gate`,
-      `  ${cmd('reset-sessions <name> [<node-id>]')} - Clear persisted AI session memory for this conversation`,
-      `  ${cmd('run <name> [args]')} - Run a workflow directly`,
+      ...WORKFLOW_SUBCOMMANDS.map(
+        s => `  ${spellingsOf(input.surface, s).join(' or ')} - ${s.summary}`
+      ),
     ].join('\n'),
   };
 }
@@ -190,7 +268,8 @@ async function resolveWorkflowCwd(conversation: WorkflowScope): Promise<string> 
   const codebase = conversation.codebase_id
     ? await codebaseDb.getCodebase(conversation.codebase_id)
     : null;
-  return codebase ? (conversation.cwd ?? codebase.default_cwd) : getArchonWorkspacesPath();
+  const cwd = codebase ? (conversation.cwd ?? codebase.default_cwd) : getArchonWorkspacesPath();
+  return (await resolveWorkflowSourceRoot(cwd)) ?? cwd;
 }
 
 /**

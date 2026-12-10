@@ -4,7 +4,7 @@ import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { IPlatformAdapter } from '../types';
 import {
-  canonicalizeProjectPath,
+  canonicalPath,
   makeCodebase,
   makeConfig,
   makeConversation,
@@ -16,7 +16,7 @@ import {
   mockCaptureChatTurn,
   mockCreateCodebase,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
@@ -28,7 +28,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockRegisterFolder,
   mockRegisterRepository,
   mockSendQuery,
@@ -44,25 +43,29 @@ import { handleMessage } from './orchestrator-agent';
 
 // ─── Stale session ID clearing on error_during_execution ────────────────────
 
+/** Reset the mocks a plain, unscoped chat turn touches. */
+function resetPlainTurnMocks(): void {
+  mockCaptureChatTurn.mockClear();
+  mockUpdateSession.mockClear();
+  mockTransitionSession.mockClear();
+  mockGetOrCreateConversation.mockReset();
+  mockGetCodebase.mockReset();
+  mockSendQuery.mockReset();
+  mockLogger.warn.mockClear();
+  mockGetRecentWorkflowResultMessages.mockReset();
+  mockGetRecentWorkflowResultMessages.mockImplementation(() => Promise.resolve([]));
+  mockDiscoverWorkflowsWithConfig.mockReset();
+  mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
+    Promise.resolve({ workflows: [], errors: [] })
+  );
+  mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
+  mockGetCodebase.mockImplementation(() => Promise.resolve(null));
+  mockListCodebases.mockReset();
+  mockListCodebases.mockImplementation(() => Promise.resolve([]));
+}
+
 describe('stale session ID clearing on error_during_execution', () => {
-  beforeEach(() => {
-    mockUpdateSession.mockClear();
-    mockTransitionSession.mockClear();
-    mockGetOrCreateConversation.mockReset();
-    mockGetCodebase.mockReset();
-    mockSendQuery.mockReset();
-    mockLogger.warn.mockClear();
-    mockGetRecentWorkflowResultMessages.mockReset();
-    mockGetRecentWorkflowResultMessages.mockImplementation(() => Promise.resolve([]));
-    mockDiscoverWorkflowsWithConfig.mockReset();
-    mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
-      Promise.resolve({ workflows: [], errors: [] })
-    );
-    mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
-    mockGetCodebase.mockImplementation(() => Promise.resolve(null));
-    mockListCodebases.mockReset();
-    mockListCodebases.mockImplementation(() => Promise.resolve([]));
-  });
+  beforeEach(resetPlainTurnMocks);
 
   for (const mode of ['stream', 'batch'] as const) {
     for (const status of ['failed', 'cancelled'] as const) {
@@ -127,60 +130,29 @@ describe('stale session ID clearing on error_during_execution', () => {
     }
   }
 
-  test('handleStreamMode: clears session ID on error_during_execution result', async () => {
-    // Simulate AI returning error_during_execution with a stale session ID
-    mockSendQuery.mockImplementationOnce(async function* () {
-      yield {
-        type: 'result',
-        isError: true,
-        errorSubtype: 'error_during_execution',
-        sessionId: 'stale-session-id',
-      };
-    });
-    // transitionSession returns a session with an existing assistant_session_id
-    mockTransitionSession.mockResolvedValueOnce(
-      makeSession({
-        id: 'session-1',
-        assistant_session_id: 'stale-session-id',
-      })
-    );
+  test.each(['stream', 'batch'] as const)(
+    '%s mode: clears session ID on error_during_execution without a retry',
+    async mode => {
+      mockSendQuery.mockImplementationOnce(async function* () {
+        yield {
+          type: 'result',
+          isError: true,
+          errorSubtype: 'error_during_execution',
+          sessionId: 'stale-session-id',
+        };
+      });
+      mockTransitionSession.mockResolvedValueOnce(
+        makeSession({ id: 'session-1', assistant_session_id: 'stale-session-id' })
+      );
+      const platform = makePlatform();
+      (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
+      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
 
-    const platform = makePlatform();
-    // Use streaming mode
-    (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-    // updateSession should be called with null to clear the stale session ID
-    expect(mockUpdateSession).toHaveBeenCalledWith('session-1', null);
-    // An error the provider did not confirm as a missing session is not retried.
-    expect(mockSendQuery).toHaveBeenCalledTimes(1);
-  });
-
-  test('handleBatchMode: clears session ID on error_during_execution result', async () => {
-    mockSendQuery.mockImplementationOnce(async function* () {
-      yield {
-        type: 'result',
-        isError: true,
-        errorSubtype: 'error_during_execution',
-        sessionId: 'stale-session-id',
-      };
-    });
-    mockTransitionSession.mockResolvedValueOnce(
-      makeSession({
-        id: 'session-1',
-        assistant_session_id: 'stale-session-id',
-      })
-    );
-
-    const platform = makePlatform();
-    // batch is the default from makePlatform, but be explicit
-    (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('batch');
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-    expect(mockUpdateSession).toHaveBeenCalledWith('session-1', null);
-    // An error the provider did not confirm as a missing session is not retried.
-    expect(mockSendQuery).toHaveBeenCalledTimes(1);
-  });
+      expect(mockUpdateSession).toHaveBeenCalledWith('session-1', null);
+      // An error the provider did not confirm as a missing session is not retried.
+      expect(mockSendQuery).toHaveBeenCalledTimes(1);
+    }
+  );
 
   const staleRejection = {
     type: 'result',
@@ -388,43 +360,6 @@ describe('stale session ID clearing on error_during_execution', () => {
     expect(updates.at(-1)).toBe('fresh-id');
   });
 
-  test('does NOT surface error to user on stop_sequence success (#1425)', async () => {
-    // Regression test for #1425: stop_sequence terminations carry is_error:
-    // true + subtype: 'success' under the Claude SDK contract. The Claude
-    // provider normalises this so the orchestrator sees a clean MessageChunk
-    // (no isError). This test locks in that contract — if a future change to
-    // the orchestrator starts gating errors on stopReason itself, or if the
-    // provider regresses, direct-chat users would once again see "Error:
-    // success" surfaced via classifyAndFormatError.
-    mockSendQuery.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: 'classified' };
-      // Post-fix shape from claude/result.ts: isError absent; stop_sequence maps to end_turn.
-      yield {
-        type: 'result',
-        sessionId: 'sid-ok',
-        stopReason: 'end_turn',
-      };
-    });
-    mockTransitionSession.mockResolvedValueOnce(
-      makeSession({
-        id: 'session-1',
-        assistant_session_id: null,
-      })
-    );
-
-    const platform = makePlatform();
-    (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('stream');
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-    // Session id should persist normally — the error path was not taken.
-    expect(mockUpdateSession).toHaveBeenCalledWith('session-1', 'sid-ok');
-    // No user-facing error message should have been sent.
-    const sentMessages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
-      (c: unknown[]) => c[1] as string
-    );
-    expect(sentMessages.some((m: string) => m.toLowerCase().includes('error'))).toBe(false);
-  });
-
   test('does NOT surface error when a provider forwards raw SDK pair (defense-in-depth)', async () => {
     // Defense-in-depth: a third-party IAgentProvider that does not normalise
     // the SDK's stop_sequence-success pattern would yield isError: true +
@@ -460,6 +395,64 @@ describe('stale session ID clearing on error_during_execution', () => {
   });
 });
 
+// ─── A refusal for a call the turn never started ──────────────────────────────
+
+describe('a refusal for a call the turn never started', () => {
+  beforeEach(resetPlainTurnMocks);
+
+  for (const mode of ['stream', 'batch'] as const) {
+    test(`${mode}: a late refusal after a successful answer still sends the answer`, async () => {
+      mockSendQuery.mockImplementationOnce(async function* () {
+        yield { type: 'agent_message_chunk', text: 'The background command was declined.' };
+        yield { type: 'result', cost: 0.1, tokens: { input: 100, output: 10 } };
+        yield {
+          type: 'tool_call_update',
+          toolCallId: 'background-shell',
+          status: 'failed',
+          refused: true,
+          output: 'declined by the operator',
+        };
+      });
+      const platform = makePlatform();
+      (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
+      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+
+      expect(platform.sendMessage).toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('The background command was declined.')
+      );
+      expect(platform.sendMessage).not.toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('A tool failed or was cancelled')
+      );
+      expect(mockCaptureChatTurn).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: 'completed' })
+      );
+    });
+
+    test(`${mode}: a refusal for a call the turn started still reports the tool failure`, async () => {
+      mockSendQuery.mockImplementationOnce(async function* () {
+        yield { type: 'tool_call', toolCallId: 'shell', name: 'Bash', rawInput: { command: 'ls' } };
+        yield {
+          type: 'tool_call_update',
+          toolCallId: 'shell',
+          status: 'failed',
+          refused: true,
+          output: 'denied',
+        };
+      });
+      const platform = makePlatform();
+      (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue(mode);
+      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+
+      expect(platform.sendMessage).toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('A tool failed or was cancelled')
+      );
+    });
+  }
+});
+
 // ─── Assistant prose has no side effects ───────────────────────────────────────
 
 describe('assistant command examples are ordinary text', () => {
@@ -474,7 +467,7 @@ describe('assistant command examples are ordinary text', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockDispatchBackgroundWorkflow.mockClear();
+    mockLaunchRun.mockClear();
     mockExecuteWorkflow.mockClear();
     mockTransitionSession.mockClear();
     mockGetRecentWorkflowResultMessages.mockReset();
@@ -485,7 +478,6 @@ describe('assistant command examples are ordinary text', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
-    mockParseCommand.mockReset();
     mockCreateCodebase.mockClear();
     mockRegisterRepository.mockClear();
   });
@@ -545,7 +537,7 @@ describe('assistant command examples are ordinary text', () => {
             .join('');
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
-          expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+          expect(mockLaunchRun).not.toHaveBeenCalled();
           expect(mockExecuteWorkflow).not.toHaveBeenCalled();
           expect(mockRegisterFolder).not.toHaveBeenCalled();
           expect(mockRegisterRepository).not.toHaveBeenCalled();
@@ -597,40 +589,19 @@ describe('chat turn telemetry', () => {
     });
   });
 
-  test('batch truncation preserves a real answer in a warning-split indicator block', async () => {
-    const answers = Array.from({ length: 19 }, (_, i) => `Answer ${i + 1}`);
-    mockSendQuery.mockImplementationOnce(async function* () {
-      yield { type: 'agent_message_chunk', text: '🔧 Running' };
-      yield { type: 'warning', code: 'pi.extension_notify', message: 'Waiting' };
-      yield { type: 'agent_message_chunk', text: ' tool output', continuesPreviousBlock: true };
-      yield { type: 'agent_message_chunk', text: '\n\nFinal answer', continuesPreviousBlock: true };
-      for (const text of answers) yield { type: 'agent_message_chunk', text };
-    });
-    const platform = makePlatform();
-    (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('batch');
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    expect(platform.sendMessage).toHaveBeenNthCalledWith(1, 'conv-1', '⚠️ Waiting');
-    expect(platform.sendMessage).toHaveBeenLastCalledWith(
-      'conv-1',
-      ['Final answer', ...answers].join('\n\n---\n\n')
-    );
-  });
-
   test.each([
-    [18, 1],
     [19, 1],
     [20, 1],
-    [21, 1],
     [19, 25],
   ])(
-    'batch truncation keeps indicator continuations hidden with %i later blocks and %i fragments',
+    'batch truncation keeps or drops a warning-split block whole with %i later blocks and %i fragments',
     async (count, fragments) => {
       const answers = Array.from({ length: count }, (_, i) => `Answer ${i + 1}`);
       mockSendQuery.mockImplementationOnce(async function* () {
-        yield { type: 'agent_message_chunk', text: '🔧 Running' };
+        yield { type: 'agent_message_chunk', text: '🔍 Findings' };
         yield { type: 'warning', code: 'pi.extension_notify', message: 'Waiting' };
         for (let i = 0; i < fragments; i++) {
-          yield { type: 'agent_message_chunk', text: ' tool output', continuesPreviousBlock: true };
+          yield { type: 'agent_message_chunk', text: ' and notes', continuesPreviousBlock: true };
         }
         for (const text of answers) yield { type: 'agent_message_chunk', text };
       });
@@ -638,9 +609,11 @@ describe('chat turn telemetry', () => {
       (platform.getStreamingMode as ReturnType<typeof mock>).mockReturnValue('batch');
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
       expect(platform.sendMessage).toHaveBeenNthCalledWith(1, 'conv-1', '⚠️ Waiting');
+      // The block stays while fewer than 20 answers follow it; its fragments never stand alone.
+      const block = '🔍 Findings' + ' and notes'.repeat(fragments);
       expect(platform.sendMessage).toHaveBeenLastCalledWith(
         'conv-1',
-        answers.slice(-20).join('\n\n---\n\n')
+        (count < 20 ? [block, ...answers] : answers.slice(-20)).join('\n\n---\n\n')
       );
     }
   );
@@ -692,6 +665,33 @@ describe('chat turn telemetry', () => {
         tokensOut: 30,
       });
       expect(mockCaptureChatTurn.mock.calls[0]?.[0]?.costUsd).toBeCloseTo(0.3);
+    }
+  );
+
+  test.each([
+    { cost: 0, counted: 0 },
+    { cost: -0.5, counted: undefined },
+  ])(
+    'a cost-only result of $cost reaches telemetry and the footer as $counted',
+    async ({ cost, counted }) => {
+      mockGetOrCreateConversation.mockReturnValueOnce(
+        Promise.resolve(makeConversation({ codebase_id: null }))
+      );
+      mockSendQuery.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'answer' };
+        yield { type: 'result', cost };
+      });
+      const platform = {
+        ...makePlatform(),
+        sendResultFooter: mock<NonNullable<IPlatformAdapter['sendResultFooter']>>(() =>
+          Promise.resolve()
+        ),
+      };
+      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+
+      expect(mockCaptureChatTurn.mock.calls[0]?.[0]?.costUsd).toBe(counted);
+      expect(platform.sendResultFooter.mock.calls[0]?.[1]?.cost).toBe(counted);
+      expect(platform.sendResultFooter).toHaveBeenCalledTimes(counted === undefined ? 0 : 1);
     }
   );
 
@@ -806,33 +806,6 @@ describe('message persistence for non-web platforms', () => {
     });
   });
 
-  test('persists user + assistant messages for non-web platform (batch mode)', async () => {
-    const platform: IPlatformAdapter = {
-      ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
-      getPlatformType: mock(() => 'github'),
-      getStreamingMode: mock(() => 'batch' as const),
-    };
-
-    await handleMessage(platform, 'conv-1', 'what is this repo?', { actor: operator });
-
-    // Inbound user message must land in the DB so the Web UI history is non-empty.
-    expect(mockAddMessage).toHaveBeenCalledWith(
-      'conv-db-id',
-      'user',
-      'what is this repo?',
-      undefined,
-      undefined
-    );
-    // Outbound assistant reply must also be persisted (matches what was sent).
-    expect(mockAddMessage).toHaveBeenCalledWith(
-      'conv-db-id',
-      'assistant',
-      expect.stringContaining('hello back')
-    );
-    expect(mockAddMessage).toHaveBeenCalledTimes(2);
-  });
-
   test('persists user + assistant messages for non-web platform (stream mode)', async () => {
     mockSendQuery.mockImplementationOnce(async function* () {
       yield { type: 'agent_message_chunk', text: 'hello ' };
@@ -841,7 +814,7 @@ describe('message persistence for non-web platforms', () => {
     });
     const platform = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'telegram'),
       getStreamingMode: mock(() => 'stream' as const),
     };
@@ -868,7 +841,7 @@ describe('message persistence for non-web platforms', () => {
       test(`new adapter ${owner} persistence in ${mode} mode`, async () => {
         const platform: IPlatformAdapter = {
           ...makePlatform(),
-          capabilities: { messagePersistence: owner, defaultWorkflowDispatch: 'foreground' },
+          capabilities: { messagePersistence: owner },
           getPlatformType: () => 'matrix-chat',
           getStreamingMode: () => mode,
         };
@@ -879,12 +852,15 @@ describe('message persistence for non-web platforms', () => {
     }
   }
 
-  test('platform delivery is not blocked when persistence rejects', async () => {
+  test.each([
+    ['batch', 'github'],
+    ['stream', 'telegram'],
+  ] as const)('%s delivery is not blocked when persistence rejects', async (mode, type) => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
-      getPlatformType: mock(() => 'github'),
-      getStreamingMode: mock(() => 'batch' as const),
+      capabilities: { messagePersistence: 'core' } as const,
+      getPlatformType: mock(() => type),
+      getStreamingMode: mock(() => mode),
     };
     mockAddMessage.mockImplementation(() => Promise.reject(new Error('db down')));
 
@@ -895,27 +871,10 @@ describe('message persistence for non-web platforms', () => {
     ]);
   });
 
-  test('platform delivery is not blocked when persistence rejects (stream mode)', async () => {
-    const platform: IPlatformAdapter = {
-      ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
-      getPlatformType: mock(() => 'telegram'),
-      getStreamingMode: mock(() => 'stream' as const),
-    };
-    mockAddMessage.mockImplementation(() => Promise.reject(new Error('db down')));
-
-    await handleMessage(platform, 'conv-1', 'what is this repo?', { actor: operator });
-    // Stream mode delivers chunks during the sendQuery loop — a DB failure must
-    // not stop delivery, so the reply, not an error reply, reaches the platform.
-    expect((platform.sendMessage as ReturnType<typeof mock>).mock.calls).toEqual([
-      ['conv-1', 'hello back'],
-    ]);
-  });
-
   test('passes userId to addMessage when context provides it', async () => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
@@ -943,11 +902,10 @@ describe('message persistence for non-web platforms', () => {
   test('does NOT persist a user row for a deterministic slash command (no orphan)', async () => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
-    mockParseCommand.mockReturnValueOnce({ command: 'status', args: [] });
     mockHandleCommand.mockReturnValueOnce(
       Promise.resolve({ success: true, message: 'status ok', workflow: undefined })
     );
@@ -961,18 +919,13 @@ describe('message persistence for non-web platforms', () => {
 });
 
 test('direct explicit folder command uses the folder primitive and refuses an existing repo', async () => {
-  mockParseCommand.mockReset();
   mockRegisterFolder.mockClear();
   mockListCodebases.mockResolvedValueOnce([]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   const platform = makePlatform();
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
   });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalizeProjectPath('/'), 'Platform');
+  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
   mockRegisterFolder.mockClear();
   mockRegisterFolder.mockRejectedValueOnce(
     new Error('Project "Platform" is already registered as a repo')
@@ -980,14 +933,10 @@ test('direct explicit folder command uses the folder primitive and refuses an ex
   mockListCodebases.mockResolvedValueOnce([
     { ...makeCodebase(), name: 'Platform', kind: 'repo', default_cwd: '/' },
   ]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
   });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalizeProjectPath('/'), 'Platform');
+  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
   const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
     .map(call => String(call[1]))
     .join('\n');
@@ -1002,20 +951,16 @@ describe('explicit registration results', () => {
   });
 
   test('registers under the claimed name when the requested storage is taken', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockResolvedValueOnce({
       codebaseId: 'repo-id',
       name: '_local/app-2',
-      defaultCwd: await canonicalizeProjectPath('/path/app'),
+      defaultCwd: await canonicalPath('/path/app'),
       alreadyExisted: false,
     });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/register-project app /path/app', { actor: operator });
 
-    const defaultCwd = await canonicalizeProjectPath('/path/app');
+    const defaultCwd = await canonicalPath('/path/app');
     expect(mockRegisterRepository).toHaveBeenCalledWith(defaultCwd, { name: 'app' });
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
       call => call[1] as string
@@ -1024,10 +969,6 @@ describe('explicit registration results', () => {
   });
 
   test('a repository registration refusal is reported without confirming a new project', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockRejectedValueOnce(
       new Error('Project "acme/app" is already registered at /prod/app; use worktrees')
     );

@@ -19,7 +19,8 @@ import {
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
-import { parseAllowedUsers as parseGitHubAllowedUsers, isGitHubUserAuthorized } from './auth';
+import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
+import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
 import { getLog } from './log';
@@ -44,7 +45,6 @@ type CommentEvent = Extract<ParsedWebhookEvent, { kind: 'comment' }>;
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —
@@ -56,7 +56,7 @@ export class GitHubAdapter implements IPlatformAdapter {
   private readonly auth: GitHubAdapterAuth;
   private readonly github: GitHubHost;
   private webhookSecret: string;
-  private allowedUsers: string[];
+  private allowlist: Allowlist;
   private botMention: string;
   private lockManager: ConversationLocker;
   /**
@@ -89,12 +89,10 @@ export class GitHubAdapter implements IPlatformAdapter {
     this.lockManager = lockManager;
     this.botMention = botMention ?? 'Archon';
 
-    // Parse GitHub user whitelist (optional - empty = open access)
-    this.allowedUsers = parseGitHubAllowedUsers(process.env.GITHUB_ALLOWED_USERS);
-    if (this.allowedUsers.length > 0) {
-      getLog().info({ userCount: this.allowedUsers.length }, 'github.whitelist_enabled');
-    } else {
-      getLog().info('github.whitelist_disabled');
+    // GitHub logins are case-insensitive.
+    this.allowlist = parseAllowlist(process.env.GITHUB_ALLOWED_USERS, login => login.toLowerCase());
+    if (this.allowlist.misconfigured) {
+      getLog().warn({ envVar: 'GITHUB_ALLOWED_USERS' }, 'github.allowlist_no_valid_entry');
     }
 
     this.comments = new CommentDelivery({
@@ -106,26 +104,6 @@ export class GitHubAdapter implements IPlatformAdapter {
     });
 
     getLog().info({ authMode: auth.kind }, 'github.adapter_initialized');
-  }
-
-  /**
-   * Auth mode discriminator exposed for the server bootstrap so that the
-   * internal /git-credential endpoint can be conditionally registered.
-   */
-  getAuthMode(): 'pat' | 'app' {
-    return this.auth.kind;
-  }
-
-  /**
-   * Resolve a fresh installation token for the (owner, repo). App mode only —
-   * throws in PAT mode so the server's internal endpoint surface fails fast if
-   * mis-registered.
-   */
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
-    if (this.auth.kind !== 'app') {
-      throw new Error('getInstallationToken is only available in App mode');
-    }
-    return this.auth.provider.getInstallationToken(owner, repo);
   }
 
   /**
@@ -306,7 +284,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       if (isCheckRunCompletedEvent(decoded)) await signalCheckRunWaits(decoded, this.github.host);
     } else {
       // Chat execution is asynchronous; source-plugin receipt acceptance has its own endpoint.
-      void this.handleWebhook(payload, signature, deliveryId, eventName).catch((error: unknown) => {
+      void this.handleWebhook(decoded, deliveryId, eventName).catch((error: unknown) => {
         getLog().error(
           { err: error as Error, deliveryId, eventName },
           'github.conversational_webhook_failed'
@@ -317,37 +295,16 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Handle incoming webhook event
+   * Handle a webhook event `receiveWebhook` has verified and decoded; `check_run` never
+   * reaches here.
    * @param deliveryId - GitHub's X-GitHub-Delivery GUID; dedup fallback when
    *   the payload carries no comment identity
    * @param githubEvent - GitHub's X-GitHub-Event delivery type
    */
-  async handleWebhook(
-    payload: string,
-    signature: string,
-    deliveryId?: string,
-    githubEvent?: string
-  ): Promise<void> {
-    if (!this.verifySignature(payload, signature)) {
-      getLog().error(
-        { attemptId: randomUUID(), reason: 'invalid_signature' },
-        'github.invalid_webhook_signature'
-      );
-      return;
-    }
-
-    const decoded = JSON.parse(payload) as unknown;
-    if (githubEvent === 'check_run') {
-      if (isCheckRunCompletedEvent(decoded)) {
-        await signalCheckRunWaits(decoded, this.github.host);
-      } else {
-        getLog().debug('github.check_run_ignored');
-      }
-      return;
-    }
+  async handleWebhook(decoded: unknown, deliveryId?: string, githubEvent?: string): Promise<void> {
     const event = decoded as WebhookEvent;
 
-    if (!isGitHubUserAuthorized(event.sender?.login, this.allowedUsers)) {
+    if (!this.allowlist.allows(event.sender?.login)) {
       getLog().info({ platform: githubPolicy.id }, 'github.unauthorized_webhook');
       return; // Silent rejection - no error response
     }
@@ -419,14 +376,32 @@ export class GitHubAdapter implements IPlatformAdapter {
 
   /** Prepare the repository and conversation for a comment, then route it to the orchestrator. */
   private async dispatchComment(event: WebhookEvent, parsed: CommentEvent): Promise<void> {
-    const { owner, repo, number, issue, pullRequest } = parsed;
+    const { owner, repo, number } = parsed;
     getLog().info({ eventType: 'issue_comment', owner, repo, number }, 'github.webhook_processing');
 
     // Comment author may differ from event.sender for PR-review comments; prefer
     // the comment author when present so individual reviewers get their own row.
-    const archonUserId = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
+    const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
-    this.comments.rememberActor(conversationId, archonUserId);
+    // Replies to this comment, and every post of a run it starts or continues, are authored
+    // as its author; a later comment by someone else does not change them.
+    await this.comments.asActor(actor.kind === 'user' ? actor.userId : undefined, () =>
+      this.routeComment(parsed, conversationId, actor)
+    );
+  }
+
+  private async routeComment(
+    parsed: CommentEvent,
+    conversationId: string,
+    actor: RunActor
+  ): Promise<void> {
+    const { owner, repo, number, issue, pullRequest } = parsed;
+    if (actor.kind === 'unresolved') {
+      // Before the project is registered or cloned and the conversation is stored.
+      const refusal = new UserLookupFailedError(actor.error);
+      await this.reportFailure(conversationId, refusal, 'github.sender_lookup_failed');
+      return;
+    }
 
     const {
       codebase,
@@ -451,7 +426,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
+    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,
@@ -466,18 +441,22 @@ export class GitHubAdapter implements IPlatformAdapter {
     );
 
     // Route to orchestrator with isolation hints (with lock for concurrency control)
-    await this.lockManager.acquireLock(conversationId, async () => {
-      try {
-        await handleMessage(this, conversationId, message, {
-          issueContext,
-          threadContext,
-          isolationHints,
-          actor: archonUserId ? { kind: 'user', userId: archonUserId } : { kind: 'unidentified' },
-        });
-      } catch (error) {
-        await this.reportFailure(conversationId, error, 'github.message_handling_error');
-      }
-    });
+    // A queued turn starts from the turn before it, so it sets its own author again.
+    const actorUserId = actor.kind === 'user' ? actor.userId : undefined;
+    await this.lockManager.acquireLock(conversationId, () =>
+      this.comments.asActor(actorUserId, async () => {
+        try {
+          await handleMessage(this, conversationId, message, {
+            issueContext,
+            threadContext,
+            isolationHints,
+            actor,
+          });
+        } catch (error) {
+          await this.reportFailure(conversationId, error, 'github.message_handling_error');
+        }
+      })
+    );
   }
 
   /** The repository's default branch, or undefined after telling the user the lookup failed. */
@@ -522,17 +501,17 @@ export class GitHubAdapter implements IPlatformAdapter {
 
 /**
  * Resolve a GitHub login to an Archon user, creating it on first sight.
- * Resolution failure must not drop the webhook — warn-log and continue with
- * no user so the conversation/run rows fall back to NULL.
+ * Resolution failure must not drop the webhook: warn-log and continue with an
+ * unresolved actor, which the caller answers on the thread.
  */
-async function resolveArchonUser(login: string | undefined): Promise<string | undefined> {
-  if (!login) return undefined;
+async function resolveArchonUser(login: string | undefined): Promise<RunActor> {
+  if (!login) return { kind: 'unidentified' };
   try {
     const user = await userDb.findOrCreateUserByPlatformIdentity(githubPolicy.id, login, login);
-    return user.id;
+    return { kind: 'user', userId: user.id };
   } catch (err) {
     getLog().warn({ err: toError(err), platform: githubPolicy.id }, 'github.user_resolve_failed');
-    return undefined;
+    return { kind: 'unresolved', error: toError(err) };
   }
 }
 

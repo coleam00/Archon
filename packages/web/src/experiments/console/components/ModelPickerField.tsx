@@ -1,23 +1,18 @@
 import { useState, type ReactElement } from 'react';
-import * as skill from '../skills';
-import type { AgentCredentials, OpencodeCredentialProvider, PiModelInfo } from '../skills';
+import type { AgentCredentials, PiModelInfo } from '../skills';
 import {
-  COPILOT_MODEL_OPTIONS,
   curatedOptionsForAgent,
   filterModelOptions,
   findPiModel,
   modelPickerShape,
-  opencodeBackendOptions,
   piDisconnectedBackendHint,
   piModelHint,
   piModelOptions,
   usablePiBackends,
   type ModelOption,
-  type ModelPickerShape,
   type PiPickerResult,
 } from '../lib/model-options';
-import { useCancelledRef } from '../lib/use-cancelled-ref';
-import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
+import { INPUT_CLASS } from './SettingsFormPrimitives';
 
 /** Cap on rendered Pi suggestions — the catalog is ~920 models. */
 const PI_SUGGESTION_LIMIT = 30;
@@ -45,30 +40,18 @@ interface ModelPickerFieldProps {
   ariaLabel?: string;
   /** Sizing classes for the field wrapper (e.g. 'min-w-40 flex-1'). */
   className?: string;
-  /**
-   * Label for the empty option in select-shaped pickers (Copilot). The free
-   * text `placeholder` is often too long for an option label, so panels pass a
-   * short one ('inherit', 'Select model…').
-   */
-  selectEmptyLabel?: string;
-  /** Agents matrix (K.providerConnections) — undefined means no readiness data (solo/401). */
+  /** Agents matrix (K.providerConnections) — undefined means no readiness data (401 or error). */
   agents?: AgentCredentials[];
   /** Pi catalog (K.piModels) — best-effort, undefined/[] means no Pi suggestions. */
   piModels?: PiModelInfo[];
 }
 
 /**
- * Agent-aware model input (#1957). One component, four shapes:
+ * Agent-aware model input (#1957). One component, two shapes:
  * - Pi: searchable picker over the baked catalog, default-filtered to usable
  *   backends per the agents matrix, with an explicit "show all backends"
  *   toggle. Cost/context/reasoning hints ride each suggestion and the exact
  *   match. Custom models.json providers are free-typed.
- * - OpenCode: free text with on-demand backend-prefix suggestions. The
- *   introspection endpoint boots the embedded runtime, so NOTHING loads until
- *   the user explicitly clicks "Load backend suggestions" inside the open
- *   dropdown; it lists `backend/` prefixes (model counts, connected state) and
- *   the model id itself stays free-typed — the endpoint doesn't expose ids.
- * - Copilot: fixed select over the curated list + a "Custom…" free-text escape.
  * - Claude/Codex (and unknown agents): free text; Claude/Codex surface their
  *   curated common options as suggestions.
  *
@@ -76,9 +59,6 @@ interface ModelPickerFieldProps {
  * on a disconnected backend only draws a non-blocking inline hint.
  */
 export function ModelPickerField(props: ModelPickerFieldProps): ReactElement {
-  if (modelPickerShape(props.agentId) === 'select') {
-    return <CopilotModelSelect {...props} />;
-  }
   return <ModelCombobox {...props} />;
 }
 
@@ -121,18 +101,17 @@ function ModelCombobox({
   // Pi only: include backends without a usable credential in the suggestions.
   const [showAll, setShowAll] = useState(false);
   const shape = modelPickerShape(agentId);
-  const opencode = useOpencodeBackends();
 
   // Suggestions per shape; the field's text doubles as the search query.
   const backends = shape === 'pi' ? usablePiBackends(agents) : null;
   const pi =
     shape === 'pi' ? piModelOptions(piModels, value, backends, showAll, PI_SUGGESTION_LIMIT) : null;
-  const options = comboboxOptions(shape, agentId, value, pi, opencode);
+  const options =
+    pi !== null ? pi.options : filterModelOptions(curatedOptionsForAgent(agentId), value);
 
   const pick = (o: ModelOption): void => {
     onChange(o.value);
-    // Prefix completions keep the dropdown open: the model id is typed next.
-    if (o.prefix !== true) setOpen(false);
+    setOpen(false);
   };
 
   // Under-field hints (outside the dropdown, so they show while typing too).
@@ -140,7 +119,7 @@ function ModelCombobox({
   const disconnectedHint =
     shape === 'pi' && !disabled ? piDisconnectedBackendHint(value, agents) : null;
 
-  const hasDropdownContent = options.length > 0 || shape === 'pi' || shape === 'opencode';
+  const hasDropdownContent = options.length > 0 || shape === 'pi';
 
   return (
     <span className={`relative inline-flex flex-col gap-1 ${className}`}>
@@ -191,15 +170,6 @@ function ModelCombobox({
               }}
             />
           ) : null}
-
-          {shape === 'opencode' ? (
-            <OpencodeDropdownFooter
-              phase={opencode.phase}
-              error={opencode.error}
-              optionCount={options.length}
-              onLoad={() => void opencode.load()}
-            />
-          ) : null}
         </div>
       ) : null}
 
@@ -211,67 +181,6 @@ function ModelCombobox({
       ) : null}
     </span>
   );
-}
-
-type OpencodePhase = 'idle' | 'loading' | 'loaded' | 'error';
-
-interface OpencodeBackends {
-  phase: OpencodePhase;
-  providers: OpencodeCredentialProvider[];
-  error: string | null;
-  load: () => Promise<void>;
-}
-
-/**
- * OpenCode on-demand backend list. Per-field state by design: the endpoint
- * is only hit on this field's explicit "Load backend suggestions" click.
- */
-function useOpencodeBackends(): OpencodeBackends {
-  const [phase, setPhase] = useState<OpencodePhase>('idle');
-  const [providers, setProviders] = useState<OpencodeCredentialProvider[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const cancelledRef = useCancelledRef();
-
-  const load = async (): Promise<void> => {
-    setPhase('loading');
-    setError(null);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const result = await Promise.race([
-        skill.listOpencodeCredentials(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error('Timed out waiting for the OpenCode runtime — retry.'));
-          }, skill.OPENCODE_LOAD_TIMEOUT_MS);
-        }),
-      ]);
-      if (cancelledRef.current) return;
-      setProviders(result);
-      setPhase('loaded');
-    } catch (e: unknown) {
-      if (cancelledRef.current) return;
-      setError(e instanceof Error ? e.message : 'Failed to load OpenCode backends.');
-      setPhase('error');
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  return { phase, providers, error, load };
-}
-
-function comboboxOptions(
-  shape: ModelPickerShape,
-  agentId: string,
-  value: string,
-  pi: PiPickerResult | null,
-  opencode: OpencodeBackends
-): ModelOption[] {
-  if (pi !== null) return pi.options;
-  if (shape !== 'opencode') return filterModelOptions(curatedOptionsForAgent(agentId), value);
-  return opencode.phase === 'loaded'
-    ? filterModelOptions(opencodeBackendOptions(opencode.providers), value)
-    : [];
 }
 
 /** Pi dropdown footer: overflow count, the two empty states, and the backend filter toggle. */
@@ -318,142 +227,5 @@ function PiDropdownFooter({
         </button>
       ) : null}
     </>
-  );
-}
-
-/** OpenCode dropdown footer: explicit load affordance + loading/error states. */
-function OpencodeDropdownFooter({
-  phase,
-  error,
-  optionCount,
-  onLoad,
-}: {
-  phase: OpencodePhase;
-  error: string | null;
-  optionCount: number;
-  onLoad: () => void;
-}): ReactElement {
-  if (phase === 'idle') {
-    return (
-      <div className="flex flex-col gap-1 px-3 py-2">
-        <p className="font-mono text-console-11 text-text-tertiary">
-          Format: <span className="text-text-secondary">backend/model-id</span> (free text).
-        </p>
-        <button
-          type="button"
-          onClick={onLoad}
-          className="self-start rounded border border-border px-2.5 py-1 font-mono text-console-11 text-text-secondary transition-colors hover:border-border-bright hover:text-text-primary"
-        >
-          Load backend suggestions
-        </button>
-      </div>
-    );
-  }
-  if (phase === 'loading') {
-    return (
-      <p className="px-3 py-2 font-mono text-console-11 text-text-tertiary">
-        Loading backends… (starting the OpenCode runtime can take a moment)
-      </p>
-    );
-  }
-  if (phase === 'error') {
-    return (
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <p className="font-mono text-console-11 text-error">{error}</p>
-        <button
-          type="button"
-          onClick={onLoad}
-          className="rounded border border-border px-2.5 py-1 font-mono text-console-11 text-text-secondary transition-colors hover:border-border-bright hover:text-text-primary"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-  return (
-    <p className="border-t border-border px-3 py-1.5 font-mono text-console-11 text-text-tertiary">
-      {optionCount > 0
-        ? 'Pick a backend prefix, then type the model id.'
-        : 'No backend matches the typed prefix — free text is fine.'}
-    </p>
-  );
-}
-
-/** Sentinel select value that switches the Copilot field to free-text mode. */
-const CUSTOM_SENTINEL = '__custom__';
-
-/**
- * Copilot's fixed select (the curated list is hand-maintained, see
- * COPILOT_MODEL_OPTIONS provenance) with a "Custom…" free-text escape. A saved
- * value outside the list renders in custom mode so it's never misdisplayed.
- */
-function CopilotModelSelect({
-  value,
-  onChange,
-  disabled = false,
-  placeholder,
-  ariaLabel,
-  className = '',
-  selectEmptyLabel,
-}: ModelPickerFieldProps): ReactElement {
-  const inList = value === '' || COPILOT_MODEL_OPTIONS.some(o => o.value === value);
-  const [customMode, setCustomMode] = useState(false);
-  const custom = customMode || !inList;
-
-  if (custom) {
-    return (
-      <span className={`inline-flex items-center gap-2 ${className}`}>
-        <input
-          value={value}
-          onChange={e => {
-            onChange(e.target.value);
-          }}
-          disabled={disabled}
-          placeholder={placeholder ?? 'model id'}
-          aria-label={ariaLabel}
-          autoComplete="off"
-          className={`${INPUT_CLASS} ${disabled ? 'opacity-50' : ''}`}
-        />
-        <button
-          type="button"
-          onClick={() => {
-            setCustomMode(false);
-            // A non-curated value can't render in the select — clear it.
-            if (!inList) onChange('');
-          }}
-          disabled={disabled}
-          className="shrink-0 rounded border border-border px-2.5 py-1.5 font-mono text-console-11 text-text-secondary transition-colors hover:border-border-bright hover:text-text-primary disabled:opacity-40"
-        >
-          List
-        </button>
-      </span>
-    );
-  }
-
-  return (
-    <SelectShell className={className}>
-      <select
-        value={value}
-        onChange={e => {
-          if (e.target.value === CUSTOM_SENTINEL) {
-            setCustomMode(true);
-          } else {
-            onChange(e.target.value);
-          }
-        }}
-        disabled={disabled}
-        aria-label={ariaLabel}
-        className={`${SELECT_CLASS} ${disabled ? 'opacity-50' : ''}`}
-      >
-        <option value="">{selectEmptyLabel ?? 'Select model…'}</option>
-        {COPILOT_MODEL_OPTIONS.map(o => (
-          <option key={o.value} value={o.value}>
-            {o.value}
-            {o.hint !== undefined ? ` — ${o.hint}` : ''}
-          </option>
-        ))}
-        <option value={CUSTOM_SENTINEL}>Custom…</option>
-      </select>
-    </SelectShell>
   );
 }

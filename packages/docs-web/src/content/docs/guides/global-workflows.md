@@ -49,6 +49,8 @@ Shared commands/scripts and legacy grouped workflows support one grouping folder
         └── personal.yaml       # exactly one direct YAML is required
 ```
 
+Workflows of one scope are keyed by file name, so a top-level `deploy.yaml` and a grouped `team/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name.
+
 YAML nested below the workflow folder is not loaded. Inside a pack, a folder with no direct YAML (tests, docs, assets) and any dot directory (`.shared`, `.github`) are not workflow folders and are skipped. A folder with two or more direct YAML files is reported as invalid rather than ignored silently.
 
 Commands resolve by **filename without extension**. Project, global, and bundled workflows launch and compose by their exact, case-sensitive YAML **`name:`**, regardless of which subfolder the file lives in. Launch [installed pack entrypoints](#installed-workflow-packs) by their qualified **`owner/plugin:entrypoint`** name; references within that pack can use the YAML `name:`. Duplicate basenames within the same scope are a user error -- keep each name unique within `~/.archon/commands/` (or `<repoRoot>/.archon/commands/`), across whatever subfolders you use.

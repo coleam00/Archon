@@ -3,6 +3,13 @@ import type { components } from '@/lib/api.generated';
 type Detail = components['schemas']['WorkflowRunDetail'];
 export type TerminalRecord = NonNullable<Detail['run']['terminal_record']>;
 
+const unknownCoverage: Detail['run']['usage']['coverage']['usd'] = {
+  state: 'unknown',
+  recordedNodes: 0,
+  expectedNodes: null,
+  gaps: [{ runId: 'run-1', reason: 'history_absent' }],
+};
+
 export function terminalRecord(
   returns: TerminalRecord['returns'],
   outcome: TerminalRecord['outcome'] = 'failed'
@@ -39,6 +46,14 @@ export const detailFixture: Detail = {
     completed_outcome: 'failed',
     user_message: '',
     metadata: {},
+    usage: {
+      totals: { usd: null, inputTokens: null, outputTokens: null },
+      coverage: {
+        usd: unknownCoverage,
+        inputTokens: unknownCoverage,
+        outputTokens: unknownCoverage,
+      },
+    },
     supplied_inputs: {},
     started_at: '2026-10-05T10:00:00Z',
     active_phase_started_at: null,
@@ -55,6 +70,9 @@ export const detailFixture: Detail = {
     platform_type: 'cli',
     conversation_platform_id: null,
     owner_observation: null,
+    continued_from_run_id: null,
+    adopted_by: [],
+    current_item: null,
     terminal_record: terminalRecord({
       availability: 'available',
       node_id: 'outcome',

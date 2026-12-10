@@ -7,6 +7,7 @@ import {
   buildRunManagementSection,
   formatWorkflowSection,
   formatPausedGateSection,
+  formatProjectSection,
   type LaunchChannel,
 } from './prompt-builder';
 import { buildReportWorkflowNoMatchTool } from './chat-tools';
@@ -243,6 +244,23 @@ describe('buildOrchestratorSystemAppend', () => {
     expect(missing).not.toContain('## Managing Workflow Runs');
     expect(unscoped).not.toContain('## Managing Workflow Runs');
   });
+});
+
+test('the prompt shows a project address without its credential', () => {
+  const section = formatProjectSection({
+    id: 'cb-1',
+    name: 'app',
+    default_cwd: '/app',
+    ai_assistant_type: null,
+    repository_url: 'https://user:synthetic-secret@git.example/acme/app',
+    default_branch: null,
+    kind: 'repo',
+    commands: {},
+    created_at: new Date(),
+    updated_at: new Date(),
+  });
+  expect(section).toContain('git.example/acme/app');
+  expect(section).not.toContain('synthetic-secret');
 });
 
 describe('workspaces root in the prompt', () => {
@@ -578,7 +596,7 @@ describe('formatPausedGateSection', () => {
       surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
     });
 
-    expect(section).toContain('`/archon-workflow approve run-abc [comment]`');
+    expect(section).toContain('`/archon-workflow approve run-abc [text]`');
     expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
   });
 

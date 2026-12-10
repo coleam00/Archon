@@ -1,10 +1,6 @@
 import { mock } from 'bun:test';
 import { join } from 'node:path';
 
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
-
 // The Claude provider process runs a stand-in for Claude Code whose agent shell
 // commits state, or the stand-in ARCHON_TEST_AGENT_SHELL names among the provider's
 // fixtures; the CLI, engine, provider process and provider stay real.

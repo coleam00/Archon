@@ -504,7 +504,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       throw new Error(`Expected ${String(count)} ${type} line(s), saw ${JSON.stringify(lines)}`);
     };
     try {
-      await completeWithAsks(harness, [ask('A?'), ask('B?')]);
+      const first = await completeWithAsks(harness, [ask('A?'), ask('B?')]);
       await linesOf('attention', 2);
       const [a, b] = await openRefs(harness);
       // Nothing else happens: the answer's own event wakes the watch.
@@ -519,11 +519,17 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
       });
       await withdrawAttentionItem(deps, b ?? '', operator, 'cli');
       expect((await linesOf('resolved', 2))[1]).toMatchObject({ ref: b, reason: 'withdrawn' });
+      // Its asks settled and nothing followed, so the run that asked them stopped the item.
+      expect((await linesOf('attention', 3))[2]).toMatchObject({
+        item: { ref: `stopped:${first}` },
+      });
 
+      // C's run is a later step, which closes that stop.
       await completeWithAsks(harness, [ask('C?')]);
-      await linesOf('attention', 3);
+      await linesOf('attention', 4);
+      expect((await linesOf('resolved', 3))[2]).toMatchObject({ ref: `stopped:${first}` });
       const next = await completeWithAsks(harness, [ask('D?')]);
-      expect((await linesOf('resolved', 3))[2]).toMatchObject({
+      expect((await linesOf('resolved', 4))[3]).toMatchObject({
         reason: 'replaced',
         replacedByRunId: next,
       });

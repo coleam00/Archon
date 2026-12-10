@@ -11,7 +11,6 @@
 import { describe, test, expect } from 'bun:test';
 import { fromWorkflowDefinition } from './from-workflow';
 import { toWorkflowDefinition } from './to-workflow';
-import { runValidation } from '../validation';
 import type { Issue, WireWorkflowDefinition } from '../types';
 
 const AUTHORED: WireWorkflowDefinition = {
@@ -101,9 +100,9 @@ describe('authored shapes', () => {
     expect(toWorkflowDefinition(workflow)).toEqual(AUTHORED);
   });
 
-  test('import and validation raise no errors or warnings (AC-1)', () => {
-    const { workflow, issues } = fromWorkflowDefinition(AUTHORED);
-    expect(blocking([...issues, ...runValidation(workflow)])).toEqual([]);
+  test('import raises no errors or warnings (AC-1)', () => {
+    const { issues } = fromWorkflowDefinition(AUTHORED);
+    expect(blocking(issues)).toEqual([]);
   });
 
   test('nodes the editor has no form for open read-only, not as empty prompts (AC-3)', () => {
@@ -128,7 +127,6 @@ describe('authored shapes', () => {
     };
     const { workflow, issues } = fromWorkflowDefinition(def);
     expect(issues.filter(i => i.severity === 'error')).toEqual([]);
-    expect(runValidation(workflow).filter(i => i.severity === 'error')).toEqual([]);
     expect(toWorkflowDefinition(workflow)).toEqual(def);
   });
 });

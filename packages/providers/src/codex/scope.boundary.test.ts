@@ -27,12 +27,18 @@ import { spawn } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
-import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
+import { allowNetwork, removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import type { MessageChunk, SendQueryOptions } from '../types';
-import { AppServerConnection, settlesWithin, type Spawner } from './app-server';
+import { AppServerConnection, type Spawner } from './app-server';
+import { settlesWithin } from '../shared/settles-within';
 import { resolveBundledCodexBinary } from './binary-resolver';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
 import { CodexProvider } from './provider';
+
+// The real Codex binary runs here. Its model provider is a stub on 127.0.0.1, but the binary
+// is native, so the test network guard cannot see what else it reaches (it syncs curated
+// plugins from GitHub), and its default spawner refuses to start it in a guarded test.
+allowNetwork();
 
 /** A minimal MCP stdio server whose one tool is named `<argv[2]>_marker`. */
 const MCP_STUB = `
@@ -921,9 +927,10 @@ async function runSplitCall(
   return resultOf(
     await runRequest({
       assistantConfig: { model: 'stub-model', toolFreeStructuredOutputModels: ['stub-model'] },
-      nodeConfig: {
-        nodeId: 'review',
-        output_format: {
+      nodeConfig: { nodeId: 'review' },
+      outputFormat: {
+        type: 'json_schema',
+        schema: {
           type: 'object',
           properties: { summary: { type: 'string' } },
           required: ['summary'],

@@ -1,5 +1,5 @@
 import { readdir, access } from 'fs/promises';
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
 import {
@@ -23,7 +23,7 @@ import {
 } from '../pack-schemas';
 import { embeddedPackFiles } from '../pack-file-source';
 import { directoryPackFiles } from '../pack-files';
-import { PACK_DECLARATION_PATH, qualifyWorkflowResources } from '../packaged-workflow';
+import { PACK_DECLARATION_PATH } from '../packaged-workflow';
 import { PackSettingsError, parsePackDeclaration, type PackDeclaration } from '../pack-settings';
 import type { DiscoveryContext } from './context';
 import {
@@ -32,6 +32,7 @@ import {
   loadScopeDirectory,
   loadWorkflowsFromDir,
   mergeScopeResults,
+  parsedWorkflowFile,
   type DirLoadResult,
   type ParsedWorkflowFile,
   type ScopeFile,
@@ -43,7 +44,7 @@ import {
   sourcePackFolder,
   type SourcePackFolder,
 } from '../workflow-source/source-pack';
-import { listInstalledPacks } from '../workflow-source/installed-packs';
+import { isPublishedAs, listInstalledPacks } from '../workflow-source/installed-packs';
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { getLog } from './log';
@@ -182,10 +183,15 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
       errors.push(result.error);
       continue;
     }
-    if (owner !== undefined) {
-      qualifyWorkflowResources(result.workflow, { source: 'bundled', ...owner });
-    }
-    workflows.set(filename, { workflow: result.workflow, parseWarnings: result.warnings });
+    workflows.set(
+      filename,
+      parsedWorkflowFile(
+        result.workflow,
+        result.warnings,
+        { kind: 'embedded', key: name, relativePath: filename },
+        owner && { source: 'bundled', ...owner }
+      )
+    );
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
   return { workflows, errors };
@@ -218,8 +224,15 @@ async function loadLiveBundle(
       result.errors.push(parsed.error);
       continue;
     }
-    qualifyWorkflowResources(parsed.workflow, { source: 'bundled', ...file.owner });
-    result.workflows.set(filename, { workflow: parsed.workflow, parseWarnings: parsed.warnings });
+    result.workflows.set(
+      filename,
+      parsedWorkflowFile(
+        parsed.workflow,
+        parsed.warnings,
+        { kind: 'file', path: resolve(file.sourcePath), relativePath: filename },
+        { source: 'bundled', ...file.owner }
+      )
+    );
   }
   return result;
 }
@@ -400,10 +413,9 @@ async function addSourcePack(
 
 /**
  * The `<owner>/<name>` a source pack folder declares, with the owner spelled as an installed
- * copy's receipt spells it. GitHub owners are case-insensitive, so `Acme/kit` installed and
- * `acme` declared are one pack, and the installed pack's settings file carries the receipt's
- * spelling. The installer allows one pack per owner and name, ignoring case, so at most one
- * matches. Listing errors are discovery's to report with the installed scope.
+ * copy's receipt spells it (`isPublishedAs`), so the installed pack's settings file carries
+ * the receipt's spelling. The installer allows one pack per owner and name, ignoring case, so
+ * at most one matches. Listing errors are discovery's to report with the installed scope.
  */
 async function publishedIdentity(
   context: DiscoveryContext,
@@ -411,9 +423,7 @@ async function publishedIdentity(
   name: string
 ): Promise<PublishedPackIdentity> {
   const { packs } = await listInstalledPacks(context.roots.installed);
-  const installed = packs.find(
-    pack => pack.name === name && pack.owner.toLowerCase() === owner.toLowerCase()
-  );
+  const installed = packs.find(pack => isPublishedAs({ owner, name }, pack));
   return { owner: installed?.owner ?? owner, name };
 }
 

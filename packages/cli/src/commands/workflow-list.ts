@@ -23,11 +23,15 @@ import { resolveDryRunEnvironment } from './workflow-dry-run';
  * checkout decides which command folder its command nodes name. What the run then DOES
  * is governed separately by the target's config, loaded inside `executeWorkflow`.
  */
-export async function loadWorkflows(cwd: string): Promise<WorkflowLoadResult> {
+/** `config` is how the project's config is read; by default `loadConfig`. */
+export async function loadWorkflows(
+  cwd: string,
+  config: typeof loadConfig = loadConfig
+): Promise<WorkflowLoadResult> {
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+    return await discoverWorkflowsWithConfig(cwd, config, providerRegistry);
   } catch (error) {
     const err = error as Error;
     throw new Error(
@@ -50,6 +54,12 @@ export interface WorkflowJsonEntry {
   webSearchMode?: string;
   /** Keys the workflow's YAML declares that the engine drops (#2213). */
   parseWarnings?: string[];
+  /** Why the workflow is deprecated: its pack's `deprecated:` message, else its own. */
+  deprecated?: string;
+}
+
+function deprecationOf(workflow: WorkflowWithSource['workflow']): string | undefined {
+  return workflow.pack?.deprecated ?? workflow.deprecated?.message;
 }
 
 const WORKFLOW_DESCRIPTION_PREVIEW_LIMIT = 160;
@@ -255,6 +265,8 @@ function workflowJsonEntry(
   if (declared?.effort !== undefined) entry.effort = declared.effort;
   if (w.webSearchMode !== undefined) entry.webSearchMode = w.webSearchMode;
   if (parseWarnings && parseWarnings.length > 0) entry.parseWarnings = [...parseWarnings];
+  const deprecated = deprecationOf(w);
+  if (deprecated !== undefined) entry.deprecated = deprecated;
   return entry;
 }
 
@@ -270,6 +282,8 @@ function printWorkflowEntry(
   if (declared?.provider) {
     console.log(`    Provider: ${declared.provider}`);
   }
+  const deprecated = deprecationOf(workflow);
+  if (deprecated !== undefined) console.log(`    Deprecated: ${deprecated}`);
   for (const warning of parseWarnings ?? []) {
     console.log(`    Warning: ${warning}`);
   }

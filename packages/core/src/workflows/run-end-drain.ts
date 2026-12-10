@@ -30,7 +30,7 @@ export type TerminalWriters = Pick<
 
 /**
  * `store` with every terminal writer followed, when it won, by `afterRunEnded`, given the
- * starts a completion wrote (none for any other end), and every close of an ask whose
+ * starts a completion or a failure wrote (none for any other end), and every close of an ask whose
  * settlement wrote starts followed by it, given those starts. The end is already durable when it
  * is called, so a failure there is logged with the run and never thrown: the caller's run
  * did end.
@@ -60,7 +60,7 @@ export function drainAfterRunEnds<S extends TerminalWriters>(
     },
     failWorkflowRun: async (id, ...rest) => {
       const result = await store.failWorkflowRun(id, ...rest);
-      if (result.failed) await after(id);
+      if (result.failed) await after(id, result.startReceipts);
       return result;
     },
     cancelWorkflowRun: async (id, ...rest) => {

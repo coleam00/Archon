@@ -52,13 +52,9 @@ The GitHub connection routes require a resolved Web identity. The device login r
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Basic health check |
-| GET | `/api/health` | API-level health check |
+| GET | `/api/health` | Server health and concurrency |
 
 ```bash
-curl http://localhost:3090/health
-# {"status":"ok"}
-
 curl http://localhost:3090/api/health
 # {"status":"ok","adapter":"...","concurrency":{...},"runningWorkflows":0}
 ```
@@ -77,12 +73,16 @@ curl http://localhost:3090/api/health
 |--------|------|-------------|
 | GET | `/api/conversations` | List conversations |
 | GET | `/api/conversations/{id}` | Get a single conversation |
-| POST | `/api/conversations` | Create a new conversation |
+| POST | `/api/conversations` | Create a new conversation. Returns **503** and creates nothing when the caller's user [cannot be looked up](#failed-user-lookup) |
 | PATCH | `/api/conversations/{id}` | Update a conversation (rename) |
 | DELETE | `/api/conversations/{id}` | Soft-delete a conversation |
 | GET | `/api/conversations/{id}/messages` | List messages in a conversation |
-| POST | `/api/conversations/{id}/message` | Send a message to a conversation |
+| POST | `/api/conversations/{id}/message` | Send a message to a conversation. Returns **503** and stores nothing when the caller's user [cannot be looked up](#failed-user-lookup) |
 | POST | `/api/conversations/{id}/cancel` | Stop the chat reply a turn id names; returns whether it was stopped |
+
+### Failed user lookup
+
+Creating a conversation, sending a message and [running a workflow](#workflows) need to know which user they act for. When a request may name a user and the server cannot look that user up, these three routes return **503** with `{ "error": "..." }` before anything is written. On the message route this includes commands that start nothing, such as `/help`. Check the database with `archon doctor`, then send the request again. A request without an identity is not affected.
 
 ### List Conversations
 
@@ -93,7 +93,7 @@ curl http://localhost:3090/api/conversations
 Query parameters:
 - `codebaseId` (optional) -- Filter by codebase
 - `platform` (optional) -- Filter by platform type
-- `mine` (optional) -- `true` narrows to the caller's own conversations on every platform when an identity resolves. Where conversations are private the list already holds only the caller's own web and CLI conversations, and `mine=true` also drops chat and forge conversations attributed to anyone else.
+- `mine` (optional) -- `true` narrows to the caller's own conversations on every platform. An anonymous request gets the whole list; a request whose user cannot be looked up fails. Where conversations are private the list already holds only the caller's own web and CLI conversations, and `mine=true` also drops chat and forge conversations attributed to anyone else.
 
 Where web auth is enabled or `ARCHON_WEB_AUTH_HEADER` is set, web and CLI conversations are private to their owner; see [Security](/reference/security/#adapter-authorization) for the rules and status codes.
 
@@ -142,8 +142,7 @@ curl http://localhost:3090/api/conversations/{id}/messages
 ```
 
 Query parameters:
-- `limit` (optional) -- Number of messages to return
-- `before` (optional) -- Cursor for pagination
+- `limit` (optional) -- Number of messages to return: a whole number from 1 to 500, 200 when omitted. Any other value is **400**.
 
 ### Update a Conversation
 
@@ -171,10 +170,10 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 | GET | `/api/codebases/{id}` | Get a single codebase |
 | POST | `/api/codebases` | Register a codebase (clone or local path) |
 | PATCH | `/api/codebases/{id}` | Rename a codebase |
-| DELETE | `/api/codebases/{id}` | Delete a codebase after container cleanup |
+| DELETE | `/api/codebases/{id}` | Delete a codebase: removes its worktrees, the registration, and the clone when Archon manages it. Refused with 409 while active containers remain, or, with nothing removed, while a run, a start handed a worktree, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the managed clone holds another registered project or another project's worktree, held or not, compared by real path (the error names each one). `?force=true` skips the holder checks and the other-checkout refusal: a forced delete removes the managed clone recursively, including another project's checkout inside it, idle or dirty. Active containers still refuse, and the project's own worktrees still go through Git, so one Git will not remove (uncommitted work) keeps the project |
 | GET | `/api/codebases/{id}/environments` | List isolation environments for a codebase |
-| GET | `/api/codebases/{id}/forge` | The codebase's repository on its forge, as `ProjectForge`: `none` for a folder, a remote no forge plugin claims, or a remote whose plugin does not declare `repo.overview`, `unresolved` with the error when the forge could not be determined, or `forge` with the plugin that answered and its [`repo.overview`](/reference/forge/#work-item-writes), which is `ok` with the facts and counts or `failed` with the error kind and a remedy. A successful read answers the same codebase and user for 60 seconds from when it arrives, and a request made while a read is in flight joins it, except a refresh, which joins only another refresh. `?refresh=true` reads the forge again inside that time and later requests get its answer; refreshes that arrive together share one read, however long it takes, and a refresh that fails leaves nothing cached. The read uses the caller's own forge credential. With per-user GitHub on, a GitHub-family read of a github.com repository (including one addressed as `github.com:443`) uses only the caller's own github.com token, under whichever variable the read selects, including a configured `token_env`. A connected user's read for another GitHub host such as GitHub Enterprise gets a `no_credential` failure, never the server's shared credential nor a github.com token. So does a user with no connected token, unless `ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK` is set, which gives them the server's shared credential as it does a run. A read on another forge takes its credential from the server's environment and never receives the caller's GitHub token, even under a GitHub-style variable such as `GH_TOKEN`. Where web authentication is required a caller whose identity cannot be resolved gets 401, or 503 when the identity backend is unavailable, rather than a read with a shared one |
-| POST | `/api/codebases/base-branch` | Inspect the remote default branch without registering a project |
+| GET | `/api/codebases/{id}/forge` | The codebase's repository on its forge, as `ProjectForge`: `none` for a folder, a remote no forge plugin claims, or a remote whose plugin does not declare `repo.overview`, `unresolved` with the error when the forge could not be determined, or `forge` with the plugin that answered and its [`repo.overview`](/reference/forge/#work-item-writes), which is `ok` with the facts and counts or `failed` with the error kind and a remedy. A successful read answers the same codebase and user for 60 seconds from when it arrives, and a request made while a read is in flight joins it, except a refresh, which joins only another refresh. `?refresh=true` reads the forge again inside that time and later requests get its answer; refreshes that arrive together share one read, however long it takes, and a refresh that fails leaves nothing cached. The read uses the caller's own forge credential. With per-user GitHub on, a GitHub-family read of a github.com repository (including one addressed as `github.com:443`) uses only the caller's own github.com token, under whichever variable the read selects, including a configured `token_env`. A connected user's read for another GitHub host such as GitHub Enterprise gets a `no_credential` failure, never the server's shared credential nor a github.com token. So does a user with no connected token, unless `ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK` is set, which gives them the server's shared credential as it does a run. A read on another forge takes its credential from the server's environment and never receives the caller's GitHub token, even under a GitHub-style variable such as `GH_TOKEN`. A caller who cannot be looked up because the identity backend is unavailable gets 503, and where web authentication is required a caller with no identity gets 401, rather than a read with a shared one |
+| POST | `/api/codebases/base-branch` | Inspect what registering would do without registering: `registered` for a local path that answers with an existing project, `folder` for a path in no git repository, else the remote default branch (read at the repository root) |
 | GET | `/api/codebases/{id}/config` | Get a codebase's merged config (defaults, global and its `.archon/config.yaml`) with secrets removed; `envKeys` lists its `env:` key names only |
 | GET | `/api/codebases/{id}/env` | List a codebase's environment variable keys (values are never returned) |
 | PUT | `/api/codebases/{id}/env` | Set or update a codebase environment variable |
@@ -186,7 +185,9 @@ Performs a soft delete -- the conversation is hidden but not destroyed.
 curl http://localhost:3090/api/codebases
 ```
 
-Returns codebases sorted by name. Repository registrations that resolve to the same remote use registration's remote equality rules, including GitHub HTTPS/SSH spellings, trailing slashes, `.git` suffixes, GitHub repository-path case variants, and equivalent local paths. Repository paths on other hosts remain case-sensitive. Only the most recently updated row for each resolved remote is returned. Folder registrations and rows without a repository URL remain separate.
+Returns codebases sorted by name. Repository registrations that resolve to the same remote use registration's remote equality rules, including GitHub HTTPS/SSH spellings, trailing slashes, `.git` suffixes, GitHub repository-path case variants, and equivalent local paths. Repository paths on other hosts remain case-sensitive. A non-default port is part of the remote: `ssh://git@host:2222/owner/repo` and `https://host/owner/repo` are separate registrations. Only the most recently updated row for each resolved remote is returned. Folder registrations and rows without a repository URL remain separate.
+
+Every response with a project shows a credential in `repository_url` as `***`; an address shown that way is refused with `400` when it is sent back to register a project.
 
 If a stored checkout path is invalid or a remote identity cannot be resolved, the affected row is returned unchanged and separately. Each failure logs a warning with the codebase ID, name and original error; healthy rows remain available. Database query failures still return HTTP 500.
 
@@ -210,6 +211,22 @@ curl -X POST http://localhost:3090/api/codebases \
   -d '{"path": "/home/user/projects/my-repo"}'
 ```
 
+A path inside a git repository registers that repository at its root, so `/home/user/projects/my-repo/packages/app` registers `/home/user/projects/my-repo`. A path that is already registered exactly answers `200` with that registration unchanged, even when its checkout is unavailable. Only a request that would change it is refused with `400`: `"folder": true` on a repository registration, or a `base_branch`. A path whose git repository root is registered as a folder project is refused with `400` without `"folder": true`, rather than answered with the folder project; a path in no git repository gets the `422` below even inside a folder project. A path in no git repository is refused with `422` and nothing is registered:
+
+```json
+{ "error": "Not a git repository: /home/user/notes", "detail": "Send \"folder\": true to register it as a folder project." }
+```
+
+Send `"folder": true` to register the path as a [folder project](/guides/multi-repo-projects/), whether or not it is in a git repository:
+
+```bash
+curl -X POST http://localhost:3090/api/codebases \
+  -H "Content-Type: application/json" \
+  -d '{"path": "/home/user/notes", "folder": true}'
+```
+
+The CLI (`archon project add`, `--folder`) and chat (`/register-project`, `--folder`) follow the same rule.
+
 ### Rename a Codebase
 
 ```bash
@@ -226,7 +243,7 @@ Returns the updated codebase. The name is trimmed and must be 1 to 255 character
 curl -X DELETE http://localhost:3090/api/codebases/{id}
 ```
 
-Removes the codebase registration and cleans up associated worktrees. If active container environments remain, returns `409` with their environment IDs and leaves the registration intact. Deletion does not remove containers or volumes. A worktree cleanup failure returns `500` and keeps the registration and unfinished cleanup records for retry. If a worktree is registered during cleanup, deletion returns `409`; retry the request to clean it up.
+Removes the codebase registration and cleans up associated worktrees. If active container environments remain, returns `409` with their environment IDs and leaves the registration intact. Deletion does not remove containers or volumes. A worktree cleanup failure returns `500` and keeps the registration and unfinished cleanup records for retry. A `409` can also come after the worktrees were removed: the final check before the registration is deleted refuses when a worktree or container environment of the project became active during cleanup, or when a removed worktree's registration changed before it was retired. The registration is kept and the removed worktrees stay removed; the error does not say which worktrees were removed. Retry the request to finish the deletion.
 
 If managed-workspace removal fails after the registration is deleted, the response is `500` and names the retained path. Resolve the filesystem error and remove that directory manually.
 
@@ -249,83 +266,88 @@ Returns the active isolation environments (worktrees and containers) associated 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/workflows` | List available workflows |
-| GET | `/api/workflows/{name}` | Get a single workflow definition |
+| GET | `/api/workflows/{name}` | Get a single workflow definition, by the name `GET /api/workflows` lists it under |
 | POST | `/api/workflows/validate` | Validate a workflow definition (in-memory, no save) |
-| PUT | `/api/workflows/{name}` | Save (create or update) a workflow |
-| DELETE | `/api/workflows/{name}` | Delete a user-defined workflow |
+| PUT | `/api/workflows/{name}` | Save (create or update) a workflow, by the name `GET /api/workflows` lists it under |
+| DELETE | `/api/workflows/{name}` | Delete a user-defined workflow, by the name `GET /api/workflows` lists it under |
 | GET | `/api/observing` | What this install reads for event bindings without receiving webhooks, as `Observing`: `sources`, the observing sources of the file the server started with (`ARCHON_WEBHOOK_SOURCES`), each with its interval, the label reads its bindings name and the label bindings it cannot read with why; `lastPass`, the last pass the wake watcher recorded with its failures, null when none is recorded or its record does not read; and `lastPassUnreadable`, why a record that exists could not be read or validated, null otherwise. The reads are the whole install's, not a project's. It does not say whether a scheduler job runs the watcher: `archon workflow wake schedule status` does |
-| GET | `/api/packs/{pack}/graph` | A pack's [stage graph](/guides/workflow-triggers/#see-how-a-packs-stages-connect) as `PackGraph`: its stages with their outcomes and nodes, and the run-ended arrows between them, each active or declared and inactive. A stage, outcome value and node carry the workflow's `display:` words as written, absent when it has none, and the pack's document its groups, `words` and `exit`. A stage's `options` are the options every ask of it offers, its declared `returns.options` in order, each with its `label` when it declares one, then the reserved `other`; null when it declares none. `codebaseId` (required) names the project the pack is discovered from and its arrows launch in; `workflowSource` (an absolute directory, optional) discovers the pack there instead, as a binding's `launch.discoveryCwd` does. 400 for a relative `workflowSource`; 404 for an unknown codebase or a pack with no workflow there; 422 naming the file for a trigger file that cannot be read, or for run-ended files under `store: files`. The same read as `archon pack graph --json` |
+| GET | `/api/packs/{pack}/graph` | A pack's [stage graph](/guides/workflow-triggers/#see-how-a-packs-stages-connect) as `PackGraph`: its stages with their outcomes and nodes, and the run-ended arrows between them, each active or declared and inactive. A stage, outcome value and node carry the workflow's `display:` words as written, absent when it has none, and the pack's document its groups, `words` and `exit`. A stage's `options` are the options every ask of it offers, its declared `returns.options` in order, each with its `label` when it declares one, then the reserved `other`; null when it declares none. `codebaseId` (required) names the project the pack is discovered from and its arrows launch in; `workflowSource` (an absolute directory, optional) discovers the pack there instead, as a binding's `launch.discoveryCwd` does. 400 for a relative `workflowSource`; 404 for an unknown codebase or a pack with no workflow there; 422 naming the files for run-ended files under `store: files`. A trigger file that does not read is served in `unreadTriggerFiles` with why and its fix, not refused. The same read as `archon pack graph --json` |
 | DELETE | `/api/workflows/{name}/node-sessions` | Reset persisted per-node provider sessions with optional `scope` and `node` filters; omitting `scope` requires `confirm=all-scopes`, and returns `403` when conversations are private ([Security](/reference/security/#adapter-authorization)); there `scope` must name an existing conversation, and a web or CLI one must be the caller's own (chat and forge conversations need no ownership) |
 
 #### List Workflows
 
 ```bash
-curl http://localhost:3090/api/workflows
+curl 'http://localhost:3090/api/workflows?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Working directory to discover project-specific workflows
+- `cwd` (required) -- A path inside a registered project. The route acts on that project's root, so a subdirectory or a linked worktree of the project lists the same workflows as its root.
 
-When `cwd` is omitted, Archon returns bundled default workflows and any from `~/.archon/workflows/` (home-scoped). Project-specific workflows require either the `cwd` query param or a registered codebase, so the endpoint is useful on first launch before any project is registered.
+Every workflow definition route (list, get, validate, save and delete) requires `cwd` and resolves it the way Archon resolves a path everywhere else: `~`, symlinks and linked worktrees resolve to the registered project they are in. A missing `cwd` is **400** with `code: "CWD_REQUIRED"`; a `cwd` that does not exist, is not a directory, or is in no registered project is **400** with `code: "INVALID_CWD"`. Other 400s on these routes carry no `code`.
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
-- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
+- `workflows[]` — each entry is `{ workflow, source, parseWarnings? }`. Each of `workflow.nodes`, and each node in a loop group's `loop_group.nodes`, carries `kind`, the node's closed kind (`WorkflowNodeKind`: `bash`, `approval`, `cancel` and the rest), the same value the pack graph serves. `parseWarnings` contains warning messages identifying the keys the engine silently dropped from that workflow's YAML, each with the node it was found on and what to write instead (see [Unknown keys](/reference/workflow-language/#unknown-keys-are-reported-not-rejected)); it is **omitted entirely** when the workflow is clean, so its presence alone is the signal.
 - `recommended[]` — repo-owner-curated workflow names from `.archon/config.yaml`, filtered to discovered names and kept in declared order. Empty when there is no project context.
 - `errors[]` — YAML parsing failures encountered during discovery. Unlike `parseWarnings`, these workflows did **not** load.
 
 #### Get a Workflow
 
 ```bash
-curl http://localhost:3090/api/workflows/archon-investigate
+curl 'http://localhost:3090/api/workflows/archon-investigate?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Working directory for project-specific lookup
+- `cwd` (required) -- A path inside a registered project; the lookup reads that project's root
 
-Returns `{ workflow, filename, source: "project" | "global" | "bundled" }`. The endpoint auto-discovers across all three scopes in order (project → home-scoped → bundled). `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`.
+Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the file's parsed definition in `workflow` (the one the builder edits: includes as written and no execution plan; the list serves a display summary, with each node's closed kind), the YAML mapping as written in `authored`, and in `filename` the file it was read from. For a project or home workflow, `filename` is a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`); for a workflow Archon ships, it is the bare file name (`<file>.yaml`) and `source` is `"bundled"`, also in Archon's own source checkout, where the shipped packs sit in the project's workflow folder. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
 
 #### Validate a Workflow
 
 ```bash
-curl -X POST http://localhost:3090/api/workflows/validate \
+curl -X POST 'http://localhost:3090/api/workflows/validate?cwd=/path/to/project' \
   -H "Content-Type: application/json" \
   -d '{"definition": {"name": "my-wf", "description": "Test", "nodes": [{"id": "a", "prompt": "hello"}]}}'
 ```
 
-Returns `{ valid: true }` or `{ valid: false, errors: ["..."] }`. Does not save anything.
+Query parameters:
+- `cwd` (required) -- A path inside a registered project to check the workflow's resources against
+
+Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings and the resource checks against the project (commands, scripts, MCP configs, skills, models and providers, including a provider that is not installed), and `valid` is false when any issue is an error. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
+
+GET, PUT and DELETE resolve a name the way the list does: the name a workflow declares (`name:`), whatever its file is called and whichever folder holds it. A name containing `/` or `:` is sent percent-encoded.
 
 #### Save a Workflow
 
 ```bash
-curl -X PUT http://localhost:3090/api/workflows/my-workflow \
+curl -X PUT 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/project' \
   -H "Content-Type: application/json" \
   -d '{"definition": {"name": "my-workflow", "description": "My custom workflow", "nodes": [{"id": "plan", "prompt": "Plan the feature"}]}}'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
-- `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project` (writes to `<cwd>/.archon/workflows/`). Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
+- `cwd` (required) -- A path inside a registered project. A project save goes to that project's root, in `<project root>/.archon/workflows/`.
+- `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project`. Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. Returns the saved workflow.
+Validates the definition before saving, by the rules discovery reads the target file with (a packaged workflow with its pack's settings and named schemas); an invalid definition returns 400 with the parse error as `detail` and writes nothing. When the target scope already holds a workflow of that name, the save overwrites the file it was read from. When another scope holds it (a home or bundled workflow saved into a project), the save creates a file of the same file name in the target scope, which overrides that workflow, since workflows override by file name. The exception is a packaged workflow that uses its pack: it runs one of the pack's commands or scripts, reads a setting the pack declares, or reads `$PACK_DIR`. Those resolve only inside the pack, so the save returns 400 and writes nothing. A name no scope holds creates `<name>.yaml` in the scope's workflow folder. A create never replaces a file: when its file already exists (for example as the file of a workflow declaring another name), it returns 409 and writes nothing. A name that discovery reports as a load error is refused with 500, and a workflow Archon ships with 400, and nothing is written. A refused `cwd` writes nothing, with `source=global` too. A project save only writes inside the project's workflow folder, `<project root>/.archon/workflows/`, or anywhere in the project when its root is itself a workflow pack (it has an `archon-plugin.json` of kind `workflow-pack`). A save whose file or folder is a symbolic link leading anywhere else, or to nothing, is **400** and writes nothing. Returns the saved workflow.
 
 #### Delete a Workflow
 
 ```bash
-curl -X DELETE http://localhost:3090/api/workflows/my-workflow
+curl -X DELETE 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
+- `cwd` (required) -- A path inside a registered project; a project delete acts on that project's root
 - `source` (optional, enum: `project` \| `global`) -- Scope to delete from. Defaults to `project`. Pass `source=global` to delete from `~/.archon/workflows/`. Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Only user-defined workflows can be deleted. Bundled defaults cannot be removed.
+Only user-defined workflows can be deleted: the file the target scope's workflow of that name was read from, or the whole workflow folder of a packaged workflow. Workflows Archon ships cannot be removed (400), including the shipped packs of Archon's own source checkout, and a name that discovery reports as a load error is refused with 500. A project delete is bounded the same way as a save: through a symbolic link leading outside that folder it is **400** and removes nothing.
 
 ### Runs
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run and is answered on the conversation after a **200** |
+| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with **400** when admission refuses the adoption: the run cannot be adopted, or the workflow it resolves disables worktrees. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run. The response waits until the run exists or the start is [refused](#launch-outcome) |
 | GET | `/api/workflows/runs` | List workflow runs |
 | GET | `/api/workflows/runs/{runId}` | Get run details with events (provider events are served by the route below). `run.nodes[]` is the engine's per-node state; a `workflow:` fan-out node also carries `fan_out_outcome`, its [per-slot record and tally](/reference/workflow-language/#a-completed-fan-out-node-is-not-completed-child-work). A loop body node in `nodes[]` holds its latest round; `run.loop_rounds[]` lists every round of each `loop_group` the run entered, with its body nodes' state, timing and output, and is absent for a run with no loop. `run.known_paths[]` names the directories the run's record holds (`worktree`, `run_artifacts`, `artifact_runs`, `workflow_source`), derived per request for display only; a kind is absent when the run does not record that directory. See [node execution records](/reference/node-execution/) for event fields, reporting availability, and cost scope |
 | GET | `/api/workflows/runs/records` | The records of up to 100 runs without their events: `?runId=` repeated once per run. Each record has the run's `status`, `completed_at`, its terminal record's `returns` (absent without one), `node_outcomes` (every node invocation with a completed node's structured output, as `$NODE_OUTCOMES_FILE` lists them), `loop_iterations` (each loop iteration started, its `group`, bound and whether it completed) and `running` (the steps running now, in start order). `?outputKey=` and `?resultKey=`, each repeatable, keep only those top-level fields of each output and of the result. An unknown id is listed under `missing`, a run whose events do not fold under `unreadable`. More than 100 ids returns **400** |
@@ -333,8 +355,8 @@ Only user-defined workflows can be deleted. Bundled defaults cannot be removed.
 | GET | `/api/runs/{runId}/artifacts` | List artifact files produced by a run |
 | GET | `/api/artifacts/{runId}/{filename}` | Read an artifact's text content; encode the complete relative filename, including slashes, as one path value |
 | GET | `/api/workflows/runs/by-worker/{platformId}` | Look up a run by worker conversation ID |
-| POST | `/api/workflows/runs/{runId}/cancel` | Cancel a pending or running workflow: a pending run that no process on this machine is starting is cancelled before it starts (it cannot see a starter on another machine that shares the database; see the [cancel reference](/reference/cli/#workflow-cancel)); a running run this server executes stops at its next status check; a run another process owns has that owner stopped first. Returns **409** with the reason, and leaves the run unchanged, when a process is starting the pending run, when no owner answers for a running run (abandon it once its process is gone), or when the owner cannot be stopped; **400** for a run that is neither pending nor running |
-| POST | `/api/workflows/runs/{runId}/resume` | Resume a failed or paused workflow, or a running one whose owner is gone (400 when an owner still answers). A run started outside the web UI resumes on the server and returns **409** with the reason, leaving the run unchanged, when its resource is full: a paused run that is ready to continue keeps its place and a continuation host continues it, and a failed run stays failed until it is resumed again. A run started from a web conversation reports the same wait in that conversation |
+| POST | `/api/workflows/runs/{runId}/cancel` | Cancel a pending or running workflow: a pending run that no process on this machine is starting is cancelled before it starts (it cannot see a starter on another machine that shares the database; see the [cancel reference](/reference/cli/#workflow-cancel)); a running run this server executes stops at its next status check; a run another process owns has that owner stopped first. Returns **409** with the reason, and leaves the run unchanged, when a process is still preparing the pending run (one waiting for its turn is cancelled), when no owner answers for a running run (abandon it once its process is gone), or when the owner cannot be stopped; **400** for a run that is neither pending nor running |
+| POST | `/api/workflows/runs/{runId}/resume` | Resume a failed or paused workflow, or a running one whose owner is gone (400 when an owner still answers). The route answers once the run continues or the resume is refused; a run started from a web chat also says in that chat that it was resumed and how it ended. It returns **409** with the reason, leaving the run unchanged, when the run conflicts with other work. Retry later when its resource is full (a paused run that is ready to continue keeps its place and a continuation host continues it; a failed run stays failed until it is resumed again), another run holds its item or checkout, the run limit is full, a hold keeps the failed run (`held`, with the `holds` that keep it: retry once no hold keeps it), or another process is already continuing it. A **409** for its worktree depends on which case it is: a worktree that was removed, or whose directory is gone, never clears, so restart the run from its record with the command the message names; a removal still in progress can clear if that removal fails, so a retry works only while the checkout still exists. It returns **400** with the reason when the run cannot continue as asked, for example when retention retired its files, and when this server cannot resume it (for example a container run, or a source it cannot verify); that message names the CLI command to use instead. Any other failure, including a config or workflow discovery error, returns **500** `Failed to resume workflow run` and is logged on the server. A run started from a conversation on another platform, such as Slack, returns **400** and is resumed there or from the CLI |
 | POST | `/api/workflows/runs/{runId}/abandon` | Abandon a run (running, paused, or failed); stops a live detached owner first, attempts to cancel discovered `workflow:` descendants except completed and cancelled runs within the [500-parent expansion bound](/reference/workflow-language/#max_parallel-bounds-concurrency-not-count), and attempts to remove the worktrees those runs created, keeping their branches. Owner warnings retain affected checkouts: inspect them (`lsof` when output is still held), resolve the warning, then abandon the cancelled run again to retry removal. Returns **409** with the reason, and leaves the run unchanged, when an owner answers but cannot be stopped or the run cannot be abandoned. A silent descendant also retains its checkout and the selected root's checkout, even if the root's owner stopped; each descendant needs its own owner check. If the selected sub-run has no answering endpoint, cancellation succeeds but its subtree's owned checkouts remain: silence does not prove the enclosing execution stopped. Inspect the owning execution and stop or abandon it only if you intend to stop its whole scope; repeated child-only abandonment may still retain the checkouts. |
 | POST | `/api/workflows/runs/{runId}/approve` | Approve a paused workflow; optional `expectedGate` refuses stale answers with 409 (400 if paused blocked on a `workflow:` child — approve the child) |
 | POST | `/api/workflows/runs/{runId}/reject` | Reject a paused workflow; optional `expectedGate` refuses stale answers with 409 (400 if paused blocked on a `workflow:` child — reject the child) |
@@ -361,10 +383,9 @@ The inbox leaves the stored run and its history unchanged. An ordinary listing r
 for a run with a malformed `started_at` and serializes it as `started_at: null`; its HTTP 500
 described above applies only to unsupported persisted statuses.
 
-For `open=true`, `limit` follows the ordinary listing's parsing, fallback and clamping:
-an omitted or unreadable value uses 50, values below 1 become 1, and values above 200 are
-capped at 200. After that shared parse and clamp, the inbox truncates a fractional cap toward
-zero, so `limit=1.5` returns at most one run. The inbox does not add a separate HTTP 400 rule.
+`limit` is a whole number from 1 to 200, 50 when omitted, with or without `open=true`. Any
+other value, or a `status` that is not a run status, is **400**. `GET /api/dashboard/runs` reads
+`limit` and `status` the same way, and `offset` as a whole number of 0 or more, 0 when omitted.
 
 Run responses expose `status` and `outcome` as separate fields. `status` is the execution
 lifecycle. `outcome` is the workflow-authored verdict (`"succeeded"`, `"failed"`, or `null`) and
@@ -389,14 +410,20 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
   -F "files=@screenshot.png"
 ```
 
-**Adoption and supersede.** JSON requests may supply `adopt_run_id` or `supersedes_run_id`,
-but cannot supply both. Unique prefixes resolve within the conversation's selected project;
-a prefix without a selected project is refused. Full IDs select the exact run without prefix
-lookup; adoption still requires the same project. Unknown or ambiguous targets and non-terminal
-targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors list candidate
-IDs. Targets are checked again when execution begins, since their status can change while queued.
+**Adoption and supersede.** JSON and multipart requests may supply `adopt_run_id` or
+`supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
+selected project; a prefix without a selected project is refused. Full IDs select the exact run
+without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
+non-terminal targets return HTTP 400 before uploads, history writes or queuing. An ambiguous
+prefix's error names up to five matching run IDs, newest first, and counts the rest. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
+before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
+releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
+this repository's, or one whose workflow disables worktrees (only a folder project adopts in
+place). Execution then judges an adoption again on the definition its lane executes, and answers
+a refusal there as a [launch outcome](#launch-outcome). Targets are checked again when execution begins, since their status can change while queued.
 If the conversation holds a run of the same workflow it would continue, or several it would
-list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
+list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
+writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
 runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
 retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
@@ -405,9 +432,37 @@ as it is. A failed run can itself be the target, since it is terminal; a paused 
 a different terminal run. An accepted fresh supersede records the replaced run ID in
 `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
 
-For an execution-time continuation refusal, the launch response still returns HTTP 200 with `accepted: true`.
-The refusal arrives as a `text` event on the conversation's SSE stream. Callers must read
-the stream to determine whether the workflow started; the JSON response alone does not confirm it.
+#### Launch outcome
+
+The launch answers once the dispatch has created or continued the run, or has refused the start
+before any run exists. A started or continued run answers **200** with its id:
+
+```json
+{ "accepted": true, "status": "started", "turnId": "<turn-id>", "runId": "<run-id>" }
+```
+
+A refused start answers with the refusal, which the conversation also shows:
+
+```json
+{
+  "error": "Workflow review-block requires input 'diff'.",
+  "refusal": { "kind": "missing_inputs", "inputs": ["diff"] }
+}
+```
+
+`refusal.kind` names the reason and decides the status. The route's own check before the
+dispatch answers the same way. **400**: `no_project`, `workflow_unavailable`, `missing_inputs`
+(required inputs with no value; `refusal.inputs` names them, so a form can mark its fields),
+`gate_refused` (an undeclared input or an unmet `requires:`), `access_refused` (provider
+credentials or forge access). **409**: `continuation_refused` (the run it would continue, adopt
+or supersede cannot be taken) and `resume_offered` (a failed run of the workflow in the
+conversation is offered for resume, abandon or a fresh start). **500**: `source_unavailable`
+and `start_failed`. An error without `refusal` is not a dispatch refusal.
+
+A run that fails after it was created is still answered with its id; read the run for its
+outcome. A start queued behind another turn of the same conversation answers **200** with
+`status: "queued-conversation"` (or `"queued-capacity"`) and no `runId`; its outcome arrives on
+the conversation's SSE stream when it runs.
 
 **Supplying declared inputs.** A workflow that declares [`inputs:`](/reference/workflow-language/#running-a-workflow-that-declares-inputs) takes their values through an optional `inputs` map — a flat object of string values. Omit a name to take its declared `default:`.
 
@@ -445,7 +500,7 @@ curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
   -F 'tiers={"large":"openai/gpt-5.6"}'
 ```
 
-Tier keys are `small`, `medium`, and `large`; alias keys start with `@`. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
+Tier keys are `small`, `medium`, and `large`; an alias key is `@` followed by a name, and a tier name or `@` alone is refused with a 400. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
 
 **Loading inline config for one run.** Optional `config` content uses the same sparse runtime keys as a CLI run config file. JSON sends it as an object; multipart sends the object JSON-encoded in one form field. Explicit `tiers` and `aliases` fields are the final model layer and replace only matching names from `config`.
 
@@ -482,6 +537,17 @@ curl -X POST http://localhost:3090/api/workflows/runs/{runId}/resume
 ```
 
 Resumes the workflow from where it left off, skipping already-completed nodes. Equivalent to `archon workflow resume <run-id>` from the CLI. Plain `archon workflow run <name>` invocations never resume implicitly.
+
+A refused resume leaves the run unchanged and says why:
+
+```json
+{
+  "error": "The checkout of run <run-id> is held by run <holder-id>. The run stays failed; resume it once that run ends.",
+  "refusal": { "kind": "checkout_held", "holderRunId": "<holder-id>" }
+}
+```
+
+`refusal.kind` names the reason, and `holderRunId` the run that holds the item, checkout or resource when a run does. `refusal` is absent from an error that is not a refusal, for example when this server cannot resume the run.
 
 #### Approve / Reject a Paused Run
 
@@ -523,9 +589,10 @@ These routes record the decision and return. The server's continuation scheduler
 | GET | `/api/runs/{runId}/attention` | Read `{ item: <attention item> }`, or `{ item: null }` when there is no queue item |
 | POST | `/api/runs/{runId}/attention/labels` | Set or remove labels on the exact attention wait occurrence a run is paused at |
 | POST | `/api/attention/answer` | Answer the item a queue `ref` names, from `{ ref, choose?, recommended?, text? }`; `recommended: true` takes the place of `choose`. The only way to answer an [ask](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item) a completed run left. 200 with `{ ref, action: "answer", unchanged, settled?, nothingStarted? }`, where `settled` is true when the answer closed the last open ask of its set and `nothingStarted: true` when that settlement started no [asks-settled binding](/guides/workflow-triggers/#start-a-different-stage-for-each-option), or with `runId`, `continues` and `cancelled` for an item a paused run holds; 400 when the answer does not fit the item; 404 when nothing the caller may answer has the ref; 409 when the item is closed, moved, takes no answer, or was answered differently |
-| POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, settled?, nothingStarted? }`, as for an answer; 400 for an item a paused run holds, which is answered instead; 404 when nothing the caller may withdraw has the ref; 409 when the ask was already answered or replaced, or the waits already met or replaced |
+| POST | `/api/attention/withdraw` | Withdraw an ask, or the open [waits](/reference/workflow-language/#waits-what-an-item-waits-for-outside-archon) a run left (`wait:<run-id>`), by its `ref`, from `{ ref }`; it closes unanswered, or unmet, and a withdrawn wait starts nothing. 200 with `{ ref, action: "withdraw", unchanged, settled?, nothingStarted? }`, as for an answer; 400 for any other item, which cannot be withdrawn; 404 when nothing the caller may withdraw has the ref; 409 when the ask was already answered or replaced, or the waits already met or replaced |
+| GET | `/api/holds` | Every [hold](/reference/cli/#hold) set, on the install, a project or an item, and every allow, as `archon hold list --json` prints them: `{ holds, allows }`. Read-only; set and lift holds with `archon hold` |
 | GET | `/api/items` | Read the [item](/reference/cli/#items) named by `key` in `project`: its runs, open waits, open questions, answers with rulings, links, and its end while it holds, as `archon workflow runs --item --json` prints them; 404 when nothing has named the key. `project` takes a codebase id, a codebase name or a project key |
-| GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. 400 for an unknown project, a malformed window or limit, or a cursor that is not one this read returned or is for another project |
+| GET | `/api/items/window` | A page of the project's items with a run started in a window, as `archon workflow items --json` prints it: `{ window, items, next }`. Takes `project`, and either `since`/`until` (`archon metrics` syntax, default the last 30 days) or the `after` cursor a page returned, and `limit` (1 to 100, default 20). `states=<state,...>` keeps only the items whose `standing.state` is one of them, and `pack=<key>` only the items that count for that pack (`standing.pack`). With either, every item of the window is placed, the page comes most recently active first, and the answer carries `totals`, a count per state for the window (of that pack, when named); without them `totals` is null. The cursor carries neither, so name them on every page. Each page of such a read places every item of the window again, so `all=true` answers every item of the window at once, with `next` null; it is refused with `after` or `limit`. 400 for an unknown project, a malformed window or limit, `all=true` with `after` or `limit`, or a cursor that is not one this read returned or is for another project |
 | POST | `/api/items/rulings` | Record a ruling on the item named by `key` in `project`, from `{ project, key, text, as? }`: a decision made without a question, which every later read of the item shows with the answers. Writes the item if nothing named it yet. 201 with the ruling; 403 unless the caller is the operator or an admin; `as` declares the operator's name and is ignored for an identified user |
 | POST | `/api/items/ends` | [End](/reference/cli/#workflow-end) the item named by `key` in `project`, from `{ project, key, reason, as? }`: nothing more will happen on it, so its stop leaves the attention queue and the item read shows the end under `ended` until a run created or resumed on the item since, or a waiting start, opens it again. Never writes an item. 201 with the end; 400 for a blank reason, an unknown project, or an operator request without `as`; 403 unless the caller is the operator or an admin; 404 when nothing has named the key; 409 with `{ error, blocker }` while a run, a start, an ask or a wait on the item is active or waiting, `blocker` naming the first one; `as` declares the operator's name and is ignored for an identified user |
 | POST | `/api/items/rulings/{rulingId}/withdraw` | Withdraw a ruling, from `{ project?, as? }`. The ruling stays in the item read with `withdrawn` set. With `project`, a ruling on another project's item is refused with 400 and stays as it was; without it the id alone names the ruling. 200 with the ruling; 400 for an unknown project; 404 for no such ruling; 409 when it was already withdrawn; 403 unless the caller is the operator or an admin |
@@ -544,26 +611,16 @@ readable parent instead. Read again after repair; warnings offer no run action a
 Healthy responses omit `degraded`.
 
 Queue items include answerable pauses, `usage_limit` waits that continue automatically
-when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), and `unreadable` pauses needing inspection. Branch on `kind` before acting:
-only `attention` and `awaiting_response` accept answers. Outside answerers can submit an
+when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), `stalled` running runs whose open tool calls made no
+progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
+only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
+(`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
+and its text is in `lines`. A `run_failed` item is a failed top-level run no stop shows,
+one that only observes its item, one on no item or one that failed at launch (`failedIn`,
+`failed`, `checkout`, `restart`, `resumable`, and `item` when it has one; `restart` is `binding`
+for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
+false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
-
----
-
-## Commands
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/commands` | List available command names |
-
-```bash
-curl http://localhost:3090/api/commands
-```
-
-Query parameters:
-- `cwd` (optional) -- Working directory for project-specific commands
-
-Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 
 ---
 
@@ -574,7 +631,7 @@ Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 | GET | `/api/dashboard/runs` | List enriched workflow runs for the dashboard |
 | GET | `/api/dashboard/conversations` | Active and queued conversation processing in this server process, with acquisition and enqueue times |
 
-Query parameters include status filters, date ranges, and pagination. Used by the Command Center UI.
+Query parameters include status filters, date ranges, and pagination: `limit` and `status` as for [`GET /api/workflows/runs`](#runs), and `offset`. Used by the Command Center UI.
 
 `GET /api/dashboard/runs` rejects the entire result if a returned row or a status-count group
 contains an unsupported persisted status. Counts cover the filtered set before the status
@@ -586,12 +643,9 @@ reading a run, so the server looks up a run with the unsupported status only whe
 If that lookup fails or the run was deleted in between, `workflowRunId` is `null`. The HTTP
 error does not include those details.
 
-Each run includes `active_nodes`, ordered by unresolved `node_started` event order. Completion,
+Each run includes `active_nodes`, ordered by unresolved `node_started` event order, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
 failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
-nodes remain separate entries. The compatibility fields `current_step_name` and
-`current_step_status` are populated only when exactly one node is active, and are `null` for zero
-or multiple active nodes. `total_steps` is `null`; observed lifecycle events do not define the
-workflow's total node count. This state describes node lifecycle, not process-owner liveness.
+nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
@@ -599,6 +653,13 @@ has titled it (`archon workflow title` sets it). The key is opaque: nothing deri
 a link from it, and the title is served as it was recorded. A `workflow:` child run records no
 item of its own, so both fields are `null` on it even though it works on its root run's item;
 read them from the root run.
+
+Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
+started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
+`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
+gone. It is `null` for a run no binding started, and is read for display only: the console
+shows it where the message would be when the run has none. The `runs` of
+`GET /api/runs/attention` do not carry it.
 
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
 `GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
@@ -630,8 +691,9 @@ Process-owner liveness is `owner_observation`, which dashboard runs and the run 
 itself or an owner answers,
 `unreachable` when the recorded owner is on the server's host and user and nothing answers,
 and `unknown` when the server cannot observe the owner (another host or user, no recorded
-owner, or no answer in time). It is observed for a running run and for a paused parent
-whose sub-run tree runs in its process, and is `null` for any other run. It is never stored
+owner, or no answer in time). It is observed for a running run, a pending sub-run and a paused parent
+whose sub-run tree needs a process, and is `null` for any other run. For a parent paused on an
+unfinished sub-run it describes that sub-run's process, not the parent's. It is never stored
 and never changes `status`; how long a run has been quiet is not an input. The console shows
 a run whose owner is `unreachable` or `unknown` as not live and offers Abandon for
 `unreachable`.
@@ -724,11 +786,11 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 | PATCH | `/api/config/aliases` | Update `@custom` model aliases (per-key merge; `null` unsets) |
 | GET | `/api/providers/pi/models` | Pi's model catalog (cost/reasoning metadata; best-effort, `[]` on failure) |
 | GET | `/api/providers` | List registered AI providers |
-| GET | `/api/providers/opencode/credentials` | Inspect OpenCode's backend catalog and install-wide auth state (metadata only; starts the embedded runtime on demand) |
+| POST | `/api/providers/{id}/credential-check` | Run an agent's own login check (can start the provider process) |
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
-These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which always require an identity.
+These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which require an identity except for the solo read of `GET /api/auth/providers`.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
@@ -761,11 +823,11 @@ curl -X PATCH http://localhost:3090/api/config/aliases \
 
 ## Per-User AI Preferences
 
-Each user can override the install-wide model config with **personal** tiers, `@custom` aliases, and a default assistant — the highest-precedence resolver layer, applied to runs and chats *they* start. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged).
+Each user can store **personal** tiers, `@custom` aliases and a default assistant, applied to runs and chats *they* start. Personal tiers and aliases override the install config. The personal default covers chat and, for `claude` and `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant; a workflow node uses the install or repo default when it, its workflow and the run's config give no provider. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged). A run or chat that needs preferences that cannot be read or are not valid is refused, not run on the install config; see [`ai`](/reference/cli/#ai).
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/auth/me/ai-prefs` | The current user's stored prefs (raw layer, not merged) |
+| GET | `/api/auth/me/ai-prefs` | The current user's stored prefs (raw layer, not merged), and `problems` when any cannot be used |
 | PATCH | `/api/auth/me/ai-prefs/tiers` | Update personal tier presets (per-key merge; `null` unsets) |
 | PATCH | `/api/auth/me/ai-prefs/aliases` | Update personal `@custom` aliases (per-key merge; `null` unsets) |
 | PATCH | `/api/auth/me/ai-prefs/default` | Set (or clear with `null`) the personal default assistant + default chat model (`{ provider, model? }` — written atomically; an omitted `model` clears any pin, and `model` without a `provider` is rejected) |
@@ -778,13 +840,29 @@ curl -X PATCH http://localhost:3090/api/auth/me/ai-prefs/tiers \
   -d '{"tiers": {"large": {"provider": "claude", "model": "opus"}}}'
 ```
 
-All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` prefix, not a reserved tier keyword), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
+`problems` lists each stored preference a run would be refused for, such as a tier whose provider is not installed. Each has a `part` (`tiers`, `aliases` or `default`), the sentence `archon doctor` prints as `problem`, and a `name` when one tier or alias is at fault. Setting the named entry or the default to an installed provider, or removing it, clears the problem. Without a `name`, any write to that part clears it and removes the entries that are not valid. Only the GET returns the field, and it is absent when everything can be used. AI Settings shows the same list.
+
+All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` followed by a name, not a reserved tier keyword; `@` alone is refused, except that `"@": null` unsets one saved before that rule, here and on `PATCH /api/config/aliases`), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
+
+A write to tiers or aliases also removes stored entries of that kind that cannot be read as a provider and model. The response then has a `dropped` field:
+
+- `{ "kind": "entries", "names": ["@old"] }` names the removed entries, never their values. Entries the request itself sets or unsets are not listed.
+- `{ "kind": "all" }` means the stored tiers or aliases were not a JSON object, so all of them were removed.
+
+The field is absent when nothing was removed.
+
+```json
+{
+  "aliases": { "@keep": { "provider": "claude", "model": "haiku" } },
+  "dropped": { "kind": "entries", "names": ["@old"] }
+}
+```
 
 ---
 
 ## AI Provider Credentials
 
-Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session) — `GET /api/auth/providers` returns `401` without one. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
+Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session). `GET /api/auth/providers` returns `401` without one when distinct users reach the install (Better Auth or `ARCHON_WEB_AUTH_HEADER`); on a solo install it answers with install-level status instead: `enabled: false`, no `connections`, and the `agents` matrix from env and ambient credentials. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -806,7 +884,7 @@ curl http://localhost:3090/api/auth/providers \
 Returns `{ enabled, connections: [{ provider, kind, label }], available, subscriptionAvailable, agents }`:
 - `available` -- every **vendor** id you can connect an API key for (`anthropic`, `openai`, `github-copilot`, plus the Pi backends). Legacy `claude`/`codex`/`copilot` ids are accepted on writes and normalized.
 - `subscriptionAvailable` -- the subset that supports subscription (OAuth) login: **`anthropic`**, **`openai`**, and **`github-copilot`**. (The ChatGPT/Codex subscription runs an Archon-owned PKCE flow -- see [#1924](https://github.com/coleam00/Archon/issues/1924).)
-- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static'|'dynamic', ready, credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`. `connectionConsumed` says whether the agent uses the `connected` credential's kind (a connected `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed connection, install env, or detected ambient chain, and `ready` is true when any credential is `usable`. `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection so readiness renders on solo installs too; OpenCode is `catalog:'dynamic'` (introspect via `GET /api/providers/opencode/credentials`).
+- `agents` -- the agent -> credential matrix: per registered agent `{ id, displayName, catalog: 'static', readiness: 'ready'|'not_checked', credentials: [{ vendor, displayName, kinds, connected, connectionConsumed, subscriptionAvailable, installEnv, ambientConfigured?, usable }] }`, or `{ id, displayName, catalog: 'dynamic', credentials: [] }`. `connectionConsumed` says whether the agent uses the `connected` credential's kind (a connected `anthropic` subscription is consumed by Claude Code, not Pi). `usable` is true for a consumed connection, install env, or detected ambient chain. `readiness` is `ready` when any credential is `usable`, and `not_checked` otherwise: Archon sees no credential, and the agent's own login (`claude /login`, `codex login`) was not checked. This endpoint never runs that check; `POST /api/providers/{id}/credential-check` does, and returns the provider's answer (`usable`, `not_connected`, `unusable`, `check_failed` or `not_checked`, never a credential value). `installEnv` counts only the env vars that agent reads; `installEnv`/`ambientConfigured` report server-side detection so readiness renders on solo installs too. An agent with `catalog:'dynamic'` resolves its own credentials, lists none here and has no `readiness`.
 
 ### Connect an API Key
 
@@ -921,7 +999,7 @@ CONV_ID=$(curl -s -X POST http://localhost:3090/api/conversations \
   -H "Content-Type: application/json" \
   -d '{"codebaseId": "your-codebase-id"}' | jq -r '.conversationId')
 
-# 2. Start the workflow
+# 2. Start the workflow; the response carries the run's id, or why it did not start
 curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
   -H "Content-Type: application/json" \
   -d "{\"message\": \"Why does login fail after a password reset?\", \"conversationId\": \"$CONV_ID\"}"

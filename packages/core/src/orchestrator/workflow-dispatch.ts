@@ -4,11 +4,11 @@
  * public entry and calls in here; the dispatch phases live under `./dispatch/`.
  */
 import { withCapturedSource } from '@archon/workflows/run-source';
-import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import { refuseStart } from '../operations/workflow/launch-outcome';
 import type { WorkflowSource } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { spellWorkflowCommand } from '@archon/workflows/deps';
-import type { RunActor } from '../operations/run-authorization';
+import type { StartActor } from '../operations/run-authorization';
 import type {
   IPlatformAdapter,
   HandleMessageContext,
@@ -38,7 +38,7 @@ export async function dispatchOrchestratorWorkflow(
   conversation: Conversation,
   codebase: Codebase,
   request: WorkflowRequest,
-  actor: RunActor,
+  actor: StartActor,
   isolationHints?: HandleMessageContext['isolationHints'],
   source?: WorkflowSource,
   options?: WorkflowDispatchOptions
@@ -90,8 +90,9 @@ export async function continueResolvedGateRun(
   codebase: Codebase | null,
   run: WorkflowRun,
   action: 'approve' | 'reject' | 'respond',
-  actor: RunActor,
-  isolationHints?: HandleMessageContext['isolationHints']
+  actor: StartActor,
+  isolationHints?: HandleMessageContext['isolationHints'],
+  onRunDetached?: HandleMessageContext['onRunDetached']
 ): Promise<void> {
   const decision =
     action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : 'Responded';
@@ -130,7 +131,9 @@ export async function continueResolvedGateRun(
         codebase,
         { kind: 'resume', run },
         actor,
-        isolationHints
+        isolationHints,
+        undefined,
+        { onRunDetached }
       );
       getLog().info(
         { conversationId, workflowRunId: run.id, workflowName: run.workflow_name, action },
@@ -138,21 +141,6 @@ export async function continueResolvedGateRun(
       );
     } catch (error) {
       const err = toError(error);
-      // The run's terminal status could not be written, so its row still says `running`
-      // and its true outcome is unknown. `/workflow resume` is the wrong advice — it
-      // refuses a non-terminal row, and the run may well have finished its work.
-      if (error instanceof TerminalStatusWriteError) {
-        getLog().error(
-          { err, conversationId, workflowRunId: run.id, action },
-          'orchestrator.gate_continuation_terminal_write_failed'
-        );
-        await notify(
-          `${decision}, and **${run.workflow_name}** ran, but its final status could not be saved ` +
-            `(${err.message}). The decision is recorded — check \`${spellWorkflowCommand(platform, `get ${run.id}`)}\` ` +
-            'before starting another run on this project.'
-        );
-        return;
-      }
       getLog().error(
         { err, errorType: err.constructor.name, conversationId, workflowRunId: run.id, action },
         'orchestrator.gate_continuation_failed'
@@ -180,7 +168,7 @@ export async function handleWorkflowRunCommand(
   conversationId: string,
   conversation: Conversation,
   request: WorkflowRequest,
-  actor: RunActor,
+  actor: StartActor,
   isolationHints?: HandleMessageContext['isolationHints'],
   options?: WorkflowDispatchOptions
 ): Promise<void> {
@@ -188,7 +176,7 @@ export async function handleWorkflowRunCommand(
   if (conversation.codebase_id) {
     const codebase = await codebaseDb.getCodebase(conversation.codebase_id);
     if (!codebase) {
-      await platform.sendMessage(conversationId, 'Codebase not found.');
+      await refuseStart({ platform, conversationId, options }, 'no_project', 'Codebase not found.');
       return;
     }
 
@@ -212,8 +200,9 @@ export async function handleWorkflowRunCommand(
   const codebases = await codebaseDb.listCodebases();
 
   if (codebases.length === 0) {
-    await platform.sendMessage(
-      conversationId,
+    await refuseStart(
+      { platform, conversationId, options },
+      'no_project',
       'No projects registered. Ask me to set up a project first.'
     );
     return;
@@ -221,8 +210,9 @@ export async function handleWorkflowRunCommand(
 
   // Never pick a project for the user, even when only one is registered.
   const projectList = codebases.map(c => `- ${c.name}`).join('\n');
-  await platform.sendMessage(
-    conversationId,
+  await refuseStart(
+    { platform, conversationId, options },
+    'no_project',
     request.kind === 'resume'
       ? `Choose a project for this conversation with \`/setproject <name>\`, then retry \`${spellWorkflowCommand(platform, `resume ${request.run.id}`)}\`.\n\n${projectList}`
       : `Which project should this workflow run on?\n\n${projectList}\n\nReply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowCommand(platform, `run ${request.definition.name} "${request.args}"`)}`

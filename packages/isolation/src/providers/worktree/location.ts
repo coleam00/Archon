@@ -10,30 +10,28 @@ import type { IsolationRequest, WorktreeCreateConfig } from '../../types';
  * it as a safe relative path for `getWorktreeBase()`, or `undefined` to fall
  * through to default path resolution.
  *
- * Rules (Fail Fast — malformed values throw; empty/whitespace values are ignored):
- * - `undefined` / empty-after-trim → `undefined` (no override; default resolution applies)
+ * Rules (Fail Fast — malformed values throw):
+ * - `undefined`                    → `undefined` (no override; default resolution applies)
  * - Absolute path                  → throw (override must stay within the repo)
  * - Contains `..` segment          → throw (escapes repo root)
  * - Resolved path escapes repoRoot → throw (covers symlink / nested `../` edge cases)
  *
- * The path is returned trimmed. The caller composes it via `join(repoRoot, result)`.
+ * The caller composes it via `join(repoRoot, result)`.
  */
 export function resolveRepoLocalOverride(
   rawPath: string | undefined,
   repoRoot: string
 ): string | undefined {
   if (rawPath === undefined) return undefined;
-  const trimmed = rawPath.trim();
-  if (!trimmed) return undefined;
 
-  if (isAbsolute(trimmed)) {
+  if (isAbsolute(rawPath)) {
     throw new Error(
-      `.archon/config.yaml worktree.path must be relative to the repo root (got absolute: ${trimmed}). ` +
+      `.archon/config.yaml worktree.path must be relative to the repo root (got absolute: ${rawPath}). ` +
         "Use a path relative to the repo root, or omit worktree.path to use Archon's default location."
     );
   }
 
-  const normalized = normalizePath(trimmed);
+  const normalized = normalizePath(rawPath);
   // A plain `..` or anything that starts with `../` or contains `/../` escapes the repo.
   if (
     normalized === '..' ||
@@ -43,7 +41,7 @@ export function resolveRepoLocalOverride(
     normalized.includes('\\..\\')
   ) {
     throw new Error(
-      `.archon/config.yaml worktree.path must stay within the repo (got: ${trimmed}). ` +
+      `.archon/config.yaml worktree.path must stay within the repo (got: ${rawPath}). ` +
         'Remove any `..` segments.'
     );
   }
@@ -53,7 +51,7 @@ export function resolveRepoLocalOverride(
   const resolved = resolve(repoRoot, normalized);
   if (!isPathInside(resolve(repoRoot), resolved, { includeRoot: true, lexical: true })) {
     throw new Error(
-      `.archon/config.yaml worktree.path resolves outside the repo root (got: ${trimmed} → ${resolved}).`
+      `.archon/config.yaml worktree.path resolves outside the repo root (got: ${rawPath} → ${resolved}).`
     );
   }
 

@@ -1,60 +1,119 @@
 /**
  * The asks and waits a workflow declares with `returns: { node, asks: <property>, options?,
- * waits: <property> }`: the engine's schemas added to the returns node, and the asks and waits a
- * completed run leaves, read when it is about to complete. The schemas and their checks
+ * waits: <property> }` and node `asks: true`: the engine's schemas added to the nodes that
+ * write them, and the asks and waits a completed run leaves, read from its returns node when
+ * it is about to complete. The schemas and their checks
  * live in `schemas/item-ask.ts` and `schemas/item-wait.ts`.
  */
 import type { DagNode, IncludeDirective, NodeOutput, WorkflowRun } from './schemas';
-import { isIncludeDirective } from './schemas/node-guards';
+import { isDeepStrictEqual } from 'node:util';
+import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
+import { NODE_ASKS_PROPERTY } from './schemas/dag-node-base';
+import type { DeclaredAskOption } from './schemas/ask-option';
 import { itemWaitsJsonSchema, parseItemWaits, type ItemWait } from './schemas/item-wait';
 import { outputRefText, resolveNodeOutputField } from './output-ref';
 
 /**
- * The workflow with the engine's asks and waits schemas added to its returns node's
- * `output_format` as required properties, or the workflow unchanged when it declares
- * neither. Idempotent. The load-time contract refuses an authored property of either name,
- * so one already present is the engine's.
+ * The workflow with the engine's asks and waits schemas added as required properties: to its
+ * returns node's `output_format` for `returns.asks` and `returns.waits`, and as `asks` to
+ * every node that declares `asks: true`, loop bodies included. Unchanged when it declares
+ * none of these. Idempotent. The load-time contract refuses an authored property the engine
+ * owns, so one already present on the returns node is the engine's.
  */
 export function withEngineResultSchemas<
   W extends Pick<WorkflowDefinition, 'returns' | 'result'> & {
     readonly nodes: readonly (DagNode | IncludeDirective)[];
   },
 >(workflow: W): W {
+  const options = workflow.result?.options;
+  const withNodeAsks = withAsksNodeSchemas(workflow.nodes, options);
   const returns = workflow.returns;
   const added: [string, (node: DagNode) => Record<string, unknown>][] = [];
-  const options = workflow.result?.options;
   if (workflow.result?.asks !== undefined)
     added.push([workflow.result.asks, () => itemAsksJsonSchema(options)]);
   if (workflow.result?.waits !== undefined)
     added.push([workflow.result.waits, itemWaitsJsonSchema]);
-  if (added.length === 0 || returns === undefined) return workflow;
-  let changed = false;
-  const nodes = workflow.nodes.map(node => {
-    if (node.id !== returns || isIncludeDirective(node) || node.output_format === undefined)
-      return node;
-    const raw = node.output_format.properties;
-    let properties =
+  let changed = withNodeAsks !== workflow.nodes;
+  const nodes =
+    added.length === 0 || returns === undefined
+      ? withNodeAsks
+      : withNodeAsks.map(node => {
+          if (node.id !== returns || isIncludeDirective(node) || node.output_format === undefined)
+            return node;
+          let { properties, required } = objectOutput(node.output_format);
+          const raw = properties;
+          for (const [field, schema] of added) {
+            if (properties[field] !== undefined) continue;
+            changed = true;
+            // Required, with an empty list meaning none: a strict provider refuses an optional
+            // property, and the model always answers whether it leaves any.
+            properties = { ...properties, [field]: schema(node) };
+            if (!required.includes(field)) required = [...required, field];
+          }
+          return properties === raw
+            ? node
+            : { ...node, output_format: { ...node.output_format, properties, required } };
+        });
+  return changed ? { ...workflow, nodes } : workflow;
+}
+
+/** An object output_format's properties and required list, each empty when it has none. */
+function objectOutput(schema: Record<string, unknown>): {
+  properties: Record<string, unknown>;
+  required: unknown[];
+} {
+  const raw = schema.properties;
+  return {
+    properties:
       raw !== null && typeof raw === 'object' && !Array.isArray(raw)
         ? (raw as Record<string, unknown>)
-        : {};
-    let required = Array.isArray(node.output_format.required)
-      ? (node.output_format.required as unknown[])
-      : [];
-    for (const [field, schema] of added) {
-      if (properties[field] !== undefined) continue;
-      changed = true;
-      // Required, with an empty list meaning none: a strict provider refuses an optional
-      // property, and the model always answers whether it leaves any.
-      properties = { ...properties, [field]: schema(node) };
-      if (!required.includes(field)) required = [...required, field];
+        : {},
+    required: Array.isArray(schema.required) ? (schema.required as unknown[]) : [],
+  };
+}
+
+/**
+ * `nodes` with the ask schema of `options` as the required `asks` property of each node that
+ * declares `asks: true`, recursing into loop bodies; the same array when nothing changes.
+ * Unlike the returns-node path this replaces a property already there: include expansion
+ * inlines a child's resolved nodes, which carry the schema of the child's options, and the
+ * workflow that runs them owns the options the agent may recommend.
+ */
+function withAsksNodeSchemas<N extends DagNode | IncludeDirective>(
+  nodes: readonly N[],
+  options: readonly DeclaredAskOption[] | undefined
+): readonly N[] {
+  let changed = false;
+  const next = nodes.map(node => {
+    if (isIncludeDirective(node)) return node;
+    let result: DagNode = node;
+    if (isLoopGroupNode(node)) {
+      const body = withAsksNodeSchemas(node.loop_group.nodes, options);
+      if (body !== node.loop_group.nodes)
+        result = { ...node, loop_group: { ...node.loop_group, nodes: [...body] } };
     }
-    return properties === raw
-      ? node
-      : { ...node, output_format: { ...node.output_format, properties, required } };
+    if (result.asks === true && result.output_format !== undefined) {
+      const { properties, required } = objectOutput(result.output_format);
+      const schema = itemAsksJsonSchema(options);
+      if (!isDeepStrictEqual(properties[NODE_ASKS_PROPERTY], schema))
+        result = {
+          ...result,
+          output_format: {
+            ...result.output_format,
+            properties: { ...properties, [NODE_ASKS_PROPERTY]: schema },
+            required: required.includes(NODE_ASKS_PROPERTY)
+              ? required
+              : [...required, NODE_ASKS_PROPERTY],
+          },
+        };
+    }
+    if (result === node) return node;
+    changed = true;
+    return result as N;
   });
-  return changed ? { ...workflow, nodes } : workflow;
+  return changed ? next : nodes;
 }
 
 export type CompletedAsksReading =

@@ -92,12 +92,15 @@ export const packTimerBindingSchema = z
 const checkoutTakesDefaultIsolation = {
   check: (binding: {
     isolation: { kind: string };
+    checkout?: string;
     run_ended?: { checkout?: string };
     asks_settled?: { checkout?: string };
     wake?: { checkout?: string };
   }): boolean =>
-    (binding.run_ended?.checkout ?? binding.asks_settled?.checkout ?? binding.wake?.checkout) ===
-      undefined || binding.isolation.kind === 'default',
+    (binding.checkout ??
+      binding.run_ended?.checkout ??
+      binding.asks_settled?.checkout ??
+      binding.wake?.checkout) === undefined || binding.isolation.kind === 'default',
   message: {
     message: "with checkout, isolation must be left out: the engine picks the start's lane",
     path: ['isolation'],
@@ -135,6 +138,12 @@ export const packEventBindingSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * `pr-head` starts the stage in a read-only checkout of its own at the head of the pull
+     * request the event is about, as the forge's `pr.head` reports it. The source plugin
+     * checks that `event` matches only pull requests.
+     */
+    checkout: z.literal('pr-head').optional(),
   })
   .strict()
   .refine(checkoutTakesDefaultIsolation.check, checkoutTakesDefaultIsolation.message);
@@ -243,6 +252,14 @@ export type KindedPackBinding =
   | { kind: 'asks_settled'; binding: PackAsksSettledBinding }
   | { kind: 'fire'; binding: PackFireBinding };
 export type PackBindingKind = KindedPackBinding['kind'];
+
+/**
+ * The outcomes a run-ended binding starts on, in declared order: one trigger file, one graph
+ * arrow and one self-start check each.
+ */
+export function runEndedOutcomes({ outcome }: PackRunEndedBinding['run_ended']): string[] {
+  return typeof outcome === 'string' ? [outcome] : outcome;
+}
 
 /** The one place a binding's kind is read off its shape. */
 export function kindedPackBinding(binding: PackBinding): KindedPackBinding {

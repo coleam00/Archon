@@ -11,9 +11,7 @@ import { lstat, mkdir, readlink, stat, symlink, unlink } from 'fs/promises';
 import { dirname, join } from 'path';
 
 import { execFileAsync } from '@archon/git';
-import { createLogger } from '@archon/paths';
-
-import { isPathWithinRoot, parseCopyFileEntry } from './worktree-copy';
+import { createLogger, isPathInside } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -58,14 +56,8 @@ export async function linkWorktreeFiles(
 ): Promise<string[]> {
   const linked: string[] = [];
   for (const raw of entries) {
-    let entry: string;
-    try {
-      // `cache/` names the same path as `cache`, and a symlink path cannot end in a separator.
-      entry = parseCopyFileEntry(raw).source.replace(/[\\/]+$/, '');
-    } catch (error) {
-      getLog().error({ entry: raw, err: error }, 'invalid_config_entry');
-      continue;
-    }
+    // `cache/` names the same path as `cache`, and a symlink path cannot end in a separator.
+    const entry = raw.replace(/[\\/]+$/, '');
     if (await linkWorktreeFile(canonicalRepoPath, worktreePath, entry)) linked.push(entry);
   }
   return linked;
@@ -76,15 +68,15 @@ async function linkWorktreeFile(
   worktreePath: string,
   entry: string
 ): Promise<boolean> {
-  if (!isPathWithinRoot(canonicalRepoPath, entry) || !isPathWithinRoot(worktreePath, entry)) {
+  const source = join(canonicalRepoPath, entry);
+  const destination = join(worktreePath, entry);
+  if (!isPathInside(canonicalRepoPath, source) || !isPathInside(worktreePath, destination)) {
     getLog().error(
-      { entry, canonicalRepoPath, worktreePath, reason: 'Link path escapes its root' },
+      { entry, canonicalRepoPath, worktreePath, reason: 'Link path is not inside its root' },
       'path_traversal_blocked'
     );
     return false;
   }
-  const source = join(canonicalRepoPath, entry);
-  const destination = join(worktreePath, entry);
 
   try {
     // Never replace what is already there: a checked-out path, an earlier link,

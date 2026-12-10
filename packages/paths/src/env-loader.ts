@@ -32,7 +32,12 @@ import { config, parse } from 'dotenv';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
-import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-paths';
+import {
+  ARCHON_HOME_INPUT_KEYS,
+  getArchonEnvPath,
+  getArchonHome,
+  getRepoArchonEnvPath,
+} from './home-paths';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
 
@@ -66,22 +71,26 @@ export function getPluginsPath(archonHome: string = getArchonHome()): string {
 }
 
 /**
- * Keys a repository's `.archon/.env` may not set. Each can move the Archon home or the
- * executables Archon runs, so letting the repo scope set them would let a repository
- * choose which plugins run: ARCHON_HOME directly, HOME and USERPROFILE (Windows)
- * through the default `~/.archon`, ARCHON_DOCKER and WORKSPACE_PATH through the
- * Docker home `/.archon` (see `isDocker`), and PATH through executable lookup. A
- * deployment sets the Docker markers in its image or process environment. The process
- * environment and the user-scope `~/.archon/.env` may still set all of them.
+ * Keys a repository's `.archon/.env` may not set: every key in
+ * {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home), and
+ * PATH, which redirects executable lookup. Letting the repo scope set them would let a
+ * repository choose which plugins run. A deployment sets the Docker markers in its image
+ * or process environment. The process environment and the user-scope `~/.archon/.env`
+ * may still set all of them.
  */
-const REPO_SCOPE_REFUSED_KEYS = [
-  'ARCHON_HOME',
-  'HOME',
-  'USERPROFILE',
-  'ARCHON_DOCKER',
-  'WORKSPACE_PATH',
-  'PATH',
-];
+const REPO_SCOPE_REFUSED_KEYS: readonly string[] = [...ARCHON_HOME_INPUT_KEYS, 'PATH'];
+
+/**
+ * The files that make up the install's env, in load order: the user scope
+ * (`ARCHON_HOME/.env`) and the repo scope (`<cwd>/.archon/.env`). Every reader of
+ * which files the install env comes from takes them from here.
+ */
+export function archonEnvFiles(
+  cwd: string = process.cwd(),
+  env: NodeJS.ProcessEnv = process.env
+): { user: string; repo: string } {
+  return { user: getArchonEnvPath(env), repo: getRepoArchonEnvPath(cwd) };
+}
 
 /**
  * Load archon-owned env files. Call once, immediately after
@@ -103,7 +112,7 @@ export function loadArchonEnv(
 ): void {
   const env = options.env ?? process.env;
   const logLevelBefore = process.env.LOG_LEVEL;
-  const homePath = getArchonEnvPath(env);
+  const { user: homePath, repo: repoPath } = archonEnvFiles(cwd, env);
   if (existsSync(homePath)) {
     const result = config({ path: homePath, processEnv: env, override: true, quiet: true });
     if (result.error) {
@@ -119,7 +128,7 @@ export function loadArchonEnv(
 
   options.afterUserLoad?.();
 
-  loadRepoEnv(cwd, homePath, env);
+  loadRepoEnv(repoPath, homePath, env);
 
   // The logger fixed its level before these files loaded; hand it a LOG_LEVEL they set.
   if (process.env.LOG_LEVEL !== logLevelBefore) applyEnvLogLevel();
@@ -130,8 +139,7 @@ export function loadArchonEnv(
   if (keys.length > 0) createLogger('env').debug({ cwd, files, keys }, 'env.cwd_keys_stripped');
 }
 
-function loadRepoEnv(cwd: string, homePath: string, env: NodeJS.ProcessEnv): void {
-  const repoPath = getRepoArchonEnvPath(cwd);
+function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv): void {
   if (existsSync(repoPath)) {
     // Parse without applying, so a refused file changes nothing.
     const result = config({ path: repoPath, processEnv: {}, quiet: true });
@@ -180,8 +188,6 @@ function envFileKeyNames(path: string): string[] {
  * actually supplies.
  */
 export function getArchonEnvNames(cwd: string = process.cwd()): ReadonlySet<string> {
-  return new Set([
-    ...envFileKeyNames(getArchonEnvPath()),
-    ...envFileKeyNames(getRepoArchonEnvPath(cwd)),
-  ]);
+  const { user, repo } = archonEnvFiles(cwd);
+  return new Set([...envFileKeyNames(user), ...envFileKeyNames(repo)]);
 }

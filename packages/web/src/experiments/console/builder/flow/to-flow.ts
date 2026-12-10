@@ -2,7 +2,7 @@
  * `BuilderWorkflow` → xyflow nodes/edges. Ported from the standalone studio's
  * `deriveFlow` (canvas/deriveFlow.ts), restyled with console tokens.
  *
- * Positions are UI-only state (PR-1's data layer has none): callers pass the
+ * Positions are UI-only state (the data layer has none): callers pass the
  * saved position map and any node missing from it falls back to a dagre layout
  * computed over the whole graph, so a freshly-imported workflow lays itself out.
  */
@@ -14,9 +14,12 @@ import type { BuilderFlowEdge, BuilderFlowNode, XYPosition } from './types';
 /** The xyflow `nodeTypes` key every builder node renders under. */
 export const BUILDER_NODE_TYPE = 'builderNode';
 
+/** Joins an edge's endpoints in its id, so no node id may contain it. */
+export const EDGE_ID_SEPARATOR = '->';
+
 /** Stable edge id for a `depends_on` pair. */
 export function edgeId(source: string, target: string): string {
-  return `${source}->${target}`;
+  return `${source}${EDGE_ID_SEPARATOR}${target}`;
 }
 
 /**

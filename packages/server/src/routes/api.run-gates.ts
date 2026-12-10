@@ -1,6 +1,6 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import * as workflowDb from '@archon/core/db/workflows';
-import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
+import { RunActionForbiddenError, type RunActor } from '@archon/core/operations/run-authorization';
 import {
   assertAnswerAdmissible,
   assertAnswerable,
@@ -19,7 +19,7 @@ import {
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { resolveRunActor } from './api-request-auth';
+import { authorizeRunAction, resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -242,10 +242,18 @@ function pausedGateBlocker(
   }
 }
 
-/** Why `decision` cannot answer the run's open pause, or null when it can. */
-function answerRefusal(run: WorkflowRun, decision: string): string | null {
+/**
+ * Why the answer cannot resolve the run's open pause, or null when it can. It takes the
+ * whole answer the operation will record, so a message wait sees the comment as its text.
+ */
+function answerRefusal(
+  run: WorkflowRun,
+  decision: string,
+  text: string | undefined,
+  actor: RunActor
+): string | null {
   try {
-    assertResponseAccepted(run, decision);
+    assertResponseAccepted(run, decision, text, actor);
     return null;
   } catch (error) {
     return (error as Error).message;
@@ -276,12 +284,9 @@ export function registerRunGateRoutes(
   registerOpenApiRoute(approveWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'approve');
+      const authorized = await authorizeRunAction(c, runId, 'approve', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       const rawBody = await c.req.text();
       let input: unknown;
       try {
@@ -305,7 +310,7 @@ export function registerRunGateRoutes(
       if (approveBlocker) {
         return c.json(approveBlocker, 400);
       }
-      const approveRefusal = answerRefusal(run, 'approve');
+      const approveRefusal = answerRefusal(run, 'approve', body.comment, actor);
       if (approveRefusal !== null) return apiError(c, 400, approveRefusal);
       // Shared gate logic (events, telemetry, metadata staging) — the run stays
       // 'paused' with metadata.approval.resolved = 'approved' (#2075). The
@@ -333,12 +338,9 @@ export function registerRunGateRoutes(
   registerOpenApiRoute(rejectWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'reject');
+      const authorized = await authorizeRunAction(c, runId, 'reject', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       const rawBody = await c.req.text();
       let input: unknown;
       try {
@@ -362,7 +364,7 @@ export function registerRunGateRoutes(
       if (rejectBlocker) {
         return c.json(rejectBlocker, 400);
       }
-      const rejectRefusal = answerRefusal(run, 'reject');
+      const rejectRefusal = answerRefusal(run, 'reject', body.reason, actor);
       if (rejectRefusal !== null) return apiError(c, 400, rejectRefusal);
       // Shared gate logic (events, telemetry, staging/cancel decision). When an
       // on_reject rework is staged the run stays 'paused' with
@@ -394,12 +396,9 @@ export function registerRunGateRoutes(
   registerOpenApiRoute(respondWorkflowRunRoute, async c => {
     const runId = c.req.param('runId') ?? '';
     try {
-      const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) {
-        return apiError(c, 404, 'Workflow run not found');
-      }
-      const actor = await resolveRunActor(c);
-      await assertRunActionAllowed(run, actor, 'respond');
+      const authorized = await authorizeRunAction(c, runId, 'respond', assertRunActionAllowed);
+      if (authorized instanceof Response) return authorized;
+      const { run, actor } = authorized;
       if (run.status !== 'paused') {
         return apiError(c, 400, `Cannot respond to workflow in '${run.status}' status`);
       }
@@ -422,7 +421,7 @@ export function registerRunGateRoutes(
       // caller answered an earlier pause and must hear that, not "undeclared decision".
       assertAnswerAdmissible(run, origin);
 
-      const respondRefusal = answerRefusal(run, decision);
+      const respondRefusal = answerRefusal(run, decision, body.text, actor);
       if (respondRefusal !== null) return apiError(c, 400, respondRefusal);
 
       const result = await respondToWorkflow(runId, decision, body.text, actor, origin);

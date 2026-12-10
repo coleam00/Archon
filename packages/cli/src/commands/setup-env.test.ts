@@ -44,8 +44,9 @@ describe('setup env file', () => {
       writeFileSync(
         envPath,
         `
-CLAUDE_USE_GLOBAL_AUTH=true
-TELEGRAM_BOT_TOKEN=123:ABC
+CLAUDE_API_KEY=sk-ant-test
+SLACK_BOT_TOKEN=xoxb-test
+SLACK_APP_TOKEN=xapp-test
 ARCHON_CODEX_ID_TOKEN=token1
 ARCHON_CODEX_ACCESS_TOKEN=token2
 ARCHON_CODEX_REFRESH_TOKEN=token3
@@ -58,12 +59,22 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       expect(result).not.toBeNull();
       expect(result?.hasClaude).toBe(true);
       expect(result?.hasCodex).toBe(true);
-      expect(result?.platforms.telegram).toBe(true);
       expect(result?.platforms.github).toBe(false);
-      expect(result?.platforms.slack).toBe(false);
+      expect(result?.platforms.slack).toBe(true);
     });
 
-    it('counts an old Archon Codex setup, but not a lone CODEX_ACCESS_TOKEN (#3562)', () => {
+    it.each([
+      ['SLACK_BOT_TOKEN=""', false],
+      ['SLACK_BOT_TOKEN= # none', false],
+      ['export SLACK_BOT_TOKEN=xoxb-1', true],
+    ])('reads Slack as the env file parses: %s', (botTokenLine, configured) => {
+      const envPath = join(TEST_DIR, '.env');
+      writeFileSync(envPath, `${botTokenLine}\nSLACK_APP_TOKEN=xapp-test\n`);
+
+      expect(checkExistingConfig(envPath)?.platforms.slack).toBe(configured);
+    });
+
+    it('does not count the old unprefixed Codex setup names, nor a lone CODEX_ACCESS_TOKEN', () => {
       const envDir = join(TEST_DIR, '.archon-codex-legacy');
       mkdirSync(envDir, { recursive: true });
       const envPath = join(envDir, '.env');
@@ -72,9 +83,21 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         envPath,
         'CODEX_ID_TOKEN=id\nCODEX_ACCESS_TOKEN=access\nCODEX_REFRESH_TOKEN=rt\nCODEX_ACCOUNT_ID=acct\n'
       );
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(true);
+      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
 
       writeFileSync(envPath, 'CODEX_ACCESS_TOKEN=users-own\n');
+      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
+    });
+
+    it('counts the env names a provider declares it reads, such as CODEX_API_KEY', () => {
+      const envDir = join(TEST_DIR, '.archon-codex-key');
+      mkdirSync(envDir, { recursive: true });
+      const envPath = join(envDir, '.env');
+
+      writeFileSync(envPath, 'CODEX_API_KEY=sk-codex\n');
+      expect(checkExistingConfig(envPath)).toMatchObject({ hasCodex: true, hasClaude: false });
+
+      writeFileSync(envPath, 'OPENAI_API_KEY=sk-openai\n');
       expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
     });
 
@@ -99,7 +122,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       mkdirSync(envDir, { recursive: true });
       const envPath = join(envDir, '.env');
 
-      writeFileSync(envPath, 'ANTHROPIC_API_KEY=sk-ant-test\nDEFAULT_AI_ASSISTANT=pi\n');
+      writeFileSync(envPath, 'OPENROUTER_API_KEY=sk-or-test\nDEFAULT_AI_ASSISTANT=pi\n');
 
       const result = checkExistingConfig(envPath);
 
@@ -114,7 +137,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
     it('does not write a default when no assistant was selected', () => {
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: false, defaultAssistant: undefined },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
       expect(content).not.toContain('DEFAULT_AI_ASSISTANT=');
@@ -139,13 +162,12 @@ ARCHON_CODEX_ACCOUNT_ID=account1
             pi: false,
             defaultAssistant: 'claude',
           },
-          platforms: { github: false, telegram: false, slack: false },
+          platforms: { github: false, slack: false },
           botDisplayName: 'Archon',
         })
       );
 
       expect(env[key]).toBe(authType === 'apiKey' ? 'api-key-value' : 'oauth-token-value');
-      expect(env.CLAUDE_USE_GLOBAL_AUTH).toBe('false');
       expect(env[otherKey]).toBeUndefined();
     });
 
@@ -160,14 +182,13 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         },
         platforms: {
           github: false,
-          telegram: false,
           slack: false,
         },
         botDisplayName: 'Archon',
       });
 
       expect(content).toContain('# Using SQLite (default)');
-      expect(content).toContain('CLAUDE_USE_GLOBAL_AUTH=true');
+      expect(content).not.toContain('CLAUDE_USE_GLOBAL_AUTH');
       expect(content).toContain('DEFAULT_AI_ASSISTANT=claude');
       // PORT is intentionally commented out — server and Vite both default to 3090 when unset (#1152).
       expect(content).toContain('# PORT=3090');
@@ -187,7 +208,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           pi: false,
           defaultAssistant: 'claude',
         },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
 
@@ -205,7 +226,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           pi: false,
           defaultAssistant: 'claude',
         },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
 
@@ -223,7 +244,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         },
         platforms: {
           github: true,
-          telegram: true,
           slack: false,
         },
         github: {
@@ -233,10 +253,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           allowedUsers: 'user1,user2',
           botMention: 'mybot',
         },
-        telegram: {
-          botToken: '123:ABC',
-          allowedUserIds: '111,222',
-        },
         botDisplayName: 'Archon',
       });
 
@@ -245,9 +261,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       expect(content).toContain('WEBHOOK_SECRET=testsecret123');
       expect(content).toContain('GITHUB_ALLOWED_USERS=user1,user2');
       expect(content).toContain('GITHUB_BOT_MENTION=mybot');
-      expect(content).toContain('TELEGRAM_BOT_TOKEN=123:ABC');
-      expect(content).toContain('TELEGRAM_ALLOWED_USER_IDS=111,222');
-      expect(content).toContain('TELEGRAM_STREAMING_MODE=stream');
     });
 
     it('should include Codex tokens when configured', () => {
@@ -266,7 +279,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         },
         platforms: {
           github: false,
-          telegram: false,
           slack: false,
         },
         botDisplayName: 'Archon',
@@ -295,7 +307,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         },
         platforms: {
           github: false,
-          telegram: false,
           slack: false,
         },
         botDisplayName: 'MyCustomBot',
@@ -315,7 +326,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         },
         platforms: {
           github: false,
-          telegram: false,
           slack: false,
         },
         botDisplayName: 'Archon',
@@ -335,7 +345,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         },
         platforms: {
           github: false,
-          telegram: false,
           slack: true,
         },
         slack: {
@@ -362,7 +371,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           piApiKeyEnvVar: 'ANTHROPIC_API_KEY',
           defaultAssistant: 'pi',
         },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
 
@@ -374,7 +383,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
     it('emits Pi placeholder comment when Pi is configured without API key', () => {
       const content = generateEnvContent({
         ai: { claude: false, codex: false, pi: true, defaultAssistant: 'pi' },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
 
@@ -394,7 +403,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           pi: false,
           defaultAssistant: 'claude',
         },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
 
@@ -413,11 +422,10 @@ ARCHON_CODEX_ACCOUNT_ID=account1
           piApiKeyEnvVar: 'OPENROUTER_API_KEY',
           defaultAssistant: 'claude',
         },
-        platforms: { github: false, telegram: false, slack: false },
+        platforms: { github: false, slack: false },
         botDisplayName: 'Archon',
       });
 
-      expect(content).toContain('CLAUDE_USE_GLOBAL_AUTH=true');
       expect(content).toContain('OPENROUTER_API_KEY=or-key');
       expect(content).toContain('DEFAULT_AI_ASSISTANT=claude');
       expect(content).toContain('# Pi Authentication');
@@ -489,40 +497,23 @@ describe('writeScopedEnv (#1303)', () => {
     expect(result.backupPath).not.toBeNull();
   });
 
-  it('a re-run moves an old Archon Codex setup to the new names and drops the old lines (#3562)', () => {
+  it('a re-run leaves unprefixed CODEX_* lines as they are and makes no ARCHON_CODEX_* from them', () => {
     const envPath = join(HOME_DIR, '.env');
-    writeFileSync(
-      envPath,
-      'CODEX_ID_TOKEN=old-id\nCODEX_ACCESS_TOKEN=old-access\nCODEX_REFRESH_TOKEN=old-rt\nCODEX_ACCOUNT_ID=old-acct\n'
-    );
-    // A re-run that does not touch Codex still migrates it; one that enters new
-    // tokens leaves no stale CODEX_ACCESS_TOKEN behind for Codex to read.
+    const old = {
+      CODEX_ID_TOKEN: 'old-id',
+      CODEX_ACCESS_TOKEN: 'users-own',
+      CODEX_REFRESH_TOKEN: 'old-rt',
+      CODEX_ACCOUNT_ID: 'old-acct',
+    };
+    writeFileSync(envPath, serializeEnv(old));
     const result = writeScopedEnv('DATABASE_URL=sqlite:local\n', {
       scope: 'home',
       repoPath: REPO_DIR,
       force: false,
     });
     const merged = parseDotenv(readFileSync(result.targetPath, 'utf-8'));
-    expect(merged).toMatchObject({
-      ARCHON_CODEX_ID_TOKEN: 'old-id',
-      ARCHON_CODEX_ACCESS_TOKEN: 'old-access',
-      ARCHON_CODEX_REFRESH_TOKEN: 'old-rt',
-      ARCHON_CODEX_ACCOUNT_ID: 'old-acct',
-    });
-    expect(Object.keys(merged).filter(key => key.startsWith('CODEX_'))).toEqual([]);
-  });
-
-  it('a re-run leaves a lone CODEX_ACCESS_TOKEN alone: it is the user’s Codex auth (#3562)', () => {
-    const envPath = join(HOME_DIR, '.env');
-    writeFileSync(envPath, 'CODEX_ACCESS_TOKEN=users-own\n');
-    const result = writeScopedEnv('DATABASE_URL=sqlite:local\n', {
-      scope: 'home',
-      repoPath: REPO_DIR,
-      force: false,
-    });
-    const merged = parseDotenv(readFileSync(result.targetPath, 'utf-8'));
-    expect(merged.CODEX_ACCESS_TOKEN).toBe('users-own');
-    expect(merged.ARCHON_CODEX_ACCESS_TOKEN).toBeUndefined();
+    expect(merged).toMatchObject(old);
+    expect(Object.keys(merged).filter(key => key.startsWith('ARCHON_CODEX_'))).toEqual([]);
   });
 
   it('merge preserves existing PostgreSQL DATABASE_URL when proposed is SQLite', () => {

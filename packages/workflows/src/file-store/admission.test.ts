@@ -5,6 +5,7 @@ import { mkdtemp, readdir, readFile, writeFile, mkdir, unlink } from 'node:fs/pr
 import { join, win32, posix } from 'node:path';
 import * as pathModule from 'node:path';
 import { tmpdir } from 'node:os';
+import { setLogSink } from '@archon/paths';
 import { currentProcessOwner, ProcessOwnerRecordError } from '@archon/paths/process-owner';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { WorkflowResourceBusyError, WorkflowNotResumableError } from '../store';
@@ -244,6 +245,51 @@ test('receipt-linked requests validate their binding and inspection follows ever
   expect(receipt).not.toHaveProperty('createdAt');
   expect(receipt?.bindings[0]).not.toHaveProperty('requestIds');
   expect(await store.getResourceStartRequest(first.launch.run.id)).not.toHaveProperty('position');
+});
+
+test('the pull request a binding starts on is kept when its intent is rebuilt', async () => {
+  const { store } = await fixture();
+  const receiptId = randomUUID();
+  const checkoutPr = { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 };
+  const intent = {
+    bindingId: 'binding',
+    bindingRevision: '1',
+    hostId: 'host',
+    runAsUserId: 'operator',
+    resource: 'resource',
+    overlap: 'queue' as const,
+    launch: {
+      cwd: '/test',
+      workflowName: 'test',
+      inputs: {},
+      isolation: { kind: 'default' as const },
+    },
+  };
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: 'digest',
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'matched',
+    bindings: [{ ...intent, checkoutPr }],
+  });
+  const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
+  expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+  expect(
+    await store.replaceStartBindingIntent({
+      ...identity,
+      intent: { ...intent, bindingRevision: '2' },
+    })
+  ).toBe(true);
+  expect((await store.getStartReceipt(receiptId))?.bindings[0]?.intent).toMatchObject({
+    bindingRevision: '2',
+    checkoutPr,
+  });
 });
 
 test("a fire's overrides sit beside the stored intent, not inside it", async () => {
@@ -580,9 +626,21 @@ test('a persisted malformed guard stays inspectable without stalling independent
   row.launch.run.metadata.admission_checkout_guard = 'false';
   await writeFile(path, JSON.stringify(row));
   await store.cancelWorkflowRun(holder.launch.run.id);
-  expect(await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })).toMatchObject([
-    { runId: independent.launch.run.id },
-  ]);
+  const logs: { msg: string; requestId?: string; runId?: string }[] = [];
+  setLogSink(line => logs.push(JSON.parse(line)));
+  try {
+    expect(await store.drainResourceStarts({ resource: 'resource', hostId: 'host' })).toMatchObject(
+      [{ runId: independent.launch.run.id }]
+    );
+  } finally {
+    setLogSink(undefined);
+  }
+  // The queue reports the malformed request; nothing reads it as a holder.
+  const named = logs.filter(entry => entry.requestId === id || entry.runId === id);
+  expect(named.map(entry => entry.msg)).toEqual(
+    named.map(() => 'resource_start.invalid_queued_admission_metadata')
+  );
+  expect(named.length).toBeGreaterThan(0);
   expect(await store.getResourceStartRequest(id)).toMatchObject({
     status: 'queued',
     launch: { run: { metadata: { admission_checkout_guard: 'false' } } },
@@ -624,7 +682,6 @@ async function corruptRequest(
 for (const corruption of ['launch', 'json', 'missing'] as const) {
   for (const status of [
     'pending',
-    'expired-pending',
     'running',
     'paused',
     'completed',
@@ -641,8 +698,9 @@ for (const corruption of ['launch', 'json', 'missing'] as const) {
       const active = status === 'pending' || status === 'running' || status === 'paused';
       await commitModule.commit(root, [id], async runs => {
         const run = runs.get(id)!;
-        run.status = status === 'expired-pending' ? 'pending' : status;
-        run.started_at = new Date(Date.now() - (status === 'expired-pending' ? 600_000 : 0));
+        run.status = status;
+        // Age never releases a hold.
+        run.started_at = new Date(Date.now() - 600_000);
         run.working_path = '/test';
         return { result: undefined, changes: { runs: [{ run }] } };
       });

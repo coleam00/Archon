@@ -170,7 +170,7 @@ async function runContainerInMode(
     '--label',
     `${CONTAINER_LABELS.envId}=${containerName}`,
     // Explicit: an auto-restart would resurrect a deliberately-stopped
-    // (paused, Phase C) container and re-run work — never what we want.
+    // (paused) container and re-run work — never what we want.
     '--restart',
     'no',
     ...privilegeArgs,

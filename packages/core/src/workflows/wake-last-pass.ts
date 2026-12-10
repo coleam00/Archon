@@ -6,9 +6,13 @@
  * Each loop of the watch records its own part; `ok` is false when any part failed.
  * `lastFailure` is this watcher's latest failed pass, kept after later passes succeed: a
  * long-running watch reuses what it read of an unchanged issue, so a label start it failed
- * to record fails one pass and then the passes after it report nothing.
+ * to record fails one pass and then the passes after it report nothing. `lastExit` is the
+ * latest watcher that ended with a failure, kept by the watchers after it: the job discards
+ * their output and starts the next one within seconds. `lastRecordFailure` is the latest run
+ * of writes of this record the watcher could not make, carried into the next one it makes.
  */
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from '@hono/zod-openapi';
@@ -56,6 +60,30 @@ export const wakeLastPassSchema = z.object({
     retention: retentionPartSchema.optional(),
   }),
   lastFailure: z.object({ at: z.string(), errors: z.array(z.string()) }).optional(),
+  /**
+   * The latest watch that exited with a failure: when, its process, the exit code and the
+   * error that ended it, redacted. Absent from a record an older binary wrote.
+   */
+  lastExit: z
+    .object({
+      at: z.string(),
+      pid: z.number(),
+      host: z.string().optional(),
+      code: z.number(),
+      reason: z.string(),
+    })
+    .optional(),
+  /**
+   * The latest run of writes of this record this watcher could not make: `since` is the
+   * first failed write of that run, `at` the last, `error` the filesystem's message. A
+   * failed write never fails the pass, so the record that is written next carries it, and it
+   * is kept for the watcher's life as history: the record shows the gap, and that failures in
+   * it went unrecorded. A record that holds it was written, so the gap is over: readers do not
+   * count it as a current problem. Absent from a record an older binary wrote.
+   */
+  lastRecordFailure: z
+    .object({ since: z.string(), at: z.string(), path: z.string(), error: z.string() })
+    .optional(),
   /** The sources file the watcher loaded, so a reader can tell what the job observes. */
   sources: z.string().optional(),
 });
@@ -105,9 +133,36 @@ export async function readWakeLastPass(path = wakeLastPassPath()): Promise<WakeL
     : { kind: 'unreadable', reason: z.prettifyError(parsed.error) };
 }
 
-/** Replaces the record whole, so a reader never sees half of one. */
+export type WakeLastExit = NonNullable<WakeLastPass['lastExit']>;
+
+/**
+ * Adds `lastExit` to the record at `path`, synchronously, because it runs as the process
+ * exits. A record that is missing or does not read is replaced by one that holds only the
+ * exit, as a failed pass with no parts. Creates the record's directory when it is missing.
+ */
+export function recordWakeLastExit(path: string, lastExit: WakeLastExit): void {
+  let pass: WakeLastPass | undefined;
+  try {
+    pass = wakeLastPassSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  } catch {
+    pass = undefined;
+  }
+  const record: WakeLastPass = pass
+    ? { ...pass, lastExit }
+    : { at: lastExit.at, pid: lastExit.pid, host: lastExit.host, ok: false, parts: {}, lastExit };
+  const temporary = `${path}.${String(process.pid)}.tmp`;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(temporary, `${JSON.stringify(record)}\n`);
+  renameSync(temporary, path);
+}
+
+/**
+ * Replaces the record whole, so a reader never sees half of one, creating its directory
+ * when it is missing: a lost `schedules/` directory comes back on the next write.
+ */
 export async function writeWakeLastPass(path: string, pass: WakeLastPass): Promise<void> {
   const temporary = `${path}.${String(process.pid)}.tmp`;
+  await mkdir(dirname(path), { recursive: true });
   await writeFile(temporary, `${JSON.stringify(pass)}\n`);
   await rename(temporary, path);
 }
@@ -141,7 +196,6 @@ export async function recordWakePass(
   path = wakerPassPath(kind)
 ): Promise<void> {
   const at = new Date().toISOString();
-  await mkdir(dirname(path), { recursive: true });
   await writeWakeLastPass(path, {
     at,
     pid: process.pid,

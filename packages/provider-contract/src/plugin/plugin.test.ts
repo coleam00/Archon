@@ -167,6 +167,7 @@ test('serializable options and container environment survive', async () => {
     outputFormat: { type: 'json_schema', schema: { type: 'object' } },
     protectedEnvKeys: ['KEY'],
     userCredentialEnvKeys: ['KEY'],
+    userCredentials: [{ vendor: 'openai', kind: 'oauth', grant: { refresh: 'grant-refresh' } }],
     maxBudgetUsd: 2,
     fallbackModel: 'fallback',
     forkSession: true,
@@ -197,11 +198,44 @@ test('serializable options and container environment survive', async () => {
   expect(received?.cwd).toBe('/workspace');
   expect(received?.resume).toBe('resume-native');
   const { env: _env, onAdmission: _admission, ...data } = options;
-  const { env, abortSignal: _signal, onAdmission: _observer, ...actual } = received?.options ?? {};
+  const {
+    env,
+    abortSignal: _signal,
+    onAdmission: _observer,
+    onUserCredentialRotated: _onRotated,
+    ...actual
+  } = received?.options ?? {};
   expect(actual).toEqual(data);
+  // Request data, never env: the provider's env is exactly the container env sent.
   expect(env).toEqual(options.env);
   expect(received?.options?.abortSignal).toBeInstanceOf(AbortSignal);
   expect(received?.options?.onAdmission).toBeUndefined();
+});
+
+test("a credential the plugin's provider rotates reaches the host's callback during the turn", async () => {
+  const delivered = { vendor: 'openai', kind: 'oauth', grant: { refresh: 'old' } } as const;
+  const rotated = { vendor: 'openai', kind: 'oauth', grant: { refresh: 'new' } } as const;
+  const saved: unknown[] = [];
+  await withProvider(
+    fixtureProvider({
+      async *sendQuery(_prompt, _cwd, _resume, options) {
+        // The provider continues only after the host has taken the rotation.
+        await options?.onUserCredentialRotated?.(rotated);
+        yield* chunks;
+      },
+    }),
+    async client => {
+      await collect(
+        client.sendQuery('prompt', '/workspace', undefined, {
+          userCredentials: [delivered],
+          onUserCredentialRotated: async credential => {
+            saved.push(credential);
+          },
+        })
+      );
+    }
+  );
+  expect(saved).toEqual([rotated]);
 });
 
 test('host abort reaches a suspended provider and ends without synthetic settled', async () => {
@@ -471,7 +505,7 @@ test('optional undefined config fields are omitted before wire validation', asyn
     expect(
       await collect(
         client.sendQuery('turn', '/workspace', undefined, {
-          nodeConfig: { skills: undefined, systemPrompt: undefined },
+          nodeConfig: { skills: undefined, effort: undefined },
           assistantConfig: { model: undefined, nested: { unset: undefined, enabled: true } },
         })
       )

@@ -11,7 +11,7 @@ sidebar:
 
 [Folder projects](/guides/multi-repo-projects/) — directories with or without git, where Archon applies no git machinery — run **in place** at the live root by default: every write lands immediately. That is honest but ungoverned, and unsafe for unattended automation against real client data. **Container isolation** runs the whole workflow inside a Docker container over a **read-only mount of the project root plus a writable overlay upper layer**, so nothing touches the live folder until you approve it.
 
-This is folder-project-only. Repo projects use [git worktrees](/guides/worktrees/) and are unaffected.
+This is folder-project-only. Repo projects use [git worktrees](/guides/worktrees/) and are unaffected. Each container has its own network, so a server one run starts doesn't collide with another run's; runs on the host share ports (see [Ports on the host](/guides/worktrees/#ports-on-the-host)).
 
 ## How it works
 
@@ -74,7 +74,7 @@ bun run cli workflow approve <run-id>   # apply the diff to the live root, then 
 bun run cli workflow reject  <run-id>   # discard the overlay, live root untouched, complete
 ```
 
-An **empty diff** skips the gate and completes silently. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
+Directories the run creates are listed with a trailing `/`. Where the live folder has a file at a path the run made a directory, the file is kept and the directory and its contents are listed as skipped. The gate is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the gate. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 
 ## Pause economics
 
@@ -101,7 +101,7 @@ Precedence: `--container` flag > workflow `container.enabled` > config `containe
 | **Claude** | ✅ | Spawns its CLI via `docker exec`; the binary is baked into the runner image. |
 | **Codex** | 🔜 | Needs an in-container spawn of `codex app-server` + the binary in the image; `CODEX_HOME/auth.json` on the upper volume. Fails fast today via the `containerExec` capability. |
 | **Pi** | 🔜 | In-process harness; needs a container tool-transport (Flue-style) or an in-image shim. |
-| **OpenCode / Copilot / community** | 🔜 | Declare `containerExec: true` and implement their own exec-in-container translation against the `ExecutionContext` contract. |
+| **Community** | 🔜 | Declare `containerExec: true` and implement their own exec-in-container translation against the `ExecutionContext` contract. |
 
 A non-Claude node in a container run **fails fast before any node executes**, naming the provider and the `containerExec` capability — never a silent host escape.
 

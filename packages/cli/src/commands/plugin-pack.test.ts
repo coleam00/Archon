@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { packTreePath, readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 
 // One real git repository of workflow packs stands in for GitHub. The installer
 // resolves and fetches it with git over a file URL (`<root>/owner/packs.git`), exactly
@@ -214,9 +214,10 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-pack-home-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     archonVersion: '0.11.0',
     projectDir: join(home, 'project'),
@@ -227,7 +228,7 @@ async function environment(): Promise<PluginEnvironment> {
 }
 
 async function run(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   subcommand: string,
   target?: string
 ): Promise<{ code: number; out: string; err: string }> {
@@ -272,26 +273,6 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
 const commit = (name: string): string => commits.get(name) ?? '';
 
 describe('archon plugin: workflow packs', () => {
-  test('install remains a deprecated alias with the same tree and receipt as add', async () => {
-    const addedEnv = await environment();
-    const aliasEnv = await environment();
-    const added = await run(addedEnv, 'add', `${ID}@v1`);
-    const alias = await run(aliasEnv, 'install', `${ID}@v1`);
-    expect(added.code).toBe(0);
-    expect(added.err).toBe('');
-    expect(alias.code).toBe(0);
-    expect(alias.err).toBe(
-      'Warning: archon plugin install is deprecated. Use archon plugin add instead.'
-    );
-    expect(alias.out).toBe(added.out);
-    expect(await snapshot(packTreePath(aliasEnv.pluginsDir, ID, commit('v1')))).toEqual(
-      await snapshot(packTreePath(addedEnv.pluginsDir, ID, commit('v1')))
-    );
-    const [addedReceipt] = await readReceipts(addedEnv.pluginsDir);
-    const [aliasReceipt] = await readReceipts(aliasEnv.pluginsDir);
-    expect({ ...aliasReceipt, installedAt: addedReceipt.installedAt }).toEqual(addedReceipt);
-  });
-
   test('installs the default branch head as one complete tree, then updates, lists and removes it', async () => {
     const env = await environment();
     const installed = await run(env, 'add', ID);

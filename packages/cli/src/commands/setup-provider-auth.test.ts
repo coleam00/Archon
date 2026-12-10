@@ -1,19 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { existsSync, readFileSync, mkdtempSync, writeFileSync } from 'fs';
+import { readFileSync, mkdtempSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { parse } from 'yaml';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listPiModels, PiProvider } from '@archon/providers/community/pi';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
 import {
   collectPiConfig,
   detectClaudeExecutablePath,
   PI_BACKENDS,
   PI_DEFAULT_MODELS,
   piBackendEnvVar,
-  writeHomePiModelConfig,
 } from './setup-provider-auth';
 import * as providerAuth from './setup-provider-auth';
 import { SetupExit } from './setup-shared';
@@ -97,135 +94,6 @@ describe('detectClaudeExecutablePath probe order', () => {
   });
 });
 
-describe('writeHomePiModelConfig', () => {
-  let tmpDir: string;
-  let originalHome: string | undefined;
-
-  beforeEach(() => {
-    tmpDir = mkdtempSync(join(tmpdir(), 'archon-pi-config-'));
-    originalHome = process.env.ARCHON_HOME;
-    process.env.ARCHON_HOME = tmpDir;
-  });
-
-  afterEach(async () => {
-    await removeTempTree(tmpDir);
-    if (originalHome !== undefined) {
-      process.env.ARCHON_HOME = originalHome;
-    } else {
-      delete process.env.ARCHON_HOME;
-    }
-  });
-
-  const configPath = (): string => join(tmpDir, 'config.yaml');
-  const piModel = (): unknown => parse(readFileSync(configPath(), 'utf-8'))?.assistants?.pi?.model;
-  const spies: { mockRestore(): void }[] = [];
-  // Any select rejects unless a test answers it, so an unexpected prompt fails the test.
-  function answer(...choices: string[]): ReturnType<typeof spyOn> {
-    const select = spyOn(prompts, 'select').mockRejectedValue(new Error('unexpected select'));
-    for (const choice of choices) select.mockResolvedValueOnce(choice);
-    spies.push(select);
-    return select;
-  }
-  beforeEach(() => answer());
-  afterEach(() => {
-    for (const spy of spies.splice(0)) spy.mockRestore();
-  });
-
-  it('writes the model when config.yaml does not exist yet', async () => {
-    await writeHomePiModelConfig('openai/gpt-4o');
-    expect(existsSync(configPath())).toBe(true);
-    expect(piModel()).toBe('openai/gpt-4o');
-  });
-
-  it('writes the model when config.yaml has only comments', async () => {
-    writeFileSync(configPath(), '# Archon\n# assistants:\n#   claude: x\n');
-    await writeHomePiModelConfig('anthropic/claude-haiku-4-5');
-    const content = readFileSync(configPath(), 'utf-8');
-    expect(content).toContain('# assistants:');
-    expect(piModel()).toBe('anthropic/claude-haiku-4-5');
-  });
-
-  it('adds Pi to an assistants block that has no Pi entry, keeping the rest', async () => {
-    writeFileSync(
-      configPath(),
-      '# top\nbotName: Bot\nassistants:\n  claude:\n    model: sonnet # keep me\n'
-    );
-    await writeHomePiModelConfig('xai/grok-4.7');
-    const content = readFileSync(configPath(), 'utf-8');
-    expect(content).toContain('# top');
-    expect(content).toContain('model: sonnet # keep me');
-    expect(parse(content)).toEqual({
-      botName: 'Bot',
-      assistants: { claude: { model: 'sonnet' }, pi: { model: 'xai/grok-4.7' } },
-    });
-  });
-
-  it('replaces a different Pi model without asking again, keeping its other settings', async () => {
-    // collectPiConfig already asked; the default answer() rejects any select here.
-    writeFileSync(
-      configPath(),
-      'assistants:\n  pi:\n    model: old\n    enableExtensions: false\n'
-    );
-    await writeHomePiModelConfig('xai/grok-4.7');
-    expect(parse(readFileSync(configPath(), 'utf-8'))).toEqual({
-      assistants: { pi: { model: 'xai/grok-4.7', enableExtensions: false } },
-    });
-  });
-
-  it('does not ask when the Pi model already matches', async () => {
-    writeFileSync(configPath(), 'assistants:\n  pi:\n    model: xai/grok-4.7\n');
-    await writeHomePiModelConfig('xai/grok-4.7');
-    expect(piModel()).toBe('xai/grok-4.7');
-  });
-
-  it('edits a flow-style config written by `archon ai tier set`', async () => {
-    writeFileSync(configPath(), '{defaultAssistant: pi,tiers: {large: {provider: pi,model: x/y}}}');
-    await writeHomePiModelConfig('xai/grok-4.7');
-    expect(parse(readFileSync(configPath(), 'utf-8'))).toEqual({
-      defaultAssistant: 'pi',
-      tiers: { large: { provider: 'pi', model: 'x/y' } },
-      assistants: { pi: { model: 'xai/grok-4.7' } },
-    });
-  });
-
-  it('leaves a config.yaml it cannot parse untouched', async () => {
-    const broken = 'assistants: [unclosed\n';
-    writeFileSync(configPath(), broken);
-    await writeHomePiModelConfig('xai/grok-4.7');
-    expect(readFileSync(configPath(), 'utf-8')).toBe(broken);
-  });
-
-  it('refuses to save over a provider cap that admission would refuse, leaving the file as it was', async () => {
-    const badCap = 'concurrency:\n  providers:\n    claude: 0\n';
-    writeFileSync(configPath(), badCap);
-    await expect(writeHomePiModelConfig('xai/grok-4.7')).rejects.toThrow(
-      /concurrency\.providers\.claude/
-    );
-    expect(readFileSync(configPath(), 'utf-8')).toBe(badCap);
-  });
-
-  it('refuses a zero cap inherited through a YAML merge key, leaving the file as it was', async () => {
-    const inherited = 'base: &b\n  providers:\n    claude: 0\nconcurrency:\n  <<: *b\n';
-    writeFileSync(configPath(), inherited);
-    await expect(writeHomePiModelConfig('xai/grok-4.7')).rejects.toThrow(
-      /concurrency\.providers\.claude/
-    );
-    expect(readFileSync(configPath(), 'utf-8')).toBe(inherited);
-  });
-
-  it('saves over a valid cap inherited through a YAML merge key', async () => {
-    registerBuiltinProviders(); // the cap check needs `claude` registered, as the CLI does
-    writeFileSync(configPath(), 'caps: &c\n  claude: 4\nconcurrency:\n  providers:\n    <<: *c\n');
-    await writeHomePiModelConfig('xai/grok-4.7');
-    expect(piModel()).toBe('xai/grok-4.7');
-  });
-
-  it('keeps a model name with double quotes intact', async () => {
-    await writeHomePiModelConfig('vendor/"weird-model"');
-    expect(piModel()).toBe('vendor/"weird-model"');
-  });
-});
-
 describe('Pi backend key variables', () => {
   it("saves a default model from Pi's built-in catalog for every backend", async () => {
     // An empty Pi directory, so only the built-in catalog counts, not a user's models.json.
@@ -262,7 +130,10 @@ describe('Pi backend key variables', () => {
       .mockResolvedValueOnce('apiKey');
     const password = spyOn(prompts, 'password').mockResolvedValue('hf-key');
     try {
-      expect(await collectPiConfig()).toMatchObject({ apiKey: 'hf-key', apiKeyEnvVar: 'HF_TOKEN' });
+      expect(await collectPiConfig()).toMatchObject({
+        apiKey: 'hf-key',
+        apiKeyEnvVar: 'HF_TOKEN',
+      });
     } finally {
       select.mockRestore();
       password.mockRestore();
@@ -335,7 +206,9 @@ describe('collectPiConfig', () => {
     saveModel('xai/grok-4.5');
     const select = answerAll('xai', 'keep', 'piLogin');
 
-    expect(await collectPiConfig()).toMatchObject({ model: 'xai/grok-4.5' });
+    expect(await collectPiConfig()).toMatchObject({
+      model: 'xai/grok-4.5',
+    });
     expect(select.mock.calls[1]?.[0]).toMatchObject({ initialValue: 'keep' });
   });
 
@@ -343,7 +216,10 @@ describe('collectPiConfig', () => {
     saveModel('xai/grok-4.7');
     answerAll('xai', 'piLogin');
 
-    expect(await collectPiConfig()).toMatchObject({ model: 'xai/grok-4.7', piLogin: true });
+    expect(await collectPiConfig()).toMatchObject({
+      model: 'xai/grok-4.7',
+      piLogin: true,
+    });
   });
 
   it('stops setup when the model question is cancelled', async () => {
@@ -356,27 +232,20 @@ describe('collectPiConfig', () => {
     await expect(collectPiConfig()).rejects.toBeInstanceOf(SetupExit);
   });
 
-  it('still asks before replacing a saved model when another config block fails validation', async () => {
-    // loadGlobalConfig refuses `tiers.bad`; the saved model must still get the question.
-    writeFileSync(
-      join(home, 'config.yaml'),
-      'assistants:\n  pi:\n    model: openai/gpt-4o\ntiers:\n  bad: 3\n'
-    );
-    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
-    spies.push(warning);
-    spies.push(spyOn(prompts, 'password').mockResolvedValue(''));
-    const select = answerAll('xai', 'keep', 'piLogin');
+  it('stops setup when another config block fails validation, before any question', async () => {
+    // loadGlobalConfig refuses `tiers.bad`, and so would the model write: stop and save nothing.
+    const configPath = join(home, 'config.yaml');
+    const content = 'assistants:\n  pi:\n    model: openai/gpt-4o\ntiers:\n  bad: 3\n';
+    writeFileSync(configPath, content);
+    const cancel = spyOn(prompts, 'cancel').mockImplementation(() => undefined);
+    spies.push(cancel);
+    const select = answerAll();
 
-    expect(await collectPiConfig()).toEqual({
-      model: 'openai/gpt-4o',
-      apiKeyEnvVar: 'OPENAI_API_KEY',
-      apiKeyEnvVars: ['OPENAI_API_KEY'],
-      piLogin: true,
-    });
-    expect(select.mock.calls[1]?.[0]).toMatchObject({
-      message: expect.stringContaining('already sets the Pi model to openai/gpt-4o'),
-    });
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining('tiers.bad'));
+    await expect(collectPiConfig()).rejects.toBeInstanceOf(SetupExit);
+    expect(select).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledWith(expect.stringContaining(configPath));
+    expect(cancel).toHaveBeenCalledWith(expect.stringContaining('tiers.bad'));
+    expect(readFileSync(configPath, 'utf-8')).toBe(content);
   });
 
   it('skips the credential question when the kept model has no key variable', async () => {
@@ -432,7 +301,7 @@ describe('collectPiConfig', () => {
 
   it("leaves the chosen model to Pi's stored login for that backend", async () => {
     const piDir = mkdtempSync(join(tmpdir(), 'archon-setup-pi-login-'));
-    const envKeys = ['PI_CODING_AGENT_DIR', 'ARCHON_PI_AUTH_PATH', 'OPENROUTER_API_KEY'] as const;
+    const envKeys = ['PI_CODING_AGENT_DIR', 'OPENROUTER_API_KEY'] as const;
     const saved = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
     try {
       for (const key of envKeys) delete process.env[key];

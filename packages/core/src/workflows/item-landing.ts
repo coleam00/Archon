@@ -10,7 +10,8 @@ import {
   fetchWithRetry,
   getDefaultRemote,
   GitFailure,
-  inspectRemoteBranches,
+  inspectRemoteBranch,
+  InvalidBaseBranchError,
   toRepoPath,
   type RepoPath,
 } from '@archon/git';
@@ -74,47 +75,70 @@ async function landingRemote(
     throw refuse(`project '${codebase.name}' is a folder with no git branches`);
   const repoPath = toRepoPath(codebase.default_cwd);
   const config = await loadRepoConfig(codebase.default_cwd);
-  const remote = config.worktree?.remote?.trim() || (await getDefaultRemote(repoPath));
+  const remote = config.worktree?.remote ?? (await getDefaultRemote(repoPath));
   if (!remote)
     throw refuse(`project '${codebase.name}' has no remote to cut it from; set worktree.remote`);
   return { repoPath, remote };
 }
 
-/** The branches `remote` advertises; `refuse` turns an unreadable remote into the caller's error. */
-async function advertisedBranches(
+/**
+ * Whether `remote` has `branch`. `refuse` turns an unreadable remote, or a recorded name
+ * git refuses as a branch, into the caller's error.
+ */
+async function landingOnRemote(
   repoPath: RepoPath,
   remote: string,
+  branch: string,
   refuse: (problem: string, options?: ErrorOptions) => Error,
   env?: NodeJS.ProcessEnv
-): Promise<string[]> {
-  const advertised = await inspectRemoteBranches({ kind: 'local', repoPath, remote, env });
-  if (advertised.status === 'unavailable')
+): Promise<boolean> {
+  const read = await inspectRemoteBranch({ kind: 'local', repoPath, remote, env }, branch).catch(
+    (error: unknown) => {
+      if (error instanceof InvalidBaseBranchError)
+        throw refuse(`'${branch}' is not a valid branch name`, { cause: error });
+      throw error;
+    }
+  );
+  if (read.status === 'unavailable')
     throw refuse(
-      `remote '${remote}' could not be read: ${advertised.evidence}`,
-      advertised.failure ? { cause: advertised.failure } : undefined
+      `remote '${remote}' could not be read: ${read.evidence}`,
+      read.failure ? { cause: read.failure } : undefined
     );
-  return advertised.branches;
+  return read.exists;
+}
+
+/** How the remote check of a run's landing branch is made, or skipped. */
+export interface LandingCheck {
+  /**
+   * A branch an earlier read already found on the remote: when the item still lands on it,
+   * it is taken without reading the remote again.
+   */
+  checkedLanding?: string;
+  /**
+   * What the remote read authenticates with: the launching user's GitHub credential, or
+   * its scrub (`remoteReadEnv`). Called only when the remote is read, so a start on no item
+   * resolves no credential. This process's env when unset.
+   */
+  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
 }
 
 /**
  * Resolve where a run on `item` lands and check that the branch is on the remote. Null
  * when nothing records a branch, so the run takes its base as it would without an item.
- * `env` is what the remote read authenticates with; this process's env when unset.
  */
 export async function resolveRunLanding(
   store: Pick<IWorkflowStore, 'getItemLanding' | 'listItemLinks'>,
   codebase: Pick<Codebase, 'kind' | 'name' | 'default_cwd'>,
   item: WorkflowItem,
-  env?: NodeJS.ProcessEnv
+  { checkedLanding, remoteEnv }: LandingCheck
 ): Promise<ResolvedItemLanding | null> {
   const landing = await resolveItemLanding(store, item);
-  if (landing === null) return null;
+  if (landing === null || landing.branch === checkedLanding) return landing;
   const subject = describe(item, landing);
   const refuse = (problem: string, options?: ErrorOptions) =>
     new LandingBranchRefusedError(`${subject}, but ${problem}. The run is refused.`, options);
   const { repoPath, remote } = await landingRemote(codebase, refuse);
-  const branches = await advertisedBranches(repoPath, remote, refuse, env);
-  if (!branches.includes(landing.branch)) {
+  if (!(await landingOnRemote(repoPath, remote, landing.branch, refuse, await remoteEnv?.()))) {
     const owner = landing.from.kind === 'own' ? item.key : landing.from.item.key;
     throw new LandingBranchRefusedError(
       `${subject}, but '${landing.branch}' is not on remote '${remote}'. The run is refused. Record another branch, or create this one with: ${landingCreateCommand(owner, landing.branch, codebase.default_cwd)}`
@@ -149,8 +173,7 @@ export async function createLandingBranch(
   const refuse = (problem: string, options?: ErrorOptions) =>
     new LandingBranchCreateError(`${subject}, but ${problem}.`, options);
   const { repoPath, remote } = await landingRemote(codebase, refuse);
-  const read = async (): Promise<boolean> =>
-    (await advertisedBranches(repoPath, remote, refuse)).includes(branch);
+  const read = (): Promise<boolean> => landingOnRemote(repoPath, remote, branch, refuse);
   if (await read()) return { remote, status: 'exists' };
 
   await fetchWithRetry(repoPath, ['--no-tags', remote], { timeout: 60000 });

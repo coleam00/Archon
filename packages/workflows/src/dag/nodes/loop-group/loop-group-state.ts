@@ -22,12 +22,14 @@ import type { RunLayersContext, SequentialSessionCursor } from '../../run-contex
 
 export type LoopGroupBodyResult = NodeExecutionResult &
   (
-    | { state: 'failed'; loopIterations: number }
+    | { state: 'failed'; loopIterations: number; failureProvider?: string }
     | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
   ) & {
     suspensionPoint?: 'approval' | 'wait';
     /** The iteration limit the group ran out at; set only when it exhausted. */
     maxIterations?: number;
+    /** Owner branches a completed group's export gave up (`resolveGroupExport`). */
+    sessionDroppedBranches?: string[];
   };
 
 export interface LoopGroupProgress {

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { ProviderEvent } from '@archon/provider-contract';
 import {
   FAN_OUT_CANCEL_REASONS,
   WorkflowEventCursorError,
@@ -234,6 +235,17 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       );
       expect(await store.listEventsForRuns([], ['workflow_artifact'])).toEqual(new Map());
       expect(await store.listEventsForRuns([first.id], [])).toEqual(new Map([[first.id, []]]));
+      // The usage read returns data as stored: text from a text column, an object otherwise.
+      const usage = await store.listUsageHistories([second.id, first.id], ['workflow_artifact']);
+      const index = (data: unknown): unknown =>
+        (typeof data === 'string' ? JSON.parse(data) : data)?.index;
+      expect(usage.get(first.id)?.map(row => index(row.data))).toEqual(
+        rows.map(row => row.data.index)
+      );
+      expect(usage.get(second.id)?.map(row => index(row.data))).toEqual(
+        grouped.get(second.id)?.map(row => row.data.index)
+      );
+      expect(await store.listUsageHistories([first.id], [])).toEqual(new Map([[first.id, []]]));
     });
     test('unawaited event writes for a run read back in issue order', async () => {
       // The executor fires workflow_started without awaiting it and then writes node
@@ -272,6 +284,13 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
     });
     test('provider events follow emission order within attempts and honor the node cursor', async () => {
       const run = await create(store);
+      const refusal: ProviderEvent = {
+        type: 'tool_call_update',
+        toolCallId: 'denied-call',
+        status: 'failed',
+        refused: true,
+        output: 'Provider policy denied this call',
+      };
       for (const [stepName, attemptId, seq] of [
         ['build', 'first', 1],
         ['build', 'first', 0],
@@ -286,11 +305,12 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
             attemptId,
             seq,
             observedAt: wait.waitingSince,
-            event: { type: 'agent_message_chunk', text: 'hello' },
+            event: seq === 1 ? refusal : { type: 'agent_message_chunk', text: 'hello' },
           },
         });
       }
       const records = await store.listProviderEvents(run.id, { stepName: 'build' });
+      expect(records[1]?.event).toEqual(refusal);
       expect(records.map(row => [row.attemptId, row.seq])).toEqual([
         ['first', 0],
         ['first', 1],

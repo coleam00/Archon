@@ -11,10 +11,10 @@ import {
 import { chatAttentionNotice } from './attention-destination';
 
 test('wire copies of engine vocabularies match the engine', () => {
-  const [gate, attention, terminal] = chatAttentionNoticeSchema.options;
-  expect([gate.shape.type.value, attention.shape.type.value, terminal.shape.type.value]).toEqual(
-    attentionNoticeKindSchema.options
-  );
+  const [gate, attention, terminal, stalled] = chatAttentionNoticeSchema.options;
+  expect(
+    [gate, attention, terminal, stalled].map((option): string => option.shape.type.value)
+  ).toEqual(attentionNoticeKindSchema.options);
   expect(attention.shape.form.options).toEqual(attentionFormSchema.options);
   expect(gate.shape.gateType.options).toEqual(
     suspendReasonSchema.options.filter(
@@ -25,7 +25,7 @@ test('wire copies of engine vocabularies match the engine', () => {
 });
 
 function notice(
-  kind: AttentionNotice['kind'],
+  kind: Exclude<AttentionNotice['kind'], 'stalled'>,
   status: WorkflowRun['status'],
   metadata: Record<string, unknown>,
   outcomes: Pick<WorkflowRun, 'outcome' | 'completed_outcome'> = {
@@ -71,7 +71,8 @@ const wait = {
   message: 'Pick a base',
 };
 
-test('gates carry their type and decisions; legacy and loop gates get the default pair', () => {
+// Authored decisions and a select wait with options are projected in attention-route.integration.test.ts.
+test('a loop gate without authored decisions gets the default pair', () => {
   expect(
     chatAttentionNotice(
       notice('gate', 'paused', {
@@ -88,46 +89,9 @@ test('gates carry their type and decisions; legacy and loop gates get the defaul
     message: 'Iterate?',
     decisions: [{ id: 'approve' }, { id: 'reject' }],
   });
-  expect(
-    chatAttentionNotice(
-      notice('gate', 'paused', {
-        approval: {
-          nodeId: 'review',
-          message: 'Ship?',
-          decisionsAuthored: true,
-          decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
-        },
-      })
-    )
-  ).toEqual({
-    type: 'gate',
-    runId: 'run',
-    workflowName: 'nightly',
-    nodeId: 'review',
-    gateType: 'approval',
-    message: 'Ship?',
-    decisions: [{ id: 'ship', label: 'Ship' }, { id: 'rework' }],
-  });
 });
 
-test('attention waits carry their form, options and pause identity when they have one', () => {
-  const options = [{ id: 'use-main', label: 'Main' }, { id: 'use-dev' }];
-  expect(
-    chatAttentionNotice(
-      notice('attention', 'paused', {
-        wait: { ...wait, pauseId: 'p2', form: 'select', options },
-      })
-    )
-  ).toEqual({
-    type: 'attention',
-    runId: 'run',
-    workflowName: 'nightly',
-    nodeId: 'hold',
-    pauseId: 'p2',
-    message: 'Pick a base',
-    form: 'select',
-    options,
-  });
+test('a wait paused before forms is a message with no options and no pause identity', () => {
   expect(chatAttentionNotice(notice('attention', 'paused', { wait }))).toEqual({
     type: 'attention',
     runId: 'run',
@@ -178,20 +142,14 @@ test('an attention notice carries the recommendation and what options do, never 
   ]);
 });
 
+// A named outcome is projected in run-events.test.ts; no outcome in attention-route.integration.test.ts.
 test.each([
-  [
-    'a named outcome',
-    'completed',
-    { outcome: null, completed_outcome: 'built' },
-    { completedOutcome: 'built' },
-  ],
   [
     'a boolean outcome',
     'completed',
     { outcome: 'failed', completed_outcome: 'failed' },
     { completedOutcome: 'failed', authoredOutcome: 'failed' },
   ],
-  ['no declared outcome', 'completed', { outcome: null, completed_outcome: null }, {}],
   // An older binary may write the legacy outcome while the run runs; it did not complete.
   ['no outcome for a failed run', 'failed', { outcome: 'succeeded', completed_outcome: null }, {}],
 ] as const)('a terminal notice carries status, cost and %s', (_, status, outcomes, expected) => {

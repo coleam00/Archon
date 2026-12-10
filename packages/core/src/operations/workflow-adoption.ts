@@ -20,8 +20,10 @@ import {
   type TaskBranchSelection,
 } from '@archon/isolation';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
@@ -46,6 +48,7 @@ export type AdoptionLane =
       environment: IsolationEnvironmentRow;
     }
   | { kind: 'checkout-branch'; taskBranch: ExistingTaskBranchSelection }
+  | { kind: 'fresh-worktree' }
   | { kind: 'in-place' };
 
 export async function resolveRegisteredWorktree(
@@ -89,6 +92,24 @@ export interface ResolvedWorkflowAdoption {
   lane: AdoptionLane;
 }
 
+/**
+ * A lane other than in-place inherits a worktree or branch estate; a workflow that opted out of
+ * worktrees runs in the parent checkout and has nothing to inherit, so honoring the adoption
+ * would mean silently dropping the lane. `workflow` is the definition this start resolved, so
+ * every surface that starts a run refuses the same adoption with the same reason.
+ */
+export function assertAdoptionWorktreePolicy(
+  { adoptedRun, lane }: ResolvedWorkflowAdoption,
+  workflow: Pick<ResolvedWorkflow, 'name' | 'worktree'>
+): void {
+  if (lane.kind === 'in-place' || workflow.worktree?.enabled !== false) return;
+  throw new WorkflowAdoptionError(
+    `Cannot adopt run '${adoptedRun.id}': workflow '${workflow.name}' disables ` +
+      'worktrees, so there is no worktree or branch estate to inherit. ' +
+      'Drop the adoption or run a worktree-isolated workflow.'
+  );
+}
+
 export interface ResolveWorkflowAdoptionArgs {
   adoptedRunId: string;
   deps: {
@@ -96,7 +117,6 @@ export interface ResolveWorkflowAdoptionArgs {
     branchExists?: (repoPath: string, branch: string) => Promise<boolean>;
     currentBranch?: (workingPath: string) => Promise<string | null>;
     getRun: IWorkflowStore['getWorkflowRun'];
-    getActiveRunByPath: IWorkflowStore['getActiveWorkflowRunByPath'];
     findEnvironmentByPath: IWorkflowHostStore['isolation']['findLatestByCodebaseAndWorkingPath'];
   };
   /** Codebase of the NEW run; cross-workflow is fine, cross-codebase is not. */
@@ -121,9 +141,8 @@ async function defaultCurrentBranch(workingPath: string): Promise<string | null>
  *  1. The adopted run must exist, be terminal, and share the new run's codebase.
  *     A live run refuses with a respond/resume/abandon pointer — adoption never
  *     takes a running run's lane.
- *  2. Its worktree still recorded AND on disk → reuse that path dirty-as-is,
- *     unless another LIVE run holds the same path (the terminal row no longer
- *     holds the lock; whoever does wins).
+ *  2. Its worktree still recorded AND on disk → reuse that path dirty-as-is.
+ *     Whether another live run works there is the admission decision's to refuse.
  *  3. Else its branch still exists → check out that exact branch in a worktree.
  *  4. Else refuse, naming what is missing.
  */
@@ -157,7 +176,7 @@ export async function resolveWorkflowAdoption(
   }
   return {
     adoptedRun,
-    lane: await checkoutBranchLane(args, args.codebasePath, adoptedRun.id, environment),
+    lane: await checkoutBranchLane(args, args.codebasePath, adoptedRun, environment),
   };
 }
 
@@ -194,8 +213,7 @@ async function loadAdoptableRun(
 
 /**
  * Lane 2: the adopted run's worktree still exists — inherit it as-is, dirty
- * state and all. A live run holding the same path refuses: two writers on one
- * checkout is a collision, not continuation.
+ * state and all.
  */
 async function reuseWorktreeLane(
   args: ResolveWorkflowAdoptionArgs,
@@ -218,13 +236,6 @@ async function reuseWorktreeLane(
         `'${actualBranch ?? 'detached HEAD'}'. Restore the recorded branch or start a fresh run.`
     );
   }
-  const liveHolder = await args.deps.getActiveRunByPath(workingPath);
-  if (liveHolder && liveHolder.id !== adoptedRunId) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${adoptedRunId}': its worktree at '${workingPath}' ` +
-        `is held by live run '${liveHolder.id}' (${liveHolder.status}). Let it finish first.`
-    );
-  }
   return { kind: 'reuse-worktree', environment };
 }
 
@@ -236,11 +247,14 @@ async function reuseWorktreeLane(
 async function checkoutBranchLane(
   args: ResolveWorkflowAdoptionArgs,
   codebasePath: string,
-  adoptedRunId: string,
+  adoptedRun: WorkflowRun,
   environment: IsolationEnvironmentRow | null
 ): Promise<AdoptionLane> {
+  const adoptedRunId = adoptedRun.id;
+  const releasedCleanWorktree = readWorktreeDisposition(adoptedRun)?.disposition === 'release';
   const branch = environment?.branch_name;
   if (!branch) {
+    if (releasedCleanWorktree) return { kind: 'fresh-worktree' };
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': it has no isolation record, so there is no ` +
         'branch or worktree to continue. Start a fresh run.'
@@ -248,6 +262,7 @@ async function checkoutBranchLane(
   }
   const branchExists = args.deps.branchExists ?? defaultBranchExists;
   if (!(await branchExists(codebasePath, branch))) {
+    if (releasedCleanWorktree) return { kind: 'fresh-worktree' };
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': neither its worktree nor its branch '${branch}' ` +
         'still exists. There is nothing left to continue — start a fresh run.'

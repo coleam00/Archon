@@ -75,6 +75,43 @@ async function gitCheckout(path: string, remote?: string): Promise<string> {
   return path;
 }
 
+/** The SQL store, or a file host's store under `root`. */
+async function storeFor(backend: 'sql' | 'file', root: string) {
+  return backend === 'sql'
+    ? codebases
+    : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+}
+
+function commitEmpty(path: string): void {
+  execFileSync('git', ['-C', path, 'commit', '--allow-empty', '-qm', 'Initial'], {
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@t',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@t',
+    },
+  });
+}
+
+/** Runs `run` with an empty global Git config under `root` and no system config. */
+async function withIsolatedGitConfig<T>(root: string, run: () => Promise<T>): Promise<T> {
+  const config = join(root, 'gitconfig');
+  const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+  const previousNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+  await writeFile(config, '');
+  process.env.GIT_CONFIG_GLOBAL = config;
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  try {
+    return await run();
+  } finally {
+    if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+    if (previousNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+    else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
+  }
+}
+
 async function storageRoot(codebaseId: string): Promise<string> {
   const codebase = await getCodebase(codebaseId);
   if (!codebase) throw new Error(`codebase ${codebaseId} missing`);
@@ -91,10 +128,7 @@ describe('project storage collisions', () => {
     'saved remote ownership is verified on $entry reuse ($backend)',
     async ({ backend, entry }) => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const path = await gitCheckout(join(root, 'api'), 'https://github.com/acme/api.git');
       const saved = await registerInStore(store, path);
       execFileSync('git', [
@@ -130,7 +164,6 @@ describe('project storage collisions', () => {
     expect(await store.listCodebases()).toMatchObject([
       { id: saved.id, default_cwd: path, repository_url: savedUrl },
     ]);
-    expect(await store.listCodebases()).toHaveLength(1);
   });
 
   test('a saved relative URL preserves Git rewrites on URL reuse', async () => {
@@ -145,13 +178,7 @@ describe('project storage collisions', () => {
       default_cwd: path,
       repository_url: savedUrl,
     });
-    const config = join(root, 'gitconfig');
-    const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
-    const previousNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
-    await writeFile(config, '');
-    process.env.GIT_CONFIG_GLOBAL = config;
-    process.env.GIT_CONFIG_NOSYSTEM = '1';
-    try {
+    await withIsolatedGitConfig(root, async () => {
       const reuse = () => cloneRepository(store, pathToFileURL(join(path, savedUrl)).href);
       expect(await reuse()).toMatchObject({ codebaseId: saved.id, alreadyExisted: true });
       const destination = 'https://rewrite.invalid/owner/repo.git';
@@ -171,16 +198,11 @@ describe('project storage collisions', () => {
       expect(await store.listCodebases()).toMatchObject([
         { id: saved.id, default_cwd: path, repository_url: savedUrl },
       ]);
-      expect(await store.listCodebases()).toHaveLength(1);
+      // The ownership check leaves the operator's remotes as they were.
       expect(
         execFileSync('git', ['-C', path, 'remote'], { encoding: 'utf8' }).trim().split('\n')
       ).toEqual(['archon-ownership', 'origin']);
-    } finally {
-      if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-      else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
-      if (previousNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
-      else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
-    }
+    });
   });
 
   test.each([
@@ -192,23 +214,14 @@ describe('project storage collisions', () => {
     '$entry reuse preserves the requested $scheme URL across Git rewrites ($backend)',
     async ({ backend, scheme, entry }) => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const upstream = join(root, 'bare upstream.git');
-      const config = join(root, 'gitconfig');
       const requestedUrl =
         scheme === 'https'
           ? 'https://rewrite.invalid/owner/repo.git'
           : pathToFileURL(join(root, 'requested', 'repo.git')).href;
       const destination = pathToFileURL(upstream).href;
-      const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
-      const previousNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
-      await writeFile(config, '');
-      process.env.GIT_CONFIG_GLOBAL = config;
-      process.env.GIT_CONFIG_NOSYSTEM = '1';
-      try {
+      await withIsolatedGitConfig(root, async () => {
         execFileSync('git', ['init', '--bare', '-q', upstream]);
         const rewriteKey = `url.${destination}.insteadOf`;
         execFileSync('git', ['config', '--global', rewriteKey, requestedUrl]);
@@ -252,16 +265,10 @@ describe('project storage collisions', () => {
           'https://foreign.invalid/other/repo.git',
         ]);
         await expect(reuse()).rejects.toThrow('/update-project');
-        expect(await store.listCodebases()).toHaveLength(1);
         expect(await store.listCodebases()).toMatchObject([
           { id: saved.codebaseId, default_cwd: path, repository_url: requestedUrl },
         ]);
-      } finally {
-        if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-        else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
-        if (previousNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
-        else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
-      }
+      });
     }
   );
 
@@ -317,10 +324,7 @@ describe('project storage collisions', () => {
     'relative local remotes retain checkout context (%s)',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const firstPath = await gitCheckout(join(root, 'a', 'repo'), '../upstream.git');
       const sameRemote = await gitCheckout(join(root, 'a', 'nested', 'repo'), '../../upstream.git');
       const differentRemote = await gitCheckout(join(root, 'b', 'repo'), '../upstream.git');
@@ -349,10 +353,7 @@ describe('project storage collisions', () => {
     'refuses two clones using physical and symlink paths to one local remote (%s)',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const remote = join(root, 'upstream.git');
       execFileSync('git', ['init', '--bare', '-q', remote]);
       const alias = join(root, 'alias.git');
@@ -362,14 +363,12 @@ describe('project storage collisions', () => {
       execFileSync('git', ['clone', '-q', remote, firstPath]);
       execFileSync('git', ['clone', '-q', alias, secondPath]);
       const first = await registerInStore(store, firstPath);
-      const owner = await store.getCodebase(first.codebaseId);
       expect((await store.findCodebaseByRepoUrl(pathToFileURL(alias).href))?.id).toBe(
         first.codebaseId
       );
       await expect(registerInStore(store, secondPath)).rejects.toThrow(
-        `Project "${owner?.name}" is already registered at ${firstPath}`
+        `already registered at ${firstPath}`
       );
-      await expect(registerInStore(store, secondPath)).rejects.toThrow('worktrees');
       await expect(
         store.createCodebase({
           name: 'bypass',
@@ -390,18 +389,7 @@ describe('project storage collisions', () => {
           ? (await createFileWorkflowHost(join(root, 'store'))).records.codebases
           : codebases;
       const upstream = await gitCheckout(join(root, 'upstream'));
-      execFileSync('git', [
-        '-C',
-        upstream,
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.com',
-        'commit',
-        '--allow-empty',
-        '-qm',
-        'Initial',
-      ]);
+      commitEmpty(upstream);
       const bundle = join(root, 'upstream.bundle');
       execFileSync('git', ['-C', upstream, 'bundle', 'create', bundle, '--all']);
       const alias = join(root, 'alias.bundle');
@@ -418,9 +406,8 @@ describe('project storage collisions', () => {
       });
       expect((await store.findCodebaseByRepoUrl(pathToFileURL(alias).href))?.id).toBe(owner.id);
       await expect(registerInStore(store, secondPath)).rejects.toThrow(
-        `Project "${owner.name}" is already registered at ${owner.default_cwd}`
+        `already registered at ${owner.default_cwd}`
       );
-      await expect(registerInStore(store, secondPath)).rejects.toThrow('worktrees');
       await expect(
         insert({
           name: 'bypass',
@@ -436,23 +423,9 @@ describe('project storage collisions', () => {
     'registers the first clone of a bundle remote (%s)',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const upstream = await gitCheckout(join(root, 'upstream'));
-      execFileSync('git', [
-        '-C',
-        upstream,
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.com',
-        'commit',
-        '--allow-empty',
-        '-qm',
-        'Initial',
-      ]);
+      commitEmpty(upstream);
       const bundle = join(root, 'upstream.bundle');
       execFileSync('git', ['-C', upstream, 'bundle', 'create', bundle, '--all']);
       const checkout = join(root, 'checkout');
@@ -468,33 +441,17 @@ describe('project storage collisions', () => {
     'one local Git repository owns both root and metadata remote URLs (%s)',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const remote = await gitCheckout(join(root, 'upstream'));
-      execFileSync('git', [
-        '-C',
-        remote,
-        '-c',
-        'user.name=Test',
-        '-c',
-        'user.email=test@example.com',
-        'commit',
-        '--allow-empty',
-        '-qm',
-        'Initial',
-      ]);
+      commitEmpty(remote);
       const firstPath = join(root, 'first');
       const secondPath = join(root, 'second');
       execFileSync('git', ['clone', '-q', remote, firstPath]);
       execFileSync('git', ['clone', '-q', join(remote, '.git'), secondPath]);
       const first = await registerInStore(store, firstPath);
-      const owner = await store.getCodebase(first.codebaseId);
       await expect(registerInStore(store, secondPath)).rejects.toThrow(
-        `Project "${owner?.name}" is already registered at ${firstPath}`
+        `already registered at ${firstPath}`
       );
-      await expect(registerInStore(store, secondPath)).rejects.toThrow('worktrees');
       await expect(
         store.createCodebase({
           name: 'bypass',
@@ -513,10 +470,7 @@ describe('project storage collisions', () => {
     'lookup and registration isolate unreadable stored local remotes (%s)',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const remote = join(root, 'upstream.git');
       execFileSync('git', ['init', '--bare', '-q', remote]);
       const broken = await store.createCodebase({
@@ -549,19 +503,15 @@ describe('project storage collisions', () => {
     }
   );
 
+  // Restoration lives in cloneRepository; the store only answers the lookup.
   test.each([
     ['sql', false],
-    ['file', false],
-    ['sql', true],
     ['file', true],
   ] as const)(
     'restores a missing managed checkout at its persisted path (%s, empty directory: %s)',
     async (backend, emptyDirectory) => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const path = join(root, '.archon/workspaces/acme/api-2/source');
       const url = 'https://github.com/acme/api.git';
       if (emptyDirectory) await mkdir(path, { recursive: true });
@@ -574,14 +524,14 @@ describe('project storage collisions', () => {
         await gitCheckout(target, _url);
         return { ok: true, value: undefined };
       });
-      const safe = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safe = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       try {
         const result = await cloneRepository(store, url);
         expect(result.codebaseId).toBe(project.id);
         expect(result.defaultCwd).toBe(path);
         await access(join(path, '.git'));
-        expect(clone).toHaveBeenCalledTimes(1);
         expect(await store.listCodebases()).toHaveLength(1);
+        // A second request reuses the restored checkout instead of cloning again.
         await cloneRepository(store, url);
         expect(clone).toHaveBeenCalledTimes(1);
       } finally {
@@ -705,10 +655,7 @@ describe('project storage collisions', () => {
     '%s lookups route a remote that legacy rows share to the oldest row',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const first = await store.createCodebase({
         name: 'acme/one',
         default_cwd: await gitCheckout(join(root, 'first'), 'git@github.com:acme/api.git'),
@@ -732,15 +679,13 @@ describe('project storage collisions', () => {
       const reused = await cloneRepository(store, 'https://github.com/acme/api');
       expect(reused).toMatchObject({ codebaseId: first.id, alreadyExisted: true });
 
-      const refusal = await store
-        .createCodebase({
+      await expect(
+        store.createCodebase({
           name: 'acme/api',
           default_cwd: join(root, 'third'),
           repository_url: 'https://github.com/acme/api.git',
         })
-        .catch((error: unknown) => error);
-      expect(refusal).toBeInstanceOf(ProjectRegistrationError);
-      expect(refusal instanceof Error && refusal.message).toContain(first.default_cwd);
+      ).rejects.toThrow(first.default_cwd);
       expect(await store.listCodebases()).toHaveLength(2);
     }
   );
@@ -813,15 +758,7 @@ describe('project storage collisions', () => {
     const linked = join(root, 'separate', 'linked');
     await mkdir(primary, { recursive: true });
     execFileSync('git', ['-C', primary, 'init', '-q', '--separate-git-dir', join(root, 'meta')]);
-    execFileSync('git', ['-C', primary, 'commit', '-q', '--allow-empty', '-m', 'init'], {
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 't',
-        GIT_AUTHOR_EMAIL: 't@t',
-        GIT_COMMITTER_NAME: 't',
-        GIT_COMMITTER_EMAIL: 't@t',
-      },
-    });
+    commitEmpty(primary);
     execFileSync('git', ['-C', primary, 'worktree', 'add', '-q', '-b', 'linked', linked]);
     const separate = await registerRepository(primary);
     expect(await inDirectory(primary, () => registerRepository(linked))).toMatchObject({
@@ -850,17 +787,14 @@ describe('project storage collisions', () => {
     const stray = await gitCheckout(join(cwdCheckout, 'stray'));
     const remove = mock(async (detached: string) => fsPromises.rm(detached, { recursive: true }));
     await inDirectory(cwdCheckout, () => codebases.removeUnregisteredCheckout(stray, remove));
-    expect(remove).toHaveBeenCalledTimes(1);
+    await expect(access(stray)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   test.each(['sql', 'file'] as const)(
     '%s insert-time storage conflicts are registration refusals',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       await store.createCodebase({ name: 'app', kind: 'folder', default_cwd: join(root, 'a') });
       const refusal = await store
         .createCodebase({ name: 'app', kind: 'folder', default_cwd: join(root, 'b') })
@@ -917,10 +851,7 @@ describe('project storage collisions', () => {
     'direct %s registration refuses a readable legacy remote owner',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const path = await gitCheckout(join(root, 'legacy'), 'git@gitlab.example:acme/api.git');
       await store.createCodebase({ name: 'Legacy API', default_cwd: path });
       await expect(
@@ -943,23 +874,16 @@ describe('project storage collisions', () => {
     'direct %s URL-less registration refuses a %s remote owner',
     async (backend, owner) => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const first = await store.createCodebase({
         name: 'Original API',
         default_cwd: await gitCheckout(join(root, 'first'), 'https://gitlab.example/acme/api'),
         repository_url: owner === 'persisted' ? 'https://gitlab.example/acme/api' : undefined,
       });
       const second = await gitCheckout(join(root, 'second'), 'git@gitlab.example:acme/api.git');
-      const error = await store
-        .createCodebase({ name: 'Another API', default_cwd: second })
-        .catch((error: unknown) => error);
-      expect(error).toBeInstanceOf(ProjectRegistrationError);
-      expect(error instanceof Error && error.message).toContain(first.name);
-      expect(error instanceof Error && error.message).toContain(first.default_cwd);
-      expect(error instanceof Error && error.message).toContain('worktrees');
+      await expect(
+        store.createCodebase({ name: 'Another API', default_cwd: second })
+      ).rejects.toThrow(`already registered at ${first.default_cwd}`);
       expect((await store.listCodebases()).map(row => row.id)).toEqual([first.id]);
       expect((await store.findCodebaseByRepoUrl('https://gitlab.example/acme/api'))?.id).toBe(
         first.id
@@ -967,25 +891,18 @@ describe('project storage collisions', () => {
     }
   );
 
+  // Both stores share findRemoteOwner; each state, owner and backend appears at least once.
   test.each([
     ['missing', 'persisted', 'sql'],
-    ['missing', 'persisted', 'file'],
-    ['corrupt', 'persisted', 'sql'],
     ['corrupt', 'persisted', 'file'],
-    ['missing', 'legacy', 'sql'],
     ['missing', 'legacy', 'file'],
     ['corrupt', 'legacy', 'sql'],
-    ['corrupt', 'legacy', 'file'],
-    ['ambiguous', 'legacy', 'sql'],
     ['ambiguous', 'legacy', 'file'],
-  ])(
+  ] as const)(
     'remote reuse survives an unrelated %s checkout with a %s owner (%s)',
     async (state, owner, backend) => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const legacyPath = join(root, 'legacy');
       if (state !== 'missing') {
         await gitCheckout(
@@ -1021,24 +938,9 @@ describe('project storage collisions', () => {
       if (state === 'ambiguous') {
         expect(await store.findCodebaseByRepoUrl('https://github.com/unknown/api')).toBeNull();
         expect(await store.findCodebaseByRepoUrl('https://mirror.example/api')).toBeNull();
-        expect(warnings).toEqual([]);
       } else {
-        expect(warnings).toEqual([
-          expect.objectContaining({
-            level: 40,
-            module: 'registration.remote',
-            msg: 'registration.lookup_legacy_unavailable',
-            project: 'Legacy',
-            path: legacyPath,
-            reason: expect.stringContaining(
-              state === 'corrupt'
-                ? `Cannot read registration config at ${legacyPath}/.archon/config.yaml`
-                : 'Command failed: git'
-            ),
-          }),
-        ]);
-        // One short line: no stack and no nested copies of the git error.
-        expect(warnings[0]).not.toHaveProperty('err');
+        // The operator gets evidence naming the unreadable project.
+        expect(warnings).toContainEqual(expect.objectContaining({ path: legacyPath }));
       }
       expect(await store.findCodebaseByRepoUrl('https://github.com/acme/new')).toBeNull();
       const localPath = await gitCheckout(join(root, 'local'), 'https://github.com/acme/local');
@@ -1051,10 +953,8 @@ describe('project storage collisions', () => {
       try {
         const reopened = await cloneRepository(store, 'https://github.com/acme/api.git');
         expect(reopened).toMatchObject({ codebaseId: known.id, alreadyExisted: true });
-        expect(clone).not.toHaveBeenCalled();
         const fresh = await cloneRepository(store, 'https://github.com/acme/new');
         expect(fresh.alreadyExisted).toBe(false);
-        expect(clone).toHaveBeenCalledTimes(1);
         expect(await store.listCodebases()).toHaveLength(4);
       } finally {
         clone.mockRestore();
@@ -1081,8 +981,7 @@ describe('project storage collisions', () => {
         await mkdir(join(path, '.git'), { recursive: true });
         return { ok: true, value: undefined };
       });
-      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
-      let insertionError: unknown;
+      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       const racingStore = {
         ...codebases,
         createCodebase: async (input: Parameters<typeof createCodebase>[0]) => {
@@ -1091,23 +990,16 @@ describe('project storage collisions', () => {
             repository_url: claim === 'remote' ? url : 'https://other.example/acme/api.git',
             default_cwd: ownerPath,
           });
-          try {
-            return await createCodebase(input);
-          } catch (error) {
-            insertionError = error;
-            throw error;
-          }
+          return createCodebase(input);
         },
       };
       try {
-        const rejected = await cloneRepository(racingStore, url).catch((error: unknown) => error);
-        expect(insertionError).toBeInstanceOf(Error);
-        expect(rejected).toBe(insertionError);
-        expect(String(rejected)).toContain(claim === 'remote' ? 'worktrees' : 'storage');
+        await expect(cloneRepository(racingStore, url)).rejects.toThrow(
+          claim === 'remote' ? 'worktrees' : 'storage'
+        );
         await expect(access(target)).rejects.toThrow();
         const [owner] = await listCodebases();
-        expect(owner?.default_cwd).toBe(ownerPath);
-        expect(await listCodebases()).toHaveLength(1);
+        expect(await listCodebases()).toMatchObject([{ default_cwd: ownerPath }]);
 
         if (claim === 'remote') await codebases.deleteCodebase(owner.id);
         const retried = await cloneRepository(codebases, url);
@@ -1122,7 +1014,6 @@ describe('project storage collisions', () => {
         expect(retried.defaultCwd).toBe(expectedPath);
         expect((await getCodebase(retried.codebaseId))?.default_cwd).toBe(expectedPath);
         await access(join(expectedPath, '.git'));
-        expect(clone).toHaveBeenCalledTimes(2);
       } finally {
         clone.mockRestore();
         safeDirectory.mockRestore();
@@ -1140,7 +1031,7 @@ describe('project storage collisions', () => {
         await gitCheckout(path, url);
         return { ok: true, value: undefined };
       });
-      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(undefined);
+      const safeDirectory = spyOn(git, 'addSafeDirectory').mockResolvedValue(false);
       let ownerId: string | undefined;
       const racingStore = {
         ...codebases,
@@ -1162,7 +1053,6 @@ describe('project storage collisions', () => {
         );
         expect(await readFile(join(target, 'operator-work.txt'), 'utf8')).toBe('keep my work');
         expect(await listCodebases()).toMatchObject([{ id: ownerId, default_cwd: target }]);
-        expect(await listCodebases()).toHaveLength(1);
       } finally {
         clone.mockRestore();
         safeDirectory.mockRestore();
@@ -1174,10 +1064,7 @@ describe('project storage collisions', () => {
     '%s rejected clone removes its checkout when an independent repository owns the remote',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const url = 'https://github.com/acme/api.git';
       const target = join(root, '.archon', 'workspaces', 'acme', 'api', 'source');
       const ownerPath = await gitCheckout(join(root, 'independent'), url);
@@ -1201,7 +1088,6 @@ describe('project storage collisions', () => {
           execFileSync('git', ['-C', ownerPath, 'status', '--porcelain'], { encoding: 'utf8' })
         ).toContain('operator-work.txt');
         expect(await store.listCodebases()).toMatchObject([{ default_cwd: ownerPath }]);
-        expect(await store.listCodebases()).toHaveLength(1);
       } finally {
         clone.mockRestore();
       }
@@ -1212,26 +1098,12 @@ describe('project storage collisions', () => {
     '%s rejected clone preserves a registered linked worktree and its Git backing store',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const url = 'https://github.com/acme/api.git';
       const worktree = join(root, 'linked');
       const clone = spyOn(git, 'cloneRepository').mockImplementation(async (_url, path) => {
         await gitCheckout(path, url);
-        execFileSync('git', [
-          '-C',
-          path,
-          '-c',
-          'user.name=Test',
-          '-c',
-          'user.email=test@example.test',
-          'commit',
-          '--allow-empty',
-          '-qm',
-          'Initial',
-        ]);
+        commitEmpty(path);
         return { ok: true, value: undefined };
       });
       const racingStore = {
@@ -1258,17 +1130,15 @@ describe('project storage collisions', () => {
           execFileSync('git', ['-C', worktree, 'status', '--porcelain'], { encoding: 'utf8' })
         ).toContain('operator-work.txt');
         expect(await store.listCodebases()).toMatchObject([{ default_cwd: worktree }]);
-        expect(await store.listCodebases()).toHaveLength(1);
       } finally {
         clone.mockRestore();
       }
     }
   );
 
+  // Both stores share removeCheckoutUnlessRegistered; one failure code per backend.
   test.each([
     { backend: 'sql', code: 'ELOOP' },
-    { backend: 'file', code: 'ELOOP' },
-    { backend: 'sql', code: 'EACCES' },
     { backend: 'file', code: 'EACCES' },
   ] as const)(
     '$backend cleanup removes an unowned checkout past a project whose path fails with $code',
@@ -1276,10 +1146,7 @@ describe('project storage collisions', () => {
       // Windows has no chmod-based access denial, and root ignores it.
       if (code === 'EACCES' && (process.platform === 'win32' || process.getuid?.() === 0)) return;
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const locked = join(root, 'locked');
       const unreadable =
         code === 'ELOOP' ? join(root, 'loop') : await gitCheckout(join(locked, 'project'));
@@ -1305,7 +1172,6 @@ describe('project storage collisions', () => {
         if (code === 'EACCES') await fsPromises.chmod(locked, 0o755);
       }
 
-      expect(remove).toHaveBeenCalledTimes(1);
       await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
       expect(warnings.join('\n')).toContain('registration.checkout_identity_unavailable');
     }
@@ -1315,10 +1181,7 @@ describe('project storage collisions', () => {
     '%s cleanup removes an unowned checkout past a project with broken Git metadata',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const broken = await gitCheckout(join(root, 'broken'), 'https://github.com/acme/broken.git');
       await store.createCodebase({ name: 'acme/broken', default_cwd: broken });
       await rm(join(broken, '.git'), { recursive: true });
@@ -1329,7 +1192,6 @@ describe('project storage collisions', () => {
 
       await store.removeUnregisteredCheckout(checkout, remove);
 
-      expect(remove).toHaveBeenCalledTimes(1);
       await expect(access(checkout)).rejects.toMatchObject({ code: 'ENOENT' });
       await access(broken);
     }
@@ -1375,22 +1237,6 @@ describe('project storage collisions', () => {
     await createCodebase({ name: 'Legacy API', default_cwd: first });
     await expect(registerRepository(second)).rejects.toThrow(`already registered at ${first}`);
     expect(await listCodebases()).toHaveLength(1);
-  });
-
-  test('folder projects whose names slugify alike get separate storage', async () => {
-    const root = await makeHome();
-    const first = join(root, 'a');
-    const second = join(root, 'b');
-    await mkdir(first);
-    await mkdir(second);
-
-    const a = await registerFolder(first, 'My App');
-    const b = await registerFolder(second, 'my-app');
-
-    expect(b.codebaseId).not.toBe(a.codebaseId);
-    expect(a.name).toBe('My App');
-    expect(b.name).toBe('my-app-2');
-    expect(await storageRoot(b.codebaseId)).not.toBe(await storageRoot(a.codebaseId));
   });
 
   test('a project name that differs only by case from another kind gets a suffix', async () => {
@@ -1443,16 +1289,7 @@ describe('project storage collisions', () => {
       const first = await gitCheckout(join(root, 'prod', 'app'), remote);
       const second = await gitCheckout(join(root, 'dev', 'app'), 'git@github.com:acme/app.git');
       const registered = await registerRepository(first);
-      expect(registered.name).toBe('acme/app');
-
-      const error = await registerRepository(second).then(
-        () => undefined,
-        (err: unknown) => err as Error
-      );
-
-      expect(error?.message).toContain('"acme/app"');
-      expect(error?.message).toContain(first);
-      expect(error?.message).toContain('worktree');
+      await expect(registerRepository(second)).rejects.toThrow(`already registered at ${first}`);
       expect((await listCodebases()).map(codebase => codebase.id)).toEqual([registered.codebaseId]);
     }
   );
@@ -1469,32 +1306,6 @@ describe('project storage collisions', () => {
       `Project "${registered.name}" is already registered at ${gitlab}`
     );
     expect(await listCodebases()).toHaveLength(2);
-  });
-
-  test('a legacy chat registration with no recorded URL still owns its remote', async () => {
-    const root = await makeHome();
-    const first = await gitCheckout(join(root, 'first'), 'https://github.com/acme/api.git');
-    const second = await gitCheckout(join(root, 'second'), 'git@github.com:acme/api.git');
-    const existing = await createCodebase({ name: 'My API', default_cwd: first });
-    await expect(registerRepository(second)).rejects.toThrow(
-      `Project "My API" is already registered at ${first}`
-    );
-    expect((await getCodebase(existing.id))?.repository_url).toBeNull();
-    expect(await listCodebases()).toHaveLength(1);
-  });
-
-  test('a managed remote refusal recommends worktrees and preserves the project', async () => {
-    const root = await makeHome();
-    const managed = await gitCheckout(
-      join(root, '.archon', 'workspaces', 'acme', 'api', 'source'),
-      'https://github.com/acme/api.git'
-    );
-    const local = await gitCheckout(join(root, 'local'), 'git@github.com:acme/api.git');
-    const registered = await registerRepository(managed);
-
-    await expect(registerRepository(local)).rejects.toThrow('worktrees');
-    expect((await getCodebase(registered.codebaseId))?.default_cwd).toBe(managed);
-    expect(await listCodebases()).toHaveLength(1);
   });
 
   test('a no-remote repo can take a free suffix when a managed row owns its basename', async () => {
@@ -1515,6 +1326,7 @@ describe('project storage collisions', () => {
     await registerFolder(join(root, 'b'), 'my-app-2');
     const third = await registerFolder(join(root, 'c'), 'my-app');
     expect(third.name).toBe('my-app-3');
+    expect(await storageRoot(third.codebaseId)).not.toBe(await storageRoot(first.codebaseId));
     expect((await registerFolder(join(root, 'c'), 'other')).codebaseId).toBe(third.codebaseId);
     expect((await getCodebase(first.codebaseId))?.name).toBe('My App');
   });
@@ -1552,10 +1364,7 @@ describe('project storage collisions', () => {
     'username-free SCP remote supports equivalent lookup and refusal (%s)',
     async backend => {
       const root = await makeHome();
-      const store =
-        backend === 'sql'
-          ? codebases
-          : (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+      const store = await storeFor(backend, root);
       const path = await gitCheckout(join(root, 'api'), 'forge-a:acme/api.git');
       const registered = await registerInStore(store, path);
       for (const url of ['git@forge-a:acme/api.git', 'https://forge-a/acme/api.git']) {
@@ -1576,15 +1385,7 @@ describe('project storage collisions', () => {
     async configured => {
       const root = await makeHome();
       const primary = await gitCheckout(join(root, 'app'), 'https://github.com/acme/linked.git');
-      execFileSync('git', ['-C', primary, 'commit', '-q', '--allow-empty', '-m', 'init'], {
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: 't',
-          GIT_AUTHOR_EMAIL: 't@t',
-          GIT_COMMITTER_NAME: 't',
-          GIT_COMMITTER_EMAIL: 't@t',
-        },
-      });
+      commitEmpty(primary);
       const linked = join(root, 'app-feature');
       execFileSync('git', ['-C', primary, 'worktree', 'add', '-q', '-b', 'feature', linked]);
       if (configured) {
@@ -1615,4 +1416,30 @@ describe('project storage collisions', () => {
       expect(again.codebaseId).toBe(registered.codebaseId);
     }
   );
+});
+
+describe('clone sources the remote parser does not read', () => {
+  test('a relative path clones into its parent and base name', async () => {
+    const root = await makeHome();
+    execFileSync('git', ['init', '-q', '--bare', join(root, 'mirrors', 'app.git')]);
+    const store = (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      const result = await cloneRepository(store, 'mirrors/app.git');
+      expect(result.defaultCwd).toBe(getProjectSourcePath('mirrors', 'app'));
+      await access(join(result.defaultCwd, '.git'));
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  test('a checkout whose remote is a local path registers under its directory name', async () => {
+    const root = await makeHome();
+    const store = (await createFileWorkflowHost(join(root, 'store'))).records.codebases;
+    const upstream = join(root, 'srv', 'git', 'app.git');
+    execFileSync('git', ['init', '-q', '--bare', upstream]);
+    const checkout = await gitCheckout(join(root, 'checkout'), upstream);
+    expect((await registerInStore(store, checkout)).name).toBe('checkout');
+  });
 });

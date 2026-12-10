@@ -16,35 +16,46 @@ describe('git utilities', () => {
     execSpy.mockRestore();
   });
 
-  describe('getDefaultRemote', () => {
+  describe('chooseRemote', () => {
     test('returns origin when it exists among multiple remotes', async () => {
       execSpy.mockResolvedValue(output('upstream\norigin\n'));
 
-      expect(await git.getDefaultRemote(repo('/workspace/repo'))).toBe('origin');
+      expect(await git.chooseRemote(repo('/workspace/repo'))).toEqual({
+        kind: 'remote',
+        name: 'origin',
+      });
     });
 
     test('returns sole remote when only one is configured', async () => {
       execSpy.mockResolvedValue(output('mar\n'));
 
-      expect(await git.getDefaultRemote(repo('/workspace/repo'))).toBe('mar');
+      expect(await git.chooseRemote(repo('/workspace/repo'))).toEqual({
+        kind: 'remote',
+        name: 'mar',
+      });
     });
 
-    test('returns null when multiple non-origin remotes exist', async () => {
+    test('reports an ambiguous choice when multiple non-origin remotes exist', async () => {
       execSpy.mockResolvedValue(output('jan\nfeb\nmar\n'));
 
+      expect(await git.chooseRemote(repo('/workspace/repo'))).toEqual({
+        kind: 'ambiguous',
+        remotes: ['jan', 'feb', 'mar'],
+      });
       expect(await git.getDefaultRemote(repo('/workspace/repo'))).toBeNull();
     });
 
-    test('returns null when no remotes are configured', async () => {
+    test('reports none when no remotes are configured', async () => {
       execSpy.mockResolvedValue(output());
 
+      expect(await git.chooseRemote(repo('/workspace/repo'))).toEqual({ kind: 'none' });
       expect(await git.getDefaultRemote(repo('/workspace/repo'))).toBeNull();
     });
 
     test('propagates git errors instead of swallowing them', async () => {
       execSpy.mockRejectedValue(new Error('not a git repository'));
 
-      await expect(git.getDefaultRemote(repo('/workspace/repo'))).rejects.toThrow(
+      await expect(git.chooseRemote(repo('/workspace/repo'))).rejects.toThrow(
         'not a git repository'
       );
     });
@@ -52,7 +63,10 @@ describe('git utilities', () => {
     test('handles CRLF line endings from git output', async () => {
       execSpy.mockResolvedValue(output('origin\r\nupstream\r\n'));
 
-      expect(await git.getDefaultRemote(repo('/workspace/repo'))).toBe('origin');
+      expect(await git.chooseRemote(repo('/workspace/repo'))).toEqual({
+        kind: 'remote',
+        name: 'origin',
+      });
     });
   });
 

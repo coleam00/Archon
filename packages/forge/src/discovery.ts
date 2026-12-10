@@ -1,12 +1,12 @@
 import { access, readdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { delimiter, extname, resolve } from 'node:path';
+import { delimiter, resolve } from 'node:path';
 import { envPath } from '@archon/paths/env-path';
 import type { PluginMetadata } from './operations';
-import { pluginMetadataSchema } from './operations';
+import { forgePluginNameSchema, pluginMetadataSchema } from './operations';
 import {
-  forgePluginConfigSchema,
   normalizeHost,
+  parseForgePluginConfig,
   type ForgeHostPlugin,
   type ForgePluginConfig,
 } from './plugin-config';
@@ -72,11 +72,17 @@ function inspectionFailure(
   );
 }
 
-function executableName(entry: string): string | undefined {
-  const match = /^archon-forge-([a-z0-9-]+)(?:\.exe)?$/i.exec(entry);
+/** The plugin name an `archon-forge-<name>` executable installs, or undefined to skip it. */
+export function executableName(
+  entry: string,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  const match = /^archon-forge-(.+?)(\.exe)?$/i.exec(entry);
   if (!match) return undefined;
-  if (process.platform === 'win32' && extname(entry).toLowerCase() !== '.exe') return undefined;
-  return match[1].toLowerCase();
+  if (platform === 'win32' && !match[2]) return undefined;
+  // Lower ASCII only: toLowerCase maps some non-ASCII letters (the Kelvin sign) to ASCII.
+  const name = match[1].replace(/[A-Z]/g, letter => letter.toLowerCase());
+  return forgePluginNameSchema.safeParse(name).success ? name : undefined;
 }
 
 async function scanDirectory(directory: string, source: string): Promise<CandidateInspection[]> {
@@ -161,7 +167,7 @@ async function scannedCandidate(
 }
 
 function configuredCandidates(
-  config: ReturnType<typeof forgePluginConfigSchema.parse>
+  config: ReturnType<typeof parseForgePluginConfig>
 ): PluginCandidate[] {
   const candidates: PluginCandidate[] = config.plugins.map(plugin => ({
     source: `config:${plugin.plugin}`,
@@ -245,7 +251,7 @@ export async function discoverPlugins(
     sourcePlugins?: readonly SourcePlugin[];
   } = {}
 ): Promise<PluginDiscovery> {
-  const config = forgePluginConfigSchema.parse(options.config ?? {});
+  const config = parseForgePluginConfig(options.config ?? {});
   const env = options.env ?? process.env;
   const candidates = await discoverCandidates(config, env, options);
   const { plugins, unavailable } = await discoverCandidateMetadata(
@@ -264,7 +270,7 @@ export async function discoverPlugins(
 }
 
 type DiscoveryOptions = NonNullable<Parameters<typeof discoverPlugins>[0]>;
-type ParsedPluginConfig = ReturnType<typeof forgePluginConfigSchema.parse>;
+type ParsedPluginConfig = ReturnType<typeof parseForgePluginConfig>;
 
 async function discoverCandidates(
   config: ParsedPluginConfig,

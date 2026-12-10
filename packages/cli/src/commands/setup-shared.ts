@@ -39,13 +39,12 @@ export interface SetupConfig {
     defaultAssistantSelected?: boolean;
     /** Default CHAT model for the default assistant — written to
      *  ~/.archon/config.yaml as `assistants.<defaultAssistant>.model` (#1999).
-     *  Unset when the user keeps the SDK default (or the default is Pi, whose
-     *  model is collected in collectPiConfig). */
+     *  Unset when the user keeps the SDK default. For Pi it is the model
+     *  chosen in collectPiConfig. */
     defaultModel?: string;
   };
   platforms: PlatformSelection;
   github?: GitHubConfig;
-  telegram?: TelegramConfig;
   slack?: SlackConfig;
   botDisplayName: string;
 }
@@ -63,11 +62,6 @@ export type GitHubConfig = {
       privateKey: { source: 'path' | 'inline'; value: string };
     }
 );
-
-export interface TelegramConfig {
-  botToken: string;
-  allowedUserIds: string;
-}
 
 export interface SlackConfig {
   botToken: string;

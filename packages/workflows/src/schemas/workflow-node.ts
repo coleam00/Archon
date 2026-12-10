@@ -24,8 +24,9 @@ export const numericFanOutParallelismSchema = z
  * `join` reduces child outcomes into the node's `$<id>.output` aggregate:
  *   - `all_done` (DEFAULT): the node succeeds once every child is terminal; failed and
  *      cancelled entries are represented as `{ archon_failed: true, error, status }`
- *      marker objects in the array (`archon_failed` is the reserved discriminator —
- *      a structured child's own payload may legitimately carry `error`/`status`).
+ *      marker objects in the array (`archon_failed` is the reserved discriminator, and a
+ *      join refuses a structured child output carrying it at the top level; a child's own
+ *      payload may legitimately carry `error`/`status`).
  *      Default because fan-out children are independent by default (see the constitution's
  *      independence rule) — two researchers with different scopes, or ten triage children
  *      over ten issues, do not depend on each other, so one failing must not discard the

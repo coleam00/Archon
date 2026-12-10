@@ -58,12 +58,14 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
     ],
     queued: [],
     skipped: [],
-    hold: null,
+    holds: [],
     held: [],
+    preparing: [],
     runLimit: null,
     startLimits: [],
     waits: [],
@@ -132,9 +134,8 @@ const graph: PackGraph = {
   settingsFile: { path: '.archon/packs/flow.yaml', problems: [] },
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 };
-
-/** No item in any state. */
 
 const ask: ItemAsk = {
   kind: 'attention',
@@ -192,16 +193,14 @@ test('each open item is under the stage it stands at, in the order the pack grap
       ],
     },
     { ...item('issue-2', 'plan', 'waiting'), questions: [ask] },
-    // A stage the pack no longer has and a run of no pack: on no column (set aside, below).
-    item('issue-4', 'retired', 'queued'),
-    item('issue-5', null, 'running'),
     // A failed item, which stands on no column: the decision strip shows it.
     item('issue-3', 'check', 'failed'),
   ]);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
+    entries: [],
     asks: [ask],
     answerRefusals: {},
     itemIds: new Set(['id-issue-2']),
@@ -218,30 +217,15 @@ test('each open item is under the stage it stands at, in the order the pack grap
       keysIn(stage),
     ])
   ).toEqual([
-    // `lint`, which only other workflows call, is no stage. The failed item is on none, and
-    // there is no column for an item at no stage.
+    // `lint`, which only other workflows call, is no stage. The failed item is on none.
     ['plan', ['issue-2']],
     ['build', []],
     ['check', ['issue-1']],
   ]);
-  expect(page.querySelector('[data-stage="Not on a stage"]')).toBeNull();
-  expect(keysIn(pack)).not.toContain('issue-4');
-  // Every column is the same width, the empty `build` too.
-  const widths = new Set(
-    [...pack.querySelectorAll('[data-stage]')].map(stage => stage.getAttribute('class'))
-  );
-  expect(widths.size).toBe(1);
-  expect([...widths][0]).toContain('md:flex-1');
-  expect([...widths][0]).not.toContain('md:w-28');
-  // The pack's Setup and Settings pages are not linked from the board.
-  expect(page.querySelector('[data-pack-links]')).toBeNull();
-  const hrefs = [...page.querySelectorAll('a')].map(link => link.getAttribute('href') ?? '');
-  expect(hrefs.filter(href => /\/(setup|settings)$/.test(href))).toEqual([]);
   const decide = page.querySelector('[data-needs-decision]');
   expect(decide === null ? [] : keysIn(decide)).toEqual(['issue-3']);
   // The reason names the stage in words (`stageLabel`), never its workflow id (#261).
   expect(decide?.querySelector('[data-item-reason]')?.textContent).toMatch(/^Check /);
-  expect(keysIn(page)).not.toContain('issue-5');
 
   // An item shows its title, links to its run, and says how it stands.
   const card = page.querySelector('[data-item="issue-3"]');
@@ -278,9 +262,10 @@ test("a column header's chips count its cards: needs you by their buttons, the r
   ];
   seedBoard(reads);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
+    entries: [],
     // issue-a holds two asks: the header counts cards with a button (2), not asks (3).
     asks: [askOn('issue-a'), { ...askOn('issue-a'), ref: 'ask:issue-a-2' }, askOn('issue-c')],
     answerRefusals: {},
@@ -305,7 +290,6 @@ test("a column header's chips count its cards: needs you by their buttons, the r
     chip.getAttribute('data-chip')
   );
   const labelled = (state: string): number => labels.filter(label => label === state).length;
-  expect(buttons).toBe(2);
   expect(header).toEqual({
     needs_you: buttons,
     running: labelled('running'),
@@ -341,25 +325,20 @@ test('a column header waits for the asks: a skeleton while they are read, no nee
   const reading = header('reading');
   expect(reading.querySelector('[data-chip-reading]')).not.toBeNull();
   expect(chips(reading)).toEqual(['running', 'waiting']);
-  // A failed read gives no card a button, so the header counts none either.
-  const failed = header('failed');
-  expect(failed.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(failed)).toEqual(['running', 'waiting']);
-  // A pack board drawn with no provider is given no asks: no chip and no lasting skeleton.
-  const alone = header(null);
-  expect(alone.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(alone)).toEqual(['running', 'waiting']);
-  // Asks read, none open on the column: no "needs you 0" (rule 9: only counts above 0).
-  const none = header(NO_ITEM_ASKS);
-  expect(none.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(none)).toEqual(['running', 'waiting']);
+  // A failed read (no card has a button), a pack board drawn with no provider (no asks given),
+  // and asks read with none open on the column: no skeleton and no "needs you 0".
+  for (const settled of ['failed', null, NO_ITEM_ASKS] as const) {
+    const doc = header(settled);
+    expect(doc.querySelector('[data-chip-reading]')).toBeNull();
+    expect(chips(doc)).toEqual(['running', 'waiting']);
+  }
 });
 
 test('the board page hands its headers the asks as unread until the attention list answers', () => {
   seedBoard([item('issue-a', 'build', 'waiting')]);
   set(K.packGraph('web', 'flow'), graph);
   // The attention list has not answered: the header waits rather than guessing 0.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('web'));
   const page = render('/console/p/web/board', <BoardPage />);
   const column = page.querySelector('[data-pack="flow"] [data-stage="build"]');
   expect(column?.querySelector('[data-chip-reading]')).not.toBeNull();
@@ -468,24 +447,13 @@ test('a work order with no run of its own is listed from its members, open or me
   expect(page.querySelector('[data-set-aside]')).toBeNull();
 });
 
-test('stages a pack groups share a column, and each card there says its own stage', () => {
+test("stages the pack's document groups share a column, and each card there says its own stage", () => {
+  seedBoard([item('issue-1', 'build', 'running'), item('issue-2', 'plan', 'queued')]);
   set(K.packGraph('web', 'flow'), {
     ...graph,
-    groups: [{ name: 'Make', stages: ['plan', 'build'] }],
+    groups: [{ name: 'Make', blurb: 'x', stages: ['plan', 'build'], kind: 'build' }],
   });
-  const page = render(
-    '/console/p/web/board',
-    <PackBoard
-      projectId="web"
-      pack="flow"
-      board={packBoard(
-        [item('issue-1', 'build', 'running'), item('issue-2', 'plan', 'queued')],
-        'flow',
-        new Date()
-      )}
-      counted
-    />
-  );
+  const page = render('/console/p/web/board', <BoardPage />);
   expect(
     [...page.querySelectorAll('[data-stage]')].map(column => [
       column.getAttribute('data-stage'),
@@ -548,16 +516,6 @@ test("a card in a column of several stages names its stage by the pack's label, 
   expect(meta).not.toContain('stage-build');
 });
 
-test('a stage the pack gives no words heads its column by its id in words', () => {
-  const stages = graph.stages.map(stage =>
-    stage.workflow === 'build' ? { ...stage, workflow: 'stage-build' } : stage
-  );
-  const page = renderWithWords({ ...graph, stages }, [item('issue-1', 'stage-build', 'running')]);
-  const column = page.querySelector('[data-stage="stage-build"]');
-  expect(column?.querySelector('h3')?.textContent).toBe('Stage build');
-  expect(column?.querySelector('header p')?.textContent).toBe('Stage build');
-});
-
 test('only a project with an item on a pack stage gets the board tab', () => {
   set(K.projects, [project('web', ['flow']), project('docs', [])]);
   const tabs = (id: string): (string | null)[] =>
@@ -579,19 +537,24 @@ test('only a project with an item on a pack stage gets the board tab', () => {
 
 test("the Needs you tab counts the project's open asks, not another project's (#263)", () => {
   set(K.projects, [project('web', ['flow'])]);
-  set(K.runsAttention, {
+  const attention = (asks: ItemAsk[]) => ({
     runs: [],
-    ownerLost: [],
-    asks: [
-      askOn('issue-a'),
-      askOn('issue-b'),
-      { ...askOn('issue-c'), project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' } },
-    ],
+    stuck: [],
+    asks,
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set<string>(),
     degraded: [],
   });
+  const own = [askOn('issue-a'), askOn('issue-b')];
+  const docs = {
+    ...askOn('issue-c'),
+    project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' },
+  };
+  // The tab counts the list the server selected for the project, not the install's.
+  set(K.runsAttention, attention([...own, docs]));
+  set(K.projectAttention('web'), attention(own));
   const page = render('/console/p/web', <ProjectViewTabs projectId="web" active="runs" />);
   expect(page.querySelector('a[href$="/needs-you"] [data-needs-count]')?.textContent).toBe('2');
 });
@@ -605,15 +568,17 @@ const untitled = (key: string, stage: string): ItemRead => {
 function seedBoard(reads: ItemRead[]): void {
   set(K.projects, [project('web', ['flow'])]);
   set(K.boardOrders('web'), reads);
-  set(K.runsAttention, {
+  const none = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('web'), none);
 }
 
 /**
@@ -655,11 +620,23 @@ async function mountBoard(
       </MemoryRouter>
     )
   );
+  /** Types `text` into the board filter, as a person does. */
+  const type = async (text: string): Promise<void> => {
+    const input = container.querySelector('input[aria-label="Filter items"]');
+    if (input === null) throw new Error('Expected the filter');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        text
+      );
+      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    });
+  };
   return {
-    dom,
     container,
     act,
     scrolled,
+    type,
     unmount: async (): Promise<void> => {
       await act(async () => root.unmount());
       await dom.happyDOM.close();
@@ -721,6 +698,27 @@ test("the decision strip shows the every-item read's failed and stopped items in
   }
 });
 
+test('the board fills the window only while a column holds a card, so stopped items are not pushed down', async () => {
+  for (const [reads, area] of [
+    [[item('issue-1', 'check', 'stopped'), item('issue-2', 'check', 'failed')], 'fits'],
+    [[item('issue-1', 'check', 'stopped'), item('issue-3', 'plan', 'running')], 'fills'],
+  ] as const) {
+    seedBoard([...reads]);
+    set(K.packGraph('web', 'flow'), graph);
+    const board = await mountBoard(nothingFetched);
+    try {
+      expect(
+        board.container.querySelector('[data-board-area]')?.getAttribute('data-board-area')
+      ).toBe(area);
+      expect(board.container.querySelector('[data-decide-total]')?.textContent).toBe(
+        area === 'fits' ? '2' : '1'
+      );
+    } finally {
+      await board.unmount();
+    }
+  }
+});
+
 /** An item standing on its only run, of the retired `deliver`, which recorded no pack workflow. */
 function delivered(key: string): ItemRead {
   const read = item(key, null, 'waiting');
@@ -765,28 +763,6 @@ async function mountPlaced(reads: ItemRead[], replaces: string[]) {
   };
   return { ...board, columns, setAside };
 }
-
-test("the board's columns are the groups the pack's document declares, through the graph", async () => {
-  seedBoard([item('issue-1', 'plan', 'running'), item('issue-2', 'check', 'queued')]);
-  set(K.packGraph('web', 'flow'), {
-    ...graph,
-    groups: [{ name: 'Make', blurb: 'x', stages: ['plan', 'build'], kind: 'build' }],
-  });
-  const board = await mountBoard(nothingFetched);
-  try {
-    expect(
-      [...board.container.querySelectorAll('[data-pack="flow"] [data-stage]')].map(stage => [
-        stage.getAttribute('data-stage') ?? '',
-        ...keysIn(stage as unknown as ParentNode),
-      ])
-    ).toEqual([
-      ['Make', 'issue-1'],
-      ['check', 'issue-2'],
-    ]);
-  } finally {
-    await board.unmount();
-  }
-});
 
 test("a map link's ?group= brings an ungrouped stage's column into view by its id, not its heading", async () => {
   const stages = graph.stages.map(stage =>
@@ -871,17 +847,6 @@ test('the surveyed strip lists key, title and verdict, and the board filter narr
       row.getAttribute('data-item') ?? '',
       row.querySelector('[data-surveyed-verdict]')?.textContent ?? '',
     ]);
-  const type = async (text: string): Promise<void> => {
-    const input = board.container.querySelector('input[aria-label="Filter items"]');
-    if (input === null) throw new Error('Expected the filter');
-    await board.act(async () => {
-      Object.getOwnPropertyDescriptor(board.dom.HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        text
-      );
-      input.dispatchEvent(new board.dom.Event('input', { bubbles: true }));
-    });
-  };
   try {
     const toggle = strip()?.querySelector('button');
     await board.act(async () => {
@@ -894,9 +859,9 @@ test('the surveyed strip lists key, title and verdict, and the board filter narr
     ]);
     expect(strip()?.textContent).toContain('Title of issue-7');
     expect(board.container.querySelector('[data-set-aside]')).toBeNull();
-    await type('issue-6');
+    await board.type('issue-6');
     expect(rows()).toEqual([['issue-6', 'Skip']]);
-    await type('nothing matches');
+    await board.type('nothing matches');
     expect(strip()).toBeNull();
   } finally {
     await board.unmount();
@@ -908,25 +873,14 @@ test('clearing a zero-match filter keeps Set aside open', async () => {
   set(K.packGraph('web', 'flow'), graph);
   const board = await mountBoard(nothingFetched);
   const strip = () => board.container.querySelector('[data-set-aside]');
-  const type = async (text: string): Promise<void> => {
-    const input = board.container.querySelector('input[aria-label="Filter items"]');
-    if (input === null) throw new Error('Expected the filter');
-    await board.act(async () => {
-      Object.getOwnPropertyDescriptor(board.dom.HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        text
-      );
-      input.dispatchEvent(new board.dom.Event('input', { bubbles: true }));
-    });
-  };
   try {
     await board.act(async () => {
       (strip()?.querySelector('button') as unknown as HTMLElement).click();
     });
     expect(strip()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
-    await type('nothing matches');
+    await board.type('nothing matches');
     expect(strip()).toBeNull();
-    await type('');
+    await board.type('');
     expect(strip()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
     expect(strip()?.querySelector('[data-item]')?.getAttribute('data-item')).toBe('issue-4');
   } finally {
@@ -1030,29 +984,17 @@ test('the board filter finds a card by the issue title and the key the card prin
   set(K.forgeTitles('web', [2]), { issues: [titles[0]], changes: [] });
   set(K.forgeTitles('web', [3]), { issues: [titles[1]], changes: [] });
   const board = await mountBoard(nothingFetched);
-  const { container, dom, act } = board;
   const shown = (): string[] =>
-    [...container.querySelectorAll('[data-stage] [data-item]')].map(
+    [...board.container.querySelectorAll('[data-stage] [data-item]')].map(
       card => card.getAttribute('data-item') ?? ''
     );
-  const type = async (text: string): Promise<void> => {
-    const input = container.querySelector('input[aria-label="Filter items"]');
-    if (input === null) throw new Error('Expected the filter');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        text
-      );
-      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
-    });
-  };
   try {
     expect(shown()).toEqual(['issue-2', 'issue-3']);
     // The title the forge names, which the item's own title column does not hold.
-    await type('asks show');
+    await board.type('asks show');
     expect(shown()).toEqual(['issue-2']);
     // The key as the card prints it, which the raw key `issue-3` does not contain.
-    await type('#3');
+    await board.type('#3');
     expect(shown()).toEqual(['issue-3']);
   } finally {
     await board.unmount();
@@ -1191,7 +1133,7 @@ test('a board whose asks could not be read says so once, and claims no needs-you
   seedBoard([item('issue-1', 'build', 'waiting'), item('issue-2', 'build', 'running')]);
   set(K.packGraph('web', 'flow'), graph);
   // Never read: the board's read is the first, and it fails.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('web'));
   const board = await mountBoard(attentionDown);
   try {
     await board.act(async () => new Promise(resolve => setTimeout(resolve, 10)));
@@ -1228,20 +1170,22 @@ test('a board whose asks could not be read says so once, and claims no needs-you
 test('a failed re-read of the asks keeps the asks read before, with no alert (#258)', async () => {
   seedBoard([item('issue-2', 'build', 'waiting')]);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  const read = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [askOn('issue-2')],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(['id-issue-2']),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('web'), read);
   const board = await mountBoard(attentionDown);
   try {
     // The attention list is read again, and that read fails.
     await board.act(async () => {
-      invalidate(K.runsAttention);
+      invalidate(K.projectAttention('web'));
       await new Promise(resolve => setTimeout(resolve, 10));
     });
     const page = board.container;

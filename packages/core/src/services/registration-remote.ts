@@ -29,7 +29,7 @@ export async function registrationRemotes(path: string): Promise<{
       { cause: error }
     );
   });
-  const selected = config.worktree?.remote?.trim() || (await getDefaultRemote(toRepoPath(path)));
+  const selected = config.worktree?.remote ?? (await getDefaultRemote(toRepoPath(path)));
   if (selected) return { selected, names: [] };
   const { stdout } = await execFileAsync('git', ['-C', path, 'remote']);
   const names = stdout

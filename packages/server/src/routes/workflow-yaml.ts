@@ -294,3 +294,14 @@ function render(definition: Record<string, unknown>, existingText: string | unde
   }
   return new Document(definition).toString(TO_STRING);
 }
+
+/**
+ * The workflow as authored: the YAML mapping before the engine's normalizing
+ * transform. The builder edits this shape, and the normalized `workflow` cannot
+ * be sent back (validate rejects it), so GET returns both. Parsed with the same
+ * parser the loader uses; undefined when the top level is not a mapping.
+ */
+export function authoredForm(content: string): Record<string, unknown> | undefined {
+  const raw = parseYaml(content);
+  return isPlainObject(raw) ? raw : undefined;
+}

@@ -14,7 +14,8 @@ import {
 export interface ChatConformanceFixture {
   chat: ConnectedChat;
   inbound(message: ChatInbound): Promise<ChatInboundResponse>;
-  runAction(action: ChatRunAction): Promise<ChatRunActionResponse>;
+  /** Required of a plugin that offers buttons. Without it the suite skips run actions and says so. */
+  runAction?(action: ChatRunAction): Promise<ChatRunActionResponse>;
   malformedInbound(): Promise<unknown>;
   /** Arrange a rendering failure, then resolve once the event handler has been exercised. */
   failNextRunEvent(): Promise<void>;
@@ -35,6 +36,46 @@ async function within<T>(task: Promise<T>, graceMs: number): Promise<T> {
     ]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function assert(condition: boolean, message: string): void {
+  if (!condition) throw new Error(message);
+}
+
+type Check = (name: string, run: () => Promise<void>) => Promise<void>;
+
+/** `received` counts the run actions the host got. */
+async function checkRunActions(
+  fixture: ChatConformanceFixture,
+  received: () => number,
+  check: Check
+): Promise<void> {
+  const runAction = fixture.runAction?.bind(fixture);
+  if (!runAction) {
+    console.warn(
+      `Chat conformance (${fixture.chat.descriptor.id}): skipped run actions, the fixture has no runAction driver`
+    );
+    return;
+  }
+  for (const sender of ['allowed', 'denied']) {
+    await check(`run action ${sender}`, async () => {
+      const before = received();
+      const result = chatRunActionResponseSchema.parse(
+        await runAction({
+          runId: 'fixture',
+          action: 'cancel',
+          sender: { platformUserId: sender },
+        })
+      );
+      assert(received() === before + 1, 'run action did not reach the host exactly once');
+      assert(
+        result.status === (sender === 'allowed' ? 'done' : 'rejected'),
+        'unexpected run-action result'
+      );
+      if (result.status === 'rejected')
+        assert(result.reason === 'not_allowed', 'unexpected rejection');
+    });
   }
 }
 
@@ -70,9 +111,6 @@ export async function runChatConformance(
       ? { status: 'done', result: { kind: 'cooperative', cancelled: true } }
       : rejected;
   });
-  function assert(condition: boolean, message: string): void {
-    if (!condition) throw new Error(message);
-  }
   try {
     await check('descriptor', async () => {
       chatPluginDescriptorSchema.parse(chat.descriptor);
@@ -108,24 +146,8 @@ export async function runChatConformance(
           if (result.status === 'rejected')
             assert(result.reason === 'not_allowed', 'unexpected rejection');
         });
-        await check(`run action ${sender}`, async () => {
-          const before = actionCalls;
-          const result = chatRunActionResponseSchema.parse(
-            await fixture.runAction({
-              runId: 'fixture',
-              action: 'cancel',
-              sender: { platformUserId: sender },
-            })
-          );
-          assert(actionCalls === before + 1, 'run action did not reach the host exactly once');
-          assert(
-            result.status === (sender === 'allowed' ? 'done' : 'rejected'),
-            'unexpected run-action result'
-          );
-          if (result.status === 'rejected')
-            assert(result.reason === 'not_allowed', 'unexpected rejection');
-        });
       }
+      await checkRunActions(fixture, () => actionCalls, check);
       await check('malformed inbound', async () => {
         const before = inboundCalls;
         let failure: unknown;
@@ -171,6 +193,21 @@ export async function runChatConformance(
               runId: 'fixture',
               workflowName: 'fixture',
               status: 'completed',
+            },
+          });
+        });
+      }
+      if (chat.descriptor.capabilities.stallNotices) {
+        await check('stall notice', async () => {
+          await chat.attentionNotice({
+            destination: 'fixture',
+            notice: {
+              type: 'stalled',
+              runId: 'fixture-running',
+              workflowName: 'fixture',
+              nodeId: 'fixture',
+              quietSince: '2026-01-01T00:00:00.000Z',
+              tools: ['fixture'],
             },
           });
         });

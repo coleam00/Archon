@@ -1,4 +1,6 @@
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { listCheckoutPaths } from '../db/isolation-env-users';
+import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
+import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
  * WorkflowStore adapter — bridges @archon/core DB modules to the
@@ -7,16 +9,17 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
   type WorkflowEventCursor,
   type WorkflowEventPage,
   type IWorkflowStore,
+  type StoppedItemRunsScope,
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { existsSync } from 'node:fs';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
@@ -27,6 +30,7 @@ import type {
 import * as refusedStartsDb from '../db/refused-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
+import * as holdsDb from '../db/holds';
 import * as itemLinksDb from '../db/item-links';
 import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
@@ -46,13 +50,15 @@ import {
 } from '../db/workflow-run-writes';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
+import { pendingRunSlotFull } from '../db/resource-slots';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
+import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
-import { toHydratedTimestamp } from '../db/timestamps';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -68,23 +74,19 @@ import type { IIsolationStore } from '@archon/isolation';
 import * as envVarDb from '../db/env-vars';
 import { getAgentProvider } from '../services/provider-admission';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
-import { loadConfig as loadMergedConfig } from '../config/config-loader';
+import { loadConfig as loadMergedConfig, loadGlobalConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   getTriggersPath,
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import {
-  createAsksCheckout,
-  createAsksSettledPreflight,
-  createAsksSettledStarts,
-} from './asks-settled';
+import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import {
+  CheckoutCodebaseAmbiguousError,
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
@@ -92,26 +94,18 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
+import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
+import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
-import { join } from 'node:path';
-import {
-  deliverCredential,
-  buildPiAuthJson,
-  PI_AUTH_JSON_RELATIVE_PATH,
-  PI_AUTH_PATH_ENV,
-} from '../credentials/delivery';
+import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
 import {
   listUserProviderKeys,
   getDecryptedProviderCredential,
   getStoredCredentialStatus,
+  providerRotationSaver,
 } from '../db/user-provider-key-store';
 import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
-
-function hydrateWorkflowEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  return { ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() };
-}
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -136,7 +130,7 @@ async function requiredCredentialRows(
   });
 }
 
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 
 // Compile-time assertion: MergedConfig must remain a structural subtype of WorkflowConfig.
@@ -150,28 +144,28 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-// The supported OAuth deliveries use access/refresh tokens, while OpenAI also
-// writes its OIDC token. Other raw fields are public provider metadata.
-const OAUTH_SECRET_FIELDS = ['access', 'refresh', 'id_token'] as const;
-
-function collectOAuthCredentialValues(
-  rawCreds: Record<string, unknown>,
-  values: Set<string>
-): void {
-  for (const field of OAUTH_SECRET_FIELDS) {
-    const value = rawCreds[field];
-    if (typeof value === 'string' && value.length > 0) values.add(value);
-  }
-}
-
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
+/**
+ * The project a waiting binding's holds are read in. A checkout that matches more than one
+ * registered project is logged and read in none, so one such checkout cannot fail every read
+ * of the waiting starts; its preparation refuses it, and only then can it start.
+ */
+async function heldStartProjectKey(cwd: string): Promise<string | null> {
+  try {
+    return await launchProjectKeyOf(cwd);
+  } catch (error) {
+    if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
+    getLog().warn({ err: error, cwd }, 'held_start.project_ambiguous');
+    return null;
+  }
+}
+
+const listHeldStarts = () => installHold.listHeldStarts(heldStartProjectKey);
+
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
-const heldStarts = heldStartReads({
-  listHeldStarts: () => installHold.listHeldStarts(),
-  projectKeyOf: launchProjectKeyOf,
-});
+const heldStarts = heldStartReads({ listHeldStarts, projectKeyOf: launchProjectKeyOf });
 
 /** The held binding starts on item `itemId`: those naming its key whose checkout is in its project. */
 async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
@@ -202,15 +196,18 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 
 /**
  * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back. An unprepared start holds the stop back whoever caused it:
- * it names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when
- * the stopped run caused it (its end, its settled asks or one of its nodes) and it is not an
- * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
- * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
+ * on the item still holds back, whoever caused it: the item waits for that start, not for a
+ * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
+ * names the item and waits for preparation, so the item is one thing to read, under the
+ * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
+ * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
+ * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
+ * closes it.
  */
-async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
-  const candidates = await itemStopsDb.listStoppedItemRuns();
+async function listStoppedItemRuns(
+  scope?: StoppedItemRunsScope
+): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
+  const candidates = await itemStopsDb.listStoppedItemRuns(scope);
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   const stopped: Awaited<ReturnType<IWorkflowStore['listStoppedItemRuns']>> = [];
   for (const run of candidates) {
@@ -223,14 +220,7 @@ async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItem
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    const heldBack = (await read).some(
-      start =>
-        start.phase === 'unprepared' ||
-        (start.role !== 'observer' &&
-          start.cause !== null &&
-          start.cause.kind !== 'receipt' &&
-          start.cause.runId === run.id)
-    );
+    const heldBack = (await read).some(startMovesItem);
     if (!heldBack) stopped.push(run);
   }
   return stopped;
@@ -308,18 +298,23 @@ export function createWorkflowStore(): IWorkflowStore {
   return {
     ...createSqlStateDocumentStore(getDatabase),
     setToolCallAttention: workflowDb.setToolCallAttention,
-    getInstallHold: installHold.getInstallHold,
-    setInstallHold: installHold.setInstallHold,
-    liftInstallHold: installHold.liftInstallHold,
-    listHeldStarts: installHold.listHeldStarts,
+    listHolds: holdsDb.listHolds,
+    setHold: holdsDb.setHold,
+    allowHold: holdsDb.allowHold,
+    liftHold: holdsDb.liftHold,
+    holdsKeeping: holdsDb.holdsKeeping,
+    listHeldStarts,
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
+    listUsageLimitedStarts: installHold.listUsageLimitedStarts,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
+    pendingRunSlotFull,
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),
@@ -376,6 +371,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns,
+    listRunFailures: itemStopsDb.listRunFailures,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
@@ -395,7 +391,7 @@ export function createWorkflowStore(): IWorkflowStore {
         throw new WorkflowEventCursorError();
       const deliveries = rows.map(event => {
         if (event.event_order == null) throw new Error('Feed row has no event order');
-        return { cursor: sqlCursor(event.event_order), event: hydrateWorkflowEventRow(event) };
+        return { cursor: sqlCursor(event.event_order), event };
       });
       return {
         events: deliveries.filter(
@@ -405,15 +401,8 @@ export function createWorkflowStore(): IWorkflowStore {
         next: deliveries.at(-1)?.cursor ?? after,
       };
     },
-    listWorkflowEvents: async (...args) =>
-      (await workflowEventDb.listWorkflowEvents(...args)).map(hydrateWorkflowEventRow),
-    listEventsForRuns: async (...args) =>
-      new Map(
-        [...(await workflowEventDb.listEventsForRuns(...args))].map(([id, rows]) => [
-          id,
-          rows.map(hydrateWorkflowEventRow),
-        ])
-      ),
+    listWorkflowEvents: workflowEventDb.listWorkflowEvents,
+    listEventsForRuns: workflowEventDb.listEventsForRuns,
     listMetricRecords,
     findWorkflowRunsByIdPrefix: workflowDb.findWorkflowRunsByIdPrefix,
     createWorkflowRun: workflowDb.createWorkflowRun,
@@ -421,10 +410,10 @@ export function createWorkflowStore(): IWorkflowStore {
     recordWorkflowRunCheckoutBaseline: workflowDb.recordWorkflowRunCheckoutBaseline,
     getWorkflowRun: workflowDb.getWorkflowRun,
     getWorkflowRunsByIds: workflowDb.getWorkflowRunsByIds,
+    getWorkflowRunItemIds,
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    getActiveWorkflowRunByPath: workflowDb.getActiveWorkflowRunByPath,
     listDueWorkflowContinuations: (now, limit = 25) =>
       workflowDb.listDueWorkflowContinuations(now, limit),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
@@ -438,6 +427,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
+    readCheckoutRefusal,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,
     recoverCancelledFanOutRun: workflowDb.recoverCancelledFanOutRun,
     updateWorkflowRun: workflowDb.updateWorkflowRun,
@@ -469,6 +459,7 @@ export function createWorkflowStore(): IWorkflowStore {
     persistWorkflowEvent: workflowEventDb.persistWorkflowEvent,
     persistWorkflowEventIfRunning: workflowEventDb.persistWorkflowEventIfRunning,
     getDagResumeSnapshot: workflowEventDb.getDagResumeSnapshot,
+    listUsageHistories: workflowEventDb.listUsageHistories,
     listProviderEvents: workflowEventDb.listProviderEvents,
     getCodebase: codebaseDb.getCodebase,
     getCodebaseEnvVars: envVarDb.getCodebaseEnvVars,
@@ -492,7 +483,10 @@ export function initializeWorkflowGitHubAppAuth(
   if (registeredGitHubAppAuthProvider) return registeredGitHubAppAuthProvider;
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
-  const provider = createGitHubAppAuthProvider(config);
+  // Looked up on every mint in the process's loaded global config.
+  const provider = createGitHubAppAuthProvider(config, async projectKey =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, projectKey)
+  );
   registerGitHubAppAuthProvider(provider);
   return provider;
 }
@@ -539,10 +533,7 @@ const sqlCompletedRunWorktree = completedRunWorktreeDeps(async () => {
   return {
     cleanup,
     store: isolationDb.createIsolationStore(),
-    readers: {
-      getCodebase: codebaseDb.getCodebase,
-      getLiveRunOwningEnv: isolationDb.getLiveRunOwningEnv,
-    },
+    readers: { getCodebase: codebaseDb.getCodebase },
   };
 });
 
@@ -557,14 +548,7 @@ export function createWorkflowDeps(
   loadConfig: typeof loadMergedConfig;
 } {
   const provider = registeredGitHubAppAuthProvider;
-  const onBindings = {
-    ...onBindingDeps(id => store.getItem(id)),
-    loadConfig: loadMergedConfig,
-    providers: providerRegistry,
-    projectOf: launchProjectOf,
-  };
-  const runEndedPreflight = createRunEndedPreflight(onBindings);
-  const asksSettledPreflight = createAsksSettledPreflight(onBindings);
+  const onBindings = onBindingDeps(id => store.getItem(id));
   // Only the SQL store records items, so only its runs reach this.
   const endedCheckout = createEndedCheckout({
     findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
@@ -577,22 +561,23 @@ export function createWorkflowDeps(
       endedCheckout,
       listItemAsks: id => store.listItemAsks(id),
     }),
+    runFailedStarts: createRunFailedStarts({
+      ...onBindings,
+      endedCheckout,
+      listItemAsks: id => store.listItemAsks(id),
+    }),
     asksCheckout: createAsksCheckout({
       ...onBindings,
       endedCheckout,
       getRun: id => store.getWorkflowRun(id),
     }),
-    // A run is refused before it starts for a broken binding its end or its asks could fire.
-    checkRunEndedBindings: async run => {
-      await runEndedPreflight(run);
-      await asksSettledPreflight(run);
-    },
     releaseRunResources: createRunResourceRelease(store),
     providers: providerRegistry,
     getAgentProvider,
     loadConfig: loadMergedConfig,
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
+    readRecordedProviderDefaults: readRecordedRunDefaults,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.
@@ -601,9 +586,15 @@ export function createWorkflowDeps(
           resolveInstallationToken: (owner, repo): Promise<string> =>
             provider.getInstallationToken(owner, repo),
           installCliShim: installGitHubCliShim,
+          folderHasTokenReach: async (slug): Promise<boolean> =>
+            tokenReachFor(
+              (await loadGlobalConfig()).githubApp,
+              tokenProjectKey({ kind: 'folder', slug })
+            ).length > 0,
+          installCredentialHelper: installCredentialHelperScript,
         }
       : undefined,
-    // Per-user token policy (PR-C): when per-user mode is on, route a run's
+    // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.
     ...(credentialStore === 'database'
@@ -624,26 +615,20 @@ export function createWorkflowDeps(
           },
           // Deliver only this graph's vendors. A failed connected credential must not
           // disappear and allow the provider to use another account.
-          // Exact decrypted values travel
-          // beside that bag only so the workflow subprocess boundary can scrub echoed
-          // file-delivered credentials without knowing provider-specific file shapes.
-          isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled(),
+          // Exact decrypted values travel beside the delivery so the workflow subprocess
+          // boundary can scrub any echoed secret, including the tokens inside an OAuth grant.
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
               ? { kind: row.kind, getStatus: () => getStoredCredentialStatus(userId, row.provider) }
               : undefined;
           },
-          getUserProviderEnv: async (
+          getUserProviderCredentials: async (
             userId: string,
-            artifactsDir: string,
+            destinations: readonly string[],
             vendors: readonly string[],
             connectedVendors: readonly string[]
-          ): Promise<{
-            env: Record<string, string>;
-            files: { path: string; contents: string }[];
-            protectedValues: string[];
-          }> => {
+          ): Promise<CredentialDelivery> => {
             const rows = await requiredCredentialRows(userId, vendors);
             for (const vendor of connectedVendors) {
               if (!rows.some(row => row.vendor === vendor)) {
@@ -659,47 +644,15 @@ export function createWorkflowDeps(
               if (stored.state === 'usable') creds.push({ provider, cred: stored.credential });
               else throw new StoredCredentialDeliveryError(vendor, stored);
             }
-            const env: Record<string, string> = {};
-            const files: { path: string; contents: string }[] = [];
-            const protectedValues = new Set<string>();
-            for (const { provider, cred } of creds) {
-              Object.assign(env, deliverCredential(provider, cred).env);
-              if (cred.kind === 'api_key') {
-                protectedValues.add(cred.apiKey);
-              } else {
-                protectedValues.add(cred.oauthApiKey);
-                collectOAuthCredentialValues(cred.rawCreds, protectedValues);
-              }
-            }
-            // Aggregate Pi auth.json (the keys + subscriptions Pi consumes) so a `pi` node
-            // consumes them via AuthStorage(authPath) without moving Pi's home. Needs
-            // a real artifactsDir (file delivery); the chat path is env-only.
-            if (artifactsDir) {
-              const piAuthJson = buildPiAuthJson(creds);
-              if (piAuthJson) {
-                const piAuthPath = join(artifactsDir, PI_AUTH_JSON_RELATIVE_PATH);
-                files.push({ path: piAuthPath, contents: piAuthJson });
-                env[PI_AUTH_PATH_ENV] = piAuthPath;
-              }
-            }
-            return { env, files, protectedValues: [...protectedValues] };
+            return deliverUserCredentials(
+              creds,
+              destinations,
+              providerRotationSaver(userId, creds)
+            );
           },
-          // Per-user AI prefs (Phase 3): personal tiers/aliases/default-provider,
-          // folded into buildAiProfile as the highest-precedence layer. Non-throwing —
-          // a DB failure means the run falls back to install-wide config.
-          getUserAiPrefs: async (userId: string): Promise<UserAiPrefs> => {
-            try {
-              return await getUserAiPrefs(userId);
-            } catch (err) {
-              getLog().warn(
-                { err: err as Error, userId },
-                'workflow_deps.user_ai_prefs_resolve_failed'
-              );
-              return {};
-            }
-          },
+          getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
-        { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),
+        {}),
   };
 }

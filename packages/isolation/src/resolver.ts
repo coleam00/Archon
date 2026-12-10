@@ -8,6 +8,7 @@ import type { WorktreeSetupExecutor } from './types';
  */
 
 import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   worktreeExists,
   toWorktreePath,
@@ -34,6 +35,8 @@ import type {
 } from './types';
 import {
   WorktreeRegistrationChangedError,
+  holderLogFields,
+  retireMissingCheckout,
   sameWorktreeRegistration,
   worktreeRegistrationMetadata,
 } from './types';
@@ -116,6 +119,7 @@ function newIsolationRequest(
     codebaseName: codebase.name,
     canonicalRepoPath: canonicalPath,
     baseBranch: codebase.defaultBranch ?? undefined,
+    ...(hints?.landing ? { landing: hints.landing } : {}),
     identifier: workflowId,
   };
   if (workflowType === 'pr') {
@@ -123,7 +127,7 @@ function newIsolationRequest(
       ...baseRequest,
       workflowType: 'pr' as const,
       prBranch: hints?.prBranch ?? toBranchName(`pr-${workflowId}`),
-      prSha: hints?.prSha,
+      head: hints?.prHead,
       isForkPR: hints?.isForkPR ?? false,
     };
   }
@@ -219,19 +223,16 @@ export class IsolationResolver {
     }
 
     // 2b. Folder projects run through the folder-backend seam — no worktree.
-    // The in-place backend (Phase A default) returns the REAL folder path (not
-    // the '/workspace' docker sentinel), so chat/workflows land in the actual
-    // project directory — byte-identical to the pre-seam early-return. Container
-    // selection is a Phase B config concern; the chat path stays in-place for now.
+    // The in-place backend returns the REAL folder path (not the '/workspace'
+    // docker sentinel), so chat lands in the actual project directory. The chat
+    // path always stays in-place.
     //
-    // NOTE (Phase A): only `prepared.cwd` is propagated. `prepared.execContext`
-    // is intentionally DROPPED here because the `IsolationResolution` 'none'
-    // variant carries no execution-context field, so chat/orchestrator callers
-    // (which consume this result) have no channel for it — they run host-only in
-    // Phase A. Phase B, when it wires containerized CHAT, must extend the 'none'
-    // variant with an `execContext` and thread it through the orchestrator; until
-    // then only the CLI workflow path carries execContext (from the backend it
-    // resolves directly).
+    // Only `prepared.cwd` is propagated. `prepared.execContext` is dropped here
+    // because the `IsolationResolution` 'none' variant carries no execution-context
+    // field, so chat/orchestrator callers run host-only. Containerized chat would
+    // have to extend that variant and thread it through the orchestrator; today
+    // only the CLI workflow path carries execContext (from the backend it resolves
+    // directly).
     if (request.codebase.kind === 'folder') {
       const folderCodebase = {
         id: request.codebase.id,
@@ -499,7 +500,9 @@ export class IsolationResolver {
     const prBranch = hints.prBranch;
     if (!prBranch) return null;
 
-    const adoptedPath = await findWorktreeByBranch(canonicalRepoPath, prBranch);
+    const listedPath = await findWorktreeByBranch(canonicalRepoPath, prBranch);
+    // The form the record stores (`canonicalPath`), whatever spelling Git printed it in.
+    const adoptedPath = listedPath && toWorktreePath(await canonicalPath(listedPath));
     if (adoptedPath && (await worktreeExists(adoptedPath))) {
       await this.assertWorktreeOwnership(
         adoptedPath,
@@ -541,18 +544,33 @@ export class IsolationResolver {
   }
 
   /**
-   * Best-effort retire the observed registration of a worktree whose path is gone.
-   * Registration conflicts must stop resolution before it clears or replaces live state.
+   * Best-effort retire the observed registration of a worktree whose path is gone, through
+   * the checkout lease. A registration something still holds stops resolution: it stays
+   * active, so replacing it (a new environment for the same workflow) or reporting it
+   * cleaned would act on a checkout a run, a start or open asks still count on.
+   * Registration conflicts stop resolution too, before it clears or replaces live state.
    */
   private async markDestroyedBestEffort(env: IsolationEnvironmentRow): Promise<void> {
+    let removal;
     try {
-      await this.store.markWorktreeDestroyed(env);
+      removal = await retireMissingCheckout(this.store, env);
     } catch (cleanupError) {
       if (cleanupError instanceof WorktreeRegistrationChangedError) throw cleanupError;
       const err = cleanupError instanceof Error ? cleanupError : new Error(String(cleanupError));
       getLog().error(
         { err, errorType: err.constructor.name, isolationEnvId: env.id },
         'isolation_cleanup_failed'
+      );
+      return;
+    }
+    if (removal.kind === 'held') {
+      getLog().warn(
+        { isolationEnvId: env.id, ...holderLogFields(removal.holder) },
+        'isolation_missing_checkout_held'
+      );
+      throw new Error(
+        `Worktree ${env.working_path} is missing, but ${removal.holder.display}; its registration is kept. ` +
+          'Wait for that work to end or release it, then retry.'
       );
     }
   }
@@ -646,7 +664,7 @@ export class IsolationResolver {
       return;
     }
     try {
-      await this.store.withWorktreeRegistration(env, async markDestroyed => {
+      const removal = await this.store.withCheckoutRemoval(env, {}, async markDestroyed => {
         const removed = await removeCreatedWorktree(this.provider, env.working_path, {
           canonicalRepoPath: method.canonicalRepoPath,
           creationId: method.creationId,
@@ -654,6 +672,12 @@ export class IsolationResolver {
         });
         if (removed) await markDestroyed();
       });
+      if (removal.kind === 'held') {
+        getLog().warn(
+          { isolationEnvId: env.id, ...holderLogFields(removal.holder) },
+          'isolation_rollback_skipped_held'
+        );
+      }
     } catch (error) {
       getLog().error(
         { err: error instanceof Error ? error : new Error(String(error)), isolationEnvId: env.id },

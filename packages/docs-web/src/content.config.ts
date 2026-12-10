@@ -26,8 +26,9 @@ export const collections = {
          * and directory this doc belongs to.
          *
          * - getting-started: Onboarding, installation, first steps
+         * - upgrading: One page per release: the actions an update to it needs
          * - guides: How-to guides for users (workflows, commands, node features)
-         * - adapters: Platform adapter setup (Slack, Telegram, GitHub, Discord, Web)
+         * - adapters: Platform adapter setup (Slack, GitHub, Web)
          * - deployment: Running in production (Docker, cloud, Windows)
          * - reference: Technical reference (architecture, CLI, commands, database, API)
          * - contributing: Developer guides (internals, DX, releasing, testing)
@@ -35,6 +36,7 @@ export const collections = {
         category: z
           .enum([
             'getting-started',
+            'upgrading',
             'guides',
             'adapters',
             'deployment',

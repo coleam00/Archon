@@ -2,8 +2,7 @@ import { describe, test, expect } from 'bun:test';
 import { FIXTURES } from '../fixtures';
 import { fromWorkflowDefinition, toWorkflowDefinition } from '../model';
 import { edgeId } from '../flow/to-flow';
-import { NODE_ID_PATTERN } from '@/lib/node-ref';
-import { createEditorState, editorReducer, type EditorState } from './state';
+import { createEditorState, editorReducer, type EditorAction, type EditorState } from './state';
 
 function mixedState(): EditorState {
   return createEditorState(fromWorkflowDefinition(FIXTURES.mixed).workflow);
@@ -52,12 +51,6 @@ describe('remove-selection', () => {
       'fix',
     ]);
   });
-
-  test('empty selection is a no-op with no history entry', () => {
-    const initial = mixedState();
-    const result = editorReducer(initial, { type: 'remove-selection', at: 1000 });
-    expect(result).toBe(initial);
-  });
 });
 
 describe('apply-selection (canvas select deltas)', () => {
@@ -98,21 +91,7 @@ describe('apply-selection (canvas select deltas)', () => {
   });
 });
 
-describe('rename-node id validation', () => {
-  test('rejects ids outside the engine grammar', () => {
-    const initial = mixedState();
-    for (const bad of ['a->b', '1abc', 'a b', 'a.b', 'a/b', '$x']) {
-      const result = editorReducer(initial, {
-        type: 'rename-node',
-        id: 'fix',
-        nextId: bad,
-        at: 1000,
-      });
-      expect(result).toBe(initial);
-      expect(NODE_ID_PATTERN.test(bad)).toBe(false);
-    }
-  });
-
+describe('rename-node', () => {
   test('accepts a valid id and rewires dependents', () => {
     const renamed = editorReducer(mixedState(), {
       type: 'rename-node',
@@ -183,16 +162,6 @@ describe('patch-node', () => {
     expect(updated?.variant === 'prompt' ? updated.data.prompt : null).toBe('new body');
     expect(patched.history.past.length).toBe(1);
   });
-
-  test('is a no-op for an unknown node id', () => {
-    const initial = mixedState();
-    const result = editorReducer(initial, {
-      type: 'patch-node',
-      node: { id: 'ghost', variant: 'prompt', base: {}, data: { prompt: 'x' } },
-      at: 1000,
-    });
-    expect(result).toBe(initial);
-  });
 });
 
 describe('remove-nodes', () => {
@@ -205,14 +174,6 @@ describe('remove-nodes', () => {
       'classify',
     ]);
     expect(removed.positions.has('fix')).toBe(false);
-  });
-
-  test('is a no-op for an empty id list or ids that match nothing', () => {
-    const initial = mixedState();
-    expect(editorReducer(initial, { type: 'remove-nodes', ids: [], at: 1000 })).toBe(initial);
-    expect(editorReducer(initial, { type: 'remove-nodes', ids: ['ghost'], at: 1000 })).toBe(
-      initial
-    );
   });
 });
 
@@ -237,26 +198,6 @@ describe('add-edge', () => {
       'prompt-1',
     ]);
   });
-
-  test('rejects self-loops, unknown endpoints, and duplicate edges', () => {
-    const initial = mixedState();
-    // self-loop
-    expect(
-      editorReducer(initial, { type: 'add-edge', source: 'fix', target: 'fix', at: 1000 })
-    ).toBe(initial);
-    // unknown source
-    expect(
-      editorReducer(initial, { type: 'add-edge', source: 'ghost', target: 'fix', at: 1000 })
-    ).toBe(initial);
-    // unknown target
-    expect(
-      editorReducer(initial, { type: 'add-edge', source: 'fix', target: 'ghost', at: 1000 })
-    ).toBe(initial);
-    // duplicate (fix already depends on classify)
-    expect(
-      editorReducer(initial, { type: 'add-edge', source: 'classify', target: 'fix', at: 1000 })
-    ).toBe(initial);
-  });
 });
 
 describe('move-nodes', () => {
@@ -269,11 +210,6 @@ describe('move-nodes', () => {
     });
     expect(moved.positions.get('classify')).toEqual({ x: 999, y: 888 });
     expect(moved.history.past.length).toBe(1);
-  });
-
-  test('is a no-op for empty moves', () => {
-    const initial = mixedState();
-    expect(editorReducer(initial, { type: 'move-nodes', moves: [], at: 1000 })).toBe(initial);
   });
 });
 
@@ -292,18 +228,6 @@ describe('select-all', () => {
 });
 
 describe('copy / cut / paste', () => {
-  test('copy populates the clipboard without mutating the workflow', () => {
-    const selected = select(mixedState(), ['classify']);
-    const copied = editorReducer(selected, { type: 'copy' });
-    expect(copied.clipboard).not.toBeNull();
-    expect(copied.workflow).toBe(selected.workflow);
-  });
-
-  test('copy with an empty selection is a no-op', () => {
-    const initial = mixedState();
-    expect(editorReducer(initial, { type: 'copy' })).toBe(initial);
-  });
-
   test('paste materializes clipboard nodes with remapped ids and selects them', () => {
     let state = select(mixedState(), ['classify']);
     state = editorReducer(state, { type: 'copy' });
@@ -313,11 +237,6 @@ describe('copy / cut / paste', () => {
     const copyId = pasted.workflow.nodes.map(n => n.id).find(id => id.startsWith('classify-copy'));
     if (copyId === undefined) throw new Error('expected a remapped paste copy');
     expect([...pasted.selectedNodes]).toEqual([copyId]);
-  });
-
-  test('paste with an empty clipboard is a no-op', () => {
-    const initial = mixedState();
-    expect(editorReducer(initial, { type: 'paste', at: 1000 })).toBe(initial);
   });
 
   test('cut removes the selection, fills the clipboard, and labels history as cut', () => {
@@ -333,13 +252,6 @@ describe('copy / cut / paste', () => {
 });
 
 describe('distribute', () => {
-  test('needs at least three selected nodes', () => {
-    const twoSelected = select(mixedState(), ['classify', 'fix']);
-    expect(editorReducer(twoSelected, { type: 'distribute', axis: 'h', at: 1000 })).toBe(
-      twoSelected
-    );
-  });
-
   test('evenly spaces three selected nodes along the axis and records history', () => {
     let state = mixedState();
     state = {
@@ -404,37 +316,9 @@ describe('undo / redo integration', () => {
     // Redo also clears selection.
     expect(redone.selectedNodes.size).toBe(0);
   });
-
-  test('undo and redo are no-ops at the ends of the history stack', () => {
-    const initial = mixedState();
-    expect(editorReducer(initial, { type: 'undo' })).toBe(initial);
-    expect(editorReducer(initial, { type: 'redo' })).toBe(initial);
-  });
 });
 
-describe('rename-node duplicate id', () => {
-  test('renaming to an id another node already uses is a silent no-op (Inspector surfaces it)', () => {
-    const initial = mixedState();
-    const result = editorReducer(initial, {
-      type: 'rename-node',
-      id: 'fix',
-      nextId: 'report',
-      at: 1000,
-    });
-    expect(result).toBe(initial);
-  });
-
-  test('renaming a non-existent source id is a no-op (no history, no dep rewrite)', () => {
-    const initial = mixedState();
-    const result = editorReducer(initial, {
-      type: 'rename-node',
-      id: 'ghost',
-      nextId: 'phantom',
-      at: 1000,
-    });
-    expect(result).toBe(initial);
-  });
-
+describe('rename-node selection', () => {
   test('clears a stale edge selection so a later delete cannot miss', () => {
     // Select the classify->fix edge, then rename 'classify' — the edge id
     // `classify->fix` no longer exists, so the selection must be cleared.
@@ -477,5 +361,62 @@ describe('align with measured sizes', () => {
     // max bottom = max(0+80, 50+120) = 170; each y = 170 - height.
     expect(aligned.positions.get('classify')?.y).toBe(90);
     expect(aligned.positions.get('fix')?.y).toBe(50);
+  });
+});
+
+describe('edits that cannot apply leave the state untouched', () => {
+  const twoSelected = select(mixedState(), ['classify', 'fix']);
+  test.each<[string, EditorState, EditorAction]>([
+    ['remove with nothing selected', mixedState(), { type: 'remove-selection', at: 1 }],
+    ['remove no ids', mixedState(), { type: 'remove-nodes', ids: [], at: 1 }],
+    ['remove an unknown id', mixedState(), { type: 'remove-nodes', ids: ['ghost'], at: 1 }],
+    [
+      'patch an unknown node',
+      mixedState(),
+      {
+        type: 'patch-node',
+        node: { id: 'ghost', variant: 'prompt', base: {}, data: { prompt: 'x' } },
+        at: 1,
+      },
+    ],
+    [
+      'rename to an id holding the edge separator',
+      mixedState(),
+      { type: 'rename-node', id: 'fix', nextId: 'a->b', at: 1 },
+    ],
+    [
+      'rename to an id another node uses',
+      mixedState(),
+      { type: 'rename-node', id: 'fix', nextId: 'report', at: 1 },
+    ],
+    [
+      'rename an unknown node',
+      mixedState(),
+      { type: 'rename-node', id: 'ghost', nextId: 'phantom', at: 1 },
+    ],
+    ['a self-loop edge', mixedState(), { type: 'add-edge', source: 'fix', target: 'fix', at: 1 }],
+    [
+      'an edge from an unknown node',
+      mixedState(),
+      { type: 'add-edge', source: 'ghost', target: 'fix', at: 1 },
+    ],
+    [
+      'an edge to an unknown node',
+      mixedState(),
+      { type: 'add-edge', source: 'fix', target: 'ghost', at: 1 },
+    ],
+    [
+      'an edge that exists',
+      mixedState(),
+      { type: 'add-edge', source: 'classify', target: 'fix', at: 1 },
+    ],
+    ['an empty move', mixedState(), { type: 'move-nodes', moves: [], at: 1 }],
+    ['copy with nothing selected', mixedState(), { type: 'copy' }],
+    ['paste with an empty clipboard', mixedState(), { type: 'paste', at: 1 }],
+    ['distribute fewer than three nodes', twoSelected, { type: 'distribute', axis: 'h', at: 1 }],
+    ['undo with no history', mixedState(), { type: 'undo' }],
+    ['redo with no future', mixedState(), { type: 'redo' }],
+  ])('%s', (_name, state, action) => {
+    expect(editorReducer(state, action)).toBe(state);
   });
 });

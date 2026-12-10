@@ -140,7 +140,7 @@ function alertRun(run: Run): void {
   try {
     // Workflow name and state only: run output and messages stay in the console.
     const notification = new Notification(run.workflow, {
-      body: runStatusLabel(run, Date.now()),
+      body: runStatusLabel(run),
       tag: run.id,
     });
     notification.onclick = (): void => {
@@ -167,8 +167,8 @@ export function useRunAttentionAlerts(): (runId: string) => void {
     if (!enabled) return;
     const w = watchRunAttention(
       {
-        // The server caps the page size; the watcher pages on until `total`.
-        listRuns: offset => skill.listRuns({ offset, limit: 1000 }),
+        // The server owns the page size; the watcher pages on until `total`.
+        listRuns: offset => skill.listRuns({ offset }),
         getRun: async runId => (await skill.getRun(runId)).run,
       },
       {

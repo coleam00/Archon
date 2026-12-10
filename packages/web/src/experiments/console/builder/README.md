@@ -35,20 +35,22 @@ navigation through the project rail do not currently run that guard.
 - `types/` owns builder and generated wire type aliases.
 - `variants/` converts each supported node variant.
 - `model/` imports and exports workflow definitions.
-- `validation/` performs synchronous client validation.
 - `flow/`, `editor/`, and `yaml/` contain pure canvas, history, and serialization
   logic.
 - `components/` and `BuilderPage.tsx` render the controlled editor.
 - `BuilderConnected.tsx` and `connect/` own project selection, API calls, and
-  navigation.
+  navigation. They also own validation. The builder holds no copy of the
+  engine's rules: after each pause in editing, `connect/use-live-validation.ts`
+  sends the draft to `POST /api/workflows/validate` with the project's `cwd`,
+  and the panel shows what the server reports, as `archon validate workflows`
+  would. The `when:` field is plain text for the same reason.
 
 Runtime API calls go through console skills, and reactive server state goes
 through `store/cache.ts`. Generated API shapes are imported type-only through
 `types/wire.ts`.
 
-The builder's unit tests focus on pure conversions, validation, serialization,
-history, clipboard, and layout logic. `/console/_preview` provides fixture-backed
-visual examples.
+The builder's unit tests focus on pure conversions, serialization, history,
+clipboard, and layout logic.
 
 ## Current round-trip limit
 
@@ -58,6 +60,10 @@ files. The normalized loader can discard authored structure, including fields
 the builder does not represent. Use YAML to edit existing workflows until the
 linked fixes land. Canvas positions are UI state and never enter workflow YAML.
 
-Generated YAML normalizes key order. Workflow names are tied to their filenames.
-Workflows in nested `.archon/workflows/` directories cannot be loaded through
-the single-name route.
+Generated YAML normalizes key order. The builder opens and saves a workflow by
+its declared `name:`, the name the workflow list shows, whatever its file is
+called and whichever folder holds it. Saving an existing workflow writes the file
+it was read from; saving a bundled or home workflow into a project creates a
+project file of the same file name, which overrides it, unless it is a packaged
+workflow that uses its pack's commands, scripts, settings or `$PACK_DIR` (the
+server refuses that copy with 400); saving a new one creates `<name>.yaml`.

@@ -105,12 +105,24 @@ export function chatAttentionNotice(
       return waitNotice(notice.run, commandPrefix);
     case 'terminal':
       return terminalNotice(notice.run);
+    case 'stalled': {
+      const { nodeId, quietSince, tools } = notice.stall;
+      return {
+        type: 'stalled',
+        runId: notice.run.id,
+        workflowName: notice.run.workflow_name,
+        nodeId,
+        quietSince,
+        tools,
+      };
+    }
   }
 }
 
 /** One configured chat route. The host passes `destination` through and never parses it. */
 export class ChatAttentionDestination implements PushDestination {
   readonly id: string;
+  readonly takesStalls: boolean;
   private readonly problem: 'plugin_not_installed' | 'capability_missing' | undefined;
 
   constructor(
@@ -120,6 +132,7 @@ export class ChatAttentionDestination implements PushDestination {
     private readonly inlinePlatforms: ReadonlySet<string>
   ) {
     this.id = attentionNoticeRouteId(route);
+    this.takesStalls = supervisor?.plugin.descriptor.capabilities.stallNotices === true;
     this.problem = !supervisor
       ? 'plugin_not_installed'
       : supervisor.plugin.descriptor.capabilities.attentionNotices
@@ -133,15 +146,15 @@ export class ChatAttentionDestination implements PushDestination {
   }
 
   /**
-   * Record open pauses as already noticed until this route has its first ledger row, so
-   * enabling a route sends nothing for runs that were waiting before. Must finish before
+   * Record open pauses and stalls as already noticed until this route has its first ledger row, so
+   * enabling a route sends nothing for runs that needed someone before. Must finish before
    * the router's first scan, which treats every active destination as baselined.
    */
   async activate(): Promise<void> {
     if (this.problem) return;
     await getDatabase().withTransaction(async query => {
       if (!(await hasAnyAttentionNotice(this.id, query)))
-        await recordActivationBaseline(this.id, this.inlinePlatforms, query);
+        await recordActivationBaseline(this, this.inlinePlatforms, query);
     });
   }
 

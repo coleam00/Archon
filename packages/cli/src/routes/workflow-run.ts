@@ -1,37 +1,23 @@
 import { resolve } from 'path';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { DETACHED_RUN_OWNER_ENV, DETACHED_LAUNCH_TOKEN_ENV } from '../utils/detached-run-control';
-import { matchProjectClaim } from '../utils/project-selector';
 import { fail, isPathDirectory } from './context';
 import type { WorkflowRoute } from './workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRunOptions } from '../commands/workflow-shared';
 import type { RunRestart } from '../commands/workflow-run-restart';
 
-/** The first refusal among the worktree flags `workflow run` cannot combine. */
-function worktreeFlagConflict(values: Record<string, unknown>): string | undefined {
-  const branchName = values.branch as string | undefined;
-  const fromBranch =
-    (values.from as string | undefined) ?? (values['from-branch'] as string | undefined);
-  const noWorktree = values['no-worktree'] as boolean | undefined;
-  if (branchName !== undefined && noWorktree) {
-    return (
-      'Error: --branch and --no-worktree are mutually exclusive.\n' +
-      '  --branch creates an isolated worktree (safe).\n' +
-      '  --no-worktree runs directly in your repo (no isolation).\n' +
-      'Use one or the other.'
-    );
-  }
-  if (noWorktree && fromBranch !== undefined) {
-    return (
-      'Error: --from/--from-branch has no effect with --no-worktree.\n' +
-      'Remove --from or drop --no-worktree.'
-    );
-  }
-  if (noWorktree && values.base !== undefined) {
-    return 'Error: --base has no effect with --no-worktree.\nRemove --base or drop --no-worktree.';
-  }
-  return undefined;
+/** The first refusal among the worktree flags `workflow run` cannot combine (`worktreeFlagRefusal`). */
+async function worktreeFlagConflict(values: Record<string, unknown>): Promise<string | undefined> {
+  const { worktreeFlagRefusal } = await import('../commands/workflow-run-preflight');
+  const refusal = worktreeFlagRefusal({
+    branchName: values.branch as string | undefined,
+    fromBranch:
+      (values.from as string | undefined) ?? (values['from-branch'] as string | undefined),
+    baseBranch: values.base as string | undefined,
+    noWorktree: values['no-worktree'] as boolean | undefined,
+  });
+  return refusal === undefined ? undefined : `Error: ${refusal}`;
 }
 
 // `--workflow-source` picks the authoring directory of a fresh run.
@@ -96,14 +82,22 @@ async function resolveRunProject(route: WorkflowRoute): Promise<string | undefin
       return await refuse(`Error: --project cannot be combined with --${flag}.`);
     }
   }
+  const { ambiguousProjectNameMessage, resolveProjectReference } = await import(
+    '@archon/core/services/project-reference'
+  );
   try {
-    const selected = matchProjectClaim(await host.records.codebases.listCodebaseClaims(), project);
-    if (!selected) {
+    const reference = resolveProjectReference(
+      await host.records.codebases.listCodebaseClaims(),
+      project
+    );
+    if (reference.kind === 'not_found') {
       return await refuse(
         `Error: Project '${project}' is not registered. Use archon project list to find a registered repository.`
       );
     }
-    const codebase = await host.records.codebases.getCodebase(selected.id);
+    if (reference.kind === 'ambiguous')
+      return await refuse(`Error: ${ambiguousProjectNameMessage(project, reference.candidates)}`);
+    const codebase = await host.records.codebases.getCodebase(reference.project.id);
     if (!codebase) return await refuse(`Error: Project '${project}' no longer exists.`);
     if (codebase.kind !== 'repo') {
       return await refuse(
@@ -202,7 +196,7 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
     );
   }
   const userMessage = positionals.slice(3).join(' ') || '';
-  const worktreeConflict = worktreeFlagConflict(values);
+  const worktreeConflict = await worktreeFlagConflict(values);
   if (worktreeConflict) return await fail(json, worktreeConflict);
   const codebaseId = await resolveRunProject(route);
   if (codebaseId === 1) return 1;
@@ -223,8 +217,8 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
     // so a stage started over a run takes the inputs typed for it alone.
     const superseded = await supersededRun(route, codebaseId);
     if (superseded.workflow_name === workflowName) {
-      const { recordedLaunchInputs } = await import('../commands/workflow-run-restart');
-      options.recordedInputs = recordedLaunchInputs(superseded);
+      const { readSubrunMetadata } = await import('@archon/workflows/schemas/run-metadata');
+      options.recordedInputs = readSubrunMetadata(superseded.metadata).inputs;
     }
   }
   await route.commands.workflowRunCommand(
@@ -248,17 +242,13 @@ const RESTART_RECORD_FLAGS = [
 ] as const;
 
 /** The first flag the nameless `--supersedes` form refuses, as its refusal. */
-function restartFlagConflict(values: Record<string, unknown>): string | undefined {
+async function restartFlagConflict(values: Record<string, unknown>): Promise<string | undefined> {
   const supplied = RESTART_RECORD_FLAGS.find(flag => values[flag] !== undefined);
   if (supplied) {
     return (
       `Error: --supersedes without a workflow name takes --${supplied} from the run it supersedes.\n` +
       `  Name the workflow to pass --${supplied}.`
     );
-  }
-  // The detached child rebuilds its command from this argv, which names no workflow.
-  if (values.detach) {
-    return 'Error: --detach needs the workflow name; the nameless --supersedes form runs in the foreground.';
   }
   return worktreeFlagConflict(values);
 }
@@ -308,13 +298,20 @@ async function supersededRun(route: WorkflowRoute, codebaseId: string | undefine
   return declaration.superseded;
 }
 
-/** Set the lane the record gives a restart: adopt a continue hand-off, else supersede. */
+/**
+ * Set the config and lane the record gives a restart: the run's recorded config, then adopt
+ * a continue hand-off, else supersede.
+ */
 async function applyRestartLane(
   host: WorkflowRoute['host'],
   options: WorkflowRunOptions,
   restart: RunRestart,
   failed: WorkflowRun
 ): Promise<void> {
+  // The config the run recorded, read as `--config-from-run` reads it, rather than the
+  // item's latest, on either lane: its layer, and with it the AI configuration it ran on
+  // (see `replayedRun`), not an adopted run's. An explicit config flag wins.
+  if (options.configPath === undefined) options.configFromRun ??= failed.id;
   const { lane } = restart;
   if (lane.kind === 'adopt') {
     options.adoptRunId = lane.runId;
@@ -334,13 +331,16 @@ async function applyRestartLane(
 
 /**
  * `workflow run --supersedes <run-id>` with no workflow name: start the run again as its
- * record describes it, with its workflow, message, inputs, definitions source and lane
- * (see `restartOfRun`). This is the line `workflow resume` prints for a run that failed
- * before its checkout was prepared; it holds only the run id, so it pastes into any shell.
+ * record describes it, with its workflow, message, inputs, definitions source, run config
+ * and lane (see `restartOfRun` and `applyRestartLane`). This is the line `workflow resume`
+ * prints for a run that failed before its checkout was prepared; it holds only the run id,
+ * so it pastes into any shell.
+ * With `--detach` the launcher hands its child only the run id (`restartOf`), and the child
+ * re-enters this function, so both forms start the run from the same record.
  */
 async function runRestart(route: WorkflowRoute): Promise<number> {
   const { host, values, json } = route;
-  const conflict = restartFlagConflict(values);
+  const conflict = await restartFlagConflict(values);
   if (conflict) return await fail(json, conflict);
   const codebaseId = await resolveRunProject(route);
   if (codebaseId === 1) return 1;
@@ -351,8 +351,8 @@ async function runRestart(route: WorkflowRoute): Promise<number> {
     const sourceConflict = workflowSourceConflict(values);
     if (sourceConflict) return await fail(json, sourceConflict);
     if (!(await isPathDirectory(restart.workflowSource))) {
-      return await fail(
-        json,
+      return await refuseRunStartup(
+        route,
         `Error: run ${failed.id} read its workflow from ${restart.workflowSource}, which is no longer a directory.`
       );
     }
@@ -364,6 +364,7 @@ async function runRestart(route: WorkflowRoute): Promise<number> {
     undefined
   );
   options.recordedInputs = restart.inputs;
+  options.restartOf = failed.id;
   await applyRestartLane(host, options, restart, failed);
   await route.commands.workflowRunCommand(
     host,

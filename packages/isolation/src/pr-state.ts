@@ -1,12 +1,17 @@
 /**
  * PR state lookup via the `gh` CLI.
  *
- * Non-GitHub remotes return 'NONE'. Failed inspection, including a missing
- * `gh` CLI, returns 'UNAVAILABLE', which callers must not read as "no PR".
+ * Remotes on neither github.com nor the GitHub Enterprise Server `GITHUB_URL`
+ * names return 'NONE'. A remote on one of them that `gh` cannot be asked about
+ * (no `owner/repo` path, another scheme or port, a server on http or a
+ * non-default port) and failed inspection, including a missing `gh` CLI or no `gh` login
+ * for that host, return 'UNAVAILABLE', which callers must not read as "no PR".
  */
-import { execFileAsync } from '@archon/git';
+import { execFileAsync, GITHUB_COM_HOST, readGitHubHost } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
+import { isRecord } from '@archon/paths/record';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -32,10 +37,12 @@ const NO_PR: PrLookup = { state: 'NONE' };
 const UNAVAILABLE: PrLookup = { state: 'UNAVAILABLE' };
 
 /**
- * Look up the most recent PR for a branch in the GitHub remote.
+ * Look up the PR for a branch in the GitHub remote: an open one when there is one, else the
+ * most recent.
  *
  * Returns:
- *   - MERGED / CLOSED / OPEN with the PR's head commit if a PR exists with that head branch
+ *   - OPEN with the PR's head commit if an open PR exists with that head branch
+ *   - else MERGED / CLOSED with the head commit of the most recent PR with that head branch
  *   - NONE if no PR exists or the remote is not GitHub
  *   - UNAVAILABLE if remote inspection or gh failed, or its output could not be read
  *
@@ -70,14 +77,32 @@ export async function getPrState(
     return UNAVAILABLE;
   }
 
-  const selector = githubRemoteSelector(remoteUrl);
-  if (!selector) {
-    getLog().debug({ repoPath, branch }, 'isolation.pr_state_github_only');
-    cache?.set(cacheKey, NO_PR);
-    return NO_PR;
+  const target = githubRemote(remoteUrl);
+  if (target.kind !== 'repo') {
+    if (target.kind === 'none')
+      getLog().debug({ repoPath, branch }, 'isolation.pr_state_github_only');
+    else getLog().warn({ repoPath, branch }, 'isolation.pr_state_remote_unaskable');
+    const lookup = target.kind === 'none' ? NO_PR : UNAVAILABLE;
+    cache?.set(cacheKey, lookup);
+    return lookup;
   }
+  const { selector } = target;
 
-  let result: PrLookup = NO_PR;
+  // An open PR is asked for on its own: the newest PR for a head name can be a closed one
+  // that hides an older open PR, and an open PR is what keeps a checkout.
+  let result = await queryBranchPr(selector, branch, 'open', repoPath);
+  if (result.state === 'NONE') result = await queryBranchPr(selector, branch, 'all', repoPath);
+  cache?.set(cacheKey, result);
+  return result;
+}
+
+/** The newest PR with head `branch` in `state` on the repository `selector` names. */
+async function queryBranchPr(
+  selector: string,
+  branch: BranchName,
+  state: 'open' | 'all',
+  repoPath: RepoPath
+): Promise<PrLookup> {
   try {
     const { stdout } = await execFileAsync(
       'gh',
@@ -89,7 +114,7 @@ export async function getPrState(
         '--head',
         branch,
         '--state',
-        'all',
+        state,
         '--json',
         'state,headRefOid',
         '--limit',
@@ -100,29 +125,24 @@ export async function getPrState(
     const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) throw new Error('Invalid branch PR response');
     const first: unknown = parsed[0];
-    if (parsed.length === 0) {
-      result = NO_PR;
-    } else if (
+    if (parsed.length === 0) return NO_PR;
+    if (
       isRecord(first) &&
       (first.state === 'MERGED' || first.state === 'CLOSED' || first.state === 'OPEN') &&
       typeof first.headRefOid === 'string' &&
       first.headRefOid.length > 0
     ) {
-      result = { state: first.state, headSha: first.headRefOid };
-    } else {
-      getLog().warn({ branch, repoPath }, 'isolation.pr_state_unreadable');
-      result = UNAVAILABLE;
+      return { state: first.state, headSha: first.headRefOid };
     }
+    getLog().warn({ branch, repoPath }, 'isolation.pr_state_unreadable');
+    return UNAVAILABLE;
   } catch (error) {
     getLog().warn(
       { branch, repoPath, stage: 'query', code: errorCode(error) },
       'isolation.pr_state_lookup_failed'
     );
-    result = UNAVAILABLE;
+    return UNAVAILABLE;
   }
-
-  cache?.set(cacheKey, result);
-  return result;
 }
 
 export type CommitPrLookup =
@@ -130,27 +150,61 @@ export type CommitPrLookup =
   | { state: 'UNKNOWN_COMMIT' }
   | { state: 'FOUND'; prs: readonly Extract<PrLookup, { headSha: string }>[] };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function errorCode(error: unknown): string | number | undefined {
   const code = isRecord(error) ? error.code : undefined;
   return typeof code === 'string' || typeof code === 'number' ? code : undefined;
 }
 
-function githubRemoteSelector(remoteUrl: string): string | undefined {
-  if (/^(?:[^@/]+@)?github\.com:/i.test(remoteUrl)) {
-    return remoteUrl.replace(/^[^@/]+@/, 'git@');
+/**
+ * Where `gh` can ask about a remote: `none` for a remote on no GitHub host,
+ * `unaskable` for one on a GitHub host that `gh` cannot be pointed at safely,
+ * else the `--hostname` and the `HOST/OWNER/REPO` selector to ask by.
+ */
+type GithubRemote =
+  | { kind: 'none' }
+  | { kind: 'unaskable' }
+  | { kind: 'repo'; hostname: string; selector: string };
+
+/**
+ * A remote on github.com or on the GitHub Enterprise Server `GITHUB_URL` names.
+ * An SSH remote matches by host name, since its port is not the web port; an
+ * http(s) remote on that host name must also match the configured scheme and
+ * port, or it may be another server. `gh` takes a bare host name and builds
+ * https endpoints from it, so a server on http or a non-default port cannot be
+ * asked.
+ */
+function githubRemote(remoteUrl: string): GithubRemote {
+  const parsed = parseGitRemote(remoteUrl);
+  if (parsed.kind !== 'git') return { kind: 'none' };
+  const remote = parsed.remote;
+  const web = [GITHUB_COM_HOST, readGitHubHost()]
+    .map(github => (github ? new URL(github.webUrl) : null))
+    .find(url => url?.hostname === remote.host);
+  if (!web) return { kind: 'none' };
+  // `gh` reaches a host over https on the default port only.
+  if (web.protocol !== 'https:' || web.port !== '') return { kind: 'unaskable' };
+  if (
+    (remote.form === 'http' || remote.form === 'https') &&
+    (`${remote.form}:` !== web.protocol || remote.endpoint !== web.host)
+  ) {
+    return { kind: 'unaskable' };
   }
+  const repository = githubRepository(remote.segments);
+  return repository
+    ? { kind: 'repo', hostname: web.hostname, selector: `${web.hostname}/${repository}` }
+    : { kind: 'unaskable' };
+}
+
+/** `owner/repo` from a GitHub remote's path, decoded, or null when it names no repository. */
+function githubRepository(segments: readonly string[]): string | null {
+  if (segments.length !== 2) return null;
   try {
-    const url = new URL(remoteUrl);
-    if (url.hostname.toLowerCase() !== 'github.com') return undefined;
-    url.username = '';
-    url.password = '';
-    return url.href;
+    const names = segments.map(segment => decodeURIComponent(segment));
+    return names.every(name => /^[\w.-]+$/.test(name) && name !== '.' && name !== '..')
+      ? names.join('/')
+      : null;
   } catch {
-    return undefined;
+    return null;
   }
 }
 
@@ -205,6 +259,7 @@ function isCommitAssociationRejected(error: unknown): boolean {
 }
 
 async function commitExistsOnGithub(
+  hostname: string,
   sha: string,
   repository: string,
   repoPath: RepoPath
@@ -215,7 +270,7 @@ async function commitExistsOnGithub(
     [
       'api',
       '--hostname',
-      'github.com',
+      hostname,
       'graphql',
       '-f',
       'query=query($owner:String!,$name:String!,$oid:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$oid){__typename oid}}}',
@@ -257,9 +312,10 @@ export async function getPrsForCommit(
       ['-C', repoPath, 'remote', 'get-url', remote],
       { timeout: 10000 }
     );
-    const remoteUrl = remoteOutput.trim();
-    const selector = githubRemoteSelector(remoteUrl);
-    if (!selector) return { state: 'NONE' };
+    const target = githubRemote(remoteOutput.trim());
+    if (target.kind === 'none') return { state: 'NONE' };
+    if (target.kind === 'unaskable') throw new Error('GitHub remote cannot be asked');
+    const { hostname, selector } = target;
     stage = 'repository';
     const { stdout: repositoryOutput } = await execFileAsync(
       'gh',
@@ -282,7 +338,7 @@ export async function getPrsForCommit(
         [
           'api',
           '--hostname',
-          'github.com',
+          hostname,
           `repos/${repository.nameWithOwner}/commits/${sha}/pulls?per_page=100`,
           '--paginate',
           '--jq',
@@ -296,7 +352,12 @@ export async function getPrsForCommit(
     }
     if (result.state === 'FOUND') return result;
     stage = 'commit';
-    const commitExists = await commitExistsOnGithub(sha, repository.nameWithOwner, repoPath);
+    const commitExists = await commitExistsOnGithub(
+      hostname,
+      sha,
+      repository.nameWithOwner,
+      repoPath
+    );
     if (result.state === 'UNAVAILABLE') {
       // GitHub rejects missing SHAs with 422; only the object query proves absence.
       if (!commitExists && isCommitAssociationRejected(result.error))

@@ -26,7 +26,7 @@ const silentLogger = {
 mock.module('@archon/paths', () => ({ createLogger: mock(() => silentLogger) }));
 
 import {
-  countCommitsMissingFromRemotes,
+  countCommitsNotReachedBy,
   isBranchMerged,
   isRevCoveredBy,
   isPatchEquivalent,
@@ -225,31 +225,43 @@ describe('merge signals against real git', () => {
     expect(failure).toMatchObject({ kind: 'coverage_ancestry', code: 128 });
   });
 
-  test('countCommitsMissingFromRemotes counts only commits no remote-tracking ref reaches', async () => {
+  test('countCommitsNotReachedBy counts only commits none of the given tips reaches', async () => {
     const { local } = cloneWithRemoteFeature();
     const repo = toRepoPath(local);
+    const published = git(local, 'rev-parse', 'refs/heads/feature');
 
-    expect(await countCommitsMissingFromRemotes(repo, ['refs/heads/feature'])).toBe(0);
+    expect(await countCommitsNotReachedBy(repo, ['refs/heads/feature'], [published])).toBe(0);
     commit(local, 'two.txt', 'two\n');
-    expect(await countCommitsMissingFromRemotes(repo, ['refs/heads/feature'])).toBe(1);
+    expect(await countCommitsNotReachedBy(repo, ['refs/heads/feature'], [published])).toBe(1);
+    // A tracking ref is not a tip: only what the caller passes covers anything.
+    expect(await countCommitsNotReachedBy(repo, ['refs/heads/feature'], [])).toBeGreaterThan(1);
+    // A tip this clone lacks covers nothing and is no error.
+    expect(
+      await countCommitsNotReachedBy(repo, ['refs/heads/feature'], [published, 'f'.repeat(40)])
+    ).toBe(1);
   });
 
-  test('countCommitsMissingFromRemotes sees a detached worktree HEAD no branch carries', async () => {
+  test('countCommitsNotReachedBy sees a detached worktree HEAD no branch carries', async () => {
     const { local } = cloneWithRemoteFeature();
+    const published = git(local, 'rev-parse', 'refs/heads/feature');
     const worktree = join(local, '..', 'detached');
     git(local, 'worktree', 'add', '-q', '--detach', worktree, 'feature');
     commit(worktree, 'detached.txt', 'detached\n');
 
     expect(
-      await countCommitsMissingFromRemotes(toWorktreePath(worktree), ['HEAD', 'refs/heads/feature'])
+      await countCommitsNotReachedBy(
+        toWorktreePath(worktree),
+        ['HEAD', 'refs/heads/feature'],
+        [published]
+      )
     ).toBe(1);
   });
 
-  test('countCommitsMissingFromRemotes throws rather than reading an unknown rev as zero', async () => {
+  test('countCommitsNotReachedBy throws rather than reading an unknown rev as zero', async () => {
     const { local } = cloneWithRemoteFeature();
 
     await expect(
-      countCommitsMissingFromRemotes(toRepoPath(local), ['refs/heads/missing'])
+      countCommitsNotReachedBy(toRepoPath(local), ['refs/heads/missing'], [])
     ).rejects.toThrow('Failed to count unpushed commits');
   });
 });

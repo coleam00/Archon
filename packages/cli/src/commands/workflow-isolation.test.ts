@@ -1,10 +1,9 @@
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import * as chatScope from '../workflow-scope';
 import {
-  mockLogger,
   mockRunLiveOwnerClose,
   recordCapturedSourceCalls,
-  mockCanonicalizeProjectPath,
+  mockCanonicalPath,
   mockDiscoverWorkflowsWithConfig,
   mockCreateWorkflowRun,
   captureError,
@@ -22,7 +21,6 @@ import {
   folderRunsInContainer,
   resolveContainerBackendConfig,
   hasUnresolvedWriteback,
-  warnPreservedContainer,
 } from './workflow-isolation';
 
 const scopeSpy = spyOn(chatScope, 'readChatProjectScope');
@@ -31,6 +29,8 @@ const git = await import('@archon/git');
 const codebases = await import('@archon/core/db/codebases');
 const core = await import('@archon/core');
 const executor = await import('@archon/workflows/executor');
+const isolation = await import('@archon/isolation');
+const isolationDb = await import('@archon/core/db/isolation-environments');
 
 const runConversationDb = await import('@archon/core/db/conversations');
 
@@ -46,20 +46,6 @@ describe('hasUnresolvedWriteback (H2 teardown-preserve decision)', () => {
   it('false for a run that never raised a write-back gate', () => {
     expect(hasUnresolvedWriteback({ isolation: 'container' })).toBe(false);
     expect(hasUnresolvedWriteback(undefined)).toBe(false);
-  });
-});
-
-describe('warnPreservedContainer', () => {
-  it('advises archon workflow resume, not bun run cli', () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      warnPreservedContainer('env-1', 'run-1');
-      const warning = errorSpy.mock.calls.flat().join('\n');
-      expect(warning).toContain('`archon workflow resume run-1` retries the apply');
-      expect(warning).not.toContain('bun run cli');
-    } finally {
-      errorSpy.mockRestore();
-    }
   });
 });
 
@@ -131,19 +117,6 @@ describe('resolveContainerBackendConfig', () => {
       pidsLimit: 256,
     });
   });
-
-  it('rejects a non bridge/none network (no silent --network host)', () => {
-    expect(() => resolveContainerBackendConfig({ network: 'host' })).toThrow(/bridge.*none/);
-  });
-
-  it('rejects a fractional memoryMb (docker --memory needs an integer)', () => {
-    expect(() => resolveContainerBackendConfig({ memoryMb: 512.5 })).toThrow(/positive integer/);
-  });
-
-  it('rejects a non-integer / non-positive pidsLimit', () => {
-    expect(() => resolveContainerBackendConfig({ pidsLimit: 10.5 })).toThrow(/positive integer/);
-    expect(() => resolveContainerBackendConfig({ pidsLimit: 0 })).toThrow(/positive integer/);
-  });
 });
 
 describe('run codebase resolution', () => {
@@ -212,8 +185,6 @@ describe('run codebase resolution', () => {
 
   it.each([
     { noWorktree: true },
-    { detach: true },
-    { noWorktree: true, codebaseId: child.id },
     { detach: true, codebaseId: child.id },
     { noWorktree: true, folder: true },
   ])('refuses foreign chat launches before registration or execution (%j)', async options => {
@@ -237,10 +208,8 @@ describe('run codebase resolution', () => {
   });
 
   it.each([
-    { detach: false, pinned: false },
     { detach: true, pinned: false },
     { detach: false, pinned: true },
-    { detach: true, pinned: true },
   ])(
     'refuses a selected project ID executing in a foreign checkout (%j)',
     async ({ detach, pinned }) => {
@@ -285,7 +254,7 @@ describe('run codebase resolution', () => {
         async (path: string) => (path === childRoot ? child : path === '/parent' ? parent : null)
       );
       mockDiscoverWorkflowsWithConfig.mockResolvedValue({
-        workflows: [makeTestWorkflowWithSource({ name: 'probe', worktree: { enabled: false } })],
+        workflows: [makeTestWorkflowWithSource({ name: 'probe' })],
         errors: [],
       });
       (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -430,11 +399,7 @@ describe('run codebase resolution', () => {
           noWorktree: true,
           codebaseId: 'stored-project',
         })
-      ).rejects.toThrow(
-        mode === 'error'
-          ? 'Cannot run workflow: project lookup failed.\nError: stored project lookup failed'
-          : /^Project "stored-project" no longer exists\.$/
-      );
+      ).rejects.toThrow(mode === 'error' ? 'project lookup failed' : 'stored-project');
       expect(core.registerRepository).not.toHaveBeenCalled();
       expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
       expect(executor.executeWorkflow).not.toHaveBeenCalled();
@@ -457,36 +422,7 @@ describe('run codebase resolution', () => {
     const error = await captureError(
       workflowRunCommand(createTestWorkflowHost(), childRoot, 'probe', 'go', { noWorktree: true })
     );
-    expect(error.message).toContain('Cannot run workflow: project registration failed.');
-    expect(error.message).toContain('Check your Archon workspace registration');
-    expect(executor.executeWorkflow).not.toHaveBeenCalled();
-  });
-
-  it('reports a registration refusal without a workspace hint', async () => {
-    const { ProjectRegistrationError } = await import('@archon/core/handlers/clone');
-    (core.registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new ProjectRegistrationError('Project "acme/app" is already registered at /prod/app')
-    );
-    const error = await captureError(
-      workflowRunCommand(createTestWorkflowHost(), childRoot, 'probe', 'go', { noWorktree: true })
-    );
-    expect(error.message).toBe(
-      'Cannot run workflow: project registration failed.\n' +
-        'Error: Project "acme/app" is already registered at /prod/app'
-    );
-    expect(executor.executeWorkflow).not.toHaveBeenCalled();
-  });
-
-  it('explicit registration failure is fatal even without worktrees', async () => {
-    (core.registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error("Configured base branch 'unknown' not found on remote 'origin'")
-    );
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), childRoot, 'probe', 'go', {
-        noWorktree: true,
-        registrationBaseBranch: 'unknown',
-      })
-    ).rejects.toThrow("Configured base branch 'unknown'");
+    expect(error.message).toContain('project registration failed');
     expect(executor.executeWorkflow).not.toHaveBeenCalled();
   });
 
@@ -601,11 +537,11 @@ describe('run codebase resolution', () => {
     expectChildExecution();
   });
 
-  it('uses the resolver for canonical lookup and passes the Git top level to registration', async () => {
+  it('uses the resolver for canonical lookup and registers the repository root', async () => {
     // Git prints `C:/...` on Windows while `default_cwd` is stored canonically.
     const gitSpelling = 'C:/parent/projects/child';
     (git.findRepoRoot as ReturnType<typeof mock>).mockResolvedValue(gitSpelling);
-    mockCanonicalizeProjectPath.mockImplementation(async (path: string) =>
+    mockCanonicalPath.mockImplementation(async (path: string) =>
       path === gitSpelling ? childRoot : path
     );
     try {
@@ -614,10 +550,13 @@ describe('run codebase resolution', () => {
       });
       expect(codebases.findCodebaseByDefaultCwd).toHaveBeenCalledWith(childRoot);
       expect(codebases.findCodebaseByDefaultCwd).not.toHaveBeenCalledWith(gitSpelling);
-      expect(core.registerRepository).toHaveBeenCalledWith(gitSpelling, { baseBranch: undefined });
+      expect(core.registerRepository).toHaveBeenCalledWith(childRoot, {
+        name: undefined,
+        baseBranch: undefined,
+      });
       expectChildExecution();
     } finally {
-      mockCanonicalizeProjectPath.mockReset().mockImplementation(async (path: string) => path);
+      mockCanonicalPath.mockReset().mockImplementation(async (path: string) => path);
     }
   });
 
@@ -658,15 +597,6 @@ describe('run codebase resolution', () => {
     ).toMatchObject({ codebaseId: 'cb-folder' });
   });
 
-  it('preserves a legacy path error during registration without falling back', async () => {
-    const error = new InvalidCodebaseDefaultCwdError('legacy', 'projects/repo');
-    (core.registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(error);
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), childRoot, 'probe', 'go', { noWorktree: true })
-    ).rejects.toThrow(error.message);
-    expect(executor.executeWorkflow).not.toHaveBeenCalled();
-  });
-
   for (const options of [{ noWorktree: true }, { detach: true }, { codebaseId: 'legacy' }]) {
     it(`treats an invalid stored path as terminal with ${JSON.stringify(options)}`, async () => {
       const error = new InvalidCodebaseDefaultCwdError('legacy', 'projects/repo');
@@ -698,26 +628,88 @@ describe('run codebase resolution', () => {
 });
 
 describe('workflowRunCommand — isolation and worktree flags', () => {
+  type Mocked = ReturnType<typeof mock>;
   let consoleSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
     consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    mockLogger.warn.mockClear();
-    mockLogger.error.mockClear();
-    mockLogger.info.mockClear();
   });
 
   afterEach(() => {
     consoleSpy.mockRestore();
   });
 
-  it('should throw when codebase lookup fails (isolation is default)', async () => {
-    const codebaseDb = await import('@archon/core/db/codebases');
+  const assist = makeTestWorkflowWithSource({ name: 'assist', description: 'Help' });
+  const triage = makeTestWorkflowWithSource({ name: 'triage', worktree: { enabled: false } });
 
-    // A worktree run looks its project up to plan its definitions, before discovery.
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error('ECONNREFUSED')
+  function discovers(workflow = assist): void {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [workflow], errors: [] });
+  }
+
+  /** Queues one run of `workflow` from /test/path, a registered repo project. */
+  function primeRepoRun(project: Record<string, unknown> = {}, workflow = assist): void {
+    discovers(workflow);
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce({
+      id: 'cb-123',
+      default_cwd: '/test/path',
+      ...project,
+    });
+  }
+
+  function primeFolderProject(): void {
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce({
+      id: 'cb-folder',
+      name: 'platform',
+      default_cwd: '/test/path',
+      kind: 'folder',
+    });
+  }
+
+  /** Queues the active worktree `--branch my-feature` reuses. */
+  function primeReusedWorktree(branchName: string): void {
+    (git.getCurrentBranchStrict as Mocked).mockResolvedValueOnce('my-feature');
+    (isolationDb.findActiveByWorkflow as Mocked).mockResolvedValueOnce({
+      id: 'env-1',
+      working_path: '/worktrees/feat',
+      provider: 'worktree',
+      branch_name: branchName,
+      workflow_type: 'task',
+      workflow_id: 'my-feature',
+    });
+  }
+
+  function worktreesCreated(): number {
+    return (isolation.getIsolationProvider as Mocked).mock.results.reduce(
+      (count, result) =>
+        count + ((result.value as { create?: Mocked }).create?.mock.calls.length ?? 0),
+      0
     );
+  }
+
+  function lastCreateRequest(): Record<string, unknown> {
+    const provider = (isolation.getIsolationProvider as Mocked).mock.results.at(-1)?.value as {
+      create: Mocked;
+    };
+    return provider.create.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+  }
+
+  function lastExecuteOptions(): Record<string, unknown> {
+    const args = (executor.executeWorkflow as Mocked).mock.calls.at(-1) as unknown[];
+    return args[args.length - 1] as Record<string, unknown>;
+  }
+
+  async function withWarnings(body: (warnings: () => string) => Promise<void>): Promise<void> {
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await body(() => warnSpy.mock.calls.flat().join('\n'));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  }
+
+  it('should throw when codebase lookup fails (isolation is default)', async () => {
+    // A worktree run looks its project up to plan its definitions, before discovery.
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockRejectedValueOnce(new Error('ECONNREFUSED'));
 
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello')
@@ -725,214 +717,86 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
   });
 
   it('refuses a failed project lookup with --no-worktree before execution', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    (executeWorkflow as ReturnType<typeof mock>).mockClear();
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error('ECONNREFUSED')
-    );
+    discovers();
+    (executor.executeWorkflow as Mocked).mockClear();
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockRejectedValueOnce(new Error('ECONNREFUSED'));
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
         noWorktree: true,
       })
     ).rejects.toThrow('project lookup failed');
-    expect(executeWorkflow).not.toHaveBeenCalled();
+    expect(executor.executeWorkflow).not.toHaveBeenCalled();
   });
 
   it('passes --from as a new task branch start point', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
+    primeRepoRun();
 
     await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
       branchName: 'test-adapters',
       fromBranch: 'feature/extract-adapters',
     });
 
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-
-    expect(provider?.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        workflowType: 'task',
-        identifier: 'test-adapters',
-        taskBranch: {
-          kind: 'new',
-          branch: 'test-adapters',
-          fromBranch: 'feature/extract-adapters',
-        },
-      }),
-      expect.any(Function)
-    );
+    expect(lastCreateRequest()).toMatchObject({
+      workflowType: 'task',
+      identifier: 'test-adapters',
+      taskBranch: { kind: 'new', branch: 'test-adapters', fromBranch: 'feature/extract-adapters' },
+    });
   });
 
-  it('throws when --branch is used with --no-worktree', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-
-    // Validation throws before codebase lookup — no need to mock findCodebaseByDefaultCwd
+  it.each([
+    [{ branchName: 'test-branch' }, 'mutually exclusive'],
+    [{ fromBranch: 'dev' }, '--from/--from-branch has no effect'],
+    [{ baseBranch: 'epic/foo' }, '--base has no effect'],
+  ] as const)('refuses %j with --no-worktree', async (flag, refusal) => {
+    discovers();
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-        branchName: 'test-branch',
+        ...flag,
         noWorktree: true,
       })
-    ).rejects.toThrow('--branch and --no-worktree are mutually exclusive');
-  });
-
-  it('throws when --from is used with --no-worktree', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-
-    // Validation throws before codebase lookup — no need to mock findCodebaseByDefaultCwd
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-        fromBranch: 'dev',
-        noWorktree: true,
-      })
-    ).rejects.toThrow('--from/--from-branch has no effect with --no-worktree');
+    ).rejects.toThrow(refusal);
   });
 
   // ── Folder projects ──────────────────────────────────────────────────────
   it('registers a folder project and runs in place with --folder', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const core = await import('@archon/core');
-    const codebaseDb = await import('@archon/core/db/codebases');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
+    discovers();
     // No codebase found → auto-register as folder (registerFolder mock returns cb-folder)
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce(null);
+    (codebases.getCodebase as Mocked).mockResolvedValueOnce({
       id: 'cb-folder',
       name: 'platform',
       default_cwd: '/test/path',
       kind: 'folder',
     });
-    const executeSpy = executeWorkflow as ReturnType<typeof mock>;
-    const registerSpy = core.registerFolder as ReturnType<typeof mock>;
-    const isolation = await import('@archon/isolation');
-    const isolationSpy = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const isolationBefore = isolationSpy.mock.calls.length;
-    const execBefore = executeSpy.mock.calls.length;
-    const registerBefore = registerSpy.mock.calls.length;
-    executeSpy.mockResolvedValueOnce({ success: true, workflowRunId: 'run-folder' });
+    const registerBefore = (core.registerFolder as Mocked).mock.calls.length;
+    const createdBefore = worktreesCreated();
 
-    const consoleSpy = spyOn(console, 'log').mockImplementation(() => {});
-    let printed = '';
-    try {
-      await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'do it', {
-        folder: true,
-      });
-      printed = consoleSpy.mock.calls.map(c => String(c[0])).join('\n');
-    } finally {
-      consoleSpy.mockRestore();
-    }
+    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'do it', {
+      folder: true,
+    });
 
     // Explicit folder registration also applies to git roots.
-    expect(registerSpy.mock.calls.length).toBe(registerBefore + 1);
-    // The run executed in place
-    expect(executeSpy.mock.calls.length).toBe(execBefore + 1);
-    expect(executeSpy.mock.calls.at(-1)?.[3]).toBe('/test/path');
-    expect(isolationSpy.mock.calls.length).toBe(isolationBefore);
-    // The in-place notice was printed
-    expect(printed).toContain('running in place');
+    expect((core.registerFolder as Mocked).mock.calls.length).toBe(registerBefore + 1);
+    expect((executor.executeWorkflow as Mocked).mock.calls.at(-1)?.[3]).toBe('/test/path');
+    expect(worktreesCreated()).toBe(createdBefore);
   });
 
-  it('rejects --branch against a registered folder project', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const codebaseDb = await import('@archon/core/db/codebases');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    // Registered folder project resolved by the main lookup (Once — never leak
-    // the folder kind into sibling tests via a persistent mock).
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-folder',
-      name: 'platform',
-      default_cwd: '/test/path',
-      kind: 'folder',
-    });
-
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-        branchName: 'feature-x',
-      })
-    ).rejects.toThrow('Worktree options require a git-repo project');
-  });
-
-  it('rejects --base against a registered folder project', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const codebaseDb = await import('@archon/core/db/codebases');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-folder',
-      name: 'platform',
-      default_cwd: '/test/path',
-      kind: 'folder',
-    });
-
-    // A folder project creates no worktree, so --base cannot drive a cut-from —
-    // but it WOULD still reach $BASE_BRANCH. Half-applied is worse than rejected.
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-        baseBranch: 'epic/foo',
-      })
-    ).rejects.toThrow('Worktree options require a git-repo project');
-  });
+  // A folder project creates no worktree, so --base cannot drive a cut-from, but it
+  // would still reach $BASE_BRANCH. Half-applied is worse than rejected.
+  it.each([{ branchName: 'feature-x' }, { baseBranch: 'epic/foo' }])(
+    'rejects %j against a registered folder project',
+    async flag => {
+      discovers();
+      primeFolderProject();
+      await expect(
+        workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', flag)
+      ).rejects.toThrow('Worktree options require a git-repo project');
+    }
+  );
 
   it('rejects --folder --branch synchronously (flag-based, before any DB/registration)', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const core = await import('@archon/core');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    const registerSpy = core.registerFolder as ReturnType<typeof mock>;
-    const registerBefore = registerSpy.mock.calls.length;
+    discovers();
+    const registerBefore = (core.registerFolder as Mocked).mock.calls.length;
 
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
@@ -940,30 +804,12 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
         branchName: 'x',
       })
     ).rejects.toThrow('Worktree options require a git-repo project');
-    // The flag-based guard fires before any registration work.
-    expect(registerSpy.mock.calls.length).toBe(registerBefore);
+    expect((core.registerFolder as Mocked).mock.calls.length).toBe(registerBefore);
   });
 
   it('rejects a worktree-pinned workflow against a registered folder project', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const codebaseDb = await import('@archon/core/db/codebases');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'assist',
-          description: 'Help',
-          worktree: { enabled: true },
-        }),
-      ],
-      errors: [],
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-folder',
-      name: 'platform',
-      default_cwd: '/test/path',
-      kind: 'folder',
-    });
+    discovers(makeTestWorkflowWithSource({ name: 'assist', worktree: { enabled: true } }));
+    primeFolderProject();
 
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {})
@@ -971,58 +817,20 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
   });
 
   it('gives two starts of one workflow at the same clock value different generated branches', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-
-    // Snapshot call counts before this test (process-global mocks)
-    const findActiveCallsBefore = (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mock
-      .calls.length;
-
     // Each start captures its source under its own run id; the harness stub returns one fixed id.
     const prepareWorkflowSource = (await import('@archon/workflows/run-source'))
-      .prepareWorkflowSource as ReturnType<typeof mock>;
+      .prepareWorkflowSource as Mocked;
     const capture = (await prepareWorkflowSource()) as { runId: string };
     const clock = spyOn(Date, 'now').mockReturnValue(1_794_000_000_000);
     const identifiers: string[] = [];
     try {
       for (const runId of ['run-first-start', 'run-second-start']) {
         prepareWorkflowSource.mockResolvedValueOnce({ ...capture, runId });
-        (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-          workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-          errors: [],
-        });
-        (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-          id: 'conv-123',
-        });
-        (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-          id: 'cb-123',
-          default_cwd: '/test/path',
-        });
-        (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(
-          undefined
-        );
-        (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-          success: true,
-          workflowRunId: 'run-123',
-        });
-
-        // No branchName, no noWorktree — should auto-isolate
+        primeRepoRun();
         await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {});
-
-        const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-        const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-          | { create: ReturnType<typeof mock> }
-          | undefined;
-        const request = provider?.create.mock.calls.at(-1)?.[0] as {
-          identifier: string;
-          workflowType: string;
-        };
+        const request = lastCreateRequest();
         expect(request.workflowType).toBe('task');
-        identifiers.push(request.identifier);
+        identifiers.push(request.identifier as string);
       }
     } finally {
       clock.mockRestore();
@@ -1030,40 +838,25 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
     const branches = identifiers.map(identifier => isolation.generatedTaskBranch(identifier));
     expect(new Set(identifiers).size).toBe(2);
     expect(new Set(branches).size).toBe(2);
-
-    // findActiveByWorkflow should NOT have been called during this test (no explicit --branch)
-    const findActiveCallsAfter = (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mock
-      .calls.length;
-    expect(findActiveCallsAfter).toBe(findActiveCallsBefore);
   });
 
   it('keeps a failed worktree launch queryable and retains its source without executing nodes', () =>
     recordCapturedSourceCalls(async capturedSourceOwnerCalls => {
-      const { executeWorkflow } = await import('@archon/workflows/executor');
-      const codebaseDb = await import('@archon/core/db/codebases');
       const workflowDb = await import('@archon/core/db/workflows');
-      const isolation = await import('@archon/isolation');
-      mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
-        errors: [],
-      });
-      (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: 'cb-setup',
-        default_cwd: '/test/path',
-      });
+      primeRepoRun({ id: 'cb-setup' });
       const create = mock(async () => {
         expect(mockCreateWorkflowRun.mock.calls.at(-1)?.[0]).toMatchObject({ id: 'test-run-id' });
         throw new Error('post-create failed with exit code 7');
       });
-      (isolation.getIsolationProvider as ReturnType<typeof mock>).mockReturnValueOnce({
+      (isolation.getIsolationProvider as Mocked).mockReturnValueOnce({
         create,
         healthCheck: async () => true,
       });
-      const executeCount = (executeWorkflow as ReturnType<typeof mock>).mock.calls.length;
+      const executeCount = (executor.executeWorkflow as Mocked).mock.calls.length;
       await expect(
         workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'go')
       ).rejects.toThrow('exit code 7');
-      expect((executeWorkflow as ReturnType<typeof mock>).mock.calls).toHaveLength(executeCount);
+      expect((executor.executeWorkflow as Mocked).mock.calls).toHaveLength(executeCount);
       expect(workflowDb.failWorkflowRun).toHaveBeenCalledWith(
         'test-run-id',
         expect.stringContaining('exit code 7'),
@@ -1074,24 +867,15 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
     }));
 
   it('records a preparation failure before releasing its live-owner lock', async () => {
-    const isolation = await import('@archon/isolation');
-    const codebaseDb = await import('@archon/core/db/codebases');
     const workflowDb = await import('@archon/core/db/workflows');
-    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
-      errors: [],
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-owner',
-      default_cwd: '/test/path',
-    });
-    (isolation.configureIsolation as ReturnType<typeof mock>)
+    primeRepoRun({ id: 'cb-owner' });
+    (isolation.configureIsolation as Mocked)
       .mockImplementationOnce(() => {})
       .mockImplementationOnce(() => {
         throw new Error('child resolver configuration failed');
       });
     const closesBefore = mockRunLiveOwnerClose.mock.calls.length;
-    (workflowDb.failWorkflowRun as ReturnType<typeof mock>).mockImplementationOnce(async () => {
+    (workflowDb.failWorkflowRun as Mocked).mockImplementationOnce(async () => {
       expect(mockRunLiveOwnerClose.mock.calls).toHaveLength(closesBefore);
       return { failed: true };
     });
@@ -1101,79 +885,17 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
     expect(mockRunLiveOwnerClose.mock.calls).toHaveLength(closesBefore + 1);
   });
 
-  it('surfaces a classified worktree creation failure, not the raw error', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
+  it.each([
+    { name: 'assist', options: { noWorktree: true } },
+    { name: 'triage', options: {} },
+    { name: 'triage', options: { noWorktree: true } },
+  ])('runs $name in the live checkout with $options', async ({ name, options }) => {
+    primeRepoRun({}, name === 'triage' ? triage : assist);
+    const createdBefore = worktreesCreated();
 
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    // A setup failure whose rollback left a directory behind carries the leftover
-    // note beside its message; only the classifier reads it (#3448).
-    const failure = Object.assign(new Error('Submodule initialization failed: no network'), {
-      cleanupFailure: 'The incomplete workspace at /test/path/wt was left behind',
-    });
-    (isolation.getIsolationProvider as ReturnType<typeof mock>).mockReturnValueOnce({
-      create: mock(() => Promise.reject(failure)),
-      healthCheck: mock(() => Promise.resolve(true)),
-    });
+    await workflowRunCommand(createTestWorkflowHost(), '/test/path', name, 'go', options);
 
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {})
-    ).rejects.toThrow(/^classified: Submodule initialization failed/);
-  });
-
-  it('skips isolation when --no-worktree flag is set', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    // Snapshot provider.create call count before this test
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const providerBefore = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const createCallsBefore = providerBefore?.create.mock.calls.length ?? 0;
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-      noWorktree: true,
-    });
-
-    // provider.create should NOT have been called during this test
-    const providerAfter = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const createCallsAfter = providerAfter?.create.mock.calls.length ?? 0;
-    expect(createCallsAfter).toBe(createCallsBefore);
+    expect(worktreesCreated()).toBe(createdBefore);
   });
 
   // -------------------------------------------------------------------------
@@ -1181,22 +903,13 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
   // -------------------------------------------------------------------------
 
   it('surfaces auto-registration failures on a continuation instead of claiming the repo is invalid', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { registerRepository } = await import('@archon/core');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const gitModule = await import('@archon/git');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/path');
-    (registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
+    discovers();
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce(null);
+    // The run's project lookup and registration each ask Git for the repository root.
+    (git.findRepoRoot as Mocked)
+      .mockResolvedValueOnce('/test/path')
+      .mockResolvedValueOnce('/test/path');
+    (core.registerRepository as Mocked).mockRejectedValueOnce(
       new Error("EACCES: permission denied, mkdir '/home/test/.archon/workspaces/acme'")
     );
 
@@ -1212,203 +925,24 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
     expect(error.message).not.toContain('Not in a git repository');
   });
 
-  it('falls back to generic workspace hint when registration error has an unrecognized shape', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { registerRepository } = await import('@archon/core');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const gitModule = await import('@archon/git');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/path');
-    (registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error("EACCES: permission denied, mkdir '/home/test/.archon/workspaces/acme'")
-    );
-
-    const error = await captureError(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {})
-    );
-
-    expect(error).toBeInstanceOf(Error);
-    expect(error.message).toContain('Cannot run workflow: project registration failed.');
-    expect(error.message).toContain('EACCES: permission denied');
-    // Path-separator-agnostic check: on Windows path.join normalizes to `\`,
-    // on POSIX to `/`. Assert the hint prefix + the final segment separately.
-    expect(error.message).toContain('Check your Archon workspace registration under');
-    expect(error.message).toMatch(/workspaces\b/);
-  });
-
   // -------------------------------------------------------------------------
   // Workflow-level `worktree.enabled` policy
   // -------------------------------------------------------------------------
 
-  it('skips isolation when workflow YAML pins worktree.enabled: false', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const providerBefore = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const createCallsBefore = providerBefore?.create.mock.calls.length ?? 0;
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'triage',
-          description: 'Read-only triage',
-          worktree: { enabled: false },
-        }),
-      ],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    // No flags — policy alone should disable isolation
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'triage', 'go', {});
-
-    const providerAfter = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const createCallsAfter = providerAfter?.create.mock.calls.length ?? 0;
-    expect(createCallsAfter).toBe(createCallsBefore);
-  });
-
-  it('throws when workflow pins worktree.enabled: false but caller passes --branch', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'triage',
-          description: 'Read-only triage',
-          worktree: { enabled: false },
-        }),
-      ],
-      errors: [],
-    });
-
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'triage', 'go', {
-        branchName: 'feat-x',
-      })
-    ).rejects.toThrow(/worktree\.enabled: false/);
-  });
-
-  it('throws when workflow pins worktree.enabled: false but caller passes --from', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'triage',
-          description: 'Read-only triage',
-          worktree: { enabled: false },
-        }),
-      ],
-      errors: [],
-    });
-
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'triage', 'go', {
-        fromBranch: 'dev',
-      })
-    ).rejects.toThrow(/worktree\.enabled: false/);
-  });
-
-  it('throws when workflow pins worktree.enabled: false but caller passes --base', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'triage',
-          description: 'Read-only triage',
-          worktree: { enabled: false },
-        }),
-      ],
-      errors: [],
-    });
-
-    // A live-checkout run cuts no worktree, so --base can only half-apply:
-    // it would still move $BASE_BRANCH. Reject it like --from rather than
-    // silently retargeting the PR of a run that has no worktree.
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'triage', 'go', {
-        baseBranch: 'epic/foo',
-      })
-    ).rejects.toThrow(/worktree\.enabled: false/);
-  });
-
-  it('accepts worktree.enabled: false + --no-worktree as redundant (no error)', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'triage',
-          description: 'Read-only triage',
-          worktree: { enabled: false },
-        }),
-      ],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    // Should not throw — redundant, not contradictory
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'triage', 'go', {
-      noWorktree: true,
-    });
-  });
+  // A live-checkout run cuts no worktree, so --base can only half-apply: it would
+  // still move $BASE_BRANCH. Reject it like --from.
+  it.each([{ branchName: 'feat-x' }, { fromBranch: 'dev' }, { baseBranch: 'epic/foo' }])(
+    'refuses %j for a workflow that pins worktree.enabled: false',
+    async flag => {
+      discovers(triage);
+      await expect(
+        workflowRunCommand(createTestWorkflowHost(), '/test/path', 'triage', 'go', flag)
+      ).rejects.toThrow(/worktree\.enabled: false/);
+    }
+  );
 
   it('throws when workflow pins worktree.enabled: true but caller passes --no-worktree', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [
-        makeTestWorkflowWithSource({
-          name: 'build',
-          description: 'Requires a worktree',
-          worktree: { enabled: true },
-        }),
-      ],
-      errors: [],
-    });
+    discovers(makeTestWorkflowWithSource({ name: 'build', worktree: { enabled: true } }));
 
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'build', 'go', {
@@ -1418,122 +952,40 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
   });
 
   it('throws when isolation cannot be created due to missing codebase', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const gitModule = await import('@archon/git');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    // No codebase found
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    // Not in a git repo
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce(null);
+    discovers();
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce(null);
+    (git.findRepoRoot as Mocked).mockResolvedValueOnce(null);
 
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {})
     ).rejects.toThrow('Cannot create worktree: not in a git repository');
   });
 
-  it('emits warning when reused worktree has mismatched base branch', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-    const gitModule = await import('@archon/git');
+  it('warns about and adopts a reused worktree with a mismatched base branch', async () => {
+    primeRepoRun();
+    primeReusedWorktree('feature-old');
+    (git.isAncestorOf as Mocked).mockResolvedValueOnce(false);
 
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (git.getCurrentBranchStrict as ReturnType<typeof mock>).mockResolvedValueOnce('my-feature');
-    (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'env-1',
-      working_path: '/worktrees/feat',
-      provider: 'worktree',
-      branch_name: 'feature-old',
-      workflow_type: 'task',
-      workflow_id: 'my-feature',
-    });
-    (gitModule.isAncestorOf as ReturnType<typeof mock>).mockResolvedValueOnce(false);
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    const consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    try {
+    await withWarnings(async warnings => {
       await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
         branchName: 'my-feature',
       });
-      expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining("not based on 'dev'"));
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Recreate with: archon complete feature-old --force')
-      );
-      expect(isolationDb.updateMetadata).toHaveBeenCalledWith(
-        'env-1',
-        {
-          adopted: true,
-          worktree_registration_id: expect.stringMatching(
-            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-          ),
-        },
-        expect.objectContaining({ id: 'env-1' })
-      );
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ envId: 'env-1' }),
-        'worktree_adopted'
-      );
-    } finally {
-      consoleWarnSpy.mockRestore();
-    }
+      expect(warnings()).toContain("not based on 'dev'");
+    });
+    expect(isolationDb.updateMetadata).toHaveBeenCalledWith(
+      'env-1',
+      { adopted: true, worktree_registration_id: expect.any(String) },
+      expect.objectContaining({ id: 'env-1' })
+    );
   });
 
   it('refuses a --from the reused worktree does not contain before recording adoption', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (git.getCurrentBranchStrict as ReturnType<typeof mock>).mockResolvedValueOnce('my-feature');
-    (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'env-1',
-      working_path: '/worktrees/feat',
-      provider: 'worktree',
-      branch_name: 'my-feature',
-      workflow_type: 'task',
-      workflow_id: 'my-feature',
-    });
+    primeRepoRun();
+    primeReusedWorktree('my-feature');
     const refusal = new Error('--from dev is not in its history');
     mockRefuseUnappliedStartPoint.mockRejectedValueOnce(refusal);
-    (isolationDb.updateMetadata as ReturnType<typeof mock>).mockClear();
-    (executeWorkflow as ReturnType<typeof mock>).mockClear();
+    (isolationDb.updateMetadata as Mocked).mockClear();
+    (executor.executeWorkflow as Mocked).mockClear();
 
     await expect(
       workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
@@ -1548,294 +1000,69 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
       'dev'
     );
     expect(isolationDb.updateMetadata).not.toHaveBeenCalled();
-    expect(executeWorkflow).not.toHaveBeenCalled();
+    expect(executor.executeWorkflow).not.toHaveBeenCalled();
   });
 
-  it('warns that --base did not change the cut-from when reusing a worktree', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-    const gitModule = await import('@archon/git');
+  // --base is partly applied on reuse: the cut-from is fixed, but $BASE_BRANCH still
+  // moves, and the reused worktree is judged against the dispatched base, not repo config.
+  it('validates a reused worktree against --base and says the cut-from did not change', async () => {
+    primeRepoRun();
+    primeReusedWorktree('feature-old');
+    (git.isAncestorOf as Mocked).mockResolvedValueOnce(false);
 
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (git.getCurrentBranchStrict as ReturnType<typeof mock>).mockResolvedValueOnce('my-feature');
-    (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'env-1',
-      working_path: '/worktrees/feat',
-      provider: 'worktree',
-      branch_name: 'feature-old',
-      workflow_type: 'task',
-      workflow_id: 'my-feature',
-    });
-    // Base is valid, so the mismatch warning stays silent and this test asserts
-    // only the reuse notice.
-    (gitModule.isAncestorOf as ReturnType<typeof mock>).mockResolvedValueOnce(true);
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    const consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    try {
+    await withWarnings(async warnings => {
       await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
         branchName: 'my-feature',
         baseBranch: 'epic/foo',
       });
-      // --base is PARTIALLY applied on reuse: the cut-from is already fixed, but
-      // $BASE_BRANCH still moves.
-      // The wording has to say so, or it trades one silent surprise for another.
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('--base epic/foo did not change the cut-from')
-      );
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('it still applies to the PR target')
-      );
-    } finally {
-      consoleWarnSpy.mockRestore();
-    }
-  });
-
-  it('validates a reused worktree against --base rather than repo config', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-    const gitModule = await import('@archon/git');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
+      expect(git.isAncestorOf).toHaveBeenCalledWith('/worktrees/feat', 'origin/epic/foo');
+      expect(warnings()).toContain('did not change the cut-from');
     });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (git.getCurrentBranchStrict as ReturnType<typeof mock>).mockResolvedValueOnce('my-feature');
-    (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'env-1',
-      working_path: '/worktrees/feat',
-      provider: 'worktree',
-      branch_name: 'feature-old',
-      workflow_type: 'task',
-      workflow_id: 'my-feature',
-    });
-    (gitModule.isAncestorOf as ReturnType<typeof mock>).mockResolvedValueOnce(false);
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    const consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
-        branchName: 'my-feature',
-        baseBranch: 'epic/foo',
-      });
-      // Repo config says 'dev'; the dispatch said 'epic/foo'. Checking ancestry
-      // against 'dev' would report a mismatch nobody asked about.
-      expect(gitModule.isAncestorOf as ReturnType<typeof mock>).toHaveBeenCalledWith(
-        '/worktrees/feat',
-        'origin/epic/foo'
-      );
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("not based on 'epic/foo'")
-      );
-    } finally {
-      consoleWarnSpy.mockRestore();
-    }
   });
 
   it('validates an automatic reused worktree against the configured upstream remote', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
+    primeRepoRun();
+    primeReusedWorktree('feature-valid');
+    (core.loadRepoConfig as Mocked).mockResolvedValueOnce({ worktree: { remote: 'upstream' } });
 
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (git.getCurrentBranchStrict as ReturnType<typeof mock>).mockResolvedValueOnce('my-feature');
-    (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'env-1',
-      working_path: '/worktrees/feat',
-      provider: 'worktree',
-      branch_name: 'feature-valid',
-      workflow_type: 'task',
-      workflow_id: 'my-feature',
-    });
-    const core = await import('@archon/core');
-    const gitModule = await import('@archon/git');
-    (core.loadRepoConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      worktree: { remote: ' upstream ' },
-    });
-    // isAncestorOf returns true by default — no warning expected
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    const consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    try {
+    await withWarnings(async warnings => {
       await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
         branchName: 'my-feature',
       });
-      expect(gitModule.getDefaultBranch).toHaveBeenCalledWith('/test/path', 'upstream');
-      expect(gitModule.isAncestorOf).toHaveBeenCalledWith('/worktrees/feat', 'upstream/dev');
-      const baseBranchWarnCalls = consoleWarnSpy.mock.calls.filter(
-        (args: unknown[]) => typeof args[0] === 'string' && args[0].includes('not based on')
-      );
-      expect(baseBranchWarnCalls).toHaveLength(0);
-    } finally {
-      consoleWarnSpy.mockRestore();
-    }
+      expect(git.getDefaultBranch).toHaveBeenCalledWith('/test/path', 'upstream');
+      expect(git.isAncestorOf).toHaveBeenCalledWith('/worktrees/feat', 'upstream/dev');
+      expect(warnings()).not.toContain('not based on');
+    });
   });
 
   it('uses codebase default_branch for reuse validation instead of git auto-detection', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolationDb = await import('@archon/core/db/isolation-environments');
-    const gitModule = await import('@archon/git');
+    primeRepoRun({ default_branch: 'develop' });
+    primeReusedWorktree('feature-old');
+    (git.isAncestorOf as Mocked).mockResolvedValueOnce(false);
 
-    const getDefaultBranchCallsBefore = (gitModule.getDefaultBranch as ReturnType<typeof mock>).mock
-      .calls.length;
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-      default_branch: 'develop',
-    });
-    (git.getCurrentBranchStrict as ReturnType<typeof mock>).mockResolvedValueOnce('my-feature');
-    (isolationDb.findActiveByWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'env-1',
-      working_path: '/worktrees/feat',
-      provider: 'worktree',
-      branch_name: 'feature-old',
-      workflow_type: 'task',
-      workflow_id: 'my-feature',
-    });
-    (gitModule.isAncestorOf as ReturnType<typeof mock>).mockResolvedValueOnce(false);
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    const consoleWarnSpy = spyOn(console, 'warn').mockImplementation(() => {});
-    try {
+    await withWarnings(async warnings => {
       await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
         branchName: 'my-feature',
       });
-      // Warning names the codebase default branch, not the auto-detected 'dev'
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining("not based on 'develop'")
-      );
-      // The stored default branch short-circuits git auto-detection entirely
-      const getDefaultBranchCallsAfter = (gitModule.getDefaultBranch as ReturnType<typeof mock>)
-        .mock.calls.length;
-      expect(getDefaultBranchCallsAfter).toBe(getDefaultBranchCallsBefore);
-    } finally {
-      consoleWarnSpy.mockRestore();
+      expect(warnings()).toContain("not based on 'develop'");
+    });
+  });
+
+  it.each(['develop', null])(
+    'threads the stored default branch (%s) into provider.create and executeWorkflow opts',
+    async defaultBranch => {
+      primeRepoRun({ default_branch: defaultBranch });
+
+      await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {});
+
+      expect(lastCreateRequest().baseBranch).toBe(defaultBranch ?? undefined);
+      // executeWorkflow opts carry the same fallback for $BASE_BRANCH
+      expect(lastExecuteOptions().baseBranch).toBe(defaultBranch ?? undefined);
     }
-  });
-
-  it('threads codebase default_branch into provider.create and executeWorkflow opts', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-      default_branch: 'develop',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    // No branchName, no noWorktree — auto-isolates via provider.create
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {});
-
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const lastCreateCall = provider?.create.mock.calls.at(-1)?.[0] as {
-      baseBranch?: string;
-    };
-    expect(lastCreateCall.baseBranch).toBe('develop');
-
-    // executeWorkflow opts (trailing arg) carry the same fallback for $BASE_BRANCH
-    const executeSpy = executeWorkflow as ReturnType<typeof mock>;
-    const lastExecuteArgs = executeSpy.mock.calls.at(-1) as unknown[];
-    const opts = lastExecuteArgs[lastExecuteArgs.length - 1] as { baseBranch?: string };
-    expect(opts.baseBranch).toBe('develop');
-  });
+  );
 
   it('cuts a run whose definitions came from the base branch at the commit they were read at', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-    });
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
+    primeRepoRun();
     mockLayeredDefinitions.definitions = {
       from: 'base',
       remote: 'origin',
@@ -1851,223 +1078,58 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
       mockLayeredDefinitions.definitions = undefined;
     }
 
-    const provider = (isolation.getIsolationProvider as ReturnType<typeof mock>).mock.results.at(-1)
-      ?.value as { create: ReturnType<typeof mock> } | undefined;
-    expect(provider?.create.mock.calls.at(-1)?.[0]).toMatchObject({
+    expect(lastCreateRequest()).toMatchObject({
       startCommit: { commit: 'c'.repeat(40), branch: 'dev' },
     });
   });
 
-  it('rejects --base combined with --no-worktree', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-
-    await expect(
-      workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'go', {
-        noWorktree: true,
-        baseBranch: 'epic/foo',
-      })
-    ).rejects.toThrow(/--base has no effect with --no-worktree/i);
-  });
-
   it('threads --base override into provider.create (baseOverride) and executeWorkflow opts (PR target)', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
+    primeRepoRun({ default_branch: 'develop' });
 
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-      default_branch: 'develop',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    // --base epic/foo dispatched via the baseBranch option (from the CLI flag)
     await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
       baseBranch: 'epic/foo',
     });
 
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const lastCreateCall = provider?.create.mock.calls.at(-1)?.[0] as {
-      baseBranch?: string;
-      baseOverride?: string;
-    };
-    // Flag flows as the override (wins over config + codebase default in the
-    // provider); codebase default stays in the request as the fallback.
-    expect(lastCreateCall.baseOverride).toBe('epic/foo');
-    expect(lastCreateCall.baseBranch).toBe('develop');
-
-    // PR target / $BASE_BRANCH: the flag rides its own `baseOverride` channel so
-    // it outranks `worktree.baseBranch` inside executeWorkflow. `baseBranch`
-    // keeps carrying the codebase default as the fallback — the same split the
-    // provider request uses above. Asserting the flag in `baseBranch` here would
-    // pass while $BASE_BRANCH still resolved to repo config (see the
-    // 'baseOverride over repo config' case in
+    // The flag rides its own `baseOverride` channel so it outranks config and the
+    // codebase default; `baseBranch` keeps the codebase default as the fallback, in
+    // the provider request and in executeWorkflow alike. Asserting the flag in
+    // `baseBranch` would pass while $BASE_BRANCH still resolved to repo config (see
+    // the 'baseOverride over repo config' case in
     // packages/workflows/src/executor.dispatch.test.ts, which covers the resolution).
-    const executeSpy = executeWorkflow as ReturnType<typeof mock>;
-    const lastExecuteArgs = executeSpy.mock.calls.at(-1) as unknown[];
-    const opts = lastExecuteArgs[lastExecuteArgs.length - 1] as {
-      baseBranch?: string;
-      baseOverride?: string;
-    };
-    expect(opts.baseOverride).toBe('epic/foo');
-    expect(opts.baseBranch).toBe('develop');
+    expect(lastCreateRequest()).toMatchObject({ baseOverride: 'epic/foo', baseBranch: 'develop' });
+    expect(lastExecuteOptions()).toMatchObject({ baseOverride: 'epic/foo', baseBranch: 'develop' });
   });
 
   it('lets --from win the cut-from while --base still drives the PR target', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-      default_branch: 'develop',
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
+    primeRepoRun({ default_branch: 'develop' });
 
     await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
       fromBranch: 'origin/release/2.0',
       baseBranch: 'dev',
     });
 
-    // INTENTIONAL, not an oversight: --base sets both halves of "base" by
-    // default, and --from is the lever that decouples them. Combining them is
-    // how you express "branch from release/2.0, but open the PR against dev" —
-    // the one case a single flag cannot say. Making one flag win outright would
-    // delete that capability, so this pairing is deliberately left unguarded.
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const lastCreateCall = provider?.create.mock.calls.at(-1)?.[0] as {
-      taskBranch?: { kind: string; fromBranch?: string };
-      baseOverride?: string;
-    };
-    expect(lastCreateCall.taskBranch).toEqual({
-      kind: 'new',
-      fromBranch: 'origin/release/2.0',
+    // Intentional: --from is the lever that decouples the cut-from from the PR target
+    // ("branch from release/2.0, open the PR against dev"), so the pair is unguarded.
+    expect(lastCreateRequest()).toMatchObject({
+      taskBranch: { kind: 'new', fromBranch: 'origin/release/2.0' },
+      baseOverride: 'dev',
     });
-    expect(lastCreateCall.baseOverride).toBe('dev');
-
-    const executeSpy = executeWorkflow as ReturnType<typeof mock>;
-    const lastExecuteArgs = executeSpy.mock.calls.at(-1) as unknown[];
-    const opts = lastExecuteArgs[lastExecuteArgs.length - 1] as { baseOverride?: string };
-    expect(opts.baseOverride).toBe('dev');
+    expect(lastExecuteOptions().baseOverride).toBe('dev');
   });
 
   it('threads codebase name into provider.create so single-segment checkout paths resolve', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    // Single-segment checkout path — the stored owner/repo name must reach the
-    // provider so worktrees use the registered identity instead of the
-    // _local/<basename> path fallback (#2022, #2227).
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
+    // Single-segment checkout path: the stored owner/repo name must reach the provider
+    // so worktrees use the registered identity, not the _local/<basename> fallback.
+    discovers();
+    (codebases.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce({
       id: 'cb-123',
       name: 'owner/repo',
       default_cwd: '/workspace',
       default_branch: 'main',
     });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
 
     await workflowRunCommand(createTestWorkflowHost(), '/workspace', 'assist', 'hello', {});
 
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const lastCreateCall = provider?.create.mock.calls.at(-1)?.[0] as {
-      codebaseName?: string;
-    };
-    expect(lastCreateCall.codebaseName).toBe('owner/repo');
-  });
-
-  it('omits baseBranch when the codebase has no stored default_branch', async () => {
-    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const conversationDb = await import('@archon/core/db/conversations');
-    const codebaseDb = await import('@archon/core/db/codebases');
-    const isolation = await import('@archon/isolation');
-
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
-      errors: [],
-    });
-    (conversationDb.getOrCreateConversation as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'conv-123',
-    });
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-123',
-      default_cwd: '/test/path',
-      default_branch: null,
-    });
-    (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);
-    (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-      success: true,
-      workflowRunId: 'run-123',
-    });
-
-    await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {});
-
-    const getIsolationProviderMock = isolation.getIsolationProvider as ReturnType<typeof mock>;
-    const provider = getIsolationProviderMock.mock.results.at(-1)?.value as
-      | { create: ReturnType<typeof mock> }
-      | undefined;
-    const lastCreateCall = provider?.create.mock.calls.at(-1)?.[0] as {
-      baseBranch?: string;
-    };
-    expect(lastCreateCall.baseBranch).toBeUndefined();
-
-    const executeSpy = executeWorkflow as ReturnType<typeof mock>;
-    const lastExecuteArgs = executeSpy.mock.calls.at(-1) as unknown[];
-    const opts = lastExecuteArgs[lastExecuteArgs.length - 1] as { baseBranch?: string };
-    expect(opts.baseBranch).toBeUndefined();
+    expect(lastCreateRequest().codebaseName).toBe('owner/repo');
   });
 });

@@ -16,7 +16,7 @@
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { parsePluginRef } from './plugin-source';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
 import { copyPlugin, listPlugins, removePlugin } from './plugin-installed';
 import { withPluginMutationLock } from './plugin-mutation-lock';
@@ -26,7 +26,7 @@ const USAGE = attachmentUsage('plugin');
 export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
-  env: PluginEnvironment
+  env: PluginCommandEnvironment
 ): Promise<number> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {
@@ -44,9 +44,6 @@ export async function pluginCommand(
       console.error(USAGE);
       return 1;
     }
-    if (subcommand === 'install') {
-      console.warn('Warning: archon plugin install is deprecated. Use archon plugin add instead.');
-    }
     const ref = parsePluginRef(target);
     switch (subcommand) {
       case 'remove':
@@ -57,7 +54,6 @@ export async function pluginCommand(
         );
         break;
       case 'add':
-      case 'install':
       case 'update':
         await withPluginMutationLock(env.pluginsDir, () =>
           installPlugin(ref, subcommand === 'update' ? 'update' : 'install', env)

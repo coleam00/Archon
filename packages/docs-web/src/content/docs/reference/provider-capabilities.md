@@ -24,10 +24,12 @@ capability for that provider; a ❌ means the capability is unsupported. Unsuppo
 behavior is feature-specific: some optional fields are ignored with a warning, while
 strict contracts fail closed. In particular, a node naming `mcp:`, a required
 `skills:` entry, or `plugins:` on a provider without that capability fails the run
-before any node starts, and `context.resume` rejects an explicitly unsupported
-provider at load time and an implicitly resolved one at runtime. An `mcp:` declared
-`optional: true` instead runs the node without its servers and records why. A skill
-declared `{ name, optional: true }` runs the node without that skill and records why.
+before any node starts, and so does a `context.resume` node whose resolved provider
+cannot fork a session or differs from its source's. A resumed run checks only the
+nodes it may run again; a source it may reuse is judged on the provider it recorded.
+An `mcp:` declared `optional: true` instead runs the node without its servers and
+records why. A skill declared `{ name, optional: true }` runs the node without that
+skill and records why.
 
 The columns are the providers built from this repository. Release binaries install
 Claude, Codex and Pi as provider plugins, with the same capabilities. A third-party
@@ -58,44 +60,38 @@ for the background-start admission and observation cutoff rules.
 
 - `claude` — Claude (Anthropic)
 - `codex` — Codex (OpenAI)
-- `opencode` — OpenCode (community) *(community provider, [deprecated](/getting-started/ai-assistants/#deprecated-providers))*
 - `pi` — Pi
-- `copilot` — Copilot (GitHub) *(community provider, [deprecated](/getting-started/ai-assistants/#deprecated-providers))*
 
 ## Capabilities
 
-| Capability | `claude` | `codex` | `opencode` | `pi` | `copilot` |
-| --- | --- | --- | --- | --- | --- |
-| Background work observation | reported | reported | unobserved | none | unobserved |
-| Session resume | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Immutable session fork (`context.resume`, cross-run `persist_session` and `context: same`) | ✅ | ✅ | ❌ | ✅ | ❌ |
-| Engine message to a stalled session | ✅ | ✅ | ❌ | ❌ | ❌ |
-| MCP servers (`mcp:`) | ✅ | ✅ | ❌ | ❌ | ✅ |
-| Hooks (`hooks:`) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Skills (`skills:`) | ✅ | ❌ | ❌ | ✅ | ✅ |
-| Plugins (`plugins:`) | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Inline sub-agents (`agents:`) | ✅ | ❌ | ✅¹ | ❌ | ✅ |
-| Tool restrictions (`allowed_tools`/`denied_tools`) | ✅ | ❌ | ✅ | ✅ | ✅ |
-| Structured output (`output_format`) | **enforced** | **enforced** | **enforced** | best-effort | best-effort |
-| Structured-output correction (Archon asks again on a schema miss) | — | same session | — | fresh session | fresh session |
-| Env injection (`env:`) | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Spend limit (`maxBudgetUsd`) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Cost reporting (`costUsd`) | ✅ | ❌ | ✅ | ✅ | ❌ |
-| Token reporting | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Stop reason reporting | ✅ | ❌ | ✅ | ✅ | ❌ |
-| Turn count reporting | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Resolved model reporting | ✅ | ❌ | ✅ | ✅ | ❌ |
-| Effort control (`effort`) | ✅ | ✅ | ❌ | ✅ | ✅ |
-| Fallback model (`fallbackModel`) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Sandbox (`sandbox`) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Setting sources (`settingSources`) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| In-process native tools | ✅ | ✅ | ❌ | ✅ | ❌ |
-| Container exec (folder-project container backend) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Strict-mode `required` coverage (every key in `properties` MUST appear in `required`) | ❌ | ✅ | ❌ | ❌ | ❌ |
-
-## Caveats
-
-- ¹ `opencode` — Inline sub-agents (`agents:`) — Config-file-based agent selection (named agents from `opencode.json`) with per-call model/tools overrides — not inline sub-agent definitions.
+| Capability | `claude` | `codex` | `pi` |
+| --- | --- | --- | --- |
+| Background work observation | reported | reported | none |
+| Session resume | ✅ | ✅ | ✅ |
+| Immutable session fork (`context.resume`, cross-run `persist_session` and `context: same`) | ✅ | ✅ | ✅ |
+| Engine message to a stalled session | ✅ | ✅ | ❌ |
+| MCP servers (`mcp:`) | ✅ | ✅ | ❌ |
+| Hooks (`hooks:`) | ✅ | ❌ | ❌ |
+| Skills (`skills:`) | ✅ | ❌ | ✅ |
+| Plugins (`plugins:`) | ✅ | ✅ | ❌ |
+| Inline sub-agents (`agents:`) | ✅ | ❌ | ❌ |
+| Tool restrictions (`allowed_tools`/`denied_tools`) | ✅ | ❌ | ✅ |
+| Structured output (`output_format`) | **enforced** | **enforced** | best-effort |
+| Structured-output correction (Archon asks again on a schema miss) | — | same session | fresh session |
+| Env injection (`env:`) | ✅ | ✅ | ✅ |
+| Spend limit (`maxBudgetUsd`) | ✅ | ❌ | ❌ |
+| Cost reporting (`costUsd`) | ✅ | ❌ | ✅ |
+| Token reporting | ✅ | ✅ | ✅ |
+| Stop reason reporting | ✅ | ❌ | ✅ |
+| Turn count reporting | ✅ | ❌ | ❌ |
+| Resolved model reporting | ✅ | ❌ | ✅ |
+| Effort control (`effort`) | ✅ | ✅ | ✅ |
+| Fallback model (`fallbackModel`) | ✅ | ❌ | ❌ |
+| Sandbox (`sandbox`) | ✅ | ❌ | ❌ |
+| Setting sources (`settingSources`) | ✅ | ❌ | ❌ |
+| In-process native tools | ✅ | ✅ | ✅ |
+| Container exec (folder-project container backend) | ✅ | ❌ | ❌ |
+| Strict-mode `required` coverage (every key in `properties` MUST appear in `required`) | ❌ | ✅ | ❌ |
 
 ## Legend
 

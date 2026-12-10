@@ -2,7 +2,7 @@ import type { DagNode, ExecNode, WorkflowDefinition } from './schemas';
 import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
-import { collectFileBackedCommandNames } from './command-file';
+import { commandFileUses } from './command-file';
 import { INPUTS_REF } from './output-ref';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
@@ -33,7 +33,7 @@ interface MutableTarget {
   bindingNames: Set<string>;
 }
 
-interface EnvironmentRead {
+export interface EnvironmentRead {
   name: string;
   offset: number;
   line: number;
@@ -220,7 +220,7 @@ export function findUnpassedPackSettingReads(
     visitNodeTemplateSlots(node, slot => {
       if (slot.surface !== 'shell' && slot.surface !== 'script') return;
       if (readComposedMeta(slot.owner) !== undefined) return;
-      const source = packSettingReadSource(slot, namedScripts);
+      const source = execSlotSource(slot, namedScripts);
       if (source === undefined) return;
       const owner = slot.owner;
       const bound = ownEnvBindings(owner);
@@ -280,7 +280,7 @@ export function packSettingReads(
     visitNodeTemplateSlots(node, slot => {
       scanTemplate(slot.value);
       if (slot.surface !== 'shell' && slot.surface !== 'script') return;
-      const source = packSettingReadSource(slot, namedScripts);
+      const source = execSlotSource(slot, namedScripts);
       if (source === undefined) {
         if (slot.surface === 'script' && !isInlineScript(slot.value)) readAll();
         return;
@@ -292,15 +292,26 @@ export function packSettingReads(
       }
     });
   }
-  for (const command of collectFileBackedCommandNames(nodes)) {
-    const body = commandContents.get(command);
+  for (const { name, compiledPrompt, inFanOutBody } of commandFileUses(nodes)) {
+    // A fan-out body receives only what its fan-out node's `with:` passes, and that
+    // binding was scanned above with the node's other slots.
+    if (inFanOutBody) continue;
+    if (compiledPrompt !== undefined) {
+      scanTemplate(compiledPrompt);
+      continue;
+    }
+    const body = commandContents.get(name);
     if (body?.kind === 'found') scanTemplate(body.content);
     else readAll();
   }
   return reads;
 }
 
-function packSettingReadSource(
+/**
+ * The body a shell or script slot runs: a bash body, an inline script, or a named script
+ * `namedScripts` resolves. Undefined for any other slot, or a named script it lacks.
+ */
+export function execSlotSource(
   slot: TemplateSlot,
   namedScripts: ReadonlyMap<string, ExecInputSource>
 ): ExecInputSource | undefined {
@@ -311,9 +322,15 @@ function packSettingReadSource(
   return namedScripts.get(slot.value);
 }
 
-function scanEnvironmentReads(
+/**
+ * The environment variables `source` reads, in order. A Python or Bun body is scanned for
+ * every name it reads; a shell body only for names matching `shellNames` (a regex source,
+ * the input variables by default), since a shell reads ambient variables everywhere.
+ */
+export function scanEnvironmentReads(
   source: string,
-  runtime: ExecNode['runtime']
+  runtime: ExecNode['runtime'],
+  shellNames = `${INPUT_ENV_PREFIX}[A-Z0-9_]+`
 ): readonly EnvironmentRead[] {
   const matches: { name: string; offset: number }[] = [];
   const collect = (
@@ -339,8 +356,8 @@ function scanEnvironmentReads(
       collect(/(?<![\w.$])input\s*\(\s*(["'])([A-Za-z0-9_-]+)\1\s*\)/g, 2, inputEnvKey);
   } else {
     // `${NAME}` and every operator form (`${NAME:-x}`, `${NAME?}`) read the variable.
-    collect(new RegExp(`\\$\\{(${INPUT_ENV_PREFIX}[A-Z0-9_]+)(?![A-Za-z0-9_])`, 'g'), 1);
-    collect(new RegExp(`\\$(${INPUT_ENV_PREFIX}[A-Z0-9_]+)\\b`, 'g'), 1);
+    collect(new RegExp(`\\$\\{(${shellNames})(?![A-Za-z0-9_])`, 'g'), 1);
+    collect(new RegExp(`\\$(${shellNames})\\b`, 'g'), 1);
   }
 
   matches.sort((left, right) => left.offset - right.offset || left.name.localeCompare(right.name));
