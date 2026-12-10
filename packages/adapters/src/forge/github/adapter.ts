@@ -6,7 +6,7 @@ import { githubPolicy } from './policy';
 import { Octokit } from '@octokit/rest';
 import { randomUUID } from 'crypto';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
-import type { IPlatformAdapter, MessageMetadata, TokenProject } from '@archon/core';
+import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import {
   ConversationNotFoundError,
   handleMessage,
@@ -45,7 +45,6 @@ type CommentEvent = Extract<ParsedWebhookEvent, { kind: 'comment' }>;
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —
@@ -105,34 +104,6 @@ export class GitHubAdapter implements IPlatformAdapter {
     });
 
     getLog().info({ authMode: auth.kind }, 'github.adapter_initialized');
-  }
-
-  /**
-   * Auth mode discriminator exposed for the server bootstrap so that the
-   * internal /git-credential endpoint can be conditionally registered.
-   */
-  getAuthMode(): 'pat' | 'app' {
-    return this.auth.kind;
-  }
-
-  /** The GitHub host this adapter serves: github.com, or the one `GITHUB_URL` names. */
-  getGitHubHost(): GitHubHost {
-    return this.github;
-  }
-
-  /**
-   * Resolve a token for `requested` within `project`'s token reach (see
-   * `IGitHubAppAuthProvider.getProjectToken`). App mode only — throws in PAT mode so the
-   * server's internal endpoint surface fails fast if mis-registered.
-   */
-  async getProjectToken(
-    project: TokenProject,
-    requested: { owner: string; repo: string }
-  ): Promise<string> {
-    if (this.auth.kind !== 'app') {
-      throw new Error('getProjectToken is only available in App mode');
-    }
-    return this.auth.provider.getProjectToken(project, requested);
   }
 
   /**
@@ -405,14 +376,26 @@ export class GitHubAdapter implements IPlatformAdapter {
 
   /** Prepare the repository and conversation for a comment, then route it to the orchestrator. */
   private async dispatchComment(event: WebhookEvent, parsed: CommentEvent): Promise<void> {
-    const { owner, repo, number, issue, pullRequest } = parsed;
+    const { owner, repo, number } = parsed;
     getLog().info({ eventType: 'issue_comment', owner, repo, number }, 'github.webhook_processing');
 
     // Comment author may differ from event.sender for PR-review comments; prefer
     // the comment author when present so individual reviewers get their own row.
     const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
-    this.comments.rememberActor(conversationId, actor.kind === 'user' ? actor.userId : undefined);
+    // Replies to this comment, and every post of a run it starts or continues, are authored
+    // as its author; a later comment by someone else does not change them.
+    await this.comments.asActor(actor.kind === 'user' ? actor.userId : undefined, () =>
+      this.routeComment(parsed, conversationId, actor)
+    );
+  }
+
+  private async routeComment(
+    parsed: CommentEvent,
+    conversationId: string,
+    actor: RunActor
+  ): Promise<void> {
+    const { owner, repo, number, issue, pullRequest } = parsed;
     if (actor.kind === 'unresolved') {
       // Before the project is registered or cloned and the conversation is stored.
       const refusal = new UserLookupFailedError(actor.error);
@@ -458,18 +441,22 @@ export class GitHubAdapter implements IPlatformAdapter {
     );
 
     // Route to orchestrator with isolation hints (with lock for concurrency control)
-    await this.lockManager.acquireLock(conversationId, async () => {
-      try {
-        await handleMessage(this, conversationId, message, {
-          issueContext,
-          threadContext,
-          isolationHints,
-          actor,
-        });
-      } catch (error) {
-        await this.reportFailure(conversationId, error, 'github.message_handling_error');
-      }
-    });
+    // A queued turn starts from the turn before it, so it sets its own author again.
+    const actorUserId = actor.kind === 'user' ? actor.userId : undefined;
+    await this.lockManager.acquireLock(conversationId, () =>
+      this.comments.asActor(actorUserId, async () => {
+        try {
+          await handleMessage(this, conversationId, message, {
+            issueContext,
+            threadContext,
+            isolationHints,
+            actor,
+          });
+        } catch (error) {
+          await this.reportFailure(conversationId, error, 'github.message_handling_error');
+        }
+      })
+    );
   }
 
   /** The repository's default branch, or undefined after telling the user the lookup failed. */

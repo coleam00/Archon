@@ -104,7 +104,7 @@ you update, and resume what waited afterward:
 8. Resume what stopped. Paused runs continue when they are answered or when
    their wait ends, as usual. A run that failed because it lost access needs
    `archon workflow resume <run-id>`. Lift the hold first: under the hold, a
-   failed run's resume is refused (`install_held`).
+   failed run's resume is refused (`held`).
 
    ```bash
    archon workflow runs --all --status failed

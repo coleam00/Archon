@@ -309,6 +309,22 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     ]);
   });
 
+  test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const file = join(archonHome, 'triggers', 'fire-only.json');
+    // A misspelled `schedule` leaves a fire-only binding; it must stay visible.
+    await writeFile(file, JSON.stringify({ ...config({ a: 1 }, false), schedul: {} }));
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(0);
+    expect((checked as unknown as { unknownKeys: unknown }).unknownKeys).toEqual([
+      { file, keys: ['schedul'] },
+    ]);
+    expect(checked.stderr).toContain(`warning: ${file} has top-level key 'schedul'`);
+  });
+
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
     const { check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
@@ -597,6 +613,19 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   expect((await check()).observing?.problem).toBe(
     'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
   );
+
+  // A watcher that could not write its record for a while and then wrote it again: the gap
+  // is history in the record, not a current problem.
+  const lastRecordFailure = {
+    since: '2026-11-23T21:20:00.000Z',
+    at: '2026-11-23T21:25:00.000Z',
+    path: lastPass,
+    error: 'ENOSPC: no space left on device',
+  };
+  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastRecordFailure });
+  const recovered = (await check()).observing;
+  expect(recovered?.problem).toBeUndefined();
+  expect(recovered?.watcher).toMatchObject({ lastPass: { lastRecordFailure } });
 
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));

@@ -2,6 +2,7 @@ import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-met
 import { releaseRunScratch } from '@archon/workflows/run-scratch';
 import { COMPLETED_HOST_COMMAND_WARNING } from '@archon/workflows/host-command-cleanup';
 import { isContainerRun } from '@archon/workflows/schemas/workflow-run';
+import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunActor } from '../run-authorization';
 import {
@@ -164,12 +165,26 @@ export async function cancelWorkflow(
   };
 }
 
+/** The pending run's live-owner lock, or `refused()` when a live process holds it. */
+async function takePendingOwner(
+  runId: string,
+  refused: () => CancelRefusedError
+): Promise<RunLiveOwner> {
+  try {
+    return await startRunLiveOwner(runId);
+  } catch (error) {
+    if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refused();
+    throw error;
+  }
+}
+
 /**
  * A pending run has not started its workflow. A process that starts one takes the run's
  * exclusive live-owner lock and, under it, confirms the run is still pending before it
  * prepares a checkout; the engine's claim then fences execution. Cancel takes the same
  * lock around its pending-only write, so either a starter holds it and cancel refuses,
- * or cancel wins and every later starter sees the run cancelled.
+ * or cancel wins and every later starter sees the run cancelled. A start that is waiting
+ * for its turn (`start_wait`) is not preparing, so cancel withdraws it without the lock.
  *
  * The lock and endpoint are host-local. A starter on another machine sharing the store
  * holds its own lock there, which this cannot see; that limit is documented, and closing
@@ -196,13 +211,15 @@ async function cancelPendingRun(
     }
   }
 
-  let owner: RunLiveOwner;
-  try {
-    owner = await startRunLiveOwner(run.id);
-  } catch (error) {
-    if (error instanceof RunLiveOwnerAlreadyOwnedError) throw refuseStarting(run.id);
-    throw error;
-  }
+  // A start that waits for its turn records that on its row (admission's waits, and a thread's
+  // start queued behind another start's checkout setup) and reads its own status when its turn
+  // comes: the pending-only write withdraws it, and the claim it would make next finds it
+  // cancelled. Only a start still preparing needs the lock. A queued thread start keeps its
+  // record while it then prepares; cancel withdraws it there too, and the claim stops it.
+  const owner =
+    readStartWait(run) === undefined
+      ? await takePendingOwner(run.id, () => refuseStarting(run.id))
+      : undefined;
   let cancelled: boolean;
   try {
     ({ cancelled } = await ctx.store.cancelWorkflowRun(
@@ -211,7 +228,7 @@ async function cancelPendingRun(
       { pendingOnly: true }
     ));
   } finally {
-    await owner.close();
+    await owner?.close();
   }
   if (!cancelled) {
     const latest = await ctx.store.getWorkflowRun(run.id);

@@ -30,6 +30,7 @@ import type {
 import * as refusedStartsDb from '../db/refused-starts';
 import type { MergedConfig } from '../config/config-types';
 import * as itemsDb from '../db/items';
+import * as holdsDb from '../db/holds';
 import * as itemLinksDb from '../db/item-links';
 import * as itemRulingsDb from '../db/item-rulings';
 import * as itemEndsDb from '../db/item-ends';
@@ -90,6 +91,7 @@ import {
 import { createEndedCheckout } from './ended-checkout';
 import { heldStartReads } from './held-item-starts';
 import {
+  CheckoutCodebaseAmbiguousError,
   registeredProjectForPath,
   registeredProjectKeyForPath,
 } from '../services/codebase-checkout-resolver';
@@ -169,11 +171,25 @@ function collectOAuthCredentialValues(
 const launchProjectKeyOf = launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb));
 const launchProjectOf = (cwd: string) => registeredProjectForPath(cwd, codebaseDb);
 
+/**
+ * The project a waiting binding's holds are read in. A checkout that matches more than one
+ * registered project is logged and read in none, so one such checkout cannot fail every read
+ * of the waiting starts; its preparation refuses it, and only then can it start.
+ */
+async function heldStartProjectKey(cwd: string): Promise<string | null> {
+  try {
+    return await launchProjectKeyOf(cwd);
+  } catch (error) {
+    if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
+    getLog().warn({ err: error, cwd }, 'held_start.project_ambiguous');
+    return null;
+  }
+}
+
+const listHeldStarts = () => installHold.listHeldStarts(heldStartProjectKey);
+
 // Every held-start read, so the bulk one and one item's agree on the project (`heldStartReads`).
-const heldStarts = heldStartReads({
-  listHeldStarts: () => installHold.listHeldStarts(),
-  projectKeyOf: launchProjectKeyOf,
-});
+const heldStarts = heldStartReads({ listHeldStarts, projectKeyOf: launchProjectKeyOf });
 
 /** The held binding starts on item `itemId`: those naming its key whose checkout is in its project. */
 async function listHeldItemStarts(itemId: string): Promise<HeldItemStart[]> {
@@ -306,10 +322,12 @@ export function createWorkflowStore(): IWorkflowStore {
   return {
     ...createSqlStateDocumentStore(getDatabase),
     setToolCallAttention: workflowDb.setToolCallAttention,
-    getInstallHold: installHold.getInstallHold,
-    setInstallHold: installHold.setInstallHold,
-    liftInstallHold: installHold.liftInstallHold,
-    listHeldStarts: installHold.listHeldStarts,
+    listHolds: holdsDb.listHolds,
+    setHold: holdsDb.setHold,
+    allowHold: holdsDb.allowHold,
+    liftHold: holdsDb.liftHold,
+    holdsKeeping: holdsDb.holdsKeeping,
+    listHeldStarts,
     listHeldItemStarts,
     listAllHeldItemStarts: heldStarts.all,
     listItemStarts,
@@ -317,6 +335,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listRefusedStarts,
     listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
+    listUsageLimitedStarts: installHold.listUsageLimitedStarts,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
     pendingRunSlotFull,

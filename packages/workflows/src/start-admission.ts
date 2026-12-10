@@ -2,12 +2,14 @@
  * The one decision whether a start may run now. A store reads the facts under its locks and
  * asks `decideStart`, so the order of what holds a start is written only here:
  *
- * install hold → item → older request of the same host → checkout → resource → run limit
+ * holds → item → older request of the same host → checkout → resource → usage limit → run limit
  *
  * A fact that does not apply to a caller is absent, and its step is skipped. Refusals that
  * belong to one path (a run no longer pending, retired files, a released or moved checkout, a
- * revoked admission, a start limit, a promised branch) stay with that path. The run limit
- * comes last: it clears by itself, and the run a start waits for often frees the rest.
+ * revoked admission, a start limit, a promised branch) stay with that path. The usage limit and
+ * the run limit come last: they clear by themselves. The usage limit is the start's own fact and
+ * shares no room, so a start held by it and by a full resource reports the resource. The run
+ * limit is last of all: the run a start waits for often frees the rest.
  */
 import { checkoutHolder } from './checkout-keys';
 import {
@@ -20,7 +22,10 @@ import {
   type ResourceSlotOccupancy,
   type StartBlocker,
 } from './resource-start-store';
-import { readAdmissionCheckoutGuard, type InstallHold } from './schemas/resource-start';
+import { usageLimitHolder, type UsageLimit } from './provider-usage-limits';
+import { readAdmissionCheckoutGuard, type ResourceStartIntent } from './schemas/resource-start';
+import { readStartProviders } from './schemas/prepared-launch';
+import type { Hold } from './schemas/hold';
 import type { RunLimit } from './schemas/run-limit';
 import {
   readCapacityWait,
@@ -61,8 +66,8 @@ export interface ResumeFacts {
 }
 
 export interface StartFacts {
-  /** The install hold, null when none is set. */
-  hold?: InstallHold | null;
+  /** The holds that keep the start (`keepingHolds`); absent or empty when none does. */
+  holds?: readonly Hold[];
   /** For a run that exists (a claim or a resume): the live run holding its item, if any. */
   itemHolder?: string;
   /** For a run that exists: the live run holding its checkout (`decideCheckout`), if any. */
@@ -74,26 +79,37 @@ export interface StartFacts {
   runLimit?: RunLimitFact;
 }
 
-/** What holds a start, typed by the step that held it. Only `{ kind, id }` is ever stored. */
+/**
+ * What holds a start, typed by the step that held it. Only `{ kind, id }` is ever stored: a
+ * usage limit stores the run that waits for it (`storedBlocker`).
+ */
 export type StartHeldBy =
-  | { holds: 'install'; hold: InstallHold }
+  | { holds: 'hold'; by: readonly Hold[] }
   | StartBlocker
+  | { holds: 'usage-limit'; usageLimit: UsageLimit }
   | { holds: 'run-limit'; runLimit: RunLimit; blocker: ResourceBlocker | null };
 
 /** What keeps the start described by `facts` from running now, or null when it may run. */
 export function decideStart(
-  facts: StartFacts & { hold?: undefined; runLimit?: undefined }
+  facts: StartFacts & { holds?: undefined; runLimit?: undefined; resource?: undefined }
 ): StartBlocker | null;
+export function decideStart(
+  facts: StartFacts & { holds?: undefined; runLimit?: undefined }
+): Exclude<StartHeldBy, { holds: 'hold' | 'run-limit' }> | null;
 export function decideStart(facts: StartFacts): StartHeldBy | null;
 export function decideStart(facts: StartFacts): StartHeldBy | null {
-  if (facts.hold) return { holds: 'install', hold: facts.hold };
+  if (facts.holds && facts.holds.length > 0) return { holds: 'hold', by: facts.holds };
   const start = facts.resource;
   if (start && !start.queued) {
     readAdmissionCheckoutGuard(start.launch);
+    readStartProviders(start.launch);
     if (start.slot.queueError) throw start.slot.queueError;
   }
   const held = itemTurnOrCheckout(facts, start) ?? slotHolder(facts, start);
   if (held) return held;
+  // A new start only: a resume or a claim already has its run, and keeps its place.
+  const usageLimit = start && usageLimitHolder(start.slot.usageLimits, start.launch);
+  if (usageLimit) return { holds: 'usage-limit', usageLimit };
   return facts.runLimit ? runLimitHold(facts.runLimit, start) : null;
 }
 
@@ -187,13 +203,28 @@ function runLimitHold(fact: RunLimitFact, resource: ResourceFacts | undefined): 
 }
 
 /**
- * The blocker a queued or skipped request stores for `held`: the run or request that holds it.
+ * The blocker a queued or skipped request stores for `held`: the run or request that holds it,
+ * for a usage limit the paused run that waits for it.
  * A full run limit names its oldest counted tree; only the queue walk, which stores nothing,
- * meets a full limit with no tree to name. A binding checks the install hold before it asks,
- * so a hold never reaches a stored request.
+ * meets a full limit with no tree to name. A binding checks the holds before it asks, so a
+ * hold never reaches a stored request.
  */
 export function storedBlocker(held: StartHeldBy | null): ResourceBlocker | null {
   if (held === null) return null;
-  if (held.holds === 'install') throw new Error('An install hold is not a stored blocker');
+  if (held.holds === 'hold') throw new Error('A hold is not a stored blocker');
+  if (held.holds === 'usage-limit') return { kind: 'run', id: held.usageLimit.runId };
   return held.holds === 'run-limit' ? held.blocker : { kind: held.kind, id: held.id };
+}
+
+/**
+ * The status a held binding start's request records under its binding's `overlap`. `skip`
+ * refuses the start, except when a provider's usage limit is what holds it: that clears by
+ * itself at a recorded reset, so the request queues in its place and the first drain after the
+ * reset admits it, rather than waiting for a fire that may not come.
+ */
+export function heldRequestStatus(
+  held: StartHeldBy,
+  overlap: ResourceStartIntent['overlap']
+): 'queued' | 'skipped' {
+  return overlap === 'skip' && held.holds !== 'usage-limit' ? 'skipped' : 'queued';
 }

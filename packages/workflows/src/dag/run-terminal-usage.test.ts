@@ -581,6 +581,8 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       .map(([event]) => event)
       .find(event => event.event_type === 'node_failed' && event.step_name === 'only');
     expect(typeof failedEvent?.data?.duration_ms).toBe('number');
+    // The cancelled record keeps the prose the turn streamed before the stop.
+    expect(failedEvent?.data?.node_output).toContain('partial work');
   });
 
   it('records usage when the run is CANCELLED out of band mid-flight', async () => {

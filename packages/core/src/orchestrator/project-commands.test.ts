@@ -11,7 +11,7 @@ import {
   DEFAULT_PROVIDER_CAPS,
   makeRun,
   mockFindWorkflowRunsByIdPrefix,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockGetCodebase,
   mockSendQuery,
   mockRegisterFolder,
@@ -730,7 +730,7 @@ describe('chat adapter project selection and capability transport', () => {
         );
         if (nativeTools) {
           expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenCalledWith('run-scoped', project.id);
-          expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
+          expect(mockLaunchRun).toHaveBeenCalled();
         }
         const options = mockSendQuery.mock.calls.at(-1)?.[3];
         expect(options?.nativeTools?.map(t => t.name) ?? []).toEqual(

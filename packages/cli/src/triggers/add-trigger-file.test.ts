@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { addTriggerFile } from './add-trigger-file';
+import { addTriggerFile, removeTriggerFile } from './add-trigger-file';
 
 const tempRoot = trackTempRoots();
 
@@ -31,5 +31,29 @@ describe('addTriggerFile', () => {
     await expect(addTriggerFile(source, join(root, 'triggers'))).rejects.toThrow(
       'does not end in .json'
     );
+  });
+});
+
+describe('removeTriggerFile', () => {
+  const file = (bindingId: string) => JSON.stringify({ version: 1, binding: { bindingId } });
+
+  it('removes the one file with the binding id, whatever its name, and leaves the rest', async () => {
+    const root = tempRoot(await mkdtemp(join(tmpdir(), 'archon-trigger-remove-')));
+    await writeFile(join(root, 'a.json'), file('build-after-plan'));
+    await writeFile(join(root, 'b.json'), file('other'));
+    await writeFile(join(root, 'broken.json'), 'not json');
+
+    expect(await removeTriggerFile('build-after-plan', root)).toBe(join(root, 'a.json'));
+    expect((await readdir(root)).sort()).toEqual(['b.json', 'broken.json']);
+  });
+
+  it('refuses an id no file or two files have, removing nothing', async () => {
+    const root = tempRoot(await mkdtemp(join(tmpdir(), 'archon-trigger-remove-')));
+    await writeFile(join(root, 'a.json'), file('twice'));
+    await writeFile(join(root, 'b.json'), file('twice'));
+
+    await expect(removeTriggerFile('missing', root)).rejects.toThrow("binding id 'missing'");
+    await expect(removeTriggerFile('twice', root)).rejects.toThrow('Nothing was removed');
+    expect((await readdir(root)).sort()).toEqual(['a.json', 'b.json']);
   });
 });

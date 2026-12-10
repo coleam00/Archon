@@ -123,11 +123,13 @@ export async function executeApprovalNode(
       tier: resolvedTier,
       effort: resolvedEffort,
     } = await resolveNodeProviderAndModel(ctx, syntheticNode, {
-      // Engine-synthesised from `approval.on_reject.prompt` alone — it carries no
-      // systemPrompt/agents, so there is no AI-configuration text to resolve.
+      // Engine-synthesised from `approval.on_reject.prompt` plus the gate's provider,
+      // model, effort, fallbackModel, betas and sandbox (gateReworkNode). None of those
+      // is systemPrompt/agents text, so there is no AI-configuration text to resolve.
       resolveAiText: text => text,
-      // Also carries no `model:`, so it cannot raise a provider conflict to de-duplicate.
-      warnedProviderConflicts: undefined,
+      // The gate's `model:` can override its `provider:`; warn about that once per run,
+      // as for any other node.
+      warnedProviderConflicts: ctx.warnedProviderConflicts,
     });
 
     const output = await runBudgetedAttempt(ctx, syntheticNode, reserve =>
