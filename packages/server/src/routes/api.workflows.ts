@@ -541,9 +541,15 @@ async function deleteWorkflowFiles(
   target: WorkflowTarget
 ): Promise<Response> {
   const existing = await findTargetWorkflow(target, name);
+  // A file found by its declared name goes alone: a file beside it under the other extension
+  // can declare another workflow.
+  const declaredFile =
+    existing !== null && yamlStem(existing.filename) !== name ? existing.absolutePath : null;
   // The folder holding what is removed: removing a link itself never reaches its target.
   const removed =
-    existing?.packaged === true ? dirname(existing.absolutePath) : join(target.dir, name);
+    existing?.packaged === true
+      ? dirname(existing.absolutePath)
+      : (declaredFile ?? join(target.dir, name));
   if (!(await staysInProjectWorkflows(target, dirname(removed))))
     return apiError(c, 400, OUTSIDE_PROJECT_WORKFLOWS);
   if (existing?.packaged === true) {
@@ -553,10 +559,8 @@ async function deleteWorkflowFiles(
     await rm(removed, { recursive: true });
     return c.json({ deleted: true, name });
   }
-  // A file found by its declared name goes alone: a file beside it under the other extension
-  // can declare another workflow.
-  if (existing !== null && yamlStem(existing.filename) !== name) {
-    await unlink(existing.absolutePath);
+  if (declaredFile !== null) {
+    await unlink(declaredFile);
     return c.json({ deleted: true, name });
   }
   if (await unlinkWorkflowFiles(target.dir, name)) return c.json({ deleted: true, name });

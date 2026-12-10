@@ -1706,6 +1706,37 @@ describe('DELETE /api/workflows/:name', () => {
     }
   });
 
+  test.skipIf(process.platform === 'win32').each([
+    ['out of the project', (_project: string, outside: string) => outside],
+    ["into the project's other files", (project: string) => join(project, 'elsewhere')],
+  ] as const)(
+    "refuses a save or delete of a loose workflow that a linked nested copy's folder leads %s",
+    async (_label, target) => {
+      const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
+      const content = 'name: loose\nnodes: []\n';
+      try {
+        await withProject(
+          { 'archon-plugin.json': PACK_MANIFEST, 'one/one.yaml': 'name: one\nnodes: []\n' },
+          async (dir, app) => {
+            const linked = target(dir, outside);
+            await mkdir(linked, { recursive: true });
+            await writeFile(join(linked, 'loose-file.yaml'), content);
+            await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+            await fsSymlink(linked, join(dir, '.archon', 'workflows', 'demo-pack'));
+            const url = `/api/workflows/loose?cwd=${dir}`;
+            expect((await app.request(url)).status).toBe(200);
+            expect((await app.request(url, save('loose'))).status).toBe(400);
+            expect((await app.request(url, { method: 'DELETE' })).status).toBe(400);
+            expect(await readdir(linked)).toEqual(['loose-file.yaml']);
+            expect(await readFile(join(linked, 'loose-file.yaml'), 'utf-8')).toBe(content);
+          }
+        );
+      } finally {
+        await removeTempTree(outside);
+      }
+    }
+  );
+
   test("a malformed root manifest leaves the project's other workflows reachable", async () => {
     const flat = '.archon/workflows/other.yaml';
     // A manifest that is not JSON, and one that does not read as a file.

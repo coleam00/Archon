@@ -289,7 +289,7 @@ async function findBesideTwoCopies(
  * The folder a project's workflow files live in, the one a save or delete may act in:
  * the project's workflow folder, or the whole root when the root is itself a pack folder
  * (`sourcePackFolder`, as `findProjectWorkflowAt` and discovery read it). With two copies of
- * the root pack it is the workflow folder, where everything `findBesideTwoCopies` returns lies.
+ * the root pack it is the workflow folder: every path `findBesideTwoCopies` returns is under it.
  */
 export async function projectWorkflowsBound(projectRoot: string): Promise<string> {
   const pack = await projectPackFolder(projectRoot);
