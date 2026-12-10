@@ -944,14 +944,43 @@ describe('GitHub draft transition read-back', () => {
     ['pr.ready', true],
   ] as const;
 
+  /**
+   * A GitHub whose sleep yields before it resolves and whose reads fail while a sleep is
+   * pending, so a poller that reads again without awaiting its wait fails these tests.
+   */
+  function pacedGitHub(options: Parameters<typeof fakeGitHub>[0]) {
+    const github = fakeGitHub(options);
+    const waits: number[] = [];
+    let sleeping = false;
+    return {
+      github,
+      waits,
+      options: {
+        token: 'token',
+        fetch: async (input: string | URL | Request, init?: RequestInit) => {
+          if (sleeping) throw new Error('read while the read-back wait was pending');
+          return github.fetch(input, init);
+        },
+        sleep: async (ms: number) => {
+          waits.push(ms);
+          sleeping = true;
+          await Promise.resolve();
+          sleeping = false;
+        },
+      },
+    };
+  }
+
   test.each(cases)(
     '%s whose read-back lags the acknowledged write is applied once GitHub shows it',
     async (op, startDraft) => {
-      const github = fakeGitHub({ pull: pull({ draft: startDraft }), staleReads: 2 });
-      const waits: number[] = [];
+      const { github, waits, options } = pacedGitHub({
+        pull: pull({ draft: startDraft }),
+        staleReads: 2,
+      });
       const response = await handleGithubOperation(
         { operationId: 'draft-state', op, ref },
-        { token: 'token', fetch: github.fetch, sleep: async ms => void waits.push(ms) }
+        options
       );
       expect(response).toMatchObject({
         ok: true,
@@ -968,12 +997,15 @@ describe('GitHub draft transition read-back', () => {
   test.each(cases)(
     '%s whose read-back never catches up is unverified after a bounded wait',
     async (op, startDraft) => {
-      const github = fakeGitHub({ pull: pull({ draft: startDraft }), lose: true });
-      let waited = 0;
+      const { github, waits, options } = pacedGitHub({
+        pull: pull({ draft: startDraft }),
+        lose: true,
+      });
       const response = await handleGithubOperation(
         { operationId: 'draft-state', op, ref },
-        { token: 'token', fetch: github.fetch, sleep: async ms => void (waited += ms) }
+        options
       );
+      const waited = waits.reduce((sum, ms) => sum + ms, 0);
       expect(response).toMatchObject({
         ok: false,
         error: { kind: 'invalid_response' },
