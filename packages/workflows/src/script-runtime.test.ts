@@ -37,11 +37,18 @@ describe('scriptRuntimeOnHostPath', () => {
     }
   );
 
-  test('a relative PATH entry resolves against the run directory', async () => {
-    const { cwd } = await runDirWithBun();
-    expect(scriptRuntimeOnHostPath('bun', { cwd, envVars: { PATH: 'bin' } })).toBe(true);
-    expect(scriptRuntimeOnHostPath('bun', { cwd: tmpdir(), envVars: { PATH: 'bin' } })).toBe(false);
-  });
+  // POSIX resolves a relative PATH entry after the child's chdir. Bun's Windows lookup, for its
+  // spawn and `Bun.which` alike, resolves it against this process's directory instead.
+  test.skipIf(process.platform === 'win32')(
+    'a relative PATH entry resolves against the run directory',
+    async () => {
+      const { cwd } = await runDirWithBun();
+      expect(scriptRuntimeOnHostPath('bun', { cwd, envVars: { PATH: 'bin' } })).toBe(true);
+      expect(scriptRuntimeOnHostPath('bun', { cwd: tmpdir(), envVars: { PATH: 'bin' } })).toBe(
+        false
+      );
+    }
+  );
 
   test("the project env's PATH decides over the process PATH", async () => {
     const { cwd, bin } = await runDirWithBun();

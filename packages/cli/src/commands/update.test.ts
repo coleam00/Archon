@@ -9,14 +9,13 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  readlinkSync,
   realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -680,14 +679,30 @@ describe('the update command line', () => {
     return run.stdout.trim();
   };
 
-  /** The links under `from` (not the files; not the package store), recreated under `to`. */
-  function linkTree(from: string, to: string): void {
+  /**
+   * A directory link as Bun makes one on Windows: a junction, which needs no privilege there,
+   * where an untyped link to a directory cannot be read through (EPERM). POSIX ignores the type.
+   */
+  const link = (target: string, path: string): void => {
+    symlinkSync(target, path, 'junction');
+  };
+
+  /**
+   * The links under `from` (not the files; not the package store), recreated under `checkout`'s
+   * `to`. A link into this checkout points at the same place in `checkout`, so `@archon/*`
+   * resolves to the scratch checkout's own packages.
+   */
+  function linkTree(from: string, to: string, checkout: string): void {
     mkdirSync(to, { recursive: true });
     for (const entry of readdirSync(from, { withFileTypes: true })) {
       if (entry.name === '.bun') continue;
-      if (entry.isSymbolicLink())
-        symlinkSync(readlinkSync(join(from, entry.name)), join(to, entry.name));
-      else if (entry.isDirectory()) linkTree(join(from, entry.name), join(to, entry.name));
+      if (entry.isSymbolicLink()) {
+        const target = realpathSync(join(from, entry.name));
+        const inSource = relative(source, target);
+        const outside = inSource.startsWith('..') || isAbsolute(inSource);
+        link(outside ? target : join(checkout, inSource), join(to, entry.name));
+      } else if (entry.isDirectory())
+        linkTree(join(from, entry.name), join(to, entry.name), checkout);
     }
   }
 
@@ -714,15 +729,14 @@ describe('the update command line', () => {
       } else rmSync(join(checkout, path), { force: true });
     }
     appendFileSync(join(checkout, '.git', 'info', 'exclude'), 'node_modules\n');
-    // The installed dependencies, linked as this checkout links them: the workspace links are
-    // relative, so `@archon/*` resolves to the scratch checkout's own packages.
+    // The installed dependencies, linked as this checkout links them.
     for (const dir of [
       '.',
       ...readdirSync(join(source, 'packages')).map(name => `packages/${name}`),
     ])
       if (existsSync(join(source, dir, 'node_modules')))
-        linkTree(join(source, dir, 'node_modules'), join(checkout, dir, 'node_modules'));
-    symlinkSync(join(source, 'node_modules', '.bun'), join(checkout, 'node_modules', '.bun'));
+        linkTree(join(source, dir, 'node_modules'), join(checkout, dir, 'node_modules'), checkout);
+    link(join(source, 'node_modules', '.bun'), join(checkout, 'node_modules', '.bun'));
     git(checkout, 'checkout', '--quiet', '-B', 'work');
     git(checkout, 'add', '-A');
     git(checkout, 'commit', '--quiet', '--allow-empty', '-m', 'work in progress');
