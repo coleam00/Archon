@@ -260,7 +260,7 @@ describe('registerLocalProject from linked worktrees', () => {
   test("registration from a worktree, and its preview, read the primary checkout's settings", async () => {
     const { root, codebases } = await setup();
     const bare = join(root, 'second.git');
-    execFileSync('git', ['init', '-q', '--bare', bare]);
+    execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', bare]);
     const repo = await repository(join(root, 'repo'));
     git(repo, 'remote', 'add', 'first', 'https://github.com/repro/first.git');
     git(repo, 'remote', 'add', 'second', bare);
