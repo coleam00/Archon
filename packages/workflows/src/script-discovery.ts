@@ -2,8 +2,8 @@
  * Discover shared scripts and workflow-local packaged scripts.
  *
  * Shared scripts from `.archon/scripts/` are keyed by filename without an
- * extension. Packaged scripts live under
- * `.archon/workflows/<pack>/<workflow>/scripts/` and receive owner-qualified
+ * extension. Packaged scripts live under each workflow folder of a pack,
+ * `.archon/workflows/<pack>/[<group>/]<workflow>/scripts/`, and receive owner-qualified
  * internal keys. A pack's own shared scripts, under `<pack>/.shared/scripts/`,
  * are registered under every workflow of the pack that has no script of that
  * name, so a lookup by a workflow's qualified key finds its own script first
@@ -29,8 +29,7 @@ import {
   parsePackagedResourceReference,
   unqualifiedResourceName,
 } from './packaged-workflow';
-import { FIXTURES_DIR } from './fixture-layout';
-import { isReservedScopeDirName } from './workflow-discovery/pack-layout';
+import { isReservedScopeDirName, readPackWorkflowFolders } from './workflow-discovery/pack-layout';
 import type { ExecNode, WorkflowSource } from './schemas';
 import { extensionsForRuntime, getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
 
@@ -235,7 +234,6 @@ export async function discoverScripts(
 
 async function isPackagedDirectory(
   path: string,
-  label: 'workflow pack' | 'workflow',
   onMissing?: (path: string, error: unknown) => void
 ): Promise<boolean> {
   try {
@@ -246,7 +244,7 @@ async function isPackagedDirectory(
       onMissing?.(path, error);
       return false;
     }
-    throw new Error(`Failed to inspect packaged ${label} "${path}": ${err.message}`, {
+    throw new Error(`Failed to inspect packaged workflow pack "${path}": ${err.message}`, {
       cause: err,
     });
   }
@@ -283,29 +281,47 @@ async function discoverPackagedScripts(
     )
       continue;
     const packPath = join(workflowsRoot, pack);
-    if (!(await isPackagedDirectory(packPath, 'workflow pack', onMissing))) continue;
+    if (!(await isPackagedDirectory(packPath, onMissing))) continue;
     await discoverPackScripts(packPath, pack, source, scripts, requestedNames, onMissing);
   }
   return scripts;
 }
 
-/** A pack's entries, or none when the pack folder is gone. */
-async function readPackFolders(
+/**
+ * The folders of a pack whose own `scripts/` are read, as the pack layout lists them; none
+ * when the pack folder is gone. A folder with no YAML keeps its scripts, as a `_shared`
+ * folder always has. A folder the layout refuses by name or YAML count holds no workflow,
+ * so nothing names its scripts; one it cannot read fails discovery, so a script there is
+ * not reported missing.
+ */
+async function packScriptFolders(
   packPath: string,
+  pack: string,
   onMissing?: (path: string, error: unknown) => void
 ): Promise<string[]> {
-  try {
-    return await readdir(packPath);
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
-      onMissing?.(packPath, error);
+  const listing = await readPackWorkflowFolders(packPath, pack);
+  if ('error' in listing) {
+    const err = listing.error.cause as NodeJS.ErrnoException | undefined;
+    if (err?.code === 'ENOENT') {
+      onMissing?.(packPath, err);
       return [];
     }
-    throw new Error(`Failed to read packaged workflow pack "${packPath}": ${err.message}`, {
+    throw new Error(`Failed to read packaged workflow pack "${packPath}": ${err?.message}`, {
       cause: err,
     });
   }
+  const folders: string[] = [];
+  for (const entry of listing.folders) {
+    if (entry.kind !== 'error') folders.push(entry.folder);
+    else if (entry.error.errorType === 'read_error') {
+      const err = entry.error.cause as Error | undefined;
+      const path = join(packPath, entry.folder);
+      throw new Error(`Failed to inspect packaged workflow "${path}": ${err?.message}`, {
+        cause: err,
+      });
+    }
+  }
+  return folders;
 }
 
 /** The requested script names of one pack, by workflow folder; undefined when all are wanted. */
@@ -337,7 +353,7 @@ async function discoverPackScripts(
   requestedNames?: ReadonlySet<string>,
   onMissing?: (path: string, error: unknown) => void
 ): Promise<void> {
-  const workflowFolders = await readPackFolders(packPath, onMissing);
+  const workflowFolders = await packScriptFolders(packPath, pack, onMissing);
   const requested = requestedPackScripts(requestedNames, source, pack);
   if (requested?.size === 0) return;
   const sharedScripts = await discoverScripts(
@@ -346,10 +362,8 @@ async function discoverPackScripts(
     onMissing
   );
   for (const workflow of workflowFolders) {
-    if (workflow === FIXTURES_DIR || !isValidWorkflowFolderSegment(workflow)) continue;
     const localNames = requested && (requested.get(workflow) ?? new Set<string>());
     if (localNames?.size === 0) continue;
-    if (!(await isPackagedDirectory(join(packPath, workflow), 'workflow', onMissing))) continue;
     const ownScripts = await discoverScripts(
       join(packPath, workflow, 'scripts'),
       localNames,

@@ -106,6 +106,9 @@ beforeAll(async () => {
   await write('packs/crowded/archon-plugin.json', manifest('crowded', { go: 'go/go.yaml' }));
   await write('packs/crowded/go/go.yaml', 'name: go\n');
   await write('packs/crowded/go/other.yml', 'name: other\n');
+  await write('packs/grouped/archon-plugin.json', manifest('grouped', { go: 'flows/go/go.yaml' }));
+  await write('packs/grouped/flows/go/go.yaml', 'name: go\n');
+  await write('packs/grouped/steps/a/a.yaml', 'name: step-a\n');
   git(['add', '.']);
   git(['update-index', '--chmod=+x', `${kit}/review/scripts/check.ts`]);
   git(['commit', '-q', '-m', 'v1']);
@@ -500,6 +503,13 @@ describe('archon plugin: workflow packs', () => {
     expect(await snapshot(env.pluginsDir)).toEqual(beforeRemove);
   });
 
+  test('installs a pack whose entrypoint sits one group folder deep (#7302)', async () => {
+    const env = await environment();
+    const added = await run(env, 'add', 'owner/packs/packs/grouped@v1');
+    expect(added.err).toBe('');
+    expect(added.code).toBe(0);
+  });
+
   test('refuses a second pack with the same owner and name', async () => {
     const env = await environment();
     expect((await run(env, 'add', `${ID}@v1`)).code).toBe(0);
@@ -519,7 +529,7 @@ describe('archon plugin: workflow packs', () => {
     [
       'a folder with two YAML files',
       'owner/packs/packs/crowded@v1',
-      'must hold exactly one .yaml file (found 2)',
+      'must contain exactly one .yaml or .yml file (found 2)',
     ],
     ['a symlink', `${ID}@crafted-symlink`, '"review/readme" is a symlink'],
     ['a submodule', `${ID}@crafted-submodule`, '"vendor" is a submodule'],

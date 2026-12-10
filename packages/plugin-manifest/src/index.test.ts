@@ -82,7 +82,7 @@ describe('keys this Archon does not know', () => {
       'compatibility.archon: Invalid input: expected string, received number'
     );
     expect(failure({ ...pack, entrypoints: { review: '../x/y.yaml' } })).toBe(
-      'entrypoints.review: must be <workflow folder>/<file>.yaml; entrypoints.review: must stay inside its workflow folder'
+      'entrypoints.review: must be [<group>/]<workflow folder>/<file>.yaml; entrypoints.review: must stay inside its workflow folder'
     );
     expect(failure({ ...pack, schemaVersion: 2 })).toBe('schemaVersion: Invalid input: expected 1');
   });
@@ -114,13 +114,18 @@ describe('workflow-pack manifest', () => {
 
   test('accepts entrypoints that each name one workflow folder YAML', () => {
     expect(pluginManifestSchema.safeParse(pack).success).toBe(true);
+    // A workflow folder may sit one group folder deep (#7302).
+    const grouped = { ...pack, entrypoints: { main: 'flows/main/main.yaml' } };
+    expect(pluginManifestSchema.safeParse(grouped).success).toBe(true);
   });
 
   test('refuses entrypoints discovery could not load as one packaged workflow', () => {
     for (const entrypoints of [
       {},
       { review: 'review.yaml' },
-      { review: 'review/nested/review.yaml' },
+      { review: 'flows/review/nested/review.yaml' },
+      { review: 'flows/../review/review.yaml' },
+      { review: '.flows/review/review.yaml' },
       { review: '../review/review.yaml' },
       { review: 'review/../x.yaml' },
       { review: '.shared/review.yaml' },

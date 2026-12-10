@@ -102,16 +102,17 @@ export const forgeManifestSchema = z.object({
 });
 
 /**
- * `<workflow folder>/<file>.yaml`, relative to the plugin root. The plugin root
- * is one workflow pack in the packaged layout (`<workflow>/<one>.yaml` with its
- * own `commands/` and `scripts/`, plus `.shared/`), so an entrypoint names
- * exactly one of its workflow folders.
+ * `[<group>/]<workflow folder>/<file>.yaml`, relative to the plugin root. The plugin
+ * root is one workflow pack in the packaged layout (`<workflow>/<one>.yaml` with its
+ * own `commands/` and `scripts/`, plus `.shared/`, where a workflow folder may sit
+ * one group folder deep), so an entrypoint names exactly one of its workflow folders.
+ * Whether the folder really is one is the pack layout's verdict at install.
  */
 const entrypointPath = z
   .string()
   .regex(
-    /^[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$/,
-    'must be <workflow folder>/<file>.yaml'
+    /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)?[A-Za-z0-9_][A-Za-z0-9._-]*\/[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$/,
+    'must be [<group>/]<workflow folder>/<file>.yaml'
   )
   .refine(path => !path.includes('..'), 'must stay inside its workflow folder');
 

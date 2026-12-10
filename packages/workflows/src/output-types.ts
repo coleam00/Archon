@@ -9,6 +9,7 @@
 import { mkdir, readFile, realpath, stat, writeFile } from 'fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import * as archonPaths from '@archon/paths';
+import { isPathInside } from '@archon/paths';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import {
   convertOutputSchema,
@@ -282,7 +283,7 @@ async function isWorkflowFolder(entry: ParsedWorkflowFile, folderPath: string): 
 }
 
 /**
- * One workflow file. A file in a pack's `<pack>/<workflow>/` folder loads as pack discovery
+ * One workflow file. A file in a pack's `<pack>/[<group>/]<workflow>/` folder loads as pack discovery
  * loads it, with its pack's settings and schemas, so a folder discovery refuses is refused
  * here too. Any other file is parsed alone, with no pack.
  */
@@ -294,20 +295,35 @@ async function selectFile(
 ): Promise<Selection> {
   // Pack membership follows the path as written: discovery reads a workflow folder that
   // links elsewhere as part of the pack it sits in, so the file's real path would lose it.
+  // The pack is the folder's parent, or one further up for a grouped workflow folder. A
+  // file whose folder's parent is the workflows root or above it is a flat or grouped
+  // project file, so nothing further up is asked.
   const folder = dirname(filePath);
-  const packPath = (await existingRealPath(dirname(folder))) ?? dirname(folder);
-  const pack = await packHolding(workflowsRoot, packPath);
-  if (pack !== undefined) {
+  const root = (await existingRealPath(workflowsRoot)) ?? workflowsRoot;
+  const candidates = [
+    { packDir: dirname(folder), workflow: basename(folder) },
+    {
+      packDir: dirname(dirname(folder)),
+      workflow: `${basename(dirname(folder))}/${basename(folder)}`,
+    },
+  ];
+  for (const { packDir, workflow } of candidates) {
+    const packPath = (await existingRealPath(packDir)) ?? packDir;
+    const pack = await packHolding(workflowsRoot, packPath);
+    if (pack === undefined) {
+      if (isPathInside(packPath, root, { includeRoot: true })) break;
+      continue;
+    }
     const loaded = await loadPackWorkflowAt(
       { ...context, pack: pack.name, source: 'project', label: pack.name },
       pack.path,
-      basename(folder),
+      workflow,
       basename(filePath)
     );
     if (loaded !== undefined && 'parsed' in loaded)
       return { target, workflows: [loaded.parsed.workflow] };
     throw new Error(
-      `Workflow file '${filePath}' does not load: ${loaded?.error ?? `it is not the workflow of pack '${pack.name}' folder '${basename(folder)}'`}`
+      `Workflow file '${filePath}' does not load: ${loaded?.error ?? `it is not the workflow of pack '${pack.name}' folder '${workflow}'`}`
     );
   }
   const content = await readFile(filePath, 'utf-8');
@@ -325,7 +341,7 @@ async function selectFile(
 /**
  * The pack whose folder is `packPath`, a real path: a pack of the project scope, matched
  * through symlinked packs, or a folder elsewhere that marks itself a pack. Undefined for
- * any other folder, such as the workflows root or a one-level group.
+ * any other folder, such as the workflows root, a one-level group, or a pack's group folder.
  */
 async function packHolding(
   workflowsRoot: string,

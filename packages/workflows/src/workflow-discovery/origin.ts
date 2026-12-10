@@ -1,10 +1,11 @@
 import { readFile } from 'fs/promises';
-import { basename, dirname } from 'path';
+import { basename } from 'path';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowOrigin, WorkflowWithSource } from '../schemas';
 import { BUNDLED_WORKFLOWS } from '../defaults/bundled-defaults';
 import { parseWorkflow, type ParseResult } from '../loader';
 import { parsePackWorkflowText } from './load-dir';
+import { packRootOfWorkflowFile } from './pack-layout';
 
 export { liveConfiguredEnvNames } from './env-names';
 
@@ -41,8 +42,7 @@ export function parseAsDiscovered(
   const filename = basename(origin.relativePath);
   const pack = workflow.pack;
   if (pack === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
-  // A packaged file is `<pack>/<workflow>/<file>`, so its pack is two folders up. A scope
-  // pack is loaded under its key, which also labels it.
+  // A scope pack is loaded under its key, which also labels it.
   return parsePackWorkflowText(
     {
       providers,
@@ -52,7 +52,7 @@ export function parseAsDiscovered(
       label: pack.key,
       ...(pack.published ? { published: pack.published } : {}),
     },
-    dirname(dirname(origin.path)),
+    packRootOfWorkflowFile(origin.path, origin.relativePath),
     filename,
     content
   );

@@ -1,14 +1,18 @@
 /**
- * The packaged-workflow layout, `<root>/<pack>/<workflow>/<file>.yaml`: which packs a
- * workflows root holds, and what each workflow folder of a pack holds (a workflow,
- * no YAML, or a load error). Discovery and the bundle inventory read the tree through
- * this module so they cannot disagree about it.
+ * The packaged-workflow layout, `<root>/<pack>/[<group>/]<workflow>/<file>.yaml`: which
+ * packs a workflows root holds, which folders of a pack are workflow folders, and what
+ * each holds (a workflow, no YAML, or a load error). A pack folder with no direct YAML is
+ * a group, read one level deep (`MAX_DISCOVERY_DEPTH`, the grouping rule projects use), so
+ * a pack can keep `flows/<workflow>/` apart from `steps/<workflow>/`. Discovery, script
+ * discovery, the pack lookup, capture and the bundle inventory read the tree through this
+ * module so they cannot disagree about it.
  * Nothing here parses: each reader reads and parses the located file on its own terms.
  */
 import { readdir, stat } from 'fs/promises';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import type { WorkflowLoadError } from '../schemas';
-import { isValidWorkflowFolderSegment } from '../packaged-workflow';
+import { MAX_DISCOVERY_DEPTH } from '../command-validation';
+import { isValidWorkflowFolder, isValidWorkflowFolderSegment } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import { getLog } from './log';
 
@@ -57,6 +61,10 @@ export interface ScopePack {
 /** A workflow folder holding exactly one YAML file: the packaged workflow. */
 export interface PackWorkflowLocation {
   readonly kind: 'workflow';
+  /**
+   * The workflow folder relative to the pack, with `/`: `<workflow>`, or
+   * `<group>/<workflow>` for a grouped one. It is the folder part of the workflow's owner.
+   */
   readonly folder: string;
   /** The workflow folder's directory. */
   readonly path: string;
@@ -64,10 +72,13 @@ export interface PackWorkflowLocation {
   readonly filename: string;
 }
 
-/** What one `<workflow>/` folder of a pack holds. */
+/** What one workflow folder of a pack holds; `folder` is pack-relative, as on a location. */
 export type PackWorkflowFolder =
   | PackWorkflowLocation
-  /** No YAML (tests, docs, assets): no workflow. Discovery skips it; the bundle inventory rejects it. */
+  /**
+   * No YAML at the root or one group deep (tests, docs, assets): no workflow. Discovery
+   * skips it; the bundle inventory rejects it.
+   */
   | { readonly kind: 'empty'; readonly folder: string }
   | { readonly kind: 'error'; readonly folder: string; readonly error: WorkflowLoadError };
 
@@ -136,27 +147,50 @@ async function readScopePack(
   return 'pack';
 }
 
-/** The workflow folders of one pack directory, in sorted order; `label` names the pack in errors. */
+/**
+ * The workflow folders of one pack directory, in sorted order; `label` names the pack in
+ * errors. A folder with no direct YAML is a group: its own folders are listed in its
+ * place, and a group with no workflow or error below it is listed as one `empty` folder.
+ */
 export async function readPackWorkflowFolders(
   packPath: string,
   label: string
 ): Promise<PackListing> {
+  const listed = await readFolderLevel(packPath, label, '', 0);
+  return 'error' in listed ? listed : { folders: listed };
+}
+
+/** The folders of `dir`, which is `prefix` within the pack and `depth` groups deep. */
+async function readFolderLevel(
+  dir: string,
+  label: string,
+  prefix: string,
+  depth: number
+): Promise<PackWorkflowFolder[] | { error: WorkflowLoadError }> {
   let entries: string[];
   try {
-    entries = await readdir(packPath);
+    entries = await readdir(dir);
   } catch (error) {
-    return { error: fileSystemError(label, 'Directory read', error) };
+    return { error: fileSystemError(`${label}${prefix && `/${prefix}`}`, 'Directory read', error) };
   }
   const folders: PackWorkflowFolder[] = [];
-  for (const folder of sorted(entries)) {
+  for (const name of sorted(entries)) {
     // A dot directory (`.shared`, `.github`, ...) is never a workflow folder: a workflow
     // folder name cannot start with a dot. A pack installed from a repository root
     // carries that repository's other directories, so these are expected, not errors.
-    if (folder.startsWith('.') || folder === FIXTURES_DIR) continue;
-    const read = await readPackWorkflowFolder(join(packPath, folder), `${label}/${folder}`, folder);
-    if (read !== undefined) folders.push(read);
+    if (name.startsWith('.') || name === FIXTURES_DIR) continue;
+    const folder = prefix ? `${prefix}/${name}` : name;
+    const read = await readPackWorkflowFolder(join(dir, name), `${label}/${folder}`, folder);
+    if (read?.kind !== 'empty' || depth >= MAX_DISCOVERY_DEPTH) {
+      if (read !== undefined) folders.push(read);
+      continue;
+    }
+    const grouped = await readFolderLevel(join(dir, name), label, folder, depth + 1);
+    if ('error' in grouped) folders.push({ kind: 'error', folder, error: grouped.error });
+    // A folder with neither a workflow nor an error below it is one empty folder, as before.
+    else folders.push(...(grouped.some(entry => entry.kind !== 'empty') ? grouped : [read]));
   }
-  return { folders };
+  return folders;
 }
 
 async function readPackWorkflowFolder(
@@ -170,7 +204,7 @@ async function readPackWorkflowFolder(
     const pathError = pathReadError(folderLabel, { workflowPath: path }, error);
     return pathError && { kind: 'error', folder, error: pathError };
   }
-  if (!isValidWorkflowFolderSegment(folder)) {
+  if (!isValidWorkflowFolder(folder)) {
     const error: WorkflowLoadError = {
       filename: folderLabel,
       error: `Invalid packaged workflow directory '${folderLabel}'.`,
@@ -185,6 +219,17 @@ async function readPackWorkflowFolder(
     return { kind: 'error', folder, error: yamlCountError(folderLabel, yamlFiles.length) };
   }
   return { kind: 'workflow', folder, path, filename: yamlFiles[0] };
+}
+
+/**
+ * The pack root of a packaged workflow file discovery read at `path`, whose
+ * `relativePath` is `<pack>/<folder>/<file>`: the folder may be grouped, so the pack is
+ * as many folders up as `relativePath` has below the pack.
+ */
+export function packRootOfWorkflowFile(path: string, relativePath: string): string {
+  let root = path;
+  for (let below = relativePath.split('/').length - 1; below > 0; below--) root = dirname(root);
+  return root;
 }
 
 /** A packaged workflow folder must hold exactly one YAML file; `found` is how many it holds. */

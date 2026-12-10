@@ -128,12 +128,16 @@ export async function sourcePackFiles(
     return listingOf(dir, [PLUGIN_MANIFEST_FILE], skip);
   }
   if (pack === null) return null;
-  const relPaths = hasGitMarker(dir)
-    ? [
-        ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path)),
-        ...(await scanPackLookup(directoryPackFiles(dir))).found.map(file => file.packPath),
-      ]
-    : (await listTree(dir, skip)).files.map(file => file.relPath);
+  let relPaths: string[];
+  if (hasGitMarker(dir)) {
+    const lookup = await scanPackLookup(directoryPackFiles(dir));
+    relPaths = [
+      ...(await gitPackFiles(dir)).filter(path => !isLookupResourcePath(path, lookup.workflows)),
+      ...lookup.found.map(file => file.packPath),
+    ];
+  } else {
+    relPaths = (await listTree(dir, skip)).files.map(file => file.relPath);
+  }
   return listingOf(
     dir,
     [...new Set(relPaths.map(path => join(path)))].filter(

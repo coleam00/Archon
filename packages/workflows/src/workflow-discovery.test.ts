@@ -318,6 +318,45 @@ nodes:
       );
     });
 
+    it('reads workflow folders one group folder deep, with their own resources (#7302)', async () => {
+      const pack = join(testDir, '.archon', 'workflows', 'team-kit');
+      const main = join(pack, 'flows', 'main');
+      const step = join(pack, 'steps', 'a');
+      await mkdir(join(main, 'scripts'), { recursive: true });
+      await mkdir(join(step, 'commands'), { recursive: true });
+      await mkdir(join(pack, '.shared', 'scripts'), { recursive: true });
+      await writeFile(
+        join(main, 'main.yaml'),
+        `name: main\ndescription: main\nnodes:\n  - id: prep\n    script: prepare\n    runtime: bun\n  - id: a\n    include: step-a\n    depends_on: [prep]\n`
+      );
+      await writeFile(join(main, 'scripts', 'prepare.ts'), 'console.log("prepare");\n');
+      await writeFile(
+        join(step, 'a.yaml'),
+        `name: step-a\ndescription: step\nnodes:\n  - id: assemble\n    script: assemble\n    runtime: bun\n  - id: run\n    command: inspect\n    depends_on: [assemble]\n`
+      );
+      await writeFile(join(step, 'commands', 'inspect.md'), 'Grouped step prompt.');
+      await writeFile(join(pack, '.shared', 'scripts', 'assemble.ts'), 'console.log("shared");\n');
+
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.errors).toEqual([]);
+      const workflow = result.workflows.find(entry => entry.workflow.name === 'main')?.workflow;
+      const node = (id: string) => workflow?.nodes.find(candidate => candidate.id === id);
+      expect(inlinePrompt(node('a__run'))).toBe('Grouped step prompt.');
+      const prep = (node('prep') as { script: string }).script;
+      const assemble = (node('a__assemble') as { script: string }).script;
+      expect(parsePackagedResourceReference(assemble)).toEqual({
+        owner: { source: 'project', pack: 'team-kit', workflow: 'steps/a' },
+        name: 'assemble',
+      });
+      const scripts = await discoverScriptsForCwd(testDir);
+      expect(scripts.get(prep)?.path).toBe(
+        join(main, 'scripts', 'prepare.ts').replaceAll('\\', '/')
+      );
+      expect(scripts.get(assemble)?.path).toBe(
+        join(pack, '.shared', 'scripts', 'assemble.ts').replaceAll('\\', '/')
+      );
+    });
+
     it('resolves an included workflow command from its own package before compiling it', async () => {
       const parentDir = join(testDir, '.archon', 'workflows', 'product', 'parent');
       const blockDir = join(testDir, '.archon', 'workflows', 'shared', 'review-block');
@@ -1072,8 +1111,8 @@ nodes:
       expect(entry?.source).toBe('global');
     });
 
-    it('does NOT descend past the fixed pack/workflow boundary', async () => {
-      const nestedDir = join(homeDir, 'workflows', 'a', 'b', 'c');
+    it('does NOT descend past a pack group folder', async () => {
+      const nestedDir = join(homeDir, 'workflows', 'a', 'b', 'c', 'd');
       await mkdir(nestedDir, { recursive: true });
       await writeFile(
         join(nestedDir, 'too-deep.yaml'),
