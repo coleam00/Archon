@@ -21,10 +21,13 @@ import type { InitializeResponse } from '../codex/protocol/InitializeResponse';
 import type { ServerNotification } from '../codex/protocol/ServerNotification';
 import type { CodexErrorInfo } from '../codex/protocol/v2/CodexErrorInfo';
 import type { ConfigReadResponse } from '../codex/protocol/v2/ConfigReadResponse';
-import type { ListMcpServerStatusResponse } from '../codex/protocol/v2/ListMcpServerStatusResponse';
-import type { McpServerStatus } from '../codex/protocol/v2/McpServerStatus';
-import type { Model } from '../codex/protocol/v2/Model';
-import type { ModelListResponse } from '../codex/protocol/v2/ModelListResponse';
+import {
+  fakeModel,
+  mcpServerStatus,
+  pageOf,
+  type FakeModel,
+  type ServerStatus,
+} from './codex-app-server-lists';
 import type { PluginInstalledResponse } from '../codex/protocol/v2/PluginInstalledResponse';
 import type { PluginReadResponse } from '../codex/protocol/v2/PluginReadResponse';
 import type { PluginSummary } from '../codex/protocol/v2/PluginSummary';
@@ -102,13 +105,6 @@ export interface FakeTurnScript {
   /** `model/list` pages, in order (default: one empty page). */
   modelPages?: FakeModel[][];
 }
-
-/** The `model/list` fields a test sets; the rest are filled in. */
-export type FakeModel = Pick<Model, 'model' | 'displayName'> & { efforts?: string[] };
-
-/** The `mcpServerStatus/list` fields a test sets; the rest are filled in. */
-export type ServerStatus = Pick<McpServerStatus, 'name' | 'pluginId' | 'runtimeStatus'> &
-  Partial<Pick<McpServerStatus, 'toolsError'>>;
 
 export interface FakeRequest {
   method: string;
@@ -340,19 +336,12 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           send({ id, result: pluginReadResponse(pluginName, servers) });
           break;
         }
-        case 'mcpServerStatus/list': {
-          const pages = turn.mcpStatusPages ?? [[]];
-          const { cursor } = params as { cursor?: string | null };
-          const index = cursor ? Number(cursor) : 0;
-          send({ id, result: mcpStatusResponse(pages, index) });
+        case 'mcpServerStatus/list':
+          send({ id, result: pageOf(turn.mcpStatusPages, params, mcpServerStatus) });
           break;
-        }
-        case 'model/list': {
-          const pages = turn.modelPages ?? [[]];
-          const { cursor } = params as { cursor?: string | null };
-          send({ id, result: modelListResponse(pages, cursor ? Number(cursor) : 0) });
+        case 'model/list':
+          send({ id, result: pageOf(turn.modelPages, params, fakeModel) });
           break;
-        }
         default:
           // What Codex answers for a method it does not serve. The fake serves only what
           // the provider sends, so a new request fails the test until it is scripted here.
@@ -585,53 +574,6 @@ function pluginReadResponse(name: string, mcpServers: string[]): PluginReadRespo
       mcpServers,
       scheduledTasks: null,
     },
-  };
-}
-
-function mcpStatusResponse(pages: ServerStatus[][], index: number): ListMcpServerStatusResponse {
-  return {
-    data: (pages[index] ?? []).map(server => ({
-      ...server,
-      httpOrigin: null,
-      serverInfo: null,
-      serverCapabilities: null,
-      tools: {},
-      toolListMeta: null,
-      toolsError: server.toolsError ?? null,
-      resources: [],
-      resourceTemplates: [],
-      authStatus: 'unsupported',
-    })),
-    nextCursor: index + 1 < pages.length ? String(index + 1) : null,
-  };
-}
-
-function modelListResponse(pages: FakeModel[][], index: number): ModelListResponse {
-  return {
-    data: (pages[index] ?? []).map(({ efforts = [], ...model }) => ({
-      ...model,
-      id: model.model,
-      upgrade: null,
-      upgradeInfo: null,
-      availabilityNux: null,
-      description: '',
-      modelSpecialty: null,
-      hidden: false,
-      supportedReasoningEfforts: efforts.map(reasoningEffort => ({
-        reasoningEffort,
-        description: '',
-      })),
-      defaultReasoningEffort: efforts[0] ?? 'medium',
-      inputModalities: [],
-      supportsPersonality: false,
-      multiAgentVersion: null,
-      additionalSpeedTiers: [],
-      serviceTiers: [],
-      defaultServiceTier: null,
-      availableAccessPrograms: null,
-      isDefault: false,
-    })),
-    nextCursor: index + 1 < pages.length ? String(index + 1) : null,
   };
 }
 

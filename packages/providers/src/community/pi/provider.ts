@@ -27,7 +27,7 @@ import {
   resolvePiModel,
   resolvePiTurnAuth,
 } from './auth';
-import { PI_PROVIDER_ENV_VARS } from './pi-vendor-map.generated';
+import { listPiRuntimeModels } from './model-list';
 import { createRequestModelRuntime } from './request-auth';
 import { ensurePiOAuthFlowsRegistered, ensurePiPackageDirShim } from './sdk-setup';
 import { streamPiTurn } from './turn';
@@ -113,60 +113,7 @@ export class PiProvider implements IAgentProvider {
         undefined
       );
       try {
-        // Offline: listing restores the saved catalog and fetches nothing. A saved catalog
-        // Pi cannot read is reported here and nowhere else.
-        const { errors } = await runtime.refresh({ allowNetwork: false, signal });
-        if (errors.size > 0) {
-          // An unreadable models-store.json fails every backend with the same message.
-          const backendsByMessage = new Map<string, string[]>();
-          for (const [backend, error] of errors)
-            backendsByMessage.set(error.message, [
-              ...(backendsByMessage.get(error.message) ?? []),
-              backend,
-            ]);
-          throw new Error(
-            `Pi could not load its saved model catalog: ${[...backendsByMessage]
-              .map(([message, backends]) =>
-                backends.length === 1
-                  ? `${backends[0]}: ${message}`
-                  : `${message} (${backends.length} providers)`
-              )
-              .join('; ')}`
-          );
-        }
-        // A turn's env key overrides Pi's stored login; the install listing sees the same
-        // keys. A delivered credential is authoritative, so no env key overrides it.
-        if (!delivered)
-          for (const backend of Object.keys(PI_PROVIDER_ENV_VARS))
-            await applyPiEnvOverride(runtime, backend, authEnv, false);
-        const available = await runtime.getAvailable(undefined, { signal });
-        // Pi records a catalog it could not load (models.json, provider composition, an
-        // availability check) here rather than throwing, and leaves the list short or empty.
-        const catalogError = runtime.getError();
-        if (catalogError) throw new Error(catalogError);
-        const models = delivered
-          ? available.filter(model => delivered.entries[model.provider])
-          : available;
-        if (delivered) {
-          const rejected = Object.keys(delivered.entries).filter(
-            backend =>
-              runtime.getModels(backend).length > 0 &&
-              !models.some(model => model.provider === backend)
-          );
-          if (rejected.length > 0)
-            throw new Error(
-              `Pi does not accept the connected credential for ${rejected.join(', ')}.`
-            );
-        }
-        if (!delivered && models.length === 0) return { state: 'not_connected' };
-        return {
-          state: 'models',
-          models: models.map(model => ({
-            id: `${model.provider}/${model.id}`,
-            label: model.name,
-            ...(model.reasoning ? { reasoningLevels: getSupportedThinkingLevels(model) } : {}),
-          })),
-        };
+        return await listPiRuntimeModels(runtime, authEnv, getSupportedThinkingLevels, signal);
       } finally {
         release();
       }

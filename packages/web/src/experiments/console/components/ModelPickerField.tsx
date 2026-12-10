@@ -4,6 +4,7 @@ import {
   curatedOptionsForAgent,
   filterModelOptions,
   findPiModel,
+  listedModels,
   modelPickerShape,
   piDisconnectedBackendHint,
   piModelHint,
@@ -107,7 +108,7 @@ function ModelCombobox({
 
   // Suggestions per shape; the field's text doubles as the search query.
   const backends = shape === 'pi' ? usablePiBackends(agents) : null;
-  const piModels = piCatalog?.state === 'models' ? piCatalog.models : undefined;
+  const piModels = listedModels(piCatalog);
   const pi =
     shape === 'pi' ? piModelOptions(piModels, value, backends, showAll, PI_SUGGESTION_LIMIT) : null;
   const options =

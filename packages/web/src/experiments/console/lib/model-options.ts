@@ -8,7 +8,12 @@
  * All functions are side-effect free so they stay unit-testable without DOM
  * rendering — the console's testing pattern for panel logic (lib/agent-status.ts).
  */
-import type { AgentCredentials, ProviderInfo, ProviderModel } from '../skills';
+import type {
+  AgentCredentials,
+  ProviderInfo,
+  ProviderModel,
+  ProviderModelCatalog,
+} from '../skills';
 
 /** One suggestion in a model picker dropdown. */
 export interface ModelOption {
@@ -124,6 +129,13 @@ export function usablePiBackends(
   const credentials = agents?.find(a => a.id === 'pi')?.credentials;
   if (credentials === undefined || credentials.length === 0) return null;
   return new Set(credentials.filter(c => c.usable).map(c => c.vendor));
+}
+
+/** The models a listing reported; undefined while it loads or when it listed none. */
+export function listedModels(
+  catalog: ProviderModelCatalog | undefined
+): readonly ProviderModel[] | undefined {
+  return catalog?.state === 'models' ? catalog.models : undefined;
 }
 
 /** The reasoning levels a Pi model supports, as a hint; undefined when it reports none. */

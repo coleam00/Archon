@@ -5,6 +5,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { HttpError } from '../lib/http';
 import { modelCountByBackend } from '../lib/agent-status';
+import { listedModels } from '../lib/model-options';
 import { SettingsSection } from './SettingsSection';
 import { AgentCredentialCard } from './AgentCredentialCard';
 
@@ -47,9 +48,7 @@ export function AgentsPanel(): ReactElement | null {
     );
   }
 
-  const piModelCounts = modelCountByBackend(
-    piCatalog?.state === 'models' ? piCatalog.models : undefined
-  );
+  const piModelCounts = modelCountByBackend(listedModels(piCatalog));
   // Defensive: a server predating the #1958 grouped API can 200 without
   // `agents`. The skew window is narrow (web dist ships with the server) but
   // the failure mode would be an opaque crash instead of an empty panel (I2).
