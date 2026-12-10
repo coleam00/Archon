@@ -1524,8 +1524,12 @@ function replaceEnv(next: NodeJS.ProcessEnv): void {
 }
 
 test('after the install env file rotates, the next run the wake job resumes gets the new credential, as a CLI start does', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'archon-wake-env-change-'));
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'archon-wake-env-change-')));
   const saved = { ...process.env };
+  // The installed job runs its watch in the install home, so the repo-scope env file it loads
+  // is the home's own, never one beside the test runner.
+  const savedCwd = process.cwd();
+  process.chdir(home);
   /** Every diagnostic line: the logger's, stderr's and the console's. */
   const diagnostics: string[] = [];
   const previousSink = setLogSink(line => void diagnostics.push(line));
@@ -1587,7 +1591,7 @@ test('after the install env file rotates, the next run the wake job resumes gets
     const watcher = (): Promise<number> =>
       withoutSleeps(async () => {
         replaceEnv(inherited);
-        await loadCliEnv(process.cwd());
+        await loadCliEnv(home);
         return workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
       });
 
@@ -1605,13 +1609,14 @@ test('after the install env file rotates, the next run the wake job resumes gets
     expect(received).toEqual(['old-token-value', 'new-token-value']);
     // A CLI start from the same inherited env and install file resolves the same token.
     const cli: NodeJS.ProcessEnv = { ...inherited };
-    await loadCliEnv(process.cwd(), { env: cli });
+    await loadCliEnv(home, { env: cli });
     expect(cli.CLAUDE_CODE_OAUTH_TOKEN).toBe('new-token-value');
 
     const written = JSON.stringify(output) + diagnostics.join('\n');
     for (const value of ['old-token-value', 'new-token-value', 'stale-inherited-value'])
       expect(written).not.toContain(value);
   } finally {
+    process.chdir(savedCwd);
     replaceEnv(saved);
     setLogSink(previousSink);
     stderr.mockRestore();
