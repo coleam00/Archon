@@ -21,6 +21,11 @@ export const chatRunEventSchema = z.discriminatedUnion('type', [
     runId: id,
     conversationId: id,
     workflowName: id,
+    /**
+     * The `messageId` of the inbound message that started the run, when the plugin sent one
+     * and this host process handled the start. Absent for a run started anywhere else.
+     */
+    triggerMessageId: id.optional(),
   }),
   z.object({
     type: z.literal('node_state'),

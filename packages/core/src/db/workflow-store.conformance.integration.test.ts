@@ -22,6 +22,7 @@ import { describeSqlItemAskStartConformance } from './item-ask-starts.conformanc
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
+import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
@@ -78,6 +79,7 @@ describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
+describeSqlUsageHistoryConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);

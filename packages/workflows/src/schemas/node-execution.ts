@@ -187,6 +187,12 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     failureKind: nodeFailureKindSchema.optional(),
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
+    /**
+     * The provider that reported `providerFailure`, recorded by a loop group, which forwards a
+     * body node's failure and is bound to no provider itself. A node bound to a provider names
+     * it in its binding instead.
+     */
+    failureProvider: z.string().optional(),
     /** Numeric exit code from the subprocess, when one was available. Absent for spawn failures, timeouts, and cancellations. */
     exitCode: z.number().optional(),
   }),

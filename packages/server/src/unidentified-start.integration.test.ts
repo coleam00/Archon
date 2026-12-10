@@ -5,6 +5,7 @@
  * store's and what was written is what the store holds.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { RunTriggers } from './chat-host/run-triggers';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -102,7 +103,8 @@ beforeEach(async () => {
     parseAllowlist(undefined),
     platform,
     lock,
-    new Map([[descriptor.id, platform]])
+    new Map([[descriptor.id, platform]]),
+    new RunTriggers()
   );
 });
 
@@ -126,10 +128,16 @@ async function runsAfter(text: string, platformUserId: string, conversationId = 
   await new Promise<void>(resolve => {
     void lock.acquireLock(conversationId, async () => resolve());
   });
-  const { rows } = await getDatabase().query<{ status: string; user_id: string | null }>(
-    'SELECT status, user_id FROM remote_agent_workflow_runs'
-  );
-  return [...rows];
+  // A run the turn started settles detached, after the turn.
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const { rows } = await getDatabase().query<{ status: string; user_id: string | null }>(
+      'SELECT status, user_id FROM remote_agent_workflow_runs'
+    );
+    if (rows.every(row => !['pending', 'running'].includes(row.status)) || Date.now() > deadline)
+      return [...rows];
+    await Bun.sleep(25);
+  }
 }
 
 test('a message is refused when its sender cannot be looked up, and nothing is created', async () => {

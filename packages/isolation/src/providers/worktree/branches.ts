@@ -9,6 +9,7 @@ import {
   execFileAsync,
   fetchWithRetry,
   inspectRemoteBranch,
+  landingBranchRef,
   listWorktrees,
   syncWorkspace,
   toBranchName,
@@ -408,7 +409,7 @@ async function checkOutNewBranch(
   const startPoint =
     fromBranch ??
     startCommit?.commit ??
-    (remote.kind === 'remote' ? `${remote.name}/${baseBranch}` : `refs/heads/${baseBranch}`);
+    landingBranchRef(remote.kind === 'remote' ? remote.name : null, baseBranch);
 
   const localExists = await localBranchExists(repoPath, branchName);
   const remoteExists =

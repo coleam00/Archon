@@ -7,9 +7,9 @@ import {
 } from '@archon/provider-contract';
 import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
+  decodeEventData,
   readDeferredNodeUsageEvent,
   readNodeRecordEvent,
-  readNodeRowData,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
 import {
@@ -24,18 +24,11 @@ import {
   type NodeInvocation,
 } from './schemas/node-execution';
 import { attemptSpend } from './run-budget';
-import { NODE_STATE_EVENT_TYPES, type DagResumeSnapshot } from './store';
+import { NODE_STATE_EVENT_TYPES, type DagResumeSnapshot, type DagUsageEventRow } from './store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('workflow.dag-usage-fold'));
-}
-
-/** A persisted workflow event row, as the store returns it. */
-export interface DagUsageEventRow {
-  step_name?: string | null;
-  event_type: string;
-  data?: string | Record<string, unknown>;
 }
 
 /** A row that names its node. */
@@ -72,6 +65,8 @@ export interface DagUsageFold {
   readonly opaqueChildUsagePaths: Map<string, Set<string>>;
   readonly unattributedChildUsagePaths: Set<string>;
   readonly latestNodeKindByPath: Map<string, NodeDescriptor['kind']>;
+  /** Usage rows the fold could not read, in row order. Any one marks cost partial. */
+  readonly unreadable: { path?: string }[];
 }
 
 export function newDagUsageFold(runId: string): DagUsageFold {
@@ -84,6 +79,7 @@ export function newDagUsageFold(runId: string): DagUsageFold {
     opaqueChildUsagePaths: new Map(),
     unattributedChildUsagePaths: new Set(),
     latestNodeKindByPath: new Map(),
+    unreadable: [],
   };
 }
 
@@ -154,7 +150,7 @@ function recordObservation(fold: DagUsageFold, evidence: DagUsageObservation): v
   else fold.latestNodeKindByPath.set(evidence.path, evidence.nodeKind);
 }
 
-export function foldDagUsageRecord(
+function foldDagUsageRecord(
   fold: DagUsageFold,
   row: DagUsageRow,
   record: ReadNodeRecordEvent
@@ -174,21 +170,83 @@ export function foldDagUsageRecord(
   foldNodeUsage(fold, row, record, evidence);
 }
 
-export function foldDagUsage(rows: readonly DagUsageEventRow[], runId: string): DagUsageFold {
+export type UsageRowRead =
+  | { readable: true; record?: ReadNodeRecordEvent }
+  | { readable: false; failure: 'not_json' | 'invalid'; error: unknown };
+
+/**
+ * Read one usage row (a node state row or a deferred-usage row) and fold its usage. This is the
+ * one place that decides a usage row is unreadable: it records the row's path on
+ * `fold.unreadable`, which marks cost partial, and warns once. Any other row is ignored.
+ *
+ * `failure` says which step failed: `not_json` when the data does not parse
+ * (`decodeEventData`), `invalid` when the decoded data is not a record or fails the record
+ * check. A caller that owns run state may treat them apart.
+ */
+export function foldUsageRow(fold: DagUsageFold, row: DagUsageRow): UsageRowRead {
+  const deferred = row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE;
+  if (!deferred && !NODE_STATE_EVENT_TYPES.some(type => type === row.event_type)) {
+    return { readable: true };
+  }
+  const decoded = decodeEventData(row.data);
+  if (!decoded.readable) {
+    return unreadableRow(
+      fold,
+      row,
+      decoded.failure === 'not_json' ? 'not_json' : 'invalid',
+      decoded.error
+    );
+  }
+  const envelope = { workflow_run_id: fold.runId, ...row, data: decoded.data };
+  // Only the record readers sit inside the catch: a throw from folding a record that read is a
+  // defect in this file, not an unreadable row.
+  if (deferred) {
+    let usage: ReturnType<typeof readDeferredNodeUsageEvent>;
+    try {
+      usage = readDeferredNodeUsageEvent(envelope);
+    } catch (error) {
+      return unreadableRow(fold, row, 'invalid', error);
+    }
+    foldDeferredUsage(fold, row, usage);
+    return { readable: true };
+  }
+  let record: ReadNodeRecordEvent | undefined;
+  try {
+    record = readNodeRecordEvent(envelope);
+  } catch (error) {
+    return unreadableRow(fold, row, 'invalid', error);
+  }
+  if (record === undefined) return { readable: true };
+  foldDagUsageRecord(fold, row, record);
+  return { readable: true, record };
+}
+
+function unreadableRow(
+  fold: DagUsageFold,
+  row: DagUsageRow,
+  failure: 'not_json' | 'invalid',
+  error: unknown
+): UsageRowRead {
+  fold.unreadable.push({ path: row.step_name });
+  // Only the error's name: a parse or validation message can quote the row's text, which may be
+  // a user's. The path locates the row; a caller that refuses resume keeps the error as a cause.
+  getLog().warn(
+    {
+      errorName: error instanceof Error ? error.name : typeof error,
+      runId: fold.runId,
+      path: row.step_name,
+    },
+    'workflow.usage_record_unreadable'
+  );
+  return { readable: false, failure, error };
+}
+
+/** Fold a run's usage rows in order. A row that names no node is unreadable, with no path. */
+export function foldUsageHistory(rows: readonly DagUsageEventRow[], runId: string): DagUsageFold {
   const fold = newDagUsageFold(runId);
   for (const row of rows) {
-    if (!row.step_name) continue;
-    const usageRow = { ...row, step_name: row.step_name };
-    if (row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE) {
-      foldDeferredUsage(fold, usageRow);
-    } else if (NODE_STATE_EVENT_TYPES.some(type => type === row.event_type)) {
-      // The resume snapshot skips a node row whose data is not JSON, with a warning, and
-      // keeps the rows after it. This entry point does the same.
-      const data = readNodeRowData(runId, usageRow);
-      if (data === undefined) continue;
-      const record = readNodeRecordEvent({ workflow_run_id: runId, ...usageRow, data });
-      if (record !== undefined) foldDagUsageRecord(fold, usageRow, record);
-    }
+    if (row.step_name) foldUsageRow(fold, { ...row, step_name: row.step_name });
+    else fold.unreadable.push({});
   }
   return fold;
 }
@@ -316,15 +374,11 @@ function addUsage(
   }
 }
 
-export function foldDeferredUsage(fold: DagUsageFold, row: DagUsageRow): void {
-  let usage: ReturnType<typeof readDeferredNodeUsageEvent>;
-  try {
-    usage = readDeferredNodeUsageEvent({ workflow_run_id: fold.runId, ...row, data: row.data });
-  } catch (parseErr) {
-    throw new Error(`Invalid deferred usage record for '${row.step_name}' in run ${fold.runId}`, {
-      cause: parseErr,
-    });
-  }
+function foldDeferredUsage(
+  fold: DagUsageFold,
+  row: DagUsageRow,
+  usage: ReturnType<typeof readDeferredNodeUsageEvent>
+): void {
   if (!usage || nodeCostScope(usage.data) === 'total') return;
   const evidence = projectDeferredUsageObservation(fold, usage);
   recordObservation(fold, evidence);
@@ -553,6 +607,7 @@ export function countedUsage(
           )
         ),
     costUsd: sumReportedCost(counted),
-    costPartial: counted.some(contribution => contribution.costPartial),
+    costPartial:
+      fold.unreadable.length > 0 || counted.some(contribution => contribution.costPartial),
   };
 }

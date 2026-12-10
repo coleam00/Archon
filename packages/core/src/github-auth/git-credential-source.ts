@@ -1,0 +1,222 @@
+/**
+ * The git credential source: a loopback-only HTTP listener that hands a run's git and `gh`
+ * (`git-credential-archon.sh`, `gh-archon.sh`) GitHub App tokens.
+ *
+ * Hands out installation tokens only to a caller that presents a credential (see
+ * `run-git-credential-binding.ts`), and only for a repository that caller's project reaches:
+ * the engine reaches the requested repository's own project, a run its project's (a
+ * repository project's own repository and listed reach, a folder project's listed reach),
+ * and a run's credential stops working when the run ends. This binds requests, it does not
+ * isolate same-user processes.
+ *
+ * SECURITY: the source binds 127.0.0.1 itself, on a port the OS chooses, so no deployment
+ * setting (HOST, a reverse proxy, a published container port) can expose it. Processes find
+ * it through `ARCHON_GIT_CREDENTIAL_PORT`, which only the process that started it publishes.
+ */
+import { z } from 'zod';
+import { createLogger } from '@archon/paths';
+import { parseOwnerRepo } from '@archon/paths/archon-paths';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { type GitHubHost, resolveGitHubHost } from '@archon/git';
+import { githubAppProject } from '@archon/workflows/run-credential-env';
+import {
+  type GitHubTokenProject,
+  ENGINE_GIT_CREDENTIAL_HOLDER,
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_HASH_METADATA_KEY,
+  formatGitCredential,
+  gitCredentialMatches,
+  hashGitCredentialSecret,
+  newGitCredential,
+  parseGitCredential,
+} from '@archon/workflows/run-git-credential-binding';
+import { getCodebase } from '../db/codebases';
+import { getWorkflowRun } from '../db/workflow-run-reads';
+import { installCredentialHelperScript } from './credential-helper-install';
+import { OutsideTokenReachError } from './errors';
+import type { IGitHubAppAuthProvider } from './types';
+
+let cachedLog: ReturnType<typeof createLogger> | undefined;
+function getLog(): ReturnType<typeof createLogger> {
+  if (!cachedLog) cachedLog = createLogger('github-auth.git-credential-source');
+  return cachedLog;
+}
+
+/** What git asks about (protocol, host, path), plus the caller's credential. */
+const gitCredentialRequestSchema = z.object({
+  protocol: z.string(),
+  host: z.string(),
+  path: z.string().optional(),
+  credential: z.string().optional(),
+});
+
+/** What the source needs to know about a run that presents a credential. */
+export interface GitCredentialRun {
+  status: string;
+  metadata: Record<string, unknown>;
+  /** The run's GitHub project (`githubAppProject`), or null when it has none. */
+  project: GitHubTokenProject | null;
+}
+
+export interface GitCredentialHandlerDeps {
+  getProjectToken: IGitHubAppAuthProvider['getProjectToken'];
+  /** The only GitHub host the source answers for. */
+  github: GitHubHost;
+  /** The run with this id, or null when there is none. */
+  readRun(runId: string): Promise<GitCredentialRun | null>;
+  /** Hash of the engine credential published by `startGitCredentialSource`. */
+  engineCredentialHash: string;
+}
+
+type GitHubRepository = { owner: string; repo: string };
+
+const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A run may use its credential only while it runs. Its hash is written only then, so a run
+ * back in `pending` on its way to a resume still holds the previous attempt's hash, which
+ * must not keep serving that attempt's leftover processes.
+ */
+const CREDENTIAL_RUN_STATUSES = new Set(['running']);
+
+/** Parse the git credential path using the same identity rules as URL registration. */
+export function parseGitCredentialPath(pathStr: string): GitHubRepository | null {
+  return parseOwnerRepo(pathStr.endsWith('.git') ? pathStr.slice(0, -4) : pathStr);
+}
+
+/**
+ * The project whose token reach a credential's holder has, or why it has none: the engine
+ * reaches the requested repository's own project, a run its own project while it runs.
+ */
+async function credentialProject(
+  credential: ReturnType<typeof parseGitCredential>,
+  requested: GitHubRepository,
+  deps: GitCredentialHandlerDeps
+): Promise<{ project: GitHubTokenProject } | { refused: string }> {
+  if (!credential) return { refused: 'no_credential' };
+  if (credential.holder === ENGINE_GIT_CREDENTIAL_HOLDER)
+    return gitCredentialMatches(credential.secret, deps.engineCredentialHash)
+      ? { project: { kind: 'repository', ...requested } }
+      : { refused: 'wrong_secret' };
+  // Run ids are UUIDs; anything else names no run and must not reach a uuid column.
+  if (!RUN_ID_PATTERN.test(credential.holder)) return { refused: 'unknown_run' };
+  const run = await deps.readRun(credential.holder);
+  const hash = run?.metadata[GIT_CREDENTIAL_HASH_METADATA_KEY];
+  if (!run || typeof hash !== 'string') return { refused: 'unknown_run' };
+  if (!gitCredentialMatches(credential.secret, hash)) return { refused: 'wrong_secret' };
+  if (!CREDENTIAL_RUN_STATUSES.has(run.status)) return { refused: 'run_ended' };
+  return run.project ? { project: run.project } : { refused: 'no_github_project' };
+}
+
+/** Answer 403, logging who asked for what and why; never the credential. */
+function refuse(reason: string, requested: GitHubRepository, holder: string | undefined): Response {
+  // Only a holder Archon could have issued is logged: anything else may be a mistyped secret.
+  const named =
+    holder === ENGINE_GIT_CREDENTIAL_HOLDER || (holder && RUN_ID_PATTERN.test(holder))
+      ? holder
+      : undefined;
+  getLog().warn(
+    { reason, holder: named, requested: `${requested.owner}/${requested.repo}` },
+    'git_credential.refused'
+  );
+  return Response.json({ error: 'credential refused' }, { status: 403 });
+}
+
+/** The source's request handler: `POST /git-credential`, anything else 404. */
+export function createGitCredentialHandler(
+  deps: GitCredentialHandlerDeps
+): (req: Request) => Promise<Response> {
+  return async req => {
+    if (req.method !== 'POST' || new URL(req.url).pathname !== '/git-credential') {
+      return new Response(null, { status: 404 });
+    }
+    try {
+      const raw: unknown = await req.json().catch(() => null);
+      const parseResult = gitCredentialRequestSchema.safeParse(raw);
+      // A token goes only to the configured GitHub host, over its scheme and port.
+      if (
+        !parseResult.success ||
+        `${parseResult.data.protocol}://${parseResult.data.host}`.toLowerCase() !==
+          deps.github.webUrl
+      ) {
+        return Response.json({ error: 'unsupported host' }, { status: 400 });
+      }
+      const requested = parseGitCredentialPath(parseResult.data.path ?? '');
+      if (!requested) {
+        return Response.json({ error: 'unparseable path' }, { status: 400 });
+      }
+      const credential = parseGitCredential(parseResult.data.credential ?? '');
+      const holder = await credentialProject(credential, requested, deps);
+      if ('refused' in holder) return refuse(holder.refused, requested, credential?.holder);
+      try {
+        return Response.json({ token: await deps.getProjectToken(holder.project, requested) });
+      } catch (err) {
+        if (err instanceof OutsideTokenReachError)
+          return refuse('outside_reach', requested, credential?.holder);
+        throw err;
+      }
+    } catch (err) {
+      // ERROR (not WARN): this is a live credential-vending failure. If we
+      // can't issue a token, every workflow `git push` and `gh` call against
+      // that repo will start failing — operators need this surfaced loudly.
+      getLog().error({ err }, 'git_credential.resolve_failed');
+      return Response.json({ error: 'resolution failed' }, { status: 500 });
+    }
+  };
+}
+
+/** A run as the source checks it: its status, metadata and GitHub project. */
+async function readGitCredentialRun(runId: string): Promise<GitCredentialRun | null> {
+  const run = await getWorkflowRun(runId);
+  if (!run) return null;
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  let project: GitCredentialRun['project'] = null;
+  if (codebase) {
+    try {
+      project = githubAppProject(codebase);
+    } catch (err) {
+      // The remote is on the GitHub host but names no owner/repo, so the run has no project
+      // to reach. The error never carries the remote, which may embed a credential.
+      getLog().warn({ err, runId, codebaseId: codebase.id }, 'git_credential.project_unreadable');
+    }
+  }
+  return { status: run.status, metadata: run.metadata, project };
+}
+
+export interface GitCredentialSource {
+  port: number;
+  stop(): void;
+}
+
+/**
+ * Start this process's git credential source and publish it to the processes it starts:
+ * install the helper script, mint the engine credential (new at each start, its hash kept
+ * only in memory, its value in `ARCHON_GIT_CREDENTIAL` for this process's own git; a run
+ * replaces it with its own in `run-credential-env.ts`), bind 127.0.0.1 on an OS-chosen port
+ * and publish that port in `ARCHON_GIT_CREDENTIAL_PORT`.
+ */
+export function startGitCredentialSource(
+  provider: Pick<IGitHubAppAuthProvider, 'getProjectToken'>
+): GitCredentialSource {
+  installCredentialHelperScript();
+  const engine = newGitCredential(ENGINE_GIT_CREDENTIAL_HOLDER);
+  const handler = createGitCredentialHandler({
+    getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
+    github: resolveGitHubHost(),
+    readRun: readGitCredentialRun,
+    engineCredentialHash: hashGitCredentialSecret(engine.secret),
+  });
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: handler });
+  const { port } = server;
+  // Bun reports no port only for a unix socket, which this source never binds.
+  if (port === undefined) throw new Error('Git credential source is listening without a TCP port');
+  process.env[GIT_CREDENTIAL_ENV_KEY] = formatGitCredential(engine);
+  process.env[GIT_CREDENTIAL_PORT_ENV] = String(port);
+  getLog().info({ port }, 'git_credential.source_listening');
+  return {
+    port,
+    stop: (): void => {
+      void server.stop(true);
+    },
+  };
+}

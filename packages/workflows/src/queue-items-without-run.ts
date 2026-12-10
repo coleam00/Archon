@@ -28,6 +28,7 @@ import {
   refusedStartRef,
   stoppedItemRef,
   unreadableStartRef,
+  usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
 import { refusalText } from './attention-text';
@@ -588,6 +589,54 @@ export async function unreadableStartItems(
         hostId: start.hostId,
         behind: start.behind,
       },
+    });
+  }
+  return items;
+}
+
+/** The store reads a usage-limited start's queue item needs. */
+export type UsageLimitedStartItemStore = Pick<
+  IWorkflowStore,
+  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority' | 'getCodebase'
+>;
+
+/**
+ * The queued starts a provider's usage limit holds (`listUsageLimitedStarts`), as queue items,
+ * for `AttentionQueueSource.itemsWithoutRun`: each names its request, the provider, the reset
+ * and the paused run that waits for it. On its item, and in that item's project, when its item
+ * reads; otherwise in the project of the codebase its launch runs in, as a project's own view
+ * lists it.
+ */
+export async function usageLimitedStartItems(
+  store: UsageLimitedStartItemStore
+): Promise<Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[]> {
+  const items: Extract<AttentionQueueItem, { kind: 'usage_limited_start' }>[] = [];
+  for (const start of await store.listUsageLimitedStarts()) {
+    const { item, priority } = await queueItemOf(store, start.itemId);
+    const codebase = item === null ? await store.getCodebase(start.codebaseId) : null;
+    items.push({
+      kind: 'usage_limited_start',
+      ref: usageLimitedStartRef(start.requestId),
+      project:
+        item !== null
+          ? projectRef(item.projectKey, null)
+          : codebase === null
+            ? null
+            : projectRef(projectKeyForCodebase(codebase, codebase.default_cwd), codebase),
+      ...(item === null ? {} : { item }),
+      priority,
+      revision: 1,
+      labels: {},
+      pausedAt: start.queuedAt,
+      start: {
+        requestId: start.requestId,
+        resource: start.resource,
+        hostId: start.hostId,
+        workflow: start.workflow,
+      },
+      provider: start.usageLimit.provider,
+      resetAt: start.usageLimit.resumeAt,
+      heldBy: start.usageLimit.runId,
     });
   }
   return items;

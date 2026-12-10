@@ -1,14 +1,17 @@
-import { expect, spyOn, test } from 'bun:test';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { sourceForgePlugins } from '@archon/forge/host-plugins';
+import * as connection from '@archon/core/db/connection';
+import * as workflowEvents from '@archon/core/db/workflow-events';
 import { renderHelp } from '../help';
 import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
-import type { dispatchForge, ForgeOperationAudit } from '@archon/forge/dispatch';
+import { dispatchForge, type ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
   contentDigest,
   forgeAuditResponse,
@@ -472,6 +475,158 @@ test('new work-item mutations use file requests and record content-free verified
   }
 });
 
+describe('a merge the forge refused as rate limited', () => {
+  const ref = { repo: { host: 'forge.example', path: 'a/b' }, number: 42 };
+  const retryAt = '2099-01-01T00:00:00.000Z';
+  const node = JSON.stringify({ runId: 'limited-run', path: 'land' });
+  /**
+   * `archon forge pr.merge` against a plugin that refuses the first merge as rate limited.
+   * Without `audit`, the real persistAudit writes through a spied persistWorkflowEvent, so
+   * what the run stores is what is checked; `sleep` records what was stored before it.
+   */
+  async function merge(
+    env: NodeJS.ProcessEnv,
+    notice: (input: {
+      runId: string;
+      node: string | null;
+      text: string;
+    }) => Promise<void> = async input => {
+      notices.push(input);
+    }
+  ) {
+    const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-limit-cli-')));
+    const calls = join(directory, 'calls');
+    const output: unknown[] = [];
+    const stored: { data?: Record<string, unknown> }[] = [];
+    const storedBeforeWait: number[] = [];
+    const noticedBeforeWait: number[] = [];
+    const waits: number[] = [];
+    const persist = spyOn(workflowEvents, 'persistWorkflowEvent').mockImplementation(
+      async event => {
+        stored.push(event as { data?: Record<string, unknown> });
+      }
+    );
+    const close = spyOn(connection, 'closeDatabase').mockImplementation(async () => {});
+    try {
+      const code = await forgeCommand(
+        'pr.merge',
+        { data: JSON.stringify({ ref, method: 'squash', conditions: { head: 'headsha' } }) },
+        {
+          readConfig: async () => ({
+            scanPath: false,
+            plugins: [
+              {
+                plugin: 'mutator',
+                command: process.execPath,
+                args: [
+                  join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts'),
+                  ...['--mode', 'temporary', '--calls', calls, '--fail', '1'],
+                  ...['--kind', 'rate_limited', '--outcome', 'refused', '--retry-at', retryAt],
+                ],
+              },
+            ],
+          }),
+          // The real dispatch, with a clock that puts the reset 30 minutes ahead and no sleep.
+          dispatch: (request, options) =>
+            dispatchForge(request, {
+              ...options,
+              now: () => Date.parse(retryAt) - 30 * 60_000,
+              sleep: async ms => {
+                waits.push(ms);
+                storedBeforeWait.push(stored.length);
+                noticedBeforeWait.push(notices.length);
+              },
+            }),
+          env: { HOME: directory, ARCHON_HOME: directory, ...env },
+          write: async value => {
+            output.push(value);
+          },
+          recordMerge: async () => 'no_item',
+          notice,
+        }
+      );
+      const audits = stored.map(event => event.data ?? {});
+      return {
+        code,
+        output,
+        audits,
+        waits,
+        storedBeforeWait,
+        noticedBeforeWait,
+        calls: callLines(calls),
+      };
+    } finally {
+      persist.mockRestore();
+      close.mockRestore();
+    }
+  }
+  let notices: Record<string, unknown>[] = [];
+  beforeEach(() => {
+    notices = [];
+  });
+  const callLines = (file: string): number =>
+    readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
+
+  test("a node's call is waited out and lands on the resend, with the wait stored first", async () => {
+    const { code, output, audits, waits, storedBeforeWait, noticedBeforeWait, calls } = await merge(
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node }
+    );
+    expect(code).toBe(0);
+    expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
+    expect(calls).toBe(2);
+    expect(waits).toEqual([30 * 60_000 + 2_000]);
+    // The refused attempt, with when it is resent, was stored before the wait began, and the
+    // run was told by a notice, which `workflow status` and the attention stream show.
+    expect(storedBeforeWait).toEqual([1]);
+    expect(noticedBeforeWait).toEqual([1]);
+    expect(notices).toEqual([
+      {
+        runId: 'limited-run',
+        node: 'land',
+        text: 'Waiting on a forge rate limit (pr.merge); archon forge sends it again at 2099-01-01T00:00:02.000Z.',
+        labels: {},
+      },
+    ]);
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({
+      integration: 'forge',
+      operation: 'pr.merge',
+      result: { ok: false, error: { kind: 'rate_limited', retryAt } },
+      limitWait: { until: '2099-01-01T00:00:02.000Z' },
+    });
+    expect(audits[1]).toMatchObject({ operation: 'pr.merge', result: { ok: true } });
+    expect(audits[1].limitWait).toBeUndefined();
+    expect(audits[0].operationId).toBe(audits[1].operationId);
+  });
+
+  test('a wait the run cannot be told of is not taken', async () => {
+    const { code, output, waits, calls } = await merge(
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
+      async () => {
+        throw new Error('Run limited-run has emitted 50 notices');
+      }
+    );
+    expect(code).toBe(1);
+    expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
+  });
+
+  test.each([
+    ['outside a run', { WORKFLOW_ID: '', ARCHON_NODE_EXECUTION: '' }],
+    [
+      "in the engine's own call for a run",
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: '' },
+    ],
+  ])('%s, the refusal is answered at once with its reset', async (_label, env) => {
+    const { code, output, waits, calls } = await merge(env);
+    expect(code).toBe(1);
+    expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
+  });
+});
+
 test('reviews retain bodies in stdout and digest them through the CLI audit boundary', async () => {
   const ref = { repo: { host: 'forge.example', path: 'group/repo' }, number: 42 };
   const auditRecords: unknown[] = [];
@@ -825,11 +980,11 @@ test.skipIf(process.platform === 'win32')(
     const shim = join(root, 'shim');
     const checkout = join(root, 'checkout');
     for (const dir of [home, shim, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(checkout, '.archon', '.env'), 'ARCHON_PORT=3000\n');
+    writeFileSync(join(checkout, '.archon', '.env'), `${GIT_CREDENTIAL_PORT_ENV}=3000\n`);
     const received = join(root, 'received');
     writeFileSync(
       join(shim, 'gh'),
-      `#!/bin/sh\necho "$ARCHON_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
+      `#!/bin/sh\necho "$ARCHON_GIT_CREDENTIAL_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
     );
     chmodSync(join(shim, 'gh'), 0o755);
     // What an App run hands the CLI it spawns: the shim first on PATH, the App markers and
@@ -838,13 +993,13 @@ test.skipIf(process.platform === 'win32')(
       HOME: home,
       ARCHON_HOME: home,
       PATH: shim,
-      ARCHON_PORT: '3090',
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
       ARCHON_GITHUB_APP_REPO: 'acme/archon',
       ARCHON_GITHUB_APP_URL: 'https://github.com',
       GH_TOKEN: 'ghs_installation',
     };
     const trustedEnv = await loadCliEnv(checkout, { env });
-    expect(env.ARCHON_PORT).toBe('3000');
+    expect(env[GIT_CREDENTIAL_PORT_ENV]).toBe('3000');
 
     const output: unknown[] = [];
     const code = await forgeCommand(

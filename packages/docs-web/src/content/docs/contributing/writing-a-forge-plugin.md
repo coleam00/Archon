@@ -18,7 +18,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Which plugin serves a repository | The host matches the remote's `host[:port]` with the hosts your metadata claims and the operator's `forge.hosts`. |
 | Which credential to use | The host reads the variables named in your `token_env`, and passes the value as `ARCHON_FORGE_TOKEN`. If the operator's config sets `token_env` for the plugin or the host, the host reads only that variable; the host's setting wins. |
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
-| Whether to retry | The host repeats a read that fails with `unavailable` or `rate_limited`. It never repeats a write. |
+| Whether to retry | The host repeats a read that fails with `unavailable`. For a workflow node's call it waits out a `rate_limited` call that applied nothing (a read, or a write you report as `refused`) until your `retryAt` and sends it once more. It never repeats any other failed write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
 | Timeouts, audit records and token redaction | The host applies them to every operation. |
 
@@ -571,7 +571,7 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `3 pass` from the tests. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state`, and `runForgeMutationConformance` covers every write. [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
+Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
 
 Add a case for every write you implement and for each outcome it can report.
 

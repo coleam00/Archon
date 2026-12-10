@@ -7,7 +7,7 @@ import {
   findWorktreeByBranchSpy,
   getCanonicalRepoPathSpy,
   getCurrentBranchStrictSpy,
-  getDefaultRemoteSpy,
+  chooseRemoteSpy,
   getGitCheckoutIdentitySpy,
   gitCalls,
   holdSetupLockFromAdd,
@@ -117,7 +117,7 @@ describe('a new checkout', () => {
     expect(env.metadata).toHaveProperty('branchCreated', true);
     expect(env.workingPath).toContain('issue-42');
     expect(env.status).toBe('active');
-    // --no-track, -b and origin/main as start-point
+    // --no-track, -b and the remote-tracking main as start-point
     expect(execSpy).toHaveBeenCalledWith(
       'git',
       expect.arrayContaining([
@@ -129,7 +129,7 @@ describe('a new checkout', () => {
         expect.any(String),
         '-b',
         'archon/issue-42',
-        'origin/main',
+        'refs/remotes/origin/main',
       ]),
       expect.any(Object)
     );
@@ -946,7 +946,7 @@ describe('base branch and remote', () => {
     await withConfig({ baseBranch: git.toBranchName('develop') }).create(issueRequest);
 
     baseSynced('develop');
-    cutFrom('origin/develop');
+    cutFrom('refs/remotes/origin/develop');
   });
 
   test('lets the sync auto-detect the base when nothing names one', async () => {
@@ -961,7 +961,7 @@ describe('base branch and remote', () => {
     await withConfig({}).create({ ...issueRequest, baseBranch: git.toBranchName('develop') });
 
     baseSynced('develop');
-    cutFrom('origin/develop');
+    cutFrom('refs/remotes/origin/develop');
   });
 
   test('returns the base selected by sync rather than the request hint', async () => {
@@ -970,7 +970,7 @@ describe('base branch and remote', () => {
     const env = await withConfig({}).create(issueRequest);
 
     expect(env.resolvedBaseBranch).toBe('detected-release');
-    cutFrom('origin/detected-release');
+    cutFrom('refs/remotes/origin/detected-release');
   });
 
   test('uses configured baseBranch over request baseBranch when both are set', async () => {
@@ -1036,11 +1036,11 @@ describe('base branch and remote', () => {
     await withConfig({ baseBranch: git.toBranchName('main'), remote: 'mar' }).create(issueRequest);
 
     baseSynced('main', 'fetch-only', 'mar');
-    cutFrom('mar/main');
+    cutFrom('refs/remotes/mar/main');
   });
 
   test('auto-detects remote when not configured', async () => {
-    getDefaultRemoteSpy.mockResolvedValue('upstream');
+    chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'upstream' });
 
     await provider.create(issueRequest);
 
@@ -1118,14 +1118,7 @@ describe('base branch and remote', () => {
   });
 
   test('throws actionable error when remote is ambiguous', async () => {
-    getDefaultRemoteSpy.mockResolvedValue(null);
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-      // The remotes getDefaultRemote could not choose between
-      if (args.includes('remote') && !args.includes('get-url')) {
-        return { stdout: 'jan\nfeb\nmar\n', stderr: '' };
-      }
-      return { stdout: '', stderr: '' };
-    });
+    chooseRemoteSpy.mockResolvedValue({ kind: 'ambiguous', remotes: ['jan', 'feb', 'mar'] });
 
     await expect(provider.create(issueRequest)).rejects.toThrow('Cannot determine git remote');
     // No sync attempted from an unknown remote

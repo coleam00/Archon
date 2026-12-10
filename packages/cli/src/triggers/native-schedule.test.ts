@@ -18,6 +18,8 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
+  installedScheduleInterval,
+  replaceNativeSchedule,
   scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
@@ -601,6 +603,9 @@ describe('reading installed jobs back', () => {
       expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL, archonHome, programArguments }),
       ]);
+      expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, scheduler)).toBe(
+        37
+      );
       // A job an older version recorded under another spelling of the home is still listed.
       expect(await listNativeSchedules(`${archonHome}/`, scheduler)).toEqual([
         expect.objectContaining({ label: LABEL }),
@@ -641,7 +646,39 @@ describe('reading installed jobs back', () => {
         programArguments: [...programArguments],
       }),
     ]);
+    expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, win32)).toBe(300);
   });
+
+  itOnPosixHost(
+    'replace puts the old job back when the scheduler fails after removing it',
+    async () => {
+      const root = await scratchDirectory();
+      const archonHome = join(root, 'home');
+      const healthy = {
+        platform: 'linux' as const,
+        systemdUserDirectory: join(root, 'units'),
+        runCommand: recorder().runCommand,
+      };
+      const every = (intervalSeconds: number) =>
+        config({ archonHome, schedule: { intervalSeconds, runAtLoad: false } });
+      await installNativeSchedule(every(600), healthy);
+      const reloadFails = recorder(command => command.includes('daemon-reload'));
+
+      await expect(
+        replaceNativeSchedule({ id: 'source-refresh', archonHome }, every(900), {
+          ...healthy,
+          runCommand: reloadFails.runCommand,
+        })
+      ).rejects.toThrow('running the same command again replaces it');
+      expect(reloadFails.commands.some(command => command.includes('disable'))).toBe(true);
+      expect(await listNativeSchedules(archonHome, healthy)).toEqual([
+        expect.objectContaining({ label: LABEL }),
+      ]);
+      expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, healthy)).toBe(
+        600
+      );
+    }
+  );
 
   itOnPosixHost('keeps a job file it cannot read, as unreadable', async () => {
     const directory = await scratchDirectory();

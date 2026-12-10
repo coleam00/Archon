@@ -193,6 +193,9 @@ export async function workflowAttentionWatch(
   };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  // A failed write also emits on the stream itself, after the write's own rejection that the
+  // listener handles; unheard, that event ends the process as an uncaught error.
+  process.stdout.on('error', stop);
   try {
     let watch: AttentionWatch;
     try {
@@ -212,6 +215,7 @@ export async function workflowAttentionWatch(
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
+    process.stdout.off('error', stop);
   }
 }
 

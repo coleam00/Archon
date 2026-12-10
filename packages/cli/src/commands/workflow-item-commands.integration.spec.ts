@@ -9,7 +9,7 @@
  * Which item a trigger start lands on needs detached runs and stays in the trigger spec; a
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
-import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
   cpSync,
@@ -55,10 +55,6 @@ import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
 import * as workflowCommands from './workflow';
 import { workflowAttentionCommand } from './workflow-attention';
 import { workflowRunCommand } from './workflow-run-owned';
-
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act

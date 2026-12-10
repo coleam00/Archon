@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { StartHeldError } from '@archon/workflows/store';
-import type {
-  PreparedWorkflowLaunch,
-  ResourceStartBindingIntent,
+import { StartHeldError, deadlineWaitCursor } from '@archon/workflows/store';
+import {
+  type PreparedWorkflowLaunch,
+  type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from '@archon/workflows/schemas/prepared-launch';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { createSqlWorkflowHost } from '../workflows/sql-host';
@@ -492,4 +493,99 @@ describe('install hold', () => {
       );
     }
   );
+});
+
+/** A run on its own resource, paused on claude's usage limit with its slot given back. */
+async function pausedOnClaudeLimit(store: ReturnType<typeof createWorkflowStore>) {
+  const paused = launch();
+  await store.admitResourceStart({
+    resource: 'elsewhere',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: paused,
+  });
+  await store.claimPendingWorkflowRun(paused.run.id);
+  await store.persistWorkflowEvent({
+    workflow_run_id: paused.run.id,
+    event_type: 'node_failed',
+    step_name: 'implement',
+    data: { provider: 'claude' },
+  });
+  const limit = {
+    owner: 'node' as const,
+    nodeId: 'implement',
+    kind: 'quota' as const,
+    pauseId: 'limit',
+    waitingSince: new Date().toISOString(),
+    resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+  };
+  await store.pauseWorkflowRunForWait(paused.run.id, limit, {
+    kind: 'started',
+    stepName: 'implement',
+  });
+  await store.releasePausedRunSlot(paused.run.id, deadlineWaitCursor(limit));
+  const reset = () =>
+    store.updateWorkflowRun(paused.run.id, {
+      metadata: { wait: { ...limit, resumeAt: new Date(Date.now() - 1000).toISOString() } },
+    });
+  return { runId: paused.run.id, reset };
+}
+
+describe('usage-limited start report', () => {
+  const queueOn = (
+    store: ReturnType<typeof createWorkflowStore>,
+    resource: string,
+    prepared: PreparedWorkflowLaunch
+  ) =>
+    store.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: prepared,
+    });
+  const onClaude = (cwd?: string) => {
+    const prepared = launch({ cwd });
+    prepared.run.metadata[START_PROVIDERS_METADATA_KEY] = ['claude'];
+    return prepared;
+  };
+  const reported = async (store: ReturnType<typeof createWorkflowStore>) =>
+    (await store.listUsageLimitedStarts()).map(start => start.requestId);
+
+  test('is empty while the install hold is set, since the drain admits nothing then', async () => {
+    const store = createWorkflowStore();
+    await pausedOnClaudeLimit(store);
+    const held = onClaude();
+    expect(await queueOn(store, 'pool', held)).toMatchObject({ status: 'queued' });
+    expect(await reported(store)).toEqual([held.run.id]);
+    await store.setHold({ target: { scope: 'install' }, setBy: 'operator', reason: null });
+    expect(await reported(store)).toEqual([]);
+    await store.liftHold({ scope: 'install' });
+    expect(await reported(store)).toEqual([held.run.id]);
+  });
+
+  test("with no run limit, names what each resource's own drain holds for the limit", async () => {
+    const store = createWorkflowStore();
+    const { reset } = await pausedOnClaudeLimit(store);
+    // beta is full, so an older start on a checkout alpha's start shares waits there.
+    const holder = launch();
+    await queueOn(store, 'beta', holder);
+    const older = launch({ cwd: '/tmp/test/shared' });
+    expect(await queueOn(store, 'beta', older)).toMatchObject({ status: 'queued' });
+    const held = onClaude('/tmp/test/shared');
+    expect(await queueOn(store, 'alpha', held)).toMatchObject({ status: 'queued' });
+    await store.claimPendingWorkflowRun(holder.run.id);
+    await store.completeWorkflowRun(holder.run.id, { duration_ms: 1 });
+
+    // Alpha drains on its own: nothing runs in the shared checkout, so only the limit holds it.
+    expect(await reported(store)).toEqual([held.run.id]);
+    expect(await store.drainResourceStarts({ resource: 'alpha', hostId: 'host' })).toEqual([]);
+    await reset();
+    expect(await reported(store)).toEqual([]);
+    expect(await store.drainResourceStarts({ resource: 'alpha', hostId: 'host' })).toEqual([
+      { status: 'admitted', requestId: held.run.id, runId: held.run.id },
+    ]);
+    expect(await store.getWorkflowRun(older.run.id)).toBeNull();
+  });
 });

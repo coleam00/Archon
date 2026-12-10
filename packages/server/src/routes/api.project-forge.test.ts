@@ -1,3 +1,4 @@
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -771,7 +772,7 @@ describe('the credential of a project forge read in GitHub App mode', () => {
       join(shim, 'gh'),
       `#!/bin/sh
 [ "$*" = "auth token --hostname github.com" ] || exit 3
-[ "$GH_TOKEN" = "${INSTALLATION}" ] && [ "$ARCHON_GITHUB_APP_REPO" = "acme/archon" ] && [ "$ARCHON_PORT" = "3090" ] || exit 4
+[ "$GH_TOKEN" = "${INSTALLATION}" ] && [ "$ARCHON_GITHUB_APP_REPO" = "acme/archon" ] && [ "$ARCHON_GIT_CREDENTIAL_PORT" = "3090" ] || exit 4
 echo ${REFRESHED}
 `
     );
@@ -829,14 +830,14 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
 
   /** The App's loopback port, which the run resolver reads from the server's own environment. */
   async function withArchonPort<T>(port: string | undefined, read: () => Promise<T>): Promise<T> {
-    const saved = process.env.ARCHON_PORT;
-    if (port === undefined) delete process.env.ARCHON_PORT;
-    else process.env.ARCHON_PORT = port;
+    const saved = process.env[GIT_CREDENTIAL_PORT_ENV];
+    if (port === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    else process.env[GIT_CREDENTIAL_PORT_ENV] = port;
     try {
       return await read();
     } finally {
-      if (saved === undefined) delete process.env.ARCHON_PORT;
-      else process.env.ARCHON_PORT = saved;
+      if (saved === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+      else process.env[GIT_CREDENTIAL_PORT_ENV] = saved;
     }
   }
 

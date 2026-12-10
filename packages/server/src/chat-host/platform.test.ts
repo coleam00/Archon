@@ -29,7 +29,6 @@ test('descriptor owns capabilities and optional operations; config owns streamin
   );
   expect(platform.capabilities).toEqual({
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   });
   expect(platform.getPlatformType()).toBe(descriptor.id);
   expect(platform.getStreamingMode()).toBe('stream');
@@ -48,7 +47,7 @@ test('descriptor owns capabilities and optional operations; config owns streamin
   const minimal = new ChatPluginPlatform(
     {
       ...descriptor,
-      capabilities: { defaultWorkflowDispatch: 'background' },
+      capabilities: {},
       workflowCommand: undefined,
     },
     {

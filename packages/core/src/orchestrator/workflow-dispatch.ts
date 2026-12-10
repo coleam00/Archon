@@ -5,7 +5,6 @@
  */
 import { withCapturedSource } from '@archon/workflows/run-source';
 import { refuseStart } from '../operations/workflow/launch-outcome';
-import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import type { WorkflowSource } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { spellWorkflowCommand } from '@archon/workflows/deps';
@@ -92,7 +91,8 @@ export async function continueResolvedGateRun(
   run: WorkflowRun,
   action: 'approve' | 'reject' | 'respond',
   actor: StartActor,
-  isolationHints?: HandleMessageContext['isolationHints']
+  isolationHints?: HandleMessageContext['isolationHints'],
+  onRunDetached?: HandleMessageContext['onRunDetached']
 ): Promise<void> {
   const decision =
     action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : 'Responded';
@@ -131,7 +131,9 @@ export async function continueResolvedGateRun(
         codebase,
         { kind: 'resume', run },
         actor,
-        isolationHints
+        isolationHints,
+        undefined,
+        { onRunDetached }
       );
       getLog().info(
         { conversationId, workflowRunId: run.id, workflowName: run.workflow_name, action },
@@ -139,21 +141,6 @@ export async function continueResolvedGateRun(
       );
     } catch (error) {
       const err = toError(error);
-      // The run's terminal status could not be written, so its row still says `running`
-      // and its true outcome is unknown. `/workflow resume` is the wrong advice — it
-      // refuses a non-terminal row, and the run may well have finished its work.
-      if (error instanceof TerminalStatusWriteError) {
-        getLog().error(
-          { err, conversationId, workflowRunId: run.id, action },
-          'orchestrator.gate_continuation_terminal_write_failed'
-        );
-        await notify(
-          `${decision}, and **${run.workflow_name}** ran, but its final status could not be saved ` +
-            `(${err.message}). The decision is recorded — check \`${spellWorkflowCommand(platform, `get ${run.id}`)}\` ` +
-            'before starting another run on this project.'
-        );
-        return;
-      }
       getLog().error(
         { err, errorType: err.constructor.name, conversationId, workflowRunId: run.id, action },
         'orchestrator.gate_continuation_failed'

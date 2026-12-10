@@ -86,6 +86,33 @@ test('the watcher line names the last watcher exit with its code and reason', ()
   expect(line).toContain('database is locked');
 });
 
+// A gap in which the watcher could not write its record is said beside the pass it recorded.
+test('the watcher line names a record the watcher could not write, with its path and error', () => {
+  const now = Date.parse('2026-12-08T17:00:00Z');
+  const path = '/home/.archon/schedules/job.last-pass.json';
+  const line = watcherLine(
+    {
+      lastPass: {
+        at: '2026-12-08T16:59:55Z',
+        pid: 1,
+        ok: true,
+        parts: {},
+        lastRecordFailure: {
+          since: '2026-12-08T12:20:00Z',
+          at: '2026-12-08T16:59:50Z',
+          path,
+          error: "ENOENT: no such file or directory, open '/home/.archon/schedules/x.tmp'",
+        },
+      },
+      lastPassUnreadable: null,
+    },
+    now
+  );
+  expect(line).toStartWith('The wake watcher last read');
+  expect(line).toContain(path);
+  expect(line).toContain('ENOENT');
+});
+
 test('the header links back to the board of the project, not of the pack', () => {
   const html = renderToStaticMarkup(
     <MemoryRouter initialEntries={['/console/p/project-1/packs/sdlc/setup']}>
