@@ -72,7 +72,7 @@ A compiled Archon finds Claude Code in this order:
 
 If none resolves, the first Claude query fails with install instructions. Run `which claude` (or `where claude` on Windows) to find the path. Archon accepts the native binary, an npm `cli.js` (`$(npm root -g)/@anthropic-ai/claude-code/cli.js`), or an npm platform-package directory such as `@anthropic-ai/claude-code-win32-x64`, which it expands to the `claude` executable inside. The Docker image sets `CLAUDE_BIN_PATH` when the container starts.
 
-A configured or installed Claude Code must be 2.1.326 or newer for nodes that declare `mcp:` servers, which reach it over stdin rather than its command line, and 2.1.334 or newer for Archon to retry a resume of a missing session on a fresh session.
+A configured or installed Claude Code must be 2.1.326 or newer for nodes that declare `mcp:` servers, which reach it over stdin rather than its command line; an older one fails those nodes at startup. Below 2.1.334, Archon no longer retries a resume of a missing session on a fresh session: the node fails with Claude Code's own error instead.
 
 A source install (`bun run`) uses the binary bundled with the Claude Agent SDK. Set `CLAUDE_BIN_PATH` or `claudeBinaryPath` only to override it, most often on glibc Linux, where the SDK can pick the musl build first and fail to start. An explicit path that is invalid fails in both modes instead of falling back.
 

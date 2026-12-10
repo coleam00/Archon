@@ -46,11 +46,17 @@ function read(root: string, id = sessionId) {
   return readSessionSpendBaseline(id, { cwd: tmpdir(), env: { CLAUDE_CONFIG_DIR: root } });
 }
 
-test('real cost-state fixture conforms to the installed SDK version', () => {
+test('real cost-state fixture conforms to the installed SDK version and the range floor', () => {
   const sdk = createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk');
   expect(JSON.parse(readFileSync(join(dirname(sdk), 'package.json'), 'utf8')).version).toBe(
     capturedSdkVersion
   );
+  // The declared range's floor is the version the fixture was captured on, so a bump
+  // raises the floor with the lockfile and a lowered floor fails here.
+  const manifest = JSON.parse(
+    readFileSync(join(import.meta.dir, '../../package.json'), 'utf8')
+  ) as { dependencies: Record<string, string> };
+  expect(manifest.dependencies['@anthropic-ai/claude-agent-sdk']).toBe(`^${capturedSdkVersion}`);
   expect(parseSessionSpend(fixture, sessionId)).toEqual(known);
 });
 
