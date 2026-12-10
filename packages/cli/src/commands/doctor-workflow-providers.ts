@@ -136,7 +136,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       ? [`workflow files did not load (${errors.map(error => error.filename).join(', ')})`]
       : [];
   // Reports on the workflows that loaded; the files row names any that did not.
-  const scriptRuntimes = checkScriptRuntimes(workflows, config.envVars);
+  const scriptRuntimes = checkScriptRuntimes(workflows, { cwd, envVars: config.envVars });
   const withProviders = (
     check: CheckResult,
     selection: ProviderSelectionResult,

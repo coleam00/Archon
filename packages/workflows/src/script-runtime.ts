@@ -25,14 +25,19 @@ export const SCRIPT_RUNTIME_INSTALL_HINTS: Readonly<Record<ScriptRuntime, string
   uv: 'Install uv: https://docs.astral.sh/uv/getting-started/installation/ — or run: curl -LsSf https://astral.sh/uv/install.sh | sh',
 };
 
+/** Where a run on this host looks a runtime up: its working directory and the project's `env:`. */
+export interface ScriptRuntimeHost {
+  /** The run's working directory; a relative PATH entry resolves against it. */
+  cwd: string;
+  envVars?: Readonly<Record<string, string>>;
+}
+
 /**
  * Whether a script run on this host would find `runtime`. It is the spawn's own lookup on
  * the env a host run gets (the project's `env:` over the process env, as `runSubprocess`
- * merges it), so doctor, `archon validate` and the run cannot disagree.
+ * merges it) from the run's working directory, so doctor, `archon validate` and the run
+ * cannot disagree.
  */
-export function scriptRuntimeOnHostPath(
-  runtime: ScriptRuntime,
-  envVars?: Readonly<Record<string, string>>
-): boolean {
-  return findableCommand(runtime, { env: { ...process.env, ...envVars } });
+export function scriptRuntimeOnHostPath(runtime: ScriptRuntime, host: ScriptRuntimeHost): boolean {
+  return findableCommand(runtime, { cwd: host.cwd, env: { ...process.env, ...host.envVars } });
 }

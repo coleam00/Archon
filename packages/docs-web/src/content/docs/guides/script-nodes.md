@@ -545,7 +545,8 @@ contents. A script gets its environment from Archon, not from a file beside it.
   legacy shared search path, with a matching extension for the declared runtime.
   Missing files fail validation, naming the directories that were searched.
 - **Runtime available on PATH** — `bun` or `uv` must be found on the PATH a run on
-  this host gets: the project's `env:` over Archon's own environment. Missing
+  this host gets: the project's `env:` over Archon's own environment, with a
+  relative entry resolved against the run's directory. Missing
   runtimes emit a warning with the official install command:
   - `curl -fsSL https://bun.sh/install | bash`
   - `curl -LsSf https://astral.sh/uv/install.sh | sh`

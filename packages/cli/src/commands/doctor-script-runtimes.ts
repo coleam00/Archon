@@ -1,6 +1,7 @@
 import {
   SCRIPT_RUNTIME_INSTALL_HINTS,
   type ScriptRuntime,
+  type ScriptRuntimeHost,
   scriptRuntimeOnHostPath,
 } from '@archon/workflows/script-runtime';
 import { scriptRuntimesOf } from '@archon/workflows/validator';
@@ -18,15 +19,17 @@ const row = (status: CheckResult['status'], message: string): CheckResult => ({
 /** The row when the workflows could not be read. */
 export const scriptRuntimesSkipped = (reason: string): CheckResult => row('skip', reason);
 
+const WHERE = 'the PATH a run from this directory gets on this host';
+
 /**
- * One warning per script runtime that discovered workflows run and a run on this host would
- * not find, with how many distinct workflows need it. The lookup is the run's own, on the
- * PATH the project's `env:` gives it. A warning, not a failure: workflows that need no
- * missing runtime still run.
+ * One warning per script runtime that discovered workflows run and the run's own lookup does
+ * not find from `host`, with how many distinct workflows need it. A run's checkout may be a
+ * worktree of this directory, so the row says where it looked rather than that a run will
+ * fail. A warning, not a failure: workflows that need no missing runtime still run.
  */
 export function checkScriptRuntimes(
   workflows: Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>['workflows'],
-  envVars: Readonly<Record<string, string>> | undefined
+  host: ScriptRuntimeHost
 ): CheckResult | CheckResult[] {
   const needed = new Map<ScriptRuntime, number>();
   for (const { workflow } of workflows)
@@ -34,12 +37,12 @@ export function checkScriptRuntimes(
       needed.set(runtime, (needed.get(runtime) ?? 0) + 1);
   const runtimes = RUNTIMES.filter(runtime => needed.has(runtime));
   if (runtimes.length === 0) return row('pass', 'No discovered workflow runs a bun or uv script');
-  const missing = runtimes.filter(runtime => !scriptRuntimeOnHostPath(runtime, envVars));
-  if (missing.length === 0) return row('pass', `${runtimes.join(', ')} found on this host's PATH`);
+  const missing = runtimes.filter(runtime => !scriptRuntimeOnHostPath(runtime, host));
+  if (missing.length === 0) return row('pass', `${runtimes.join(', ')} found on ${WHERE}`);
   return missing.map(runtime =>
     row(
       'warn',
-      `\`${runtime}\` was not found on this host's PATH; ${needed.get(runtime)} workflow(s) run \`${runtime}\` script nodes and fail when run on this host. ${SCRIPT_RUNTIME_INSTALL_HINTS[runtime]}`
+      `\`${runtime}\` was not found on ${WHERE}; ${needed.get(runtime)} workflow(s) have \`${runtime}\` script nodes and need it. ${SCRIPT_RUNTIME_INSTALL_HINTS[runtime]}`
     )
   );
 }

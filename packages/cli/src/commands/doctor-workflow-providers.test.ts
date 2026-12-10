@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { chmod, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { loadConfig, clearConfigCache } from '@archon/core';
 import { closeDatabase } from '@archon/core/db/connection';
 import { setUserAliases } from '@archon/core/db/user-ai-prefs-store';
@@ -9,6 +9,7 @@ import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { packTreePath, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -270,7 +271,7 @@ test('script and bash workflows, or no workflows, pass with no providers; broken
   }
 });
 
-test('Script runtimes warns once per runtime a host run would not find, counting workflows', async () => {
+test('Script runtimes warns once per runtime a run would not find, counting workflows', async () => {
   clearRegistry();
   const folder = join(project, '.archon/workflows');
   const write = (name: string, nodes: string) =>
@@ -281,12 +282,44 @@ test('Script runtimes warns once per runtime a host run would not find, counting
   const bunNode = (id: string, indent = '  ') =>
     `${indent}- id: ${id}\n${indent}  script: console.log(1)\n${indent}  runtime: bun\n`;
   await write('two-bun', bunNode('a') + bunNode('b'));
-  await write(
-    'grouped',
-    `  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n${bunNode('inner', '        ')}` +
+  await write('shell', '  - id: sh\n    bash: "true"\n');
+  // An installed plugin pack, written where `archon plugin add` leaves one: its entrypoint
+  // runs bun only inside a loop group, and uv.
+  const plugins = join(root, 'home/plugins');
+  const manifest = {
+    schemaVersion: 1,
+    kind: 'workflow-pack',
+    name: 'kit',
+    description: 'Doctor fixture pack',
+    entrypoints: { grouped: 'grouped/grouped.yaml' },
+  };
+  const commit = 'a'.repeat(40);
+  const tree = packTreePath(plugins, 'acme/kit', commit);
+  await mkdir(join(tree, 'grouped'), { recursive: true });
+  await writeFile(join(tree, 'archon-plugin.json'), JSON.stringify(manifest));
+  await writeFile(
+    join(tree, 'grouped/grouped.yaml'),
+    `name: grouped\ndescription: Doctor fixture\nnodes:\n  - id: group\n    loop_group:\n      max_iterations: 1\n      until: done\n      nodes:\n${bunNode('inner', '        ')}` +
       '  - id: py\n    script: print(1)\n    runtime: uv\n'
   );
-  await write('shell', '  - id: sh\n    bash: "true"\n');
+  const receipt = receiptPath(plugins, 'acme/kit');
+  await mkdir(dirname(receipt), { recursive: true });
+  await writeFile(
+    receipt,
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'acme/kit',
+      manifest,
+      commit,
+      installedAt: new Date(0).toISOString(),
+    })
+  );
+  const bin = join(root, 'bin');
+  await mkdir(bin);
+  const stub = (runtime: string) =>
+    writeFile(join(bin, runtime), '#!/bin/sh\nexit 0\n').then(() =>
+      chmod(join(bin, runtime), 0o755)
+    );
   const withPath = async (path: string) => {
     await writeFile(
       join(project, '.archon/config.yaml'),
@@ -295,35 +328,26 @@ test('Script runtimes warns once per runtime a host run would not find, counting
     clearConfigCache();
     return focusedDoctor();
   };
+  const notFound = (runtime: string, count: number) =>
+    `! Script runtimes: \`${runtime}\` was not found on the PATH a run from this directory gets on this host; ${count} workflow(s) have \`${runtime}\` script nodes and need it. Install ${runtime}: `;
 
-  const empty = await withPath('');
-  expect(empty.scriptRuntimes).toEqual([
-    expect.objectContaining({
-      status: 'warn',
-      message: expect.stringMatching(
-        /^`bun` was not found on this host's PATH; 2 workflow\(s\).*https:\/\/bun\.sh/
-      ),
-    }),
-    expect.objectContaining({
-      status: 'warn',
-      message: expect.stringMatching(
-        /^`uv` was not found on this host's PATH; 1 workflow\(s\).*astral\.sh/
-      ),
-    }),
-  ]);
-  expect(empty.printed).toContain("! Script runtimes: `bun` was not found on this host's PATH");
+  const empty = await withPath(bin);
+  expect(empty.files.message).toBe('3 workflow(s) load');
+  expect(empty.printed).toContain(notFound('bun', 2));
+  expect(empty.printed).toContain(`${notFound('uv', 1)}https://docs.astral.sh`);
   expect(empty.printed).not.toMatch(/container|image/i);
   // A warning only: the run of a workflow that needs neither is not at risk.
   expect(empty.exit).toBe(0);
 
-  const bin = join(root, 'bin');
-  await mkdir(bin);
-  await writeFile(join(bin, 'bun'), '#!/bin/sh\nexit 0\n');
-  await chmod(join(bin, 'bun'), 0o755);
-  const withBun = await withPath(bin);
-  expect(withBun.scriptRuntimes).toEqual([
-    expect.objectContaining({ status: 'warn', message: expect.stringMatching(/^`uv`/) }),
-  ]);
+  await stub('uv');
+  const withUv = await withPath(bin);
+  expect(withUv.printed).toContain(`${notFound('bun', 2)}https://bun.sh`);
+  expect(withUv.printed).not.toContain('`uv`');
+
+  await stub('bun');
+  expect((await withPath(bin)).printed).toContain(
+    '✓ Script runtimes: bun, uv found on the PATH a run from this directory gets on this host'
+  );
 });
 
 test('a workflow file that does not load fails Workflow files with or without a default provider', async () => {

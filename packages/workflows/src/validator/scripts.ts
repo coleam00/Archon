@@ -3,6 +3,7 @@ import { isExecNode } from '../schemas';
 import {
   SCRIPT_RUNTIME_INSTALL_HINTS,
   type ScriptRuntime,
+  type ScriptRuntimeHost,
   scriptRuntimeOnHostPath,
 } from '../script-runtime';
 import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
@@ -42,7 +43,7 @@ export async function validateScriptNode(
     }
   }
 
-  if (!scriptRuntimeOnHostPath(node.runtime, validation.config?.env)) {
+  if (!scriptRuntimeOnHostPath(node.runtime, runtimeHost(validation))) {
     issues.push({
       level: 'warning',
       nodeId: node.id,
@@ -78,13 +79,13 @@ export async function discoverAvailableScripts(
 }
 
 /**
- * Validate a single named script: file exists and its runtime is found for a host run,
- * given the project's `env:` (`envVars`).
+ * Validate a single named script, read from `cwd`: the file exists and its runtime is found
+ * for a host run (`host`, by default a run in `cwd` with no project `env:`).
  */
 export async function validateScript(
   scriptName: string,
   cwd: string,
-  envVars?: Readonly<Record<string, string>>
+  host: ScriptRuntimeHost = { cwd }
 ): Promise<ScriptValidationResult> {
   const issues: ValidationIssue[] = [];
 
@@ -106,7 +107,7 @@ export async function validateScript(
     return { scriptName, valid: false, issues };
   }
 
-  if (!scriptRuntimeOnHostPath(detectedRuntime, envVars)) {
+  if (!scriptRuntimeOnHostPath(detectedRuntime, host)) {
     issues.push({
       level: 'warning',
       field: 'runtime',
@@ -129,10 +130,15 @@ async function validateToolScripts(validation: ResourceValidation, node: DagNode
     const { issues } = await validateScript(
       tool.script,
       validation.sourceRoot,
-      validation.config?.env
+      runtimeHost(validation)
     );
     validation.issues.push(
       ...issues.map(issue => ({ ...issue, nodeId: node.id, field: `tools.${name}.script` }))
     );
   }
+}
+
+/** The host a run of the validated workflow looks its runtimes up from. */
+function runtimeHost(validation: ResourceValidation): ScriptRuntimeHost {
+  return { cwd: validation.cwd, envVars: validation.config?.env };
 }
