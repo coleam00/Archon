@@ -6,7 +6,7 @@ import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
-import { providerRotationSaver } from '../db/user-provider-key-store';
+import { storedCredentialReader } from '../db/user-provider-key-store';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import type { TitleRequest } from '../orchestrator/chat-request';
 import { generateAndSetTitle } from './title-generator';
@@ -92,7 +92,7 @@ export async function generateTitleForUser(
       const delivery = deliverUserCredentials(
         delivered,
         [request.provider],
-        providerRotationSaver(resolved.userId, delivered)
+        storedCredentialReader(resolved.userId, delivered)
       );
       options = withUserCredentials(options, delivery.providers[request.provider]);
     }

@@ -577,10 +577,11 @@ describe('credential preflight lifecycle', () => {
       kind: 'oauth',
       grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
     } as const;
+    const current = async (): Promise<typeof grant> => grant;
     const getUserProviderCredentials = mock<
       NonNullable<WorkflowDeps['getUserProviderCredentials']>
     >(async () => ({
-      providers: { pi: { env: {}, userCredentials: [grant] } },
+      providers: { pi: { env: {}, userCredentials: [grant], current } },
       protectedValues: ['pi-grant-access', 'pi-grant-refresh'],
     }));
     const result = await startWorkflow({
@@ -607,7 +608,9 @@ describe('credential preflight lifecycle', () => {
     const config = dagCall()?.config;
     // Shells, scripts and every provider read envVars; only Pi's requests read its credentials.
     expect(JSON.stringify(config?.envVars ?? {})).not.toContain('pi-grant');
-    expect(config?.providerCredentials).toEqual({ pi: { env: {}, userCredentials: [grant] } });
+    expect(config?.providerCredentials).toEqual({
+      pi: { env: {}, userCredentials: [grant], current },
+    });
     expect(config?.protectedCredentialValues).toContain('pi-grant-refresh');
   });
 

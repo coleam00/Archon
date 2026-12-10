@@ -200,7 +200,10 @@ nodes:
       getUserProviderCredentials: async (_userId, destinations) =>
         deliverUserCredentials(
           [{ provider: 'openai', cred: { kind: 'oauth', oauthApiKey: ACCESS, rawCreds: grant } }],
-          destinations
+          destinations,
+          async () => {
+            throw new Error('the grant is current for the whole run');
+          }
         ),
     };
     const discovered = await discoverWorkflows(repo, {

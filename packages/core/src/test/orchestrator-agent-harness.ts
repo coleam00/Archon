@@ -657,7 +657,9 @@ mock.module('fs', () => ({
 }));
 
 mock.module('../db/user-provider-key-store', () => ({
-  providerRotationSaver: () => async () => {},
+  storedCredentialReader: () => async () => {
+    throw new Error('no test reads the stored credential again');
+  },
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),
   listUserProviderKeys: mockListUserProviderKeys,

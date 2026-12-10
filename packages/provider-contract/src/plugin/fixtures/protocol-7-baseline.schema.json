@@ -908,7 +908,7 @@
       "properties": {
         "protocol": {
           "type": "number",
-          "const": 6
+          "const": 7
         },
         "id": {
           "type": "string",
@@ -1371,7 +1371,7 @@
                   "properties": {
                     "protocol": {
                       "type": "number",
-                      "const": 6
+                      "const": 7
                     }
                   },
                   "required": ["protocol"]
@@ -1569,13 +1569,23 @@
       },
       "required": ["text"]
     },
-    "ProviderCredentialRotatedRequest": {
+    "ProviderCurrentCredentialRequest": {
       "type": "object",
       "properties": {
         "sessionId": {
           "type": "string",
           "minLength": 1
         },
+        "vendor": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": ["sessionId", "vendor"]
+    },
+    "ProviderCurrentCredentialResponse": {
+      "type": "object",
+      "properties": {
         "credential": {
           "oneOf": [
             {
@@ -1624,11 +1634,7 @@
           ]
         }
       },
-      "required": ["sessionId", "credential"]
-    },
-    "ProviderCredentialRotatedResponse": {
-      "type": "object",
-      "properties": {}
+      "required": ["credential"]
     },
     "ProviderLogNotification": {
       "type": "object",

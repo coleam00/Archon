@@ -7,11 +7,17 @@ import {
   deliverUserCredentials,
   KNOWN_VENDORS,
   normalizeCredentialVendor,
+  type ReadCurrentCredential,
   type ResolvedCredential,
 } from './delivery';
 
 // Destinations resolve through the registry: which credentials each provider consumes.
 registerInProcessProviders();
+
+/** A delivery's owner that no test here asks. */
+const unread: ReadCurrentCredential = async () => {
+  throw new Error('the owner was not asked');
+};
 
 function apiKey(key = 'sk-test-123'): ResolvedCredential {
   return { kind: 'api_key', apiKey: key };
@@ -62,10 +68,14 @@ describe('credentials/delivery', () => {
 
   test.each(['azure', 'azure-openai-responses'])('delivers an Azure key stored as %s', vendor => {
     expect(
-      deliverUserCredentials([{ provider: vendor, cred: apiKey('azure-key') }], ['pi'])
+      deliverUserCredentials([{ provider: vendor, cred: apiKey('azure-key') }], ['pi'], unread)
     ).toEqual({
       providers: {
-        pi: { env: {}, userCredentials: [{ vendor: 'azure', kind: 'api_key', key: 'azure-key' }] },
+        pi: {
+          env: {},
+          userCredentials: [{ vendor: 'azure', kind: 'api_key', key: 'azure-key' }],
+          current: expect.any(Function),
+        },
       },
       protectedValues: ['azure-key'],
     });
@@ -140,7 +150,8 @@ describe('credentials/delivery', () => {
     test("legacy 'copilot' id normalizes onto the vendor id", () => {
       const delivery = deliverUserCredentials(
         [{ provider: 'copilot', cred: apiKey('pat-y') }],
-        ['pi']
+        ['pi'],
+        unread
       );
       expect(delivery.providers.pi?.userCredentials).toEqual([
         { vendor: 'github-copilot', kind: 'api_key', key: 'pat-y' },
@@ -193,16 +204,20 @@ describe('credentials/delivery', () => {
     test('an OpenAI subscription to Pi is request data only, with no env', () => {
       const delivery = deliverUserCredentials(
         [{ provider: 'openai', cred: openAiSubscription }],
-        ['pi']
+        ['pi'],
+        unread
       );
-      expect(delivery.providers).toEqual({ pi: { env: {}, userCredentials: [openAiGrant] } });
+      expect(delivery.providers).toEqual({
+        pi: { env: {}, userCredentials: [openAiGrant], current: expect.any(Function) },
+      });
       expect(delivery.protectedValues.sort()).toEqual(['oa-access', 'oa-id', 'oa-refresh']);
     });
 
     test('Codex gets its env and never the grant as data', () => {
       const delivery = deliverUserCredentials(
         [{ provider: 'openai', cred: openAiSubscription }],
-        ['codex']
+        ['codex'],
+        unread
       );
       expect(delivery.providers).toEqual({
         codex: {
@@ -218,13 +233,45 @@ describe('credentials/delivery', () => {
     test("a run with Pi and Codex nodes gives each its own channel, and Pi none of Codex's env", () => {
       const delivery = deliverUserCredentials(
         [{ provider: 'openai', cred: openAiSubscription }],
-        ['pi', 'codex']
+        ['pi', 'codex'],
+        unread
       );
       expect(Object.keys(delivery.providers.codex?.env ?? {}).sort()).toEqual(
         [CODEX_CREDENTIAL_ENV.chatgptAccessToken, CODEX_CREDENTIAL_ENV.chatgptAccountId].sort()
       );
       expect(delivery.providers.codex?.userCredentials).toEqual([]);
-      expect(delivery.providers.pi).toEqual({ env: {}, userCredentials: [openAiGrant] });
+      expect(delivery.providers.pi).toEqual({
+        env: {},
+        userCredentials: [openAiGrant],
+        current: expect.any(Function),
+      });
+    });
+
+    test("Pi's `current` reads the vendor's grant from its owner and every destination's later requests carry it", async () => {
+      const rawCreds = { ...openAiGrant.grant, access: 'oa-access-2', refresh: 'oa-refresh-2' };
+      const refreshed: ResolvedCredential = { kind: 'oauth', oauthApiKey: 'oa-access-2', rawCreds };
+      const asked: string[] = [];
+      const delivery = deliverUserCredentials(
+        [{ provider: 'openai', cred: openAiSubscription }],
+        ['pi', 'codex'],
+        async vendor => {
+          asked.push(vendor);
+          return refreshed;
+        }
+      );
+      const pi = delivery.providers.pi;
+      if (!pi || !('current' in pi)) throw new Error('Pi has no owner to ask');
+      const answer = await pi.current('openai');
+      const grant = { ...openAiGrant, grant: rawCreds };
+      expect(asked).toEqual(['openai']);
+      expect(answer).toEqual(grant);
+      expect(pi.userCredentials).toEqual([grant]);
+      expect(delivery.providers.codex?.env[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(
+        'oa-access-2'
+      );
+      await expect(pi.current('github-copilot')).rejects.toThrow(
+        "A provider asked for a 'github-copilot' credential this delivery does not hold."
+      );
     });
 
     test('a Copilot subscription is the refreshable OAuth grant, never a token in env', () => {
@@ -233,7 +280,11 @@ describe('credentials/delivery', () => {
         oauthApiKey: 'cop-session',
         rawCreds: { access: 'cop-session', refresh: 'gh-oauth' },
       };
-      const delivery = deliverUserCredentials([{ provider: 'github-copilot', cred }], ['pi']);
+      const delivery = deliverUserCredentials(
+        [{ provider: 'github-copilot', cred }],
+        ['pi'],
+        unread
+      );
       expect(delivery.providers.pi?.env).toEqual({});
       expect(delivery.providers.pi?.userCredentials).toEqual([
         {
@@ -247,13 +298,15 @@ describe('credentials/delivery', () => {
     test('an Anthropic key reaches Claude as env and Pi as data', () => {
       const delivery = deliverUserCredentials(
         [{ provider: 'anthropic', cred: apiKey('sk-ant') }],
-        ['claude', 'pi']
+        ['claude', 'pi'],
+        unread
       );
       expect(delivery.providers).toEqual({
         claude: { env: { ANTHROPIC_API_KEY: 'sk-ant' }, userCredentials: [] },
         pi: {
           env: {},
           userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'sk-ant' }],
+          current: expect.any(Function),
         },
       });
     });
@@ -261,7 +314,8 @@ describe('credentials/delivery', () => {
     test('a Claude subscription reaches Claude only: Pi does not consume it', () => {
       const delivery = deliverUserCredentials(
         [{ provider: 'anthropic', cred: oauth('cl-tok') }],
-        ['claude', 'pi']
+        ['claude', 'pi'],
+        unread
       );
       expect(delivery).toEqual({
         providers: { claude: { env: { CLAUDE_CODE_OAUTH_TOKEN: 'cl-tok' }, userCredentials: [] } },
