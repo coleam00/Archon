@@ -535,13 +535,16 @@ function followPass(host: ResourceStartHost, holds: Holds): FollowPass {
   return {
     holds,
     files: () => (files ??= readStartFiles(getTriggersPath())),
-    reads: {
-      store: host.deps.store,
-      projectKeyOf: launchProjectKey(cwd =>
-        registeredProjectKeyForPath(cwd, host.records.codebases)
-      ),
-      now: new Date(),
-    },
+    reads: rebuildReads(host),
+  };
+}
+
+/** How a rebuild on this host reads a start's recorded cause, as of now. */
+export function rebuildReads(host: Pick<ResourceStartHost, 'deps' | 'records'>): RebuildReads {
+  return {
+    store: host.deps.store,
+    projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, host.records.codebases)),
+    now: new Date(),
   };
 }
 

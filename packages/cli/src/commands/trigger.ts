@@ -6,12 +6,10 @@ import { resolve } from 'node:path';
 import {
   drainResourceStartHost,
   findOrRegisterCodebase,
-  ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import { type BindingSource, firedSource } from '@archon/core/workflows/trigger-files';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
-import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -21,10 +19,9 @@ import {
   awaitingExecution,
   SourceReceiptDigestConflictError,
   type AwaitingExecution,
-  type HeldStart,
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
-import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
+import { describeHolds } from '@archon/workflows/schemas/hold';
 import {
   mappedItemKey,
   RUN_SOURCE_ACTOR,
@@ -41,7 +38,6 @@ import {
 } from './trigger-fire-flags';
 import { releaseQueuedLaunchSource } from '@archon/core/workflows/queued-launch-source';
 import { CLIAdapter } from '../adapters/cli-adapter';
-import { drainFailureReasons } from '../utils/install-hosts';
 import { writeJsonLine } from '../utils/stdout';
 import {
   claimDetachedRunProcessOwner,
@@ -56,6 +52,15 @@ import { readCallingNode } from '../utils/calling-node';
 import { requestedBy } from '../utils/requested-by';
 import { checkTriggers } from './trigger-check';
 import { assertKnownRunAsUser, scheduleTimer } from './trigger-schedule';
+import {
+  awaitOthersPreparation,
+  drainReceipt,
+  PREPARATION_WAIT,
+  type PreparationWait,
+  receiptHolds,
+  writeFiredReceipt,
+} from './trigger-receipt';
+import { retryTrigger } from './trigger-retry';
 
 export { spawnAdmitted } from '../utils/spawn-admitted';
 
@@ -152,28 +157,6 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
       })
     )
   );
-}
-
-/** The holds that keep the receipt's waiting starts, each once. */
-function receiptHolds(
-  held: readonly HeldStart[],
-  receiptId: string,
-  bindings: readonly StartBindingInspection[]
-): Hold[] {
-  const holds = new Map<string, Hold>();
-  for (const start of held) {
-    const ours =
-      start.kind === 'trigger'
-        ? start.receiptId === receiptId &&
-          bindings.some(binding => binding.bindingId === start.bindingId)
-        : bindings.some(
-            binding =>
-              binding.requestStatus === 'queued' &&
-              binding.disposition?.requestId === start.requestId
-          );
-    if (ours) for (const hold of start.holds) holds.set(hold.id, hold);
-  }
-  return [...holds.values()];
 }
 
 async function receiptAwaitingExecution(
@@ -376,129 +359,11 @@ async function triggerFire(
     });
   // A replay keeps the binding of its first acceptance, which this file may not have made.
   const source = receipt.replay ? undefined : firedSource({ file: bindingFile, ...config });
-  await drainReceipt(host, receipt.receiptId, dispatch, source);
+  await drainReceipt(host, receipt.receiptId, hostId =>
+    drainHost(host, hostId, dispatch, source && { receiptId: receipt.receiptId, source })
+  );
   await awaitOthersPreparation(host, receipt, wait);
   await writeFiredReceipt(host, receipt.receiptId);
-}
-
-/**
- * How long `fire` waits for another process preparing its binding. Bounded because a
- * stopped owner looks the same as a slow one; past it the fire changes nothing and names
- * the owner.
- */
-const PREPARATION_WAIT: PreparationWait = { intervalMs: 250, timeoutMs: 60_000 };
-
-type PreparationWait = { intervalMs: number; timeoutMs: number };
-
-/**
- * Another process's drain can claim the binding this fire just accepted, so the fire's own
- * drain leaves it alone. Wait for that preparation to end, so the fire reports its outcome
- * and fails as it would had it prepared the binding itself. A replay reports what is stored.
- */
-async function awaitOthersPreparation(
-  host: WorkflowHost,
-  receipt: { receiptId: string; replay: boolean },
-  wait: PreparationWait
-): Promise<void> {
-  const { receiptId } = receipt;
-  const deadline = Date.now() + wait.timeoutMs;
-  for (;;) {
-    const retained = await host.deps.store.getStartReceipt(receiptId);
-    const bindings = retained?.bindings ?? [];
-    const preparing = bindings.filter(binding => binding.status === 'preparing');
-    if (preparing.length === 0) {
-      // This fire's own preparation failure already failed its drain.
-      const failed = receipt.replay
-        ? undefined
-        : bindings.find(binding => isPreparationStageFailure(binding.error));
-      if (failed)
-        throw new Error(
-          `Receipt ${receiptId} is retained, but another process's preparation of binding ${failed.bindingId} failed at ${failed.error}. Inspect that receipt before recovery.`
-        );
-      return;
-    }
-    if (Date.now() >= deadline) {
-      for (const binding of preparing)
-        process.stderr.write(
-          `Another process (preparation owner ${binding.ownerId}) is still preparing binding ${binding.bindingId} of receipt ${receiptId}. If that process has stopped, run archon trigger recover-preparation ${receiptId} ${binding.bindingId} --owner ${binding.ownerId} --yes, then drain the host.\n`
-        );
-      return;
-    }
-    await Bun.sleep(wait.intervalMs);
-  }
-}
-
-/** The fired receipt, with the holds that keep its starts. */
-async function writeFiredReceipt(host: WorkflowHost, receiptId: string): Promise<void> {
-  const retained = await host.deps.store.getStartReceipt(receiptId);
-  // A replayed delivery admitted before a hold has nothing held.
-  const holds = receiptHolds(
-    await host.deps.store.listHeldStarts(),
-    receiptId,
-    retained?.bindings ?? []
-  );
-  if (holds.length > 0)
-    process.stderr.write(
-      `This start is held by ${describeHolds(holds)}; it waits until no hold keeps it.\n`
-    );
-  for (const binding of retained?.bindings ?? []) {
-    const note = admittedStartNote(binding.disposition);
-    if (note) process.stderr.write(`${note}\n`);
-  }
-  await writeJsonLine(retained && { ...retained, holds });
-}
-
-/**
- * Admission checks what it can before a slot is taken, but the checkout is prepared
- * when the run starts, in its own process. Say so, so an admitted receipt is not read
- * as a run that is ready and cannot fail before its first node.
- */
-function admittedStartNote(disposition: StartBindingInspection['disposition']): string | null {
-  const why =
-    'its checkout is prepared when it starts, and that can still fail before its first node, for example on a base branch the remote does not have';
-  if (disposition?.status === 'admitted')
-    return `Run ${disposition.runId} is admitted; ${why}. Watch it with \`archon workflow get ${disposition.runId}\`.`;
-  if (disposition?.status === 'queued')
-    return `Request ${disposition.requestId} is queued; when it starts, ${why}. Watch it with \`archon trigger inspect ${disposition.requestId}\`.`;
-  return null;
-}
-
-async function drainReceipt(
-  host: WorkflowHost,
-  receiptId: string,
-  dispatch: TriggerDispatch,
-  source?: BindingSource
-): Promise<void> {
-  try {
-    const retained = await host.deps.store.getStartReceipt(receiptId);
-    if (!retained || retained.bindings.length === 0)
-      throw new Error('The retained receipt has no binding host.');
-    const hostIds = retained.bindings.map(binding => {
-      if (!binding.hostId) throw new Error('The retained binding has no execution host.');
-      return binding.hostId;
-    });
-    for (const hostId of new Set(hostIds))
-      await drainHost(host, hostId, dispatch, source && { receiptId, source });
-  } catch (error) {
-    if (!(error instanceof ResourceStartDrainError)) {
-      throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed: ${drainFailureReasons([error])}. Inspect that receipt before recovery.`,
-        { cause: error }
-      );
-    }
-    // Other pending work on the host can fail in the same drain; only this receipt's
-    // failures are this command's failure.
-    const others = error.failures.filter(failure => failure.receiptId !== receiptId);
-    const own = error.failures.filter(failure => !others.includes(failure));
-    if (own.length > 0)
-      throw new Error(
-        `Receipt ${receiptId} is retained, but its host drain failed: ${drainFailureReasons(own.map(failure => failure.error))}. Inspect that receipt before recovery.`,
-        { cause: error }
-      );
-    process.stderr.write(
-      `Warning: ${String(others.length)} other or unattributed start operation(s) on this host failed while draining receipt ${receiptId}: ${drainFailureReasons(others.map(failure => failure.error))}\n`
-    );
-  }
 }
 
 async function triggerDrain(
@@ -737,7 +602,7 @@ export interface TriggerDependencies {
   env?: NodeJS.ProcessEnv;
   /** The scheduler `check` and `schedule` use; by default this host's. */
   schedules?: NativeScheduleOptions;
-  /** How long `fire` waits for another process preparing its binding; by default a minute. */
+  /** How long `fire` and `retry` wait for another process preparing their binding; by default a minute. */
   preparationWait?: PreparationWait;
 }
 
@@ -784,6 +649,8 @@ export async function triggerCommand(
       return triggerDrain(host, options, dispatch);
     case 'execute':
       return triggerExecute(host, args, options);
+    case 'retry':
+      return retryTrigger(host, args, dispatch, dependencies.preparationWait ?? PREPARATION_WAIT);
     case 'inspect':
       return triggerInspect(host, args);
     case 'recover-preparation':
@@ -794,7 +661,7 @@ export async function triggerCommand(
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:
       throw new Error(
-        'Usage: archon trigger <fire|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
+        'Usage: archon trigger <fire|retry|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
       );
   }
 }

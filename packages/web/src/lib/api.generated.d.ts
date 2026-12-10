@@ -8483,6 +8483,7 @@ export interface components {
             used: number;
             bindingId: string;
             workflow: string;
+            receiptId?: string;
           };
           refused?: {
             receiptId: string;
@@ -8595,6 +8596,7 @@ export interface components {
               used: number;
               bindingId: string;
               workflow: string;
+              receiptId?: string;
             };
             fileSetting?: {
               setting: string;
@@ -8619,6 +8621,7 @@ export interface components {
               runId: string;
               workflow: string;
             };
+            retryable: boolean;
           };
         }
       | {
@@ -9213,6 +9216,7 @@ export interface components {
               used: number;
               bindingId: string;
               workflow: string;
+              receiptId?: string;
             };
             refused?: {
               receiptId: string;
@@ -9325,6 +9329,7 @@ export interface components {
                 used: number;
                 bindingId: string;
                 workflow: string;
+                receiptId?: string;
               };
               fileSetting?: {
                 setting: string;
@@ -9349,6 +9354,7 @@ export interface components {
                 runId: string;
                 workflow: string;
               };
+              retryable: boolean;
             };
           }
         | {
@@ -10251,6 +10257,7 @@ export interface components {
               used: number;
               bindingId: string;
               workflow: string;
+              receiptId?: string;
             };
             refused?: {
               receiptId: string;
@@ -10363,6 +10370,7 @@ export interface components {
                 used: number;
                 bindingId: string;
                 workflow: string;
+                receiptId?: string;
               };
               fileSetting?: {
                 setting: string;
@@ -10387,6 +10395,7 @@ export interface components {
                 runId: string;
                 workflow: string;
               };
+              retryable: boolean;
             };
           }
         | {
@@ -11730,6 +11739,7 @@ export interface components {
               used: number;
               bindingId: string;
               workflow: string;
+              receiptId?: string;
             };
             refused?: {
               receiptId: string;
@@ -11842,6 +11852,7 @@ export interface components {
                 used: number;
                 bindingId: string;
                 workflow: string;
+                receiptId?: string;
               };
               fileSetting?: {
                 setting: string;
@@ -11866,6 +11877,7 @@ export interface components {
                 runId: string;
                 workflow: string;
               };
+              retryable: boolean;
             };
           }
         | {
@@ -12871,6 +12883,7 @@ export interface components {
                   used: number;
                   bindingId: string;
                   workflow: string;
+                  receiptId?: string;
                 };
                 refused?: {
                   receiptId: string;
@@ -12983,6 +12996,7 @@ export interface components {
                     used: number;
                     bindingId: string;
                     workflow: string;
+                    receiptId?: string;
                   };
                   fileSetting?: {
                     setting: string;
@@ -13007,6 +13021,7 @@ export interface components {
                     runId: string;
                     workflow: string;
                   };
+                  retryable: boolean;
                 };
               }
             | {

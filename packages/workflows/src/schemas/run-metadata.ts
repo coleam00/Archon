@@ -253,6 +253,8 @@ export const stoppedLimitSchema = z.object({
   used: z.number().int().nonnegative(),
   bindingId: z.string(),
   workflow: z.string(),
+  /** The receipt of the refused start, which `archon trigger retry` takes; absent on older stops. */
+  receiptId: z.string().optional(),
 });
 export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
 

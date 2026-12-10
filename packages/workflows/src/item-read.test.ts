@@ -251,6 +251,7 @@ const source: ItemReadSource = {
             occurredAt: null,
             sourceActor: { source: 'archon-run-ended', id: 'first', display: 'built' },
             itemKey: item.key,
+            retries: null,
             outcome: 'matched',
             reason: null,
             bindings: [],

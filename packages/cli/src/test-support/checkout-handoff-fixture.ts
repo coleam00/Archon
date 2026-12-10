@@ -207,7 +207,13 @@ export async function makeFixture(
     ARCHON_USER_ID: 'checkout-handoff',
     GITHUB_TOKEN: '',
     GH_TOKEN: '',
+    GH_ENTERPRISE_TOKEN: '',
+    // A GitHub App id, key or key path without the rest fails host setup.
     GITHUB_APP_ID: '',
+    GITHUB_APP_PRIVATE_KEY: '',
+    GITHUB_APP_PRIVATE_KEY_PATH: '',
+    GITHUB_APP_CLIENT_ID: '',
+    GITHUB_APP_INSTALLATION_ID: '',
   };
   const cli = (cliRoute: CliRoute, args: string[]) => runRoute(env, repo, cliRoute, args);
   const whoami = await cli(route.trigger, ['trigger', 'whoami']);
