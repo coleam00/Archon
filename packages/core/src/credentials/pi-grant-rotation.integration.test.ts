@@ -13,8 +13,8 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { getLogLevel, setLogLevel } from '@archon/paths';
+import { captureOutput, removeTempTree } from '@archon/paths/test-utils';
 import { type SendQueryOptions, withUserCredentials } from '@archon/provider-contract';
 import { PiProvider } from '@archon/providers/community/pi';
 import { CODEX_CREDENTIAL_ENV } from '@archon/providers';
@@ -232,9 +232,9 @@ test('two Pi nodes running at once on one delivered grant both complete, and the
   let now = start;
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
   const endpoint = stubTokenEndpoint();
-  // Every log line of the refresh path, at the most verbose level: key store, delivery and Pi.
-  const lines: string[] = [];
-  const sink = setLogSink(line => lines.push(line));
+  // Everything the refresh path prints, at the most verbose log level: log lines, console
+  // calls and direct stdout and stderr writes, from the key store, the delivery and Pi.
+  const output = captureOutput();
   try {
     await connect(start);
     const delivery = await deliverStored(['pi']);
@@ -248,15 +248,15 @@ test('two Pi nodes running at once on one delivered grant both complete, and the
     expect(await keys.getDecryptedProviderCredential('u-1', 'openai')).toMatchObject({
       credential: { rawCreds: { refresh: 'refresh-2' } },
     });
-    expect(lines.length).toBeGreaterThan(0);
-    const logged = lines.join('\n');
-    for (const secret of [access('access-1'), 'refresh-1', access('access-2'), 'refresh-2'])
-      expect(logged).not.toContain(secret);
   } finally {
-    setLogSink(sink);
+    output.restore();
     endpoint.restore();
     clock.mockRestore();
   }
+  const printed = output.text();
+  expect(printed.length).toBeGreaterThan(0);
+  for (const secret of [access('access-1'), 'refresh-1', access('access-2'), 'refresh-2'])
+    expect(printed).not.toContain(secret);
 }, 30_000);
 
 test('a credential reconnected during the run is the one the next refresh returns', async () => {
