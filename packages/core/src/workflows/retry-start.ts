@@ -16,7 +16,6 @@ import {
   asksCheckoutMetadata,
   formOfSource,
   sourceReceiptAcceptanceSchema,
-  type CheckoutHandoff,
   type EndedCheckout,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
@@ -54,31 +53,7 @@ export async function retryRefusedStart(
   const receipt = await store.getStartReceipt(receiptId);
   if (!receipt) throw new Error(`Receipt ${receiptId} is not recorded.`);
   const binding = refusedBinding(receipt, bindingId);
-  const source = receipt.sourceActor?.source;
-  if (formOfSource(source) === undefined)
-    throw new Error(
-      `Binding ${binding.bindingId} of receipt ${receiptId} was refused for ${source === undefined ? 'a fire or schedule' : `source '${source}'`}, not for a run's end, failure or settled asks, so there is no recorded run to rebuild it from: fire the binding again, or let its source deliver the event again (a webhook, a label or a wake).`
-    );
-  if (!binding.intent)
-    throw new Error(
-      `Binding ${binding.bindingId} of receipt ${receiptId} recorded no start (an older Archon refused it), so there is nothing to rebuild.`
-    );
-  // A linked start refused on the ended run's item records the item it was for here.
-  const { itemKey: named, ...intent } = binding.intent;
-  const itemKey = named ?? receipt.itemKey;
-  const found = registeredStartFile({ receipt, intent }, await readStartFiles(getTriggersPath()));
-  if ('none' in found)
-    throw new Error(
-      `No trigger file registers '${receipt.sourceInstanceId}' on host '${intent.hostId}': the binding was removed, so there is nothing to retry.`
-    );
-  if ('unknown' in found) throw found.unknown;
-  if ('refused' in found) throw new Error(`${found.refused.detail}, so there is nothing to retry.`);
-  const { file } = found;
-  if (startRevision(file) !== binding.bindingRevision)
-    throw new Error(
-      `${file.file} changed since the start was refused; a retry starts only the binding that was refused.`
-    );
-
+  const { file, intent, itemKey } = await refusedStartFile(receipt, binding);
   const retry: SourceReceiptInput = {
     id: randomUUID(),
     sourceInstanceId: receipt.sourceInstanceId,
@@ -102,39 +77,73 @@ export async function retryRefusedStart(
     onForm(file).checkout !== undefined && intent.checkoutFrom === undefined
       ? await checkoutNow(host, file, receipt.sourceActor?.id ?? '')
       : undefined;
-  const handoff: CheckoutHandoff | undefined =
-    checkout && 'handoff' in checkout ? checkout.handoff : undefined;
+  if (checkout && 'refused' in checkout)
+    return store.acceptStartReceipt(
+      refusedAcceptance(
+        file,
+        retry,
+        { reason: 'checkout_refused', detail: `Checkout: ${checkout.refused}` },
+        intent.eventInputs
+      )
+    );
+  const start = withCheckoutFrom(intent, checkout?.handoff);
   // Refused after its inputs mapped (at the hand-off or in preparation), the start keeps the
   // inputs frozen then: a later answer on the item is no part of it. Refused while mapping
   // (`inputs_unmapped`, `link_refused`), or by an Archon that recorded no inputs, it is mapped
   // again from its recorded cause, as the binding would. A start whose inputs mapped to
   // nothing records none either; mapping it again gives nothing again.
-  const frozen = intent.eventInputs !== undefined;
-  let acceptance: SourceReceiptAcceptance;
-  if (checkout && 'refused' in checkout)
-    acceptance = refusedAcceptance(
-      file,
-      retry,
-      { reason: 'checkout_refused', detail: `Checkout: ${checkout.refused}` },
-      intent.eventInputs
+  if (intent.eventInputs !== undefined) return store.acceptStartReceipt(matched(retry, start));
+  const rebuilt = await rebuildStart(
+    file,
+    {
+      receipt: { ...receipt, itemKey },
+      bindingRevision: binding.bindingRevision,
+      intent: start,
+    },
+    rebuildReads(host)
+  );
+  return store.acceptStartReceipt(
+    'intent' in rebuilt
+      ? matched(retry, rebuilt.intent)
+      : refusedAcceptance(file, retry, rebuilt.refused)
+  );
+}
+
+/**
+ * The trigger file and recorded start a retry rebuilds: the start must come from a run's end,
+ * failure or settled asks, and the file registering it must be unchanged since the refusal.
+ */
+async function refusedStartFile(
+  receipt: StartReceiptInspection,
+  binding: StartBindingInspection
+): Promise<{
+  file: OnBinding;
+  intent: Omit<ResourceStartBindingIntent, 'itemKey'>;
+  itemKey: string | null;
+}> {
+  const source = receipt.sourceActor?.source;
+  if (formOfSource(source) === undefined)
+    throw new Error(
+      `Binding ${binding.bindingId} of receipt ${receipt.id} was refused for ${source === undefined ? 'a fire or schedule' : `source '${source}'`}, not for a run's end, failure or settled asks, so there is no recorded run to rebuild it from: fire the binding again, or let its source deliver the event again (a webhook, a label or a wake).`
     );
-  else if (frozen) acceptance = matched(retry, withCheckoutFrom(intent, handoff));
-  else {
-    const rebuilt = await rebuildStart(
-      file,
-      {
-        receipt: { ...receipt, itemKey },
-        bindingRevision: binding.bindingRevision,
-        intent: withCheckoutFrom(intent, handoff),
-      },
-      rebuildReads(host)
+  if (!binding.intent)
+    throw new Error(
+      `Binding ${binding.bindingId} of receipt ${receipt.id} recorded no start (an older Archon refused it), so there is nothing to rebuild.`
     );
-    acceptance =
-      'intent' in rebuilt
-        ? matched(retry, rebuilt.intent)
-        : refusedAcceptance(file, retry, rebuilt.refused);
-  }
-  return store.acceptStartReceipt(acceptance);
+  // A linked start refused on the ended run's item records the item it was for here.
+  const { itemKey: named, ...intent } = binding.intent;
+  const found = registeredStartFile({ receipt, intent }, await readStartFiles(getTriggersPath()));
+  if ('none' in found)
+    throw new Error(
+      `No trigger file registers '${receipt.sourceInstanceId}' on host '${intent.hostId}': the binding was removed, so there is nothing to retry.`
+    );
+  if ('unknown' in found) throw found.unknown;
+  if ('refused' in found) throw new Error(`${found.refused.detail}, so there is nothing to retry.`);
+  if (startRevision(found.file) !== binding.bindingRevision)
+    throw new Error(
+      `${found.file.file} changed since the start was refused; a retry starts only the binding that was refused.`
+    );
+  return { file: found.file, intent, itemKey: named ?? receipt.itemKey };
 }
 
 /** The retry's receipt with the one start it makes; the receipt, not the binding, names its item. */

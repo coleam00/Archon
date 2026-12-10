@@ -56,6 +56,8 @@ export const WORKFLOW_PERSISTENCE_CONSUMERS = [
   'packages/cli/src/commands/workflow-item-runs.ts',
   'packages/cli/src/commands/workflow-run-stop.ts',
   'packages/cli/src/commands/trigger.ts',
+  'packages/cli/src/commands/trigger-receipt.ts',
+  'packages/cli/src/commands/trigger-retry.ts',
   'packages/cli/src/adapters/cli-adapter.ts',
   'packages/cli/src/utils/owned-run-termination.ts',
   'packages/cli/src/utils/cli-user.ts',

@@ -39,6 +39,7 @@ describe('the starts a settling answer reports', () => {
         getStartReceipt: async () => {
           throw new Error('receipt read unavailable');
         },
+        getWorkflowRun: async () => null,
       },
       async () => new Set()
     );
@@ -59,7 +60,7 @@ describe('a start the settlement refused', () => {
     };
     const starts = await startsOf(
       [refused],
-      { getStartReceipt: async () => null },
+      { getStartReceipt: async () => null, getWorkflowRun: async () => null },
       async () => new Set()
     );
     expect(starts.text).toContain(`archon trigger retry ${CAUSED.receipt.id}`);
