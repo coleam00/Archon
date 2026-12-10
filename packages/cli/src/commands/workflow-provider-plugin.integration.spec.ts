@@ -225,17 +225,17 @@ integration(
       descriptor: { id: 'test-provider' },
     });
     const registrations = await loadProviderPlugins(env.pluginsDir);
-    expect(
-      (
-        await checkAssistantLogin({}, async () => ({
-          assistant: registrations[0].id,
-          model: 'echo-model',
-          vendor: undefined,
-          connectedVendors: [],
-          provider: registrations[0].factory(),
-        }))
-      ).status
-    ).toBe('pass');
+    const [login] = await checkAssistantLogin(
+      {},
+      { models: new Map(), unresolved: [] },
+      async () => ({
+        assistant: registrations[0].id,
+        targets: [{ model: 'echo-model' }],
+        connectedVendors: [],
+        provider: registrations[0].factory(),
+      })
+    );
+    expect(login.status).toBe('pass');
     expect(parseProviderRunModel(registrations[0], 'echo-model')).toBe('echo-model');
     expect(() => parseProviderRunModel(registrations[0], '')).toThrow();
     await git(env.projectDir, 'init', '-q');
@@ -608,7 +608,11 @@ integration(
     ]);
     const doctor = await cli(env, ['doctor', '--json', '--cwd', env.projectDir]);
     expect(doctor.output).toContain('✓ Installed providers:');
-    expect(doctor.output).toContain('test-provider: Configuration: Configuration inspected');
+    // Doctor reads the workflows of the directory the test runs in, so the row may carry
+    // the label naming workflows whose model did not resolve; this test checks the row.
+    expect(doctor.output).toMatch(
+      /test-provider(?: \(model not resolved: [^\n]*\))?: Configuration: Configuration inspected/
+    );
     expect(doctor.output).not.toContain('opencode:');
     expect(doctor.output).not.toContain('Plugin mutation locked');
     expect((await spawnMutation('update', `${ID}@v2`))[0]).toBe(0);
