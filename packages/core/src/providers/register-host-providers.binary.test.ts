@@ -4,7 +4,7 @@ import * as paths from '@archon/paths';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { maintainedProviderPluginId } from '@archon/plugin-manifest';
+import { maintainedProviderPluginId, pluginExecutableFile } from '@archon/plugin-manifest';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { requireProvider } from '@archon/provider-contract';
@@ -41,6 +41,10 @@ test('release hosts register maintained providers only from install receipts', a
   process.env.ARCHON_HOME = home;
   const pluginsDir = join(home, 'plugins');
   const id = maintainedProviderPluginId('claude');
+  const executable = pluginExecutableFile(
+    { executable: 'archon-provider-claude' },
+    process.platform
+  );
   const file = receiptPath(pluginsDir, id);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(
@@ -58,7 +62,7 @@ test('release hosts register maintained providers only from install receipts', a
       tag: `v${paths.BUNDLED_VERSION}`,
       commit: 'a'.repeat(40),
       installedAt: new Date(0).toISOString(),
-      files: [{ path: 'archon-provider-claude', sha256: 'b'.repeat(64) }],
+      files: [{ path: executable, sha256: 'b'.repeat(64) }],
       descriptor: claudeDescriptor,
     })
   );
@@ -66,14 +70,14 @@ test('release hosts register maintained providers only from install receipts', a
   await registerHostProviders();
 
   const ids = getRegisteredProviders().map(provider => provider.id);
-  expect(ids.sort()).toEqual(['claude', 'copilot', 'opencode']);
+  expect(ids).toEqual(['claude']);
   const claude = getRegisteredProviders().find(provider => provider.id === 'claude');
   expect(claude?.builtIn).toBe(true);
   const runtime = claude?.factory();
   if (!runtime) throw new Error('Missing registered Claude provider');
   sendQuery.mockImplementation(async function* (this: ProcessAgentProvider) {
     expect(this).toBeInstanceOf(ProcessAgentProvider);
-    expect(this).toMatchObject({ argv: [join(pluginsDir, 'archon-provider-claude')] });
+    expect(this).toMatchObject({ argv: [join(pluginsDir, executable)] });
     yield { type: 'result', sessionId: 'installed-claude' };
   });
   expect(await Array.fromAsync(runtime.sendQuery('prompt', '/tmp'))).toEqual([
@@ -82,7 +86,7 @@ test('release hosts register maintained providers only from install receipts', a
   expect(() => requireProvider(providerRegistry, 'codex')).toThrow(
     "Provider 'codex' is not installed. Add it with: archon provider add codex"
   );
-  // OpenCode and Copilot stay bundled but deprecated, so the one installed provider is the default.
+  // The one installed provider is the default.
   clearConfigCache();
   setPlatformPolicies([]);
   expect((await loadConfig()).assistant).toBe('claude');

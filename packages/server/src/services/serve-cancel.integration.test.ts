@@ -8,10 +8,18 @@ import { execFileAsync } from '@archon/git';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const trackTempRoot = trackTempRoots();
-// Long enough that a cancel reaches the first run before its grandchild would finish.
-const GRANDCHILD_LIFETIME_MS = 8_000;
 // Two in-place runs in one checkout serialize, so each run gets its own project and source.
 const SOURCES = ['first', 'second'] as const;
+
+/** Whether the process `pid` is still running; signal 0 only probes it. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function waitFor(check: () => boolean, what: string): Promise<void> {
   const deadline = Date.now() + 30_000;
@@ -29,11 +37,19 @@ test('cancelling a run under archon serve ends its script node tree and no other
   await mkdir(markers);
   await writeFile(join(home, 'config.yaml'), 'defaultAssistant: claude\n');
   const grandchild = join(root, 'grandchild.js');
+  // The grandchild never ends on its own: it records its PID, then waits for the test's
+  // release. So it is gone before the release only when something ended it, and the test
+  // checks that directly instead of racing a lifetime against how fast runs start.
+  const release = join(root, 'release');
   await writeFile(
     grandchild,
-    `const { writeFileSync } = require('node:fs');
-writeFileSync(process.argv[2], '');
-setTimeout(() => writeFileSync(process.argv[3], ''), ${String(GRANDCHILD_LIFETIME_MS)});\n`
+    `const { existsSync, writeFileSync } = require('node:fs');
+writeFileSync(process.argv[2], String(process.pid));
+const poll = setInterval(() => {
+  if (!existsSync(${JSON.stringify(release)})) return;
+  clearInterval(poll);
+  writeFileSync(process.argv[3], '');
+}, 25);\n`
   );
   const modulePath = join(root, 'plugin.mjs');
   await writeFile(
@@ -65,7 +81,7 @@ nodes:
       import { spawn } from 'node:child_process';
       import { join } from 'node:path';
       const marker = name => join(${JSON.stringify(markers)}, process.env.WORKFLOW_ID + '.' + name);
-      const child = spawn(process.execPath, [${JSON.stringify(grandchild)}, marker('started'), marker('leaked')], { stdio: 'ignore' });
+      const child = spawn(process.execPath, [${JSON.stringify(grandchild)}, marker('started'), marker('finished')], { stdio: 'ignore' });
       await new Promise(resolve => child.once('exit', resolve));
 `
     );
@@ -128,8 +144,9 @@ nodes:
     readdirSync(markers)
       .filter(name => name.endsWith('.started'))
       .map(name => name.slice(0, -'.started'.length));
-  const leaked = (runId: string): boolean => existsSync(join(markers, `${runId}.leaked`));
-  let passed = false;
+  const finished = (runId: string): boolean => existsSync(join(markers, `${runId}.finished`));
+  const grandchildPid = (runId: string): number =>
+    Number(readFileSync(join(markers, `${runId}.started`), 'utf8'));
   try {
     await waitFor(() => {
       serverAlive();
@@ -146,13 +163,14 @@ nodes:
       let runId: string | undefined;
       await waitFor(() => {
         serverAlive();
-        runId = startedRuns().find(id => !before.includes(id));
+        // The PID is written in one call, so a non-empty marker holds all of it.
+        runId = startedRuns().find(
+          id => !before.includes(id) && readFileSync(join(markers, `${id}.started`), 'utf8') !== ''
+        );
         return runId !== undefined;
       }, `the ${source} run to start its grandchild`);
       return runId as string;
     };
-    // The cancelled run starts first, so a grandchild that survived its cancel would write
-    // its marker before the other run's grandchild does.
     const cancelledRun = await startRun('first');
     const otherRun = await startRun('second');
 
@@ -161,13 +179,17 @@ nodes:
     });
     expect(cancel.status).toBe(200);
 
-    await waitFor(() => leaked(otherRun), 'the other run to finish');
-    expect(leaked(cancelledRun)).toBe(false);
-    passed = true;
+    // Nothing releases the grandchildren yet, so the cancelled run's can only be gone
+    // because the cancel ended its node's tree.
+    await waitFor(() => !alive(grandchildPid(cancelledRun)), 'the cancelled run tree to end');
+    expect(alive(grandchildPid(otherRun))).toBe(true);
+    await writeFile(release, '');
+    await waitFor(() => finished(otherRun), 'the other run to finish');
+    expect(finished(cancelledRun)).toBe(false);
   } finally {
+    // A surviving grandchild ends once released, before the temp tree is removed.
+    await writeFile(release, '');
     server.kill('SIGKILL');
     await exited;
-    // A surviving grandchild still writes into the temp tree; let it finish before removal.
-    if (!passed) await Bun.sleep(GRANDCHILD_LIFETIME_MS);
   }
 }, 90_000);

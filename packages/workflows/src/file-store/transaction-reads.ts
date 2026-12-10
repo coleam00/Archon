@@ -1,9 +1,10 @@
-import { holdsWorkflowPath, workflowPathPriorityTime } from '../workflow-path-lock';
 import {
   answeredPauseContinuation,
   isAttentionQueueRow,
   isContainerRun,
   isScheduledWorkflowResume,
+  LIVE_WORKFLOW_STATUSES,
+  pendingScheduledResume,
   pendingWorkflowWaitDeadline,
   readSourceRelease,
   workflowRunStatusSchema,
@@ -12,28 +13,30 @@ import {
 } from '../schemas/workflow-run';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
-import type { DashboardWorkflowRun } from '../schemas/workflow-run-listing';
-import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
+import type { ListedWorkflowRun } from '../schemas/workflow-run-listing';
+import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
 import { isOutcomeUnknownRun } from '../unknown-outcome';
+import { readContinuationGiveUp } from '../schemas/continuation-give-up';
 
 type TransactionReads = Pick<
   TransactionView,
   | 'listDueWorkflowContinuations'
   | 'getWorkflowRun'
   | 'getWorkflowRunsByIds'
+  | 'getWorkflowRunItemIds'
   | 'getWorkflowRunForAttention'
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
   | 'listEventsForRuns'
+  | 'listUsageHistories'
   | 'listMetricRecords'
   | 'listAttentionWaitStarts'
   | 'listWorkflowNoticeRows'
   | 'getDagResumeSnapshot'
   | 'findChildRuns'
   | 'getRunAncestry'
-  | 'getActiveWorkflowRunByPath'
   | 'findWorkflowRunsByIdPrefix'
   | 'findAdoptingRuns'
   | 'listAttentionQueueRows'
@@ -46,8 +49,18 @@ type TransactionReads = Pick<
   | 'listProviderEvents'
 >;
 
-export const listRunEvents = (events: WorkflowEventRow[], id: string): WorkflowEventRow[] =>
-  structuredClone(events.filter(event => event.workflow_run_id === id));
+/** A run's events, only `types` when given; filtered before the clone, so an unread row costs no copy. */
+export const listRunEvents = (
+  events: WorkflowEventRow[],
+  id: string,
+  types?: readonly string[]
+): WorkflowEventRow[] =>
+  structuredClone(
+    events.filter(
+      event =>
+        event.workflow_run_id === id && (types === undefined || types.includes(event.event_type))
+    )
+  );
 
 export const newestFirst = (rows: WorkflowRun[]): WorkflowRun[] =>
   rows.sort((a, b) => b.started_at.getTime() - a.started_at.getTime());
@@ -98,7 +111,8 @@ export function createTransactionReads(
   events: WorkflowEventRow[],
   getCodebase: IWorkflowStore['getCodebase']
 ): TransactionReads {
-  const listEvents = (id: string): WorkflowEventRow[] => listRunEvents(events, id);
+  const listEvents = (id: string, types?: readonly string[]): WorkflowEventRow[] =>
+    listRunEvents(events, id, types);
   return {
     listDueWorkflowContinuations: async (
       now,
@@ -109,18 +123,14 @@ export function createTransactionReads(
           .filter(run => {
             const retry = run.metadata.continuation_retry_at;
             if (typeof retry === 'string' && Date.parse(retry) > now.getTime()) return false;
+            if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());
             if (answeredPauseContinuation(run)) return true;
             if (run.status === 'paused' && readSourceRelease(run.metadata) && !isContainerRun(run))
               return true;
-            const scheduled = run.metadata.scheduled_resume;
-            return (
-              run.status === 'failed' &&
-              isScheduledWorkflowResume(scheduled) &&
-              !scheduled.triggeredAt &&
-              Date.parse(scheduled.resumeAt) <= now.getTime()
-            );
+            const scheduled = pendingScheduledResume(run);
+            return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })
           .sort((a, b) => {
             const [x, y] = [continuationTime(a), continuationTime(b)];
@@ -131,17 +141,15 @@ export function createTransactionReads(
     getWorkflowRun: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunsByIds: async ids =>
       structuredClone([...new Set(ids)].flatMap(id => runs.get(id) ?? [])),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>
       listEvents(id).filter(event => !options?.excludeEventTypes?.includes(event.event_type)),
-    listEventsForRuns: async (ids, types) =>
-      new Map(
-        ids.map(id => [
-          id,
-          listEvents(id).filter(event => types.some(type => type === event.event_type)),
-        ])
-      ),
+    listEventsForRuns: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
+    // File-store event data is always a parsed object, so the general read returns it as stored.
+    listUsageHistories: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
     listAttentionWaitStarts: async () =>
       events
         .filter(
@@ -204,7 +212,8 @@ export function createTransactionReads(
             },
           ];
         }),
-    getDagResumeSnapshot: async id => foldDagResumeSnapshot(listEvents(id), id),
+    getDagResumeSnapshot: async id =>
+      foldDagResumeSnapshot(listEvents(id, DAG_RESUME_EVENT_TYPES), id),
     findChildRuns: async id =>
       structuredClone(
         [...runs.values()]
@@ -224,34 +233,14 @@ export function createTransactionReads(
       }
       return ancestors;
     },
-    getActiveWorkflowRunByPath: async (path, self) =>
-      structuredClone(
-        [...runs.values()]
-          .filter(
-            run =>
-              run.working_path === path &&
-              run.id !== self?.id &&
-              !self?.excludeRunIds?.includes(run.id) &&
-              holdsWorkflowPath(run) &&
-              (!self ||
-                workflowPathPriorityTime(run) < self.startedAt ||
-                (workflowPathPriorityTime(run).getTime() === self.startedAt.getTime() &&
-                  run.id < self.id))
-          )
-          .sort(
-            (a, b) =>
-              workflowPathPriorityTime(a).getTime() - workflowPathPriorityTime(b).getTime() ||
-              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-          )[0] ?? null
-      ),
     findWorkflowRunsByIdPrefix: async (prefix, codebaseId) =>
       structuredClone(
         prefix.length > 0 && /^[0-9a-f-]+$/i.test(prefix)
-          ? [...runs.values()]
-              .filter(
+          ? newestFirst(
+              [...runs.values()].filter(
                 run => run.id.startsWith(prefix.toLowerCase()) && run.codebase_id === codebaseId
               )
-              .slice(0, 2)
+            )
           : []
       ),
     findAdoptingRuns: async id =>
@@ -263,32 +252,35 @@ export function createTransactionReads(
     listUnfinishedRuns: async () =>
       structuredClone(
         newestFirst(
-          [...runs.values()].filter(
-            run =>
-              run.parent_run_id === null &&
-              (run.status === 'pending' || run.status === 'running' || run.status === 'paused')
-          )
+          [...runs.values()].filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
-    // unknown, which are listed with no item until resumed or abandoned.
-    listStoppedItemRuns: async () =>
+    // unknown, which are listed with no item until resumed or abandoned; a scope names them
+    // by id, and has no item, and no dependency, whose last step it could add.
+    listStoppedItemRuns: async scope =>
       structuredClone(
         [...runs.values()]
-          .filter(isOutcomeUnknownRun)
-          .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
-      ),
-    findOpenWorkRuns: async options =>
-      structuredClone(
-        newestFirst(
-          [...runs.values()].filter(
-            run =>
-              (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-              run.status === 'failed' &&
-              ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
+          .filter(run => isOutcomeUnknownRun(run) && (scope?.runs.includes(run.id) ?? true))
+          // The id breaks a tie, so a scoped read, which loads runs in the scope's order,
+          // orders them as the whole read does.
+          .sort(
+            (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
           )
-        ).slice(0, options?.limit ?? 50)
       ),
+    findOpenWorkRuns: async options => {
+      const candidates = newestFirst(
+        [...runs.values()].filter(
+          run =>
+            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
+            run.status === 'failed' &&
+            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
+        )
+      );
+      return structuredClone(
+        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
+      );
+    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);
@@ -325,7 +317,7 @@ export function createTransactionReads(
             ? options.status.includes(run.status)
             : run.status === options.status)
       );
-      const listed: DashboardWorkflowRun[] = [];
+      const listed: ListedWorkflowRun[] = [];
       for (const run of filtered
         .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())
         .slice(options?.offset ?? 0, (options?.offset ?? 0) + (options?.limit ?? 50))) {
@@ -333,16 +325,16 @@ export function createTransactionReads(
         listed.push({
           ...structuredClone(run),
           codebase_name: codebase?.name ?? null,
+          // This store holds no items, so no run in it is on one.
+          item_key: null,
+          item_title: null,
+          // Receipts live in admission documents, outside this view; the store fills it.
+          start_origin: null,
           platform_type: null,
           worker_platform_id: null,
           parent_platform_id: null,
           active_nodes: [],
-          current_step_name: null,
-          current_step_status: null,
-          total_steps: null,
-          agents_completed: null,
-          agents_failed: null,
-          agents_total: null,
+          queued_nodes: [],
         });
       }
       return { runs: listed, total: filtered.length, counts };

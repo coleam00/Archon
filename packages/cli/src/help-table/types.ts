@@ -34,12 +34,13 @@ export interface HelpEntry {
   request?: HelpRequest;
 }
 
-/** A request type, notes on its fields and one template invocation, shown in its own help. */
+/** A request type, notes on its fields and its template invocations, shown in its own help. */
 export interface HelpRequest {
   type: string;
-  /** `path: description` for each field whose schema describes it. */
+  /** `path: description` for each field whose schema describes it or that may be empty. */
   notes: string[];
-  example: string;
+  /** The template invocations `exampleTemplates` gives for the request. */
+  examples: string[];
 }
 
 /** One command group's rows: those the global index lists, and those only its scoped help shows. */

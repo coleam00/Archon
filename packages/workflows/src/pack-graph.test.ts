@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { WorkflowNodeType } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { expandWorkflowIncludes } from './include-expander';
 import { mapOf, wf } from './include-expander.fixtures';
@@ -13,7 +14,7 @@ import {
   packGraphSchema,
   packWorkflowIdentities,
 } from './pack-graph';
-import { manifestBindingRefusals } from './pack-binding-rule';
+import { manifestBindingRefusals, selfStartRefusal } from './pack-binding-rule';
 import {
   packAsksSettledBindingSchema,
   packFireBindingSchema,
@@ -102,7 +103,7 @@ function graphOf(
 
 const plain = (id: string, dependsOn: string[] = []) => ({
   id,
-  kind: 'exec',
+  kind: 'bash' as WorkflowNodeType,
   dependsOn,
   loopGroup: null as string | null,
   blocks: [] as { include: string; workflow: string }[],
@@ -641,6 +642,36 @@ describe('a pack graph', () => {
     ]);
   });
 
+  test("each node's kind names what it does, not the engine discriminator", () => {
+    const deliver = wf('deliver', [
+      { id: 'sh', bash: 'true' },
+      { id: 'ts', script: 'console.log(1)', runtime: 'bun' },
+      { id: 'ask', prompt: 'hi' },
+      { id: 'cmd', command: 'review' },
+      { id: 'gate', approval: { message: 'ok?' } },
+      { id: 'stop', cancel: 'done' },
+      { id: 'pause', depends_on: ['gate'], wait: { until: '2030-01-01T00:00:00Z' } },
+      { id: 'child', depends_on: ['pause'], workflow: 'other' },
+      {
+        id: 'rounds',
+        loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'body', bash: 'true' }] },
+      },
+    ]);
+    const graph = graphOf(stages(deliver), { declared: undefined, installed: [] });
+    expect(graph.stages[0]?.nodes.map(n => [n.id, n.kind])).toEqual([
+      ['sh', 'bash'],
+      ['ts', 'script'],
+      ['ask', 'prompt'],
+      ['cmd', 'command'],
+      ['gate', 'approval'],
+      ['stop', 'cancel'],
+      ['pause', 'wait'],
+      ['child', 'workflow'],
+      ['rounds', 'loop_group'],
+      ['rounds.body', 'bash'],
+    ]);
+  });
+
   test('a fan-out include stays one node, and its body is listed once under its workflow', () => {
     const fan = (id: string, include: string, dependsOn: string) => ({
       id,
@@ -663,7 +694,7 @@ describe('a pack graph', () => {
 
     const fanned = (id: string, dependsOn: string, workflow: string) => ({
       ...plain(id, [dependsOn]),
-      kind: 'compose_fan_out',
+      kind: 'compose_fan_out' as const,
       fanOut: { workflow },
     });
     expect(graph.stages[0]?.nodes).toEqual([
@@ -796,6 +827,7 @@ describe('a pack graph', () => {
       capacity: [],
       settings: [],
       settingsFile: { path: '.archon/packs/chain.yaml', problems: [] },
+      unreadTriggerFiles: [],
       laterField: 1,
       stages: graph.stages.map(s => ({ ...s, laterField: true })),
     };
@@ -849,8 +881,59 @@ describe("a pack's bindings checked against its manifest", () => {
     expect(await manifestBindingRefusals(dir)).toEqual({
       key: 'factory',
       refusals: [
-        "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
+        {
+          message:
+            "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
+          hint: expect.stringContaining('entrypoints its archon-plugin.json lists'),
+        },
       ],
     });
+  });
+
+  test('refuse a same-item restart of the workflow whose end fires it, once per outcome, but not a linked one', async () => {
+    const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-self-start-')));
+    await mkdir(join(dir, '.pack'));
+    await writeFile(
+      join(dir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'factory',
+        description: 'd',
+        entrypoints: { land: 'land/land.yaml' },
+      })
+    );
+    const declare = (runEnded: string) =>
+      writeFile(
+        join(dir, '.pack', 'pack.yaml'),
+        `bindings:\n  land-after-land-moved:\n    workflow: land\n    resource: land\n    overlap: queue\n    run_ended: ${runEnded}\n`
+      );
+    await declare('{ workflow: land, outcome: [moved, done] }');
+    expect(await manifestBindingRefusals(dir)).toEqual({
+      key: 'factory',
+      refusals: ['moved', 'done'].map(outcome => ({
+        hint: expect.stringContaining('run_ended.linked'),
+        message: `Binding 'land-after-land-moved' (outcome '${outcome}'): binding starts 'land', the workflow whose end fires it: each run that completes with '${outcome}' starts another on the same item`,
+      })),
+    });
+    await declare('{ workflow: land, outcome: moved, linked: { kind: depends_on, holder: from } }');
+    expect(await manifestBindingRefusals(dir)).toEqual({ key: 'factory', refusals: [] });
+  });
+});
+
+describe('selfStartRefusal', () => {
+  test('names the end or failure that fires a same-item restart, and spares a linked one', () => {
+    expect(
+      selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: false })
+    ).toBe(
+      "binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item"
+    );
+    expect(selfStartRefusal('land', 'land', { kind: 'run_failed' })).toBe(
+      "binding starts 'land', the workflow whose failure fires it: each run that fails starts another on the same item"
+    );
+    expect(
+      selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: true })
+    ).toBeUndefined();
+    expect(selfStartRefusal('land', 'plan', { kind: 'run_failed' })).toBeUndefined();
   });
 });

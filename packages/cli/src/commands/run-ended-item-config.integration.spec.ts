@@ -6,11 +6,12 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { route } from '../test-support/cli-route';
 import {
+  awaitCompletedRuns,
   completedRuns,
   type Fixture,
   makeFixture,
@@ -43,7 +44,7 @@ const configuredBinding = (fixture: Fixture, name: string, config: string): stri
 
 const fire = async (fixture: Fixture, config: string): Promise<void> => {
   await fixture.cli(route.trigger, [
-    ...['trigger', 'fire', '--config', config],
+    ...['trigger', 'fire', '--binding', config],
     ...['--item', 'issue-1', '--inputs', inputsFile(fixture)],
   ]);
   await fixture.settle();
@@ -65,17 +66,13 @@ describe("an item's later starts", () => {
       ...['--detach', '--json'],
     ]);
     expect(detached.exitCode, detached.stderr).toBe(0);
-    for (let waited = 0; waited < 30_000; waited += 50) {
-      const runs = fixture.rows<RunRow>(RUNS_SQL);
-      if (runs.length === 3 && runs.every(run => run.status === 'completed')) break;
-      await Bun.sleep(50);
-    }
-    const [, , c] = completedRuns(fixture, 3);
+    const [, , c] = await awaitCompletedRuns(fixture, 3);
     // A binding file whose own config is the install's: the item's config wins over it.
     const other = join(fixture.root, 'b.yaml');
     writeFileSync(other, 'env:\n  OTHER_PROOF: b\n');
     await fire(fixture, configuredBinding(fixture, 'again', other));
-    const [, , , d] = completedRuns(fixture, 4);
+    // The detached child drains the host after its run completes, so it can take this start.
+    const [, , , d] = await awaitCompletedRuns(fixture, 4);
     // A rerun that names no item inherits the one of the run it supersedes, and its config,
     // also when it names that run by a short prefix.
     await fixture.cli(route.run, [
@@ -112,7 +109,7 @@ describe("an item's later starts", () => {
     }
 
     const fired = await fixture.attempt(route.trigger, [
-      ...['trigger', 'fire', '--config', fixture.fireConfig('again', 'stage-b', 'stage-b')],
+      ...['trigger', 'fire', '--binding', fixture.fireConfig('again', 'stage-b', 'stage-b')],
       ...['--item', 'issue-1', '--inputs', inputsFile(fixture)],
     ]);
     expect(fired.exitCode).not.toBe(0);
@@ -128,6 +125,118 @@ describe("an item's later starts", () => {
       `Run ${first?.id}, the most recent on item 'issue-1'`
     );
     expect(fixture.rows(RUNS_SQL)).toHaveLength(1);
+  });
+
+  test('a fire runs its starts on the config and models it names, and records both with the start', async () => {
+    const fixture = await makeFixture(track, 'fire-overrides');
+    const declared = join(fixture.root, 'declared.yaml');
+    writeFileSync(declared, 'env:\n  CONFIG_PROOF: declared\n');
+    const oneOff = join(fixture.root, 'one-off.yaml');
+    writeFileSync(oneOff, 'env:\n  CONFIG_PROOF: one-off\n');
+    const binding = configuredBinding(fixture, 'override', declared);
+    // A model rebinding needs a provider to resolve against; the start's node is a bash one,
+    // so no agent is ever spawned for it.
+    writeFileSync(join(fixture.projectRoot, '.archon', 'config.yaml'), 'assistant: codex\n');
+    const fireWith = (extra: string[]) =>
+      fixture.attempt(route.trigger, [
+        ...['trigger', 'fire', '--binding', binding],
+        ...['--item', 'issue-1', '--inputs', inputsFile(fixture)],
+        ...extra,
+      ]);
+
+    // The binding's own config starts the item the first time, as it always did.
+    expect((await fireWith([])).exitCode).toBe(0);
+    await fixture.settle();
+    const [first] = completedRuns(fixture, 1);
+    expect(runConfig(first)).toMatchObject({ source: { label: 'declared.yaml' } });
+
+    // Fired with a layer of its own, the start runs on that instead of the item's config.
+    const configured = await fireWith(['--config', oneOff, '--model', '@reviewer=large']);
+    expect(configured.exitCode, configured.stderr).toBe(0);
+    await fixture.settle();
+    const [, second] = completedRuns(fixture, 2);
+    expect(runConfig(second)).toMatchObject({
+      source: { label: 'one-off.yaml' },
+      keys: ['env.CONFIG_PROOF'],
+    });
+    // Both choices are stored beside the intent, so a retry needs no flags.
+    expect(
+      fixture
+        .rows<{ start_overrides: string | null }>(
+          'SELECT start_overrides FROM remote_agent_start_receipt_bindings WHERE start_overrides IS NOT NULL'
+        )
+        .map(row => JSON.parse(row.start_overrides ?? 'null'))
+    ).toEqual([
+      {
+        config: { path: oneOff },
+        models: { aliases: { '@reviewer': 'large' } },
+      },
+    ]);
+
+    // A binding whose configSource has gone still starts when the fire names a layer: the
+    // file a start does not use cannot fail it.
+    rmSync(declared);
+    const withoutDeclared = await fireWith(['--config', oneOff]);
+    expect(withoutDeclared.exitCode, withoutDeclared.stderr).toBe(0);
+    await fixture.settle();
+    completedRuns(fixture, 3);
+
+    // An unreadable layer, and a mapping that is not name=spec, fail the fire before it
+    // records anything.
+    const missing = await fireWith(['--config', join(fixture.root, 'gone.yaml')]);
+    expect(missing.exitCode).not.toBe(0);
+    expect(missing.stderr + missing.stdout).toContain('Unable to read run config');
+    const malformed = await fireWith(['--model', 'large']);
+    expect(malformed.exitCode).not.toBe(0);
+    expect(malformed.stderr + malformed.stdout).toContain("Invalid --model 'large'");
+    expect(
+      fixture.rows<{ count: number }>('SELECT COUNT(*) AS count FROM remote_agent_start_receipts')
+    ).toEqual([{ count: 3 }]);
+  });
+
+  test('a recorded delivery replays after its layer file is gone', async () => {
+    const fixture = await makeFixture(track, 'replay-gone-layer');
+    const declared = join(fixture.root, 'declared.yaml');
+    writeFileSync(declared, 'env:\n  CONFIG_PROOF: declared\n');
+    const oneOff = join(fixture.root, 'one-off.yaml');
+    writeFileSync(oneOff, 'env:\n  CONFIG_PROOF: one-off\n');
+    const binding = configuredBinding(fixture, 'replay', declared);
+    const fireWith = (extra: string[]) =>
+      fixture.attempt(route.trigger, [
+        ...['trigger', 'fire', '--binding', binding],
+        ...['--item', 'issue-1', '--inputs', inputsFile(fixture)],
+        ...extra,
+      ]);
+
+    const accepted = await fireWith(['--config', oneOff, '--delivery-id', 'delivery-1']);
+    expect(accepted.exitCode, accepted.stderr).toBe(0);
+    await fixture.settle();
+    completedRuns(fixture, 1);
+    // The layer was read once, when it was still there. A retry of an accepted delivery must
+    // not read it again: the receipt it kept is the answer, whatever the flags say now.
+    rmSync(oneOff);
+    const replay = await fireWith(['--config', oneOff, '--delivery-id', 'delivery-1']);
+    expect(replay.exitCode, replay.stderr).toBe(0);
+    expect(
+      fixture.rows<{ count: number }>('SELECT COUNT(*) AS count FROM remote_agent_start_receipts')
+    ).toEqual([{ count: 1 }]);
+  });
+
+  test('a timer written with --config still names its binding file', async () => {
+    const fixture = await makeFixture(track, 'timer-alias');
+    const declared = join(fixture.root, 'declared.yaml');
+    writeFileSync(declared, 'env:\n  CONFIG_PROOF: declared\n');
+    const binding = configuredBinding(fixture, 'alias', declared);
+    // The spelling an installed timer's job carries, unchanged by the rename.
+    const fired = await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--config', binding],
+      ...['--item', 'issue-1', '--inputs', inputsFile(fixture)],
+    ]);
+    expect(fired.exitCode, fired.stderr).toBe(0);
+    expect(fired.stderr).toContain('as the binding file, as an installed timer writes it');
+    await fixture.settle();
+    const [run] = completedRuns(fixture, 1);
+    expect(runConfig(run)).toMatchObject({ source: { label: 'declared.yaml' } });
   });
 
   test('a start naming another project with --project takes the config of the item in that project', async () => {

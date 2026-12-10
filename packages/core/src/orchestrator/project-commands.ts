@@ -5,24 +5,24 @@
  */
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
-import { canonicalizeProjectPath } from '@archon/paths';
-import type { IPlatformAdapter, Conversation, Codebase } from '../types';
+import { canonicalPath } from '@archon/paths/canonical-path';
+import type { IPlatformAdapter, Conversation } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import * as commandHandler from '../handlers/command-handler';
-import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
+import { deleteProject, projectRemovalRefusalOf } from '../operations/project-delete';
+import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
-  registerRepository,
-  registerFolder,
-  ProjectRegistrationError,
-} from '../handlers/sql-registration';
-import { detectProjectKind, ProjectKindDetectionError } from '../services/project-kind';
+  decideLocalProject,
+  ProjectKindDetectionError,
+  registerLocalProject,
+} from '../handlers/register-local-project';
 import { toError } from '../utils/error';
 import { safeDeactivateSession } from '../state/session-transitions';
 import type { ProjectRegistration } from './chat-tools';
 import { getLog } from './agent-log';
-import { parseSlashCommand } from '../utils/command-args';
+import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
+import { resolveProjectReference } from '../services/project-reference';
 
 function parseProjectRegistration(message: string): ProjectRegistration | null {
   const { command, args } = parseSlashCommand(message);
@@ -35,45 +35,6 @@ function parseProjectRegistration(message: string): ProjectRegistration | null {
     projectPath: pathParts.join(' '),
     ...(folder ? { folder: true } : {}),
   };
-}
-
-/**
- * Resolve a codebase by name using 4-tier fuzzy matching.
- * Tiers: exact → case-insensitive → prefix → substring.
- * Returns undefined if not found; throws on ambiguity within a tier.
- */
-function resolveCodebaseName(name: string, codebases: readonly Codebase[]): Codebase | undefined {
-  const exact = codebases.find(c => c.name === name);
-  if (exact) return exact;
-
-  const lowerName = name.toLowerCase();
-
-  function checkTier(matches: readonly Codebase[], logEvent: string): Codebase | undefined {
-    if (matches.length === 1) {
-      getLog().debug({ requested: name, matched: matches[0].name }, logEvent);
-      return matches[0];
-    }
-    if (matches.length > 1) {
-      const candidates = matches.map(c => `  - ${c.name}`).join('\n');
-      throw new Error(`Ambiguous project name '${name}'. Did you mean:\n${candidates}`);
-    }
-    return undefined;
-  }
-
-  return (
-    checkTier(
-      codebases.filter(c => c.name.toLowerCase() === lowerName),
-      'project.set_resolve_case_insensitive_match'
-    ) ??
-    checkTier(
-      codebases.filter(c => c.name.toLowerCase().startsWith(lowerName)),
-      'project.set_resolve_prefix_match'
-    ) ??
-    checkTier(
-      codebases.filter(c => c.name.toLowerCase().includes(lowerName)),
-      'project.set_resolve_substring_match'
-    )
-  );
 }
 
 export async function handleRegisterProject(message: string): Promise<string> {
@@ -92,44 +53,79 @@ export async function registerProject({
   projectPath,
   folder,
 }: ProjectRegistration): Promise<string> {
-  // Canonicalize through the one shared `default_cwd` canonicalizer, the same
+  // Canonicalize through the one shared canonicalizer (`canonicalPath`), the same
   // one `registerFolder`, the CLI gate and `archon doctor` use. Calling a
   // different realpath variant here is what made a chat-registered project and a
   // CLI-registered project disagree on Windows and register two rows (#2927).
-  // It runs BEFORE the existence check so the path being validated is the path
-  // being stored — and because chat input gets no shell expansion, so `~/work`
-  // arrives literally and only this call can resolve it.
-  const canonicalPath = await canonicalizeProjectPath(projectPath);
-
-  if (!existsSync(canonicalPath)) {
-    return `Path does not exist: ${canonicalPath}`;
-  }
+  // Chat input gets no shell expansion, so `~/work` arrives literally and only
+  // this call can resolve it.
+  const path = await canonicalPath(projectPath);
 
   // Check if codebase already exists with this name
   const existing = await codebaseDb.listCodebaseRegistrations();
   const alreadyExists = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
 
-  const kind = folder ? 'folder' : await detectProjectKind(canonicalPath);
-  if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd)) {
-    await codebaseDb.repairCodebaseRegistration(alreadyExists.id, {
-      default_cwd: canonicalPath,
-      kind,
-    });
-    return `Project "${projectName}" re-registered successfully!\nPath: ${canonicalPath}\nID: ${alreadyExists.id}`;
-  }
+  if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd))
+    return repairLegacyRegistration(alreadyExists.id, projectName, path, folder);
 
   try {
-    const result =
-      kind === 'folder'
-        ? await registerFolder(canonicalPath, projectName)
-        : await registerRepository(canonicalPath, { name: projectName });
-    const kindNote = kind === 'folder' ? '\nKind: folder project (runs in place)' : '';
+    const registered = await registerLocalProject(codebaseDb, {
+      path: path,
+      folder,
+      name: projectName,
+    });
+    if (registered.status === 'not_a_repository')
+      return notARepository(projectName, registered.path);
+    const { result } = registered;
+    const kindNote = folder ? '\nKind: folder project (runs in place)' : '';
     return `Project "${result.name}" ${result.alreadyExisted ? 'is already registered' : 'registered successfully!'}\nPath: ${result.defaultCwd}\nID: ${result.codebaseId}${kindNote}`;
   } catch (error) {
     if (error instanceof ProjectRegistrationError)
-      return `Could not register ${kind === 'folder' ? 'folder project' : 'project'}: ${error.message}`;
+      return `Could not register ${folder ? 'folder project' : 'project'}: ${error.message}`;
     throw error;
   }
+}
+
+/**
+ * Re-root a row an older version stored with a relative path. The destination
+ * goes through registration's own decision, so a repair never puts a second
+ * project on a checkout another project already holds.
+ */
+async function repairLegacyRegistration(
+  id: string,
+  projectName: string,
+  canonicalPath: string,
+  folder: boolean | undefined
+): Promise<string> {
+  // A repair writes the path, so it must exist.
+  if (!existsSync(canonicalPath)) return `Path does not exist: ${canonicalPath}`;
+  const decision = await decideLocalProject(codebaseDb, canonicalPath, { folder, mode: 'write' });
+  if (decision.kind === 'not_a_repository') return notARepository(projectName, decision.path);
+  if (decision.kind === 'held')
+    return (
+      `Project "${decision.codebase.name}" already holds ${decision.codebase.default_cwd}, so "${projectName}" was not moved there. ` +
+      `Remove one of the two projects, or point "${projectName}" at a path no project holds.`
+    );
+  const { target } = decision;
+  await codebaseDb.repairCodebaseRegistration(id, { default_cwd: target.path, kind: target.kind });
+  return `Project "${projectName}" re-registered successfully!\nPath: ${target.path}\nID: ${id}`;
+}
+
+function notARepository(projectName: string, path: string): string {
+  return (
+    `Not a git repository: ${path}\n` +
+    `To register it as a folder project, run /register-project --folder ${quoteCommandArg(projectName)} ${quoteCommandArg(path)}`
+  );
+}
+
+/** The refusal /update-project and /remove-project give for a name more than one project shares. */
+function ambiguousRegistration(
+  projectName: string,
+  candidates: readonly { id: string; stored_default_cwd: string }[],
+  usage: string
+): string {
+  const lines = candidates.map(c => `  - ${c.id} (${c.stored_default_cwd})`).join('\n');
+  return `Project name "${projectName}" is shared by more than one project:\n${lines}\nName one by id: ${usage}`;
 }
 
 /**
@@ -137,9 +133,9 @@ export async function registerProject({
  * Updates the path for an existing registered project.
  */
 export async function handleUpdateProject(message: string): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 2) {
-    return 'Usage: /update-project <name> <new-path>';
+    return 'Usage: /update-project <id|name> <new-path>';
   }
 
   const [projectName, ...pathParts] = args;
@@ -150,19 +146,25 @@ export async function handleUpdateProject(message: string): Promise<string> {
   // wrote a `default_cwd` no reader could match (#2927). Canonicalize before
   // validating, so the path checked is the path stored and a chat-supplied
   // `~/work` resolves (chat input gets no shell expansion).
-  const newPath = await canonicalizeProjectPath(suppliedPath);
+  const newPath = await canonicalPath(suppliedPath);
 
   if (!existsSync(newPath)) {
     return `Path does not exist: ${newPath}`;
   }
 
-  // Find existing codebase by name
-  const existing = await codebaseDb.listCodebaseRegistrations();
-  const codebase = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
-
-  if (!codebase) {
+  const reference = resolveProjectReference(
+    await codebaseDb.listCodebaseRegistrations(),
+    projectName
+  );
+  if (reference.kind === 'not_found')
     return `Project "${projectName}" not found. Use /register-project to create it.`;
-  }
+  if (reference.kind === 'ambiguous')
+    return ambiguousRegistration(
+      projectName,
+      reference.candidates,
+      '/update-project <id> <new-path>'
+    );
+  const codebase = reference.project;
 
   try {
     await codebaseDb.updateCodebase(codebase, { default_cwd: newPath });
@@ -172,45 +174,47 @@ export async function handleUpdateProject(message: string): Promise<string> {
     // case where "removed" is the honest answer; anything else is an
     // operational DB failure and should say so instead of blaming data state.
     if (err instanceof codebaseDb.CodebaseNotFoundError) {
-      return `Project "${projectName}" could not be updated — it appears to have been removed. Use /register-project to re-create it.`;
+      return `Project "${codebase.name}" could not be updated — it appears to have been removed. Use /register-project to re-create it.`;
     }
-    return `Project "${projectName}" could not be updated — database error. Please try again.`;
+    return `Project "${codebase.name}" could not be updated — database error. Please try again.`;
   }
   getLog().info(
-    { name: projectName, oldPath: codebase.stored_default_cwd, newPath, id: codebase.id },
+    { name: codebase.name, oldPath: codebase.stored_default_cwd, newPath, id: codebase.id },
     'project.update_completed'
   );
-  return `Project "${projectName}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
+  return `Project "${codebase.name}" updated.\nOld path: ${codebase.stored_default_cwd}\nNew path: ${newPath}`;
 }
 
 /**
- * Handle /remove-project command.
- * Deletes a registered project from the database.
+ * Handle /remove-project command: deletes a project and its worktrees (deleteProject),
+ * refusing while something holds one of them.
  */
 export async function handleRemoveProject(message: string): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return 'Usage: /remove-project <name>';
+    return 'Usage: /remove-project <id|name>';
   }
 
   const projectName = args[0];
 
-  // Find existing codebase by name
-  const existing = await codebaseDb.listCodebaseRegistrations();
-  const codebase = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
-
-  if (!codebase) {
-    return `Project "${projectName}" not found.`;
-  }
+  const reference = resolveProjectReference(
+    await codebaseDb.listCodebaseRegistrations(),
+    projectName
+  );
+  if (reference.kind === 'not_found') return `Project "${projectName}" not found.`;
+  if (reference.kind === 'ambiguous')
+    return ambiguousRegistration(projectName, reference.candidates, '/remove-project <id>');
+  const codebase = reference.project;
 
   try {
-    await codebaseDb.deleteCodebase(codebase.id);
+    await deleteProject({ id: codebase.id, default_cwd: codebase.stored_default_cwd });
   } catch (error) {
-    if (error instanceof ActiveContainerEnvironmentsError) return error.message;
+    const refusal = projectRemovalRefusalOf(error);
+    if (refusal) return refusal.message;
     throw error;
   }
-  getLog().info({ name: projectName, id: codebase.id }, 'project.remove_completed');
-  return `Project "${projectName}" removed.\nPath was: ${codebase.stored_default_cwd}`;
+  getLog().info({ name: codebase.name, id: codebase.id }, 'project.remove_completed');
+  return `Project "${codebase.name}" removed.\nPath was: ${codebase.stored_default_cwd}`;
 }
 
 /**
@@ -221,35 +225,34 @@ export async function handleRemoveProject(message: string): Promise<string> {
  * 3. Clears `isolation_env_id` — the old project's worktree no longer applies.
  * 4. Deactivates the active AI session ('project-changed'), so the next
  *    message starts fresh in the new project's context.
- * Uses 4-tier fuzzy name resolution (exact → case-insensitive → prefix →
- * substring) via resolveCodebaseName. Updates by the DB primary key
+ * The argument is a project id or exact name (resolveProjectReference); a name
+ * two projects share is refused. Updates by the DB primary key
  * (conversation.id), never the platform conversation id.
  */
 export async function handleSetProject(
   message: string,
   conversation: Conversation
 ): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 1) {
-    return 'Usage: /setproject <project-name>';
+    return 'Usage: /setproject <id|name>';
   }
 
   const projectName = args.join(' ');
   const codebases = await codebaseDb.listCodebases();
 
-  let codebase: Codebase | undefined;
-  try {
-    codebase = resolveCodebaseName(projectName, codebases);
-  } catch (err) {
-    return (err as Error).message;
-  }
-
-  if (!codebase) {
+  const reference = resolveProjectReference(codebases, projectName);
+  if (reference.kind === 'not_found') {
     const available = codebases.map(c => c.name).join(', ');
     return available
       ? `Project "${projectName}" not found.\nRegistered projects: ${available}`
       : `Project "${projectName}" not found. No projects registered — use /register-project.`;
   }
+  if (reference.kind === 'ambiguous') {
+    const candidates = reference.candidates.map(c => `  - ${c.id} (${c.default_cwd})`).join('\n');
+    return `Project name "${projectName}" is shared by more than one project:\n${candidates}\nUse /setproject <id> to pick one.`;
+  }
+  const codebase = reference.project;
 
   // Deactivate the old session BEFORE rebinding the conversation: if either
   // session step throws, the switch aborts with the conversation untouched

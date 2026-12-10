@@ -49,8 +49,6 @@ export const workflowHookMatcherSchema = z.object({
   timeout: z.number().positive().optional(),
 });
 
-export type WorkflowHookMatcher = z.infer<typeof workflowHookMatcherSchema>;
-
 /**
  * Per-node hook configuration keyed by event name.
  * Each event maps to an array of matchers with static responses.

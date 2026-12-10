@@ -66,6 +66,8 @@ export async function serveChat(
     throw new Error('runEvents capability must match its handler');
   if (Boolean(descriptor.capabilities.attentionNotices) !== Boolean(attentionNotice))
     throw new Error('attentionNotices capability must match its handler');
+  if (descriptor.capabilities.stallNotices && !attentionNotice)
+    throw new Error('stallNotices capability needs attentionNotices');
   const rpc = new PluginRpc(io);
   rpc.plugin = descriptor.id;
   let initialized = false;

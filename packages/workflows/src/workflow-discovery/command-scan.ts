@@ -1,16 +1,12 @@
-import { readFile } from 'fs/promises';
-import { join } from 'path';
-import * as archonPaths from '@archon/paths';
 import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import { BUNDLED_COMMANDS, isBinaryBuild } from '../defaults/bundled-defaults';
-import { bundlesPackagedResources } from '../defaults/bundle-inventory';
+import type { NodeLoadProblem } from '../schemas/workflow';
 import { isValidCommandName } from '../command-validation';
-import { collectFileBackedCommandNames } from '../command-file';
+import { collectFileBackedCommandNames, commandFileUses } from '../command-file';
 import { parsePackagedResourceReference } from '../packaged-workflow';
 import type { IncludeCommandContent } from '../compiled-command';
+import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
 import {
   assertCapturedFilesPresent,
-  packagedWorkflowDirectory,
   workflowSourceConfigForRoots,
   type WorkflowSourceRoots,
 } from '../workflow-source';
@@ -26,15 +22,11 @@ export interface CommandScanConfig {
   loadDefaultCommands?: boolean;
 }
 
-type PackagedCommandReference = NonNullable<ReturnType<typeof parsePackagedResourceReference>>;
-
 /**
- * Resolve a command name to its file CONTENT, mirroring the runtime/validator search
- * order (repo `.archon/commands/` + configured `commandFolder` → `~/.archon/commands/` →
- * a capture's frozen flat defaults, unless `loadDefaultCommands` is false). Returns `null` when no candidate
- * resolves, and a path-bearing error when a higher-precedence scope cannot be inspected or a
- * matched candidate cannot be read. Read-only; used so the include expander can compile a
- * block's command body while proving its lexical reference boundary.
+ * Resolve a command name to its file CONTENT with the lookup the validator and the run
+ * share (`resolveCommand`). A flat name no candidate resolves is `null`; every other
+ * outcome keeps its diagnostic, so the include expander and the flattened graph check
+ * can refuse it.
  */
 export async function resolveCommandContentForScan(
   roots: WorkflowSourceRoots,
@@ -42,82 +34,46 @@ export async function resolveCommandContentForScan(
   config: CommandScanConfig
 ): Promise<IncludeCommandContent> {
   if (!isValidCommandName(commandName)) return null;
-
-  const packaged = parsePackagedResourceReference(commandName);
-  if (packaged !== null) return resolvePackagedCommand(roots, commandName, packaged, config);
-
-  const dirs: string[] = [];
-  if (roots.project !== null) {
-    // Pass the configured folder so a repo with a custom command directory is scanned
-    // (not silently skipped → downgraded to WARN). Matches getCommandFolderSearchPaths use
-    // in the validator/executor.
-    for (const folder of archonPaths.getCommandFolderSearchPaths(config.commandFolder)) {
-      dirs.push(join(roots.project, folder));
-    }
-  }
-  dirs.push(roots.globalCommands);
-
-  for (const dir of dirs) {
-    const content = await readCommandFromDir(dir, commandName);
-    if (content !== undefined) return content;
-  }
-
-  // Every bundled command a build ships now is packaged and resolved above. A run captured
-  // by an older build may have frozen flat bundled commands and keeps the basename walk
-  // over them — unless the repo opted out (loadDefaultCommands: false), matching discovery.
-  if (config.loadDefaultCommands === false || roots.kind !== 'captured') return null;
-  return (await readCommandFromDir(roots.bundledCommands, commandName)) ?? null;
+  return includeCommandContent(commandName, await resolveCommand(roots, commandName, config));
 }
 
-async function resolvePackagedCommand(
-  roots: WorkflowSourceRoots,
+/** The include compiler's view of a resolved command. */
+export function includeCommandContent(
   commandName: string,
-  packaged: PackagedCommandReference,
-  config: CommandScanConfig
-): Promise<IncludeCommandContent> {
-  if (packaged.owner.source === 'bundled') {
-    if (config.loadDefaultCommands === false) return null;
-    // A captured run reads the bundled bytes IT froze; the capture materialized a
-    // binary's embedded constants to files.
-    if (isBinaryBuild() && roots.kind === 'live') return BUNDLED_COMMANDS[commandName] ?? null;
-    if (roots.kind === 'live' && !(await bundlesPackagedResources(packaged.owner.pack)))
-      return null;
-  }
-
-  const workflowDir = await packagedWorkflowDirectory(roots, packaged.owner);
-  if (workflowDir === null) return null;
-  const commandPath = join(workflowDir, 'commands', `${packaged.name}.md`);
-  try {
-    return await readFile(commandPath, 'utf-8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') return null;
-    return { path: commandPath, message: err.message, operation: 'read', cause: error };
+  command: CommandResolution
+): IncludeCommandContent {
+  switch (command.kind) {
+    case 'found':
+      return command;
+    case 'unreadable':
+      return {
+        kind: 'read_error',
+        path: command.path,
+        message: command.message,
+        operation: command.operation,
+        cause: command.cause,
+      };
+    case 'not_found':
+      if (parsePackagedResourceReference(commandName) === null) return null;
+      return { kind: 'not_found', message: commandProblem(commandName, command) };
+    case 'empty':
+      return { kind: 'empty', message: commandProblem(commandName, command) };
   }
 }
 
-/** A command's content from one search directory; `undefined` when the directory lacks it. */
-async function readCommandFromDir(
-  dir: string,
-  commandName: string
-): Promise<IncludeCommandContent | undefined> {
-  let entries: Awaited<ReturnType<typeof archonPaths.findCommandFiles>>;
-  try {
-    entries = await archonPaths.findCommandFiles(dir);
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') return undefined;
-    return { path: dir, message: err.message, operation: 'inspect', cause: error };
-  }
-  const match = entries.find(e => e.commandName === commandName);
-  if (!match) return undefined;
-  const commandPath = join(dir, match.relativePath);
-  try {
-    return await readFile(commandPath, 'utf-8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    return { path: commandPath, message: err.message, operation: 'read', cause: error };
-  }
+/**
+ * Every command use of a flattened workflow whose file is empty. Discovery refuses such a
+ * workflow when it is admitted, so a run never spends on earlier nodes and then fails at
+ * this one.
+ */
+export function emptyCommandProblems(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  contents: ReadonlyMap<string, IncludeCommandContent>
+): NodeLoadProblem[] {
+  return commandFileUses(nodes).flatMap(({ nodeId, field, name }) => {
+    const content = contents.get(name);
+    return content?.kind === 'empty' ? [{ nodeId, field, message: content.message }] : [];
+  });
 }
 
 /**

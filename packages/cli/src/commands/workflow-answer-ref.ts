@@ -91,7 +91,7 @@ async function settledStarts(
     ),
     ...notStarted.map(
       ({ receiptId, reason }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Fix what it names, then start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --config <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Fix what it names, then start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
   ];
   return {
@@ -255,7 +255,7 @@ function withdrawn(
       return {
         ok: false,
         code: 'not_an_ask',
-        error: `Item '${ref}' is held by a paused run; answer it, or abandon the run.`,
+        error: `Item '${ref}' cannot be withdrawn: only an ask, or the open waits, a completed run left can be.`,
       };
     case 'refused':
       return {

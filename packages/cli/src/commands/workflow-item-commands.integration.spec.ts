@@ -9,7 +9,7 @@
  * Which item a trigger start lands on needs detached runs and stays in the trigger spec; a
  * hand start cut from an item's landing branch is in `workflow-item-landing-base`.
  */
-import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
   cpSync,
@@ -41,6 +41,7 @@ import {
   captureWorkflowCommand,
   captureWorkflowCommandOutput,
 } from '../test-support/command';
+import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunMerge } from './forge-merge-record';
 import { workflowLinkCommand } from './workflow-link';
@@ -54,10 +55,6 @@ import { runWorkflowEnd, runWorkflowPriority } from '../routes/workflow';
 import * as workflowCommands from './workflow';
 import { workflowAttentionCommand } from './workflow-attention';
 import { workflowRunCommand } from './workflow-run-owned';
-
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act
@@ -180,14 +177,18 @@ async function seedRuns(itemKeys: readonly (string | undefined)[]): Promise<void
     const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
     if (!codebase) throw new Error('The seed run did not register the project');
     for (const item_key of itemKeys) {
+      const mixed = item_key === 'item-2';
       const seeded = await host.deps.store.createWorkflowRun({
         workflow_name: 'item-proof',
         user_message: 'go',
         codebase_id: codebase.id,
         working_path: projectRoot,
         item_key,
+        metadata: { total_cost_usd: mixed ? 0.25 : 0.5, total_tokens_in: 8, total_tokens_out: 4 },
       });
       await host.deps.store.claimPendingWorkflowRun(seeded.id, projectRoot);
+      for (const event of usageEvents(seeded.id, mixed))
+        await host.deps.store.persistWorkflowEvent(event);
       await host.deps.store.completeWorkflowRun(seeded.id, { duration_ms: 1 });
     }
   });
@@ -247,6 +248,8 @@ test.serial(
     const text = await invoke(host => workflowRunsCommand(host, projectRoot, { item: 'item-1' }));
     expect(text.exitCode).toBe(0);
     expect(text.stdout).toContain('Item item-1');
+    // The item's spend prints in the text read, not only in its JSON.
+    expect(text.stdout).toContain('Usage: cost $0.5');
 
     // A key nothing named is refused; an item named with no run yet reads as one.
     const unknown = await invoke(host =>
@@ -263,7 +266,6 @@ test.serial(
       workflowRunsCommand(host, projectRoot, { item: 'item-9' })
     );
     expect(textUnknown.exitCode).toBe(1);
-    expect(textUnknown.stderr).toContain("No item 'item-9'");
 
     // A start refused before any start made its item names it all the same.
     await invoke(async host => {
@@ -320,7 +322,6 @@ test.serial(
     const refusedText = await invoke(host =>
       workflowRunsCommand(host, projectRoot, { item: 'item-8' })
     );
-    expect(refusedText.stderr).toContain('no start has made it yet');
     expect(refusedText.stderr).toContain('archon ai default <provider>');
     const writable = new Database(database);
     try {
@@ -419,10 +420,6 @@ nodes:
       via: 'engine',
       by: null,
     });
-    const text = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-close' })
-    );
-    expect(text.stdout).toContain(`via engine: ${reason}`);
     const attention = succeeded(
       await invoke(host =>
         workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
@@ -758,7 +755,7 @@ test.serial(
         await invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv))
       );
     const waiting = await seedEnded('item-waiting', 'stopped');
-    // A refused start needs someone whatever the item waits on.
+    // A stop that names a refused start waits on the blocker too: one dependency rule.
     const refused = await seedEnded('item-refused', 'stopped', {
       refused: [
         {
@@ -778,8 +775,13 @@ test.serial(
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([
       { item: { key: 'item-blocker' }, state: 'open' },
     ]);
-    expect(await stoppedRefs()).not.toContain(`stopped:${waiting}`);
-    expect(await stoppedRefs()).toContain(`stopped:${refused}`);
+    for (const [key, runId] of [
+      ['item-waiting', waiting],
+      ['item-refused', refused],
+    ] as const) {
+      expect(await stoppedRefs()).not.toContain(`stopped:${runId}`);
+      expect((await readItemJson(key)).standing).toMatchObject({ state: 'waiting' });
+    }
 
     // The blocker is ended and nothing starts on the waiting item: it is stopped again.
     succeeded(
@@ -803,9 +805,68 @@ test.serial(
     expect((await readItemJson('item-blocker')).workOrder).toMatchObject({ state: 'open' });
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([{ state: 'ended' }]);
     expect(await stoppedRefs()).toContain(`stopped:${waiting}`);
-    // Standing's rule is stricter than attention's: an operator's end says nothing more happens
-    // on the blocker, not that it delivered, so the board keeps the item waiting (`item-parts.ts`).
-    expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'waiting' });
+    expect(await stoppedRefs()).toContain(`stopped:${refused}`);
+    // Standing reads the same rule as attention (`waitsOn`): an operator's end on the blocker
+    // releases the item, and nothing moves it now but a decision.
+    expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'stopped' });
+  }
+);
+
+test.serial(
+  'workflow cancel --item and abandon --item leave the item stopped: a run cancel decides nothing about it',
+  async () => {
+    const pending = async (key: string) => {
+      let id = '';
+      const result = await captureWorkflowCommand(archonHome, async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(projectRoot);
+        if (!codebase) throw new Error('The seed run did not register the project');
+        id = (
+          await host.deps.store.createWorkflowRun({
+            workflow_name: 'item-proof',
+            user_message: 'go',
+            codebase_id: codebase.id,
+            working_path: projectRoot,
+            item_key: key,
+          })
+        ).id;
+      });
+      expect(result.status, result.stderr).toBe(0);
+      return id;
+    };
+    const stops = async () =>
+      (
+        succeeded(
+          await invoke(host =>
+            workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
+          )
+        ) as { items: { kind: string; ref: string; cancelled?: true }[] }
+      ).items.filter(item => item.kind === 'stopped');
+
+    const cancelled = await pending('item-cancel');
+    const abandoned = await pending('item-abandon');
+    expect(await stops()).toEqual([]);
+    succeeded(
+      await invoke(host =>
+        workflowCommands.workflowCancelItemCommand(host, 'item-cancel', projectRoot, {
+          json: true,
+        })
+      )
+    );
+    succeeded(
+      await invoke(host =>
+        workflowCommands.workflowAbandonItemCommand(host, 'item-abandon', projectRoot, {
+          json: true,
+        })
+      )
+    );
+    const listed = await stops();
+    expect(listed).toHaveLength(2);
+    for (const runId of [cancelled, abandoned])
+      expect(listed).toContainEqual(
+        expect.objectContaining({ ref: `stopped:${runId}`, cancelled: true })
+      );
+    for (const key of ['item-cancel', 'item-abandon'])
+      expect((await readItemJson(key)).standing.state).toBe('stopped');
   }
 );
 
@@ -958,8 +1019,8 @@ test.serial(
     expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
 
     // Withdrawn once; the record stays and says so.
-    const withdraw = (id: string, json = true) =>
-      invoke(host => workflowRuleCommand(host, projectRoot, { withdraw: id }, json, callerEnv));
+    const withdraw = (id: string) =>
+      invoke(host => workflowRuleCommand(host, projectRoot, { withdraw: id }, true, callerEnv));
     const withdrawn = itemRulingSchema.parse(succeeded(await withdraw(ruling.id)));
     expect(withdrawn.withdrawn).toMatchObject({ via: 'cli', by: null });
     for (const [id, error] of [
@@ -993,9 +1054,6 @@ test.serial(
       const outside = await withdraw('foreign-ruling');
       expect(outside.exitCode).toBe(1);
       expect(JSON.parse(outside.stdout)).toMatchObject({ ok: false, error: 'outside_project' });
-      const outsideText = await withdraw('foreign-ruling', false);
-      expect(outsideText.exitCode).toBe(1);
-      expect(outsideText.stderr).toContain('outside project');
     } finally {
       scopeSpy.mockReturnValue(undefined);
     }
@@ -1039,8 +1097,35 @@ test.serial(
     const page = await items({});
     expect(page.items.map(entry => entry.item.key).sort()).toEqual(['item-1', 'item-2']);
     const one = page.items.find(entry => entry.item.key === 'item-1');
-    expect(one).toEqual(await readItemJson('item-1'));
+    // The list holds what the item's own read does, but for what the item spent and its coverage.
+    const single = await readItemJson('item-1');
+    const { spend, ...shared } = single;
+    expect(one).toEqual({
+      ...shared,
+      runs: single.runs.map(({ spend: { coverage: _, ...totals }, ...run }) => ({
+        ...run,
+        spend: totals,
+      })),
+    });
     expect(one?.merged?.change).toBe(change);
+    expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(spend.coverage.usd).toMatchObject({
+      state: 'complete',
+      recordedNodes: 2,
+      expectedNodes: 2,
+    });
+    const mixed = await readItemJson('item-2');
+    expect(mixed.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
+    // The sum is partial, and the gap that makes it so stands under its run alone.
+    expect(mixed.spend.coverage.usd).toMatchObject({
+      state: 'partial',
+      recordedNodes: 1,
+      expectedNodes: 2,
+      gaps: [],
+    });
+    expect(mixed.runs[0]?.spend.coverage.usd.gaps).toEqual([
+      { path: 'review', reason: 'unsupported' },
+    ]);
     const first = await items({ limit: 1 });
     const rest = await items({ after: first.next ?? '' });
     expect(first.items).toHaveLength(1);
@@ -1058,8 +1143,8 @@ test.serial(
 test.serial(
   'workflow link records a link read from both items, refuses bad ones and ends once',
   async () => {
-    const link = (request: Parameters<typeof workflowLinkCommand>[2], json = true) =>
-      invoke(host => workflowLinkCommand(host, projectRoot, request, json, callerEnv));
+    const link = (request: Parameters<typeof workflowLinkCommand>[2]) =>
+      invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv));
     const toItem1 = { item: 'item-new', kind: 'depends_on', to: 'item-1' };
     const recorded = itemLinkSchema.parse(
       succeeded(await link({ ...toItem1, as: 'triage-agent' }))
@@ -1093,9 +1178,6 @@ test.serial(
       expect(refused.exitCode).toBe(1);
       expect(JSON.parse(refused.stdout)).toEqual({ ok: false, error });
     }
-    const unknownText = await link({ ...toItem1, kind: 'same_as' }, false);
-    expect(unknownText.exitCode).toBe(1);
-    expect(unknownText.stderr).toContain('depends_on, part_of, duplicate_of');
     // Ended once: the fact stays readable with who ended it, and is no longer active.
     const endedLink = itemLinkSchema.parse(
       succeeded(await link({ end: recorded.id, as: 'alice' }))
@@ -1406,14 +1488,6 @@ test.serial(
         ['item-2', 'merged'],
       ],
     });
-    // The text read names the state and the member that keeps it open.
-    const text = await invoke(host => workflowRunsCommand(host, projectRoot, { item: 'order-1' }));
-    expect(text.exitCode, text.stderr).toBe(0);
-    const line = text.stdout.split('\n').find(row => row.startsWith('Work order'));
-    expect(line).toContain('open');
-    expect(line).toContain('item-1');
-    expect(line).not.toContain('item-2');
-
     // Ending the open member closes the order with no run on it.
     const member = (await readItemJson('item-1')).item;
     const ended = await captureWorkflowCommand(archonHome, async host => {

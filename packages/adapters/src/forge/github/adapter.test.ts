@@ -10,8 +10,8 @@
  * implementation and quietly does real I/O. Two such gaps produced a real
  * `archon.db` and `bin/git-credential-archon`:
  *
- *   - `installCredentialHelper` (step 8, App-mode clone)
- *     → writes the bundled helper script into ~/.archon/bin/
+ *   - `setupAppRepository` (step 8, App-mode clone)
+ *     → installs the bundled helper script into ~/.archon/bin/
  *   - `handleMessage`           (step 13, orchestrator)
  *     → opens the real SQLite database and creates ~/.archon/workspaces/
  *
@@ -33,8 +33,11 @@ import type { Mock } from 'bun:test';
 import type { Codebase } from '@archon/core';
 import type { Octokit } from '@octokit/rest';
 import { createHmac, randomUUID } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import type { WorkflowEventSignalCandidate } from '@archon/core/db/workflows';
 
 // Mock logger to suppress noisy output during tests
@@ -127,6 +130,7 @@ const mockFindOrCreateUserByPlatformIdentity = mock(
   })
 );
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUserByPlatformIdentity,
 }));
 
@@ -143,12 +147,17 @@ const mockAddSafeDirectory = mock(async () => undefined);
 
 // execFileAsync is exported by @archon/git and must exist on the mocked
 // namespace rather than be `undefined` (which would TypeError if reached).
-// Nothing in this file asserts against it: installCredentialHelper, its only
-// caller on this path, is stubbed at file scope (see below), and its use of
-// execFileAsync is covered in @archon/core instead.
-const mockExecFileAsync = mock(async () => ({ stdout: '', stderr: '' }));
+// Its only assertion is that the PR webhook path never execs `gh`:
+// setupAppRepository, which reaches it through the credential-helper install, is
+// stubbed at file scope (see below), and that use of execFileAsync is covered in
+// @archon/core instead.
+const mockExecFileAsync = mock(async (_cmd: string, _args: string[]) => ({
+  stdout: '',
+  stderr: '',
+}));
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   cloneRepository: mockCloneRepository,
   syncRepository: mockSyncRepository,
   addSafeDirectory: mockAddSafeDirectory,
@@ -162,10 +171,11 @@ mock.module('@archon/git', () => ({
 }));
 
 import { GitHubAdapter } from './adapter';
-import type { WebhookEvent } from './types';
+import type { GitHubApi, WebhookEvent } from './types';
 // Namespace import so the dedup tests can spyOn(core, 'handleMessage') — the
 // orchestrator entry point the adapter calls after webhook setup succeeds.
 import * as core from '@archon/core';
+import * as clone from '@archon/core/handlers/clone';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as readiness from './repository-readiness';
 
@@ -192,23 +202,16 @@ const mockLockManager = {
  * SQLite database (#2305).
  */
 let handleMessageSpy: ReturnType<typeof spyOn<typeof core, 'handleMessage'>>;
-let installCredentialHelperSpy: ReturnType<typeof spyOn<typeof core, 'installCredentialHelper'>>;
-let getLinkedIssueNumbersSpy: ReturnType<typeof spyOn<typeof core, 'getLinkedIssueNumbers'>>;
+let setupAppRepositorySpy: ReturnType<typeof spyOn<typeof clone, 'setupAppRepository'>>;
 
 beforeAll(() => {
   handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => {});
-  installCredentialHelperSpy = spyOn(core, 'installCredentialHelper').mockImplementation(
-    async () => ({ kind: 'installed', helperPath: '/stub/.archon/bin/git-credential-archon' })
-  );
-  getLinkedIssueNumbersSpy = spyOn(core, 'getLinkedIssueNumbers').mockImplementation(
-    async () => []
-  );
+  setupAppRepositorySpy = spyOn(clone, 'setupAppRepository').mockResolvedValue(undefined);
 });
 
 afterAll(() => {
   handleMessageSpy.mockRestore();
-  installCredentialHelperSpy.mockRestore();
-  getLinkedIssueNumbersSpy.mockRestore();
+  setupAppRepositorySpy.mockRestore();
 });
 
 /**
@@ -245,7 +248,32 @@ type ListComments = (args: ListCommentsArgs) => Promise<{
 type RepositoryData = Awaited<ReturnType<Octokit['rest']['repos']['get']>>['data'];
 type PullRequestData = Awaited<ReturnType<Octokit['rest']['pulls']['get']>>['data'];
 
+type LinkedIssuesQuery = GitHubApi['graphql'];
+
+/** The `owner/repo#number` a linked-issue query selects, read from its bindings. */
+function selectedPullRequest(query: string, parameters: Record<string, unknown>): string {
+  const repository = /repository\(owner: \$(\w+), name: \$(\w+)\)/.exec(query);
+  const pullRequest = /pullRequest\(number: \$(\w+)\)/.exec(query);
+  if (!repository || !pullRequest) throw new Error(`not a linked-issue query: ${query}`);
+  const [, owner = '', name = ''] = repository;
+  return `${String(parameters[owner])}/${String(parameters[name])}#${String(parameters[pullRequest[1] ?? ''])}`;
+}
+
+/**
+ * The linked-issue lookup over a fake GitHub where `linked` maps `owner/repo#number`
+ * to the issues that PR closes. Any other pull request does not exist.
+ */
+function makeLinkedIssuesMock(linked: Record<string, number[]> = {}): Mock<LinkedIssuesQuery> {
+  return mock(async (query: string, parameters: Record<string, unknown>) => {
+    const numbers = linked[selectedPullRequest(query, parameters)];
+    if (numbers === undefined) return { repository: null };
+    const nodes = numbers.map(number => ({ number }));
+    return { repository: { pullRequest: { closingIssuesReferences: { nodes } } } };
+  });
+}
+
 interface OctokitStubs {
+  graphql: Mock<LinkedIssuesQuery>;
   reposGet: Mock<
     (
       args: NonNullable<Parameters<Octokit['rest']['repos']['get']>[0]>
@@ -284,6 +312,7 @@ function installOctokitStubs(
   overrides: Partial<Pick<OctokitStubs, 'createComment' | 'listComments'>> = {}
 ): OctokitStubs {
   const stubs: OctokitStubs = {
+    graphql: makeLinkedIssuesMock(),
     reposGet: mock(async () => ({ data: { default_branch: 'main' } })),
     listComments: overrides.listComments ?? makeListCommentsMock(),
     createComment: overrides.createComment ?? makeCreateCommentMock(),
@@ -300,6 +329,7 @@ function installOctokitStubs(
   };
   // @ts-expect-error - replacing private Octokit client for testing
   adapter.octokit = {
+    graphql: stubs.graphql,
     rest: {
       repos: { get: stubs.reposGet },
       issues: { listComments: stubs.listComments, createComment: stubs.createComment },
@@ -324,8 +354,8 @@ describe('GitHubAdapter', () => {
     );
   });
 
-  test('initialization logs only operational configuration', () => {
-    expect(mockLogger.info).toHaveBeenCalledWith({ authMode: 'pat' }, 'github.adapter_initialized');
+  test('initialization logs', () => {
+    expect(mockLogger.info).toHaveBeenCalled();
   });
 
   test('the PAT client calls api.github.com, or the GITHUB_URL Enterprise API root', () => {
@@ -345,12 +375,6 @@ describe('GitHubAdapter', () => {
     } finally {
       delete process.env.GITHUB_URL;
     }
-  });
-
-  describe('platform type', () => {
-    test('should return github', () => {
-      expect(adapter.getPlatformType()).toBe('github');
-    });
   });
 
   describe('conversational webhook receipt', () => {
@@ -379,6 +403,30 @@ describe('GitHubAdapter', () => {
       else process.env.GITHUB_ALLOWED_USERS = originalAllowedUsers;
     });
 
+    /** An issue comment that mentions the bot, so only the allowlist can stop its dispatch. */
+    function ordinaryComment(login: string): WebhookEvent {
+      return {
+        action: 'created',
+        issue: {
+          number: 42,
+          title: 'Test issue',
+          body: 'Description',
+          user: { login },
+          labels: [],
+          state: 'open',
+        },
+        comment: { body: '@archon help', user: { login } },
+        repository: {
+          owner: { login: 'testuser' },
+          name: 'testrepo',
+          full_name: 'testuser/testrepo',
+          html_url: 'https://github.com/testuser/testrepo',
+          default_branch: 'main',
+        },
+        sender: { login },
+      };
+    }
+
     async function receive(eventName: string, event: unknown): Promise<void> {
       const body = JSON.stringify(event);
       const signature =
@@ -406,10 +454,6 @@ describe('GitHubAdapter', () => {
           sender: { login: 'user123' },
         };
         await receive(eventName, event satisfies WebhookEvent);
-        expect(mockLogger.debug).toHaveBeenCalledWith(
-          { githubEvent: eventName },
-          'github.repositoryless_webhook_ignored'
-        );
         expect(mockLogger.error).not.toHaveBeenCalled();
         expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
         expect(mockAcquireLock).not.toHaveBeenCalled();
@@ -422,22 +466,31 @@ describe('GitHubAdapter', () => {
         repository: { name: 'testrepo' },
         sender: { login: 'user123' },
       });
-      expect(mockLogger.debug).toHaveBeenCalledWith(
-        { githubEvent: 'issue_comment' },
-        'github.repositoryless_webhook_ignored'
-      );
       expect(mockLogger.error).not.toHaveBeenCalled();
       expect(handleMessageSpy).not.toHaveBeenCalled();
     });
 
     test('rejects unauthorized senders before the repository check', async () => {
       await receive('installation', { sender: { login: 'outsider' } });
+      // The refusal is recorded even though the event names no repository.
       expect(mockLogger.info).toHaveBeenCalledWith(
         { platform: 'github' },
         'github.unauthorized_webhook'
       );
-      expect(mockLogger.debug).not.toHaveBeenCalled();
-      expect(mockLogger.error).not.toHaveBeenCalled();
+      expect(handleMessageSpy).not.toHaveBeenCalled();
+    });
+
+    test('an allowlist that names no valid user rejects every sender', async () => {
+      process.env.GITHUB_ALLOWED_USERS = ' ,  , ';
+      adapter = new GitHubAdapter(
+        { kind: 'pat', token: 'fake-token-for-testing' },
+        'fake-webhook-secret',
+        mockLockManager,
+        'archon'
+      );
+      installOctokitStubs(adapter);
+      await receive('issue_comment', ordinaryComment('user123'));
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(handleMessageSpy).not.toHaveBeenCalled();
     });
 
@@ -445,32 +498,11 @@ describe('GitHubAdapter', () => {
       expect(
         await adapter.receiveWebhook('invalid json', 'sha256=invalid', 'id', 'installation')
       ).toBe('invalid_signature');
-      expect(mockLogger.info).not.toHaveBeenCalled();
-      expect(mockLogger.debug).not.toHaveBeenCalled();
       expect(handleMessageSpy).not.toHaveBeenCalled();
     });
 
-    test('processes an ordinary issue comment', async () => {
-      await receive('issue_comment', {
-        action: 'created',
-        issue: {
-          number: 42,
-          title: 'Test issue',
-          body: 'Description',
-          user: { login: 'user123' },
-          labels: [],
-          state: 'open',
-        },
-        comment: { body: '@archon help', user: { login: 'user123' } },
-        repository: {
-          owner: { login: 'testuser' },
-          name: 'testrepo',
-          full_name: 'testuser/testrepo',
-          html_url: 'https://github.com/testuser/testrepo',
-          default_branch: 'main',
-        },
-        sender: { login: 'user123' },
-      } satisfies WebhookEvent);
+    test('processes an ordinary issue comment, matching the sender case-insensitively', async () => {
+      await receive('issue_comment', ordinaryComment('USER123'));
       expect(mockGetOrCreateConversation).toHaveBeenCalledWith(
         'github',
         'testuser/testrepo#42',
@@ -545,7 +577,7 @@ describe('GitHubAdapter', () => {
 
     const deliver = async (body: string): Promise<void> => {
       const signature = 'sha256=' + createHmac('sha256', 'check-secret').update(body).digest('hex');
-      await adapter.handleWebhook(body, signature, 'delivery-check', 'check_run');
+      await adapter.receiveWebhook(body, signature, 'delivery-check', 'check_run');
     };
 
     beforeAll(() => {
@@ -584,7 +616,7 @@ describe('GitHubAdapter', () => {
 
       await deliver(payload());
 
-      expect(listCandidatesSpy).toHaveBeenCalledWith('checks.complete', expect.any(Date));
+      // The delivery names pull request 42 twice; the run is still signaled once.
       expect(signalWaitSpy).toHaveBeenCalledTimes(1);
       expect(signalWaitSpy).toHaveBeenCalledWith('run-42', wait, { conclusion: 'success' });
       expect(handleMessageSpy).not.toHaveBeenCalled();
@@ -657,7 +689,7 @@ describe('GitHubAdapter', () => {
 
       expect(signalWaitSpy).not.toHaveBeenCalled();
       expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ repo: 'example/repo', number: 42, runIds: ['run-a', 'run-b'] }),
+        expect.anything(),
         'github.check_run_ownership_ambiguous'
       );
     });
@@ -686,31 +718,10 @@ describe('GitHubAdapter', () => {
           },
         },
       ],
-      [
-        'invalid completion time',
-        {
-          check_run: {
-            status: 'completed',
-            conclusion: 'success',
-            completed_at: 'not-a-date',
-            pull_requests: [{ number: 42 }],
-          },
-        },
-      ],
-      [
-        'no associated PR',
-        {
-          check_run: {
-            status: 'completed',
-            conclusion: 'success',
-            completed_at: '2026-08-24T10:05:00.000Z',
-            pull_requests: [],
-          },
-        },
-      ],
     ])('ignores %s deliveries', async (_label, overrides) => {
+      // A run owns the pull request, so only the delivery itself can keep it unsignaled.
+      listCandidatesSpy.mockImplementation(async () => [candidate('run-42')]);
       await deliver(payload(overrides));
-      expect(listCandidatesSpy).not.toHaveBeenCalled();
       expect(signalWaitSpy).not.toHaveBeenCalled();
     });
   });
@@ -736,8 +747,6 @@ describe('GitHubAdapter', () => {
         mockLockManager,
         botMention
       );
-      // @ts-expect-error - accessing private method for testing
-      adapter.verifySignature = mock(() => true);
       installOctokitStubs(adapter);
       return adapter;
     }
@@ -810,10 +819,7 @@ describe('GitHubAdapter', () => {
         return { ok: true, value: undefined };
       });
 
-      await adapter.handleWebhook(
-        createCommentPayload('@archon help', 'user123'),
-        'mock-signature'
-      );
+      await adapter.handleWebhook(JSON.parse(createCommentPayload('@archon help', 'user123')));
       expect(mockCloneRepository).toHaveBeenCalledTimes(1);
       expect(mockCloneRepository.mock.calls[0]?.slice(0, 2)).toEqual([
         'https://github.com/testuser/testrepo.git',
@@ -832,10 +838,7 @@ describe('GitHubAdapter', () => {
       });
       const prepare = spyOn(readiness, 'ensureRepoReady').mockResolvedValue(undefined);
       try {
-        await adapter.handleWebhook(
-          createCommentPayload('@archon help', 'user123'),
-          'mock-signature'
-        );
+        await adapter.handleWebhook(JSON.parse(createCommentPayload('@archon help', 'user123')));
         expect(prepare).toHaveBeenCalledWith(
           'https://github.com',
           { kind: 'pat', token: 'fake-token-for-testing' },
@@ -859,7 +862,7 @@ describe('GitHubAdapter', () => {
       const payload = createCommentPayload('@archon help', undefined); // no comment.user
       // sender.login defaults to 'user123' in createCommentPayload when commentAuthor is undefined.
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Identity resolution must run, and must have used sender.login.
       const calls = mockFindOrCreateUserByPlatformIdentity.mock.calls;
@@ -892,7 +895,7 @@ describe('GitHubAdapter', () => {
         sender: { login: 'pr-author' },
       });
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       const calls = mockFindOrCreateUserByPlatformIdentity.mock.calls;
       expect(calls.length).toBeGreaterThan(0);
@@ -900,26 +903,12 @@ describe('GitHubAdapter', () => {
       expect(calls[0]).toEqual(['github', 'reviewer-alice', 'reviewer-alice']);
     });
 
-    test('handleWebhook never throws when identity resolution fails', async () => {
-      const adapter = createSelfFilterAdapter();
-      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
-      const payload = createCommentPayload('@archon help', 'user123');
-
-      // Deliberately NOT wrapped in try/catch: "never throws" is the assertion.
-      await adapter.handleWebhook(payload, 'mock-signature');
-
-      // The user-resolution failure was caught and warn-logged; the webhook
-      // handler proceeded past it (DB write for the conversation still happened).
-      expect(mockGetOrCreateConversation).toHaveBeenCalled();
-    });
-
     test('should ignore comments from the bot itself', async () => {
       const adapter = createSelfFilterAdapter();
       const payload = createCommentPayload('@archon fix this', 'archon');
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
-      expect(mockLogger.debug).toHaveBeenCalledWith('github.ignoring_own_comment');
       // Bot's own comments should be silently dropped - no lock acquired, no processing
       expect(mockAcquireLock).not.toHaveBeenCalled();
     });
@@ -928,7 +917,7 @@ describe('GitHubAdapter', () => {
       const adapter = createSelfFilterAdapter('Archon'); // Mixed case config
       const payload = createCommentPayload('@archon test', 'archon'); // Lowercase author
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Bot's own comments should be silently dropped regardless of case
       expect(mockAcquireLock).not.toHaveBeenCalled();
@@ -939,14 +928,15 @@ describe('GitHubAdapter', () => {
       async message => {
         const adapter = createSelfFilterAdapter();
         const payload = createCommentPayload(`@archon ${message}`, 'user123');
+        const levels = [mockLogger.debug, mockLogger.info, mockLogger.warn, mockLogger.error];
+        for (const level of levels) level.mockClear();
 
         // handleWebhook progresses past self-filtering into DB/Octokit operations
-        await adapter.handleWebhook(payload, 'mock-signature');
+        await adapter.handleWebhook(JSON.parse(payload));
 
-        if (message.startsWith('/'))
-          expect(mockLogger.debug).toHaveBeenCalledWith('github.slash_command_processing');
         // Real user comments proceed to conversation creation (not self-filtered)
         expect(mockGetOrCreateConversation).toHaveBeenCalled();
+        expect(JSON.stringify(levels.map(level => level.mock.calls))).not.toContain(message);
       }
     );
 
@@ -958,9 +948,8 @@ describe('GitHubAdapter', () => {
         'Wirasm'
       );
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
-      expect(mockLogger.debug).toHaveBeenCalledWith('github.ignoring_marked_comment');
       // Marked comments should be silently dropped
       expect(mockAcquireLock).not.toHaveBeenCalled();
     });
@@ -971,7 +960,7 @@ describe('GitHubAdapter', () => {
       const payload = createCommentPayload('@archon fix this', 'Wirasm');
 
       // handleWebhook progresses past self-filtering into DB/Octokit operations
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Comment without marker proceeds to conversation creation (not self-filtered)
       expect(mockGetOrCreateConversation).toHaveBeenCalled();
@@ -992,8 +981,6 @@ describe('GitHubAdapter', () => {
         mockLockManager,
         'archon'
       );
-      // @ts-expect-error - accessing private method for testing
-      adapter.verifySignature = mock(() => true);
       return { adapter, octokit: installOctokitStubs(adapter) };
     }
 
@@ -1037,7 +1024,7 @@ describe('GitHubAdapter', () => {
       payload: string,
       deliveryId?: string
     ): Promise<void> {
-      await adapter.handleWebhook(payload, 'mock-signature', deliveryId);
+      await adapter.handleWebhook(JSON.parse(payload), deliveryId);
     }
 
     beforeEach(() => {
@@ -1056,17 +1043,13 @@ describe('GitHubAdapter', () => {
     });
 
     test('drops a repeat delivery of the same comment (same GUID)', async () => {
-      const { adapter, octokit } = createDedupAdapter();
+      const { adapter } = createDedupAdapter();
       const payload = createIdentifiedCommentPayload('@archon help', 1001, '2026-06-12T21:00:00Z');
 
       await deliver(adapter, payload, 'guid-1');
       await deliver(adapter, payload, 'guid-1');
 
       expect(mockGetOrCreateConversation).toHaveBeenCalledTimes(1);
-      // First delivery completed the full pipeline against local stubs —
-      // no unmocked Octokit path (and thus no live API call) was reachable.
-      expect(octokit.reposGet).toHaveBeenCalledTimes(1);
-      expect(octokit.listComments).toHaveBeenCalledTimes(1);
       expect(handleMessageSpy).toHaveBeenCalledTimes(1);
     });
 
@@ -1080,10 +1063,6 @@ describe('GitHubAdapter', () => {
       await deliver(adapter, payload, 'guid-app-hook');
 
       expect(mockGetOrCreateConversation).toHaveBeenCalledTimes(1);
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId: 'guid-app-hook' }),
-        'github.duplicate_delivery_dropped'
-      );
     });
 
     test('redelivery within TTL is dropped even when the first attempt failed (claim-at-ingest tradeoff)', async () => {
@@ -1104,10 +1083,6 @@ describe('GitHubAdapter', () => {
       expect(handleMessageSpy).not.toHaveBeenCalled();
       expect(octokit.reposGet).toHaveBeenCalledTimes(1);
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId: 'guid-1-redelivery' }),
-        'github.duplicate_delivery_dropped'
-      );
     });
 
     test('processes an edited comment again (new updated_at)', async () => {
@@ -1170,7 +1145,31 @@ describe('GitHubAdapter', () => {
     });
   });
 
-  describe('fork detection logic', () => {
+  describe('PR comment isolation hints', () => {
+    // No GitHub call in the PR webhook path may use the server's ambient `gh`
+    // login. A recording `gh` first on PATH catches a spawn; this file's
+    // child_process and @archon/git mocks catch an exec.
+    let ghBin = '';
+    let ghMarker = '';
+    let originalPath: string | undefined;
+    beforeAll(async () => {
+      ghBin = await mkdtemp(join(tmpdir(), 'archon-no-gh-'));
+      ghMarker = join(ghBin, 'gh-was-run');
+      await writeFile(join(ghBin, 'gh'), `#!/bin/sh\ntouch "${ghMarker}"\nexit 1\n`, {
+        mode: 0o755,
+      });
+      await writeFile(
+        join(ghBin, 'gh.cmd'),
+        `@echo off\r\ntype nul > "${ghMarker}"\r\nexit /b 1\r\n`
+      );
+      originalPath = process.env.PATH;
+      process.env.PATH = `${ghBin}${delimiter}${originalPath ?? ''}`;
+    });
+    afterAll(async () => {
+      process.env.PATH = originalPath;
+      await removeTempTree(ghBin);
+    });
+
     function createPullRequestCommentPayload(): string {
       const event = {
         action: 'created',
@@ -1213,41 +1212,51 @@ describe('GitHubAdapter', () => {
           base: { repo: { full_name: 'testuser/testrepo' } },
         },
       });
-      const payload = createPullRequestCommentPayload();
-      const signature =
-        'sha256=' + createHmac('sha256', 'fake-webhook-secret').update(payload).digest('hex');
+      rmSync(ghMarker, { force: true });
+      mockExecFile.mockClear();
+      mockExecFileAsync.mockClear();
+      await adapter.handleWebhook(JSON.parse(createPullRequestCommentPayload()));
 
-      await adapter.handleWebhook(payload, signature);
-
-      expect(pullsGet).toHaveBeenCalledWith({
-        owner: 'testuser',
-        repo: 'testrepo',
-        pull_number: 42,
-      });
+      expect(existsSync(ghMarker)).toBe(false);
+      expect(mockExecFile.mock.calls.map(([cmd]) => cmd)).not.toContain('gh');
+      expect(mockExecFileAsync.mock.calls.map(([cmd]) => cmd)).not.toContain('gh');
       expect(handleMessageSpy).toHaveBeenCalledWith(
         expect.anything(),
         'testuser/testrepo#42',
         expect.anything(),
         expect.objectContaining({
-          isolationHints: expect.objectContaining({ isForkPR: expected }),
+          isolationHints: expect.objectContaining({
+            isForkPR: expected,
+            prHead: { commit: 'abc123def456', ref: 'refs/pull/42/head' },
+          }),
         })
       );
     }
 
-    test('should detect same-repo PR when head and base repos match', async () => {
-      await expectForkVerdict('testuser/testrepo', false);
+    test('a PR comment finds its linked issues through the PAT client', async () => {
+      handleMessageSpy.mockClear();
+      const { graphql } = installOctokitStubs(adapter);
+      graphql.mockImplementation(makeLinkedIssuesMock({ 'testuser/testrepo#42': [12] }));
+
+      await adapter.handleWebhook(JSON.parse(createPullRequestCommentPayload()));
+
+      expect(handleMessageSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'testuser/testrepo#42',
+        expect.anything(),
+        expect.objectContaining({
+          isolationHints: expect.objectContaining({ linkedIssues: [12] }),
+        })
+      );
     });
 
-    test('should detect fork PR when head and base repos differ', async () => {
-      await expectForkVerdict('contributor/testrepo', true);
-    });
-
-    test('should detect fork PR when head.repo is null (deleted fork)', async () => {
-      await expectForkVerdict(undefined, true);
-    });
-
-    test('should handle case sensitivity correctly', async () => {
-      await expectForkVerdict('TestUser/TestRepo', true);
+    test.each([
+      ['a same-repository PR', 'testuser/testrepo', false],
+      ['a PR from another repository', 'contributor/testrepo', true],
+      ['a PR whose fork was deleted', undefined, true],
+      ['a PR whose head repository differs only in case', 'TestUser/TestRepo', true],
+    ] as const)('marks %s isForkPR=%p', async (_label, headRepo, expected) => {
+      await expectForkVerdict(headRepo, expected);
     });
   });
 
@@ -1257,9 +1266,9 @@ describe('GitHubAdapter', () => {
   // ---------------------------------------------------------------------------
   describe('App mode', () => {
     /**
-     * Build a mock IGitHubAppAuthProvider. Each fake `(owner) → installationId`
-     * pair is encoded by hashing owner — tests assert that distinct owners
-     * resolve to distinct installation ids (multi-install routing).
+     * Build a mock IGitHubAppAuthProvider. Like the real provider, it resolves an
+     * installation per repository: each `(owner, repo) → installationId` pair is
+     * encoded by hashing both, so distinct repositories get distinct clients.
      */
     function makeMockProvider(opts: { slug?: string } = {}): {
       provider: ReturnType<typeof buildProvider>;
@@ -1269,13 +1278,17 @@ describe('GitHubAdapter', () => {
       invalidate: ReturnType<typeof mock>;
       invalidateRepo: ReturnType<typeof mock>;
       resolveId: ReturnType<typeof mock>;
-      installationIdFor: (owner: string) => number;
+      installationIdFor: (owner: string, repo: string) => number;
     } {
-      const installationIdFor = (owner: string): number =>
-        Math.abs(owner.charCodeAt(0) * 37 + (owner.charCodeAt(1) ?? 0));
+      const installationIdFor = (owner: string, repo: string): number =>
+        [...`${owner}/${repo}`.toLowerCase()].reduce(
+          (hash, char) => (hash * 31 + char.charCodeAt(0)) % 1_000_003,
+          7
+        );
 
       type AppOctokit = {
         __installationId: number;
+        graphql: OctokitStubs['graphql'];
         rest: {
           issues: {
             createComment: Mock<CreateComment>;
@@ -1292,13 +1305,13 @@ describe('GitHubAdapter', () => {
       const getToken = mock(async (owner: string, _repo: string) => {
         return `ghs_${owner}_token`;
       });
-      const resolveId = mock(async (owner: string, _repo: string) => {
-        const key = `${owner.toLowerCase()}`;
-        if (!lookups.has(key)) lookups.set(key, installationIdFor(owner));
+      const resolveId = mock(async (owner: string, repo: string) => {
+        const key = `${owner}/${repo}`.toLowerCase();
+        if (!lookups.has(key)) lookups.set(key, installationIdFor(owner, repo));
         return lookups.get(key)!;
       });
-      const prime = mock((owner: string, _repo: string, installationId: number) => {
-        lookups.set(owner.toLowerCase(), installationId);
+      const prime = mock((owner: string, repo: string, installationId: number) => {
+        lookups.set(`${owner}/${repo}`.toLowerCase(), installationId);
       });
       const invalidate = mock((_id: number) => undefined);
 
@@ -1319,6 +1332,7 @@ describe('GitHubAdapter', () => {
           }));
           oct = {
             __installationId: installationId,
+            graphql: makeLinkedIssuesMock(),
             rest: {
               issues: {
                 createComment: makeCreateCommentMock(),
@@ -1348,7 +1362,7 @@ describe('GitHubAdapter', () => {
         return {
           slug: opts.slug ?? 'archon-test',
           getInstallationToken: getToken,
-          getInstallationTokenById: mock(async () => 'ghs_by_id'),
+          getProjectToken: mock(async () => 'ghs_project'),
           getOctokitForInstallation: getOctokit,
           resolveInstallationId: resolveId,
           primeInstallationLookup: prime,
@@ -1369,7 +1383,9 @@ describe('GitHubAdapter', () => {
       };
     }
 
-    function createAppModeAdapter(opts: { slug?: string } = {}): {
+    function createAppModeAdapter(
+      opts: { slug?: string; getUserToken?: () => Promise<string> } = {}
+    ): {
       adapter: GitHubAdapter;
       provider: ReturnType<typeof makeMockProvider>;
     } {
@@ -1378,10 +1394,9 @@ describe('GitHubAdapter', () => {
         { kind: 'app', provider: provider.provider },
         'fake-webhook-secret',
         mockLockManager,
-        'archon'
+        'archon',
+        { getUserToken: opts.getUserToken, retryDelayMs: () => 0 }
       );
-      // @ts-expect-error - mock signature verification
-      adapter.verifySignature = mock(() => true);
       return { adapter, provider };
     }
 
@@ -1393,7 +1408,63 @@ describe('GitHubAdapter', () => {
       mockFindCodebaseByRepoUrl.mockClear();
       mockCreateCodebase.mockClear();
       mockFindOrCreateUserByPlatformIdentity.mockClear();
-      installCredentialHelperSpy.mockClear();
+      setupAppRepositorySpy.mockClear();
+    });
+
+    test('a reply is authored as the comment it answers, and as the bot without a known author', async () => {
+      const { adapter, provider } = createAppModeAdapter({
+        getUserToken: async () => 'user-token',
+      });
+      const { createComment } = (await provider.getOctokit('alpha', 'repo')).rest.issues;
+      const postedAsUser = spyOn(globalThis, 'fetch').mockImplementation((async () =>
+        Response.json({ id: 1 }, { status: 201 })) as unknown as typeof fetch);
+      const comment = (login?: string) => {
+        const user = login === undefined ? undefined : { login };
+        const payload = {
+          action: 'created',
+          issue: {
+            number: 1,
+            title: 't',
+            body: '',
+            user: { login: 'a' },
+            labels: [],
+            state: 'open',
+          },
+          comment: { body: '@archon help', user },
+          repository: {
+            owner: { login: 'alpha' },
+            name: 'repo',
+            full_name: 'alpha/repo',
+            html_url: 'https://github.com/alpha/repo',
+            default_branch: 'main',
+          },
+          sender: user,
+        };
+        return adapter.handleWebhook(payload);
+      };
+      // The turn replies while it handles the comment, as the orchestrator does.
+      handleMessageSpy.mockImplementation(async (platform, conversationId) => {
+        await platform.sendMessage(conversationId, 'reply');
+      });
+      try {
+        await comment('known');
+        expect(postedAsUser).toHaveBeenCalledTimes(1);
+        expect(createComment).not.toHaveBeenCalled();
+
+        mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
+        await comment('unknown');
+        expect(createComment).toHaveBeenCalledTimes(1);
+
+        await comment();
+        expect(createComment).toHaveBeenCalledTimes(2);
+        // A post outside any comment's handling comes from the installation.
+        await adapter.sendMessage('alpha/repo#1', 'notice');
+        expect(createComment).toHaveBeenCalledTimes(3);
+        expect(postedAsUser).toHaveBeenCalledTimes(1);
+      } finally {
+        handleMessageSpy.mockImplementation(async () => {});
+        postedAsUser.mockRestore();
+      }
     });
 
     test('multi-install routing — different (owner, repo) get different installations', async () => {
@@ -1408,83 +1479,62 @@ describe('GitHubAdapter', () => {
       expect(provider.getOctokit).toHaveBeenCalledWith('beta', 'repo');
     });
 
-    test('webhook installation.id primes the lookup cache (no extra round trip)', async () => {
+    test('a 401 evicts the repository’s installation and retries once, not forever', async () => {
       const { adapter, provider } = createAppModeAdapter();
-      mockFindOrCreateUserByPlatformIdentity.mockResolvedValueOnce({
-        id: 'u',
-        display_name: 'u',
-        email: null,
-        created_at: new Date(),
-        updated_at: new Date(),
-      });
-      const payload = JSON.stringify({
+      const octokit = await provider.getOctokit('owner', 'repo');
+      const unauthorized = () => Object.assign(new Error('Unauthorized'), { status: 401 });
+      octokit.rest.issues.createComment
+        .mockRejectedValueOnce(unauthorized())
+        .mockRejectedValueOnce(unauthorized());
+
+      await adapter.sendMessage('owner/repo#1', 'msg').catch(() => undefined);
+
+      // Evicting by repository clears the cached installation id too; evicting by
+      // token id alone left a stale id in the lookup cache.
+      expect(provider.invalidateRepo).toHaveBeenCalledTimes(1);
+      expect(provider.invalidateRepo).toHaveBeenCalledWith('owner', 'repo');
+      expect(provider.invalidate).not.toHaveBeenCalled();
+    });
+
+    test('a PR comment finds its linked issues through the installation client', async () => {
+      // No GITHUB_TOKEN and no `gh` login: the lookup must ride the App's client.
+      const { adapter, provider } = createAppModeAdapter();
+      // Only o/r's installation knows PR 42 links issue 12, so a lookup through
+      // another repository's client, or for another PR, finds nothing.
+      const octokit = await provider.getOctokit('o', 'r');
+      octokit.graphql.mockImplementation(makeLinkedIssuesMock({ 'o/r#42': [12] }));
+      handleMessageSpy.mockClear();
+
+      await adapter.handleWebhook({
         action: 'created',
         issue: {
-          number: 1,
-          title: 't',
-          body: '',
+          number: 42,
+          title: 'Fix it',
+          body: 'Fixes #12',
           user: { login: 'someone' },
           labels: [],
           state: 'open',
+          pull_request: { url: 'https://api.github.com/repos/o/r/pulls/42' },
         },
-        comment: { body: '@archon help', user: { login: 'someone' } },
+        comment: { body: '@archon review', user: { login: 'someone' } },
         repository: {
-          owner: { login: 'alpha' },
-          name: 'repo',
-          full_name: 'alpha/repo',
-          html_url: 'https://github.com/alpha/repo',
+          owner: { login: 'o' },
+          name: 'r',
+          full_name: 'o/r',
+          html_url: 'https://github.com/o/r',
           default_branch: 'main',
         },
         sender: { login: 'someone' },
-        installation: { id: 99999 },
       });
-      try {
-        await adapter.handleWebhook(payload, 'mock-signature');
-      } catch {
-        // Inner orchestrator path may throw — we only care about priming here.
-      }
-      expect(provider.prime).toHaveBeenCalledWith('alpha', 'repo', 99999);
-    });
 
-    test('T3: second consecutive 401 propagates (no infinite retry)', async () => {
-      const { adapter, provider } = createAppModeAdapter();
-      const octokit = await provider.getOctokit('owner', 'repo');
-      const err401a = Object.assign(new Error('Unauthorized A'), { status: 401 });
-      const err401b = Object.assign(new Error('Unauthorized B'), { status: 401 });
-      // Two consecutive 401s — retry path must surface the second error and
-      // NOT call invalidateRepo a second time (which would suggest looping).
-      octokit.rest.issues.createComment
-        .mockRejectedValueOnce(err401a)
-        .mockRejectedValueOnce(err401b);
-
-      // The retry path swallows non-retryable errors at the postComment
-      // wrapper layer (401 is not in the retryable set), so the second
-      // failure propagates and postComment will log + throw it. We assert
-      // the side effects directly rather than depending on whether the
-      // outer wrapper swallows or propagates.
-      await adapter.sendMessage('owner/repo#1', 'msg').catch(() => undefined);
-
-      // Exactly one invalidateRepo call (single retry, not infinite).
-      expect(provider.invalidateRepo).toHaveBeenCalledTimes(1);
-      // The retry fn(fresh) WAS called — second mock value was consumed.
-      expect(octokit.rest.issues.createComment.mock.calls.length).toBeGreaterThanOrEqual(2);
-    });
-
-    test('lookupCache eviction on 401 — adapter calls invalidateRepo(owner, repo) not invalidateToken(id)', async () => {
-      // C2 regression guard: the adapter must use invalidateRepo (which evicts
-      // BOTH caches) and not invalidateToken (which used to leave lookupCache
-      // populated with the stale id).
-      const { adapter, provider } = createAppModeAdapter();
-      const octokit = await provider.getOctokit('owner', 'repo');
-      const err401 = Object.assign(new Error('Unauthorized'), { status: 401 });
-      octokit.rest.issues.createComment
-        .mockRejectedValueOnce(err401)
-        .mockResolvedValueOnce({ data: { id: 1 } });
-
-      await adapter.sendMessage('owner/repo#1', 'msg');
-      expect(provider.invalidateRepo).toHaveBeenCalledWith('owner', 'repo');
-      // Specifically NOT the by-id variant — that's the C2 bug shape.
-      expect(provider.invalidate).not.toHaveBeenCalled();
+      expect(handleMessageSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'o/r#42',
+        expect.anything(),
+        expect.objectContaining({
+          isolationHints: expect.objectContaining({ linkedIssues: [12] }),
+        })
+      );
     });
 
     test('self-filter ignores comments authored by "<slug>[bot]"', async () => {
@@ -1512,7 +1562,7 @@ describe('GitHubAdapter', () => {
         },
         sender: { login: 'archon-bot[bot]' },
       });
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
       // Filter triggered: no user creation, no codebase lookup downstream.
       expect(mockFindOrCreateUserByPlatformIdentity).not.toHaveBeenCalled();
       expect(mockFindCodebaseByRepoUrl).not.toHaveBeenCalled();

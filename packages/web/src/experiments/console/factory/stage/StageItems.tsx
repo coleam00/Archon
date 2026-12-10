@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router';
+import { runDetailPath } from '../../primitives/run';
 import { standingRun } from '../../routes/board/standing';
 import type { ItemRead } from '../../skills/items';
 import type { CuratedView } from '../lib/curated-view';
@@ -7,7 +8,6 @@ import type { CardProgress } from '../lib/item-card';
 import { useCardList } from '../FactoryCards';
 import { itemStateLine, type StateTone } from '../lib/item-state';
 import type { StageRead } from '../lib/map-live';
-import { runLogPath } from '../lib/views';
 import { SkeletonGroup, SkeletonLine } from '../ui/Skeleton';
 
 const HEADING = 'text-console-12 font-medium uppercase tracking-console-label text-text-tertiary';
@@ -29,7 +29,7 @@ export function ItemLink({ projectId, read }: { projectId: string; read: ItemRea
     key
   ) : (
     <Link
-      to={runLogPath(projectId, run.id)}
+      to={runDetailPath({ id: run.id, projectId })}
       className="text-text-primary hover:underline"
       title={read.item.title ?? undefined}
     >
@@ -111,7 +111,7 @@ function ItemRow({
   progress: CardProgress;
 }): ReactElement {
   const run = standingRun(read);
-  const state = itemStateLine(view, read, progress.running, progress.asks !== null);
+  const state = itemStateLine(view, read, progress.running, progress.needsYou !== null);
   const body = (
     <>
       <span className="flex min-w-0 items-baseline gap-1.5">
@@ -137,7 +137,10 @@ function ItemRow({
       {run === undefined ? (
         <div className={row}>{body}</div>
       ) : (
-        <Link to={runLogPath(projectId, run.id)} className={`${row} hover:bg-surface-hover`}>
+        <Link
+          to={runDetailPath({ id: run.id, projectId })}
+          className={`${row} hover:bg-surface-hover`}
+        >
           {body}
         </Link>
       )}

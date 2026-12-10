@@ -19,20 +19,14 @@ import {
   type SessionCheckpoint,
   type SessionResumeIntent,
 } from '../../run-context';
+import type { ResumeFork } from '../../resume-lineage';
 import { substituteLoopBodyText } from '../../loop-scope';
-import { rejectedArtifactPointer } from '../../node-output';
-import { lastNodeCancelCheck, lastNodeActivityUpdate } from '../../run-control';
-import {
-  formatWatchdogResetDiagnostic,
-  cutOffClause,
-  unsettledTurnError,
-  NodeFailure,
-} from '../../ai-turn';
+import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
 import { bindAgentNode, type AgentBinding } from './agent-binding';
 import { loadAgentPrompt } from './agent-prompt';
 import { createAttemptState, type AgentAttemptState, type AgentPassContext } from './agent-stream';
 import { createStallMessenger } from '../../../stall-message';
-import { runUntilStructuredOutputValid } from './agent-reask';
+import { runAgentTurn, type TurnFailure, type TurnVerdict } from './agent-reask';
 import { createScriptTools } from './script-tools';
 
 export async function executeAgentNode(
@@ -49,7 +43,7 @@ export async function executeAgentNode(
   iteration?: number,
   checkpointSession?: SessionCheckpoint,
   listings?: InvocationListings,
-  resumeIntent: SessionResumeIntent = 'ordinary',
+  sessionStart: SessionStart = { intent: 'ordinary' },
   /** `$REJECTION_REASON` for an approval gate's rework prompt; undefined elsewhere. */
   rejectionReason?: string
 ): Promise<NodeExecutionResult> {
@@ -60,6 +54,7 @@ export async function executeAgentNode(
   // '' for the top-level DAG → identical to node.id. The in-process emitter payloads
   // below stay raw (node.id) — live SSE/CLI consumers key off those. See #2090.
   const stepName = stepNamePrefix + node.id;
+  const resumeIntent = sessionStart.intent;
   const session: AttemptSession = {
     resumeSessionId,
     resumeIntent,
@@ -84,19 +79,19 @@ export async function executeAgentNode(
     resumeSessionId,
     resumeIntent,
     namedResumeSourceNodeId: session.namedResumeSourceNodeId,
+    fork: sessionStart.fork,
     iteration,
     nodeContext,
   });
   const { execution, nodeMcp } = binding;
-  const state = createAttemptState(ctx, node.id);
-  const nodeKey = `${workflowRun.id}:${node.id}`;
+  const state = createAttemptState();
 
-  const failAgentNode = async (
+  const failAgentNode = (
     error: string,
     failureKind: NodeFailureKind,
     extras: { output?: string; providerFailure?: ProviderFailure; providerNotCalled?: boolean } = {}
-  ): Promise<NodeExecutionResult> => {
-    const result = await recordNodeState(
+  ): Promise<NodeExecutionResult> =>
+    recordNodeState(
       { store: deps.store, logDir },
       finishNodeExecution(
         execution,
@@ -122,10 +117,6 @@ export async function executeAgentNode(
         }
       )
     );
-    lastNodeCancelCheck.delete(nodeKey);
-    lastNodeActivityUpdate.delete(nodeKey);
-    return result;
-  };
 
   const prompt = loadAgentPrompt(ctx, node, stepName, commandPrompt, {
     listings,
@@ -154,18 +145,25 @@ export async function executeAgentNode(
     stepName,
     provider,
     capabilities: binding.capabilities,
-    nodeMcp,
+    configuredMcpServers: nodeMcp.kind === 'load' ? nodeMcp.servers : new Set(),
     aiClient: binding.aiClient,
-    nodeOptions,
     queryOptions: attemptQueryOptions(ctx, binding, nodeOptions, session, abortController),
     attemptEvents: createAttemptEventSequence(execution.attempt.id),
     nodeContext,
     streamingMode: platform.getStreamingMode(),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    nodeKey,
+    statusCheckAt: 0,
+    activity: { at: 0 },
     nodeStartTime,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,
+    recordSlotWait: slotWaitRecorder({
+      store: deps.store,
+      runId: workflowRun.id,
+      stepName,
+      nodeId: node.id,
+      iteration,
+    }),
     stallMessenger: createStallMessenger({
       store: deps.store,
       logDir,
@@ -178,29 +176,39 @@ export async function executeAgentNode(
     }),
   };
 
-  const toolsError = await offerDeclaredTools(pc, execution);
+  const toolsError = await offerDeclaredTools(pc, node, execution);
   if (toolsError !== undefined) {
     return failAgentNode(toolsError, 'config', { providerNotCalled: true });
   }
 
-  let result: WorkloadResult;
+  // A missing MCP config is the likely cause of whatever failed after the provider was called.
+  const withMcpDiagnostic = (error: string): string =>
+    nodeMcp.kind === 'missing' ? `${error}\n${nodeMcp.diagnostic}` : error;
+  // A cancelled turn keeps the prose it streamed before the stop.
+  const failTurn = (failure: TurnFailure): Promise<NodeExecutionResult> =>
+    failure.failureKind === 'cancelled'
+      ? failAgentNode(failure.error, 'cancelled', { output: state.outputText })
+      : failAgentNode(withMcpDiagnostic(failure.error), failure.failureKind, {
+          providerFailure: failure.providerFailure,
+        });
+  const verdict = await runAgentTurn(pc, state, prompt.prompt, {
+    resumeSessionId: session.resumeSessionId,
+    forksNamedSource: session.resumeIntent === 'source-fork',
+  });
+  if (verdict.kind !== 'accepted') return failTurn(verdict.failure);
+  let result: NodeExecutionResult & { state: 'completed' };
   try {
-    result = await runWorkload(pc, state, prompt.prompt, session);
+    result = await completeTurn(pc, state, verdict, session);
   } catch (error) {
-    const cancelled = abortController.signal.aborted && !state.cutOff;
-    const failure = attemptFailure(error as Error, cancelled, nodeMcp, node.id);
-    return failAgentNode(failure.message, failure.kind, {
-      providerFailure: failure.providerFailure,
-    });
-  }
-  if (result.state === 'failed') {
-    return failAgentNode(result.error, result.failureKind, { output: result.output });
+    const err = error as Error;
+    getLog().error({ err, nodeId: node.id }, 'dag_node_failed');
+    return failAgentNode(withMcpDiagnostic(err.message), 'unknown');
   }
   const duration = Date.now() - nodeStartTime;
   getLog().info({ nodeId: node.id, durationMs: duration }, 'dag_node_completed');
 
   const { namedResumeSourceNodeId } = session;
-  const completed = await recordNodeState(
+  return recordNodeState(
     { store: deps.store, logDir },
     finishNodeExecution(
       execution,
@@ -235,12 +243,6 @@ export async function executeAgentNode(
     ),
     { resumed: result.resumed }
   );
-
-  // Clean up throttle entries on completion
-  lastNodeCancelCheck.delete(nodeKey);
-  lastNodeActivityUpdate.delete(nodeKey);
-
-  return completed;
 }
 
 /**
@@ -249,17 +251,24 @@ export async function executeAgentNode(
  */
 async function offerDeclaredTools(
   pc: AgentPassContext,
+  node: AgentNode,
   execution: AgentBinding['execution']
 ): Promise<string | undefined> {
-  if (!pc.node.tools) return undefined;
+  if (!node.tools) return undefined;
   try {
-    const tools = await createScriptTools(pc.ctx, pc.node, execution);
+    const tools = await createScriptTools(pc.ctx, node, execution);
     pc.queryOptions.nativeTools = [...(pc.queryOptions.nativeTools ?? []), ...tools];
     return undefined;
   } catch (error) {
     if (error instanceof RunSourceUnreadableError) throw error;
     return (error as Error).message;
   }
+}
+
+/** How an agent node starts its session: its intent, and for a named fork, the point it forks. */
+export interface SessionStart {
+  intent: SessionResumeIntent;
+  fork?: ResumeFork;
 }
 
 /** The session the attempt resumes, and what it must prove about the session it ends on. */
@@ -271,29 +280,6 @@ interface AttemptSession {
   checkpointSession: SessionCheckpoint | undefined;
 }
 
-type WorkloadResult =
-  | (NodeExecutionResult & { state: 'completed' })
-  | { state: 'failed'; output: string; error: string; failureKind: NodeFailureKind };
-
-/** How a thrown attempt is recorded: a cancellation wins over whatever error the abort caused. */
-function attemptFailure(
-  err: Error,
-  cancelled: boolean,
-  nodeMcp: AgentBinding['nodeMcp'],
-  nodeId: string
-): { message: string; kind: NodeFailureKind; providerFailure?: ProviderFailure } {
-  if (cancelled) {
-    getLog().info({ nodeId }, 'dag_node_cancelled_via_abort');
-    return { message: 'Cancelled by user', kind: 'cancelled' };
-  }
-  getLog().error({ err, nodeId }, 'dag_node_failed');
-  return {
-    message: nodeMcp.kind === 'missing' ? `${err.message}\n${nodeMcp.diagnostic}` : err.message,
-    kind: err instanceof NodeFailure ? err.kind : 'unknown',
-    providerFailure: err instanceof NodeFailure ? err.providerFailure : undefined,
-  };
-}
-
 function attemptQueryOptions(
   ctx: RunLayersContext,
   { nodeMcp, nodeSkills, execution }: AgentBinding,
@@ -301,7 +287,6 @@ function attemptQueryOptions(
   { resumeSessionId, resumeIntent }: AttemptSession,
   abortController: AbortController
 ): SendQueryOptions {
-  const shouldForkSession = resumeSessionId !== undefined && resumeIntent !== 'owner-continuation';
   const loadMcp = nodeMcp.kind === 'load' || nodeMcp.kind === 'missing';
   const declaredSkills = nodeSkills.names !== undefined;
   return {
@@ -317,31 +302,30 @@ function attemptQueryOptions(
         }
       : {}),
     abortSignal: abortController.signal,
-    ...(resumeIntent === 'owner-continuation'
-      ? { forkSession: false }
-      : shouldForkSession
-        ? { forkSession: true }
-        : {}),
+    ...attemptSessionRequest(resumeSessionId, resumeIntent),
   };
 }
 
-async function runWorkload(
+/**
+ * Completes an accepted turn: the structured payload becomes the output text, a batched reply
+ * is flushed, a named resume proves its session, and the session is checkpointed.
+ */
+async function completeTurn(
   pc: AgentPassContext,
   state: AgentAttemptState,
-  finalPrompt: string,
+  verdict: Extract<TurnVerdict, { kind: 'accepted' }>,
   session: AttemptSession
-): Promise<WorkloadResult> {
-  const { node, ctx } = pc;
-  await runUntilStructuredOutputValid(
-    pc,
-    state,
-    finalPrompt,
-    session.resumeSessionId,
-    session.resumeIntent === 'source-fork'
-  );
+): Promise<NodeExecutionResult & { state: 'completed' }> {
+  const { node } = pc;
+  if (verdict.structured !== undefined) state.outputText = verdict.structured.text;
 
-  const failed = await finishTurnOutput(pc, state);
-  if (failed !== undefined) return failed;
+  if (pc.streamingMode === 'batch' && state.batchMessages.length > 0) {
+    const batchContent =
+      verdict.structured !== undefined ? state.outputText : state.batchMessages.join('\n\n');
+    await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext, {
+      nodeText: { stepName: pc.stepName },
+    });
+  }
 
   if (session.namedResumeSourceNodeId !== undefined) {
     assertNamedSessionResumed(node.id, state, session, session.namedResumeSourceNodeId);
@@ -349,16 +333,6 @@ async function runWorkload(
 
   if (state.sessionId !== undefined) {
     await session.checkpointSession?.(state.sessionId);
-  }
-
-  // Artifact pointers are validated here, before any node_completed row exists, so a
-  // result naming a file it may not address fails this node instead of handing a
-  // downstream consumer a location the engine never checked (#2453).
-  if (state.structuredOutput !== undefined) {
-    const badPointer = await rejectedArtifactPointer(ctx.workflowRun, state.structuredOutput);
-    if (badPointer !== null) {
-      throw new NodeFailure('output_contract', `Node '${node.id}': ${badPointer}.`);
-    }
   }
 
   // Capture the producer's declared field set so downstream `$node.output.field`
@@ -371,85 +345,11 @@ async function runWorkload(
     sessionId: state.sessionId,
     costUsd: state.costUsd,
     ...(state.tokens !== undefined ? { tokens: state.tokens } : {}),
+    // Any payload the provider returned, not only an `output_format` one, is transported
+    // downstream; with `output_format` it is the validated payload.
     ...(state.structuredOutput !== undefined ? { structuredOutput: state.structuredOutput } : {}),
     ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
     ...(state.resumed !== undefined ? { resumed: state.resumed } : {}),
-  };
-}
-
-/**
- * Fails a turn that was cut off, cancelled or empty, and flushes a batched reply otherwise.
- * Returns undefined when the turn produced output and finished.
- */
-async function finishTurnOutput(
-  pc: AgentPassContext,
-  state: AgentAttemptState
-): Promise<WorkloadResult | undefined> {
-  // If cancelled during streaming (not idle timeout or an end-turn request), return as failed with cancel reason
-  if (pc.abortController.signal.aborted && !state.cutOff) {
-    const duration = Date.now() - pc.nodeStartTime;
-    getLog().info(
-      { nodeId: pc.node.id, durationMs: duration },
-      'dag_node_cancelled_during_streaming'
-    );
-    return {
-      state: 'failed',
-      output: state.outputText,
-      error: 'Cancelled by user',
-      failureKind: 'cancelled',
-    };
-  }
-  assertTurnSettled(pc, state);
-
-  if (pc.streamingMode === 'batch' && state.batchMessages.length > 0) {
-    const batchContent =
-      state.structuredOutput !== undefined && pc.nodeOptions?.outputFormat
-        ? state.outputText
-        : state.batchMessages.join('\n\n');
-    await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext);
-  }
-
-  // Fail for zero output: covers both silent non-timeout exits AND idle-timeout before first token (time-to-first-token exceeded the window).
-  if (state.outputText.trim() === '' && state.structuredOutput === undefined) {
-    return emptyOutputFailure(pc, state);
-  }
-  return undefined;
-}
-
-// Every provider ends a turn with `settled`. Output without it means the stream was
-// cut off (idle timeout, operator request, a provider that died or broke the contract), so the node
-// fails rather than completing on a turn that may not be done. Without a result, zero
-// output falls through to the empty-output guard; cancellation is handled by the caller.
-function assertTurnSettled(pc: AgentPassContext, state: AgentAttemptState): void {
-  const { cutOff } = state;
-  if (state.settled) return;
-  if (
-    !state.passSawResult &&
-    state.outputText.trim() === '' &&
-    state.structuredOutput === undefined
-  )
-    return;
-  throw new NodeFailure(
-    cutOff ? 'timeout' : 'unknown',
-    `Node '${pc.node.id}' failed: ${unsettledTurnError(cutOff, state.backgroundTasksIncomplete, pc.provider, state.awaitingSettlement)}`
-  );
-}
-
-function emptyOutputFailure(pc: AgentPassContext, state: AgentAttemptState): WorkloadResult {
-  const nodeId = pc.node.id;
-  const duration = Date.now() - pc.nodeStartTime;
-  const emptyError =
-    state.cutOff?.kind === 'operator'
-      ? `Node '${nodeId}' ${cutOffClause()}, before producing output.`
-      : state.cutOff?.kind === 'idle_timeout'
-        ? `Node '${nodeId}' timed out with no output (idle for ${String(pc.idleTimeoutMs / 60000)} min).${formatWatchdogResetDiagnostic(state.cutOff.lastReset)} Consider increasing idle_timeout or reducing prompt size.`
-        : `Node '${nodeId}' produced no assistant output. The provider stream closed without yielding content — likely a silent provider rejection or stream interruption.`;
-  getLog().error({ nodeId, durationMs: duration }, 'dag.node_empty_output');
-  return {
-    state: 'failed',
-    output: '',
-    error: emptyError,
-    failureKind: state.cutOff ? 'timeout' : 'transient',
   };
 }
 

@@ -5,9 +5,13 @@
  */
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
-import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
+import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
+import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
+import type { PackBindingsOptions } from '../commands/pack-target';
+import type { NativeScheduleOptions } from '../triggers/native-schedule';
 
 export async function runScript({
   subcommand,
@@ -85,31 +89,24 @@ export async function runPlugin({
   return await pluginCommand(subcommand, positionals.slice(2), {
     // The trusted plugins directory forge and workflow-pack discovery read, so repo
     // env cannot redirect where an install lands.
+    configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: await getArchonVersion(),
     projectDir: cwd,
   });
 }
 
-export async function runPack({
-  subcommand,
-  positionals,
+/** The `pack` flags as `packCommand` reads them, from the parsed command line. */
+function packOptions({
   values,
   cwd,
   json,
-}: CliRouteContext): Promise<number> {
+}: Pick<CliRouteContext, 'values' | 'cwd' | 'json'>): PackBindingsOptions {
   const text = (name: string): string | undefined => {
     const value = values[name];
     return typeof value === 'string' ? value : undefined;
   };
-  // The graph resolves each run-ended file's project from the codebase records, and
-  // bindings without --run-as read the CLI user's record.
-  const readsDatabase =
-    subcommand === 'graph' || (subcommand === 'bindings' && text('run-as') === undefined);
-  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
-    database: readsDatabase && (await usesDatabaseStore()),
-  });
-  await packCommand(subcommand, positionals.slice(2), {
+  return {
     // Omitted, `pack bindings` chooses the checkout of --repo around the current directory.
     cwd: text('cwd') === undefined ? undefined : cwd,
     repo: text('repo'),
@@ -121,8 +118,30 @@ export async function runPack({
     only: text('only'),
     labellers: text('labellers'),
     force: values.force === true,
+    apply: values.apply === true,
+    schedule: values.schedule === true,
+    dryRun: values['dry-run'] === true,
     json,
+  };
+}
+
+/** `schedules` is the scheduler `bindings --apply` uses; by default this host's. */
+export async function runPack(
+  context: CliRouteContext,
+  schedules: NativeScheduleOptions = {}
+): Promise<number> {
+  const { subcommand, positionals } = context;
+  const options = packOptions(context);
+  // The graph resolves each run-ended file's project from the codebase records, bindings
+  // without --run-as read the CLI user's record, and an apply that installs a timer checks
+  // its run-as user.
+  const readsDatabase =
+    subcommand === 'graph' ||
+    (subcommand === 'bindings' && (options.runAs === undefined || options.apply === true));
+  const { packCommand } = await loadRoute(() => import('../commands/pack'), {
+    database: readsDatabase && (await usesDatabaseStore()),
   });
+  await packCommand(subcommand, positionals.slice(2), options, schedules);
   return 0;
 }
 
@@ -253,12 +272,14 @@ export async function runTrigger({
     { forgeTrustedEnv },
     subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined
   );
-  await triggerCommand(
+  const status = await triggerCommand(
     host,
     subcommand,
     positionals.slice(2),
     {
+      binding: typeof values.binding === 'string' ? values.binding : undefined,
       config: typeof values.config === 'string' ? values.config : undefined,
+      model: Array.isArray(values.model) ? (values.model as string[]) : undefined,
       host: typeof values.host === 'string' ? values.host : undefined,
       owner: typeof values.owner === 'string' ? values.owner : undefined,
       deliveryId: typeof values['delivery-id'] === 'string' ? values['delivery-id'] : undefined,
@@ -269,16 +290,19 @@ export async function runTrigger({
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
       yes: values.yes === true,
+      requireBindings: values['require-bindings'] === true,
     },
     { dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId) }
   );
-  return 0;
+  // `trigger check` returns its status after printing its report; the other actions throw.
+  return status ?? 0;
 }
 
 export async function runHold({
   subcommand,
   values,
   forgeTrustedEnv,
+  effectiveCwd,
 }: CliRouteContext): Promise<number> {
   const { holdCommand } = await loadRoute(() => import('../commands/hold'), {
     database: await usesDatabaseStore(),
@@ -287,8 +311,18 @@ export async function runHold({
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   // Lifting prepares the held starts and admits them, as `trigger drain` does.
   const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  return await holdCommand(host, subcommand, { json: values.json === true }, (requestId, hostId) =>
-    spawnAdmitted(host, requestId, hostId)
+  const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
+  return await holdCommand(
+    host,
+    subcommand,
+    {
+      json: values.json === true,
+      project: text('project'),
+      item: text('item'),
+      reason: text('reason'),
+      cwd: effectiveCwd,
+    },
+    (requestId, hostId) => spawnAdmitted(host, requestId, hostId)
   );
 }
 
@@ -497,7 +531,8 @@ export async function runValidate({
         json,
         forgeTrustedEnv,
         cwd,
-        source
+        source,
+        await readInstallUserAiPrefs()
       );
     }
 
@@ -691,16 +726,11 @@ export async function runSkill({
       subcommand === undefined
         ? 'Missing skill subcommand'
         : `Unknown skill subcommand: ${subcommand}`;
-    const available = publicAttachmentEntries('skill')
-      .map(([verb]) => verb)
-      .join(', ');
+    const available = Object.keys(attachmentCommands.skill).join(', ');
     return await fail(json, `${problem}\nAvailable: ${available}`);
   }
   if (positionals.length > 3) {
     return await fail(json, attachmentUsage('skill'));
-  }
-  if (subcommand === 'install') {
-    console.warn('Warning: archon skill install is deprecated. Use archon skill add instead.');
   }
   const targetArg = positionals[2];
   const targetPath = targetArg ? resolve(targetArg) : cwd;

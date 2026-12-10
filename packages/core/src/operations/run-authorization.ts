@@ -10,11 +10,42 @@ import type { UserRole } from '../schemas/user';
  * (`--as`): a claim recorded with an answer, which nothing checks and authorization
  * never reads. `fromRun` is the run and node the operator-side call was made from, which
  * the surface reads from the identity the engine put in the node's environment, never
- * from the caller's request.
+ * from the caller's request. `unresolved` names a user whose record could not be read: it
+ * may act on nothing, like `unidentified`, but its user's settings are unknown, not absent.
  */
 export type RunActor =
   | { kind: 'operator'; declared?: string; fromRun?: AttentionAnsweringRun }
-  | ChatActor;
+  | ChatActor
+  | { kind: 'unresolved'; error: Error };
+
+/**
+ * Who may start a run or a chat turn: a known user, or nobody by design. An `unresolved`
+ * actor may not, because work started without its user would run on the install's own
+ * provider login. Only {@link requireStartActor} turns a `RunActor` into one.
+ */
+export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
+
+/** The user a start would run as could not be looked up. The message is shown as is. */
+export class UserLookupFailedError extends Error {
+  constructor(cause: Error) {
+    super(
+      'Archon could not identify the user this would run as, so nothing was started. ' +
+        'Check the database with `archon doctor`, then try again.',
+      { cause }
+    );
+    this.name = 'UserLookupFailedError';
+  }
+}
+
+export function requireStartActor(actor: RunActor): StartActor {
+  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+  return actor;
+}
+
+/** The user a start or chat turn by `actor` executes as; undefined when it has none. */
+export function executionUserIdOf(actor: StartActor): string | undefined {
+  return actor.kind === 'user' ? actor.userId : undefined;
+}
 
 /** Who an answer by `actor` is recorded as coming from, when the actor says. */
 export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
@@ -24,6 +55,7 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
     case 'user':
       return { userId: actor.userId };
     case 'unidentified':
+    case 'unresolved':
       return undefined;
   }
 }
@@ -56,9 +88,9 @@ export function authorizeRunAction(
 export class RunActionForbiddenError extends Error {
   constructor(
     readonly action: RunAction,
-    starterUserId: string | null | undefined
+    starterUserId: string | null | undefined,
+    verb: string = action === 'respond' ? 'respond to' : action
   ) {
-    const verb = action === 'respond' ? 'respond to' : action;
     super(
       (starterUserId === null
         ? `This run has no recorded starter; only an admin can ${verb} it.`

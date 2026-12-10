@@ -1,15 +1,12 @@
 import { join } from 'path';
-import { access } from 'fs/promises';
-import {
-  findInstalledSkillNames,
-  parseSettingSources,
-  DEFAULT_SETTING_SOURCES,
-  projectSkillSearchRoots,
-  skillSearchRoots,
-} from '@archon/paths/skills';
+import { locateSkillNames, projectSkillSearchRoots } from '@archon/paths/skills';
 import { declaredSkillRoots } from '@archon/provider-contract';
-import { skillDeclaration } from '../schemas';
-import { enabledSkillSearchRoots, resolveNodeSkills } from '../dag/provider-resolution';
+import { nodeIgnoresField, skillDeclaration } from '../schemas';
+import {
+  enabledSkillSearchRoots,
+  nodeSkillSources,
+  resolveNodeSkills,
+} from '../dag/provider-resolution';
 import type { NodeValidation, ResourceValidation } from './context';
 
 /** Where one node's provider looks for skills, and which of those roots are the project's. */
@@ -21,71 +18,47 @@ interface SkillScope {
   projectRoots: string[];
 }
 
-/** Check if a file exists */
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Named skills resolve to a skill directory the node's provider loads. */
 export async function validateSkills(
   validation: ResourceValidation,
   scope: NodeValidation
 ): Promise<void> {
-  const { node, provider, capabilities } = scope;
+  const { node, capabilities } = scope;
   if (!('skills' in node) || !Array.isArray(node.skills)) return;
-  const declared = node.skills.map(skill => skillDeclaration(skill));
+  // A kind that never loads `skills` (a loop_group, an exec node) gets the loader's
+  // ignored-field warning instead; the run never looks its skills up.
+  if (nodeIgnoresField(node, 'skills')) return;
   // Only validate filesystem names when the provider actually consumes the
   // YAML list. In particular, Codex's native roots/metadata rules do not
   // match Archon's shared four-root resolver, so accepting a `.claude`
-  // match here would falsely imply that Codex can invoke it.
-  if (capabilities?.skills !== false) {
-    const skillScope = nodeSkillScope(validation, scope);
-    const withheld = new Set(
-      resolveNodeSkills(node.skills, true, {
-        cwd: validation.cwd,
-        discovery: skillScope.discovery,
-        env: skillScope.env,
-        sources: skillScope.sources,
-      }).unavailable.map(entry => entry.name)
-    );
-    for (const skill of declared) {
-      if (skill.optional && withheld.has(skill.name)) continue;
-      await validateSkill(validation, scope, skillScope, skill.name);
-    }
-  }
-
-  if (capabilities?.skills === false && declared.some(skill => !skill.optional)) {
-    validation.issues.push({
-      level: 'error',
-      nodeId: node.id,
-      field: 'skills',
-      message: `Provider '${provider}' cannot load named skills — the run would fail before any node starts`,
-      hint:
-        provider === 'codex'
-          ? 'Remove the skills field and invoke an installed Codex skill explicitly in the command or prompt with $skill-name'
-          : 'Remove the skills field or switch to a provider whose skills capability is true',
-    });
+  // match here would falsely imply that Codex can invoke it. A required name
+  // on such a provider is `validateProviderCapabilities`'s error.
+  if (capabilities?.skills === false) return;
+  const skillScope = nodeSkillScope(validation, scope);
+  const withheld = new Set(
+    resolveNodeSkills(node.skills, true, {
+      cwd: validation.cwd,
+      discovery: skillScope.discovery,
+      env: skillScope.env,
+      sources: skillScope.sources,
+    }).unavailable.map(entry => entry.name)
+  );
+  for (const skill of node.skills.map(entry => skillDeclaration(entry))) {
+    if (skill.optional && withheld.has(skill.name)) continue;
+    await validateSkill(validation, scope, skillScope, skill.name);
   }
 }
 
 function nodeSkillScope(
   validation: ResourceValidation,
-  { node, provider, descriptor, capabilities }: NodeValidation
+  { invocation, descriptor, capabilities, node }: NodeValidation
 ): SkillScope {
   const { cwd, config } = validation;
   const discovery = descriptor?.skillDiscovery;
   const env = config?.env;
-  const nodeSources = 'settingSources' in node ? node.settingSources : undefined;
   const sources =
-    provider !== undefined && capabilities?.settingSources
-      ? (nodeSources ??
-        parseSettingSources(config?.assistants?.[provider]?.settingSources) ??
-        DEFAULT_SETTING_SOURCES)
+    invocation !== undefined && capabilities !== undefined
+      ? nodeSkillSources(node, capabilities, config?.assistants?.[invocation.provider])
       : undefined;
   const searchRoots = enabledSkillSearchRoots({ cwd, discovery, env, sources });
   const projectRoots = discovery
@@ -96,14 +69,18 @@ function nodeSkillScope(
 
 async function validateSkill(
   validation: ResourceValidation,
-  { node, provider, descriptor, capabilities }: NodeValidation,
+  { node, invocation, descriptor, capabilities }: NodeValidation,
   { discovery, env, searchRoots, projectRoots }: SkillScope,
   skillName: string
 ): Promise<void> {
   const { cwd, issues } = validation;
-  for (const root of searchRoots) {
-    if (!(await fileExists(join(root, skillName, 'SKILL.md')))) continue;
-    if (!projectRoots.includes(root)) {
+  // The provider's own lookup. Without declared roots there is nothing a provider
+  // refuses, so a skill found outside the enabled roots stays a warning below.
+  const declaredRoots = discovery ? declaredSkillRoots(discovery, cwd, { env }) : [];
+  const located = locateSkillNames(cwd, searchRoots, declaredRoots, [skillName]);
+  const found = located.found[0];
+  if (found !== undefined) {
+    if (!projectRoots.some(root => join(root, skillName.trim()) === found.path)) {
       issues.push({
         level: 'warning',
         nodeId: node.id,
@@ -115,28 +92,19 @@ async function validateSkill(
     return;
   }
 
-  // Mirror the declaring provider's rule (e.g. claude/node-config.ts): a
-  // skill that exists under some other root is installed but
-  // unreachable, so it is an error. A name that exists nowhere on disk
-  // may be a built-in or `plugin:skill` entry the provider resolves
-  // itself — warn there rather than failing a workflow that runs. Same
-  // helper checks host paths; execution preflight owns run availability.
-  const installedButUnusable =
-    discovery !== undefined &&
-    findInstalledSkillNames(
-      [...searchRoots, ...skillSearchRoots(cwd), ...declaredSkillRoots(discovery, cwd, { env })],
-      [skillName]
-    ).length > 0;
+  // A provider that declares its skill roots refuses a skill installed only outside the
+  // roots it enables. A name that exists nowhere on disk may be a built-in or
+  // `plugin:skill` entry the provider resolves itself, so it is a warning.
+  const unreachable = discovery !== undefined && located.unreachable.length > 0;
 
-  if (installedButUnusable) {
-    const displayName = descriptor?.displayName ?? provider;
-    const everyDeclaredRoot = declaredSkillRoots(discovery, cwd, { env });
+  if (unreachable) {
+    const displayName = descriptor?.displayName ?? invocation?.provider;
     issues.push({
       level: 'error',
       nodeId: node.id,
       field: 'skills',
       message: `${displayName} skill '${skillName}' not found in an enabled skill directory, though it is installed elsewhere`,
-      hint: `${displayName} loads skills only from ${everyDeclaredRoot.join(', ')}${capabilities?.settingSources ? ', in the scopes settingSources enables' : ''}. A skill is a directory containing SKILL.md`,
+      hint: `${displayName} loads skills only from ${declaredRoots.join(', ')}${capabilities?.settingSources ? ', in the scopes settingSources enables' : ''}. A skill is a directory containing SKILL.md`,
     });
     return;
   }

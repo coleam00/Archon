@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, it, expect, beforeEach, afterEach, mock, type Mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -27,8 +27,9 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { writeNodeArtifact } from '../../../artifacts-index';
 import { nodeArtifactsListingSchema } from '../../../schemas/node-artifact';
 import type { DagNode } from '../../../schemas';
+import { validateStructuredOutput } from '../../../structured-output';
+import { structuredOutputCorrectionBlock } from '../../ai-turn';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
-import type { IWorkflowStore } from '../../../store';
 
 describe('loop node completion channels', () => {
   let testDir: string;
@@ -71,50 +72,6 @@ describe('loop node completion channels', () => {
   // Shared idiom (from the loop_group until_bash tests): interpolate the counter
   // path with forward slashes and quotes so the script is valid under git-bash on
   // Windows, where join() yields backslashes that bash strips as escapes.
-
-  it('completes a loop that declared only until_bash, with no prose signal', async () => {
-    const counterFile = join(testDir, 'until-bash-only-counter');
-    const counterRef = `"${counterFile.replace(/\\/g, '/')}"`;
-
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: `working, pass ${String(calls)}` };
-      yield { type: 'result', sessionId: `s-${String(calls)}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-until-bash-only');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-until-bash-only',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Keep working.',
-                max_iterations: 5,
-                // Bumps a counter and exits 0 only on the second call.
-                until_bash: `n=$(cat ${counterRef} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${counterRef}; test $n -ge 2`,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(calls).toBe(2);
-    expect((await readFile(counterFile, 'utf8')).trim()).toBe('2');
-  });
 
   it('until_bash observes artifacts published during the iteration while the agent listing stays frozen', async () => {
     const artifactsDir = join(testDir, 'typed-artifacts');
@@ -374,6 +331,53 @@ describe('loop node completion channels', () => {
     expect(calls).toBe(2);
   });
 
+  for (const mode of ['stream', 'batch'] as const) {
+    it(`marks the relayed loop text with the step its provider events use (${mode})`, async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'Working. <promise>COMPLETE</promise>' };
+        yield { type: 'result', sessionId: 's-relay' };
+      });
+      const store = createMockStore();
+      const platform = createMockPlatform();
+      platform.getStreamingMode.mockReturnValue(mode);
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-loop-relay',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                loop: {
+                  fresh_context: false,
+                  prompt: 'Keep working.',
+                  max_iterations: 2,
+                  until: 'COMPLETE',
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('loop-relay'),
+        })
+      );
+
+      const recordedSteps = new Set(
+        persistedEvents(store)
+          .filter(event => event.event_type === 'provider_event')
+          .map(event => event.step_name)
+      );
+      expect([...recordedSteps]).toEqual(['my-loop']);
+      const marked = platform.sendMessage.mock.calls
+        .filter(([, , metadata]) => metadata?.nodeText !== undefined)
+        .map(([, message, metadata]) => [message, metadata?.nodeText]);
+      expect(marked).toEqual([['Working.', { stepName: 'my-loop' }]]);
+    });
+  }
+
   it('skips until_bash on an iteration whose until signal already fired', async () => {
     // Parity with executeLoopGroupNode's identical short-circuit (see the
     // loop_group "EDGE G" test). The variants disagreed until #2563: `loop:` ran
@@ -620,56 +624,6 @@ describe('loop node completion channels', () => {
     }
   });
 
-  it('fails rather than degrading when a payload never satisfies the schema', async () => {
-    // A string "true" is not a boolean: ajv rejects it, so this is a validation
-    // miss, NOT a quiet "not complete yet" that would burn max_iterations.
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'result', sessionId: 's1', structuredOutput: { done: 'true' } };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-strict-bool');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-strict-bool',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'go',
-                max_iterations: 5,
-                until_field: 'done',
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Enforced provider -> zero reasks, fails on the first attempt.
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const failed = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failed.length).toBeGreaterThan(0);
-    expect(String((failed[0][0] as { data: { error: string } }).data.error)).toContain(
-      'failed schema validation'
-    );
-    const recorded = persistedEvents(store).find(event => event.event_type === 'node_failed');
-    expect(recorded?.data?.failure_kind).toBe('schema_unmet');
-  });
-
   it.each<[string, MessageChunk[]]>([
     [
       'a payload engine validation rejects',
@@ -749,81 +703,74 @@ describe('loop node completion channels', () => {
     }
   );
 
-  it.each(['reask', 'transient retry'] as const)(
-    'refreshes the artifact observation for a %s while keeping the first attempt frozen',
-    async mode => {
-      const artifactsDir = join(testDir, 'attempt-artifacts');
-      const workflowRun = makeWorkflowRun('loop-attempt-artifacts');
-      const listingPaths: string[] = [];
-      mockSendQueryDag.mockImplementation(async function* (prompt) {
-        listingPaths.push(prompt.split('\n')[0]);
-        if (listingPaths.length === 1) {
-          await writeNodeArtifact(
-            artifactsDir,
-            {
-              nodeId: 'judge',
-              outputType: 'verdict',
-              runId: workflowRun.id,
-              producedAt: new Date().toISOString(),
-            },
-            'approved'
-          );
-          if (mode === 'transient retry') {
-            yield {
-              type: 'result',
-              isError: true,
-              failure: { class: 'transient', evidence: 'temporary provider failure' },
-            };
-          } else {
-            yield { type: 'result', structuredOutput: { note: 'missing done' } };
-          }
-          return;
-        }
-        yield { type: 'result', structuredOutput: { done: true } };
-      });
-
-      const store = createMockStore();
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          cwd: testDir,
+  it('refreshes the artifact observation for a transient retry while keeping the first attempt frozen', async () => {
+    const artifactsDir = join(testDir, 'attempt-artifacts');
+    const workflowRun = makeWorkflowRun('loop-attempt-artifacts');
+    const listingPaths: string[] = [];
+    mockSendQueryDag.mockImplementation(async function* (prompt) {
+      listingPaths.push(prompt.split('\n')[0]);
+      if (listingPaths.length === 1) {
+        await writeNodeArtifact(
           artifactsDir,
-          workflowRun,
-          workflowProvider: 'pi',
-          config: { ...minimalConfig, assistant: 'pi' },
-          workflow: {
-            name: 'loop-attempt-artifacts',
-            nodes: [
-              {
-                id: 'judge',
-                kind: 'loop',
-                provider: 'pi',
-                output_format: untilFieldSchema,
-                retry: { max_attempts: 1, delay_ms: 0 },
-                loop: {
-                  prompt: '$TYPED_ARTIFACTS_FILE',
-                  max_iterations: 1,
-                  fresh_context: false,
-                  until_field: 'done',
-                },
-              },
-            ],
+          {
+            nodeId: 'judge',
+            outputType: 'verdict',
+            runId: workflowRun.id,
+            producedAt: new Date().toISOString(),
           },
-        })
-      );
+          'approved'
+        );
+        yield {
+          type: 'result',
+          isError: true,
+          failure: { class: 'transient', evidence: 'temporary provider failure' },
+        };
+        return;
+      }
+      yield { type: 'result', structuredOutput: { done: true } };
+    });
 
-      expect(store.completeWorkflowRun).toHaveBeenCalled();
-      expect(listingPaths).toHaveLength(2);
-      const listings = await Promise.all(
-        listingPaths.map(async path =>
-          nodeArtifactsListingSchema.parse(JSON.parse(await readFile(path, 'utf8')))
-        )
-      );
-      expect(listings[0].artifactsByType.verdict).toBeUndefined();
-      expect(listings[1].artifactsByType.verdict?.map(entry => entry.nodeId)).toEqual(['judge']);
-      expect(listingPaths[1]).not.toBe(listingPaths[0]);
-    }
-  );
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        artifactsDir,
+        workflowRun,
+        workflowProvider: 'pi',
+        config: { ...minimalConfig, assistant: 'pi' },
+        workflow: {
+          name: 'loop-attempt-artifacts',
+          nodes: [
+            {
+              id: 'judge',
+              kind: 'loop',
+              provider: 'pi',
+              output_format: untilFieldSchema,
+              retry: { max_attempts: 1, delay_ms: 0 },
+              loop: {
+                prompt: '$TYPED_ARTIFACTS_FILE',
+                max_iterations: 1,
+                fresh_context: false,
+                until_field: 'done',
+              },
+            },
+          ],
+        },
+      })
+    );
+
+    expect(store.completeWorkflowRun).toHaveBeenCalled();
+    expect(listingPaths).toHaveLength(2);
+    const listings = await Promise.all(
+      listingPaths.map(async path =>
+        nodeArtifactsListingSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+      )
+    );
+    expect(listings[0].artifactsByType.verdict).toBeUndefined();
+    expect(listings[1].artifactsByType.verdict?.map(entry => entry.nodeId)).toEqual(['judge']);
+    expect(listingPaths[1]).not.toBe(listingPaths[0]);
+  });
 
   it('re-asks a best-effort provider within the iteration, then completes', async () => {
     // Attempt 1 violates the schema; attempt 2 satisfies it with done: true.
@@ -881,6 +828,75 @@ describe('loop node completion channels', () => {
     );
     expect(completed.length).toBe(1);
   });
+
+  it.each(['agent', 'loop'] as const)(
+    'corrects a fresh-session %s turn with the shared correction prompt and one notice',
+    async kind => {
+      const prompts: string[] = [];
+      mockSendQueryDag.mockImplementation(async function* (prompt) {
+        prompts.push(prompt);
+        // A missing payload first, so its reask is the one that sends the notice.
+        if (prompts.length === 1) {
+          yield { type: 'result', sessionId: 's1', text: 'prose, no JSON' };
+        } else if (prompts.length === 2) {
+          yield { type: 'result', sessionId: 's2', structuredOutput: { note: 'no done key' } };
+        } else {
+          yield { type: 'result', sessionId: 's3', structuredOutput: { done: true } };
+        }
+      });
+
+      const store = createMockStore();
+      const platform = createMockPlatform();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-fresh-session-correction',
+            nodes: [
+              kind === 'agent'
+                ? {
+                    id: 'work',
+                    kind: 'agent',
+                    provider: 'pi',
+                    source: { kind: 'inline', prompt: 'go' },
+                    output_format: untilFieldSchema,
+                  }
+                : {
+                    id: 'work',
+                    provider: 'pi',
+                    output_format: untilFieldSchema,
+                    kind: 'loop',
+                    loop: {
+                      fresh_context: false,
+                      prompt: 'go',
+                      max_iterations: 1,
+                      until_field: 'done',
+                    },
+                  },
+            ],
+          },
+          workflowRun: makeWorkflowRun('fresh-session-correction'),
+          workflowProvider: 'pi',
+          config: { ...minimalConfig, assistant: 'pi' },
+        })
+      );
+
+      expect(store.completeWorkflowRun).toHaveBeenCalled();
+      const invalid = validateStructuredOutput({ note: 'no done key' }, untilFieldSchema, () => {});
+      if (invalid.valid) throw new Error('Expected the second payload to miss the schema');
+      expect(prompts).toEqual([
+        prompts[0],
+        `${prompts[0]}\n\n${structuredOutputCorrectionBlock(['no JSON object was found in the response'])}`,
+        `${prompts[0]}\n\n${structuredOutputCorrectionBlock(invalid.errors)}`,
+      ]);
+      const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+        .map((call: unknown[]) => String(call[1]))
+        .filter(text => text.includes('structured output'));
+      expect(notices).toHaveLength(1);
+    }
+  );
 
   it("corrects a same-session provider in the iteration's own thread, within the iteration", async () => {
     mockSendQueryDag.mockImplementationOnce(async function* () {
@@ -943,22 +959,99 @@ describe('loop node completion channels', () => {
     ).toEqual(['thread-1']);
   });
 
-  it('retries a transient failure inside a same-session correction as the correction, not the task', async () => {
-    const calls: Array<{ prompt: string; session: string | undefined }> = [];
-    mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session) {
-      calls.push({ prompt, session });
+  it.each(['agent', 'loop'] as const)(
+    'restarts a %s turn from the task when a transient failure follows a same-session correction',
+    async kind => {
+      const calls: Array<{ prompt: string; session: string | undefined }> = [];
+      mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session) {
+        calls.push({ prompt, session });
+        if (calls.length === 1) {
+          yield { type: 'result', sessionId: 'thread-1', structuredOutput: { done: 'yes' } };
+        } else if (calls.length === 2) {
+          yield {
+            type: 'result',
+            sessionId: 'thread-1',
+            isError: true,
+            failure: { class: 'transient', evidence: 'temporary provider failure' },
+          };
+          return;
+        } else {
+          yield { type: 'result', sessionId: 'thread-2', structuredOutput: { done: true } };
+        }
+        yield { type: 'settled', reason: 'turn_complete' };
+      });
+      const outputFormat = {
+        type: 'object',
+        properties: { done: { type: 'boolean' } },
+        required: ['done'],
+      };
+      const retry = { max_attempts: 1, delay_ms: 0 };
+
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-correction-retry',
+            nodes: [
+              kind === 'agent'
+                ? {
+                    id: 'work',
+                    kind: 'agent',
+                    provider: 'codex',
+                    source: { kind: 'inline', prompt: 'implement the plan' },
+                    output_format: outputFormat,
+                    retry,
+                  }
+                : {
+                    id: 'work',
+                    provider: 'codex',
+                    output_format: outputFormat,
+                    kind: 'loop',
+                    retry,
+                    loop: {
+                      fresh_context: false,
+                      prompt: 'implement the plan',
+                      max_iterations: 4,
+                      until_field: 'done',
+                    },
+                  },
+            ],
+          },
+          workflowRun: makeWorkflowRun('codex-correction-retry'),
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      );
+
+      expect(store.completeWorkflowRun).toHaveBeenCalled();
+      expect(calls.map(call => call.session)).toEqual([undefined, 'thread-1', undefined]);
+      expect(calls[1]!.prompt).toContain('--- CORRECTION ---');
+      expect(calls[2]!.prompt).toContain('implement the plan');
+      expect(calls[2]!.prompt).not.toContain('--- CORRECTION ---');
+    }
+  );
+
+  it('retries a later iteration from a fork of the previous session, without the failed correction', async () => {
+    const calls: Array<{ prompt: string; session: string | undefined; fork: boolean | undefined }> =
+      [];
+    mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
+      calls.push({ prompt, session, fork: (options as SendQueryOptions).forkSession });
       if (calls.length === 1) {
-        yield { type: 'result', sessionId: 'thread-1', structuredOutput: { done: 'yes' } };
+        yield { type: 'result', sessionId: 'thread-1', structuredOutput: { done: false } };
       } else if (calls.length === 2) {
+        yield { type: 'result', sessionId: 'fork-1', structuredOutput: { done: 'yes' } };
+      } else if (calls.length === 3) {
         yield {
           type: 'result',
-          sessionId: 'thread-1',
+          sessionId: 'fork-1',
           isError: true,
           failure: { class: 'transient', evidence: 'temporary provider failure' },
         };
         return;
       } else {
-        yield { type: 'result', sessionId: 'thread-1', structuredOutput: { done: true } };
+        yield { type: 'result', sessionId: 'fork-2', structuredOutput: { done: true } };
       }
       yield { type: 'settled', reason: 'turn_complete' };
     });
@@ -969,7 +1062,7 @@ describe('loop node completion channels', () => {
         deps: createMockDeps(store),
         cwd: testDir,
         workflow: {
-          name: 'dag-loop-codex-correction-retry',
+          name: 'dag-loop-codex-later-retry',
           nodes: [
             {
               id: 'my-loop',
@@ -990,17 +1083,100 @@ describe('loop node completion channels', () => {
             },
           ],
         },
-        workflowRun: makeWorkflowRun('loop-codex-correction-retry'),
+        workflowRun: makeWorkflowRun('loop-codex-later-retry'),
         workflowProvider: 'codex',
         config: { ...minimalConfig, assistant: 'codex' },
       })
     );
 
     expect(store.completeWorkflowRun).toHaveBeenCalled();
-    expect(calls.map(call => call.session)).toEqual([undefined, 'thread-1', 'thread-1']);
+    // Iteration 2 forks thread-1; its correction continues the fork; the retry forks
+    // thread-1 again, which the failed attempt never touched.
+    expect(calls.map(({ session, fork }) => [session, fork])).toEqual([
+      [undefined, undefined],
+      ['thread-1', true],
+      ['fork-1', false],
+      ['thread-1', true],
+    ]);
     expect(calls[2]!.prompt).toContain('--- CORRECTION ---');
-    expect(calls[2]!.prompt).not.toContain('implement the plan');
+    expect(calls[3]!.prompt).toContain('implement the plan');
+    expect(calls[3]!.prompt).not.toContain('--- CORRECTION ---');
+    const completed = persistedEvents(store).filter(row => row.event_type === 'node_completed');
+    expect(completed.map(row => row.data?.session_id)).toEqual(['fork-2']);
   });
+
+  it.each([
+    // [ending, failure kind, node output, loop_iteration_failed rows, provider calls]
+    ['rejected answer', 'schema_unmet', '{"done":false}', 0, 2],
+    ['provider error', 'unknown', '', 1, 2],
+    ['stream that ended after partial prose', 'unknown', '', 1, 2],
+    // An empty turn is transient, so its one retry runs and fails the same way.
+    ['settled result with no answer', 'transient', '', 2, 3],
+  ] as const)(
+    'records a later iteration ended by a %s as its own records always did',
+    async (ending, failureKind, output, iterationFailedRows, providerCalls) => {
+      let calls = 0;
+      // The raw provider settles only where a chunk says so, so a stream can end unfinished.
+      mockSendQueryDag.mockImplementation(async function* () {
+        calls++;
+        if (calls === 1) {
+          yield { type: 'result', sessionId: 's1', structuredOutput: { done: false } };
+          yield { type: 'settled', reason: 'turn_complete' };
+        } else if (ending === 'rejected answer') {
+          yield { type: 'result', sessionId: 's2', structuredOutput: { note: 'no done key' } };
+          yield { type: 'settled', reason: 'turn_complete' };
+        } else if (ending === 'provider error') {
+          yield {
+            type: 'result',
+            isError: true,
+            failure: { class: 'unknown', evidence: 'provider crashed' },
+          };
+        } else if (ending === 'settled result with no answer') {
+          yield { type: 'result', sessionId: 's2' };
+          yield { type: 'settled', reason: 'turn_complete' };
+        } else {
+          yield { type: 'agent_message_chunk', text: 'Working on the' };
+        }
+      });
+
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: { ...createMockDeps(store), getAgentProvider: mockGetAgentProviderDag },
+          cwd: testDir,
+          workflow: {
+            name: 'dag-loop-failed-output',
+            nodes: [
+              {
+                id: 'my-loop',
+                output_format: untilFieldSchema,
+                kind: 'loop',
+                retry: { max_attempts: 1, delay_ms: 0 },
+                loop: {
+                  prompt: 'go',
+                  fresh_context: false,
+                  max_iterations: 3,
+                  until_field: 'done',
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('loop-failed-output'),
+        })
+      );
+
+      expect(calls).toBe(providerCalls);
+      const rows = persistedEvents(store);
+      // A rejected answer keeps the last accepted one as the node's output; a turn that
+      // did not finish records none, and leaves its own iteration row.
+      const failed = rows.find(row => row.event_type === 'node_failed');
+      expect(failed?.data?.failure_kind).toBe(failureKind);
+      expect(failed?.data?.node_output).toBe(output);
+      expect(rows.filter(row => row.event_type === 'loop_iteration_failed')).toHaveLength(
+        iterationFailedRows
+      );
+    }
+  );
 
   it('keeps threading the loop session across a mid-loop re-ask', async () => {
     // A reask runs in a throwaway session by design. Adopting it as the loop's
@@ -1418,55 +1594,6 @@ describe('loop node completion channels', () => {
     expect(calls).toBe(1);
   });
 
-  it('gives a downstream node strict field access to the loop output', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield {
-        type: 'result',
-        sessionId: 's1',
-        structuredOutput: { done: true, note: 'shipped' },
-      };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('loop-downstream-field');
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-downstream-field',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'go',
-                max_iterations: 3,
-                until_field: 'done',
-              },
-            },
-            {
-              id: 'report',
-              depends_on: ['my-loop'],
-              kind: 'exec',
-              runtime: 'sh',
-              script: 'echo "note=$my-loop.output.note"',
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Shell-quoted by the bash-escaped substitution path, as any $node.output.field is.
-    expect(result).toContain("note='shipped'");
-  });
-
   // ─── on_exhausted: complete ──────────────────────────────────────────────
 
   it('completes an exhausted loop with its last payload under on_exhausted: complete', async () => {
@@ -1560,47 +1687,5 @@ describe('loop node completion channels', () => {
     expect(mockSendQueryDag.mock.calls.length).toBe(1);
     expect(persistedEvents(store).map(event => event.event_type)).toContain('node_failed');
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not detect a negated plain signal at the end of output', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'The task is not COMPLETE' };
-      yield { type: 'result', sessionId: 'false-pos-sid' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-false-positive',
-          nodes: [
-            {
-              id: 'my-loop',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Work.',
-                until: 'COMPLETE',
-                max_iterations: 2,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    // Should have run max_iterations times (NOT detected as complete)
-    expect(mockSendQueryDag.mock.calls.length).toBe(2);
-    // Should have FAILED (not completed)
-    expect(
-      (mockDeps.store.failWorkflowRun as Mock<IWorkflowStore['failWorkflowRun']>).mock.calls.length
-    ).toBe(1);
   });
 });

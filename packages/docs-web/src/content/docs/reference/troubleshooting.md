@@ -24,21 +24,32 @@ Multiple Codex processes can try to refresh the same native ChatGPT login. One
 process may keep a rejected refresh token after another has saved a working login,
 causing a credential check to report "no usable login".
 
-Archon rechecks that result once in a fresh Codex process, using the same caller
-deadline and requesting a refresh again. When the second read returns a status,
-it logs `codex.native_login_rechecked` with only the resulting credential state.
-The recheck does not bypass authentication or send a model request. If the recheck errors, times out or returns a malformed
-response, the check is inconclusive: the run starts with a
+Archon first reads the native account with `refreshToken: false`. A normal read
+proves that Codex can resolve its native account, not that a server-side token
+refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
+
+A no-account result that requires OpenAI authentication then asks Codex whether it
+stores a login at all (`getAuthStatus`, without the token). When it stores none,
+the check reports Codex as not connected and stops: there is nothing to refresh,
+and the fix is to run `codex login` or connect a credential. When a login is
+stored, Archon tries a forced refresh (`refreshToken: true`). If that still returns
+no account, Archon reads once more in a fresh process without forcing a refresh, so
+it can recover a login another process just saved. All three stages share the
+caller's deadline. Three no-account results for a stored login remain unusable and
+block the run. When the final fresh read returns a
+status, `codex.native_login_rechecked` logs only the resulting credential state.
+No stage bypasses authentication or sends a model request. An error, timeout or
+malformed response at any stage makes the check inconclusive: the run starts with a
 `credential_check_inconclusive` warning, as any inconclusive credential check does.
 
 For host execution, run `archon doctor` under the same OS user and environment as
 the server. Doctor checks only the configured host assistant. When that assistant
 is Codex, its Assistant login line must read `codex: usable` to show the native
-login works. A line reading `codex: uses the credential connected in Archon` means
+account is resolvable. A line reading `codex: uses the credential connected in Archon` means
 doctor skipped the native check because an `openai` credential is connected; it
 says nothing about the native login. If the native login remains unavailable, run
-`codex login` under that user and environment and check again. `codex login status`
-alone does not prove that a refresh will succeed.
+`codex login` under that user and environment and check again. Neither `codex login status`
+nor a successful plain preflight read proves that a server-side refresh will succeed.
 
 Codex does not support workflow container execution (`containerExec: false`). Run
 Codex workflows on the host: omit `--container` and disable any effective workflow
@@ -90,8 +101,8 @@ a project's `NULL` choice to Claude instead of the configured default on downgra
 If running locally:
 ```bash
 # Check the server process
-curl http://localhost:3090/health
-# Expected: {"status":"ok"}
+curl http://localhost:3090/api/health
+# Expected: {"status":"ok",...}
 ```
 
 If running via Docker:
@@ -114,21 +125,38 @@ docker compose logs -f app
 
 **Verify bot token:**
 ```bash
-grep TELEGRAM_BOT_TOKEN /path/to/env-file
+grep SLACK_BOT_TOKEN /path/to/env-file
 ```
 
 **Test with health check:**
 ```bash
-curl http://localhost:3090/health
-# Expected: {"status":"ok"}
+curl http://localhost:3090/api/health
+# Expected: {"status":"ok",...}
 ```
+
+## Removed adapter warning
+
+**Symptom:** The server starts normally but logs a `platform.bundled_adapter_removed` warning that names Telegram, Discord, Gitea or GitLab.
+
+**Cause:** Archon no longer bundles those adapters. Slack (through the `chat-slack` plugin) is the only supported chat platform and GitHub the only supported forge. The warning means the variables that used to start the removed adapter are still set:
+
+| Adapter | Variables that trigger the warning |
+| --- | --- |
+| Telegram | `TELEGRAM_BOT_TOKEN` |
+| Discord | `DISCORD_BOT_TOKEN` |
+| GitLab | `GITLAB_TOKEN` and `GITLAB_WEBHOOK_SECRET` |
+| Gitea | `GITEA_URL`, `GITEA_TOKEN` and `GITEA_WEBHOOK_SECRET` |
+
+The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` routes no longer exist. `GITLAB_TOKEN`, `GITLAB_URL`, `GITEA_TOKEN`, `GITEA_URL` and `FORGEJO_URL` still authenticate clones of private repositories on those hosts; see [Authentication environment variables](/reference/variables/#authentication-environment-variables).
+
+**Fix:** Unset `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `GITLAB_WEBHOOK_SECRET` or `GITEA_WEBHOOK_SECRET` in every env source Archon loads, or install a community chat plugin that claims that platform's id (`telegram`, `discord`, `gitlab` or `gitea`), which also silences the notice. To build one, use as a community plugin: follow [Publishing plugins](/guides/publishing-plugins/) and the [chat contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md), using [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) as worked examples. Stored conversations from a removed platform stay readable. Resuming a run that started on a removed adapter reports that the adapter was removed.
 
 ## Database Connection Errors
 
 **Check database health:**
 ```bash
-curl http://localhost:3090/health/db
-# Expected: {"status":"ok","database":"connected"}
+archon doctor
+# The database check reports whether the database is reachable
 ```
 
 **For SQLite (default):**
@@ -498,8 +526,10 @@ In Archon chat, supply the project's actual absolute path:
 /register-project "my-project" /absolute/path/to/project
 ```
 
-For a legacy relative path, automatic repair detects the kind from the replacement
-path and preserves the registration's ID, settings, and history. Repair refuses a
+For a legacy relative path, repair registers the replacement path the way a new
+registration would: a path inside a git repository as a repository at its root, a
+path in no repository only with `--folder`. It preserves the registration's ID,
+settings, and history. Repair refuses a
 path or kind change that would move Archon storage or worktrees, including
 cross-run state and repo-local worktrees configured with `worktree.path`. Use a
 replacement path and kind that keep those locations unchanged.

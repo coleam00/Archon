@@ -12,7 +12,7 @@ import * as connection from '@archon/core/db/connection';
 import { clearPlatformPolicies, setPlatformPolicies } from '@archon/core/platforms/registry';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
-import { getLogLevel, setLogLevel } from '@archon/paths';
+import { getArchonConfigPath, getLogLevel, setLogLevel } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry } from '@archon/providers';
 import { ClaudeProvider } from '@archon/providers/claude/provider';
@@ -75,7 +75,7 @@ export function fixture(config = 'store: files\n'): Fixture {
     home = join(root, 'home');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   mkdirSync(home);
-  writeFileSync(join(home, 'config.yaml'), config);
+  writeFileSync(getArchonConfigPath(home), config);
   writeFileSync(
     join(project, '.archon/workflows/portable.yaml'),
     `name: portable

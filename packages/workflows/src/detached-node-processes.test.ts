@@ -4,7 +4,6 @@ import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as processTools from '@archon/paths/plugin-process';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   isSubprocessTimeout,
@@ -143,7 +142,7 @@ posixOnly(
 );
 
 posixOnly(
-  'termination preparation signals live groups once and holds results until release',
+  'termination preparation stops live trees once and holds results until release',
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'root');
@@ -158,12 +157,9 @@ posixOnly(
     try {
       await waitUntil(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
       const pgid = Number(readFileSync(ready, 'utf8'));
-      const signals = spyOn(process, 'kill');
       const prepared = trees.prepareTermination();
       expect(trees.prepareTermination()).toBe(prepared);
       expect(prepared.groups).toEqual([{ pgid, leaderReaped: false }]);
-      expect(signals.mock.calls.filter(([pid]) => pid === -pgid)).toEqual([[-pgid, 'SIGKILL']]);
-      signals.mockRestore();
       await waitUntil(() => !alive(pgid));
       expect(settled).toBe(false);
       expect(await prepared.ready).toEqual([
@@ -208,7 +204,7 @@ posixOnly(
 );
 
 posixOnly.each(['end', 'timeout', 'abort'] as const)(
-  'a reaped root is inspected without group signals on %s',
+  "a reaped root's leftover job is stopped through its keeper on %s",
   async mode => {
     const dir = fixtureDir();
     const ready = join(dir, 'pids');
@@ -234,32 +230,26 @@ posixOnly.each(['end', 'timeout', 'abort'] as const)(
       const [root, child] = readFileSync(ready, 'utf8').trim().split(' ').map(Number);
       job = child;
       await waitUntil(() => !alive(root));
+      // The root was reaped; Archon never signals its group id, the keeper does from inside.
       const signals = spyOn(process, 'kill');
       try {
         if (mode === 'end') {
           const prepared = trees.prepareTermination();
-          expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: true }]);
-          const childGroup = Bun.spawnSync(['/bin/ps', '-p', String(job), '-o', 'pgid=']);
-          expect(childGroup.exitCode).toBe(0);
-          expect(Number(childGroup.stdout.toString().trim())).toBe(root);
-          const processes = Bun.spawnSync(['/bin/ps', '-A', '-o', 'args=']).stdout.toString();
-          expect(
-            processes.split('\n').some(line => line.trim().endsWith(`archon-node-lifeline ${root}`))
-          ).toBe(false);
-          const warnings = await prepared.ready;
-          expect(warnings).toEqual([
-            expect.stringContaining("still holds the node's output"),
+          expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
+          expect(await prepared.ready).toEqual([
             expect.stringContaining('may have left untracked background work'),
           ]);
-          await expect(trees.end()).rejects.toThrow('still running');
+          await trees.end();
           prepared.release();
         } else {
           if (mode === 'abort') controller.abort();
           const error = await result;
-          expect(error).toMatchObject({ treeSurvived: true, signal: null });
-          expect(isSubprocessTimeout(error as RawSubprocessRejection)).toBe(false);
+          expect(error).toMatchObject(
+            mode === 'timeout' ? { timedOut: true, signal: null } : { cancelled: true }
+          );
+          expect(error).not.toHaveProperty('treeSurvived');
         }
-        expect(alive(job)).toBe(true);
+        expect(alive(job)).toBe(false);
         expect(signals.mock.calls.filter(([pid]) => pid === -root)).toEqual([]);
       } finally {
         signals.mockRestore();
@@ -295,7 +285,7 @@ posixOnly(
       const signals = spyOn(process, 'kill');
       try {
         const prepared = trees.prepareTermination();
-        expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: true }]);
+        expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: false }]);
         expect(await prepared.ready).toEqual([
           expect.stringContaining("outside the run's process group still holds the node's output"),
           expect.stringContaining('may have left untracked background work'),
@@ -318,24 +308,8 @@ posixOnly(
   10000
 );
 
-posixOnly('failed inspection makes a detached timeout an ordinary cleanup failure', async () => {
-  const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
-  const inspection = spyOn(processTools, 'inspectProcessGroups').mockRejectedValue(
-    new Error('ps failed')
-  );
-  try {
-    const error = await failure(body('/bin/sleep', ['30'], 100));
-    expect(error).toMatchObject({ treeSurvived: true });
-    expect(error.message).toContain('ps failed');
-    expect(isSubprocessTimeout(error)).toBe(false);
-  } finally {
-    inspection.mockRestore();
-    trees.release();
-  }
-});
-
 posixOnly(
-  'a root ignoring SIGTERM is ended by exact PID without delayed group escalation',
+  'a root ignoring SIGTERM past its grace is killed with its tree and reported',
   async () => {
     const dir = fixtureDir();
     const ready = join(dir, 'root');
@@ -352,7 +326,7 @@ posixOnly(
         expect(error).toMatchObject({ treeSurvived: true, signal: 'SIGKILL' });
         expect(isSubprocessTimeout(error)).toBe(false);
         expect(alive(root)).toBe(false);
-        expect(signals.mock.calls.filter(([pid]) => pid === -root)).toEqual([[-root, 'SIGTERM']]);
+        expect(signals.mock.calls.filter(([pid]) => pid === -root)).toEqual([]);
       } finally {
         signals.mockRestore();
       }
@@ -363,42 +337,6 @@ posixOnly(
     }
   },
   10000
-);
-
-posixOnly(
-  'preparation preserves syscall evidence and can retry after its last controller releases',
-  async () => {
-    const dir = fixtureDir();
-    const ready = join(dir, 'root');
-    const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
-    const node = failure(body('/bin/bash', ['-c', `echo $$ > '${ready}'; exec /bin/sleep 30`]));
-    try {
-      await waitUntil(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
-      const root = Number(readFileSync(ready, 'utf8'));
-      const signals = spyOn(process, 'kill').mockImplementation(() => {
-        throw Object.assign(new Error('fixture refusal'), { code: 'EPERM' });
-      });
-      try {
-        const first = trees.prepareTermination();
-        expect(first.groups).toEqual([{ pgid: root, leaderReaped: false, signalError: 'EPERM' }]);
-        expect(trees.prepareTermination()).toBe(first);
-        first.release();
-      } finally {
-        signals.mockRestore();
-      }
-      expect(alive(root)).toBe(true);
-      const retry = trees.prepareTermination();
-      expect(retry.groups).toEqual([{ pgid: root, leaderReaped: false }]);
-      await waitUntil(() => !alive(root));
-      retry.release();
-      expect(await node).toMatchObject({ signal: 'SIGKILL' });
-    } finally {
-      trees.prepareTermination().release();
-      trees.release();
-      if (existsSync(ready)) killFixture(Number(readFileSync(ready, 'utf8')));
-      await node;
-    }
-  }
 );
 
 posixOnly('a detached recorder leaves probes in the owner group', async () => {
@@ -424,61 +362,6 @@ posixOnly('a detached recorder leaves probes in the owner group', async () => {
     trees.release();
   }
 });
-
-posixOnly.each(['timeout', 'abort', 'maxBuffer'] as const)(
-  'retains the command through %s termination confirmation',
-  async mode => {
-    const dir = fixtureDir();
-    const ready = join(dir, 'root');
-    const trees = recordNodeProcessTrees({ mode: 'detached-posix' });
-    const controller = new AbortController();
-    let confirm!: () => void;
-    let confirming = false;
-    const confirmation = new Promise<void>(resolve => {
-      confirm = resolve;
-    });
-    const inspect = spyOn(processTools, 'confirmProcessGroupsGone').mockImplementation(async () => {
-      confirming = true;
-      await confirmation;
-    });
-    const command =
-      mode === 'maxBuffer'
-        ? `echo $$ > '${ready}'; while :; do printf '%10000s' x; done`
-        : `echo $$ > '${ready}'; exec /bin/sleep 30`;
-    const result = failure(
-      runSubprocess({ kind: 'host' }, '/bin/bash', ['-c', command], {
-        cwd: dir,
-        env: {},
-        endTreeOnTimeout: true,
-        timeout: mode === 'timeout' ? 200 : undefined,
-        abortSignal: controller.signal,
-        // A small limit, so the maxBuffer mode does not take a 64 MiB write.
-        outputLimitBytes: 64 * 1024,
-        retention: { standalone: true },
-      })
-    );
-    try {
-      await waitUntil(() => existsSync(ready) && readFileSync(ready, 'utf8').trim() !== '');
-      const root = Number(readFileSync(ready, 'utf8'));
-      if (mode === 'abort') controller.abort();
-      await waitUntil(() => confirming && !alive(root));
-      await Bun.sleep(50);
-      const prepared = trees.prepareTermination();
-      expect(prepared.groups).toEqual([{ pgid: root, leaderReaped: true }]);
-      confirm();
-      prepared.release();
-      await result;
-      expect(trees.prepareTermination().groups).toEqual([]);
-    } finally {
-      confirm();
-      inspect.mockRestore();
-      trees.prepareTermination().release();
-      trees.release();
-      await result;
-      if (existsSync(ready)) killFixture(Number(readFileSync(ready, 'utf8')));
-    }
-  }
-);
 
 posixOnly(
   'a live command with redirected escaped work reports uncertainty without signalling it',

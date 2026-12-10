@@ -1,4 +1,4 @@
-import { access, lstat } from 'fs/promises';
+import { lstat } from 'fs/promises';
 
 import { createLogger } from '@archon/paths';
 import {
@@ -57,6 +57,13 @@ export const RELEASE_LOCK_REASON = 'archon: worktree release in progress';
 export const CREATION_MARKER = 'archon-creation-id';
 
 /**
+ * File in a created worktree's Git directory, present when Archon added the
+ * worktree's global safe.directory entry. Destroying the worktree removes that
+ * entry, and only that one: an entry the operator or another tool added stays.
+ */
+export const SAFE_DIRECTORY_MARKER = 'archon-safe-directory';
+
+/**
  * Ceiling for a single git subprocess in worktree operations (create/fetch/checkout/remove/branch-delete).
  * Generous enough for repos with heavy post-checkout hooks (lint/install) while still catching genuine
  * hangs (e.g. credential prompts in non-TTY, stalled network fetches). See #1119, #1029.
@@ -96,6 +103,10 @@ export function getForkReviewBranch(prNumber: string): BranchName {
   return toBranchName(`pr-${prNumber}-review`);
 }
 
+/**
+ * Whether anything sits at `path`, a dangling link included (`lstat` does not follow it).
+ * The one rule for whether a worktree path is free or gone.
+ */
 export async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path);
@@ -103,26 +114,5 @@ export async function pathExists(path: string): Promise<boolean> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
-  }
-}
-
-/**
- * Check if a directory exists.
- * Returns true if directory exists, false if it doesn't exist (ENOENT).
- * Throws for other errors (permission denied, I/O errors, etc.)
- */
-export async function directoryExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
-      return false;
-    }
-    throw new Error(
-      `Failed to check directory at ${path}: ${err.message} (code: ${err.code ?? 'unknown'})`,
-      { cause: err }
-    );
   }
 }

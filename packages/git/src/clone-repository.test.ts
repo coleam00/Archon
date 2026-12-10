@@ -1,3 +1,4 @@
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
 import { createHash } from 'crypto';
@@ -300,6 +301,36 @@ describe('git utilities', () => {
       );
     }
 
+    test.each([
+      'https://user:secret@git.example/acme/app',
+      'ssh://user:secret@git.example/acme/app',
+      'user:secret@git.example:acme/app',
+      'git@git.example:acme/app?secret',
+      'ssh://git.example/acme/app?a@secret',
+    ])('refuses %s once its credential is masked', address => {
+      expect(git.validateCloneUrl(maskRemoteCredentials(address))).toEqual({
+        ok: false,
+        error: expect.stringContaining('hidden as ***'),
+      });
+    });
+
+    test('a failed clone neither logs nor returns the credential in its address', async () => {
+      execSpy.mockRestore();
+      // Git refuses a target that is not empty before it contacts the host.
+      const target = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-clone-occupied-')));
+      await writeFile(join(target, 'file'), '');
+      const result = await git.cloneRepository(
+        'ssh://user:synthetic-secret@host.invalid/owner/repo',
+        repo(target)
+      );
+      expect(result.ok).toBe(false);
+      const records = mockLogger.error.mock.calls;
+      expect(records).not.toEqual([]);
+      const shown = Bun.inspect([result, records], { depth: 10 });
+      expect(shown).not.toContain('synthetic-secret');
+      expect(shown).toContain('host.invalid/owner/repo');
+    });
+
     test('sanitizes authenticated clone failures before returning or logging them', async () => {
       const token = 'unexpected-error-token-654';
       execSpy.mockRejectedValue(
@@ -314,15 +345,15 @@ describe('git utilities', () => {
         { credentials: { username: 'x-access-token', password: token } }
       );
 
-      expect(result.ok).toBe(false);
-      expect(JSON.stringify(result)).not.toContain(token);
-      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(token);
       expect(result).toEqual({
         ok: false,
-        error: { code: 'unknown', message: 'helper failed with ***\ncredential rejected: ***' },
+        error: {
+          code: 'unknown',
+          message: 'helper failed with [REDACTED]\ncredential rejected: [REDACTED]',
+        },
       });
       expect(mockLogger.error).toHaveBeenCalledTimes(1);
-      expect(JSON.stringify(mockLogger.error.mock.calls)).toContain('***');
+      expect(JSON.stringify(mockLogger.error.mock.calls)).toContain('[REDACTED]');
     });
 
     test.each(['', '\n', '\r\n'])(

@@ -44,10 +44,6 @@ const isNonBlank = (value: string): boolean => value.trim().length > 0;
  * `until_bash` completes on iteration 1, and a blank `until` reaches
  * `detectCompletionSignal`, whose final-standalone-line pattern then matches a
  * whitespace-only final line.
- *
- * The console validates channels independently because @archon/web cannot import
- * this package. `scripts/node-ref-parity.test.ts` derives its channel cases from
- * the owning tuples to enforce agreement across that boundary.
  */
 export const loopControlSchema = z
   .object({
@@ -256,5 +252,3 @@ export const loopNodeConfigSchema = loopControlSchema
       });
     }
   });
-
-export type LoopNodeConfig = z.infer<typeof loopNodeConfigSchema>;

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { redactCredentialText, redactCredentialValues } from '@archon/paths/credential-redaction';
 import { validateCommand, terminateTree } from '@archon/paths/plugin-process';
 import type { PluginMetadata } from './operations';
 export const FORGE_PLUGIN_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -54,12 +55,6 @@ export function pluginProcessEnv(
   return clean;
 }
 
-export function redactToken(text: string, token?: string): string {
-  if (!token) return text;
-  const encoded = JSON.stringify(token).slice(1, -1);
-  return text.split(token).join('[REDACTED]').split(encoded).join('[REDACTED]');
-}
-
 export async function runPluginProcess(
   argv: PluginArgv,
   operationArgs: readonly string[],
@@ -67,12 +62,16 @@ export async function runPluginProcess(
     env: NodeJS.ProcessEnv;
     stdin?: string;
     token?: string;
+    /** The remote address in `stdin`; its credentials are masked in stderr. */
+    remote?: string | null;
     forge?: PluginMetadata['forge'];
     timeoutMs?: number;
     maxOutputBytes?: number;
     signal?: AbortSignal;
   }
 ): Promise<PluginProcessResult> {
+  const redact = (text: string): string =>
+    redactCredentialValues(text, options.token ? [options.token] : []);
   const invalid = validateCommand(argv.command);
   if (invalid)
     return {
@@ -121,9 +120,8 @@ export async function runPluginProcess(
         stderr: '',
         timedOut: false,
         outputExceeded: false,
-        spawnError: redactToken(
-          error instanceof Error ? error.message : 'forge plugin process could not be launched',
-          options.token
+        spawnError: redact(
+          error instanceof Error ? error.message : 'forge plugin process could not be launched'
         ),
       });
       return;
@@ -185,11 +183,14 @@ export async function runPluginProcess(
         resolve({
           launched,
           exitCode,
-          stdout: redactToken(Buffer.concat(stdout).toString('utf8'), options.token),
-          stderr: redactToken(Buffer.concat(stderr).toString('utf8'), options.token),
+          stdout: redact(Buffer.concat(stdout).toString('utf8')),
+          stderr: redactCredentialText(Buffer.concat(stderr).toString('utf8'), {
+            addresses: options.remote ? [options.remote] : [],
+            values: options.token ? [options.token] : [],
+          }),
           timedOut,
           outputExceeded,
-          ...(spawnError ? { spawnError: redactToken(spawnError, options.token) } : {}),
+          ...(spawnError ? { spawnError: redact(spawnError) } : {}),
           ...(terminationError ? { terminationError } : {}),
         });
       })();

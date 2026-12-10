@@ -131,15 +131,15 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--default-stubs',
     description:
       'Fill missing reached AI, bash, and script nodes with validated placeholders during --dry-run.\n' +
-      'With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs win.\n' +
+      'With --exec-code, unstubbed bash/script nodes execute locally instead. Explicit stubs suppress bodies, not probes.\n' +
       'Reached child workflows need authored stubs unless fan-out items resolve to [].',
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
     spec: '--exec-code',
     description:
-      'Execute trusted unstubbed bash/script nodes locally during --dry-run, even with --default-stubs.\n' +
-      'Explicit stubs win; default is no code execution.',
+      'Execute trusted unstubbed bash/script bodies and loop until_bash probes locally during --dry-run, even with --default-stubs.\n' +
+      'Explicit stubs suppress bodies, not probes; default is no code execution.',
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -223,7 +223,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--no-wait',
     description:
-      "For 'workflow run': refuse instead of waiting, naming the resource when the workflow's\nresource is full, or the holding run when another run of the workflow on the same --item\nis not terminal (with or without a resource:), or who set the install hold while it is set",
+      "For 'workflow run': refuse instead of waiting, naming the holding run when another run\nholds the checkout or another run of the workflow on the same --item is not terminal,\nthe resource when the workflow's resource is full, or the holds that keep the start",
     owners: [{ command: 'workflow', subcommand: 'run' }],
   },
   {
@@ -281,7 +281,7 @@ export const orderedFlags: FlagHelp[] = [
   {
     spec: '--open',
     description:
-      "For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded",
+      "For 'workflow runs': the open-work inbox — failed runs nothing has adopted or superseded; items whose end holds are left out",
     owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {

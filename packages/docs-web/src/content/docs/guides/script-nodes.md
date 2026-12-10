@@ -268,7 +268,7 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `item()` | The [item](/reference/cli/#items) the run belongs to (`archon workflow runs --item-of`): its runs, open questions, and answers with rulings, oldest first, and its links; `null` when the run is on no item. Each run's `pack` names its pack's `key` and its workflow's `name:` within the pack; `pack.workflow` is the same whether the pack is in the project or installed. See [Reading the item a run belongs to](/reference/workflow-language/#reading-the-item-a-run-belongs-to) |
 | `repository()` | The repository the run acts on, the one its `forge(...)` calls are for: `{ host, path }` as the forge plugin names it, or `null` when the project has no forge. See [The run's repository](#the-runs-repository) |
 | `items(query?)` | The items of the run's project with a run started in a window (`archon workflow items`), each read as `item()` reads one, a page at a time: `{ window, items, next }`; pass `next` as `after` for the following page. See [Reading a project's items over a window](/reference/workflow-language/#reading-a-projects-items-over-a-window) |
-| `runResult(id)` | Another run of the run's project by its full id (`archon workflow result`): its `status`, `outcome`, and `result`, the value its `returns:` node gave or why it has none. See [Reading another run's result](/reference/workflow-language/#reading-another-runs-result) |
+| `runResult(id)` | Another run of the run's project by its full id (`archon workflow result`): its `status`, `outcome`, `cancelledByNode` (the `cancel:` node that ended it and why, or `null`), and `result`, the value its `returns:` node gave or why it has none. See [Reading another run's result](/reference/workflow-language/#reading-another-runs-result) |
 | `linkItem({ kind, to })`, `linkItem({ kind, from })` | Records a link (`archon workflow link`) from the run's own item to `to`, or to it from `from` |
 | `recordMerge({ change, at, commit? })` | Records that the run's own item's change merged (`archon workflow merged`) |
 | `recordLanding(branch)` | Records the branch the run's own item's change lands on (`archon workflow landing`) |
@@ -279,7 +279,9 @@ Write `input('<name>')` with a string literal. Archon checks at load that every 
 
 Do not call `process.exit()`. Bun exits without draining stdout, so a large result written to a pipe arrives cut short and reads as a complete one. `refuse` sets the exit code instead; let the script end.
 
-**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome.
+**Forge errors.** `forge` throws `ForgeError` when the host answers with a failure. `kind` is the typed reason, and `mutation` is set for a write: `mutation.outcome` says whether it was refused, applied but unverified, or left with an unknown outcome. Never retry a write past an unknown outcome. `retryAt` is when a `rate_limited` limit ends, when the forge reported it.
+
+**Forge rate limits.** In a script or bash node, the host waits out a call the forge refused as `rate_limited` without applying anything (a read, or a write whose outcome is `refused`) and sends it once more, so `forge()` and `archon forge` can block for up to 65 minutes. A node `timeout` shorter than that ends the wait with the node. A `ForgeError` with kind `rate_limited` means the limit outlasted that wait, or the resend was refused too. While it waits, the run's latest [notice](/reference/cli/#workflow-notice) says so and until when. See [Temporary failures and read retries](/reference/forge/#temporary-failures-and-read-retries).
 
 ```typescript
 import { ForgeError, forge } from 'archon:script';
@@ -338,8 +340,14 @@ Named scripts derive their runtime from the file extension:
 | `.ts`, `.js` | `bun` |
 | `.py` | `uv` |
 
-The `runtime:` declared on the node **must match the file's extension** — the
-validator rejects `runtime: uv` pointing at a `.ts` file, and vice versa. For
+The `runtime:` declared on the node **must match the file's extension**. A
+workflow with `runtime: uv` pointing at a `.ts` file, or the reverse, fails to
+load, and `archon validate` reports the same error, naming the node, the file and
+both runtimes. A `script:` name that comes from a substitution, such as
+`$pick.output`, cannot be checked at load: it is only known when the node runs,
+so that node fails with the same error then, and a dry run fails it too, even when
+the node is stubbed. An agent tool declares no runtime; its file's extension decides
+how it runs. For
 inline scripts, you can use any language that the chosen runtime supports.
 
 ## Offer a script to an agent as a tool

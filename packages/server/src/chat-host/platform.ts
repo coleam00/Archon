@@ -28,7 +28,6 @@ export class ChatPluginPlatform implements IPlatformAdapter {
   ) {
     this.capabilities = {
       messagePersistence: 'core',
-      defaultWorkflowDispatch: descriptor.capabilities.defaultWorkflowDispatch,
       ...(descriptor.capabilities.canDetachProject ? { canDetachProject: true } : {}),
     };
     if (descriptor.capabilities.resultFooter) {

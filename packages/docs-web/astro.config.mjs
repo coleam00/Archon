@@ -94,6 +94,10 @@ export default defineConfig({
           items: [{ autogenerate: { directory: 'getting-started' } }],
         },
         {
+          label: 'Upgrading',
+          items: [{ autogenerate: { directory: 'upgrading' } }],
+        },
+        {
           label: 'Guides',
           items: [{ autogenerate: { directory: 'guides' } }],
         },
@@ -133,13 +137,18 @@ export default defineConfig({
               paths: ['index', 'getting-started/**'],
             },
             {
+              label: 'Upgrading',
+              description: 'What to do when updating to each release',
+              paths: ['upgrading/**'],
+            },
+            {
               label: 'Guides',
               description: 'How-to guides for workflows, commands, and nodes',
               paths: ['guides/**'],
             },
             {
               label: 'Adapters',
-              description: 'Platform integrations (GitHub, Slack, Discord, etc.)',
+              description: 'Platform integrations (GitHub, Slack, Web UI)',
               paths: ['adapters/**'],
             },
             {

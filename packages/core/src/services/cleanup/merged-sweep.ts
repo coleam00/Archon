@@ -11,12 +11,14 @@ import {
   skipReasonFor,
   type MergeVerdict,
 } from './merge-verdict';
-import { checkRemoval, type ReleasedFailedRun } from './run-lock';
 import {
-  incompleteRemovalReason,
-  removeEnvironment,
-  type RemoveEnvironmentResult,
-} from './remove-environment';
+  checkOnRemoteRemoval,
+  checkRemoval,
+  sweepRemoteTips,
+  type ReleasedFailedRun,
+  type RemoteTipsReader,
+} from './run-lock';
+import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { checkoutExists } from './checkout-presence';
 import { getLog } from './log';
 
@@ -39,14 +41,23 @@ export function recordCleanupRemoval(
   released: ReleasedFailedRun | null
 ): void {
   result.warnings.push(...removal.warnings.map(message => ({ branchName, message })));
-  const error = incompleteRemovalReason(removal);
-  if (error) {
-    result.errors.push({ branchName, error });
-  } else if (removal.skippedReason) {
-    result.skipped.push({ branchName, reason: removal.skippedReason });
-  } else {
-    result.removed.push(branchName);
-    if (released) result.releasedFailedRuns.push({ branchName, ...released });
+  const { outcome } = removal;
+  switch (outcome.kind) {
+    case 'removed':
+      result.removed.push(branchName);
+      if (released) result.releasedFailedRuns.push({ branchName, ...released });
+      return;
+    case 'refused':
+    case 'held':
+      result.skipped.push({ branchName, reason: outcome.reason });
+      return;
+    case 'incomplete':
+      result.errors.push({ branchName, error: outcome.reason });
+      return;
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+    }
   }
 }
 
@@ -65,12 +76,15 @@ interface MergedSweep {
   remote: string;
   includeClosed: boolean;
   prStateCache: Map<string, PrLookup>;
+  remoteTips: RemoteTipsReader;
   result: CleanupOperationResult;
 }
 
 /**
  * Remove a codebase's worktree environments whose branches are merged, keeping any with
- * uncommitted changes or a live workflow run. Every route into the merged sweep calls this.
+ * uncommitted changes or a live workflow run. A run's own worktree whose branch is not
+ * merged goes too when every local tip is on a ref of the remote (checkOnRemoteRemoval);
+ * its remote branch is kept. Every route into the merged sweep calls this.
  *
  * A checkout directory that does not exist is reported, not swept: every Git check
  * would fail, and whether the project was deleted or its disk is unmounted is the
@@ -144,7 +158,14 @@ async function openMergedSweep(
     );
     return null;
   }
-  return { repoPath, mainRepoPath, remote, prStateCache: new Map<string, PrLookup>(), ...shared };
+  return {
+    repoPath,
+    mainRepoPath,
+    remote,
+    prStateCache: new Map<string, PrLookup>(),
+    remoteTips: sweepRemoteTips(),
+    ...shared,
+  };
 }
 
 async function sweepMergedEnvironment(
@@ -157,9 +178,38 @@ async function sweepMergedEnvironment(
     return;
   }
   if (!verdict) return;
+  // Only `unmerged`: every tip was found and no open PR was seen. Under `unknown-commit` a
+  // commit the repository lacks is on none of its refs, so nothing here could remove it.
+  if (verdict === 'unmerged' && (await removeOnRemoteEnvironment(env, sweep))) {
+    return;
+  }
   const reason =
     verdict === 'unmerged' ? 'no cleanup evidence covers all local tips' : skipReasonFor(verdict);
   if (reason) sweep.result.skipped.push({ branchName: env.branch_name, reason });
+}
+
+/**
+ * An unmerged run-owned worktree: removed, or skipped with what keeps it. False when the
+ * worktree is not run-owned, leaving the merge verdict's reason. Nothing about the branch
+ * is merged, so its remote branch is not touched.
+ */
+async function removeOnRemoteEnvironment(
+  env: IsolationEnvironmentRow,
+  sweep: MergedSweep
+): Promise<boolean> {
+  try {
+    const check = await checkOnRemoteRemoval(env, sweep.repoPath, sweep.remoteTips);
+    if (!check) return false;
+    if (check.blocker) {
+      sweep.result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });
+      return true;
+    }
+    const removeResult = await removeEnvironment(env, { release: check.release });
+    recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
+  } catch (error) {
+    sweep.result.errors.push({ branchName: env.branch_name, error: (error as Error).message });
+  }
+  return true;
 }
 
 /** The environment's merge verdict, or null when the check failed and is recorded as an error. */
@@ -168,6 +218,8 @@ async function judgeMergedEnvironment(
   sweep: MergedSweep
 ): Promise<MergeVerdict | null> {
   try {
+    // Fetches the remote once per sweep, so the judgment's base is current.
+    await sweep.remoteTips(sweep.repoPath);
     return await judgeBranchForRemoval({
       repoPath: sweep.repoPath,
       branchName: toBranchName(env.branch_name),
@@ -203,6 +255,8 @@ async function removeMergedEnvironment(
     }
     const removeResult = await removeEnvironment(env, {
       deleteRemoteBranch: true,
+      release: check.release,
+      removeUntouchedCopies: check.removeUntouchedCopies,
     });
     recordCleanupRemoval(sweep.result, env.branch_name, removeResult, check.released);
   } catch (error) {

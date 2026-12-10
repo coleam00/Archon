@@ -8,19 +8,9 @@
 
 import type { components } from '../../../lib/api.generated';
 
-export type RunEventKind =
-  | 'text'
-  | 'tool_call'
-  | 'artifact'
-  | 'node_transition'
-  | 'approval'
-  | 'error'
-  | 'system';
-
 interface RunEventBase {
   id: string;
   runId: string;
-  kind: RunEventKind;
   timestamp: string;
   nodeId: string | null;
 }
@@ -71,6 +61,8 @@ export interface NodeTransitionEvent extends RunEventBase {
    * node kind: an AI node's output is already in the stream as the agent's messages.
    */
   output: NodeOutput | null;
+  /** Only populated for `completed`: the node's typed result (`structured_output`); null when it has none. */
+  structuredOutput: unknown;
   /** Only populated for `failed`: the engine's error for the node. */
   error: string | null;
   /**
@@ -103,12 +95,6 @@ export interface ApprovalEvent extends RunEventBase {
     | null;
 }
 
-export interface ErrorEvent extends RunEventBase {
-  kind: 'error';
-  message: string;
-  recoverable: boolean;
-}
-
 /**
  * Workflow-lifecycle events: `workflow_started`, `workflow_completed`,
  * `workflow_failed`, and any other framework-level signals worth surfacing
@@ -121,16 +107,40 @@ export interface SystemEvent extends RunEventBase {
   detail: string;
 }
 
+/**
+ * A node's provider attempt waited for a slot under the provider's concurrency cap (`waiting`),
+ * or took one (`admitted`): a `provider_slot_wait` row. The log shows it as a line, and
+ * `foldNodeRuns` reads it so a waiting node's row says so.
+ */
+export interface SlotWaitEvent extends RunEventBase {
+  kind: 'slot_wait';
+  state: 'waiting' | 'admitted';
+  provider: string;
+  capacity: number | null;
+}
+
+/** The line a slot wait reads as in the log. */
+export function slotWaitText(event: SlotWaitEvent): string {
+  return event.state === 'admitted'
+    ? `Took a ${event.provider} slot`
+    : `Waiting for a ${event.provider} slot${event.capacity !== null ? ` (cap ${String(event.capacity)})` : ''}`;
+}
+
 export type RunEvent =
   | TextEvent
+  | SlotWaitEvent
   | ToolCallEvent
   | ArtifactEvent
   | NodeTransitionEvent
   | ApprovalEvent
-  | ErrorEvent
   | SystemEvent;
 
 type RawWorkflowEvent = components['schemas']['WorkflowEvent'];
+type WorkflowEventType = components['schemas']['WorkflowEventType'];
+
+function isWorkflowEventType(eventType: string): eventType is WorkflowEventType {
+  return Object.hasOwn(EVENT_MAPPERS, eventType);
+}
 
 type Execution = NonNullable<components['schemas']['DagNodeSseEvent']['execution']>;
 type TokenUsage = Pick<
@@ -163,20 +173,6 @@ function readNumberOrNull(obj: Record<string, unknown>, key: string): number | n
   const v = obj[key];
   return typeof v === 'number' ? v : null;
 }
-
-/**
- * DB node-event `event_type` → UI transition. Listed explicitly (rather than
- * string-slicing `node_<x>`) because `node_skipped_prior_success` — emitted on
- * resume for already-completed nodes — doesn't fit that shape, and both skip
- * variants collapse to `skipped`.
- */
-const NODE_TRANSITION_BY_EVENT = new Map<string, NodeTransitionEvent['transition']>([
-  ['node_started', 'started'],
-  ['node_completed', 'completed'],
-  ['node_failed', 'failed'],
-  ['node_skipped', 'skipped'],
-  ['node_skipped_prior_success', 'skipped'],
-]);
 
 type EventBase = Pick<RunEventBase, 'id' | 'runId' | 'timestamp' | 'nodeId'>;
 type EventData = RawWorkflowEvent['data'];
@@ -215,6 +211,7 @@ function toNodeTransition(
     numTurns: readNumberOrNull(data, 'num_turns'),
     tokens: readTokens(data.tokens),
     output: transition === 'completed' ? readExecOutput(data) : null,
+    structuredOutput: transition === 'completed' ? (data.structured_output ?? null) : null,
     error: transition === 'failed' ? readStringOrNull(data, 'error') : null,
     failureKind: transition === 'failed' ? readStringOrNull(data, 'failure_kind') : null,
   };
@@ -239,15 +236,28 @@ function toIntegrationToolCall(raw: RawWorkflowEvent, base: EventBase): ToolCall
   const data = raw.data;
   const result = data.result;
   const ok = isRecord(result) && result.ok === true;
+  // A refused attempt the forge host waits out before resending the same operation.
+  const resendAt = isRecord(data.limitWait) ? readStringOrNull(data.limitWait, 'until') : null;
   return {
     ...base,
     kind: 'tool_call',
     tool: `${readString(data, 'integration')}.${readString(data, 'operation')}`,
     argsSummary: JSON.stringify(data.target ?? null),
-    args: { operationId: data.operationId, target: data.target, plugin: data.plugin, result },
+    args: {
+      operationId: data.operationId,
+      target: data.target,
+      plugin: data.plugin,
+      result,
+      ...(resendAt ? { limitWait: data.limitWait } : {}),
+    },
     result: ok
       ? { ok: true, durationMs: readNumberOrNull(data, 'durationMs') ?? 0 }
-      : { ok: false, message: integrationErrorMessage(result) },
+      : {
+          ok: false,
+          message: resendAt
+            ? `Rate limited; the host resends at ${resendAt}`
+            : integrationErrorMessage(result),
+        },
   };
 }
 
@@ -295,16 +305,6 @@ function toApprovalReceived(raw: RawWorkflowEvent, base: EventBase): ApprovalEve
   return { ...base, kind: 'approval', prompt: '', resolution: approvalResolution(raw) };
 }
 
-function toError(raw: RawWorkflowEvent, base: EventBase): ErrorEvent {
-  const data = raw.data;
-  return {
-    ...base,
-    kind: 'error',
-    message: readString(data, 'error') || readString(data, 'message'),
-    recoverable: Boolean(data.recoverable),
-  };
-}
-
 function workflowLifecycle(label: (data: EventData) => string): EventMapper {
   return (raw, base) => {
     const data = raw.data;
@@ -325,7 +325,7 @@ function containerIdDetail(data: EventData): string {
 // DB-side names, NOT the emitter's `container_lifecycle` type — this normalizer
 // reads DB rows. Surfaced behind the System toggle. created/destroyed bracket the
 // run; stopped/resumed bracket a suspend across a pause; writeback_* track the
-// write-back gate (Phase C).
+// write-back gate.
 function containerEvent(label: string, detail = containerIdDetail): EventMapper {
   return (raw, base) => systemEvent(base, label, detail(raw.data));
 }
@@ -364,87 +364,126 @@ function toFallback(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   return systemEvent(base, raw.event_type, JSON.stringify(data).slice(0, 200));
 }
 
-const EVENT_MAPPERS = new Map<string, EventMapper>([
-  ...[...NODE_TRANSITION_BY_EVENT].map(([eventType, transition]): [string, EventMapper] => [
-    eventType,
-    (raw, base): RunEvent => toNodeTransition(raw, base, transition),
-  ]),
-  ['integration_operation', toIntegrationToolCall],
-  ['workflow_artifact', toArtifact],
-  ['approval_requested', toApprovalRequest],
-  ['approval_received', toApprovalReceived],
-  [
-    'attention_notice_sent',
-    (raw, base): RunEvent =>
-      systemEvent(
-        base,
-        raw.data.baseline === true ? 'Attention baseline recorded' : 'Attention notice sent',
-        readString(raw.data, 'destination')
-      ),
-  ],
-  [
-    'pause_notice_undelivered',
-    (raw, base): RunEvent =>
-      systemEvent(
-        base,
-        'Pause notice not delivered; the run is still waiting',
-        readString(raw.data, 'platform')
-      ),
-  ],
+/** A node event's UI transition. Both skip variants collapse to `skipped`. */
+function nodeTransition(transition: NodeTransitionEvent['transition']): EventMapper {
+  return (raw, base): RunEvent => toNodeTransition(raw, base, transition);
+}
+
+/**
+ * One mapper per event type the engine writes. Keyed by the API's closed list, so an event
+ * type the engine adds fails the type-check here until it is mapped; `toFallback` shows the
+ * row as it is behind the System toggle.
+ */
+const EVENT_MAPPERS = {
+  node_started: nodeTransition('started'),
+  node_completed: nodeTransition('completed'),
+  node_failed: nodeTransition('failed'),
+  node_skipped: nodeTransition('skipped'),
+  // Emitted on resume for a node that already completed.
+  node_skipped_prior_success: nodeTransition('skipped'),
+  integration_operation: toIntegrationToolCall,
+  workflow_artifact: toArtifact,
+  approval_requested: toApprovalRequest,
+  approval_received: toApprovalReceived,
+  attention_notice_sent: (raw, base): RunEvent =>
+    systemEvent(
+      base,
+      raw.data.baseline === true && raw.data.delivered !== true
+        ? 'Attention baseline recorded'
+        : 'Attention notice sent',
+      readString(raw.data, 'destination')
+    ),
+  pause_notice_undelivered: (raw, base): RunEvent =>
+    systemEvent(
+      base,
+      'Pause notice not delivered; the run is still waiting',
+      readString(raw.data, 'platform')
+    ),
   // The answer a person or agent gave to an attention wait. Rendered as `text`, NOT
   // `system`: it is what the run continued on, and the fallback shows it as raw JSON.
-  ['wait_answered', toWaitAnswer],
-  ['error', toError],
-  ['workflow_started', workflowLifecycle(() => 'Workflow started')],
-  ['workflow_completed', workflowLifecycle(() => 'Workflow completed')],
-  ['workflow_failed', workflowLifecycle(() => 'Workflow failed')],
-  [
-    'workflow_resumed',
-    workflowLifecycle(data =>
-      readString(data, 'error') ? 'Workflow resumed (prior error cleared)' : 'Workflow resumed'
-    ),
-  ],
-  ['operator_paused', workflowLifecycle(() => 'Paused by an operator')],
-  ['container_created', containerEvent('Container created')],
-  ['container_stopped', containerEvent('Container stopped (paused)')],
-  ['container_resumed', containerEvent('Container resumed')],
-  ['container_destroyed', containerEvent('Container removed')],
-  ['writeback_requested', containerEvent('Write-back requested', writebackRequestedDetail)],
-  ['writeback_applied', containerEvent('Changes applied to live folder', writebackAppliedDetail)],
-  ['writeback_discarded', containerEvent('Changes discarded')],
-  ['workflow_cleanup_warning', toCleanupWarning],
-  [
-    'workflow_cancelled',
-    (raw, base): RunEvent =>
-      raw.data.warnings !== undefined ? toCleanupWarning(raw, base) : toFallback(raw, base),
-  ],
+  wait_answered: toWaitAnswer,
+  workflow_started: workflowLifecycle(() => 'Workflow started'),
+  workflow_completed: workflowLifecycle(() => 'Workflow completed'),
+  workflow_failed: workflowLifecycle(() => 'Workflow failed'),
+  workflow_resumed: workflowLifecycle(data =>
+    readString(data, 'error') ? 'Workflow resumed (prior error cleared)' : 'Workflow resumed'
+  ),
+  operator_paused: workflowLifecycle(() => 'Paused by an operator'),
+  container_created: containerEvent('Container created'),
+  container_stopped: containerEvent('Container stopped (paused)'),
+  container_resumed: containerEvent('Container resumed'),
+  container_destroyed: containerEvent('Container removed'),
+  writeback_requested: containerEvent('Write-back requested', writebackRequestedDetail),
+  writeback_applied: containerEvent('Changes applied to live folder', writebackAppliedDetail),
+  writeback_discarded: containerEvent('Changes discarded'),
+  workflow_cleanup_warning: toCleanupWarning,
+  workflow_cancelled: (raw, base): RunEvent =>
+    raw.data.warnings !== undefined ? toCleanupWarning(raw, base) : toFallback(raw, base),
   // Keys the engine dropped from this run's YAML (#2213). Mapped explicitly —
   // the fallback would render the raw `{"warnings":[…]}` payload. Rendered as
   // `text`, NOT `system`: system rows sit behind the System toggle (off by
   // default), and a silently dropped `interactive:` gate is exactly what the
   // author needs to see without opting in.
-  [
-    'workflow_parse_warnings',
-    (raw, base): RunEvent =>
-      textEvent(
-        base,
-        warningText(raw.data.warnings, '⚠️ This workflow declares keys the engine ignores')
-      ),
-  ],
+  workflow_parse_warnings: (raw, base): RunEvent =>
+    textEvent(
+      base,
+      warningText(raw.data.warnings, '⚠️ This workflow declares keys the engine ignores')
+    ),
   // Deprecated bundled default (#2781). Mapped explicitly — the fallback would
   // render the raw `{"workflowName":…,"notice":…}` payload, truncating away the
   // escape-hatch sentence. Rendered as `text`, NOT `system`: the notice tells the
   // user what to do (copy the workflow file out of the pack) and must be visible
   // without opting into the System toggle.
-  [
-    'workflow_deprecation_notice',
-    (raw, base): RunEvent =>
-      textEvent(base, readString(raw.data, 'notice') || '⚠️ This workflow is deprecated.'),
-  ],
+  workflow_deprecation_notice: (raw, base): RunEvent =>
+    textEvent(base, readString(raw.data, 'notice') || '⚠️ This workflow is deprecated.'),
   // A credential check at run start could not decide and the run started anyway (#5185).
   // Rendered as `text`, NOT `system`: it explains a first-node `auth` failure.
-  ['credential_check_inconclusive', toCredentialWarning],
-]);
+  credential_check_inconclusive: toCredentialWarning,
+  // Shown as stored, behind the System toggle.
+  run_attention_changed: toFallback,
+  workflow_unpaused: toFallback,
+  'workflow.run_adopted': toFallback,
+  'workflow.checkout_shared': toFallback,
+  node_suspended: toFallback,
+  node_prior_cache_invalidated: toFallback,
+  node_always_run_reset: toFallback,
+  worktree_setup_started: toFallback,
+  worktree_setup_completed: toFallback,
+  worktree_setup_failed: toFallback,
+  node_deferred_usage: toFallback,
+  run_budget_work_unit: toFallback,
+  node_retry_scheduled: toFallback,
+  script_tool_call: toFallback,
+  loop_iteration_started: toFallback,
+  loop_iteration_completed: toFallback,
+  loop_iteration_failed: toFallback,
+  provider_event: toFallback,
+  ralph_story_started: toFallback,
+  ralph_story_completed: toFallback,
+  wait_started: toFallback,
+  wait_continued: toFallback,
+  wait_signaled: toFallback,
+  attention_labeled: toFallback,
+  ask_answered: toFallback,
+  ask_withdrawn: toFallback,
+  asks_settled: toFallback,
+  wait_completed: toFallback,
+  wait_expired: toFallback,
+  quota_resume_scheduled: toFallback,
+  quota_resume_triggered: toFallback,
+  quota_resume_exhausted: toFallback,
+  quota_resume_skipped: toFallback,
+  source_released: toFallback,
+  item_merge_observed: toFallback,
+  node_session_resumed: toFallback,
+  node_session_not_continued: toFallback,
+  evidence_validation_failed: toFallback,
+  run_budget_refused: toFallback,
+  workflow_notice: toFallback,
+  stall_message: toFallback,
+  fan_out_instances: toFallback,
+  provider_slot_wait: toSlotWait,
+} satisfies Record<WorkflowEventType, EventMapper>;
 
 function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   const answer = isRecord(raw.data.answer) ? raw.data.answer : {};
@@ -458,6 +497,21 @@ function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
     base,
     `Answered${via ? ` via ${via}` : ''}${chosen.length > 0 ? `: ${chosen.join(', ')}` : ''}${text ? `\n${text}` : ''}`
   );
+}
+
+/** A node's wait for a provider slot under the provider's concurrency cap, and its end. */
+function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const state = readString(raw.data, 'state');
+  // A state a newer engine added is shown as it is, behind the System toggle.
+  if (state !== 'waiting' && state !== 'admitted')
+    return systemEvent(base, raw.event_type, JSON.stringify(raw.data).slice(0, 200));
+  return {
+    ...base,
+    kind: 'slot_wait',
+    state,
+    provider: readString(raw.data, 'provider'),
+    capacity: readNumberOrNull(raw.data, 'capacity'),
+  };
 }
 
 function toCredentialWarning(raw: RawWorkflowEvent, base: EventBase): RunEvent {
@@ -477,7 +531,8 @@ export function toRunEvent(raw: RawWorkflowEvent): RunEvent {
     timestamp: raw.created_at,
     nodeId: raw.step_name,
   };
-  const mapper = EVENT_MAPPERS.get(raw.event_type) ?? toFallback;
+  // A row an older Archon wrote may carry a type no longer in the list.
+  const mapper = isWorkflowEventType(raw.event_type) ? EVENT_MAPPERS[raw.event_type] : toFallback;
   return mapper(raw, base);
 }
 
@@ -513,12 +568,19 @@ export interface NodeRun {
   skipExpr: string | null;
   /** From the `node_completed` behind a `completed` state of a `bash:` or `script:` node. */
   output: NodeOutput | null;
+  /** The typed result from the same `node_completed`; null when it has none. */
+  structuredOutput: unknown;
   /** From the `node_failed` behind a `failed` state. */
   error: string | null;
   /** The failure kind from the same `node_failed`. */
   failureKind: string | null;
   /** A `workflow:` fan-out node's per-slot record, from the engine's node state. */
   fanOutOutcome: RunNodeState['fan_out_outcome'];
+  /**
+   * The provider whose slot a running node is waiting for, by its own events: its last slot
+   * wait since it last started is `waiting`. Null otherwise.
+   */
+  slotWait: string | null;
 }
 
 const TRANSITION_FOR_STATE: Partial<
@@ -539,12 +601,29 @@ const TRANSITION_FOR_STATE: Partial<
  */
 export function foldNodeRuns(events: RunEvent[], nodes: readonly RunNodeState[]): NodeRun[] {
   const byNode = groupTransitionsByNode(events);
+  const slotWaits = slotWaitsByNode(events);
   const runs: NodeRun[] = [];
   for (const node of nodes) {
     const transitions = byNode.get(node.node_id);
-    if (transitions !== undefined) runs.push(toNodeRun(node, transitions));
+    if (transitions === undefined) continue;
+    const slotWait = node.state === 'running' ? (slotWaits.get(node.node_id) ?? null) : null;
+    runs.push({ ...toNodeRun(node, transitions), slotWait });
   }
   return runs.sort((a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime());
+}
+
+/**
+ * Each node's open slot wait, read in stream order: a `waiting` opens it, and the node's
+ * `admitted` or any transition of its own (an end, or a retry's new start) closes it.
+ */
+function slotWaitsByNode(events: RunEvent[]): Map<string, string> {
+  const open = new Map<string, string>();
+  for (const e of events) {
+    if (e.nodeId === null) continue;
+    if (e.kind === 'slot_wait' && e.state === 'waiting') open.set(e.nodeId, e.provider);
+    else if (e.kind === 'slot_wait' || e.kind === 'node_transition') open.delete(e.nodeId);
+  }
+  return open;
 }
 
 function groupTransitionsByNode(events: RunEvent[]): Map<string, NodeTransitionEvent[]> {
@@ -598,15 +677,19 @@ function scanTransitions(
 function nodeResult(
   completed: NodeTransitionEvent | null,
   ended: NodeTransitionEvent | null
-): Pick<NodeRun, 'output' | 'error' | 'failureKind'> {
+): Pick<NodeRun, 'output' | 'structuredOutput' | 'error' | 'failureKind'> {
   return {
     output: completed?.output ?? null,
+    structuredOutput: completed?.structuredOutput ?? null,
     error: ended?.error ?? null,
     failureKind: ended?.failureKind ?? null,
   };
 }
 
-function toNodeRun(node: RunNodeState, transitions: NodeTransitionEvent[]): NodeRun {
+function toNodeRun(
+  node: RunNodeState,
+  transitions: NodeTransitionEvent[]
+): Omit<NodeRun, 'slotWait'> {
   const { startedAt, nodeName, lastCompleted, lastSkipped, ended } = scanTransitions(
     transitions,
     TRANSITION_FOR_STATE[node.state]

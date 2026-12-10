@@ -2,7 +2,6 @@
  * Provider Registry
  *
  * Typed registry where each entry is a ProviderRegistration record (factory + metadata).
- * Replaces the hardcoded factory switch from Phase 1.
  *
  * Bootstrap: callers must register their providers at process entrypoints
  * (server startup, CLI init) before any provider lookups.
@@ -45,24 +44,6 @@ export const providerRegistry: ProviderRegistry = {
   list: () => [...registry.values()],
 };
 
-/** Deprecated providers whose notice this process already reported. */
-const deprecationNoticed = new Set<string>();
-
-type DeprecationReporter = (provider: string, notice: string) => void;
-
-const logDeprecation: DeprecationReporter = (provider, notice) =>
-  getLog().warn({ provider, notice }, 'provider.deprecated');
-
-let reportDeprecation = logDeprecation;
-
-/**
- * Replace how a deprecated provider's first use is reported. A host whose user reads a
- * terminal shows the notice as text; the default logs it.
- */
-export function setDeprecationReporter(report: DeprecationReporter): void {
-  reportDeprecation = report;
-}
-
 /**
  * Register a provider. Throws on duplicate registration.
  */
@@ -97,20 +78,8 @@ export function registerProvider(entry: ProviderRegistration): void {
  * @throws UnknownProviderError if not registered
  */
 export function getAgentProvider(id: string): IAgentProvider {
-  const entry = registry.get(id);
-  if (!entry) {
-    throw new UnknownProviderError(
-      id,
-      [...registry.keys()],
-      missingProviderMessage(providerRegistry, id)
-    );
-  }
+  const entry = getRegistration(id);
   getLog().debug({ provider: id }, 'provider_selected');
-  // Every node and turn resolves its provider here, so the notice is gated per process.
-  if (entry.deprecationNotice && !deprecationNoticed.has(id)) {
-    deprecationNoticed.add(id);
-    reportDeprecation(id, entry.deprecationNotice);
-  }
   return entry.factory();
 }
 
@@ -174,6 +143,4 @@ export function isRegisteredProvider(id: string): boolean {
 export function clearRegistry(): void {
   registry.clear();
   unavailableProviders.clear();
-  deprecationNoticed.clear();
-  reportDeprecation = logDeprecation;
 }

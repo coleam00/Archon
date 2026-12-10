@@ -54,9 +54,15 @@ import {
   readSubrunMetadata,
   type ContinuationMode,
 } from './schemas';
+import type { JsonValue } from './output-ref';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from './schemas/terminal-record';
-import { executionClaim, type PersistedNodeOutput, type PriorFailedNode } from './store';
+import {
+  executionClaim,
+  type CheckoutClaimedRun,
+  type PersistedNodeOutput,
+  type PriorFailedNode,
+} from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { PackSettingsError } from './pack-settings';
@@ -74,12 +80,12 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Resume state may only appear together with `preCreatedRun` — passing prior
  * outputs or usage without the resumed row would silently inject state into a
- * freshly-created run. Lock-token rows (used by `dispatchBackgroundWorkflow`)
- * supply `preCreatedRun` alone.
+ * freshly-created run. A fresh run a dispatch pre-created
+ * (`dispatch/launch.ts` in core) supplies `preCreatedRun` alone.
  */
 type ResumePayload =
   | {
-      preCreatedRun: WorkflowRun;
+      preCreatedRun: CheckoutClaimedRun;
       priorCompletedNodes?: Map<string, PersistedNodeOutput>;
       /** The prior pass's failures; replayed only when `resumeCause` is `continue_after_wait`. */
       priorFailedNodes?: Map<string, PriorFailedNode>;
@@ -112,13 +118,21 @@ type ResumePayload =
  * its own; that decision belongs at the call site.
  */
 export type ExecuteWorkflowOptions = ResumePayload & {
-  /** Refuse a fresh run whose workflow's `resource:` is full instead of waiting for a slot. */
+  /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
   noWait?: boolean;
+  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+  callerRunId?: string;
   /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
   onExecutionClaimed?: (claim: string | null) => void;
   /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
   deferScratchCleanup?: (cleanup: () => Promise<void>) => void;
   ownedWorktree?: OwnedWorktree;
+  /**
+   * The registered isolation environment whose worktree is `cwd`, created for this run
+   * or handed on to it. Absent for an in-place or container run, and for a resume whose
+   * host does not know it: such a run never moves a guarded node's scratch (#6750).
+   */
+  worktreeEnvId?: string;
   preparedAiConfiguration?: PreparedRunAiConfiguration;
   /** Codebase ID for env vars + isolation context. */
   codebaseId?: string;
@@ -152,9 +166,6 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /** Worktree / branch metadata for isolation-aware nodes. */
   isolationContext?: {
     branchName?: string;
-    isPrReview?: boolean;
-    prSha?: string;
-    prBranch?: string;
   };
   /**
    * Discovery source of the workflow (bundled / global / project). Used only
@@ -207,6 +218,10 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * delivery path (`$INPUTS.<name>` on AI/prompt surfaces, `INPUTS_<UPPER_SNAKE>` for
    * bash/script) reads it and the values survive a cold resume.
    *
+   * Logical values: a restart or detached child passes the map its row recorded
+   * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
+   * `--input`, the run route or chat arrives as strings.
+   *
    * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
    * against the workflow's declared `inputs:` and its pack's settings before any
    * worktree, clone, or AI cost — like `baseOverride` and `parseWarnings`, this is a
@@ -215,7 +230,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    *
    * Ignored on a resume: the row already carries the inputs fixed at its start.
    */
-  inputs?: Readonly<Record<string, string>>;
+  inputs?: Readonly<Record<string, JsonValue>>;
   /**
    * Between-run continuation (#2747): the terminal run whose estate this run
    * adopted (`--adopt`) or superseded (`--supersedes`). Written once onto the
@@ -233,6 +248,12 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   modelOverrideLayer?: import('./run-preflight').RunAiConfigurationOptions['modelOverrideLayer'];
   /** Validated sparse config supplied by a fresh CLI/HTTP workflow invocation. */
   runConfig?: WorkflowRunConfigInput;
+  /**
+   * The run whose recorded AI configuration this fresh run restores, in place of the run it
+   * adopts: a restart replaying that run's record. `runConfig` is then that run's own layer,
+   * so it is restored with it, not refused as an override.
+   */
+  aiConfigurationRunId?: string;
   /**
    * The frozen source this run executes, from {@link prepareWorkflowSource}.
    *
@@ -254,10 +275,8 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * The owner's adopt/hold handle from the surrounding `withCapturedSource`. When set,
    * `executeWorkflow` calls `adopt()` itself — at the rename success site — so a rename
    * failure leaves the staged directory un-adopted and the wrap's `finally` reclaims
-   * it. Optional: omitting it preserves the legacy behavior where callers own adoption
-   * (used by `executeWorkflow` paths that move the staged capture themselves, and by
-   * tests that mock `executeWorkflow`). Never set by callers that did not wrap
-   * themselves in `withCapturedSource`.
+   * it. When omitted, the caller owns adoption, as one that moves the staged capture
+   * itself does. Never set by a caller that did not wrap itself in `withCapturedSource`.
    */
   capturedSourceOwner?: CapturedSourceOwner;
 };
@@ -318,7 +337,7 @@ export async function executeWorkflow(
     throw error;
   });
   if (started.stopped) return started.result;
-  const { dispatch, workflowRun, paths, withArtifactWrites } = started.value;
+  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup } = started.value;
 
   // Wrap execution in try-catch to ensure workflow is marked as failed on any error.
   //
@@ -390,6 +409,7 @@ export async function executeWorkflow(
               paths,
               workflowSourceRoots,
               observeItemMerge: observeMerge,
+              guardedScratchCleanup,
             })
           )
         )
@@ -447,6 +467,8 @@ interface StartedRun {
    * child run never inherits its parent's root.
    */
   withArtifactWrites: <T>(operation: () => T) => T;
+  /** See `RunInputs.guardedScratchCleanup`: admission's exclusivity on a host worktree. */
+  guardedScratchCleanup: boolean;
 }
 
 /**
@@ -487,7 +509,7 @@ async function startRun(
     dispatch
   );
   if (admitted.stopped) return admitted;
-  const { workflowRun, checkoutBaselineSample } = admitted.value;
+  const { workflowRun, checkoutBaselineSample, checkoutExclusive } = admitted.value;
 
   const paths = await prepareRunPaths(
     deps,
@@ -520,7 +542,16 @@ async function startRun(
   }
   return {
     stopped: false,
-    value: { dispatch, workflowRun, paths: paths.value, withArtifactWrites },
+    value: {
+      dispatch,
+      workflowRun,
+      paths: paths.value,
+      withArtifactWrites,
+      guardedScratchCleanup:
+        checkoutExclusive &&
+        opts.worktreeEnvId !== undefined &&
+        dispatch.execution.execContext.kind === 'host',
+    },
   };
 }
 
@@ -606,6 +637,7 @@ function dagArgs(
     paths: PreparedRunPaths;
     workflowSourceRoots: ExecuteDagWorkflowOptions['workflowSourceRoots'];
     observeItemMerge: ExecuteDagWorkflowOptions['observeItemMerge'];
+    guardedScratchCleanup: boolean;
   }
 ): ExecuteDagWorkflowOptions {
   const { dispatch, paths } = run;
@@ -621,6 +653,7 @@ function dagArgs(
     workflowProvider: scope.provider,
     workflowModel: scope.model,
     artifactsDir: paths.artifactsDir,
+    guardedScratchCleanup: run.guardedScratchCleanup,
     stateDir: paths.stateDir,
     logDir: paths.logDir,
     baseBranch,

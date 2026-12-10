@@ -22,6 +22,7 @@ import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
 import type { ResumeClaimCursor } from './store/continuation-cursors';
 import { readNodeRecordEvent } from './node-record-reader';
+import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import { buildRunNodeStates, type TerminalRecordEvent } from './terminal-record';
 
 const NODE_STATE_TYPES: ReadonlySet<string> = new Set(NODE_STATE_EVENT_TYPES);
@@ -100,6 +101,26 @@ export function liveUnknownOutcomes(
 
 const livePaths = (outcomes: readonly UnknownOutcome[]): string[] =>
   outcomes.filter(outcome => outcome.absorbedBy === undefined).map(outcome => outcome.path);
+
+/**
+ * Why a run holding the unknown outcomes `nodes` stopped, with the commands that move it on,
+ * spelled for `surface`: the text a run failed with stop reason `outcome_unknown` carries.
+ */
+export function unknownOutcomeStopMessage(
+  surface: WorkflowCommandSurface,
+  workflowName: string,
+  runId: string,
+  nodes: readonly string[]
+): string {
+  const named = nodes.map(node => `'${node}'`).join(', ');
+  const many = nodes.length > 1;
+  return (
+    `Workflow '${workflowName}' stopped: the outcome of node${many ? 's' : ''} ${named} is unknown, ` +
+    `so nothing continues the run by itself. Check what ${many ? 'they' : 'it'} did, then resume it ` +
+    `(${spellWorkflowCommand(surface, `resume ${runId}`)}) or abandon it ` +
+    `(${spellWorkflowCommand(surface, `abandon ${runId}`)}).`
+  );
+}
 
 /** Failed with stop reason `outcome_unknown`: listed in attention until resumed or abandoned. */
 export function isOutcomeUnknownRun(

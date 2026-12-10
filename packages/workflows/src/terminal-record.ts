@@ -28,8 +28,10 @@ import {
   parseNodeInvocationKey,
   readNodeRecordData,
   readNodeRecordEvent,
+  readNodeRowData,
   type ReadNodeRecordEvent,
 } from './node-record-reader';
+import { NODE_STATE_EVENT_TYPES, nodeStateOfEvent, type NodeStateEventType } from './store';
 import {
   nodeOutcomesListingSchema,
   type NodeOutcome,
@@ -37,6 +39,7 @@ import {
 } from './schemas/node-outcomes';
 import {
   nodeFailureKindSchema,
+  type NodeDescriptor,
   type NodeExecutionMetadata,
   type NodeFailureKind,
   type NodeInvocation,
@@ -44,11 +47,17 @@ import {
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
 import type { SerializedNodeData } from './node-record-serialization';
 import type { LoopRound, LoopRoundNode } from './schemas/loop-rounds';
+import {
+  type RunProgress,
+  type RunStep,
+  type RunStepBinding,
+  runStepBindingSchema,
+} from './schemas/run-progress';
 
 export interface TerminalRecordEvent {
   event_type: string;
   step_name?: string | null;
-  data: unknown;
+  data?: unknown;
 }
 function withFanOutOutcome(
   state: RunNodeState,
@@ -69,15 +78,19 @@ interface NodeEventFold {
   failureOrder: Map<string, number>;
   /** Each key's invocation timing, folded from its attempts; a cache record carries none. */
   timings: Map<string, InvocationTiming>;
+  /** What each key's latest execution record says ran it. */
+  executions: Map<string, { kind: NodeDescriptor['kind']; binding: RunStepBinding }>;
 }
 
 /**
- * An invocation's timing across its attempts: when its first attempt started, and each
- * attempt's latest recorded duration by attempt id (undefined while that attempt runs).
- * An attempt's start and its end are two records of one attempt, so keying by attempt id
- * counts each attempt once.
+ * The timing of a key's latest invocation across its attempts: when its first attempt
+ * started, and each attempt's latest recorded duration by attempt id (undefined while
+ * that attempt runs). An attempt's start and its end are two records of one attempt, so
+ * keying by attempt id counts each attempt once. A node a resume runs again is a new
+ * invocation, and is timed from its own start.
  */
 interface InvocationTiming {
+  invocationId: string;
   startedAt: string;
   attempts: Map<string, number | undefined>;
 }
@@ -99,30 +112,65 @@ function foldNodeEvents(
   const failureOrder = new Map<string, number>();
   const failedOutputs: NodeEventFold['failedOutputs'] = new Map();
   const timings = new Map<string, InvocationTiming>();
-  const folded = { graph, nodes, outputs, failedOutputs, failureOrder, timings };
+  const executions: NodeEventFold['executions'] = new Map();
+  const folded = { graph, nodes, outputs, failedOutputs, failureOrder, timings, executions };
   if (graph)
     for (const nodeId of graph.node_ids)
       nodes.set(keyOf(nodeId, []), { node_id: nodeId, state: 'pending' });
+  const lastExecutionKey = new Map<string, string>();
   for (const [index, event] of events.entries()) {
     const nodeId = event.step_name;
-    if (!nodeId) continue;
+    const eventType = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
+    if (!nodeId || !eventType) continue;
+    const data = readNodeRowData(run.id, event);
+    if (data === undefined) {
+      foldUnreadableRecord(folded, nodeId, keyOf(nodeId, []), eventType);
+      continue;
+    }
     const record = readNodeRecordEvent({
       workflow_run_id: run.id,
       step_name: nodeId,
-      event_type: event.event_type,
-      data: event.data,
+      event_type: eventType,
+      data,
     });
-    if (!record) continue;
-    // A cache record carries no invocation, so it folds with no loop frames: a loop
-    // body re-runs in full each iteration and never replays from the resume cache.
-    foldNodeRecord(
-      folded,
-      record,
-      keyOf(nodeId, record.metadata?.invocation.loopPath ?? []),
-      index
-    );
+    if (record) foldNodeRecord(folded, record, recordKey(record, keyOf, lastExecutionKey), index);
   }
   return folded;
+}
+
+/**
+ * The key a record folds under. An execution record names its invocation, and becomes its
+ * path's latest execution. A retry row carries no invocation; it always follows its
+ * attempt's terminal row from the same retry loop, so it folds onto that invocation. A
+ * cache record carries no invocation either, so it folds with no loop frames: a loop body
+ * re-runs in full each iteration and never replays from the resume cache.
+ */
+function recordKey(
+  record: ReadNodeRecordEvent,
+  keyOf: (path: string, loopPath: NodeInvocation['loopPath']) => string,
+  lastExecutionKey: Map<string, string>
+): string {
+  if (record.metadata) {
+    const key = keyOf(record.path, record.metadata.invocation.loopPath);
+    lastExecutionKey.set(record.path, key);
+    return key;
+  }
+  if (record.eventType === 'node_retry_scheduled')
+    return lastExecutionKey.get(record.path) ?? keyOf(record.path, []);
+  return keyOf(record.path, []);
+}
+
+/** A node row whose data is not JSON says only its type: it sets the state and no detail. */
+function foldUnreadableRecord(
+  { nodes, outputs, failedOutputs, failureOrder }: Omit<NodeEventFold, 'graph'>,
+  nodeId: string,
+  key: string,
+  eventType: NodeStateEventType
+): void {
+  nodes.set(key, { node_id: nodeId, state: nodeStateOfEvent(eventType) });
+  outputs.delete(key);
+  failedOutputs.delete(key);
+  failureOrder.delete(key);
 }
 
 function foldTiming(
@@ -130,9 +178,24 @@ function foldTiming(
   key: string,
   { invocation, attempt, timing }: NodeExecutionMetadata
 ): void {
-  const folded = timings.get(key) ?? { startedAt: invocation.startedAt, attempts: new Map() };
+  const current = timings.get(key);
+  const folded =
+    current?.invocationId === invocation.id
+      ? current
+      : { invocationId: invocation.id, startedAt: invocation.startedAt, attempts: new Map() };
   folded.attempts.set(attempt.id, timing.durationMs);
   timings.set(key, folded);
+}
+
+/** Every attempt's duration, summed once all have ended: a running retry has none yet. */
+function invocationDurationMs(timing: InvocationTiming | undefined): number | undefined {
+  if (!timing || timing.attempts.size === 0) return undefined;
+  let total = 0;
+  for (const ms of timing.attempts.values()) {
+    if (ms === undefined) return undefined;
+    total += ms;
+  }
+  return total;
 }
 
 /** Exec writers record a failed command's stdout; only a loop round reads it. */
@@ -150,36 +213,41 @@ function keepFailedExecOutput(
 }
 
 function foldNodeRecord(
-  { nodes, outputs, failedOutputs, failureOrder, timings }: Omit<NodeEventFold, 'graph'>,
+  {
+    nodes,
+    outputs,
+    failedOutputs,
+    failureOrder,
+    timings,
+    executions,
+  }: Omit<NodeEventFold, 'graph'>,
   record: ReadNodeRecordEvent,
   key: string,
   index: number
 ): void {
   const nodeId = record.path;
-  // Cache records (replay, reset, invalidation) carry no invocation or timing, and fold
-  // under the top-level key, which no loop round reads.
-  if (record.metadata) foldTiming(timings, key, record.metadata);
+  // Cache and retry records carry no invocation or timing; `recordKey` says where they fold.
+  if (record.metadata) {
+    foldTiming(timings, key, record.metadata);
+    executions.set(key, {
+      kind: record.metadata.node.kind,
+      binding: runStepBindingSchema.parse(record.data satisfies RunStepBinding),
+    });
+  }
   failedOutputs.delete(key);
+  const state = nodeStateOfEvent(record.eventType);
   switch (record.eventType) {
     case 'node_started':
     case 'node_suspended':
+    case 'node_retry_scheduled':
     case 'node_always_run_reset':
     case 'node_prior_cache_invalidated':
-      nodes.set(key, {
-        node_id: nodeId,
-        state:
-          record.eventType === 'node_started' || record.eventType === 'node_suspended'
-            ? 'running'
-            : 'pending',
-      });
+      nodes.set(key, { node_id: nodeId, state });
       outputs.delete(key);
       failureOrder.delete(key);
       break;
     case 'node_completed':
-      nodes.set(
-        key,
-        withFanOutOutcome({ node_id: nodeId, state: 'completed' }, record.data.fan_out_outcome)
-      );
+      nodes.set(key, withFanOutOutcome({ node_id: nodeId, state }, record.data.fan_out_outcome));
       outputs.set(key, record.data);
       failureOrder.delete(key);
       break;
@@ -187,7 +255,7 @@ function foldNodeRecord(
       // A replayed node keeps the slot record its earlier completion wrote.
       nodes.set(
         key,
-        withFanOutOutcome({ node_id: nodeId, state: 'completed' }, nodes.get(key)?.fan_out_outcome)
+        withFanOutOutcome({ node_id: nodeId, state }, nodes.get(key)?.fan_out_outcome)
       );
       outputs.set(key, record.data);
       failureOrder.delete(key);
@@ -199,7 +267,7 @@ function foldNodeRecord(
         withFanOutOutcome(
           {
             node_id: nodeId,
-            state: 'failed',
+            state,
             ...(typeof data.error === 'string' ? { error: data.error } : {}),
             ...(data.failure_kind !== undefined ? { failure_kind: data.failure_kind } : {}),
           },
@@ -217,7 +285,7 @@ function foldNodeRecord(
       const cause = skipCauseSchema.safeParse(data.cause);
       nodes.set(key, {
         node_id: nodeId,
-        state: 'skipped',
+        state,
         ...(reason.success ? { reason: reason.data } : {}),
         ...(cause.success ? { cause: cause.data } : {}),
       });
@@ -238,6 +306,67 @@ export function buildRunNodeStates(
   events: readonly TerminalRecordEvent[]
 ): RunNodeState[] {
   return [...foldNodeEvents(run, events).nodes.values()];
+}
+
+/**
+ * Whether a node of each kind records anything while it runs. An agent turn stores its
+ * provider events and a heartbeat. A command, a wait on a child run, a gate, a timer and
+ * a halt store nothing between their start and their end, and a container's nested nodes
+ * record for themselves.
+ */
+const RECORDS_WHILE_RUNNING: Record<NodeDescriptor['kind'], boolean> = {
+  agent: true,
+  loop: true,
+  exec: false,
+  workflow: false,
+  gate: false,
+  wait: false,
+  halt: false,
+  loop_group: false,
+  compose_fan_out: false,
+  compose_fan_out_instance: false,
+};
+
+/**
+ * A run's progress as a run list shows it. `steps` holds one step per node of the
+ * recorded graph, in authored order, so a loop body or other nested path is not a step of
+ * its own. A run recorded before the graph was lists every node its events name, in
+ * first-appearance order. A pending node, whether not reached or reset for a re-run,
+ * carries no timing: what an earlier invocation took is not this step's progress.
+ *
+ * `silent_by_design` reads every running node, nested ones included. A running node whose
+ * record names no kind counts as one that records, so an old record never hides a stall.
+ */
+export function buildRunSteps(
+  run: Pick<WorkflowRun, 'id' | 'metadata'>,
+  events: readonly TerminalRecordEvent[]
+): Pick<RunProgress, 'steps' | 'silent_by_design'> {
+  const { graph, nodes, timings, executions } = foldNodeEvents(run, events);
+  const states = graph ? graph.node_ids.flatMap(id => nodes.get(id) ?? []) : [...nodes.values()];
+  const steps = states.map(({ node_id, state }): RunStep => {
+    if (state === 'pending') return { node_id, state };
+    const timing = timings.get(node_id);
+    const durationMs = state === 'running' ? undefined : invocationDurationMs(timing);
+    const execution = executions.get(node_id);
+    return {
+      node_id,
+      state,
+      ...(execution?.kind === 'exec' ? { command: true as const } : {}),
+      ...execution?.binding,
+      ...(timing ? { started_at: timing.startedAt } : {}),
+      ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
+    };
+  });
+  const running = [...nodes].filter(([, node]) => node.state === 'running').map(([key]) => key);
+  return {
+    steps,
+    silent_by_design:
+      running.length > 0 &&
+      running.every(key => {
+        const kind = executions.get(key)?.kind;
+        return kind !== undefined && !RECORDS_WHILE_RUNNING[kind];
+      }),
+  };
 }
 
 /**
@@ -305,10 +434,8 @@ function loopRoundNode(
 ): LoopRoundNode {
   const entry: LoopRoundNode = { ...state };
   if (timing) entry.started_at = timing.startedAt;
-  const durations = timing ? [...timing.attempts.values()] : [];
-  // Only once every attempt has ended: a running retry has no duration yet.
-  if (durations.length > 0 && durations.every(ms => ms !== undefined))
-    entry.duration_ms = durations.reduce((total, ms) => total + ms, 0);
+  const durationMs = invocationDurationMs(timing);
+  if (durationMs !== undefined) entry.duration_ms = durationMs;
   if (!data) return entry;
   if (typeof data.node_output === 'string') entry.output = data.node_output;
   if (data.node_output_truncated === true) entry.output_truncated = true;
@@ -321,7 +448,7 @@ function loopRoundNode(
  * run's disposition needs git, so the executor assesses it and stores it in run metadata
  * before the terminal write.
  */
-function readWorktreeDisposition(
+export function readWorktreeDisposition(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorktreeDisposition | undefined {
   if (!readOwnedWorktree(run.metadata)) return undefined;

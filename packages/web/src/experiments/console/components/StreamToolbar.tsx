@@ -1,4 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
+import { SegmentedControl } from '../factory/ui/SegmentedControl';
+import { LOG_FILTERS, type LogFilter } from '../lib/run-log';
 
 export const DETAIL_VIEWS = ['log', 'graph', 'artifacts'] as const;
 export type DetailView = (typeof DETAIL_VIEWS)[number];
@@ -8,6 +10,12 @@ export const DETAIL_VIEW_LABELS = {
   artifacts: 'Artifacts',
 } satisfies Record<DetailView, string>;
 
+const LOG_FILTER_LABELS = {
+  all: 'All',
+  said: 'What it said',
+  tools: 'Tool calls',
+} satisfies Record<LogFilter, string>;
+
 export interface NodeFilterOption {
   id: string;
   name: string;
@@ -16,8 +24,10 @@ export interface NodeFilterOption {
 interface StreamToolbarProps {
   view: DetailView;
   onChangeView: (next: DetailView) => void;
-  showToolCalls: boolean;
-  onToggleToolCalls: (next: boolean) => void;
+  logFilter: LogFilter;
+  onChangeLogFilter: (next: LogFilter) => void;
+  showFullPaths: boolean;
+  onToggleFullPaths: (next: boolean) => void;
   showSystem: boolean;
   onToggleSystem: (next: boolean) => void;
   toolCallCount: number;
@@ -113,8 +123,10 @@ function Tab({ label, active, onClick, count }: TabProps): ReactElement {
 export function StreamToolbar({
   view,
   onChangeView,
-  showToolCalls,
-  onToggleToolCalls,
+  logFilter,
+  onChangeLogFilter,
+  showFullPaths,
+  onToggleFullPaths,
   showSystem,
   onToggleSystem,
   toolCallCount,
@@ -172,7 +184,18 @@ export function StreamToolbar({
               </SelectShell>
             </label>
           ) : null}
-          <Checkbox label="Tool calls" checked={showToolCalls} onChange={onToggleToolCalls} />
+          <SegmentedControl
+            label="Show in the log"
+            active={logFilter}
+            segments={LOG_FILTERS.map(key => ({
+              key,
+              label: LOG_FILTER_LABELS[key],
+              onSelect: () => {
+                onChangeLogFilter(key);
+              },
+            }))}
+          />
+          <Checkbox label="Full paths" checked={showFullPaths} onChange={onToggleFullPaths} />
           <Checkbox label="System" checked={showSystem} onChange={onToggleSystem} />
         </div>
       ) : null}

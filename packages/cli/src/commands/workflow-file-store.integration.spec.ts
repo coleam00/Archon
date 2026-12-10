@@ -409,7 +409,7 @@ nodes:
   /** A fire in this process; an admitted start runs here in the foreground until it pauses. */
   const fire = async (path: string): Promise<ResourceStartDisposition> =>
     disposition(
-      await inProcess(host => triggerCommand(host, 'fire', [], { config: path }, { env: {} }))
+      await inProcess(host => triggerCommand(host, 'fire', [], { binding: path }, { env: {} }))
     );
   const drain = () => inProcess(host => triggerCommand(host, 'drain', [], { host: 'timer-host' }));
   async function paused(id: string): Promise<void> {
@@ -429,7 +429,7 @@ nodes:
   if (first.status !== 'admitted') throw new Error('First timer was not admitted');
   await paused(first.runId);
   // The paused run gave back its slot but still holds the directory, so later fires for it
-  // wait in the queue instead of failing the path lock.
+  // wait in the queue instead of being refused the checkout.
   const queued = await fire(queueConfig);
   expect(queued).toMatchObject({ status: 'queued', blocker: { kind: 'run', id: first.runId } });
   const skipped = await fire(skipConfig);
@@ -681,7 +681,9 @@ nodes:
       const result = await captureCommand({}, run);
       return { code: result.status, output: result.stdout, error: result.stderr };
     };
-    const fired = await command(() => triggerCommand(host, 'fire', [], { config }, { env: {} }));
+    const fired = await command(() =>
+      triggerCommand(host, 'fire', [], { binding: config }, { env: {} })
+    );
     expect(fired, fired.output + fired.error).toMatchObject({ code: 0 });
     const store = host.deps.store;
     const {

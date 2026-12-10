@@ -6,7 +6,7 @@
  * Status classes are kept separate from accent/primary classes: a primary CTA
  * must never collide with the "running" signal.
  */
-import type { Run } from '../primitives/run';
+import { REPAIR_LABEL, type Run } from '../primitives/run';
 import { formatDateTime } from './format';
 import type { components } from '@/lib/api.generated';
 
@@ -19,6 +19,19 @@ export const statusLabel: Record<RunStatus, string> = {
   completed: 'Completed',
   cancelled: 'Cancelled',
 };
+
+/** The label of a run its own `cancel:` node ended: no operator stopped it, so not `Cancelled`. */
+export const ENDED_BY_WORKFLOW_LABEL = 'Ended by the workflow';
+
+/**
+ * The `cancel:` node that ended the run and its reason (#6669), or null for any other run.
+ * A surface that names such a run asks here instead of repeating the condition.
+ */
+export function workflowEnding(
+  run: Pick<Run, 'status' | 'cancelledByNode'>
+): NonNullable<Run['cancelledByNode']> | null {
+  return run.status === 'cancelled' ? (run.cancelledByNode ?? null) : null;
+}
 
 /**
  * The label every surface uses to name a run's state.
@@ -46,18 +59,61 @@ export function runStatusLabel(run: Run): string {
     if (stopReason?.reason !== 'process_terminated') return statusLabel.failed;
     return stopReason.signal === undefined ? 'Interrupted' : `Interrupted (${stopReason.signal})`;
   }
-  if (run.status === 'paused' && run.operatorPause?.state === 'paused') return 'Paused by operator';
-  if (run.status !== 'paused' || run.wait == null) return statusLabel[run.status];
-  if (run.wait.kind === 'attention') return 'Waiting for action';
+  if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
+  return run.status === 'paused' ? pausedStatusLabel(run) : statusLabel[run.status];
+}
+
+function pausedStatusLabel(run: Run): string {
+  if (run.operatorPause?.state === 'paused') return 'Paused by operator';
+  if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
+  // The server's attention decides whether the operator is asked; the wait only says what for.
+  if (run.attention?.kind === 'attention') return 'Waiting for action';
+  if (run.wait == null) return statusLabel.paused;
+  // The server no longer asks about this attention wait. The answer is read only to say
+  // "Answered": a wait kept after a bare resume or a source release has none, and must
+  // neither ask the operator to act nor claim an answer was recorded.
+  if (run.wait.kind === 'attention')
+    return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 
-// A stalled tool call outranks the owner state: it is the one the operator can act on.
+/** What every surface calls a run that no process has claimed yet (`Run.waitingToStart`). */
+export const WAITING_TO_START_LABEL = 'Waiting to start';
+
+/** What every surface calls a stall. */
+export const STALLED_LABEL = 'Stalled';
+
+/**
+ * Whether a running run is stalled, as the attention list has it: it has overdue tool calls,
+ * and its owner is not gone. A process that died mid-call leaves its calls on the row, and
+ * then the gone owner is what there is to act on. Other activity of the run does not undo a
+ * stall: parallel nodes can move while one is stuck.
+ */
+export function isStalled(
+  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation'>
+): boolean {
+  return (
+    run.status === 'running' &&
+    (run.toolCallAttention?.length ?? 0) > 0 &&
+    run.ownerObservation !== 'unreachable'
+  );
+}
+
+/** The status whose colours a run is drawn in: a stalled run takes the amber of a waiting one. */
+export function runTone(
+  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation' | 'waitingToStart'>
+): RunStatus {
+  return isStalled(run) || run.waitingToStart === true ? 'paused' : run.status;
+}
+
+// A stall outranks an unknown owner and a requested pause: it is the one to act on. So does an
+// owner that is gone, because no process is left to carry the pause out.
 function runningStatusLabel(run: Run): string {
-  if (run.toolCallAttention?.length) return 'Running · tool call needs attention';
-  if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
+  if (run.waitingToStart === true) return WAITING_TO_START_LABEL;
+  if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
+  if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
   if (run.ownerObservation === 'unknown') return 'Running · owner unknown';
   return statusLabel.running;
 }
@@ -67,9 +123,12 @@ function runningStatusLabel(run: Run): string {
  * server reports its owner `unreachable` or `unknown`; its status stays `running` because
  * only the engine or the operator changes it. Quiet output never makes a run not live.
  */
-export function isRunLive(run: Pick<Run, 'status' | 'ownerObservation'>): boolean {
+export function isRunLive(
+  run: Pick<Run, 'status' | 'ownerObservation' | 'waitingToStart'>
+): boolean {
   return (
     run.status === 'running' &&
+    run.waitingToStart !== true &&
     run.ownerObservation !== 'unreachable' &&
     run.ownerObservation !== 'unknown'
   );
@@ -77,7 +136,7 @@ export function isRunLive(run: Pick<Run, 'status' | 'ownerObservation'>): boolea
 
 /** A running run that is not live counts its time from launch, not as live progress. */
 export function runElapsedLabel(
-  run: Pick<Run, 'status' | 'ownerObservation'>,
+  run: Pick<Run, 'status' | 'ownerObservation' | 'waitingToStart'>,
   elapsed: string
 ): string {
   return run.status === 'running' && !isRunLive(run) ? `since launch ${elapsed}` : elapsed;

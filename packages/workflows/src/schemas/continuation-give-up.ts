@@ -3,6 +3,11 @@
  * repeated failures to read the run's frozen source the host stops resuming it. It names the
  * continuation it gave up on (`cursor`), so a reader applies it only while the run is still
  * at that continuation; a resume clears it (`resumeTransition`).
+ *
+ * With `reason: 'checkout_gone'` the store refused the run because no record of its checkout
+ * is active. That holds on every host and whatever the continuation, so no wake pass takes
+ * the run again and no reader checks the cursor; `path` is the run's working path. An older
+ * binary's reader strips the key and reads a source give-up.
  */
 import { z } from 'zod';
 
@@ -27,6 +32,7 @@ const storedCursorSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const continuationGiveUpSchema = z.object({
+  reason: z.literal('checkout_gone').optional(),
   at: z.string(),
   attempts: z.number().int().positive(),
   /** What the host could not read, or null when the recorded source names no path. */

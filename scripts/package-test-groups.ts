@@ -31,6 +31,14 @@ export function testSetFlag(args: readonly string[]): TestSet | undefined {
   return (Object.keys(TEST_SET_DIRECTIVES) as TestSet[]).find(set => args[0] === `--${set}`);
 }
 
+/**
+ * The line `package-tests.ts` ends each group with, as `update-test-weights.ts` reads it back
+ * from a CI log: package, first selector and wall seconds, which feed `partitionTestGroups`.
+ * The CPU and memory fields after them are for people comparing runs.
+ */
+export const GROUP_TIMING_LINE =
+  /◀ (@[\w-]+\/[\w-]+) (\S+) (\d+(?:\.\d+)?)s(?: cpu \S+ rss \S+)?\s*$/;
+
 /** The consecutive `//` lines a test file's source starts with. */
 function leadingCommentLines(source: string): string[] {
   const lines = source.replace(/^\uFEFF/, '').split(/\r?\n/);

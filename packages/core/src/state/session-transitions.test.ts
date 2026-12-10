@@ -1,18 +1,9 @@
 import { describe, test, expect, spyOn } from 'bun:test';
-import { getTriggerForCommand, safeDeactivateSession } from './session-transitions';
+import { safeDeactivateSession } from './session-transitions';
 import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
 
 describe('session-transitions', () => {
-  describe('getTriggerForCommand', () => {
-    test('returns null for commands without triggers', () => {
-      expect(getTriggerForCommand('help')).toBeNull();
-      expect(getTriggerForCommand('status')).toBeNull();
-      expect(getTriggerForCommand('commands')).toBeNull();
-      expect(getTriggerForCommand('getcwd')).toBeNull();
-    });
-  });
-
   describe('safeDeactivateSession', () => {
     test('resolves the trigger via the command map for every deactivating command', async () => {
       const spy = spyOn(sessionDb, 'deactivateSession').mockResolvedValue(undefined as never);

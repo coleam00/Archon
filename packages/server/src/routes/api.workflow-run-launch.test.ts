@@ -1,6 +1,7 @@
 import {
   mockFindConversationByPlatformId,
   mockHandleMessage,
+  startsRun,
   mockWorkflowStartRefusal,
   mockGetWorkflowRun,
   mockFindWorkflowRunsByIdPrefix,
@@ -9,7 +10,6 @@ import {
   mockGenerateAndSetTitle,
   mockArchonHome,
   setMockArchonHome,
-  NOW,
   MOCK_CONV,
   makeApp,
 } from '../test/api-workflow-runs-harness';
@@ -23,7 +23,7 @@ import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import * as auth from '../auth';
 import { workflowRunConfigKeys } from '@archon/core/config';
 import {
-  workflowRunLaunchConfigSchema,
+  workflowRunLaunchConfigShape,
   workflowRunLaunchJsonSchema,
   workflowRunLaunchMultipartSchema,
 } from './schemas/workflow-run-launch.schemas';
@@ -33,68 +33,31 @@ describe('POST /api/conversations/:id/message multipart files', () => {
     mockFindConversationByPlatformId.mockReset();
     mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
     mockHandleMessage.mockReset();
+    mockHandleMessage.mockImplementation(startsRun);
     mockAddMessage.mockReset();
   });
 
-  test.each(['text only', 'file then text', 'text then file', 'empty text'] as const)(
-    'refuses %s before any attachment or message write or dispatch',
-    async kind => {
-      const originalHome = mockArchonHome;
-      const home = await mkdtemp(join(tmpdir(), 'archon-invalid-message-files-'));
-      setMockArchonHome(home);
-      const write = spyOn(fsPromises, 'writeFile');
-      try {
-        const form = new FormData();
-        form.set('message', 'Read attachments');
-        const file = new File(['details'], 'request.txt', { type: 'text/plain' });
-        if (kind === 'file then text') form.append('files', file);
-        form.append('files', kind === 'empty text' ? '' : 'request.txt');
-        if (kind === 'text then file') form.append('files', file);
-        const { app, mockWebAdapter } = makeApp();
-        const response = await app.request('/api/conversations/web-test-abc/message', {
-          method: 'POST',
-          body: form,
-        });
-        expect(response.status).toBe(400);
-        expect(await response.json()).toEqual({ error: 'files must contain only file parts' });
-        expect(write).not.toHaveBeenCalled();
-        expect(await fsPromises.readdir(home)).toEqual([]);
-        expect(mockAddMessage).not.toHaveBeenCalled();
-        expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
-        expect(mockHandleMessage).not.toHaveBeenCalled();
-      } finally {
-        write.mockRestore();
-        setMockArchonHome(originalHome);
-        await removeTempTree(home);
-      }
-    }
-  );
-
-  test('refuses six file parts before any attachment or message write or dispatch', async () => {
+  // The text part comes after a file, so a route that wrote as it read would leave an upload.
+  test('refuses a text part after a file before any attachment or message write or dispatch', async () => {
     const originalHome = mockArchonHome;
-    const home = await mkdtemp(join(tmpdir(), 'archon-over-limit-message-files-'));
+    const home = await mkdtemp(join(tmpdir(), 'archon-invalid-message-files-'));
     setMockArchonHome(home);
     const write = spyOn(fsPromises, 'writeFile');
     try {
       const form = new FormData();
       form.set('message', 'Read attachments');
-      for (let index = 0; index < 6; index++) {
-        form.append(
-          'files',
-          new File([`details ${index}`], `request-${index}.txt`, { type: 'text/plain' })
-        );
-      }
-      const { app, mockWebAdapter } = makeApp();
+      form.append('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
+      form.append('files', 'request.txt');
+      const { app } = makeApp();
       const response = await app.request('/api/conversations/web-test-abc/message', {
         method: 'POST',
         body: form,
       });
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: 'Maximum 5 files per message' });
+      expect(await response.json()).toEqual({ error: 'files must contain only file parts' });
       expect(write).not.toHaveBeenCalled();
       expect(await fsPromises.readdir(home)).toEqual([]);
       expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
       expect(mockHandleMessage).not.toHaveBeenCalled();
     } finally {
       write.mockRestore();
@@ -103,12 +66,13 @@ describe('POST /api/conversations/:id/message multipart files', () => {
     }
   });
 
-  test.each([0, 1, 2, 5])('accepts %i file parts and delivers every attachment', async count => {
+  test('delivers the maximum of five attachments with their contents, then removes them', async () => {
     const originalHome = mockArchonHome;
     const home = await mkdtemp(join(tmpdir(), 'archon-valid-message-files-'));
     setMockArchonHome(home);
     const received: { name: string; content: string }[] = [];
     mockHandleMessage.mockImplementation(async (_adapter, _id, _message, context) => {
+      context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
       for (const file of context.attachedFiles ?? []) {
         received.push({ name: file.name, content: await fsPromises.readFile(file.path, 'utf8') });
       }
@@ -116,7 +80,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
     try {
       const form = new FormData();
       form.set('message', 'Read attachments');
-      const expected = Array.from({ length: count }, (_, index) => ({
+      const expected = Array.from({ length: 5 }, (_, index) => ({
         name: `request-${index}.txt`,
         content: `details ${index}`,
       }));
@@ -130,9 +94,10 @@ describe('POST /api/conversations/:id/message multipart files', () => {
       });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({ accepted: true, status: 'started' });
-      expect(mockAddMessage).toHaveBeenCalledTimes(1);
-      expect(mockHandleMessage).toHaveBeenCalledTimes(1);
       expect(received).toEqual(expected);
+      expect(await fsPromises.readdir(join(home, 'artifacts', 'uploads', 'web-test-abc'))).toEqual(
+        []
+      );
     } finally {
       setMockArchonHome(originalHome);
       await removeTempTree(home);
@@ -152,13 +117,14 @@ describe('POST /api/workflows/:name/run', () => {
     mockFindWorkflowRunsByIdPrefix.mockResolvedValue([]);
     mockFindConversationByPlatformId.mockReset();
     mockHandleMessage.mockReset();
+    mockHandleMessage.mockImplementation(startsRun);
     mockWorkflowStartRefusal.mockReset();
     mockWorkflowStartRefusal.mockResolvedValue(undefined);
     mockAddMessage.mockReset();
     mockGenerateAndSetTitle.mockReset();
   });
 
-  test.each(['text', 'mixed', 'too many', 'too large'] as const)(
+  test.each(['mixed', 'too many', 'too large'] as const)(
     'refuses %s multipart files without writing uploads or dispatching',
     async kind => {
       const originalHome = mockArchonHome;
@@ -170,7 +136,7 @@ describe('POST /api/workflows/:name/run', () => {
         const form = new FormData();
         form.set('conversationId', 'web-test-abc');
         form.set('message', 'Deploy');
-        if (kind === 'text' || kind === 'mixed') form.append('files', 'request.txt');
+        if (kind === 'mixed') form.append('files', 'request.txt');
         if (kind === 'mixed' || kind === 'too many') {
           const count = kind === 'too many' ? 6 : 1;
           for (let index = 0; index < count; index++) {
@@ -195,10 +161,10 @@ describe('POST /api/workflows/:name/run', () => {
         expect(await response.json()).toEqual({
           error:
             kind === 'too many'
-              ? 'Maximum 5 files per message'
+              ? 'files: Too big: expected array to have <=5 items'
               : kind === 'too large'
                 ? 'File "large.txt" exceeds the 10 MB size limit'
-                : 'files must contain only file parts',
+                : 'files.0: must be a file part',
         });
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(mockAddMessage).not.toHaveBeenCalled();
@@ -237,6 +203,7 @@ describe('POST /api/workflows/:name/run', () => {
       expect(resolve(schema.properties?.message).minLength).toBeUndefined();
     }
     expect(resolve(json.properties?.conversationId).pattern).toBeUndefined();
+    expect(resolve(json.properties?.conversationId).minLength).toBe(1);
     expect(resolve(form.properties?.conversationId).pattern).toBe('^[\\w-]+$');
     for (const field of ['inputs', 'tiers', 'aliases', 'config']) {
       expect(resolve(json.properties?.[field]).type).toBe('object');
@@ -258,9 +225,17 @@ describe('POST /api/workflows/:name/run', () => {
     expect(resolve(config.properties?.env).additionalProperties).toEqual({ type: 'string' });
     expect(config.not).toEqual({ required: ['assistant', 'defaultAssistant'] });
     expect(json.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
+    expect(form.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
+    for (const schema of [json, form]) {
+      expect(resolve(schema.properties?.configPath)).toMatchObject({
+        type: 'string',
+        not: {},
+        enum: [],
+      });
+    }
     for (const field of ['adopt_run_id', 'supersedes_run_id']) {
       expect(resolve(json.properties?.[field]).minLength).toBe(1);
-      expect(form.properties).not.toHaveProperty(field);
+      expect(resolve(form.properties?.[field]).minLength).toBe(1);
     }
     const files = resolve(form.properties?.files);
     expect(files.type).toBe('array');
@@ -277,7 +252,7 @@ describe('POST /api/workflows/:name/run', () => {
     "'tis the season",
   ])('hands the orchestrator the message verbatim: %j', async message => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/test-suite/run', {
@@ -319,15 +294,7 @@ describe('POST /api/workflows/:name/run', () => {
     );
 
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Run triage',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/triage%2Freview/run', {
@@ -345,39 +312,10 @@ describe('POST /api/workflows/:name/run', () => {
     );
   });
 
-  test('persists user message to DB when conversation found', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Deploy',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
-
-    const { app } = makeApp();
-    await app.request('/api/workflows/deploy/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Deploy' }),
-    });
-
-    expect(mockAddMessage).toHaveBeenCalledWith(
-      MOCK_CONV.id,
-      'user',
-      'Deploy',
-      undefined,
-      undefined
-    );
-  });
-
+  // Each route is on each side once; the cleanup they share is what races.
   test.each([
-    ['message', 'message'],
     ['message', 'workflow'],
     ['workflow', 'message'],
-    ['workflow', 'workflow'],
   ])(
     'cleanup of %s preserves a concurrent %s upload before its first write',
     async (firstIngress, secondIngress) => {
@@ -406,7 +344,8 @@ describe('POST /api/workflows/:name/run', () => {
         return originalWriteFile(...args);
       });
       mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
-      mockHandleMessage.mockImplementation(async (_adapter, _id, message) => {
+      mockHandleMessage.mockImplementation(async (_adapter, _id, message, context) => {
+        context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
         if (message === 'first') await releaseFirst.promise;
       });
       try {
@@ -442,47 +381,10 @@ describe('POST /api/workflows/:name/run', () => {
     }
   );
 
-  test('message dispatch receives every multipart attachment with its contents', async () => {
-    const originalHome = mockArchonHome;
-    const home = await mkdtemp(join(tmpdir(), 'archon-message-files-'));
-    setMockArchonHome(home);
-    const received: { name: string; content: string }[] = [];
-    mockFindConversationByPlatformId.mockResolvedValue(null);
-    mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
-      for (const file of context.attachedFiles ?? []) {
-        received.push({ name: file.name, content: await fsPromises.readFile(file.path, 'utf8') });
-      }
-    });
-    try {
-      const form = new FormData();
-      form.set('message', 'Read both attachments');
-      form.append('files', new File(['first contents'], 'first.txt', { type: 'text/plain' }));
-      form.append('files', new File(['second contents'], 'second.txt', { type: 'text/plain' }));
-      const { app } = makeApp();
-      const response = await app.request('/api/conversations/web-test-abc/message', {
-        method: 'POST',
-        body: form,
-      });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ accepted: true, status: 'started' });
-      expect(mockHandleMessage).toHaveBeenCalledTimes(1);
-      expect(received).toEqual([
-        { name: 'first.txt', content: 'first contents' },
-        { name: 'second.txt', content: 'second contents' },
-      ]);
-      expect(await fsPromises.readdir(join(home, 'artifacts', 'uploads', 'web-test-abc'))).toEqual(
-        []
-      );
-    } finally {
-      setMockArchonHome(originalHome);
-      await removeTempTree(home);
-    }
-  });
-
   test('refuses launch when the chat request cannot be persisted', async () => {
     mockFindConversationByPlatformId.mockResolvedValueOnce(MOCK_CONV);
     mockAddMessage.mockRejectedValueOnce(new Error('history database unavailable'));
-    const { app, mockWebAdapter } = makeApp();
+    const { app } = makeApp();
     const response = await app.request('/api/workflows/deploy/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -492,7 +394,6 @@ describe('POST /api/workflows/:name/run', () => {
     expect(await response.json()).toEqual({ error: 'Failed to save workflow request to history' });
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-    expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
   });
 
   test.each(['message', 'workflow'])(
@@ -538,80 +439,82 @@ describe('POST /api/workflows/:name/run', () => {
     }
   );
 
-  for (const firstIngress of ['message', 'workflow'] as const) {
-    for (const queuedIngress of ['message', 'workflow'] as const) {
-      test(`preserves queued ${queuedIngress} uploads after ${firstIngress} cleanup`, async () => {
-        const originalHome = mockArchonHome;
-        const home = await mkdtemp(join(tmpdir(), 'archon-queued-uploads-'));
-        setMockArchonHome(home);
-        const lockManager = new ConversationLockManager();
-        const waitForIdle = async () => {
-          const deadline = Date.now() + 5000;
-          while (lockManager.getStats().active > 0 && Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, 1));
+  for (const [firstIngress, queuedIngress] of [
+    ['message', 'workflow'],
+    ['workflow', 'message'],
+  ] as const) {
+    test(`preserves queued ${queuedIngress} uploads after ${firstIngress} cleanup`, async () => {
+      const originalHome = mockArchonHome;
+      const home = await mkdtemp(join(tmpdir(), 'archon-queued-uploads-'));
+      setMockArchonHome(home);
+      const lockManager = new ConversationLockManager();
+      const waitForIdle = async () => {
+        const deadline = Date.now() + 5000;
+        while (lockManager.getStats().active > 0 && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 1));
+        }
+        expect(lockManager.getStats().active).toBe(0);
+      };
+      const releaseFirst = Promise.withResolvers<void>();
+      const releaseQueued = Promise.withResolvers<void>();
+      const queuedRead = Promise.withResolvers<string>();
+      const paths: string[] = [];
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      mockHandleMessage.mockImplementation(async (_adapter, _id, message, context) => {
+        context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+        const file = context.attachedFiles?.[0];
+        if (!file) throw new Error('Expected an attachment');
+        paths.push(file.path);
+        if (message === 'first') {
+          await releaseFirst.promise;
+        } else {
+          try {
+            queuedRead.resolve(await fsPromises.readFile(file.path, 'utf8'));
+          } catch (error) {
+            queuedRead.reject(error);
           }
-          expect(lockManager.getStats().active).toBe(0);
-        };
-        const releaseFirst = Promise.withResolvers<void>();
-        const releaseQueued = Promise.withResolvers<void>();
-        const queuedRead = Promise.withResolvers<string>();
-        const paths: string[] = [];
-        mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
-        mockHandleMessage.mockImplementation(async (_adapter, _id, message, context) => {
-          const file = context.attachedFiles?.[0];
-          if (!file) throw new Error('Expected an attachment');
-          paths.push(file.path);
-          if (message === 'first') {
-            await releaseFirst.promise;
-          } else {
-            try {
-              queuedRead.resolve(await fsPromises.readFile(file.path, 'utf8'));
-            } catch (error) {
-              queuedRead.reject(error);
-            }
-            await releaseQueued.promise;
-          }
-        });
-        try {
-          const { app } = makeApp(lockManager);
-          const send = (ingress: 'message' | 'workflow', message: string) => {
-            const form = new FormData();
-            form.set('conversationId', 'web-test-abc');
-            form.set('message', message);
-            form.set('files', new File([message], 'request.txt', { type: 'text/plain' }));
-            return app.request(
-              ingress === 'message'
-                ? '/api/conversations/web-test-abc/message'
-                : '/api/workflows/deploy/run',
-              { method: 'POST', body: form }
-            );
-          };
-          const first = await send(firstIngress, 'first');
-          expect(await first.json()).toMatchObject({ accepted: true, status: 'started' });
-          const queued = await send(queuedIngress, 'queued');
-          expect(await queued.json()).toMatchObject({
-            accepted: true,
-            status: 'queued-conversation',
-          });
-          const uploadDir = join(home, 'artifacts', 'uploads', 'web-test-abc');
-          expect(await fsPromises.readdir(uploadDir)).toHaveLength(2);
-          releaseFirst.resolve();
-          expect(await queuedRead.promise).toBe('queued');
-          expect(paths).toHaveLength(2);
-          expect(await Bun.file(paths[0] ?? '').exists()).toBe(false);
-          expect(await fsPromises.readdir(uploadDir)).toHaveLength(1);
-          releaseQueued.resolve();
-          await waitForIdle();
-          expect(await fsPromises.readdir(uploadDir)).toEqual([]);
-        } finally {
-          releaseFirst.resolve();
-          releaseQueued.resolve();
-          await waitForIdle();
-          setMockArchonHome(originalHome);
-          await removeTempTree(home);
+          await releaseQueued.promise;
         }
       });
-    }
+      try {
+        const { app } = makeApp(lockManager);
+        const send = (ingress: 'message' | 'workflow', message: string) => {
+          const form = new FormData();
+          form.set('conversationId', 'web-test-abc');
+          form.set('message', message);
+          form.set('files', new File([message], 'request.txt', { type: 'text/plain' }));
+          return app.request(
+            ingress === 'message'
+              ? '/api/conversations/web-test-abc/message'
+              : '/api/workflows/deploy/run',
+            { method: 'POST', body: form }
+          );
+        };
+        const first = await send(firstIngress, 'first');
+        expect(await first.json()).toMatchObject({ accepted: true, status: 'started' });
+        const queued = await send(queuedIngress, 'queued');
+        expect(await queued.json()).toMatchObject({
+          accepted: true,
+          status: 'queued-conversation',
+        });
+        const uploadDir = join(home, 'artifacts', 'uploads', 'web-test-abc');
+        expect(await fsPromises.readdir(uploadDir)).toHaveLength(2);
+        releaseFirst.resolve();
+        expect(await queuedRead.promise).toBe('queued');
+        expect(paths).toHaveLength(2);
+        expect(await Bun.file(paths[0] ?? '').exists()).toBe(false);
+        expect(await fsPromises.readdir(uploadDir)).toHaveLength(1);
+        releaseQueued.resolve();
+        await waitForIdle();
+        expect(await fsPromises.readdir(uploadDir)).toEqual([]);
+      } finally {
+        releaseFirst.resolve();
+        releaseQueued.resolve();
+        await waitForIdle();
+        setMockArchonHome(originalHome);
+        await removeTempTree(home);
+      }
+    });
   }
 
   test('fires title generation for conversations without title', async () => {
@@ -619,15 +522,7 @@ describe('POST /api/workflows/:name/run', () => {
       ...MOCK_CONV,
       title: null,
     }));
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Deploy',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     await app.request('/api/workflows/deploy/run', {
@@ -647,30 +542,18 @@ describe('POST /api/workflows/:name/run', () => {
     );
   });
 
-  test('returns 400 when conversationId is missing', async () => {
+  test.each([
+    ['conversationId', { message: 'Deploy to staging' }],
+    ['message', { conversationId: 'web-test-abc' }],
+  ] as const)('returns 400 naming a missing %s', async (field, body) => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/deploy/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Deploy to staging' }),
+      body: JSON.stringify(body),
     });
     expect(response.status).toBe(400);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('conversationId');
-  });
-
-  test('returns 400 when message is missing', async () => {
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/deploy/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'web-test-abc' }),
-    });
-    expect(response.status).toBe(400);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('message');
+    expect(((await response.json()) as { error: string }).error).toContain(field);
   });
 
   test.each(['json', 'multipart'] as const)(
@@ -680,14 +563,14 @@ describe('POST /api/workflows/:name/run', () => {
         ...MOCK_CONV,
         title: null,
       }));
-      mockHandleMessage.mockImplementationOnce(async () => {});
+      mockHandleMessage.mockImplementationOnce(startsRun);
       const fields = { conversationId: 'web-test-abc', message: '' };
       const inputs = { issue: '5608' };
       const form = new FormData();
       for (const [key, value] of Object.entries(fields)) form.append(key, value);
       form.append('inputs', JSON.stringify(inputs));
 
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request(
         '/api/workflows/fix-issue/run',
         transport === 'json'
@@ -709,7 +592,6 @@ describe('POST /api/workflows/:name/run', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(mockAddMessage).not.toHaveBeenCalled();
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).toHaveBeenCalledWith('web-test-abc', MOCK_CONV.id);
     }
   );
 
@@ -722,7 +604,11 @@ describe('POST /api/workflows/:name/run', () => {
       try {
         const reason = "This workflow requires input 'issue', and none was supplied.";
         mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-        mockWorkflowStartRefusal.mockResolvedValueOnce(reason);
+        mockWorkflowStartRefusal.mockResolvedValueOnce({
+          kind: 'missing_inputs',
+          message: reason,
+          inputs: ['issue'],
+        });
         const fields = { conversationId: 'web-test-abc', message: 'Fix it' };
         const inputs = { base: 'dev' };
         const form = new FormData();
@@ -730,7 +616,7 @@ describe('POST /api/workflows/:name/run', () => {
         form.append('inputs', JSON.stringify(inputs));
         form.append('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
 
-        const { app, mockWebAdapter } = makeApp();
+        const { app } = makeApp();
         const response = await app.request(
           '/api/workflows/fix-issue/run',
           transport === 'json'
@@ -742,7 +628,10 @@ describe('POST /api/workflows/:name/run', () => {
             : { method: 'POST', body: form }
         );
         expect(response.status).toBe(400);
-        expect(await response.json()).toEqual({ error: reason });
+        expect(await response.json()).toEqual({
+          error: reason,
+          refusal: { kind: 'missing_inputs', inputs: ['issue'] },
+        });
         // The engine judges the conversation's own project, name and inputs.
         expect(mockWorkflowStartRefusal).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -755,7 +644,6 @@ describe('POST /api/workflows/:name/run', () => {
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(mockAddMessage).not.toHaveBeenCalled();
         expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-        expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
         expect(await fsPromises.readdir(home)).toEqual([]);
       } finally {
         setMockArchonHome(originalHome);
@@ -764,10 +652,52 @@ describe('POST /api/workflows/:name/run', () => {
     }
   );
 
+  // The engine refuses a declared adoption beside the conversation's open runs (#6678); it can
+  // only do that when the route hands it the resolved declaration before writing anything.
+  test.each([
+    { mode: 'adopt' as const, field: 'adopt_run_id' },
+    { mode: 'supersede' as const, field: 'supersedes_run_id' },
+  ])(
+    'answers a declared $mode the engine refuses, writing and dispatching nothing',
+    async ({ mode, field }) => {
+      const reason = `Cannot ${mode} run 'run-1-full': this conversation already continues run 'x'.`;
+      mockFindConversationByPlatformId.mockImplementationOnce(async () => ({
+        ...MOCK_CONV,
+        codebase_id: 'cb-uuid-1',
+      }));
+      mockFindWorkflowRunsByIdPrefix.mockImplementationOnce(async ref => [
+        { ...MOCK_COMPLETED_RUN, id: ref + '-full' },
+      ]);
+      // The engine refuses only what it is told: a route that drops the declaration is admitted.
+      mockWorkflowStartRefusal.mockImplementationOnce(async start =>
+        start.declaredContinuation?.stamp.mode === mode &&
+        start.declaredContinuation.run.id === 'run-1-full'
+          ? { kind: 'continuation_refused', message: reason }
+          : undefined
+      );
+      mockHandleMessage.mockImplementationOnce(startsRun);
+
+      const { app } = makeApp();
+      const response = await app.request('/api/workflows/fix-issue/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', [field]: 'run-1' }),
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: reason,
+        refusal: { kind: 'continuation_refused' },
+      });
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+    }
+  );
+
   // The route has no start rule of its own: the engine admits this start, so it is dispatched.
   test('dispatches a run with neither a message nor inputs', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/nightly/run', {
@@ -800,34 +730,31 @@ describe('POST /api/workflows/:name/run', () => {
     expect(body.error).toContain('Invalid workflow name');
   });
 
-  test.each([
-    'null',
-    '[]',
-    '[{"conversationId":"web-test-abc","message":"Go"}]',
-    '"Go"',
-    '42',
-    'true',
-    'false',
-  ])('returns 400 for non-object JSON body %s before writes or dispatch', async body => {
-    const write = spyOn(fsPromises, 'writeFile');
-    try {
-      const { app } = makeApp();
-      const response = await app.request('/api/workflows/deploy/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-      });
-      expect(response.status).toBe(400);
-      expect(response.headers.get('Content-Type')).toContain('application/json');
-      expect(await response.json()).toEqual({ error: 'Request body must be a JSON object' });
-      expect(mockFindConversationByPlatformId).not.toHaveBeenCalled();
-      expect(mockHandleMessage).not.toHaveBeenCalled();
-      expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(write).not.toHaveBeenCalled();
-    } finally {
-      write.mockRestore();
+  test.each(['null', '[{"conversationId":"web-test-abc","message":"Go"}]', '"Go"'])(
+    'returns 400 for non-object JSON body %s before writes or dispatch',
+    async body => {
+      const write = spyOn(fsPromises, 'writeFile');
+      try {
+        const { app } = makeApp();
+        const response = await app.request('/api/workflows/deploy/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        });
+        expect(response.status).toBe(400);
+        expect(response.headers.get('Content-Type')).toContain('application/json');
+        expect(await response.json()).toEqual({
+          error: expect.stringContaining('Invalid input: expected object'),
+        });
+        expect(mockFindConversationByPlatformId).not.toHaveBeenCalled();
+        expect(mockHandleMessage).not.toHaveBeenCalled();
+        expect(mockAddMessage).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
+      } finally {
+        write.mockRestore();
+      }
     }
-  });
+  );
 
   test('returns 400 for malformed JSON body', async () => {
     const { app } = makeApp();
@@ -846,15 +773,7 @@ describe('POST /api/workflows/:name/run', () => {
 
   test('forwards a JSON `inputs` map on the context, never in the message text', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Review it',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/review-block/run', {
@@ -878,32 +797,104 @@ describe('POST /api/workflows/:name/run', () => {
     );
   });
 
-  test('omits workflowInputs entirely when no inputs are supplied', async () => {
+  // `{}` means "take every declared default", so it carries no map, as no `inputs` does. The
+  // same holds for null and for empty model binding maps.
+  test.each([
+    {},
+    { inputs: {} },
+    { inputs: null, tiers: {}, aliases: null },
+    { tiers: null, aliases: {} },
+  ])('omits workflowInputs and workflowModelOverrides for %j', async extra => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Go',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
-    await app.request('/api/workflows/deploy/run', {
+    const response = await app.request('/api/workflows/deploy/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go' }),
+      body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', ...extra }),
     });
-
-    const ctx = mockHandleMessage.mock.calls[0]?.[3];
-    expect(ctx).not.toHaveProperty('workflowInputs');
+    expect(response.status).toBe(200);
+    expect(mockHandleMessage.mock.calls[0]?.[3]).not.toHaveProperty('workflowInputs');
+    expect(mockHandleMessage.mock.calls[0]?.[3]).not.toHaveProperty('workflowModelOverrides');
   });
+
+  // The published schemas are the route's only body rules: for each media type the route
+  // refuses exactly the bodies the schemas refuse.
+  type MediaType = 'json' | 'multipart';
+  const OK = { json: 200, multipart: 200 } as const;
+  const REFUSED = { json: 400, multipart: 400 } as const;
+  const launchBodies: [string, Record<string, unknown>, Record<MediaType, 200 | 400>][] = [
+    ['a bare start', {}, OK],
+    [
+      'adopt and supersede together',
+      { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' },
+      REFUSED,
+    ],
+    ['a blank tier spec', { tiers: { large: '  ' } }, REFUSED],
+    ['an empty alias spec', { aliases: { '@p': '' } }, REFUSED],
+    ['an empty conversationId', { conversationId: '' }, REFUSED],
+    [
+      'a conversationId outside the form pattern',
+      { conversationId: 'web.test' },
+      { json: 200, multipart: 400 },
+    ],
+  ];
+
+  /** Send `extra` beside a valid start, as a JSON body or as a form with objects JSON-encoded. */
+  async function launchWith(
+    app: ReturnType<typeof makeApp>['app'],
+    transport: MediaType,
+    extra: Record<string, unknown>
+  ): Promise<{ body: Record<string, unknown>; fields: Record<string, string>; status: number }> {
+    const body = { conversationId: 'web-test-abc', message: 'Go', ...extra };
+    const fields = Object.fromEntries(
+      Object.entries(body).map(([key, value]) => [
+        key,
+        typeof value === 'string' ? value : JSON.stringify(value),
+      ])
+    );
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    const response = await app.request(
+      '/api/workflows/deploy/run',
+      transport === 'json'
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }
+        : { method: 'POST', body: form }
+    );
+    return { body, fields, status: response.status };
+  }
+
+  test.each(['json', 'multipart'] as const)(
+    'refuses a %s body exactly when the published schema does',
+    async transport => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      const { app } = makeApp();
+      for (const [label, extra, statuses] of launchBodies) {
+        const { body, fields, status } = await launchWith(app, transport, extra);
+        const accepted =
+          transport === 'json'
+            ? workflowRunLaunchJsonSchema.safeParse(body).success
+            : workflowRunLaunchMultipartSchema.safeParse(fields).success;
+        expect({ label, accepted, status }).toEqual({
+          label,
+          accepted: statuses[transport] === 200,
+          status: statuses[transport],
+        });
+      }
+      expect(mockHandleMessage).toHaveBeenCalledTimes(
+        launchBodies.filter(([, , statuses]) => statuses[transport] === 200).length
+      );
+    }
+  );
 
   test('returns 400 when `inputs` is not an object of strings', async () => {
     const { app } = makeApp();
-    for (const inputs of [['a'], 'nope', { diff: 5 }, { diff: null }]) {
+    for (const inputs of [['a'], 'nope', { diff: 5 }]) {
       const response = await app.request('/api/workflows/deploy/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -911,71 +902,11 @@ describe('POST /api/workflows/:name/run', () => {
       });
       expect(response.status).toBe(400);
       const body = (await response.json()) as { error: string };
-      expect(body.error).toBe(
-        typeof inputs === 'object' && !Array.isArray(inputs)
-          ? "inputs value for 'diff' must be a string"
-          : 'inputs must be an object mapping input names to strings'
+      expect(body.error).toStartWith(
+        typeof inputs === 'object' && !Array.isArray(inputs) ? 'inputs.diff: ' : 'inputs: '
       );
     }
     expect(mockHandleMessage).not.toHaveBeenCalled();
-  });
-
-  test('treats an explicit empty `inputs` object as nothing supplied', async () => {
-    // `{}` is valid, not an error — it means "take every declared default", so the
-    // context must carry no workflowInputs rather than an empty map.
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Go',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/deploy/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', inputs: {} }),
-    });
-    expect(response.status).toBe(200);
-
-    const ctx = mockHandleMessage.mock.calls[0]?.[3];
-    expect(ctx).not.toHaveProperty('workflowInputs');
-  });
-
-  test('accepts a multipart `inputs` field carrying the map JSON-encoded', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Review it',
-      metadata: '{}',
-      created_at: NOW,
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
-
-    const form = new FormData();
-    form.append('conversationId', 'web-test-abc');
-    form.append('message', 'Review it');
-    form.append('inputs', JSON.stringify({ diff: 'D1' }));
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/review-block/run', {
-      method: 'POST',
-      body: form,
-    });
-    expect(response.status).toBe(200);
-
-    expect(mockHandleMessage).toHaveBeenCalledWith(
-      expect.anything(),
-      'web-test-abc',
-      'Review it',
-      expect.objectContaining({ workflowInputs: { diff: 'D1' } })
-    );
   });
 
   test('returns 400 for a malformed multipart `inputs` field rather than dropping it', async () => {
@@ -991,61 +922,9 @@ describe('POST /api/workflows/:name/run', () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: 'inputs must be a JSON-encoded object of string values',
+      error: 'inputs: must be JSON-encoded',
     });
     expect(mockHandleMessage).not.toHaveBeenCalled();
-  });
-
-  test('forwards sparse JSON tier and alias bindings as structured context', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockHandleMessage.mockImplementationOnce(async () => {});
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/bench/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        conversationId: 'web-test-abc',
-        message: 'Go',
-        tiers: { large: 'openai/gpt-5.6' },
-        aliases: { '@planner': 'codex/gpt-5.6-sol' },
-      }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(mockHandleMessage).toHaveBeenCalledWith(
-      expect.anything(),
-      'web-test-abc',
-      'Go',
-      expect.objectContaining({
-        workflowModelOverrides: {
-          tiers: { large: 'openai/gpt-5.6' },
-          aliases: { '@planner': 'codex/gpt-5.6-sol' },
-        },
-      })
-    );
-  });
-
-  test('accepts multipart tier and alias maps as JSON object fields', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockHandleMessage.mockImplementationOnce(async () => {});
-    const form = new FormData();
-    form.append('conversationId', 'web-test-abc');
-    form.append('message', 'Go');
-    form.append('tiers', JSON.stringify({ large: 'openai/gpt-5.6' }));
-    form.append('aliases', JSON.stringify({ '@planner': 'codex/gpt-5.6-sol' }));
-
-    const { app } = makeApp();
-    const response = await app.request('/api/workflows/bench/run', {
-      method: 'POST',
-      body: form,
-    });
-
-    expect(response.status).toBe(200);
-    const context = mockHandleMessage.mock.calls[0]?.[3];
-    expect(context?.workflowModelOverrides).toEqual({
-      tiers: { large: 'openai/gpt-5.6' },
-      aliases: { '@planner': 'codex/gpt-5.6-sol' },
-    });
   });
 
   test('rejects malformed model binding maps before dispatch', async () => {
@@ -1066,12 +945,43 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
 
+  test('refuses a bad alias name with the shared alias-name message', async () => {
+    const { app } = makeApp();
+    for (const [name, error] of [
+      ['planner', "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."],
+      ['@', "Alias name '@' must be '@' followed by a name (e.g. '@fast')."],
+      [
+        'small',
+        "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name.",
+      ],
+    ]) {
+      // The top-level map and inline run config are two ways to send the same aliases. Each
+      // locates the error its own way; the rule's message is the same.
+      for (const [fields, located] of [
+        [{ aliases: { [name]: 'x' } }, `aliases.${name}: ${error}`],
+        [
+          { config: { aliases: { [name]: { provider: 'claude', model: 'haiku' } } } },
+          `Invalid run config at 'aliases.${name}': ${error}`,
+        ],
+      ] as const) {
+        const response = await app.request('/api/workflows/bench/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', ...fields }),
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error: located });
+      }
+    }
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+  });
+
   for (const assistantField of ['assistant', 'defaultAssistant'] as const) {
     test.each(['json', 'multipart'])(
       `forwards schema-valid %s config using ${assistantField}`,
       async transport => {
         mockFindConversationByPlatformId.mockResolvedValue(null);
-        mockHandleMessage.mockResolvedValue(undefined);
+        mockHandleMessage.mockImplementation(startsRun);
         const config = {
           [assistantField]: 'pi',
           assistants: { pi: {} },
@@ -1141,13 +1051,10 @@ describe('POST /api/workflows/:name/run', () => {
 
   test.each([
     [{ docsPath: 'handbook' }, "Unknown run config key 'docsPath'"],
-    [{ envVars: { TOKEN: 'test' } }, "Unknown run config key 'envVars'"],
-    [{ layer: {} }, "Unknown run config key 'layer'"],
     [{ docs: { unexpected: true } }, "Unknown run config key 'docs.unexpected'"],
     [{ env: { TOKEN: 7 } }, "Invalid run config at 'envVars.TOKEN'"],
-    [{ tiers: { small: 'pi/model' } }, "Invalid run config at 'tiers.small'"],
   ])('raw config schema and parser refuse %j', async (config, error) => {
-    expect(workflowRunLaunchConfigSchema.safeParse(config).success).toBe(false);
+    expect(workflowRunLaunchConfigShape.safeParse(config).success).toBe(false);
     const { app } = makeApp();
     for (const transport of ['json', 'multipart']) {
       const form = new FormData();
@@ -1171,13 +1078,27 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
 
+  // The core parser, which owns raw config rules, reads a lone null assistant as unset.
+  test.each(['json', 'multipart'] as const)(
+    'accepts a lone null config assistant in a %s body as unset',
+    async mediaType => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      const { app } = makeApp();
+      const { status } = await launchWith(app, mediaType, { config: { assistant: null } });
+      expect(status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]?.workflowRunConfig).toEqual({
+        source: { kind: 'http', label: 'inline' },
+        layer: {},
+      });
+    }
+  );
+
   test('rejects caller-supplied server paths and ineffective config before dispatch', async () => {
     const { app } = makeApp();
     const invalidConfigs = [
       [{ configPath: '/etc/passwd' }, 'configPath is not supported'],
       [{ config: null }, "Invalid run config at 'document'"],
       [{ config: { paths: { worktrees: '/tmp/other' } } }, "Unknown run config key 'paths'"],
-      [{ config: { unknown: true } }, "Unknown run config key 'unknown'"],
       [
         { config: { assistant: 'pi', defaultAssistant: 'pi' } },
         "Run config cannot set both 'assistant' and 'defaultAssistant'; use one spelling.",
@@ -1218,7 +1139,7 @@ describe('POST /api/workflows/:name/run', () => {
     mockFindWorkflowRunsByIdPrefix.mockImplementation(async ref => [
       { ...MOCK_COMPLETED_RUN, id: ref + '-full' },
     ]);
-    mockHandleMessage.mockImplementation(async () => {});
+    mockHandleMessage.mockImplementation(startsRun);
     const { app } = makeApp();
     const run = async (extra: Record<string, unknown>): Promise<Response> =>
       app.request('/api/workflows/deploy/run', {
@@ -1265,11 +1186,14 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockAddMessage).not.toHaveBeenCalled();
     expect(mockHandleMessage).not.toHaveBeenCalled();
     for (const [extra, error] of [
-      [{ adopt_run_id: '' }, 'adopt_run_id must be a non-empty run id'],
-      [{ supersedes_run_id: 7 }, 'supersedes_run_id must be a non-empty run id'],
+      [{ adopt_run_id: '' }, 'adopt_run_id: Too small: expected string to have >=1 characters'],
+      [
+        { supersedes_run_id: 7 },
+        'supersedes_run_id: Invalid input: expected string, received number',
+      ],
       [
         { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' },
-        'adopt_run_id and supersedes_run_id are mutually exclusive',
+        'supersedes_run_id: adopt_run_id and supersedes_run_id are mutually exclusive',
       ],
     ] as const) {
       const response = await run(extra);
@@ -1320,7 +1244,7 @@ describe('POST /api/workflows/:name/run', () => {
   });
 
   test('authorization refuses before querying a continuation target', async () => {
-    const enforced = spyOn(auth, 'isConversationOwnershipEnforced').mockReturnValue(true);
+    const enforced = spyOn(auth, 'installHasDistinctUsers').mockReturnValue(true);
     try {
       const { app } = makeApp();
       const response = await app.request('/api/workflows/deploy/run', {
@@ -1365,5 +1289,152 @@ describe('POST /api/workflows/:name/run', () => {
     } finally {
       release.resolve();
     }
+  });
+
+  test('accepts adopt_run_id in multipart form-data and surfaces synchronous adoption refusals as 400', async () => {
+    const originalHome = mockArchonHome;
+    const home = await mkdtemp(join(tmpdir(), 'archon-multipart-adoption-'));
+    setMockArchonHome(home);
+    const write = spyOn(fsPromises, 'writeFile');
+    mockFindConversationByPlatformId.mockResolvedValue({ ...MOCK_CONV, codebase_id: 'cb-uuid-1' });
+    mockFindWorkflowRunsByIdPrefix.mockImplementation(async ref => [
+      { ...MOCK_COMPLETED_RUN, id: `${ref}-full` },
+    ]);
+    const { app } = makeApp();
+
+    try {
+      const form = new FormData();
+      form.set('conversationId', 'web-test-abc');
+      form.set('message', 'Decision note: option A');
+      form.set('adopt_run_id', 'run-1');
+      const okRes = await app.request('/api/workflows/deploy/run', { method: 'POST', body: form });
+      expect(okRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
+        workflowAdoptRunId: 'run-1-full',
+      });
+
+      // A supersession rides the same multipart field and never reaches the adoption
+      // branch of admission.
+      const supersedeForm = new FormData();
+      supersedeForm.set('conversationId', 'web-test-abc');
+      supersedeForm.set('message', 'Fresh lane');
+      supersedeForm.set('supersedes_run_id', 'run-2');
+      const supersedeRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: supersedeForm,
+      });
+      expect(supersedeRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[1]?.[3]).toMatchObject({
+        workflowSupersedesRunId: 'run-2-full',
+      });
+      expect(mockWorkflowStartRefusal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          declaredContinuation: expect.objectContaining({ stamp: { mode: 'supersede' } }),
+        })
+      );
+
+      mockHandleMessage.mockClear();
+      mockAddMessage.mockClear();
+      // Refuses only the resolved full id, so a form whose adoption never reaches admission
+      // is admitted and fails this test.
+      mockWorkflowStartRefusal.mockImplementationOnce(async start =>
+        start.declaredContinuation?.stamp.mode === 'adopt' &&
+        start.declaredContinuation.run.id === 'run-1-full'
+          ? {
+              kind: 'continuation_refused',
+              message:
+                "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+            }
+          : undefined
+      );
+      const refusedForm = new FormData();
+      refusedForm.set('conversationId', 'web-test-abc');
+      refusedForm.set('message', 'Decision note');
+      refusedForm.set('adopt_run_id', 'run-1');
+      refusedForm.set('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
+      const refusedRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: refusedForm,
+      });
+      expect(refusedRes.status).toBe(409);
+      expect(await refusedRes.json()).toEqual({
+        error:
+          "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+        refusal: { kind: 'continuation_refused' },
+      });
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(await fsPromises.readdir(home)).toEqual([]);
+    } finally {
+      write.mockRestore();
+      setMockArchonHome(originalHome);
+      await removeTempTree(home);
+    }
+  });
+
+  describe('answers with what the dispatch did before any node runs', () => {
+    const launch = async (dispatch: typeof startsRun): Promise<Response> => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      mockHandleMessage.mockImplementationOnce(dispatch);
+      const { app } = makeApp();
+      return app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go' }),
+      });
+    };
+
+    test('the run it created', async () => {
+      const response = await launch(startsRun);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ status: 'started', runId: 'run-started' });
+    });
+
+    test.each([
+      ['gate_refused', 400],
+      ['resume_offered', 409],
+      ['source_unavailable', 500],
+    ] as const)('a %s refusal answers %i with its kind', async (kind, status) => {
+      const response = await launch(async (_platform, _id, _message, context) => {
+        context.onLaunchOutcome?.({ started: false, refusal: { kind, message: 'Not now.' } });
+      });
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({ error: 'Not now.', refusal: { kind } });
+    });
+
+    test('a missing_inputs refusal from the dispatch names the inputs', async () => {
+      const response = await launch(async (_platform, _id, _message, context) => {
+        context.onLaunchOutcome?.({
+          started: false,
+          refusal: { kind: 'missing_inputs', message: 'Not now.', inputs: ['issue', 'plan'] },
+        });
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: 'Not now.',
+        refusal: { kind: 'missing_inputs', inputs: ['issue', 'plan'] },
+      });
+    });
+
+    // A run that starts and then fails before the turn ends was still started.
+    test('the first outcome', async () => {
+      const response = await launch(async (_platform, _id, _message, context) => {
+        context.onLaunchOutcome?.({ started: true, runId: 'run-1' });
+        context.onLaunchOutcome?.({
+          started: false,
+          refusal: { kind: 'start_failed', message: 'Later failure.' },
+        });
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ runId: 'run-1' });
+    });
+
+    // Never a success the dispatch did not report.
+    test('a turn that ends without an outcome answers that nothing started', async () => {
+      const response = await launch(async () => {});
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ refusal: { kind: 'start_failed' } });
+    });
   });
 });

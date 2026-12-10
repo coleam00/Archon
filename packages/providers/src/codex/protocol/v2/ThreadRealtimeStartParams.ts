@@ -4,7 +4,6 @@
 import type { CodexResponseHandoffMode } from "../CodexResponseHandoffMode";
 import type { RealtimeConversationVersion } from "../RealtimeConversationVersion";
 import type { RealtimeOutputModality } from "../RealtimeOutputModality";
-import type { RealtimeVoice } from "../RealtimeVoice";
 import type { ThreadRealtimeInitialItem } from "./ThreadRealtimeInitialItem";
 import type { ThreadRealtimeStartTransport } from "./ThreadRealtimeStartTransport";
 
@@ -54,8 +53,7 @@ codexResponseHandoffChannelPrefixes?: { [key in string]?: Array<string> } | null
  */
 model?: string | null,
 /**
- * Selects text or audio output for the realtime session. Transport and voice stay
- * independent so clients can choose how they connect separately from what the model emits.
+ * Selects text or audio output for the realtime session.
  */
 outputModality: RealtimeOutputModality,
 /**
@@ -84,4 +82,4 @@ voiceSessionId?: string | null, transport?: ThreadRealtimeStartTransport | null,
 /**
  * Overrides the configured realtime protocol version for this session only.
  */
-version?: RealtimeConversationVersion | null, voice?: RealtimeVoice | null, };
+version?: RealtimeConversationVersion | null, };

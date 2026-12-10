@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
-import { countedUsage, foldDagUsage } from './dag-usage-fold';
+import { countedUsage, foldUsageHistory } from './dag-usage-fold';
 import { foldDagResumeSnapshot, type DagResumeEvent } from './dag-resume-snapshot';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
@@ -34,7 +34,7 @@ describe('shared usage selection', () => {
   it('observes an unmetered attempt without changing numeric admission', () => {
     const start = started('review', 'codex');
     const failed = finishNodeExecution(start, { status: 'failed', error: 'private-error' }, {});
-    const fold = foldDagUsage([serializeNodeStateRecord(failed)], 'run');
+    const fold = foldUsageHistory([serializeNodeStateRecord(failed)], 'run');
     expect(fold.usageContributions).toHaveLength(1);
     expect(countedUsage(fold)).toEqual({
       costUsd: undefined,
@@ -57,6 +57,39 @@ describe('shared usage selection', () => {
     });
   });
 
+  it('keeps the node kind across a scheduled retry for a later usage-only row', () => {
+    const start = startNodeExecution({
+      runId: 'run',
+      path: 'loop',
+      node: {
+        id: 'loop',
+        kind: 'loop',
+        loop: { prompt: 'Work', until: 'DONE', max_iterations: 2, fresh_context: false },
+      },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    });
+    const interrupted = serializeDeferredNodeUsage(
+      finishNodeExecution(
+        start,
+        { status: 'suspended', point: 'interactive_loop' },
+        { costUsd: 0.1 }
+      )
+    );
+    const fold = foldUsageHistory(
+      [
+        serializeNodeStateRecord(start),
+        { step_name: 'loop', event_type: 'node_retry_scheduled', data: { nodeId: 'loop' } },
+        interrupted,
+      ],
+      'run'
+    );
+    expect(fold.observations.at(-1)).toMatchObject({
+      eventType: 'node_deferred_usage',
+      nodeKind: 'loop',
+    });
+  });
+
   it('keeps no-spend observations outside the consumed numeric ledger', () => {
     const start = started('not-called');
     const failed = finishNodeExecution(
@@ -64,7 +97,7 @@ describe('shared usage selection', () => {
       { status: 'failed', error: 'configuration' },
       { providerNotCalled: true }
     );
-    const fold = foldDagUsage([serializeNodeStateRecord(failed)], 'run');
+    const fold = foldUsageHistory([serializeNodeStateRecord(failed)], 'run');
     expect(fold.usageContributions).toEqual([]);
     expect(fold.observations[0].measurement).toEqual({
       tokens: { source: 'unavailable', reason: 'not_applicable' },
@@ -94,7 +127,7 @@ describe('shared usage selection', () => {
       event_type: 'node_skipped_prior_success',
       data: { type: 'agent', cost_usd: 900, tokens: { input: 900, output: 900 } },
     };
-    const fold = foldDagUsage([failed, failed, completed, replay], 'run');
+    const fold = foldUsageHistory([failed, failed, completed, replay], 'run');
     expect(countedUsage(fold)).toEqual({
       costUsd: 0.5,
       tokens: { input: 8, output: 4 },
@@ -115,7 +148,7 @@ describe('shared usage selection', () => {
       event_type: 'node_completed',
       data: { type: 'agent', provider: 'claude', cost_usd: costUsd, tokens: { input, output: 1 } },
     });
-    const fold = foldDagUsage(
+    const fold = foldUsageHistory(
       [
         leaf('fan__item__nested__item__leaf', 0.25, 2),
         {
@@ -166,7 +199,7 @@ describe('shared usage selection', () => {
       event_type: 'node_failed',
       data: { type: 'workflow', cost_usd: costUsd, child_usage: [{ childRunId, costUsd }] },
     });
-    const fold = foldDagUsage(
+    const fold = foldUsageHistory(
       [
         row('sub', 'old-child', 0.25),
         row('sub', 'new-child', 0.5),
@@ -204,7 +237,7 @@ describe('shared usage selection', () => {
         { costUsd: 0.5, tokens: { input: 3, output: 2 } }
       )
     );
-    const fold = foldDagUsage([serializeNodeStateRecord(failed), deferred], 'run');
+    const fold = foldUsageHistory([serializeNodeStateRecord(failed), deferred], 'run');
     expect(countedUsage(fold)).toEqual({
       costUsd: 0.5,
       tokens: { input: 3, output: 2 },
@@ -249,7 +282,7 @@ describe('shared usage selection', () => {
         sessionId: 'private-new-session',
       }
     );
-    const fold = foldDagUsage([serializeNodeStateRecord(record)], 'run');
+    const fold = foldUsageHistory([serializeNodeStateRecord(record)], 'run');
     const json = JSON.stringify(fold.observations);
     for (const marker of [
       'private-prompt',
@@ -283,7 +316,7 @@ describe('shared usage selection', () => {
         },
       },
     ];
-    const pure = countedUsage(foldDagUsage(rows, 'run'));
+    const pure = countedUsage(foldUsageHistory(rows, 'run'));
     expect(pure.costUsd).toBe(0.25);
     expect(pure.tokens).toEqual({ input: 2, output: 1 });
     const snapshot = await foldDagResumeSnapshot(rows, 'run');
@@ -294,7 +327,57 @@ describe('shared usage selection', () => {
     expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('private-output');
   });
 
-  it('skips a node row whose data is not JSON, as the resume snapshot does', async () => {
+  it('drops and warns about a negative node cost', () => {
+    const before = loggedWarnings.length;
+    const fold = foldUsageHistory(
+      [
+        {
+          step_name: 'build',
+          event_type: 'node_completed',
+          data: { type: 'agent', cost_usd: -0.5, tokens: { input: 2, output: 1 } },
+        },
+      ],
+      'run'
+    );
+    expect(countedUsage(fold).costUsd).toBeUndefined();
+    expect(loggedWarnings.slice(before)).toEqual([
+      expect.objectContaining({ stepName: 'build', costType: 'number' }),
+    ]);
+  });
+
+  it.each([
+    { saved: -0.5, baseline: { source: 'unavailable', reason: 'invalid' } },
+    { saved: 0, baseline: { source: 'provider', value: 0 } },
+    { saved: 0.1, baseline: { source: 'provider', value: 0.1 } },
+  ])(
+    'restores a saved loop cost of $saved as a baseline only when it counts',
+    ({ saved, baseline }) => {
+      const failed = finishNodeExecution(
+        startNodeExecution({
+          runId: 'run',
+          path: 'loop',
+          node: {
+            id: 'loop',
+            kind: 'loop',
+            loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+          },
+          invocation: newNodeInvocation(),
+          provider: 'claude',
+        }),
+        { status: 'failed', error: 'private-error', failureKind: 'config' },
+        { costUsd: 0.25 }
+      );
+      // An older writer stored any finite cost.
+      const stored = {
+        ...failed,
+        spend: { ...failed.spend, costUsd: { source: 'provider' as const, value: saved } },
+      };
+      const fold = foldUsageHistory([serializeNodeStateRecord(stored)], 'run');
+      expect(fold.usageContributions[0].loopBaseline?.spend.costUsd).toEqual(baseline);
+    }
+  );
+
+  it('marks cost partial and names the node for an unreadable usage row of either kind', async () => {
     const measured = serializeNodeStateRecord(
       finishNodeExecution(
         startNodeExecution({
@@ -312,32 +395,39 @@ describe('shared usage selection', () => {
         { costUsd: 0.25, tokens: { input: 4, output: 2 } }
       )
     );
-    // Malformed JSON that carries text a user wrote; a JSON.parse error message quotes it.
-    const unreadable = { ...measured, data: '{"output":"PRIVATE_OUTPUT' };
-    const before = loggedWarnings.length;
-    const fold = foldDagUsage([unreadable, measured], 'run');
-    expect(countedUsage(fold)).toMatchObject({ costUsd: 0.25 });
-    expect(fold.observations).toHaveLength(1);
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ errorName: 'SyntaxError', stepName: 'build' });
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_OUTPUT');
-    expect(warnings[0]).not.toHaveProperty('err');
+    // Text a user wrote: malformed JSON, whose parse error quotes it, and a JSON string literal,
+    // which is not a record and must not be parsed a second time.
+    const cases = [
+      { data: '{"output":"PRIVATE_OUTPUT', errorName: 'SyntaxError' },
+      { data: JSON.stringify('{"output":"PRIVATE_OUTPUT'), errorName: 'TypeError' },
+    ];
+    for (const eventType of ['node_completed', 'node_deferred_usage']) {
+      for (const { data, errorName } of cases) {
+        const unreadable = { step_name: 'review', event_type: eventType, data };
+        const before = loggedWarnings.length;
+        const fold = foldUsageHistory([measured, unreadable], 'run');
+        expect(countedUsage(fold)).toMatchObject({ costUsd: 0.25, costPartial: true });
+        expect(fold.unreadable).toEqual([{ path: 'review' }]);
+        const warnings = loggedWarnings.slice(before);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatchObject({ errorName, path: 'review' });
+        expect(warnings[0]).not.toHaveProperty('err');
+        expect(JSON.stringify(warnings)).not.toContain('PRIVATE_OUTPUT');
+      }
+    }
   });
 
-  it('does not weaken strict malformed execution handling', async () => {
+  it('marks a completion that fails its record check unreadable, while resume still refuses it', async () => {
     const row: DagResumeEvent = {
       step_name: 'build',
       event_type: 'node_completed',
       data: { spend: {} },
     };
-    expect(() => foldDagUsage([row], 'run')).toThrow();
-    await expect(foldDagResumeSnapshot([row], 'run')).rejects.toThrow();
-    expect(() =>
-      foldDagUsage([{ ...row, event_type: 'node_deferred_usage', data: '{' }], 'run')
-    ).toThrow();
-    await expect(
-      foldDagResumeSnapshot([{ ...row, event_type: 'node_deferred_usage', data: '{' }], 'run')
-    ).rejects.toThrow();
+    const fold = foldUsageHistory([row], 'run');
+    expect(fold.unreadable).toEqual([{ path: 'build' }]);
+    expect(countedUsage(fold).costPartial).toBe(true);
+    await expect(foldDagResumeSnapshot([row], 'run')).rejects.toThrow(
+      'Invalid node execution record'
+    );
   });
 });

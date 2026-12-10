@@ -218,6 +218,7 @@ async function offerGhAuthLogin(): Promise<void> {
   });
   if (isCancel(runGhLogin) || !runGhLogin) return;
   // spawnSync with inherited stdio so the OAuth prompt reaches the terminal.
+  // windows-hide-exempt: the OAuth prompt is meant to be visible in the operator's terminal.
   const ghLoginResult = spawnSync('gh', ['auth', 'login'], { stdio: 'inherit' });
   if (ghLoginResult.error) {
     log.warning(
@@ -379,7 +380,7 @@ export function assertEffectiveGitHubAuth(
     throw new Error(
       mode.kind === 'conflict'
         ? mode.message
-        : 'Effective GitHub configuration does not activate PAT mode. Check GITHUB_TOKEN and WEBHOOK_SECRET in the environment and both Archon env files.'
+        : `Effective GitHub configuration does not activate PAT mode. Check ${GITHUB_PAT_KEYS.join(' or ')} and WEBHOOK_SECRET in the environment and both Archon env files.`
     );
   }
   if (

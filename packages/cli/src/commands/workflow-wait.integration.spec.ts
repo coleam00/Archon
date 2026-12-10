@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { isRunOwnerAnswering, requestRunLiveOwnerStop } from '@archon/core/services/run-live-owner';
+import { probeRunOwner, requestRunLiveOwnerStop } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 import { signalWorkflowWait } from '@archon/core/db/workflows';
 import { captureCommand, captureWorkflowCommand } from '../test-support/command';
@@ -638,7 +638,7 @@ describe('archon workflow wait against a detached run', () => {
         );
         await waitFor(
           'the paused owner to release its execution endpoint',
-          async () => ((await isRunOwnerAnswering(runId)) ? undefined : true),
+          async () => ((await probeRunOwner(runId)) === 'answers' ? undefined : true),
           10_000
         );
         expect(existsSync(exitPath)).toBe(false);

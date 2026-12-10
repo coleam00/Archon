@@ -1,6 +1,5 @@
 /**
- * Connected workflow builder route (PR-3). Replaces the fixture-backed
- * `BuilderRoute`: it resolves a `:name` param + the selected project (`cwd`),
+ * Connected workflow builder route: it resolves a `:name` param + the selected project (`cwd`),
  * loads a real workflow via the `loadWorkflow` skill verb, renders the
  * controlled `BuilderPage`, and persists edits through `saveWorkflow` with full
  * create / rename / delete. Bundled workflows open read-only and Save-as writes
@@ -11,7 +10,7 @@
  * unavailable. We use `beforeunload` (reload/close) plus a
  * `confirmIfDirty` wrapper around this header's OWN navigation controls. The
  * browser Back button and `ProjectRail` clicks are NOT intercepted — a known
- * limitation; a data-router migration is out of scope for PR-3.
+ * limitation until the app moves to a data router.
  *
  * House rules: no `console.*`; all failures surface as `Issue[]` in the panel.
  */
@@ -21,6 +20,7 @@ import { useBuilderProject, useProjectSearchParam } from './connect/use-builder-
 import { useBuilderLoad, type BuilderNavState } from './connect/use-builder-load';
 import { useBuilderEditor } from './connect/use-builder-editor';
 import { useBuilderActions } from './connect/use-builder-actions';
+import { useLiveValidation } from './connect/use-live-validation';
 import { BuilderHeader } from './connect/BuilderHeader';
 import { BuilderBody } from './connect/BuilderBody';
 
@@ -44,6 +44,11 @@ export function BuilderConnected(): ReactElement {
     notices: navState?.notices,
   });
   const { confirmIfDirty, readOnly } = editor;
+  const liveIssues = useLiveValidation(editor.currentWorkflow, cwd, name);
+  const issues = useMemo(
+    () => [...editor.extraIssues, ...liveIssues],
+    [editor.extraIssues, liveIssues]
+  );
 
   const projectQuery = `?project=${encodeURIComponent(projectId ?? '')}`;
   const { doSave, doDelete, doRename, doNew } = useBuilderActions({
@@ -164,7 +169,7 @@ export function BuilderConnected(): ReactElement {
           imported={imported}
           currentWorkflow={editor.currentWorkflow}
           editorKey={editorKey}
-          extraIssues={editor.extraIssues}
+          issues={issues}
           onChange={editor.handleChange}
           onNew={onNew}
           onCreateFirst={doNew}

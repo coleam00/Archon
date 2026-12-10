@@ -12,6 +12,7 @@ import { describe, it, expect } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { validateDagStructure } from './dag-structure';
+import { commandBodies } from '../test-utils';
 
 describe('DAG output ref validation', () => {
   // One keyword is enough here: output-ref.test.ts proves the contract each composition
@@ -782,7 +783,7 @@ nodes:
 ${nodes}`;
   const check = (yaml: string, contents: Record<string, string | null>) =>
     validateDagStructure(parseWorkflowYaml(yaml).workflow.nodes, {
-      commandContents: new Map(Object.entries(contents)),
+      commandContents: commandBodies(Object.entries(contents)),
     });
   const loopBody = (bodyNodes: string) =>
     body(`  - id: rounds
@@ -893,10 +894,13 @@ ${bodyNodes}`);
       expect(result.workflows.map(w => w.workflow.name)).toEqual(['missing']);
     });
 
-    it('names a packaged command by its file in the pack', async () => {
-      const flow = join(root(), '.archon', 'workflows', 'demo', 'check');
-      await mkdir(join(flow, 'commands'), { recursive: true });
-      await writeFile(join(flow, 'commands', 'hello.md'), 'Prior: $nosuch.output');
+    it.each(['check', '.shared'])('names the resolved packaged command in %s', async folder => {
+      const pack = join(root(), '.archon', 'workflows', 'demo');
+      const flow = join(pack, 'check');
+      const commands = join(pack, folder, 'commands');
+      await mkdir(flow, { recursive: true });
+      await mkdir(commands, { recursive: true });
+      await writeFile(join(commands, 'hello.md'), 'Prior: $nosuch.output');
       await writeFile(
         join(flow, 'check.yaml'),
         'name: check\ndescription: Packaged.\nnodes:\n  - id: b\n    command: hello\n'
@@ -904,9 +908,59 @@ ${bodyNodes}`);
       const result = await discoverWorkflows(root(), { loadDefaults: false });
       expect(result.errors.map(e => e.error)).toContainEqual(
         expect.stringContaining(
-          "Node 'b' field 'command demo/check/commands/hello.md' references unknown node '$nosuch.output'"
+          `Node 'b' field 'command demo/${folder}/commands/hello.md' references unknown node '$nosuch.output'`
         )
       );
     });
+  });
+});
+
+describe('when: a reference-shaped quoted literal is a literal', () => {
+  const root = useTempWorkflowRoot();
+  const gated = (when: string) => `name: literal-ref
+description: Compares a field to a literal that looks like a reference
+nodes:
+  - id: a
+    bash: echo '{"status":"x"}'
+    output_format:
+      type: object
+      properties: { status: { type: string } }
+      required: [status]
+  - id: b
+    bash: echo b
+    depends_on: [a]
+    when: "${when}"
+`;
+
+  it.each([
+    "$a.output.status == '$ghost.x'",
+    "$a.output.status == '$ghost.output'",
+    "$a.output.status == '$ghost.output.x' || $a.status == '$LOOP_PREV.ghost.output'",
+  ])('loads %s', when => {
+    parseWorkflowYaml(gated(when));
+  });
+
+  it('still refuses an unknown node on the left-hand side', () => {
+    expectRejected(gated("$ghost.output.status == '$a.x'"), ["field 'when'", '$ghost']);
+  });
+
+  it('keeps the literal when the block is included', async () => {
+    const result = await discoverFiles(root(), {
+      'block.yaml': gated("$a.output.status == '$a.status' && $a.status != 'done'").replace(
+        'name: literal-ref',
+        'name: block'
+      ),
+      'parent.yaml': `name: parent
+description: includes the block
+nodes:
+  - id: inc
+    include: block
+`,
+    });
+    expect(result.errors).toEqual([]);
+    const b = result.workflows
+      .find(w => w.workflow.name === 'parent')
+      ?.workflow.nodes.find(n => n.id === 'inc__b');
+    expect(b?.when).toBe("$inc__a.output.status == '$a.status' && $inc__a.status != 'done'");
   });
 });

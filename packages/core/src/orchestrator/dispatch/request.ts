@@ -1,7 +1,4 @@
-import {
-  CONTINUATION_MODES,
-  continuationInheritsEstate,
-} from '@archon/workflows/schemas/workflow-run';
+import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import * as sqlWorkflow from '@archon/core/db/workflows';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
@@ -10,12 +7,18 @@ import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowDb from '../../db/workflows';
 import { RunActionForbiddenError } from '../../operations/run-authorization';
-import { resolveWorkflowAdoption, WorkflowAdoptionError } from '../../operations/workflow-adoption';
+import {
+  assertAdoptionWorktreePolicy,
+  resolveWorkflowAdoption,
+  WorkflowAdoptionError,
+} from '../../operations/workflow-adoption';
+import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 import type { WorkflowRequest } from '../../types';
 import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
 import { createSqlWorkflowOperations } from '../../workflows/sql-host';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
+import { refuseStart } from '../../operations/workflow/launch-outcome';
 import { buildAmbiguousContinuationPrompt } from './resume-prompt';
 import type { DispatchAdoption, DispatchScope } from './scope';
 
@@ -24,20 +27,22 @@ export async function resolveRequestedWorkflow(
   scope: DispatchScope,
   request: WorkflowRequest
 ): Promise<ResolvedWorkflow | undefined> {
-  const { platform, conversationId, runCwd } = scope;
+  const { platform, runCwd } = scope;
   if (request.kind === 'resume') {
     if (!request.run.working_path) {
       getLog().warn({ runId: request.run.id }, 'orchestrator.resume_missing_working_path');
-      await platform.sendMessage(
-        conversationId,
+      await refuseStart(
+        scope,
+        'continuation_refused',
         `Cannot resume ${request.run.id}: missing working path.`
       );
       return undefined;
     }
     const resolved = await resolveRunWorkflow(createWorkflowDeps(), request.run, runCwd, platform);
     if (!resolved.ok) {
-      await platform.sendMessage(
-        conversationId,
+      await refuseStart(
+        scope,
+        'continuation_refused',
         `Cannot continue run \`${request.run.id}\`: ${resolved.message}` +
           (resolved.resumeHint ? ` ${resolved.resumeHint}` : '')
       );
@@ -62,7 +67,6 @@ export async function resolveDispatchAdoption(
       ? await resolveWorkflowAdoption({
           deps: {
             getRun: sqlWorkflow.getWorkflowRun,
-            getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
             findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
           },
           adoptedRunId: declaredContinuation.run.id,
@@ -71,21 +75,7 @@ export async function resolveDispatchAdoption(
           codebaseKind: codebase.kind,
         })
       : undefined;
-
-  // A lane other than in-place inherits a worktree or branch estate; a workflow
-  // that opted out of worktrees runs in the parent checkout and has nothing to
-  // inherit, so honoring the adoption would mean silently dropping the lane.
-  if (
-    adoption !== undefined &&
-    adoption.lane.kind !== 'in-place' &&
-    workflow.worktree?.enabled === false
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${adoption.adoptedRun.id}': workflow '${workflow.name}' disables ` +
-        'worktrees, so there is no worktree or branch estate to inherit. ' +
-        'Drop the adoption or run a worktree-isolated workflow.'
-    );
-  }
+  if (adoption) assertAdoptionWorktreePolicy(adoption, workflow);
   return adoption;
 }
 
@@ -105,7 +95,7 @@ export async function detectContinuation(
   request: WorkflowRequest,
   workflow: ResolvedWorkflow
 ): Promise<Continuation | undefined> {
-  const { platform, conversationId, actor, declaredContinuation } = scope;
+  const { platform, actor, declaredContinuation } = scope;
   // Resume detection, hoisted above the signature gate ON PURPOSE (#2554).
   //
   // This function continues an existing run in TWO ways: an explicit
@@ -126,6 +116,10 @@ export async function detectContinuation(
   // worktree, no clone, no AI — so it is safe to do before gating. Its inputs
   // (`conversation.id`, `codebase.id`) are parameters and nothing in the dispatch mutates them.
   const read = await readContinuation(scope, request, workflow);
+  // Checked before any candidate is listed or resumed, so a declared start never touches
+  // the conversation's other runs.
+  const conflict = declaredContinuationConflict(read, declaredContinuation);
+  if (conflict) throw new WorkflowAdoptionError(conflict);
   if (read.kind === 'ambiguous') {
     getLog().info(
       {
@@ -135,13 +129,21 @@ export async function detectContinuation(
       },
       'orchestrator.continuation_ambiguous'
     );
-    await platform.sendMessage(
-      conversationId,
+    await refuseStart(
+      scope,
+      'continuation_refused',
       buildAmbiguousContinuationPrompt(platform, workflow.name, read.candidates, scope.userMessage)
     );
     return undefined;
   }
   const { explicitResumeRequested, willContinueExistingRun } = read;
+  // Past the conflict check, a declared start continues nothing: it is a fresh run. The one
+  // run it would not continue (a failed or operator-paused run) is dropped here, so the
+  // dispatch neither offers the resume / abandon / force menu, which would drop the
+  // declaration, nor resumes that run (#6691).
+  if (declaredContinuation) {
+    return { resumableRun: null, explicitResumeRequested, willContinueExistingRun: false };
+  }
   let resumableRun = read.resumableRun;
 
   if (willContinueExistingRun && resumableRun) {
@@ -150,38 +152,40 @@ export async function detectContinuation(
       resumableRun = await createSqlWorkflowOperations().resumeWorkflow(resumableRun.id, actor);
     } catch (error) {
       if (!(error instanceof RunActionForbiddenError)) throw error;
-      await platform.sendMessage(conversationId, error.message);
+      await refuseStart(scope, 'continuation_refused', error.message);
       return undefined;
     }
   }
-
-  // Adoption and continuation are mutually exclusive: both decide where the run
-  // executes and which estate it inherits, and every continuation path forwards
-  // only the resume context — an adopted id would be validated above and then silently
-  // dropped. Refuse the combination up front, mirroring the CLI's adopt/resume guard.
-  if (
-    declaredContinuation?.stamp.mode === CONTINUATION_MODES.adopt &&
-    willContinueExistingRun &&
-    resumableRun
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${declaredContinuation.run.id}': this conversation already continues ` +
-        `run '${resumableRun.id}' (${resumableRun.status}). Resume or abandon that run ` +
-        'first, or declare the adoption from a conversation with no open run.'
-    );
-  }
-  if (
-    declaredContinuation?.stamp.mode === CONTINUATION_MODES.supersede &&
-    willContinueExistingRun &&
-    resumableRun
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot supersede run '${declaredContinuation.run.id}': this conversation already continues ` +
-        `run '${resumableRun.id}' (${resumableRun.status}). Resume or abandon that run ` +
-        'first, or declare the supersede from a conversation with no open run.'
-    );
-  }
   return { resumableRun, explicitResumeRequested, willContinueExistingRun };
+}
+
+/**
+ * Why a start that declares another run's continuation cannot go ahead in this conversation,
+ * or `undefined` when it can or declares none. Adopt and supersede start a fresh run, and
+ * every continuation path forwards only its resume context, so a declaration beside a run the
+ * dispatch would continue, or beside several it would list, would be dropped. Read-only: the
+ * run route asks before it writes anything, and the dispatch asks again before it lists or
+ * resumes a run.
+ */
+export function declaredContinuationConflict(
+  read: ContinuationRead,
+  declared: ResolvedRunContinuation | undefined
+): string | undefined {
+  if (declared === undefined) return undefined;
+  const { mode } = declared.stamp;
+  const refusal = `Cannot ${mode} run '${declared.run.id}': this conversation`;
+  if (read.kind === 'ambiguous') {
+    const open = read.candidates.map(run => `'${run.id}' (${run.status})`).join(', ');
+    return (
+      `${refusal} has several open runs of this workflow: ${open}. Abandon them first, ` +
+      `or declare the ${mode} from a conversation with no open run.`
+    );
+  }
+  if (!read.willContinueExistingRun || !read.resumableRun) return undefined;
+  return (
+    `${refusal} already continues run '${read.resumableRun.id}' (${read.resumableRun.status}). ` +
+    `Resume or abandon that run first, or declare the ${mode} from a conversation with no open run.`
+  );
 }
 
 /**

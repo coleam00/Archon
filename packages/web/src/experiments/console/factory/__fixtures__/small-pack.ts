@@ -77,7 +77,7 @@ function stage(
           ],
     nodes: nodes.map(([id, label]) => ({
       id,
-      kind: 'agent',
+      kind: 'prompt',
       dependsOn: [],
       loopGroup: null,
       blocks: [],
@@ -403,4 +403,5 @@ export const smallGraph: PackGraph = {
   arrows: ARROWS,
   fanOutBlocks: [],
   discoveryErrors: [],
+  unreadTriggerFiles: [],
 };

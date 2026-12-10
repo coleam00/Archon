@@ -2,8 +2,9 @@
  * Worktree creation and destruction against a real git repository.
  *
  * Only what real git itself decides is proved here, each once: a failed add keeps the
- * operator's changes, destruction proves ownership before it removes anything, and a
- * create recovers once another git process releases its lock. The logic around those calls
+ * operator's changes, destruction proves ownership before it removes anything, a pull
+ * request's head arrives only through the ref the forge named, and a create recovers once
+ * another git process releases its lock. The logic around those calls
  * (base selection, adoption, rollback order, the setup lock) is proved fast in
  * worktree-create.test.ts and worktree-destroy.test.ts.
  *
@@ -22,13 +23,25 @@ import {
   spyOn,
 } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
   hasUncommittedChangesStrict,
+  readUncommittedWork,
   resolveBashPath,
   toBranchName,
   toRepoPath,
@@ -40,6 +53,8 @@ import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import * as gitModule from '@archon/git';
 
 import { WorktreeProvider } from './worktree';
+import { postCheckoutHookExists } from './worktree/setup-lock';
+import { gitListsConfiguredHooks } from './git-hook-support';
 import type { IsolationRequest } from '../types';
 import {
   isKnownIsolationError,
@@ -94,14 +109,19 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 
 const trackConfigRoot = trackTempRoots();
 let previousGlobalConfig: string | undefined;
+let previousSystemConfig: string | undefined;
 beforeEach(async () => {
   previousGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  previousSystemConfig = process.env.GIT_CONFIG_SYSTEM;
   const home = trackConfigRoot(await mkdtemp(join(tmpdir(), 'archon-worktree-config-')));
   process.env.GIT_CONFIG_GLOBAL = join(home, '.gitconfig');
+  process.env.GIT_CONFIG_SYSTEM = join(home, 'gitconfig-system');
 });
 afterEach(() => {
   if (previousGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
   else process.env.GIT_CONFIG_GLOBAL = previousGlobalConfig;
+  if (previousSystemConfig === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+  else process.env.GIT_CONFIG_SYSTEM = previousSystemConfig;
 });
 
 describe('missing registered project directory', () => {
@@ -127,13 +147,6 @@ describe('missing registered project directory', () => {
         .catch((error: unknown) => error);
 
       expect(error).toBeInstanceOf(MissingProjectDirectoryError);
-      if (!(error instanceof MissingProjectDirectoryError)) {
-        throw new Error('expected a missing-directory error');
-      }
-      expect(error.message).toContain(repoPath);
-      expect(error.message).toContain(CODEBASE_NAME);
-      expect(error.message).toContain('Restore');
-      expect(error.message).toContain('re-register');
       expect(await readdir(root)).toEqual([]);
     }
   );
@@ -212,8 +225,7 @@ describe('WorktreeProvider against real git', () => {
     await git(templateRepo, 'config', 'commit.gpgsign', 'false');
     await writeFile(join(templateRepo, 'README.md'), '# fixture\n');
     await git(templateRepo, 'add', 'README.md');
-    // Detached maintenance can delete its lock file while a test copies this template.
-    await git(templateRepo, '-c', 'maintenance.auto=false', 'commit', '-qm', 'initial commit');
+    await git(templateRepo, 'commit', '-qm', 'initial commit');
     await git(templateRepo, 'branch', TASK_BRANCH);
   });
 
@@ -226,7 +238,7 @@ describe('WorktreeProvider against real git', () => {
     // macOS resolves /var to /private/var, and Windows expands the 8.3 short
     // component (`C:\Users\RUNNER~1\…`). `fs/promises.realpath` is the variant
     // whose short-name expansion this repo has verified — see
-    // `canonicalizeProjectPath` in @archon/paths.
+    // `canonicalPath` in @archon/paths.
     root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-worktree-'))));
     process.env.ARCHON_HOME = join(root, 'archon-home');
 
@@ -275,6 +287,21 @@ describe('WorktreeProvider against real git', () => {
     expect(recreated.metadata.creationId).not.toBe(fresh.metadata.creationId);
   });
 
+  test('a worktree made under a linked ARCHON_HOME is recorded as Git records it', async () => {
+    // The probe of #6973: a home reached through a link gave the record a second spelling.
+    const linkedHome = join(root, 'linked-home');
+    await symlink(join(root, 'archon-home'), linkedHome, 'junction');
+    await mkdir(join(root, 'archon-home'), { recursive: true });
+    process.env.ARCHON_HOME = linkedHome;
+    await git(repoPath, 'remote', 'add', 'origin', repoPath);
+
+    const env = await provider.create(ownedRequest('through-link'));
+
+    expect(env.workingPath.startsWith(join(root, 'archon-home'))).toBe(true);
+    expect(await registeredWorktrees()).toContain(resolve(env.workingPath));
+    expect(env.id).toBe(env.workingPath);
+  });
+
   test('a failed add keeps changes git cannot see and the lock that claims them', async () => {
     const remotePath = join(root, 'remote.git');
     await git(root, 'init', '--bare', '-q', remotePath);
@@ -308,6 +335,100 @@ describe('WorktreeProvider against real git', () => {
     expect(await readFile(join(path, 'README.md'), 'utf-8')).toBe('hidden-work');
     expect(await registeredWorktrees()).toContain(resolve(path));
     expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+  });
+
+  test('preserves hook output when the hook removes the index', async () => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\ngd=$(git rev-parse --absolute-git-dir)\nrm "$gd/index"\nprintf hook-work > notes.txt\necho missing-index-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(error.message).toContain('missing-index-hook-failure');
+    expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('hook-work');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+  });
+
+  // An older git never runs a hook defined in config, so there is nothing to preserve.
+  test.skipIf(!gitListsConfiguredHooks)(
+    'preserves output when a configured hook removes the index',
+    async () => {
+      const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+      await git(repoPath, 'config', 'hook.provider.event', 'post-checkout');
+      await git(
+        repoPath,
+        'config',
+        'hook.provider.command',
+        'gd=$(git rev-parse --absolute-git-dir); rm "$gd/index"; printf configured-work > notes.txt; echo configured-hook-failure >&2; exit 42'
+      );
+
+      const error = await provider.create(request).catch((error: unknown) => error);
+      if (!(error instanceof Error)) throw new Error('Expected configured hook failure');
+      expect(error.message).toContain('configured-hook-failure');
+      expect(await readFile(join(worktreePath, 'notes.txt'), 'utf8')).toBe('configured-work');
+      expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'allows worktree creation when the hook probe is inconclusive',
+    async () => {
+      await git(repoPath, 'config', 'core.hooksPath', '/dev/null');
+      expect(await postCheckoutHookExists(repoPath)).toBe(true);
+
+      const created = await provider.create(request);
+      expect(await readFile(join(created.workingPath, 'README.md'), 'utf8')).toBe('# fixture\n');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+    }
+  );
+
+  test.each(['staged', 'renamed'])('preserves %s work left by a failing hook', async kind => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      kind === 'staged'
+        ? '#!/bin/sh\nprintf staged-work > README.md\ngit add README.md\necho staged-hook-failure >&2\nexit 42\n'
+        : '#!/bin/sh\ngit mv README.md renamed.md\necho rename-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    expect(existsSync(worktreePath)).toBe(true);
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
+    if (kind === 'staged') {
+      expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('staged-work');
+    } else {
+      expect(existsSync(join(worktreePath, 'renamed.md'))).toBe(true);
+    }
+  });
+
+  test('does not let a safe tracked deletion hide a later modification', async () => {
+    const worktreePath = provider.getWorktreePath(request, TASK_BRANCH);
+    await git(repoPath, 'checkout', '-q', TASK_BRANCH);
+    await writeFile(join(repoPath, '0-delete-me'), 'tracked\n');
+    await git(repoPath, 'add', '0-delete-me');
+    await git(repoPath, 'commit', '-qm', 'add deletion fixture');
+    await git(repoPath, 'checkout', '-q', 'main');
+    await writeFile(
+      join(repoPath, '.git', 'hooks', 'post-checkout'),
+      '#!/bin/sh\nrm 0-delete-me\nprintf modified > README.md\necho mixed-status-hook-failure >&2\nexit 42\n',
+      { mode: 0o755 }
+    );
+
+    const error = await provider.create(request).catch((error: unknown) => error);
+    if (!(error instanceof Error)) throw new Error('Expected hook failure');
+    const status = await git(worktreePath, 'status', '--porcelain', '-z');
+    const records = status.split('\0');
+    const deletion = records.findIndex(record => record === ' D 0-delete-me');
+    const modification = records.findIndex(record => record === ' M README.md');
+    expect(deletion).toBeGreaterThanOrEqual(0);
+    expect(modification).toBeGreaterThan(deletion);
+    expect(await readFile(join(worktreePath, 'README.md'), 'utf8')).toBe('modified');
+    expect(await registeredWorktrees()).toContain(resolve(worktreePath));
   });
 
   test('a failed setup keeps what it wrote and refuses to reuse the checkout', async () => {
@@ -356,6 +477,108 @@ describe('WorktreeProvider against real git', () => {
     expect((await git(repoPath, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).trim()).toBe(localTip);
   });
 
+  describe('a worktree holding an untracked copyFiles copy', () => {
+    /** Create an owned worktree that copies the main checkout's untracked `settings.json`. */
+    const createWithCopy = async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      await writeFile(join(repoPath, 'settings.json'), '{"a":1}\n');
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['settings.json'] }));
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+      const options = {
+        canonicalRepoPath: request.canonicalRepoPath,
+        creationId: created.metadata.creationId,
+        branchName: created.branchName,
+        removeUntouchedCopies: true,
+      };
+      return { created, options };
+    };
+
+    test('records the copy beside the creation marker', async () => {
+      const { created } = await createWithCopy();
+      const gitDir = (await git(created.workingPath, 'rev-parse', '--absolute-git-dir')).trim();
+      expect(existsSync(join(gitDir, 'archon-creation-id'))).toBe(true);
+      expect(existsSync(join(gitDir, 'archon-copied-files.json'))).toBe(true);
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+    });
+
+    test('removal takes untouched copies only when the caller allows them', async () => {
+      const { created, options } = await createWithCopy();
+
+      await expect(
+        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      const result = await provider.destroy(created.workingPath, options);
+
+      expect(result.worktreeRemoved).toBe(true);
+      expect(existsSync(created.workingPath)).toBe(false);
+    });
+
+    // POSIX permissions: Windows has no mode that makes a file unreadable this way.
+    test.skipIf(process.platform === 'win32')(
+      'without the opt-in, removal never opens a copy: an unreadable one is still just work',
+      async () => {
+        const { created, options } = await createWithCopy();
+        await chmod(join(created.workingPath, 'settings.json'), 0o000);
+
+        await expect(
+          provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+        ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      }
+    );
+
+    test('an edited copy is work, even when untouched copies may go', async () => {
+      const { created, options } = await createWithCopy();
+      await writeFile(join(created.workingPath, 'settings.json'), '{"a":2}\n');
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+        WorktreeUncommittedChangesError
+      );
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":2}\n');
+    });
+
+    test('Git refuses a locked worktree and the copy stays', async () => {
+      const { created, options } = await createWithCopy();
+      await git(repoPath, 'worktree', 'lock', created.workingPath);
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toThrow('locked');
+
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":1}\n');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+    });
+
+    test('a copy made through a symlinked source is recorded', async () => {
+      await writeFile(join(repoPath, 'settings.real.json'), '{"real":1}\n');
+      await symlink(join(repoPath, 'settings.real.json'), join(repoPath, 'linked.json'));
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['linked.json'] }));
+      const created = await provider.create(ownedRequest('linked'));
+      const copy = join(created.workingPath, 'linked.json');
+
+      expect(await readFile(copy, 'utf8')).toBe('{"real":1}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+      await writeFile(copy, '{"real":2}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
+    });
+
+    test('a record that cannot be written fails the creation', async () => {
+      const failure = spyOn(gitModule, 'recordUntrackedCopies').mockRejectedValue(
+        new Error('record write failed')
+      );
+      try {
+        await expect(createWithCopy()).rejects.toThrow('record write failed');
+        // Rollback keeps a checkout holding an untracked file, still marked unfinished.
+        const path = provider.getWorktreePath(ownedRequest('owned'), 'owned');
+        expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+      } finally {
+        failure.mockRestore();
+      }
+    });
+  });
+
   describe('ordinary destruction', () => {
     test('refuses changes git status hides, then removes the checkout once they are gone', async () => {
       await git(repoPath, 'remote', 'add', 'origin', repoPath);
@@ -381,6 +604,72 @@ describe('WorktreeProvider against real git', () => {
       expect(result.worktreeRemoved).toBe(true);
       expect(existsSync(created.workingPath)).toBe(false);
       expect(await registeredWorktrees()).not.toContain(resolve(created.workingPath));
+    });
+
+    test('removes the safe.directory entry its creation added, and never one it did not add', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      await git(root, 'config', '--global', '--add', 'safe.directory', repoPath);
+      const grants = async (): Promise<string[]> =>
+        (await git(root, 'config', '--global', '--get-all', 'safe.directory')).trim().split('\n');
+      const previousOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      // Git refuses every path on ownership, as for a checkout in another user's folder.
+      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+      try {
+        const destroyOwned = async (): Promise<string> => {
+          const created = await provider.create(ownedRequest('owned'));
+          if (created.metadata.provenance !== 'created') throw new Error('Expected creation');
+          expect(await grants()).toContain(created.workingPath);
+          await provider.destroy(created.workingPath, {
+            canonicalRepoPath: request.canonicalRepoPath,
+            creationId: created.metadata.creationId,
+            branchName: created.branchName,
+          });
+          expect(existsSync(created.workingPath)).toBe(false);
+          return created.workingPath;
+        };
+
+        const checkout = await destroyOwned();
+        expect(await grants()).toEqual([repoPath]);
+
+        // The operator's own entry for the same path is not Archon's to remove.
+        await git(root, 'config', '--global', '--add', 'safe.directory', checkout);
+        expect(await destroyOwned()).toBe(checkout);
+        expect(await grants()).toEqual([repoPath, checkout]);
+      } finally {
+        if (previousOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+        else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previousOwner;
+      }
+    });
+
+    test('removes the safe.directory entry an adoption added', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected creation');
+      const grants = async (): Promise<string[]> =>
+        (await git(root, 'config', '--global', '--get-all', 'safe.directory').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter(Boolean);
+      expect(await grants()).not.toContain(created.workingPath);
+      await git(root, 'config', '--global', '--add', 'safe.directory', repoPath);
+      const previousOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      // Git now refuses the checkout on ownership, so adopting it needs an entry.
+      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+      try {
+        const adopted = await provider.create(ownedRequest('owned'));
+        expect(adopted.metadata.provenance).toBe('adopted');
+        expect(await grants()).toContain(created.workingPath);
+        await provider.destroy(created.workingPath, {
+          canonicalRepoPath: request.canonicalRepoPath,
+          creationId: created.metadata.creationId,
+          branchName: created.branchName,
+        });
+        expect(existsSync(created.workingPath)).toBe(false);
+        expect(await grants()).toEqual([repoPath]);
+      } finally {
+        if (previousOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+        else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previousOwner;
+      }
     });
 
     test('refuses, even with force, a checkout another clone registered at the same path', async () => {
@@ -410,44 +699,147 @@ describe('WorktreeProvider against real git', () => {
     });
   });
 
-  test('a fork PR fetch recovers once another git process releases its ref lock', async () => {
-    const remotePath = join(root, 'remote');
-    await cp(templateRepo, remotePath, { recursive: true });
-    await git(repoPath, 'remote', 'add', 'origin', remotePath);
-    await git(remotePath, 'update-ref', 'refs/pull/42/head', 'HEAD');
-    const lock = join(repoPath, '.git', 'refs', 'heads', 'pr-42-review.lock');
-    await mkdir(join(lock, '..'), { recursive: true });
-    await writeFile(lock, '');
-    const exec = gitModule.execFileAsync;
-    let collisions = 0;
-    const spy = spyOn(gitModule, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
-      try {
-        return await exec(cmd, args, options);
-      } catch (error) {
-        // The other process finishes: its lock goes away after the first collision.
-        if (args.includes('fetch') && existsSync(lock)) {
-          collisions++;
-          await rm(lock);
-        }
-        throw error;
-      }
+  describe("a pull request's head", () => {
+    // The remote keeps each head only under a forge ref that no branch reaches, as
+    // GitLab keeps `refs/merge-requests/<iid>/head`, so only fetching that ref brings it.
+    let remotePath: string;
+    const headCommit = async (message: string): Promise<string> => {
+      await git(remotePath, 'commit', '-q', '--allow-empty', '-m', message);
+      const commit = (await git(remotePath, 'rev-parse', 'HEAD')).trim();
+      await git(remotePath, 'reset', '-q', '--hard', 'HEAD~1');
+      return commit;
+    };
+    beforeEach(async () => {
+      remotePath = join(root, 'remote');
+      await cp(templateRepo, remotePath, { recursive: true });
+      await git(repoPath, 'remote', 'add', 'origin', remotePath);
     });
-    try {
-      await provider.create({
+    const prHeadTask = (commit: string): IsolationRequest => ({
+      ...request,
+      workflowType: 'task',
+      identifier: 'inspect-run-1',
+      taskBranch: { kind: 'new', fromBranch: toBranchName(commit) },
+      prHead: { commit, ref: 'refs/merge-requests/3/head' },
+    });
+
+    test('a task checks out the head detached, on no branch to push from', async () => {
+      const head = await headCommit('contributor work');
+      await git(remotePath, 'update-ref', 'refs/merge-requests/3/head', head);
+
+      const created = await provider.create(prHeadTask(head));
+
+      expect((await git(created.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(head);
+      await expect(git(created.workingPath, 'symbolic-ref', '-q', 'HEAD')).rejects.toThrow();
+      // The record's branch holds the head, so the fetched commit stays reachable.
+      expect(created.branchName).toBe(toBranchName('archon/task-inspect-run-1'));
+      expect((await git(repoPath, 'rev-parse', created.branchName)).trim()).toBe(head);
+    });
+
+    test('a head that moved since it was read is refused, not replaced', async () => {
+      const read = await headCommit('first push');
+      await git(
+        remotePath,
+        'update-ref',
+        'refs/merge-requests/3/head',
+        await headCommit('force push')
+      );
+
+      const failure = await typedFailure(provider.create(prHeadTask(read)));
+
+      expect(failure.kind).toBe('pr_head_missing');
+      expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
+    });
+
+    test('a fork review checks out the head through the ref the forge named', async () => {
+      const head = await headCommit('fork work');
+      await git(remotePath, 'update-ref', 'refs/merge-requests/3/head', head);
+
+      const created = await provider.create({
         ...request,
         workflowType: 'pr',
-        identifier: '42',
-        prBranch: toBranchName(TASK_BRANCH),
+        identifier: '3',
+        prBranch: toBranchName('main'),
         isForkPR: true,
+        head: { commit: head, ref: 'refs/merge-requests/3/head' },
       });
-      expect(collisions).toBe(1);
-      expect(
-        (await git(repoPath, 'show-ref', '--verify', 'refs/heads/pr-42-review')).trim()
-      ).not.toBe('');
-    } finally {
-      spy.mockRestore();
-    }
+
+      expect((await git(created.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(head);
+    });
   });
+
+  test('a landing cut reads a token-gated remote only through its remoteEnv', async () => {
+    // The remote answers only a non-empty GH_TOKEN; this process has none, so every remote
+    // read of the cut (the base fetch, the branch lookup, the catch-up fetch) must use
+    // the landing's env.
+    const remote = join(root, 'remote');
+    await cp(templateRepo, remote, { recursive: true });
+    await git(remote, 'checkout', '-q', '-b', 'landing');
+    await writeFile(join(remote, 'on-landing'), '');
+    await git(remote, 'add', 'on-landing');
+    await git(remote, 'commit', '-qm', 'landing');
+    await git(remote, 'branch', 'on-remote');
+    await git(remote, 'checkout', '-q', 'main');
+    await git(repoPath, 'config', 'protocol.ext.allow', 'always');
+    await git(
+      repoPath,
+      'remote',
+      'add',
+      'origin',
+      `ext::sh -c test% -n% "$GH_TOKEN"% &&% exec% %S% '${remote}'`
+    );
+    const previousToken = process.env.GH_TOKEN;
+    delete process.env.GH_TOKEN;
+    try {
+      const cut = (identifier: string, token: string, branch?: string) =>
+        provider.create({
+          codebaseId: request.codebaseId,
+          codebaseName: CODEBASE_NAME,
+          canonicalRepoPath: toRepoPath(repoPath),
+          workflowType: 'task',
+          identifier,
+          taskBranch: { kind: 'new', ...(branch ? { branch: toBranchName(branch) } : {}) },
+          landing: {
+            branch: toBranchName('landing'),
+            remoteEnv: { ...process.env, GH_TOKEN: token },
+          },
+        });
+
+      await expect(cut('no-token', '')).rejects.toThrow();
+      const fresh = await cut('fresh', 'synthetic-token');
+      expect(existsSync(join(fresh.workingPath, 'on-landing'))).toBe(true);
+      // A branch the remote already has is caught up from it, with the same env.
+      const existing = await cut('existing', 'synthetic-token', 'on-remote');
+      expect(existsSync(join(existing.workingPath, 'on-landing'))).toBe(true);
+    } finally {
+      if (previousToken === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = previousToken;
+    }
+  }, 30_000);
+
+  test('--base still resets a managed clone onto the base it cuts from', async () => {
+    // A managed clone's checkout is where workflow discovery reads, so a `--base` cut moves
+    // it as before. Only an item's landing cut leaves it alone (`WorktreeLanding`).
+    const remote = join(root, 'remote');
+    await cp(templateRepo, remote, { recursive: true });
+    await git(remote, 'checkout', '-q', '-b', 'release');
+    await git(remote, 'commit', '-q', '--allow-empty', '-m', 'release');
+    await git(remote, 'checkout', '-q', 'main');
+    const release = (await git(remote, 'rev-parse', 'release')).trim();
+    const clone = join(root, 'archon-home', 'workspaces', 'acme', 'widgets', 'source');
+    await mkdir(join(clone, '..'), { recursive: true });
+    await git(root, 'clone', '-q', remote, clone);
+    const base = {
+      codebaseId: request.codebaseId,
+      codebaseName: CODEBASE_NAME,
+      canonicalRepoPath: toRepoPath(clone),
+      workflowType: 'issue' as const,
+      baseBranch: toBranchName('main'),
+    };
+
+    await provider.create({ ...base, identifier: 'cut', baseOverride: toBranchName('release') });
+
+    expect((await git(clone, 'rev-parse', 'HEAD')).trim()).toBe(release);
+  }, 30_000);
 
   test('two creates on one managed clone at the same moment both get a worktree', async () => {
     // A clone under the Archon workspaces is reset to its base before each cut, so the

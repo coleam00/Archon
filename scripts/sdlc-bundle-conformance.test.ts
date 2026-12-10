@@ -12,6 +12,7 @@ import {
 } from '../packages/workflows/src/defaults/bundled-defaults';
 import { collectStrictSchemaViolations } from '../packages/workflows/src/dag/capability-preflight';
 import { parseWorkflow } from '../packages/workflows/src/loader';
+import { runStart } from '../packages/workflows/src/test-utils';
 import type { WorkflowModelRef } from '../packages/workflows/src/schemas';
 
 registerBuiltinProviders();
@@ -22,7 +23,7 @@ function bundledStrictSchemaViolations(content: string, name: string): string[] 
   return collectStrictSchemaViolations(
     providerRegistry,
     parsed.workflow.nodes,
-    parsed.workflow.provider ?? 'codex'
+    runStart(parsed.workflow.provider ?? 'codex')
   ).map(issue => {
     const location = `${name}:${issue.nodeId} ${issue.schemaPath}`;
     switch (issue.kind) {

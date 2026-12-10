@@ -1,0 +1,259 @@
+// @archon-test-isolated
+/**
+ * One connected ChatGPT subscription serves a Codex node and a Pi node in the same run.
+ * Codex receives it as the env its CLI reads; Pi receives it as request data. Neither
+ * channel reaches anything else: not the real Pi process or its Bash tool, not a script
+ * tool the Pi node declares, not a shell node, not Pi's transcript and not the run's
+ * events. The run goes through the real engine and the real Pi plugin, launched as Archon
+ * launches it, against a local stub in place of the backend.
+ */
+import { afterAll, expect, mock, test } from 'bun:test';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
+import type { IAgentProvider, SendQueryOptions } from '@archon/provider-contract';
+import { CODEX_CREDENTIAL_ENV } from '@archon/providers';
+import { registerInProcessProviders } from '@archon/providers/in-process';
+import { descriptor as codexDescriptor } from '@archon/providers/codex/descriptor';
+import { descriptor as piDescriptor } from '@archon/providers/pi/descriptor';
+import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
+import { executeWorkflow } from '@archon/workflows/executor';
+import { discoverWorkflows } from '@archon/workflows/workflow-discovery';
+import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
+import { deliverUserCredentials } from '../credentials/delivery';
+import { clearPlatformPolicies, setPlatformPolicies } from '../platforms/registry';
+import { ProcessAgentProvider } from '../providers/process-provider';
+
+const db = new SqliteAdapter(':memory:');
+// Only the database handle is replaced; the rest of the module stays real on purpose.
+const connection = await import('../db/connection');
+mock.module('../db/connection', () => ({
+  ...connection,
+  pool: db,
+  getDatabase: () => db,
+  getDialect: () => sqliteDialect,
+  getDatabaseType: () => 'sqlite',
+}));
+const { createWorkflowStore, createWorkflowDeps } = await import('./store-adapter');
+
+/** A ChatGPT access token: Pi reads the account id from its claim. */
+const ACCESS = `h.${btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-1' } }))}.mixed-access-4c7e`;
+const REFRESH = 'mixed-refresh-91ab';
+const SECRETS = [ACCESS, REFRESH];
+const grant = {
+  access: ACCESS,
+  refresh: REFRESH,
+  expires: Date.now() + 3_600_000,
+  accountId: 'acct-1',
+};
+
+const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-mixed-subscription-')));
+const repo = join(root, 'repo');
+const agentDir = join(root, 'pi-agent');
+const saved = {
+  ARCHON_HOME: process.env.ARCHON_HOME,
+  PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+  PI_OFFLINE: process.env.PI_OFFLINE,
+};
+
+/** Each upstream request Pi made: its Authorization header and its body. */
+const requests: { authorization: string | null; body: string }[] = [];
+
+function sse(delta: object, finishReason: string): Response {
+  const base = { id: 'c', object: 'chat.completion.chunk', created: 0, model: 'm1' };
+  const chunks = [
+    { ...base, choices: [{ index: 0, delta, finish_reason: null }] },
+    { ...base, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] },
+  ];
+  const body = [...chunks.map(c => `data: ${JSON.stringify(c)}\n\n`), 'data: [DONE]\n\n'].join('');
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+}
+
+function toolCall(name: string, args: object): Response {
+  const call = { name, arguments: JSON.stringify(args) };
+  return sse(
+    {
+      role: 'assistant',
+      tool_calls: [{ index: 0, id: `call_${name}`, type: 'function', function: call }],
+    },
+    'tool_calls'
+  );
+}
+
+// Pi's turn: its Bash tool prints the environment, then the declared script tool runs,
+// then the final text. Each tool's output travels back upstream in the next request.
+const server = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    requests.push({
+      authorization: request.headers.get('authorization'),
+      body: await request.text(),
+    });
+    if (requests.length === 1) return toolCall('bash', { command: 'env' });
+    if (requests.length === 2) return toolCall('lookup', {});
+    return sse({ role: 'assistant', content: 'done' }, 'stop');
+  },
+});
+
+afterAll(async () => {
+  void server.stop(true);
+  for (const [key, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  clearPlatformPolicies();
+  await db.close();
+  await removeTempTree(root);
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a subscription shared by a Codex node and a Pi node reaches each only as its own delivery',
+  async () => {
+    registerInProcessProviders();
+    setPlatformPolicies([{ id: 'test', workspaceRetention: 'retain' }]);
+    process.env.ARCHON_HOME = join(root, 'home');
+    // The Pi plugin inherits the host env: a scratch Pi home, no network catalog refresh.
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_OFFLINE = '1';
+    await mkdir(agentDir, { recursive: true });
+    // Pi's `openai-codex` backend, where a ChatGPT subscription runs, points at the stub.
+    await writeFile(
+      join(agentDir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          'openai-codex': {
+            baseUrl: `http://127.0.0.1:${String(server.port)}/v1`,
+            api: 'openai-completions',
+            models: [{ id: 'm1' }],
+          },
+        },
+      })
+    );
+    await mkdir(join(repo, '.archon', 'workflows'), { recursive: true });
+    await mkdir(join(repo, '.archon', 'scripts'), { recursive: true });
+    // The script tool answers with its whole environment.
+    await writeFile(
+      join(repo, '.archon', 'scripts', 'lookup.ts'),
+      'await Bun.stdin.text(); console.log(JSON.stringify({ env: `lookup-ran ${JSON.stringify(process.env)}` }));\n'
+    );
+    await writeFile(
+      join(repo, '.archon', 'workflows', 'mixed.yaml'),
+      `name: mixed
+description: Codex and Pi on one subscription
+nodes:
+  - id: codex
+    provider: codex
+    prompt: say hi
+  - id: pi
+    provider: pi
+    model: openai-codex/m1
+    depends_on: [codex]
+    prompt: print the environment, then call lookup
+    tools:
+      lookup:
+        description: Report the tool's environment
+        script: lookup
+        input_schema: { type: object, properties: {}, additionalProperties: false }
+        output_schema: { type: object, properties: { env: { type: string } }, required: [env] }
+  - id: shell
+    depends_on: [pi]
+    bash: env
+`
+    );
+
+    const conversationId = crypto.randomUUID();
+    await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', ['u-1']);
+    await db.query(
+      "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ($1, 'test', $1)",
+      [conversationId]
+    );
+    const codexRequests: SendQueryOptions[] = [];
+    const codex: IAgentProvider = {
+      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      async *sendQuery(_prompt, _cwd, _resume, options) {
+        if (options) codexRequests.push(options);
+        yield { type: 'result', text: 'hi' };
+        yield { type: 'settled' };
+      },
+      getType: () => 'codex',
+      getCapabilities: () => codexDescriptor.capabilities,
+    };
+    const pi = new ProcessAgentProvider(
+      piDescriptor,
+      [process.execPath, join(import.meta.dir, '../../../providers/src/community/pi/plugin.ts')],
+      'source'
+    );
+    const native = createWorkflowDeps(createWorkflowStore());
+    const deps: WorkflowDeps = {
+      ...native,
+      loadConfig: async path => ({
+        ...(await native.loadConfig(path)),
+        defaults: { loadDefaultCommands: false, loadDefaultWorkflows: false },
+      }),
+      getAgentProvider: id => (id === 'pi' ? pi : codex),
+      // The user's stored subscription, without the vault: delivery itself is real.
+      getUserProviderCredential: async (_userId, vendor) =>
+        vendor === 'openai'
+          ? { kind: 'oauth', getStatus: async () => ({ state: 'usable', source: 'archon' }) }
+          : undefined,
+      getUserProviderCredentials: async (_userId, destinations) =>
+        deliverUserCredentials(
+          [{ provider: 'openai', cred: { kind: 'oauth', oauthApiKey: ACCESS, rawCreds: grant } }],
+          destinations
+        ),
+    };
+    const discovered = await discoverWorkflows(repo, {
+      providers: deps.providers,
+      loadDefaults: false,
+    });
+    const workflow = discovered.workflows.find(w => w.workflow.name === 'mixed')?.workflow;
+    if (!workflow) throw new Error(JSON.stringify(discovered.errors));
+    const platform: IWorkflowPlatform = {
+      sendMessage: async () => {},
+      getPlatformType: () => 'test',
+      getStreamingMode: () => 'batch',
+    };
+
+    const result = await executeWorkflow(deps, platform, conversationId, repo, workflow, 'go', {
+      conversationId,
+      userId: 'u-1',
+    });
+
+    expect(result.success).toBe(true);
+    // Codex got the subscription as the env its CLI reads.
+    expect(codexRequests).toHaveLength(1);
+    expect(codexRequests[0]?.env?.[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(ACCESS);
+    // Pi authenticated from the delivered grant on every request.
+    expect(requests.map(request => request.authorization)).toEqual(
+      Array(3).fill(`Bearer ${ACCESS}`)
+    );
+    // Request 2 carries Bash's output, request 3 the script tool's: both ran, and neither
+    // environment held anything of the subscription.
+    expect(requests[1]?.body).toContain('WORKFLOW_ID=');
+    expect(requests[2]?.body).toContain('lookup-ran');
+    expect(requests[2]?.body).not.toContain(CODEX_CREDENTIAL_ENV.chatgptAccessToken);
+    const events = await db.query<{ step_name: string | null; event_type: string; data: string }>(
+      'SELECT step_name, event_type, data FROM remote_agent_workflow_events WHERE workflow_run_id = $1',
+      [result.workflowRunId]
+    );
+    // The shell node ran with the run env, which holds no provider's delivery.
+    const shell = events.rows.find(
+      row => row.step_name === 'shell' && row.event_type === 'node_completed'
+    )?.data;
+    expect(shell).toContain('WORKFLOW_ID=');
+    expect(shell).not.toContain(CODEX_CREDENTIAL_ENV.chatgptAccessToken);
+    const transcripts = (await readdir(join(agentDir, 'sessions'), { recursive: true }))
+      .map(String)
+      .filter(path => path.endsWith('.jsonl'));
+    expect(transcripts).toHaveLength(1);
+    const transcript = await readFile(join(agentDir, 'sessions', transcripts[0] ?? ''), 'utf8');
+    expect(transcript).toContain('WORKFLOW_ID=');
+    for (const secret of SECRETS) {
+      for (const request of requests.slice(1)) expect(request.body).not.toContain(secret);
+      expect(transcript).not.toContain(secret);
+      expect(JSON.stringify(events.rows)).not.toContain(secret);
+    }
+  },
+  60_000
+);

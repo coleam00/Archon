@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Octokit } from '@octokit/rest';
+import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
-import { splitIntoParagraphChunks } from '../../utils/message-splitting';
+import { rateLimited } from './api';
 import { getLog } from './log';
 import type { GitHubApiCall } from './types';
 
@@ -36,44 +38,25 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
 }
 
 /**
- * Check if an error is retryable (transient network issues)
+ * Only an answer that proves nothing was written is repeated: a rate limit. A 5xx
+ * or a missing response can follow a stored comment, so repeating it could post the
+ * reply twice; the forge dispatch holds the same rule for every write.
  */
-export function isRetryableError(error: unknown): boolean {
-  interface StatusBearingError {
-    status?: unknown;
-    response?: { status?: unknown };
-    cause?: {
-      status?: unknown;
-      response?: { status?: unknown };
-    };
+function isRateLimitedError(error: unknown): boolean {
+  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
+    return false;
   }
-
-  const statusError = error as StatusBearingError;
-  const status = [
-    statusError.status,
-    statusError.response?.status,
-    statusError.cause?.status,
-    statusError.cause?.response?.status,
-  ].find((value): value is number => typeof value === 'number');
-
-  // Prefer structured status classification when available.
-  if (typeof status === 'number') {
-    return status === 429 || status === 502 || status === 503 || status === 504;
+  if (!('response' in error) || typeof error.response !== 'object' || error.response === null) {
+    return false;
   }
-
-  const err = error as Error | undefined;
-  const message = err?.message ?? '';
-  const causeErr = (error as { cause?: Error }).cause;
-  const cause = causeErr?.message ?? '';
-  const combined = `${message} ${cause}`.toLowerCase();
-
-  // Retry on transient network errors
-  return (
-    combined.includes('timeout') ||
-    combined.includes('econnrefused') ||
-    combined.includes('econnreset') ||
-    combined.includes('etimedout') ||
-    combined.includes('fetch failed')
+  const { response } = error;
+  if (!('headers' in response) || typeof response.headers !== 'object' || !response.headers) {
+    return false;
+  }
+  // Octokit lower-cases header names; its type allows number values.
+  const headers = response.headers as Record<string, unknown>;
+  return rateLimited(error.status, name =>
+    headers[name] === undefined ? undefined : String(headers[name])
   );
 }
 
@@ -95,27 +78,25 @@ export interface CommentDeliveryOptions {
 /** Posts comments to issues and PRs: chunking, retries and per-user attribution. */
 export class CommentDelivery {
   /**
-   * conversationId → originating Archon userId (the last human to trigger this
-   * thread). Read when posting to route the reply through that user's token.
-   * App mode only; lost on restart (graceful: falls back to the
-   * installation/bot identity).
+   * The Archon user a post is authored as (App mode): the author of the comment being handled,
+   * carried into the runs that handling starts. Scoped to that work, never to the thread, so
+   * a later comment by someone else cannot change who a run's posts come from. Outside it,
+   * posts come from the installation.
    */
-  private readonly actorByConversation = new Map<string, string>();
+  private readonly actor = new AsyncLocalStorage<string | undefined>();
   /** userId → short-lived Octokit built from the user's token (amortizes construction). */
   private readonly userOctokitCache = new Map<string, { octokit: Octokit; expiresAt: number }>();
 
   constructor(private readonly options: CommentDeliveryOptions) {}
 
-  /** Remember the triggering user so the reply on this thread is authored under their identity. */
-  rememberActor(conversationId: string, userId: string | undefined): void {
-    if (this.options.appMode && this.options.getUserToken && userId) {
-      this.actorByConversation.set(conversationId, userId);
-    }
+  /** Run `body` with every post it makes, and every run it starts, authored as `userId`. */
+  asActor<T>(userId: string | undefined, body: () => Promise<T>): Promise<T> {
+    return this.actor.run(userId, body);
   }
 
   /**
    * Send a message to a GitHub issue or PR.
-   * Splits long messages into paragraph-based chunks.
+   * Splits a long message into parts that each fit a comment.
    * Throws on failure so caller can handle appropriately.
    */
   async send(conversationId: string, message: string): Promise<void> {
@@ -132,7 +113,7 @@ export class CommentDelivery {
       return;
     }
     getLog().debug({ messageLength: message.length }, 'github.message_splitting');
-    const chunks = splitIntoParagraphChunks(message, MAX_LENGTH - 500);
+    const chunks = splitMessage(message, MAX_LENGTH - 500);
 
     // Fail-fast: if any chunk fails, stop and propagate error with context
     for (let i = 0; i < chunks.length; i++) {
@@ -157,8 +138,8 @@ export class CommentDelivery {
 
   /**
    * Post a single comment to a GitHub issue or PR.
-   * Includes retry logic with exponential backoff (3 attempts max).
-   * Throws on failure after exhausting retries so caller can handle appropriately.
+   * Retries a rate-limited post with backoff (3 attempts max); any other failure
+   * is final. Throws the original error so caller can handle appropriately.
    */
   private async post(target: CommentTarget, message: string): Promise<void> {
     const conversationId = buildConversationId(target.owner, target.repo, target.number);
@@ -168,17 +149,15 @@ export class CommentDelivery {
       issue_number: target.number,
       body: `${message}\n\n${BOT_RESPONSE_MARKER}`,
     };
-    const actorUserId = this.options.appMode
-      ? this.actorByConversation.get(conversationId)
-      : undefined;
+    const actorUserId = this.options.appMode ? this.actor.getStore() : undefined;
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         await this.postOnce(params, conversationId, actorUserId);
         return;
       } catch (error) {
-        const isRetryable = isRetryableError(error);
-        if (attempt < MAX_ATTEMPTS && isRetryable) {
+        const isRateLimited = isRateLimitedError(error);
+        if (attempt < MAX_ATTEMPTS && isRateLimited) {
           const delay = this.options.retryDelayMs(attempt);
           getLog().warn(
             { attempt, maxRetries: MAX_ATTEMPTS, conversationId, delayMs: delay },
@@ -193,7 +172,7 @@ export class CommentDelivery {
             conversationId,
             attempt,
             maxRetries: MAX_ATTEMPTS,
-            wasRetryable: isRetryable,
+            wasRateLimited: isRateLimited,
             messageLength: message.length,
           },
           'github.comment_post_failed'

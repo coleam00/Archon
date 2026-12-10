@@ -1,3 +1,4 @@
+import { skippedFireNotice } from '../skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '../workflow-notice';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import {
@@ -14,7 +15,8 @@ import {
   type Receipt,
   type Binding,
 } from './admission-documents';
-import { holdsWorkflowPath } from '../workflow-path-lock';
+import { onePath } from '../checkout-keys';
+import { holdsCheckout, sharesCheckout } from '../checkout-rule';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -32,16 +34,16 @@ import {
   capacityWaiters,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
-  skippedFireNotice,
+  checkoutKeys,
   heldCheckouts,
   type ReusableCheckout,
-  resourceResumeBlocker,
-  resourceStartBlocker,
   type QueuedStart,
-  type ResourceBlocker,
+  type StartBlocker,
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
+import { decideStart, heldRequestStatus, storedBlocker } from '../start-admission';
+import { liveUsageLimits } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -90,12 +92,15 @@ export interface AdmissionTransaction {
     resource: string,
     capacity: number,
     launch: Request['launch']
-  ): Promise<ResourceBlocker | null>;
+  ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
-  /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
-  resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /**
+   * Decide a resume (`decideStart`) on its checkout's holder, if any, and an admitted failed or
+   * paused run's slot, taking the slot when nothing holds it. A running run keeps its own.
+   */
+  resume(run: WorkflowRun, checkoutHolder: string | undefined): Promise<StartBlocker | null>;
   /** Remove the run holder of an admitted run; whether one was removed. */
   release(id: string): Promise<boolean>;
 }
@@ -175,7 +180,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     local: boolean,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     try {
@@ -202,18 +207,18 @@ export function createAdmissionTransaction(
     resource: string,
     raw: unknown,
     envelope: z.infer<typeof requestEnvelopeSchema> | null,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ): boolean {
     if (!envelope && run.working_path) {
-      const held = heldCheckouts([run], reusable);
-      if (![...held.keys()].some(key => checkouts.has(key))) return true;
+      const held = checkoutKeys(undefined, run.working_path, reusable);
+      if (![...held].some(key => checkouts.has(key))) return true;
     }
     if (envelope && (envelope.resource !== resource || capacityWaiters([run]).length === 0)) {
       const row = requestSchema.safeParse(raw);
       if (row.success && row.data.id === run.id && row.data.launch.run.id === run.id) {
-        const held = heldCheckouts([{ ...run, launch: row.data.launch }], reusable);
-        if (held.size > 0 && ![...held.keys()].some(key => checkouts.has(key))) return true;
+        const held = checkoutKeys(row.data.launch, run.working_path, reusable);
+        if (held.size > 0 && ![...held].some(key => checkouts.has(key))) return true;
       }
     }
     return false;
@@ -222,7 +227,7 @@ export function createAdmissionTransaction(
     run: WorkflowRun,
     resource: string,
     raw: unknown,
-    checkouts: ReadonlyMap<string, string>,
+    checkouts: ReadonlySet<string>,
     reusable: readonly ReusableCheckout[]
   ) {
     const envelope = raw === undefined ? null : requestEnvelopeSchema.parse(raw);
@@ -243,7 +248,8 @@ export function createAdmissionTransaction(
         kind: 'unknown' as const,
         run: { ...run, launch: preparedWorkflowLaunchSchema.parse(envelope.launch) },
       };
-    if (!holdsWorkflowPath(run)) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign || envelope !== null }))
+      return null;
     const launch = envelope ? preparedWorkflowLaunchSchema.parse(envelope.launch) : undefined;
     return {
       kind: 'foreign' as const,
@@ -256,7 +262,7 @@ export function createAdmissionTransaction(
     knownForeign: boolean,
     error: z.ZodError | SyntaxError
   ) {
-    if (!holdsWorkflowPath(run)) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign })) return null;
     // A released paused run may still be local. Only proven foreign membership
     // permits the corruption fallback, which allows read-only concurrency.
     if (!knownForeign) throw error;
@@ -291,17 +297,22 @@ export function createAdmissionTransaction(
   }
   // Paused runs, and so waiters, live only on run rows: finding them scans every run, as
   // the due scan does.
+  // With `besideSharers` the checkouts of the runs `launch` works beside are left out.
   async function occupancy(
     resource: string,
-    launch?: Request['launch']
+    launch?: Request['launch'],
+    besideSharers = false
   ): Promise<ResourceSlotOccupancy> {
     const row = await live(resource);
     const queued = await queuedStarts(resource, row.queue);
     const { queue } = queued;
     const reusable = await listReusableCheckouts();
-    const checkouts = heldCheckouts(
-      launch ? [...queue, { id: launch.run.id, launch }] : queue,
-      reusable
+    // Only the keys: which runs could overlap the queue or the incoming launch. Whether a
+    // queued declaration reads is `validQueuedStarts`' to report, not this probe's.
+    const checkouts = new Set(
+      (launch ? [...queue, { launch }] : queue).flatMap(start => [
+        ...checkoutKeys(start.launch, undefined, reusable),
+      ])
     );
     const admittedRuns: (WorkflowRun & { launch: Request['launch'] })[] = [];
     const foreign: (WorkflowRun & { launch?: Request['launch'] })[] = [];
@@ -329,6 +340,10 @@ export function createAdmissionTransaction(
         if (holder.unknown) unknownForeignCheckoutHolder ??= run.id;
       }
     }
+    const byId = new Map(runs.map(run => [run.id, run]));
+    const keepsOut = (run: WorkflowRun): boolean =>
+      !(besideSharers && launch) ||
+      !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
       capacity: (await resourceCapacity(resource)) ?? row.capacity,
       reusableCheckouts: reusable,
@@ -337,12 +352,23 @@ export function createAdmissionTransaction(
         admittedRuns.filter(run => !row.holders.some(h => h.kind === 'run' && h.id === run.id))
       ),
       ...queued,
-      heldCheckouts: heldCheckouts(possiblyLocal, reusable),
-      foreignHeldCheckouts: heldCheckouts(foreign, reusable),
+      heldCheckouts: heldCheckouts(possiblyLocal.filter(keepsOut), reusable),
+      foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
       unknownForeignCheckoutHolder,
       heldItems: new Map(),
       // This store holds no items, so no start has priority.
       priorityItems: new Set(),
+      usageLimits: await liveUsageLimits(runs, Date.now(), async ids => {
+        const failures = new Map<string, WorkflowEventRow[]>();
+        for (const id of ids)
+          failures.set(
+            id,
+            ((await readRunState(root, id))?.events ?? []).filter(
+              event => event.event_type === 'node_failed'
+            )
+          );
+        return failures;
+      }),
     };
   }
   async function admitExisting(
@@ -376,19 +402,22 @@ export function createAdmissionTransaction(
     const previous = await request(intent.launch.run.id);
     if (previous) return disposition(previous);
     const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
-    const blocker = resourceStartBlocker(
-      await occupancy(intent.resource, launch),
-      launch,
-      intent.hostId,
-      null
-    );
+    const held = decideStart({
+      resource: {
+        slot: await occupancy(intent.resource, launch),
+        launch,
+        hostId: intent.hostId,
+        itemId: null,
+      },
+    });
+    const blocker = storedBlocker(held);
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     const row: Request = {
       id: intent.launch.run.id,
       resource: intent.resource,
       hostId: intent.hostId,
       overlap: intent.overlap,
-      status: blocker && intent.overlap === 'skip' ? 'skipped' : 'queued',
+      status: held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued',
       blocker,
       launch,
       position: head.seq + 1,
@@ -408,7 +437,7 @@ export function createAdmissionTransaction(
     resourceName: string,
     declaredCapacity: number,
     launch: Request['launch']
-  ): Promise<ResourceBlocker | null> {
+  ): Promise<StartBlocker | null> {
     const id = launch.run.id;
     const resource = await slot(resourceName);
     const previous = await request(id);
@@ -417,15 +446,21 @@ export function createAdmissionTransaction(
     const run = await readSnapshot(root, id);
     if (run?.status !== 'pending')
       throw new Error(`Run '${id}' is ${run?.status ?? 'missing'}, not pending`);
-    const blocker = resourceStartBlocker(
-      {
-        ...(await occupancy(resourceName, launch)),
-        capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+    // This store has no install hold, items or run limit: only the resource decides.
+    const blocker = decideStart({
+      resource: {
+        slot: {
+          ...(await occupancy(resourceName, launch, true)),
+          capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
+        },
+        launch,
+        hostId: DIRECT_START_HOST_ID,
+        itemId: null,
       },
-      launch,
-      DIRECT_START_HOST_ID,
-      null
-    );
+    });
+    // Only preparation records a start's providers, so a hand start is never held for one.
+    if (blocker?.holds === 'usage-limit')
+      throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {
@@ -495,12 +530,15 @@ export function createAdmissionTransaction(
       (await slot(row.resource)).holders.some(h => h.kind === 'run' && h.id === id)
     );
   }
-  async function resume(run: WorkflowRun): Promise<ResourceBlocker | null> {
+  async function resume(
+    run: WorkflowRun,
+    checkoutHolder: string | undefined
+  ): Promise<StartBlocker | null> {
     const row = await request(run.id);
     if (row?.status !== 'admitted') {
       if (await hasSlotMembership(run.id))
         throw new Error(`Run '${run.id}' has slot membership but no matching admitted request`);
-      return null;
+      return decideStart({ checkoutHolder });
     }
     if (row.id !== run.id || row.launch.run.id !== run.id)
       throw new Error(`Admitted resource request '${run.id}' does not identify the resumed run`);
@@ -510,17 +548,21 @@ export function createAdmissionTransaction(
     // A `running` run resumed with an `ownerless` cursor still holds the slot it was
     // admitted to; it keeps that slot and takes no other. Without it, the run is refused.
     if (run.status === 'running') {
-      if (resource.holders.some(h => h.kind === 'run' && h.id === run.id)) return null;
+      if (resource.holders.some(h => h.kind === 'run' && h.id === run.id))
+        return decideStart({ checkoutHolder });
       throw new WorkflowNotResumableError(run.id, run.status);
     }
     if (run.status !== 'failed' && run.status !== 'paused')
       throw new WorkflowNotResumableError(run.id, run.status);
     if (!resource.admitted.includes(run.id)) resource.admitted.push(run.id);
-    const blocker = resourceResumeBlocker(await occupancy(row.resource, row.launch), {
-      ...run,
-      status: run.status,
+    const held = decideStart({
+      checkoutHolder,
+      resume: {
+        slot: await occupancy(row.resource, row.launch),
+        run: { ...run, status: run.status },
+      },
     });
-    if (blocker) return blocker;
+    if (held) return held;
     if (!resource.holders.some(h => h.kind === 'run' && h.id === run.id))
       resource.holders.push({ kind: 'run', id: run.id });
     return null;

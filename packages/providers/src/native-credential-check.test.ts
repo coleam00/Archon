@@ -5,8 +5,6 @@ import { PassThrough } from 'node:stream';
 import * as childProcess from 'node:child_process';
 import type { AccountInfo, Options } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeProvider } from './claude/provider';
-import { CopilotProvider } from './community/copilot/provider';
-import { OpencodeProvider } from './community/opencode/provider';
 
 let account: AccountInfo = {};
 const close = mock(() => {});
@@ -21,14 +19,6 @@ mock.module('@anthropic-ai/claude-agent-sdk', () => ({
   archiveSession: unmocked('archiveSession'),
   unarchiveSession: unmocked('unarchiveSession'),
   matchDeniedModels: unmocked('matchDeniedModels'),
-}));
-const startRuntime = mock(() => {
-  throw new Error('Native credential check must not start a runtime');
-});
-mock.module('@github/copilot-sdk', () => ({ CopilotClient: startRuntime }));
-mock.module('@opencode-ai/sdk', () => ({
-  createOpencode: startRuntime,
-  createOpencodeClient: startRuntime,
 }));
 const request = () => ({ env: { PREFLIGHT_TEST: 'value' }, signal: new AbortController().signal });
 
@@ -79,16 +69,6 @@ test('Claude runtime failure is inconclusive, never usable', async () => {
     evidence: 'runtime unavailable: [REDACTED]',
   });
 });
-for (const Provider of [CopilotProvider, OpencodeProvider]) {
-  test(`${Provider.name} native login is not checked without starting a runtime`, async () => {
-    expect(await new Provider().checkCredential()).toEqual({
-      state: 'not_checked',
-      source: 'native',
-    });
-    expect(startRuntime).not.toHaveBeenCalled();
-  });
-}
-
 test('credential wire setting sources agree with the execution setting sources', () => {
   expect(checkCredentialRequestSchema.shape.settingSources.unwrap().element.options).toEqual([
     ...SETTING_SOURCES,

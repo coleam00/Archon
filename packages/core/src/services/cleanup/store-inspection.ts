@@ -9,7 +9,8 @@ import { pathBytes } from '@archon/paths/path-bytes';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { fileStoreEventRetention, readFileStoreSnapshot } from '@archon/workflows/file-store';
-import { loadOpenedStoreKind, type OpenedStoreKind } from '../../config/store-selection';
+import type { ArchonStoreKind } from '@archon/paths';
+import { loadOpenedStoreKind } from '../../config/store-selection';
 import { codebaseRowSchema } from '../../schemas/codebase';
 import type { DatabaseStorage } from '../../db/database-storage';
 
@@ -27,7 +28,7 @@ export type InspectionStore = Pick<
 >;
 
 export interface StoreInspection {
-  kind: OpenedStoreKind;
+  kind: ArchonStoreKind;
   store: InspectionStore;
   measure(): Promise<StoreStorage>;
 }

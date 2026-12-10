@@ -12,13 +12,10 @@ import {
   PluginRemoteError,
 } from '@archon/provider-contract/plugin';
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
-import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
+import { stopOwnedGroup, validateCommand } from '@archon/paths/plugin-process';
 import { createLogger } from '@archon/paths';
+import type { LoadedChatPlugin } from '@archon/core/platforms/chat-plugins';
 import { ChatPluginUnavailableError, type ChatConnection } from './platform';
-
-export type InstalledChatPlugin = Awaited<
-  ReturnType<typeof import('@archon/core/platforms/chat-plugins').loadChatPlugins>
->[number];
 
 export interface SupervisorOptions {
   graceMs?: number;
@@ -60,7 +57,7 @@ export class ChatSupervisor implements ChatConnection {
   private readonly log = createLogger('server.chat-host');
 
   constructor(
-    readonly plugin: InstalledChatPlugin,
+    readonly plugin: LoadedChatPlugin,
     private readonly register: (connection: ConnectedChat) => void,
     private readonly onState: (state: ChatPluginState) => void,
     private readonly options: SupervisorOptions = {}
@@ -124,10 +121,13 @@ export class ChatSupervisor implements ChatConnection {
   }
 
   private async run(): Promise<void> {
-    const { descriptor, argv } = this.plugin;
+    const { descriptor, argv, configSource } = this.plugin;
     const invalid = validateCommand(argv[0]);
     if (invalid) {
-      this.log.error({ plugin: descriptor.id, reason: invalid }, 'chat.plugin.failed');
+      this.log.error(
+        { plugin: descriptor.id, configSource, reason: invalid },
+        'chat.plugin.failed'
+      );
       this.onState('failed');
       return;
     }
@@ -154,18 +154,16 @@ export class ChatSupervisor implements ChatConnection {
   }
 
   private async runAttempt(): Promise<{ retryable: boolean; sustained: boolean }> {
-    const { descriptor, argv } = this.plugin;
+    const { descriptor, argv, configSource } = this.plugin;
     let retryable = true;
     let sustained = false;
+    const spawnedAt = Date.now();
     const child = spawn(argv[0], argv.slice(1), {
       detached: process.platform !== 'win32',
       windowsHide: true,
       env: buildProviderSubprocessEnv({}),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    // Bun may clear child.pid on exit; retain the launched process group identity.
-    const pid = child.pid;
-    let exited = false;
     let stderrBytes = 0;
     child.stderr.on('data', (data: Buffer) => {
       stderrBytes += data.byteLength;
@@ -185,7 +183,6 @@ export class ChatSupervisor implements ChatConnection {
     );
     const ended = new Promise<void>(resolve =>
       child.once('exit', () => {
-        exited = true;
         resolve();
       })
     );
@@ -203,10 +200,9 @@ export class ChatSupervisor implements ChatConnection {
           }),
         ]);
         try {
-          // POSIX groups survive their leader. On Windows, descendants of a root that
-          // already exited are not reaped, the same gap provider plugins accept.
-          if (pid !== undefined && (!exited || process.platform !== 'win32'))
-            await terminateTree(pid);
+          // A plugin that exited within the grace period gets no signal: its group id may
+          // already be someone else's, so descendants it left behind are not stopped.
+          await stopOwnedGroup(child, spawnedAt);
         } finally {
           child.stdin.destroy();
           child.stdout.destroy();
@@ -246,6 +242,7 @@ export class ChatSupervisor implements ChatConnection {
       this.log.error(
         {
           plugin: descriptor.id,
+          configSource,
           retryable,
           ...(error instanceof PluginProtocolMismatchError
             ? { hostProtocol: error.hostProtocol, pluginProtocol: error.pluginProtocol }

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { WORKFLOW_SOURCES } from '@archon/paths/workflow-source';
 import type { deadlineWaitCursor } from '../store';
 import type { WorkflowRunStatus } from './workflow-run';
+import type { CancelledByNode } from './run-terminal-reason';
 import {
   dagNodeSchema,
   effortLevelSchema,
@@ -170,6 +171,19 @@ export const workflowInputSpecSchema = z.object({
    * `null`. Never the latest run in its place (#5769).
    */
   at: z.literal('checkout').optional(),
+  /**
+   * Fill this input, when the run is not supplied it, with every completed run of the named
+   * workflow on the run's item, oldest first: each run's id, when it completed, its result
+   * (as `result_of` reads it) and the asks it left with their answers. Resolved once when
+   * the run starts; a run on no item is refused.
+   */
+  history_of: z.string().min(1).optional(),
+  /**
+   * With `history_of`: count only the runs that completed after the last completed run of
+   * this workflow on the item. Without it, or before that workflow has completed on the
+   * item, every run counts.
+   */
+  reset_on: z.string().min(1).optional(),
 });
 
 export type WorkflowInputSpec = z.infer<typeof workflowInputSpecSchema>;
@@ -344,7 +358,7 @@ export const workflowResultContractSchema = z.strictObject({
 
 export type WorkflowResultContract = z.infer<typeof workflowResultContractSchema>;
 
-const workflowDefinitionObjectSchema = workflowBaseSchema.extend({
+export const workflowDefinitionObjectSchema = workflowBaseSchema.extend({
   nodes: z.array(dagNodeSchema),
   /**
    * What the engine reads from the `returns:` node's output, from the object form of
@@ -476,6 +490,12 @@ export type LoadCommandResult =
 export type WorkflowExecutionResult =
   | { success: true; workflowRunId: string; summary?: string }
   | {
+      success: true;
+      workflowRunId: string;
+      /** The run's own `cancel:` node ended it: the ending the workflow chose, not a failure. */
+      cancelledByNode: CancelledByNode;
+    }
+  | {
       success: false;
       workflowRunId?: string;
       error: string;
@@ -543,6 +563,25 @@ export interface DeclaredWorkflowConfig {
   readonly effort?: EffortLevel;
 }
 
+/**
+ * Where discovery read a workflow's text: an absolute file path, or the key of an
+ * embedded bundled default (`BUNDLED_WORKFLOWS`) in a compiled binary. In-memory only:
+ * no persisted shape carries it, and an API response carries only `relativePath`.
+ */
+export type WorkflowOrigin = {
+  /**
+   * The file's path under its scope's workflows folder, with `/` separators:
+   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`. A bundled
+   * workflow's is its bare file name. Its last segment is the file name discovery keys
+   * the workflow by: a higher scope's file of that name overrides it. The API reports it
+   * as a workflow's `filename`; it is never resolved to read or write the file.
+   */
+  readonly relativePath: string;
+} & (
+  | { readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'embedded'; readonly key: string }
+);
+
 /** A workflow definition paired with its discovery source. */
 export interface WorkflowWithSource {
   readonly workflow: ResolvedWorkflow;
@@ -555,6 +594,16 @@ export interface WorkflowWithSource {
   readonly parseWarnings?: readonly string[];
   /** What the author declared at workflow level, for display. @see DeclaredWorkflowConfig */
   readonly declared?: DeclaredWorkflowConfig;
+  /**
+   * Where discovery read this workflow. Discovery sets it on every workflow it loads;
+   * it is absent only on entries built by hand (tests, fixtures).
+   */
+  readonly origin?: WorkflowOrigin;
+  /**
+   * The file's own parsed definition: includes as written, commands and scripts as the
+   * author named them, no execution plan. Discovery sets it with `origin`.
+   */
+  readonly definition?: WorkflowDefinition;
 }
 
 /**
@@ -567,8 +616,23 @@ export const workflowLoadErrorSchema = z.object({
   errorType: z.enum(['read_error', 'parse_error', 'validation_error']),
 });
 
+/**
+ * One node's share of a load error. Without `field`, `message` is the text `error` joins,
+ * unchanged. With `field`, it is the problem as reported on that node's field.
+ */
+export interface NodeLoadProblem {
+  readonly nodeId: string;
+  readonly field?: string;
+  readonly message: string;
+}
+
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /**
+   * The per-node problems `error` reports, when the failing check knows its node: node
+   * schema validation and an empty command file. Other load errors name no node.
+   */
+  readonly problems?: readonly NodeLoadProblem[];
 };
 
 /** Errors without a known workflow name keep their full path to avoid aliasing a bare target. */

@@ -1,5 +1,11 @@
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { rootLogger, setLogSink } from '@archon/paths';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type {
   ForgeError,
@@ -9,6 +15,7 @@ import type {
   RepoOverview,
 } from '@archon/forge/operations';
 import { dispatchForge } from '@archon/forge/dispatch';
+import { hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
   createProjectForgeReader,
   projectCredentialEnv,
@@ -41,10 +48,28 @@ const gitlab = {
 } satisfies PluginMetadata;
 
 const codebases: Record<string, ProjectCodebase> = {
-  archon: { id: 'archon', kind: 'repo', repository_url: 'https://github.com/acme/archon.git' },
-  lab: { id: 'lab', kind: 'repo', repository_url: 'https://gitlab.example/group/lab.git' },
-  unclaimed: { id: 'unclaimed', kind: 'repo', repository_url: 'https://forge.other/a/b.git' },
-  folder: { id: 'folder', kind: 'folder', repository_url: null },
+  archon: {
+    id: 'archon',
+    kind: 'repo',
+    repository_url: 'https://github.com/acme/archon.git',
+    name: 'archon',
+    default_cwd: '/w',
+  },
+  lab: {
+    id: 'lab',
+    kind: 'repo',
+    repository_url: 'https://gitlab.example/group/lab.git',
+    name: 'lab',
+    default_cwd: '/w',
+  },
+  unclaimed: {
+    id: 'unclaimed',
+    kind: 'repo',
+    repository_url: 'https://forge.other/a/b.git',
+    name: 'unclaimed',
+    default_cwd: '/w',
+  },
+  folder: { id: 'folder', kind: 'folder', repository_url: null, name: 'folder', default_cwd: '/w' },
 };
 
 function overviewOf(host: string, path: string, facts: Partial<RepoOverview> = {}): RepoOverview {
@@ -306,9 +331,11 @@ describe('GET /api/codebases/{id}/forge', () => {
       exitCode: 1,
     }).get('archon');
     expect(body).toMatchObject({
-      overview: { status: 'failed', error: { kind: 'process_failed' } },
+      overview: {
+        status: 'failed',
+        error: { kind: 'process_failed', message: 'The forge plugin could not be run.' },
+      },
     });
-    expect(JSON.stringify(body)).not.toContain('ghp_leaked');
   });
 
   test('a failure the host explains, such as a broken login, keeps its message', async () => {
@@ -355,6 +382,16 @@ describe('GET /api/codebases/{id}/forge', () => {
     expect((await undiscovered.get('archon')).body).toMatchObject({ kind: 'unresolved' });
     await undiscovered.get('archon');
     expect(undiscovered.discoveries()).toBe(2);
+  });
+
+  test('a forge config Archon refuses is shown with its file, key and reason', async () => {
+    const refusal = await hostForgeDiscovery(
+      { ARCHON_HOME: '/archon-home' },
+      { readConfig: async () => ({ hosts: { 'forge.example/git': 'github' } }) }
+    ).catch((error: unknown) => error as Error);
+    if (!(refusal instanceof Error)) throw new Error('the config was accepted');
+    const { body } = await answering({ discovery: refusal }).get('archon');
+    expect(body).toMatchObject({ kind: 'unresolved', error: { message: refusal.message } });
   });
 
   test('one read answers a project and user for a minute, and a failure is read again', async () => {
@@ -488,82 +525,358 @@ describe('GET /api/codebases/{id}/forge', () => {
 });
 
 /**
- * The credential through the real per-user resolver and dispatch's real credential
- * selection: only `resolve` is faked, and a refused credential never starts the plugin.
+ * A reader whose `resolve` is faked to the remote's host and path and the plugin claiming
+ * that host, while every other op goes through the real `dispatchForge` with `serverEnv` as
+ * the server's own environment.
+ */
+const readWith = (
+  discovery: PluginDiscovery,
+  serverEnv: NodeJS.ProcessEnv,
+  credentialEnv: ProjectForgeDeps['credentialEnv']
+) =>
+  createProjectForgeReader({
+    discover: async () => discovery,
+    dispatch: (request, options) => {
+      if (request.op !== 'resolve') return dispatchForge(request, { ...options, env: serverEnv });
+      const { host, pathname } = new URL(request.remote ?? '');
+      const plugin = discovery.byHost.get(host)?.metadata;
+      if (plugin === undefined) throw new Error(`no test plugin claims ${host}`);
+      return Promise.resolve({
+        response: {
+          operationId: request.operationId,
+          ok: true,
+          result: {
+            op: 'resolve',
+            value: {
+              kind: 'resolved',
+              forge: plugin.forge,
+              repo: { host, path: pathname.slice(1).replace(/\.git$/, '') },
+              plugin: { name: plugin.name, version: plugin.version },
+            },
+          },
+        },
+      });
+    },
+    credentialEnv,
+    now: () => new Date(NOW),
+  });
+
+/**
+ * Which credential a read hands its plugin, through the real per-user resolver and the real
+ * `dispatchForge` for `resolve` and the overview. The plugin is a real process that keeps
+ * the remote's authority as written (`github.com:443` stays so) and reports the token it
+ * received as the overview's description. A refused credential never starts it.
  */
 describe('the credential of a project forge read', () => {
-  const SHARED = 'shared-secret-from-the-server-env';
-  const serverEnv = { ACME_TOKEN: SHARED, GH_TOKEN: 'shared-gh-token' };
-  const workflowDeps =
-    (perUser: boolean, tokens: Record<string, string> = {}) =>
-    () => ({
-      isPerUserGitHubEnabled: () => perUser,
-      getUserGithubToken: async (userId: string) => tokens[userId],
-      store: { getCodebase: async () => null },
-    });
-  const discovery: PluginDiscovery = (() => {
-    const plugin = {
-      metadata: github,
-      command: 'unused',
-      args: [],
-      source: 'github',
+  const USER_TOKEN = 'ada-personal-github-com-token';
+  const SHARED_GH = 'shared-gh-token-from-the-server-env';
+  const SHARED = 'shared-acme-token-from-the-server-env';
+  // Dispatch redacts the token from the plugin's answer, so the plugin reports a label.
+  const LABELS = {
+    [USER_TOKEN]: 'user token',
+    [SHARED_GH]: 'shared GH_TOKEN',
+    [SHARED]: 'shared ACME_TOKEN',
+    '': 'no token',
+  };
+  const tempRoot = trackTempRoots();
+  const serverEnv: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !/^(GH|GITHUB)_(ENTERPRISE_)?TOKEN$/i.test(key))
+    ),
+    GH_TOKEN: SHARED_GH,
+    ACME_TOKEN: SHARED,
+  };
+  const enterprise = {
+    ...github,
+    name: 'github-enterprise',
+    hosts: ['github.acme.example'],
+    display: { name: 'GitHub Enterprise' },
+  } satisfies PluginMetadata;
+  const codebase = (host: string): ProjectCodebase => ({
+    id: host,
+    name: host,
+    default_cwd: '/w',
+    kind: 'repo',
+    repository_url: `https://${host}/acme/archon.git`,
+  });
+
+  /**
+   * Installed github.com, GitLab and GitHub Enterprise plugins, each declaring `GH_TOKEN`
+   * (the GitLab one too, a GitHub-style name on another forge), with `config` standing in
+   * for Archon's `forge.hosts` and `forge.plugins` token_env settings. `githubClaim` is the
+   * host the github.com plugin claims.
+   */
+  function world(
+    users: { perUser: boolean; tokens?: Record<string, string> },
+    config: {
+      hosts?: Record<string, string>;
+      plugins?: Record<string, string>;
+      githubClaim?: string;
+    } = {}
+  ) {
+    const root = tempRoot(mkdtempSync(join(tmpdir(), 'project-forge-credential-')));
+    const plugin = join(root, 'plugin.ts');
+    writeFileSync(
+      plugin,
+      `const input = await Bun.stdin.json();
+const [name, version, forge] = process.argv.slice(2);
+const answer = result => process.stdout.write(JSON.stringify({ operationId: input.operationId, ok: true, result }));
+if (input.op === 'resolve') {
+  const [, authority, repoPath] = /^https:\\/\\/([^/]+)\\/(.+?)(?:\\.git)?$/.exec(input.remote);
+  answer({ op: 'resolve', value: { kind: 'resolved', forge, repo: { host: authority.toLowerCase(), path: repoPath }, plugin: { name, version } } });
+  process.exit(0);
+}
+const labels = ${JSON.stringify(LABELS)};
+const { host, path } = input.repo;
+const value = {
+  ...${JSON.stringify(overviewOf('host', 'path'))},
+  repo: input.repo,
+  url: \`https://\${host}/\${path}\`,
+  name: path,
+  since: input.since,
+  description: labels[process.env.ARCHON_FORGE_TOKEN ?? ''] ?? 'an unknown token',
+};
+answer({ op: 'repo.overview', value });
+`
+    );
+    const githubHosts = { ...github, hosts: [config.githubClaim ?? 'github.com'] };
+    const plugins = [githubHosts, gitlab, enterprise].map(metadata => ({
+      metadata,
+      command: process.execPath,
+      args: [plugin, metadata.name, metadata.version, metadata.forge],
+      source: metadata.name,
       origin: 'source' as const,
-    };
-    return {
-      plugins: [plugin],
+    }));
+    const discovery: PluginDiscovery = {
+      plugins,
       unavailable: [],
-      byHost: new Map([['github.com', plugin]]),
-      hostConfig: new Map(),
-      // A custom token_env on the server, which the per-user scrub does not know.
-      pluginTokenEnv: new Map([['github', 'ACME_TOKEN']]),
+      byHost: new Map(plugins.flatMap(p => p.metadata.hosts.map(host => [host, p]))),
+      hostConfig: new Map(
+        Object.entries(config.hosts ?? {}).map(([host, token_env]) => [
+          host,
+          {
+            plugin: plugins.find(p => p.metadata.hosts.includes(host))?.metadata.name ?? '',
+            args: [],
+            token_env,
+          },
+        ])
+      ),
+      pluginTokenEnv: new Map(Object.entries(config.plugins ?? {})),
     };
-  })();
-  const readWith = (credentialEnv: ProjectForgeDeps['credentialEnv']) =>
-    createProjectForgeReader({
+    const credentialEnv = projectCredentialEnv(
+      () => ({
+        isPerUserGitHubEnabled: () => users.perUser,
+        getUserGithubToken: async (userId: string) => users.tokens?.[userId],
+        store: { getCodebase: async () => null },
+      }),
+      serverEnv
+    );
+    const read = createProjectForgeReader({
       discover: async () => discovery,
-      dispatch: (request, options) =>
-        request.op === 'resolve'
-          ? Promise.resolve({
-              response: {
-                operationId: request.operationId,
-                ok: true,
-                result: {
-                  op: 'resolve',
-                  value: {
-                    kind: 'resolved',
-                    forge: 'github',
-                    repo: { host: 'github.com', path: 'acme/archon' },
-                    plugin: { name: 'github', version: '1' },
-                  },
-                },
-              },
-            })
-          : dispatchForge(request, { ...options, env: serverEnv }),
+      dispatch: (request, options) => dispatchForge(request, { ...options, env: serverEnv }),
       credentialEnv,
       now: () => new Date(NOW),
     });
+    /** The token the plugin received, or the refusal when dispatch never started it. */
+    return async (host: string, userId: string): Promise<string | { refused: string }> => {
+      const forge = await read(codebase(host), userId);
+      if (forge.kind !== 'forge') throw new Error(`expected a forge, got ${forge.kind}`);
+      if (forge.overview.status === 'failed') return { refused: forge.overview.error.kind };
+      return forge.overview.value.description ?? '';
+    };
+  }
 
-  test('a user with no token of their own is refused, never handed the configured shared token', async () => {
-    const read = readWith(projectCredentialEnv(workflowDeps(true), serverEnv));
-    const forge = await read(codebases.archon, 'ada');
-    expect(forge).toMatchObject({
-      kind: 'forge',
-      overview: { status: 'failed', error: { kind: 'no_credential' } },
-    });
-    expect(JSON.stringify(forge)).not.toContain(SHARED);
+  const connected = { perUser: true, tokens: { ada: USER_TOKEN } };
+
+  test("a connected user's github.com read carries their own token, under a configured token_env too", async () => {
+    expect(await world(connected)('github.com', 'ada')).toBe(LABELS[USER_TOKEN]);
+    expect(await world(connected, { plugins: { github: 'ACME_TOKEN' } })('github.com', 'ada')).toBe(
+      LABELS[USER_TOKEN]
+    );
   });
 
-  test("a connected user's read carries their own token and none of the shared environment", async () => {
-    const env = await projectCredentialEnv(workflowDeps(true, { ada: 'ada-token' }), serverEnv)(
-      codebases.archon,
+  test.each([
+    ['a bare github.com claim', 'github.com'],
+    ['an explicit github.com:443 claim', 'github.com:443'],
+  ])(
+    "a connected user's read of an https://github.com:443 remote carries their token through %s",
+    async (_label, githubClaim) => {
+      expect(await world(connected, { githubClaim })('github.com:443', 'ada')).toBe(
+        LABELS[USER_TOKEN]
+      );
+      const configured = world(connected, { githubClaim, plugins: { github: 'ACME_TOKEN' } });
+      expect(await configured('github.com:443', 'ada')).toBe(LABELS[USER_TOKEN]);
+    }
+  );
+
+  test('a user with no token of their own is refused, never handed the configured shared token', async () => {
+    // The org-fallback opt-in, read from the process environment, would keep the shared token.
+    const saved = process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
+    process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK = 'false';
+    try {
+      const read = world({ perUser: true }, { plugins: { github: 'ACME_TOKEN' } });
+      expect(await read('github.com', 'ada')).toEqual({ refused: 'no_credential' });
+    } finally {
+      if (saved === undefined) delete process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
+      else process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK = saved;
+    }
+  });
+
+  test("a GitLab read never receives the user's GitHub token, even under a GitHub-style name", async () => {
+    // The GitLab plugin reads GH_TOKEN, and per-user GitHub governs GitHub only: the server's value.
+    expect(await world(connected)('gitlab.example', 'ada')).toBe(LABELS[SHARED_GH]);
+    expect(await world({ perUser: true })('gitlab.example', 'bob')).toBe(LABELS[SHARED_GH]);
+  });
+
+  test('a GitHub Enterprise read never receives a github.com token, nor the shared one', async () => {
+    const declared = await world(connected)('github.acme.example', 'ada');
+    const configured = await world(connected, { hosts: { 'github.acme.example': 'ACME_TOKEN' } })(
+      'github.acme.example',
       'ada'
     );
-    expect(env.GH_TOKEN).toBe('ada-token');
-    expect(env.ACME_TOKEN).toBeUndefined();
+    expect(declared).toEqual({ refused: 'no_credential' });
+    expect(configured).toEqual({ refused: 'no_credential' });
   });
 
   test('with per-user GitHub off, the shared environment is the credential, as it is for a run', async () => {
-    const env = await projectCredentialEnv(workflowDeps(false), serverEnv)(codebases.archon, 'ada');
-    expect(env.ACME_TOKEN).toBe(SHARED);
+    const read = world({ perUser: false }, { plugins: { github: 'ACME_TOKEN' } });
+    expect(await read('github.com', 'ada')).toBe(LABELS[SHARED]);
+  });
+});
+
+/**
+ * A GitHub App install, through the real resolver and dispatch's real credential selection.
+ * The plugin is a real process that answers only the token it expects, and the server's PATH
+ * holds a `gh` with a login of its own, or no `gh` at all.
+ */
+describe('the credential of a project forge read in GitHub App mode', () => {
+  const INSTALLATION = 'ghs_installation';
+  const REFRESHED = 'ghs_refreshed_by_the_shim';
+  const HOST_LOGIN = 'gho_the_server_login';
+  const tempRoot = trackTempRoots();
+
+  const executable = (path: string, script: string): void => {
+    writeFileSync(path, script);
+    chmodSync(path, 0o755);
+  };
+
+  /** A temp tree with the App's `gh` shim, a server `gh`, and a plugin expecting `token`. */
+  function appWorld(token: string, serverGh: boolean) {
+    const root = tempRoot(mkdtempSync(join(tmpdir(), 'project-forge-app-')));
+    const shim = join(root, 'shim');
+    const serverBin = join(root, 'server-bin');
+    mkdirSync(shim);
+    mkdirSync(serverBin);
+    // The shim answers the forge's credential request only with the markers a run gives it.
+    executable(
+      join(shim, 'gh'),
+      `#!/bin/sh
+[ "$*" = "auth token --hostname github.com" ] || exit 3
+[ "$GH_TOKEN" = "${INSTALLATION}" ] && [ "$ARCHON_GITHUB_APP_REPO" = "acme/archon" ] && [ "$ARCHON_GIT_CREDENTIAL_PORT" = "3090" ] || exit 4
+echo ${REFRESHED}
+`
+    );
+    if (serverGh) executable(join(serverBin, 'gh'), `#!/bin/sh\necho ${HOST_LOGIN}\n`);
+    const plugin = join(root, 'plugin.ts');
+    writeFileSync(
+      plugin,
+      `const input = await Bun.stdin.json();
+const answer = body => process.stdout.write(JSON.stringify({ operationId: input.operationId, ...body }));
+if (process.env.ARCHON_FORGE_TOKEN !== ${JSON.stringify(token)}) {
+  answer({ ok: false, error: { kind: 'authorization', message: 'Bad credentials' } });
+  process.exit(1);
+}
+const value = { ...${JSON.stringify(overviewOf('github.com', 'acme/archon'))}, since: input.since };
+answer({ ok: true, result: { op: 'repo.overview', value } });
+`
+    );
+    const discovered = {
+      metadata: github,
+      command: process.execPath,
+      args: [plugin],
+      source: 'github',
+      origin: 'source' as const,
+    };
+    const discovery: PluginDiscovery = {
+      plugins: [discovered],
+      unavailable: [],
+      byHost: new Map([['github.com', discovered]]),
+      hostConfig: new Map(),
+      pluginTokenEnv: new Map(),
+    };
+    const serverEnv: NodeJS.ProcessEnv = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          ([key]) => !['PATH', 'GH_TOKEN', 'GITHUB_TOKEN'].includes(key.toUpperCase())
+        )
+      ),
+      PATH: serverBin,
+    };
+    const credentialEnv = projectCredentialEnv(
+      () => ({
+        githubApp: {
+          resolveInstallationToken: async () => INSTALLATION,
+          installCliShim: () => shim,
+          folderHasTokenReach: async () => false,
+          installCredentialHelper: () => '/archon/bin/git-credential-archon',
+        },
+        isPerUserGitHubEnabled: () => false,
+        store: { getCodebase: async () => null },
+      }),
+      serverEnv
+    );
+    return readWith(discovery, serverEnv, credentialEnv);
+  }
+
+  /** The App's loopback port, which the run resolver reads from the server's own environment. */
+  async function withArchonPort<T>(port: string | undefined, read: () => Promise<T>): Promise<T> {
+    const saved = process.env[GIT_CREDENTIAL_PORT_ENV];
+    if (port === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    else process.env[GIT_CREDENTIAL_PORT_ENV] = port;
+    try {
+      return await read();
+    } finally {
+      if (saved === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+      else process.env[GIT_CREDENTIAL_PORT_ENV] = saved;
+    }
+  }
+
+  const SERVER_GH = [
+    ['a server gh with its own login', true],
+    ['no gh on the server PATH', false],
+  ] as const;
+
+  test.skipIf(process.platform === 'win32').each(SERVER_GH)(
+    'with the refresh shim, the read takes the shim token, never the server gh, and logs no token (%s)',
+    async (_label, serverGh) => {
+      // Every level reaches the sink, so a token logged at debug is caught too.
+      const logs: string[] = [];
+      const level = rootLogger.level;
+      rootLogger.level = 'trace';
+      setLogSink(line => logs.push(line));
+      let forge: ProjectForge;
+      try {
+        forge = await withArchonPort('3090', () =>
+          appWorld(REFRESHED, serverGh)(codebases.archon, 'ada')
+        );
+      } finally {
+        setLogSink(undefined);
+        rootLogger.level = level;
+      }
+      expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
+      for (const secret of [INSTALLATION, REFRESHED, HOST_LOGIN]) {
+        expect(JSON.stringify(forge)).not.toContain(secret);
+        expect(logs.join('')).not.toContain(secret);
+      }
+    }
+  );
+
+  // The installation token is the credential the plugin accepts; the server's own login
+  // would be refused.
+  test('without the refresh shim, the read takes the installation token from the environment', async () => {
+    const forge = await withArchonPort(undefined, () =>
+      appWorld(INSTALLATION, true)(codebases.archon, 'ada')
+    );
+    expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
   });
 });

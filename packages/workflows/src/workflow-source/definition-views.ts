@@ -15,14 +15,19 @@
  *
  * A commit view reads git objects, so archive attributes such as `export-ignore` never
  * drop a committed file. A working-tree view reads the checkout without writing to it.
+ *
+ * A file's identity is its content, its executable bit, as git's is, and the repository
+ * file it is read from: a link retargeted to a file with equal content is a change. A
+ * checkout with `core.fileMode` off does not track the bit, so its files carry no mode and
+ * compare without it, as `git status` there does.
  */
 import { spawn } from 'child_process';
 import {
   chmod,
+  copyFile,
   lstat,
   mkdir,
   readdir,
-  readFile,
   readlink,
   realpath,
   rm,
@@ -33,7 +38,16 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'path';
 import { execFileAsync } from '@archon/git';
 
 export type ViewEntry =
-  | { kind: 'file'; oid: string; mode: string; repo: string; real?: string }
+  | {
+      kind: 'file';
+      oid: string;
+      /** `100644` or `100755`; undefined for a checkout that does not track the bit. */
+      mode: string | undefined;
+      /** The repository path read: the entry's own path, or the file its links lead to. */
+      source: string;
+      repo: string;
+      real?: string;
+    }
   | { kind: 'link'; target: string };
 
 /** Paths relative to the repository top, with `/` separators. */
@@ -97,6 +111,7 @@ export function readBlobs(repo: string, oids: readonly string[]): Promise<Map<st
     const child = spawn('git', ['-C', repo, 'cat-file', '--batch'], {
       env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -180,9 +195,18 @@ export async function commitView(
         const sub = await submoduleRepo(top, entry.path, entry.oid);
         if (sub === undefined) continue;
         for (const [inner, found] of await commitView(sub, entry.oid, ['.']))
-          view.set(`${path}/${inner}`, found);
+          view.set(
+            `${path}/${inner}`,
+            found.kind === 'file' ? { ...found, source: `${entry.path}/${found.source}` } : found
+          );
       } else if (entry.type === 'blob')
-        view.set(path, { kind: 'file', oid: entry.oid, mode: entry.mode, repo: top });
+        view.set(path, {
+          kind: 'file',
+          oid: entry.oid,
+          mode: entry.mode,
+          source: entry.path,
+          repo: top,
+        });
     }
   };
   const follow = async (link: TreeEntry, path: string, hops: number) => {
@@ -233,8 +257,10 @@ export async function worktreeView(top: string, paths: readonly string[]): Promi
       await walk(join(abs, entry), `${path}/${entry}`, ancestors);
     }
   };
-  for (const path of paths) await walk(join(top, path), toPosix(path), new Set([realTop]));
+  // From the real top, so every file's real path is relative to it.
+  for (const path of paths) await walk(join(realTop, path), toPosix(path), new Set([realTop]));
   if (files.length > 0) {
+    const tracksMode = await tracksFileMode(top);
     const oids = (
       await git(top, ['hash-object', '--stdin-paths'], `${files.map(f => f.real).join('\n')}\n`)
     )
@@ -244,13 +270,24 @@ export async function worktreeView(top: string, paths: readonly string[]): Promi
       view.set(file.path, {
         kind: 'file',
         oid: oids[index],
-        mode: file.mode,
+        mode: tracksMode ? file.mode : undefined,
+        source: toPosix(relative(realTop, file.real)),
         repo: top,
         real: file.real,
       })
     );
   }
   return view;
+}
+
+/** Whether git in `top` tracks the executable bit (`core.fileMode`, default true). */
+async function tracksFileMode(top: string): Promise<boolean> {
+  try {
+    return (await git(top, ['config', '--bool', '--get', 'core.fileMode'])).trim() !== 'false';
+  } catch {
+    // `git config --get` exits 1 when the key is unset.
+    return true;
+  }
 }
 
 type Resolved =
@@ -294,12 +331,20 @@ async function resolveEntry(
   return target.isFile() ? { kind: 'file', real, mode: modeOf(target.mode) } : { kind: 'missing' };
 }
 
-/** Two entries hold the same content. */
+/**
+ * Two entries are the same file: equal content read from the same repository path and,
+ * where both sides know it, an equal executable bit. Every comparison of views goes
+ * through here.
+ */
 export function sameEntry(a: ViewEntry | undefined, b: ViewEntry | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   if (a.kind === 'link' || b.kind === 'link')
     return a.kind === 'link' && b.kind === 'link' && a.target === b.target;
-  return a.oid === b.oid;
+  return (
+    a.oid === b.oid &&
+    a.source === b.source &&
+    (a.mode === undefined || b.mode === undefined || a.mode === b.mode)
+  );
 }
 
 /** Each path whose entry differs between `from` and `to`, sorted. */
@@ -376,12 +421,15 @@ export async function writeEntry(
     await symlink(entry.target, target);
     return;
   }
+  if (entry.real !== undefined) {
+    // A copy keeps the file's mode bits, including when its checkout does not track them.
+    await copyFile(entry.real, target);
+    return;
+  }
   const bytes =
-    entry.real !== undefined
-      ? await readFile(entry.real)
-      : (blobs.get(entry.oid) ??
-        (await readBlobs(entry.repo, [entry.oid])).get(entry.oid) ??
-        Buffer.alloc(0));
+    blobs.get(entry.oid) ??
+    (await readBlobs(entry.repo, [entry.oid])).get(entry.oid) ??
+    Buffer.alloc(0);
   await writeFile(target, bytes);
   if (entry.mode === '100755') await chmod(target, 0o755);
 }

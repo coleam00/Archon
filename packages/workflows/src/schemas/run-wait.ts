@@ -124,12 +124,28 @@ const workflowWaitNodeOwnerFields = {
   owner: z.literal('node'),
   nodeId: z.string().min(1),
 } as const;
+/** One session a named-resume session descends from: the handle key it was forked under. */
+export const sessionLineageEntrySchema = z.object({
+  key: z.string().min(1),
+  sessionId: z.string().min(1),
+  provider: z.string().min(1),
+  model: z.string().min(1).optional(),
+});
+export type SessionLineageEntry = z.infer<typeof sessionLineageEntrySchema>;
+
 export const sessionCursorSchema = z.object({
   sessionId: z.string().min(1),
   provider: z.string().min(1),
   // The model the session ran on, when it resolved one. A `context: same` node does not
   // continue a session from another model. Absent in metadata written by older binaries.
   model: z.string().min(1).optional(),
+  // The sessions a named-resume session was forked from, oldest first (#6470). Every named
+  // turn forks, so each recorded id is immutable and a shared entry is a real shared turn.
+  // Absent for other sessions and in metadata written by older binaries.
+  lineage: z.array(sessionLineageEntrySchema).optional(),
+  // Sessions of parallel resumer branches this session's chain joined and gave up, as the
+  // top-level rule gives them up at a join: a group never exports them past it.
+  resolves: z.array(z.string().min(1)).optional(),
 });
 export type SessionCursor = z.infer<typeof sessionCursorSchema>;
 export const bodySessionCursorsSchema = z.record(z.string().min(1), sessionCursorSchema);
@@ -338,6 +354,21 @@ export type ScheduledWorkflowResume = z.infer<typeof scheduledWorkflowResumeSche
 
 export function isScheduledWorkflowResume(value: unknown): value is ScheduledWorkflowResume {
   return scheduledWorkflowResumeSchema.safeParse(value).success;
+}
+
+/**
+ * The quota schedule a failed run still waits on: valid and not yet triggered, so a wake pass
+ * resumes the run once `resumeAt` passes. Undefined for any other run.
+ */
+export function pendingScheduledResume(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): ScheduledWorkflowResume | undefined {
+  const scheduled = run.metadata.scheduled_resume;
+  return run.status === 'failed' &&
+    isScheduledWorkflowResume(scheduled) &&
+    scheduled.triggeredAt === undefined
+    ? scheduled
+    : undefined;
 }
 
 export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeAt: string }>;

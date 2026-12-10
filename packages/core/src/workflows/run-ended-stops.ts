@@ -13,11 +13,11 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
-  runEndedBindingCheck,
   type OnBinding,
   type OnBindingFile,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { runEndedBindingCheck } from './run-ended-checks';
 
 /**
  * An outcome after which a run's item stops: see `runEndedStops`. `unless` names what the
@@ -74,8 +74,8 @@ function workflowStops(
  * The outcomes after which a run on an item would stop it, per project the bindings launch
  * in: each value a workflow's declared outcome can take that does not end the item
  * (`returns.ends`) and that no usable run-ended file in the project binds to a step on the
- * item itself, of a workflow that is a step (not `observes: true`). A file is usable when the
- * check a run gets before it starts passes, as the pack graph counts it, and a `linked` file
+ * item itself, of a workflow that is a step (not `observes: true`). A file is usable when its
+ * binding check passes, as the pack graph counts it, and a `linked` file
  * starts on other items. A workflow that declares `returns.asks` or `returns.waits` stops
  * its item only when a run leaves none, which `unless` says. The workflows read are the ones
  * the bindings name, ended, asking or started, including those a binding without `on`

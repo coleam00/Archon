@@ -1,12 +1,15 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
+import { loadConfig } from '@archon/core';
 import { getAgentProvider } from '@archon/core/services/provider-admission';
-import { getProviderInfoList } from '@archon/providers';
-import { introspectOpencodeCredentials } from '@archon/providers/community/opencode';
-import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
+import type { CredentialStatus } from '@archon/provider-contract';
+import { getProviderInfoList, getRegisteredProviders } from '@archon/providers';
+import { apiError, getLog, openApiRouteRegistrar } from './api-route-kit';
+import { errorSchema } from './schemas/common.schemas';
 import {
   providerListResponseSchema,
   piModelListResponseSchema,
-  opencodeCredentialListResponseSchema,
+  providerIdParamsSchema,
+  credentialCheckResponseSchema,
 } from './schemas/provider.schemas';
 
 const getPiModelsRoute = createRoute({
@@ -38,22 +41,25 @@ const getProvidersRoute = createRoute({
   },
 });
 
-const getOpencodeCredentialsRoute = createRoute({
-  method: 'get',
-  path: '/api/providers/opencode/credentials',
+const checkCredentialRoute = createRoute({
+  method: 'post',
+  path: '/api/providers/{id}/credential-check',
   tags: ['System'],
-  summary: "Introspect OpenCode's backend providers and auth state",
+  summary: "Check an agent's own login on this machine",
   description:
-    "Proxies the embedded OpenCode server's provider introspection (catalog, " +
-    'env var names, install-wide connected state). Heavyweight: starts the ' +
-    'embedded server when not already running — call on demand from the ' +
-    'settings card, never on passive page load (#1955).',
+    "Runs the provider's native credential check (its CLI login, auth file or environment), " +
+    'which can start the provider process. GET /api/auth/providers never runs it, and reports ' +
+    'an agent with no credential Archon can see as `not_checked`.',
+  request: { params: providerIdParamsSchema },
   responses: {
     200: {
-      content: { 'application/json': { schema: opencodeCredentialListResponseSchema } },
-      description: 'OpenCode backend providers (metadata only, no secrets)',
+      content: { 'application/json': { schema: credentialCheckResponseSchema } },
+      description: "The provider's answer; never a credential value",
     },
-    503: jsonError('Embedded OpenCode runtime unavailable'),
+    404: {
+      content: { 'application/json': { schema: errorSchema } },
+      description: 'No registered provider has this id',
+    },
   },
 });
 
@@ -94,15 +100,42 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
     }
   });
 
-  // GET /api/providers/opencode/credentials - OpenCode backend introspection
-  // (on-demand; starts the embedded runtime). 503 on failure — never a silent [].
-  registerOpenApiRoute(getOpencodeCredentialsRoute, async c => {
+  // POST /api/providers/:id/credential-check - the provider's own login check
+  registerOpenApiRoute(checkCredentialRoute, async c => {
+    const id = c.req.param('id') ?? '';
+    if (!getRegisteredProviders().some(reg => reg.id === id)) {
+      return apiError(c, 404, `Unknown provider: ${id}`);
+    }
+    const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
     try {
-      const result = await introspectOpencodeCredentials();
-      return c.json(result);
-    } catch (error) {
-      getLog().error({ err: error }, 'providers.opencode_credentials_introspect_failed');
-      return apiError(c, 503, 'Embedded OpenCode runtime unavailable');
+      const assistantConfig = (await loadConfig(undefined, { readOnly: true })).assistants[id];
+      const model = assistantConfig?.model;
+      const status: CredentialStatus = await getAgentProvider(id).checkCredential({
+        assistantConfig,
+        ...(typeof model === 'string' ? { model } : {}),
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined
+          )
+        ),
+        signal,
+      });
+      return c.json(status, 200);
+    } catch {
+      // The provider owns everything on the thrown value (message, name, fields), and any
+      // of it can carry a credential from the env the check received. Nothing from it is
+      // logged or returned: only the registered id and the abort flag, which Archon owns.
+      getLog().warn({ provider: id, aborted: signal.aborted }, 'providers.credential_check_failed');
+      return c.json(
+        {
+          state: 'check_failed' as const,
+          source: 'native' as const,
+          evidence: signal.aborted
+            ? 'the native credential check did not answer in time'
+            : 'the native credential check failed unexpectedly',
+        },
+        200
+      );
     }
   });
 }

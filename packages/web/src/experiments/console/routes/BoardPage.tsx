@@ -1,7 +1,8 @@
 /**
  * The board of a project that runs a staged pack: its work orders, its open items under the
  * stage each is on, a last column of the items merged in the last week, the ones that need a
- * decision, the ones set aside, and the asks that wait. A Table view lists the same items.
+ * decision, the ones set aside, the ones only a survey has read, and the asks that wait. A
+ * Table view lists the same items.
  *
  * It decides nothing. Whether an item is open is the item read's `standing`, the stages and
  * their order are the pack graph's, and the stage an item stands at is `placeFor`'s: its run's
@@ -11,7 +12,7 @@
  * the board names none itself. Which items go in which group, and the numbers the Overview
  * shows, are `packBoard`'s (`factory/lib/board-numbers.ts`).
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useItemAsks } from '../components/ItemAsksSection';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
@@ -27,7 +28,7 @@ import { useFactoryCards } from '../factory/cards-context';
 import { FactoryCardsProvider, useForgeTitles } from '../factory/FactoryCards';
 import { askReadOf } from '../factory/lib/item-asks';
 import { MergedColumn } from '../factory/MergedColumn';
-import { SetAsideStrip } from '../factory/SetAsideStrip';
+import { SetAsideStrip, SurveyedStrip } from '../factory/SetAsideStrip';
 import { useBoardItems } from '../factory/useBoardItems';
 import { WorkOrdersStrip } from '../factory/WorkOrdersStrip';
 import {
@@ -36,13 +37,15 @@ import {
   packBoard,
   placeFor,
   projectSetAside,
+  projectSurveyed,
   type PackBoardGroups,
   type Place,
 } from '../factory/lib/board-numbers';
 import type { FactoryWords } from '../factory/lib/graph-view';
 import type { TableRow } from '../factory/lib/board-table';
-import { itemMatches, outcomeWordsFor } from '../factory/lib/item-card';
+import { itemMatches, outcomeWordsFor, outcomeWordsForRun } from '../factory/lib/item-card';
 import { workOrders } from '../factory/lib/work-orders';
+import { useProjectAttention } from '../lib/pending-input';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import { getPackGraph, type ItemRead, type PackGraph } from '../skills/items';
@@ -53,6 +56,30 @@ import { isMoving, stageAt } from './board/standing';
 
 // console-token-exception md:min-h-[34rem] -- the board area's floor in a short window: the toolbar, the work orders and room for a card or two.
 const BOARD_AREA = 'flex flex-col md:h-full md:min-h-[34rem] md:shrink-0';
+
+/**
+ * Whether a pack's columns hold a card: an item on a stage, or one merged lately. Its
+ * failed and stopped items are in the decision strip below, not in a column.
+ */
+const columnsHoldACard = (board: PackBoardGroups): boolean =>
+  board.moving.length > 0 || board.merged.recent.length > 0;
+
+/**
+ * Whether the board area fills the window, so each column scrolls on its own: only while a
+ * column holds a card, or while the items are still read. Otherwise it takes what it holds,
+ * and the decisions below are not pushed under a window of empty columns.
+ */
+function useBoardFills(
+  packs: readonly string[],
+  items: readonly ItemRead[],
+  counted: boolean
+): boolean {
+  const places = usePlaces(packs);
+  const now = new Date();
+  return (
+    !counted || packs.some(pack => columnsHoldACard(packBoard(items, pack, now, places.get(pack))))
+  );
+}
 
 /**
  * A column: a group, or one stage, with its stages by their names in the pack, and the kind the
@@ -270,7 +297,8 @@ function DecisionStrip({
         </span>
       </h2>
       <p className="mt-1 text-console-12 text-text-tertiary">
-        Nothing moves these until a new run starts on them or their change merges.
+        Nothing moves these by itself. Each card says why; its run&apos;s page or Needs you has what
+        does.
       </p>
       <CardList
         reads={list.shown}
@@ -326,10 +354,13 @@ export function PackBoard({
   earlier = false,
   lit = null,
   itemsError,
+  fills = true,
 }: {
   projectId: string;
   pack: string;
   board: PackBoardGroups;
+  /** The board area fills the window (`useBoardFills`), so the pack's columns grow into it. */
+  fills?: boolean;
   /** The stage each item is at (`placeFor`); absent until the pack's graph and view are read. */
   place?: Place;
   /** Every item is read, so Merged and the Table are whole. */
@@ -363,7 +394,10 @@ export function PackBoard({
     columnOf
   );
   return (
-    <section data-pack={pack} className="mb-4 flex flex-col md:min-h-80 md:flex-1">
+    <section
+      data-pack={pack}
+      className={`mb-4 flex flex-col ${fills ? 'md:min-h-80 md:flex-1' : ''}`}
+    >
       <h2 className="text-sm font-medium text-text-primary">{pack}</h2>
       {error !== undefined ? (
         // With no stages there are no columns: the open items stay in sight under the reason.
@@ -436,6 +470,29 @@ function usePlaces(packs: readonly string[]): ReadonlyMap<string, Place> {
   return places;
 }
 
+/** The board area: see `useBoardFills`. */
+function BoardArea({
+  packs,
+  items,
+  counted,
+  children,
+}: {
+  packs: readonly string[];
+  items: readonly ItemRead[];
+  counted: boolean;
+  children: ReactNode;
+}): ReactElement {
+  const fills = useBoardFills(packs, items, counted);
+  return (
+    <div
+      data-board-area={fills ? 'fills' : 'fits'}
+      className={fills ? BOARD_AREA : 'flex flex-col'}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** "N on a stage": the open items a pack's stage holds, once the packs are read. */
 function OnStageStatus({
   open,
@@ -485,10 +542,12 @@ function PackBoards({
 }): ReactElement {
   const places = usePlaces(packs);
   const now = new Date();
+  const fills = useBoardFills(packs, items, counted);
   return (
     <>
       {packs.map(pack => (
         <PackBoard
+          fills={fills}
           key={pack}
           projectId={projectId}
           pack={pack}
@@ -508,6 +567,7 @@ function PackBoards({
 /**
  * The project's items set aside: those that ended without merging or rest, and the open ones
  * at no stage: a pack's that no stage of its flow holds, and those standing at no pack's run.
+ * Above it, the items only a survey has read: backlog, not set aside, with the survey's verdict.
  */
 function BoardSetAside({
   projectId,
@@ -536,13 +596,17 @@ function BoardSetAside({
       .filter(read => isMoving(read) && read.standing.pack === null)
       .map(read => ({ read, why: ON_NO_PACK })),
   ];
+  const entries = projectSetAside(items, read => outcomeWordsFor(cardPacks, read), unplaced).filter(
+    entry => matches(entry.read)
+  );
+  const surveyed = projectSurveyed(items, outcomeWordsForRun(cardPacks)).filter(entry =>
+    matches(entry.read)
+  );
   return (
-    <SetAsideStrip
-      projectId={projectId}
-      entries={projectSetAside(items, read => outcomeWordsFor(cardPacks, read), unplaced).filter(
-        entry => matches(entry.read)
-      )}
-    />
+    <>
+      <SurveyedStrip projectId={projectId} entries={surveyed} />
+      <SetAsideStrip projectId={projectId} entries={entries} />
+    </>
   );
 }
 
@@ -554,8 +618,8 @@ export function BoardPage(): ReactElement {
     data: attention,
     error: attentionError,
     refetch: refetchAttention,
-  } = useEntity<skill.RunsAttention>(K.runsAttention, skill.listRunsNeedingAttention);
-  const asks = useItemAsks(attention, projectId);
+  } = useProjectAttention(projectId);
+  const asks = useItemAsks(attention);
   const itemAsks = askReadOf(attention, attentionError, asks);
   const [filter, setFilter] = useState('');
   const [order, setOrder] = useState<string | null>(null);
@@ -603,9 +667,8 @@ export function BoardPage(): ReactElement {
           <ProjectViewTabs projectId={projectId} active="board" />
         </header>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-4 pt-4 md:px-6">
-          {/* The board area fills the window's height, so each column scrolls on its own; what
-              follows it runs on below, in the page's scroll. */}
-          <div className={BOARD_AREA}>
+          {/* What follows the board area runs on below it, in the page's scroll. */}
+          <BoardArea packs={packs} items={items} counted={every.data !== undefined}>
             {/* No card and no header counts needs-you while the asks are unread; said once here,
                 above every pack's columns and either view, rather than per card (#258). */}
             {itemAsks === 'failed' && attentionError !== undefined ? (
@@ -631,7 +694,7 @@ export function BoardPage(): ReactElement {
               earlier={earlier}
               lit={litIds}
             />
-          </div>
+          </BoardArea>
           <DecisionStrip projectId={projectId} every={every} />
           <BoardSetAside projectId={projectId} packs={packs} every={every.data} matches={matches} />
         </div>

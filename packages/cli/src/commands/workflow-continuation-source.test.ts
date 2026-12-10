@@ -27,8 +27,11 @@ const trackTempRoot = trackTempRoots();
 async function wakeScheduled(host: WorkflowHost) {
   const config = workflowWakeScheduleConfig();
   expect(config.programArguments).toContain('--watch');
-  stdout.mockImplementation(async () => {
-    if (stdout.mock.calls.length === 8) process.emit('SIGTERM');
+  // A watch also runs the retention loop, which writes its own lines as fast as the
+  // zeroed timers allow. Stop after eight wake passes, not eight lines of either loop.
+  let passes = 0;
+  stdout.mockImplementation(async text => {
+    if (JSON.parse(text).action === 'wake' && ++passes === 8) process.emit('SIGTERM');
   });
   const originalTimeout = globalThis.setTimeout;
   const timers: {
@@ -160,6 +163,7 @@ for (const source of [
       deps: {
         store: {
           getWorkflowRun: getRun,
+          readCheckoutRefusal: async () => undefined,
           listDueWorkflowContinuations: async () => [run],
           deferWorkflowContinuation: defer,
         },

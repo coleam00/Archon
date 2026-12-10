@@ -58,10 +58,13 @@ if (command === 'forge') {
   else {
     if (request.reason) process.stderr.write(request.reason);
     const itemRecord = request.unrecorded ? { itemRecord: { recorded: false, reason: 'no_merge_time' } } : {};
+    const bodyStored = request.rewritten ? { bodyStored: 'differently' } : {};
     if (request.fail)
-      answer({ operationId: 'x', ok: false, error: { kind: 'conflict', message: 'head moved' },
+      answer({ operationId: 'x', ok: false, error: request.retryAt
+          ? { kind: 'rate_limited', message: 'limited', retryAt: request.retryAt }
+          : { kind: 'conflict', message: 'head moved' },
         mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord }, request.exit ?? 1);
-    else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord }, request.exit ?? 0);
+    else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored }, request.exit ?? 0);
   }
 } else if (command === 'state' && args.includes('--held')) {
   answer({ ok: false, error: 'not held', code: 3, reason: 'lease_not_held' }, 3);
@@ -141,6 +144,21 @@ test('forge returns the result, and a completed operation the host could not rec
   }
 });
 
+test('a body the forge stored differently returns the result and says so on stderr', () => {
+  const stderr = spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const request = { ref, body: 'text  ', rewritten: true };
+    expect(forge('pr.edit-body', request as never)).toEqual({ echoed: request } as never);
+    expect(stderr.mock.calls).toEqual([
+      [
+        "forge pr.edit-body applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.",
+      ],
+    ]);
+  } finally {
+    stderr.mockRestore();
+  }
+});
+
 test('a refusal the host could not record on the item passes the host reason on before it throws', () => {
   const stderr = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
@@ -165,6 +183,13 @@ test('a forge failure is the typed error with its kind and what is known of the 
     kind: 'conflict',
     message: 'forge pr.ready refused: head moved',
     mutation: { outcome: 'refused', target: ref },
+  });
+  expect(failure).toMatchObject({ retryAt: undefined });
+  // A rate limit carries when it ends, as the forge reported it.
+  const retryAt = '2099-01-01T00:00:00.000Z';
+  expect(thrownBy(() => forge('pr.ready', { ref, fail: true, retryAt } as never))).toMatchObject({
+    kind: 'rate_limited',
+    retryAt,
   });
   // No answer at all is a different error: the write may or may not have happened.
   const silent = thrownBy(() => forge('pr.ready', { ref, silent: true } as never));
@@ -204,10 +229,29 @@ test('trigger.fire names the item, declines one, or leaves the host to inherit i
     trigger.fire('/bindings/next.json', {}, options);
     return JSON.parse(readFileSync(join(root, 'trigger.json'), 'utf8'));
   };
-  const config = ['--config', '/bindings/next.json'];
-  expect(sent({ item: 'item-2' })).toEqual([...config, '--item', 'item-2']);
-  expect(sent({ item: null })).toEqual([...config, '--no-item']);
-  expect(sent({})).toEqual(config);
+  const binding = ['--binding', '/bindings/next.json'];
+  expect(sent({ item: 'item-2' })).toEqual([...binding, '--item', 'item-2']);
+  expect(sent({ item: null })).toEqual([...binding, '--no-item']);
+  expect(sent({})).toEqual(binding);
+});
+
+test('trigger.fire passes the config layer and the model rebindings it was given', () => {
+  const sent = (options: Parameters<typeof trigger.fire>[2]): unknown => {
+    trigger.fire('/bindings/next.json', {}, options);
+    return JSON.parse(readFileSync(join(root, 'trigger.json'), 'utf8'));
+  };
+  // The binding file, then the two choices for these starts, in the order a reader expects.
+  expect(sent({ config: '/cfg/one-off.yaml', model: ['large=pi/x', '@reviewer=pi/y'] })).toEqual([
+    '--binding',
+    '/bindings/next.json',
+    '--config',
+    '/cfg/one-off.yaml',
+    '--model',
+    'large=pi/x',
+    '--model',
+    '@reviewer=pi/y',
+  ]);
+  expect(sent({ model: [] })).toEqual(['--binding', '/bindings/next.json']);
 });
 
 test('notice sends its text after the labels, and a refusal is the host error', () => {

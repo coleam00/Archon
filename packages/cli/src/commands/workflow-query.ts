@@ -1,3 +1,4 @@
+import { formatAge } from '@archon/paths/duration';
 import {
   listedRunThroughput,
   printModelThroughput,
@@ -8,13 +9,18 @@ import {
   attentionQueueSource,
   projectRefForCodebase,
 } from '@archon/core/operations/attention-queue';
+import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { readItem, readItemOfRun } from '@archon/workflows/item-read';
-import { itemReadLines } from './workflow-item-text';
+import { itemReadLines, startOriginText } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { servedHosts } from '../utils/install-hosts';
-import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
+import {
+  activeNodeLabels,
+  type DashboardWorkflowRun,
+  type ListedWorkflowRun,
+} from '@archon/workflows/schemas/workflow-run-listing';
+import { describeHolds } from '@archon/workflows/schemas/hold';
 import { heldStartLine, readHeldStarts } from './workflow-held-starts';
 import { waitForRunAttention } from '@archon/core/services/run-attention-watch';
 import type { RunWaitResult } from '@archon/core/services/run-attention-watch';
@@ -27,8 +33,9 @@ import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/w
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { withRunDetail } from './workflow-node-summaries';
+import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { formatAge, getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,
@@ -83,11 +90,11 @@ export async function workflowStatusCommand(
   }
 
   const scopeFallback = !opts.all && !codebase;
-  const { hold, heldStarts } = await readHeldStarts(host, codebase?.id);
+  const { holds, heldStarts } = await readHeldStarts(host, codebase?.id);
   const owners = await statusOwners(host, runs);
   if (opts.lost) runs = lostOnly(runs, owners);
   if (opts.json) {
-    await writeStatusJson(host, runs, owners, notices, scopeFallback, hold, heldStarts, opts);
+    await writeStatusJson(host, runs, owners, notices, scopeFallback, holds, heldStarts, opts);
     return;
   }
 
@@ -95,9 +102,9 @@ export async function workflowStatusCommand(
     console.log('(not a registered project — showing all runs)');
   }
 
-  if (hold) {
+  if (holds.holds.length > 0) {
     console.log(
-      `New runs are held on this install (${describeInstallHold(hold)}). Running runs continue; lift with: archon hold lift`
+      `Holds: ${describeHolds(holds.holds)}. Running runs continue; see archon hold list, lift with archon hold lift.`
     );
     console.log(`\nHeld starts (${String(heldStarts.length)}):`);
     if (heldStarts.length === 0) console.log('  none');
@@ -254,7 +261,7 @@ export async function workflowRunsCommand(
   }
   const codebase = await findRunsCodebase(host, cwd, opts);
   if (codebase instanceof Error) return refuseRuns(opts, codebase);
-  // The open-work inbox contains terminal failed runs with no adopter or successor.
+  // The open-work inbox contains failed runs with no adopter or holding item end.
   try {
     if (opts.item !== undefined) return await readItemCommand(host, opts.item, opts, codebase);
     if (opts.open) return await listOpenWorkRuns(host, opts, codebase);
@@ -383,15 +390,16 @@ async function listOpenWorkRuns(
   opts: RunsOptions,
   codebase: RunsCodebase
 ): Promise<number> {
-  const runs = await host.deps.store.findOpenWorkRuns({
+  const runs = await readOpenWorkRuns(host.deps.store, {
     codebaseId: codebase?.id,
     limit: opts.limit ?? 20,
   });
   const report = await listedRunThroughput(host, runs, opts);
+  const items = await runItemsOf(host, runs);
   if (opts.json) {
     await writeJsonLine({
       ...(report ? { throughput: report.throughput } : {}),
-      runs: report?.runs ?? (opts.verbose ? await withRunDetail(host, runs) : runs),
+      runs: items.named(report?.runs ?? (opts.verbose ? await withRunDetail(host, runs) : runs)),
       total: runs.length,
       scopeFallback: !opts.all && !codebase,
     });
@@ -406,7 +414,7 @@ async function listOpenWorkRuns(
   for (const run of runs) {
     printListedRunThroughput(run.id, report?.runs);
     console.log(
-      `  ${run.id.slice(0, 8)}  ${run.workflow_name}${authoredOutcome(run)}  (${formatAge(run.started_at)})  adopt: workflow run <name> --adopt ${run.id}`
+      `  ${run.id.slice(0, 8)}  ${items.cell(run.id)}${run.workflow_name}${authoredOutcome(run)}  (${formatAge(run.started_at)})  adopt: workflow run <name> --adopt ${run.id}`
     );
   }
   printModelThroughput(report?.throughput);
@@ -444,6 +452,7 @@ async function listRecentRuns(
 
   const report = await listedRunThroughput(host, result.runs, opts);
 
+  const items = await runItemsOf(host, result.runs);
   if (opts.json) {
     // An events-query failure propagates to the CLI's `{ok:false}` handler, as it does
     // on the `--open` path: runs with silently empty `nodes` would read as unstarted.
@@ -451,7 +460,7 @@ async function listRecentRuns(
       report?.runs ?? (opts.verbose ? await withRunDetail(host, result.runs) : result.runs);
     await writeJsonLine({
       ...result,
-      runs,
+      runs: items.named(runs),
       scopeFallback,
       ...(report ? { throughput: report.throughput } : {}),
     });
@@ -469,14 +478,27 @@ async function listRecentRuns(
   for (const run of result.runs) {
     printListedRunThroughput(run.id, report?.runs);
     const activeNodes =
-      run.active_nodes.length > 0 ? ` · active node(s): ${run.active_nodes.join(', ')}` : '';
+      run.active_nodes.length > 0 ? ` · active node(s): ${activeNodeLabels(run).join(', ')}` : '';
     console.log(
-      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow_name}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
+      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${runSubject(run)}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
     );
   }
   printModelThroughput(report?.throughput);
   console.log('');
   return 0;
+}
+
+const SUBJECT_MAX_LENGTH = 60;
+
+/**
+ * What a listed run is about: the first line of its message, or, for a run a binding
+ * started with none, why it started. Empty for a run with neither.
+ */
+function runSubject(run: Pick<ListedWorkflowRun, 'user_message' | 'start_origin'>): string {
+  const line = run.user_message.trim().split('\n', 1)[0]?.trim() ?? '';
+  if (line !== '')
+    return ` · "${line.length > SUBJECT_MAX_LENGTH ? `${line.slice(0, SUBJECT_MAX_LENGTH - 1)}…` : line}"`;
+  return run.start_origin === null ? '' : ` · ${startOriginText(run.start_origin)}`;
 }
 
 function operatorPauseMark(run: Pick<WorkflowRun, 'status' | 'metadata'>): string {

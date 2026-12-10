@@ -1,8 +1,18 @@
 import { type NodeFailureKind } from '../schemas/node-execution';
-import type { MessageChunk, ProviderCapabilities, ProviderEvent } from '@archon/provider-contract';
+import type {
+  MessageChunk,
+  ProviderAdmissionEvent,
+  ProviderCapabilities,
+  ProviderEvent,
+  SendQueryOptions,
+} from '@archon/provider-contract';
+import type { SessionResumeIntent } from './run-context';
 import { providerEventSchema, type ProviderFailure } from '@archon/provider-contract';
 import { nodeFailureKindOf } from '../executor-shared';
 import { getLog } from './log';
+import type { IWorkflowStore } from '../store';
+import { PROVIDER_SLOT_WAIT_EVENT_TYPE } from '../store/event-types';
+import type { ProviderSlotWaitEventData } from '../schemas/workflow-event';
 
 export function assertResultBeforeSettlement(
   chunk: MessageChunk,
@@ -24,6 +34,66 @@ const PROVIDER_EVENT_TYPES: ReadonlySet<MessageChunk['type']> = new Set(
  */
 export function isProviderEvent(chunk: MessageChunk): chunk is ProviderEvent {
   return PROVIDER_EVENT_TYPES.has(chunk.type);
+}
+
+/**
+ * One stream pass's provider-admission wait. A capped provider's sendQuery waits for a slot
+ * before the provider starts; that wait is queue time, not silence, so the idle watchdog holds
+ * while it lasts and counts silence only from the moment the pass proceeds. A stale-resume
+ * retry inside the pass takes a new slot and reports `waiting` again through the same observer.
+ */
+export function admissionWait(record?: (event: ProviderAdmissionEvent) => void): {
+  onAdmission: (event: ProviderAdmissionEvent) => void;
+  /** The watchdog hold: `Infinity` while waiting, else when the last wait ended (0 if none). */
+  heldUntil: () => number;
+} {
+  let heldUntil = 0;
+  return {
+    onAdmission: event => {
+      record?.(event);
+      if (event.state === 'waiting') heldUntil = Infinity;
+      else if (heldUntil === Infinity) heldUntil = Date.now();
+    },
+    heldUntil: () => heldUntil,
+  };
+}
+
+/**
+ * The run's record of a node's provider-slot waits (`provider_slot_wait`), so a queued node reads
+ * as queued from the run's events alone. Only an attempt that waited is recorded: its `waiting`,
+ * then its `admitted`. Writes are chained, so they land in the order the slot reported them, and
+ * they are observability: a failed write is logged by the store and never stops the node.
+ */
+export function slotWaitRecorder(target: {
+  store: Pick<IWorkflowStore, 'createWorkflowEvent'>;
+  runId: string;
+  stepName: string;
+  nodeId: string;
+  /** The loop iteration, or undefined outside a loop. */
+  iteration: number | undefined;
+}): (event: ProviderAdmissionEvent) => void {
+  const waited = new Set<string>();
+  let writes = Promise.resolve();
+  return event => {
+    if (event.state === 'waiting') waited.add(event.attemptId);
+    else if (event.state !== 'admitted' || !waited.delete(event.attemptId)) return;
+    const data: ProviderSlotWaitEventData = {
+      state: event.state,
+      nodeId: target.nodeId,
+      provider: event.provider,
+      attemptId: event.attemptId,
+      capacity: event.capacity,
+      ...(target.iteration !== undefined ? { iteration: target.iteration } : {}),
+    };
+    writes = writes.then(() =>
+      target.store.createWorkflowEvent({
+        workflow_run_id: target.runId,
+        event_type: PROVIDER_SLOT_WAIT_EVENT_TYPE,
+        step_name: target.stepName,
+        data,
+      })
+    );
+  };
 }
 
 export interface WatchdogReset {
@@ -90,8 +160,9 @@ export interface StructuredOutputPass {
  * the source.
  *
  * A 'same-session' correction (`correctionThreadId` set) continues the thread the failed
- * answer ended in, so the agent's work is kept and the thread stays the node's. It wins
- * over a named fork: the correction continues the fork, it does not fork the source again.
+ * answer ended in, so the agent's work is kept and the thread stays the node's. A named
+ * fork never sets it: a later resumer continues the node's session, so every pass forks
+ * the fixed starting point instead of keeping a rejected answer (#6470).
  */
 export function structuredOutputPass(
   reaskAttempt: number,
@@ -108,6 +179,23 @@ export function structuredOutputPass(
     threadsSession,
     continuesThread: false,
   };
+}
+
+/**
+ * How an attempt asks for the session it resumes, for an agent node and a loop iteration
+ * alike. A resume forks the session, so the attempt never changes the session it started
+ * from: a retry resumes that session exactly as the first attempt did, without the failed
+ * attempt's work or correction. An owner continuation (`context: same` in its own earlier
+ * round) is the exception: it continues its session in place by contract, so a retry there
+ * continues after the failed attempt. A provider that cannot fork (`sessionFork` absent)
+ * may also resume in place; the contract leaves that to the provider.
+ */
+export function attemptSessionRequest(
+  resumeSessionId: string | undefined,
+  intent: SessionResumeIntent
+): Pick<SendQueryOptions, 'forkSession'> {
+  if (intent === 'owner-continuation') return { forkSession: false };
+  return resumeSessionId !== undefined ? { forkSession: true } : {};
 }
 
 export type TurnCutOff =

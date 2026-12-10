@@ -104,11 +104,13 @@ tracked and untracked TypeScript sources outside `packages/providers/`. Import S
 types instead of declaring copies. Independent same-name types and necessary SDK-free
 boundary copies belong in `scripts/sdk-type-exceptions.ts`, one named type per entry
 with a reason. Boundary entries identify the SDK module and the required relationship:
-matching declared fields, an SDK subset, or a local subset. Their conformance test is
-`scripts/sdk-type-conformance.test.ts`, which generates TypeScript assertions importing
-the exact named local declaration and SDK export from each entry. Comparisons compile
-as implementation source; arbitrary proof files and keyed placeholder assertions are
-not accepted. Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
+matching declared fields, an SDK subset, or a local subset. `bun run
+scripts/check-sdk-type-drift.ts --write` renders one comparison per entry into
+`scripts/sdk-boundary-conformance.generated.ts`, and lint fails when that file is stale.
+Every type-check compiles it, with `FieldDrift` and its own cases from
+`scripts/sdk-boundary-conformance.ts`; a failing matching-fields comparison names the
+drifting field, and a failing subset comparison names the type.
+Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
 is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
@@ -172,14 +174,16 @@ lists the non-prose files no check reads. On a pull request, `workspaceTestInput
 file decides whether the `cli` and `packages` legs of the `test` job run: a change limited to
 root `scripts/` files that no package test or CI entry point reads skips them, the
 `test-scripts` job still runs, and the `test-suite` check accepts the skip because the gate
-said so. A push to `dev` or `main` skips its jobs only when
-a pull request run already passed every job on the same tree, the ones that wait for the push
-included, and otherwise runs them, so a prose change's test-visible effects are checked on `dev`.
+said so. A push to `dev` or `main` always runs its jobs, so a prose change's test-visible
+effects are checked on `dev`. Pushes to `dev` queue: one run goes at a time, the newest push waits
+behind it, and a newer push replaces the waiting one. One `dev` run can therefore verify several
+merges, so a merge's result is the newest finished `dev` run whose commit contains it, not
+necessarily a run of the merge commit itself.
 
 The tests under `.archon/scripts/` (the SDLC pack's script tests) and the workflow fixtures
 run in the `test-pack` job (and `test-pack-windows` when it runs, which a push does only on
-`main` and the daily schedule does on `dev`) when a pull request or an unproven push changes the pack or a
-contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
+`main` and the daily schedule does on `dev`) on every push, and on a pull request that changes
+the pack or a contract it is written against: `PACK_INPUTS` in `scripts/should-run-test-suite.ts` lists
 those paths. Run them locally with `bun run test --plan pack` and
 `bun run validate --only workflow-fixtures`; a single test file runs with
 `bun run test .archon/scripts/__tests__/<file>.test.ts`. To run them in CI on a branch
@@ -272,6 +276,11 @@ policy and definition-free workflow command import boundaries. Do not compile th
 scratch PostgreSQL you started for it. With no server named it exits before connecting, and it does
 not read `DATABASE_URL` from `.env`. A statement that applies cleanly to a fresh install can
 abort the whole apply on an upgrade, and nothing before that job catches it.
+
+**Database concurrency**: to measure a change to transactions, locking or a hot store path under
+many concurrent runs, run `bun --no-env-file run scripts/bench/db-concurrency.ts` before and after
+it on one machine. It runs by hand only, on a scratch database it creates and removes; its header
+lists the flags.
 
 **SDLC workflows**: We do not accept pull requests from outside contributors
 that change `.archon/workflows/sdlc/`. Open an issue instead and describe the

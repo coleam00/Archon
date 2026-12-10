@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import {
   checksObservationSchema,
+  forgeResponseSchema,
   pluginMetadataSchema,
   summarizeChecks,
   type CheckObservation,
@@ -161,4 +162,24 @@ test('plugin metadata may state how the forge is displayed, with a base64 icon',
         display: { name: 'Test Forge', icon: refused },
       }).success
     ).toBe(false);
+});
+
+test('plugin metadata refuses a name outside the plugin name rule', () => {
+  const metadata = { protocol: 1, version: '1', forge: 'test', hosts: [], capabilities: [] };
+  expect(pluginMetadataSchema.safeParse({ ...metadata, name: 'test-1' }).success).toBe(true);
+  for (const name of ['bad_name', 'Test', ''])
+    expect(pluginMetadataSchema.safeParse({ ...metadata, name }).success).toBe(false);
+});
+
+test('a rate-limited answer may say when the limit ends, and one from an older plugin need not', () => {
+  const refusal = (retryAt?: string) => ({
+    operationId: 'op',
+    ok: false,
+    error: { kind: 'rate_limited', message: 'limited', ...(retryAt ? { retryAt } : {}) },
+  });
+  expect(forgeResponseSchema.parse(refusal('2026-12-08T13:00:00Z'))).toMatchObject({
+    error: { retryAt: '2026-12-08T13:00:00Z' },
+  });
+  expect(forgeResponseSchema.safeParse(refusal()).success).toBe(true);
+  expect(forgeResponseSchema.safeParse(refusal('in an hour')).success).toBe(false);
 });

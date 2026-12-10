@@ -22,9 +22,11 @@ describe('resource start resource names', () => {
 import { z } from 'zod';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  AdmissionMetadataError,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
 } from './schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY, readStartProviders } from './schemas/prepared-launch';
 import { jsonValueSchema } from './output-ref';
 
 describe('prepared checkout guard declaration', () => {
@@ -56,6 +58,23 @@ describe('prepared checkout guard declaration', () => {
       else expect(readAdmissionCheckoutGuard(prepared)).toBe(value ?? true);
     });
   }
+  test('reads the providers a start records; none when it records none', () => {
+    const withProviders = (value: unknown) =>
+      preparedWorkflowLaunchSchema.parse({
+        ...launch,
+        run: {
+          ...launch.run,
+          metadata: {
+            ...launch.run.metadata,
+            ...(value === undefined ? {} : { [START_PROVIDERS_METADATA_KEY]: value }),
+          },
+        },
+      });
+    expect(readStartProviders(withProviders(undefined))).toEqual([]);
+    expect(readStartProviders(withProviders(['claude', 'codex']))).toEqual(['claude', 'codex']);
+    for (const malformed of ['claude', [''], [1], null])
+      expect(() => readStartProviders(withProviders(malformed))).toThrow(AdmissionMetadataError);
+  });
   test('upgrades shipped v1 and v2 launches without rewriting their metadata', () => {
     for (const stored of [
       launch,
@@ -225,10 +244,11 @@ describe('persisted records a newer binary may have written', () => {
       execution: { cwd: '/project', conversationId: 'conversation', isolation },
     });
     expect(preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place' })).success).toBe(true);
-    expect(
-      preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', branch: 'feature' }))
-        .success
-    ).toBe(false);
+    for (const worktreeOnly of [{ branch: 'feature' }, { landing: 'feat/order' }])
+      expect(
+        preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', ...worktreeOnly }))
+          .success
+      ).toBe(false);
   });
 });
 
@@ -276,6 +296,41 @@ describe('item mapping', () => {
     expect(linked.error?.issues.map(issue => issue.message)).toEqual([
       "A linked start is on a holder item, so it cannot read the item's answers; read them in the started stage",
     ]);
+  });
+
+  test('a run-failed file reads what a failed run has, and on holds exactly one form', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const file = (on: unknown) =>
+      triggerConfigSchema.safeParse({
+        version: 1,
+        sourceInstanceId: 'source',
+        binding: {
+          bindingId: 'b',
+          bindingRevision: null,
+          hostId: 'h',
+          runAsUserId: 'u',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+        },
+        on,
+      });
+    const inputs = {
+      plan: { input: 'plan' },
+      issue: { item: 'key' },
+      decided: { item: 'answers' },
+    };
+    const runFailed = { workflowName: 'build', inputs, checkout: 'ended-run' };
+    expect(file({ runFailed }).success).toBe(true);
+    // A failed run has no result to read.
+    expect(
+      file({ runFailed: { workflowName: 'build', inputs: { plan: { result: '/p' } } } }).success
+    ).toBe(false);
+    expect(
+      file({ runFailed, runEnded: { workflowName: 'build', outcome: 'done' } }).error?.issues.map(
+        issue => issue.message
+      )
+    ).toEqual(['on has exactly one of runEnded, runFailed or asksSettled']);
   });
 
   test('a trigger file reads a linked entry only beside linked.items', async () => {
@@ -333,5 +388,89 @@ describe('item mapping', () => {
     expect(timer.error?.issues.map(issue => issue.message)).toEqual([
       'A timer binding maps no item: a tick is about no item',
     ]);
+  });
+});
+
+describe('a fire’s own choices for its starts', () => {
+  test('a config path and model rebindings are the only things it may hold', async () => {
+    const { startOverridesSchema } = await import('./schemas/start-overrides');
+    expect(
+      startOverridesSchema.safeParse({
+        config: { path: '/srv/archon/one-off.yaml' },
+        models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
+      }).success
+    ).toBe(true);
+    // Either half alone, and models alone with no tier.
+    expect(startOverridesSchema.safeParse({ config: { path: '/cfg.yaml' } }).success).toBe(true);
+    expect(startOverridesSchema.safeParse({ models: { aliases: { '@a': 'pi/x' } } }).success).toBe(
+      true
+    );
+    // A resolved profile is not what a start stores: the specs stay raw until preparation.
+    expect(
+      startOverridesSchema.safeParse({ models: { tiers: { large: { provider: 'pi' } } } }).success
+    ).toBe(false);
+    expect(startOverridesSchema.safeParse({ config: {} }).success).toBe(false);
+    expect(startOverridesSchema.safeParse({ config: '/cfg.yaml' }).success).toBe(false);
+  });
+
+  test('a stored shape drops a key it does not know, so an older reader still parses it', async () => {
+    const { startOverridesSchema } = await import('./schemas/start-overrides');
+    const { runModelOverridesSchema } = await import('./schemas/model-binding');
+    // More than one binary reads these: a later release may add a key, and this one must
+    // still prepare and inspect the start rather than refuse it.
+    expect(
+      startOverridesSchema.parse({
+        config: { path: '/cfg.yaml', profile: 'large' },
+        env: { A: '1' },
+      })
+    ).toEqual({ config: { path: '/cfg.yaml' } });
+    expect(
+      runModelOverridesSchema.parse({ tiers: { large: 'pi/sonnet' }, reasoning: 'high' })
+    ).toEqual({ tiers: { large: 'pi/sonnet' } });
+  });
+
+  test('a binding carries them beside the intent fields a store keeps apart', async () => {
+    const { resourceStartBindingIntentSchema } = await import('./schemas/resource-start');
+    const intent = {
+      bindingId: 'b',
+      bindingRevision: null,
+      hostId: 'h',
+      runAsUserId: 'u',
+      resource: 'r',
+      overlap: 'queue',
+      launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+      startOverrides: { models: { tiers: { small: 'pi/haiku' } } },
+    };
+    expect(resourceStartBindingIntentSchema.safeParse(intent).success).toBe(true);
+    expect(
+      resourceStartBindingIntentSchema.safeParse({ ...intent, startOverrides: { config: {} } })
+        .success
+    ).toBe(false);
+  });
+});
+
+describe('a binding file cannot choose its starts’ config', () => {
+  test('a trigger file that carries startOverrides is refused', async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const file = {
+      version: 1,
+      sourceInstanceId: 'source',
+      binding: {
+        bindingId: 'b',
+        bindingRevision: null,
+        hostId: 'h',
+        runAsUserId: 'u',
+        resource: 'r',
+        overlap: 'queue',
+        launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+      },
+    };
+    expect(triggerConfigSchema.safeParse(file).success).toBe(true);
+    expect(
+      triggerConfigSchema.safeParse({
+        ...file,
+        binding: { ...file.binding, startOverrides: { config: { path: '/cfg.yaml' } } },
+      }).success
+    ).toBe(false);
   });
 });

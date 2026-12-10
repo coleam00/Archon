@@ -125,6 +125,13 @@ export const mockListResumableRunsByParentConversation = mock<
 export const mockUpdateWorkflowRun = mock<typeof WorkflowDb.updateWorkflowRun>(() =>
   Promise.resolve()
 );
+// The run-cancelling writers, so a test can prove a dispatch leaves a run's row alone.
+export const mockCancelWorkflowRun = mock<typeof WorkflowDb.cancelWorkflowRun>(() =>
+  Promise.resolve({ cancelled: true })
+);
+export const mockCancelResumableRunsForConversation = mock<
+  typeof WorkflowDb.cancelResumableRunsForConversation
+>(() => Promise.resolve([]));
 // approveWorkflow stamps the resolution atomically via this CAS (#2113), not
 // updateWorkflowRun. Defaults to "won the race".
 export const mockResolveApprovalGate = mock<typeof WorkflowDb.resolveApprovalGate>(() =>
@@ -200,6 +207,6 @@ export const mockListUserProviderKeys = mock(async (userId: string) =>
 );
 
 // Per-user AI prefs (Phase 3). Default: empty — config-only behavior.
-export const mockGetUserAiPrefsDb = mock(
+export const mockRequireUserAiPrefs = mock(
   async (_userId: string) => ({}) as Record<string, unknown>
 );

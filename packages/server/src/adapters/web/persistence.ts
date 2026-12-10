@@ -1,3 +1,4 @@
+import { webPolicy } from '@archon/adapters/web/policy';
 import { createLogger } from '@archon/paths';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import type { MessageMetadata } from '@archon/core';
@@ -37,16 +38,13 @@ interface AssistantBuffer {
 
 export class MessagePersistence {
   private assistantBuffer = new Map<string, AssistantBuffer>();
-  private dbIdMap = new Map<string, string>(); // platform_conversation_id → DB UUID
+  /**
+   * Each web conversation's database id by its platform id, read on its first save. The read
+   * itself is kept, so saves that start during it stay in order.
+   */
+  private databaseIds = new Map<string, Promise<string>>();
 
   constructor(private emitEvent: (conversationId: string, event: string) => Promise<void>) {}
-
-  /**
-   * Map a platform conversation ID to its database UUID for message persistence.
-   */
-  setConversationDbId(platformConversationId: string, dbId: string): void {
-    this.dbIdMap.set(platformConversationId, dbId);
-  }
 
   appendText(conversationId: string, message: string, metadata?: MessageMetadata): void {
     if (metadata?.category === 'tool_call_formatted') {
@@ -72,6 +70,9 @@ export class MessagePersistence {
     // 2. Previous segment has tool calls (text after tool = new message in live view)
     // 3. This is a workflow status message (🚀/✅ should be its own bubble)
     // 4. Previous segment was a workflow status (next text should be separate)
+    // 5. The relayed node text changes owner (another node's text, or an engine notice
+    //    after a relay): a segment keeps its first send's metadata, so merging them
+    //    would mislabel the rest. Chat text is never marked, so chat is unaffected.
     const needsNewSegment =
       !lastSeg ||
       segmentDirective === 'new' ||
@@ -79,7 +80,8 @@ export class MessagePersistence {
         (lastSeg.toolCalls.length > 0 ||
           isWorkflowStatus ||
           lastSeg.metadata?.category === 'workflow_status' ||
-          lastSeg.metadata?.category === 'workflow_dispatch_status'));
+          lastSeg.metadata?.category === 'workflow_dispatch_status' ||
+          metadata?.nodeText?.stepName !== lastSeg.metadata?.nodeText?.stepName));
 
     if (needsNewSegment) {
       buf.segments.push({
@@ -191,22 +193,8 @@ export class MessagePersistence {
     const ready = this.takeReadySegments(conversationId);
     if (ready.length === 0) return;
 
-    const dbId = this.dbIdMap.get(conversationId);
-    if (!dbId) {
-      getLog().warn({ conversationId, segmentCount: ready.length }, 'assistant_persist_no_db_id');
-      // Restore buffer — dbId may arrive later (e.g., race with conversation creation).
-      // Merge ready segments back with any that arrived since we split.
-      const existing = this.assistantBuffer.get(conversationId);
-      if (existing) {
-        existing.segments.unshift(...ready);
-      } else {
-        // pending is always empty here (non-empty pending keeps the buffer alive above)
-        this.assistantBuffer.set(conversationId, { segments: [...ready] });
-      }
-      return;
-    }
-
     try {
+      const dbId = await this.databaseId(conversationId);
       const { addMessage } = await import('@archon/core/db/messages');
       for (const seg of ready) {
         if (!seg.content && seg.toolCalls.length === 0) continue;
@@ -235,6 +223,23 @@ export class MessagePersistence {
         })
       );
     }
+  }
+
+  private databaseId(conversationId: string): Promise<string> {
+    const known = this.databaseIds.get(conversationId);
+    if (known) return known;
+    const read = this.readDatabaseId(conversationId);
+    this.databaseIds.set(conversationId, read);
+    // The flush that waits for this read reports its failure; the next one reads again.
+    read.catch(() => this.databaseIds.delete(conversationId));
+    return read;
+  }
+
+  private async readDatabaseId(conversationId: string): Promise<string> {
+    const { getConversationByPlatformId } = await import('@archon/core/db/conversations');
+    const conversation = await getConversationByPlatformId(webPolicy.id, conversationId);
+    if (!conversation) throw new Error(`Web conversation ${conversationId} has no database row`);
+    return conversation.id;
   }
 
   private takeReadySegments(conversationId: string): BufferedSegment[] {
@@ -303,15 +308,6 @@ export class MessagePersistence {
     }
   }
 
-  async clearConversation(conversationId: string): Promise<void> {
-    // Attempt to flush before clearing so buffered messages aren't lost
-    await this.flush(conversationId).catch((e: unknown) => {
-      getLog().error({ conversationId, err: e }, 'clear_conversation_flush_failed');
-    });
-    this.assistantBuffer.delete(conversationId);
-    this.dbIdMap.delete(conversationId);
-  }
-
   /**
    * Flush all buffered conversations. Used by shutdown and periodic flush.
    */
@@ -347,6 +343,6 @@ export class MessagePersistence {
 
   clearAll(): void {
     this.assistantBuffer.clear();
-    this.dbIdMap.clear();
+    this.databaseIds.clear();
   }
 }

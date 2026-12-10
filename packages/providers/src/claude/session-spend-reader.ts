@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import type { ExecutionContext } from '../types';
 import { buildDockerExecTranscriptReadArgs } from './container-spawn';
 import type { BaselineModelUsage, SpendBaseline } from './session-spend';
@@ -48,10 +49,6 @@ export function parseSessionSpend(transcript: string, sessionId: string): SpendB
   };
 }
 
-function isNotFound(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
-
 /** Mirrors SDK getSessionInfo's no-dir lookup, including custom/long project slugs. */
 async function findHostTranscripts(
   sessionId: string,
@@ -71,33 +68,10 @@ async function findHostTranscripts(
       await stat(path);
       matches.push(path);
     } catch (error) {
-      if (!isNotFound(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
     }
   }
   return matches;
-}
-
-/**
- * Whether the host has no transcript for `sessionId`: `true` when the lookup completed and
- * found none, `false` when one exists, `undefined` when it could not be established. Host
- * only; a container run's transcript is not checked.
- */
-export async function claudeSessionTranscriptMissing(
-  sessionId: string,
-  input: { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }
-): Promise<boolean | undefined> {
-  if (!z.uuid().safeParse(sessionId).success) return undefined;
-  try {
-    return (await findHostTranscripts(sessionId, input)).length === 0;
-  } catch (error) {
-    input.signal?.throwIfAborted();
-    if (isNotFound(error)) return true;
-    createLogger('provider.claude').warn(
-      { code: error instanceof Error && 'code' in error ? error.code : undefined },
-      'claude.session_lookup_failed'
-    );
-    return undefined;
-  }
 }
 
 export async function readSessionSpendBaseline(
@@ -130,6 +104,7 @@ export async function readSessionSpendBaseline(
             // Match the host readFile path: long transcripts routinely exceed a fixed cap.
             maxBuffer: Infinity,
             signal: input.signal,
+            windowsHide: true,
           },
           (error, stdout) => (error ? reject(error) : resolve(stdout))
         );

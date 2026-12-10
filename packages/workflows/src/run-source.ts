@@ -216,7 +216,7 @@ export async function withCapturedSource<T>(
  * the same roots.
  */
 export async function resolveContinuationWorkflow(
-  deps: WorkflowDeps,
+  deps: Pick<WorkflowDeps, 'loadConfig' | 'providers'>,
   run: Pick<WorkflowRun, 'id' | 'workflow_name' | 'metadata' | 'files_retired_at'>,
   /** Target workspace — owns config; never the source. */
   cwd: string
@@ -230,11 +230,15 @@ export async function resolveContinuationWorkflow(
   const roots = capturedSourceRoots(capture.anchor);
 
   const { discoverWorkflowsWithConfig } = await import('./workflow-discovery');
+  // Admission judged this run when it started. A command file emptied since then fails
+  // its node, not the whole graph; callers continuing a pre-capture run from live source
+  // pass the same option.
   const { workflows, errors } = await discoverWorkflowsWithConfig(
     cwd,
     deps.loadConfig,
     deps.providers,
-    roots
+    roots,
+    { admittedRun: true }
   );
   const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
   if (!workflow) {

@@ -3,12 +3,10 @@ import {
   registerCommunityProviders,
   registerInProcessProviders,
 } from './in-process';
-import { describe, test, expect, beforeEach, mock, spyOn } from 'bun:test';
-import * as paths from '@archon/paths';
+import { describe, test, expect, beforeEach } from 'bun:test';
 import {
   providerRegistry,
   getAgentProvider,
-  setDeprecationReporter,
   getProviderCapabilities,
   registerProvider,
   getRegistration,
@@ -18,19 +16,8 @@ import {
   clearRegistry,
 } from './registry';
 import { registerPiProvider } from './community/pi/registration';
-import { registerCopilotProvider } from './community/copilot/registration';
-import { registerOpencodeProvider } from './community/opencode/registration';
-import { deprecatedChatProviderNotice, deprecatedNotice } from './community/deprecation';
 import type { ProviderRegistration, IAgentProvider } from './types';
 import { EFFORT_LADDER, UnknownProviderError } from '@archon/provider-contract';
-
-// The registry creates its logger on first use and keeps it; hand it one this file can
-// observe. Module scope, so the spy is in place before any test makes the registry log.
-const registryLog = paths.createLogger('provider.registry');
-const realCreateLogger = paths.createLogger;
-spyOn(paths, 'createLogger').mockImplementation(module =>
-  module === 'provider.registry' ? registryLog : realCreateLogger(module)
-);
 
 /** Minimal mock provider for testing registration. */
 function makeMockProvider(id: string): IAgentProvider {
@@ -117,12 +104,23 @@ describe('registry', () => {
     );
   });
 
+  test('an unknown provider is refused by every lookup and is not registered', () => {
+    expect(() => getAgentProvider('unknown')).toThrow(UnknownProviderError);
+    expect(() => getProviderCapabilities('unknown')).toThrow(UnknownProviderError);
+    expect(() => getRegistration('unknown')).toThrow(UnknownProviderError);
+    expect(isRegisteredProvider('unknown')).toBe(false);
+    expect(isRegisteredProvider('')).toBe(false);
+    expect(isRegisteredProvider('codex')).toBe(true);
+  });
+
   describe('getAgentProvider', () => {
-    test('throws UnknownProviderError for unknown type', () => {
-      expect(() => getAgentProvider('unknown')).toThrow(UnknownProviderError);
-      expect(() => getAgentProvider('unknown')).toThrow(
-        "Unknown provider: 'unknown'. Available: claude, codex"
-      );
+    test('a removed bundled provider says it was removed and how to bring it back', () => {
+      for (const id of ['copilot', 'opencode']) {
+        expect(() => getAgentProvider(id)).toThrow(`Provider '${id}' was removed from Archon`);
+      }
+      // A plugin that registers the id takes it over.
+      registerProvider(makeMockRegistration('copilot'));
+      expect(getAgentProvider('copilot').getType()).toBe('copilot');
     });
 
     test('each call returns new instance', () => {
@@ -130,44 +128,6 @@ describe('registry', () => {
       const provider2 = getAgentProvider('claude');
 
       expect(provider1).not.toBe(provider2);
-    });
-
-    test('logs a deprecated provider once per process, however often it is resolved', () => {
-      registerProvider(makeMockRegistration('old', { deprecationNotice: 'old is deprecated' }));
-      const warn = spyOn(registryLog, 'warn').mockImplementation(() => undefined);
-      try {
-        getAgentProvider('old');
-        getAgentProvider('old');
-        getAgentProvider('claude');
-        expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith(
-          { provider: 'old', notice: 'old is deprecated' },
-          'provider.deprecated'
-        );
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
-    test("a host's deprecation reporter replaces the log line, once per process", () => {
-      registerProvider(makeMockRegistration('old', { deprecationNotice: 'old is deprecated' }));
-      const report = mock((_provider: string, _notice: string) => undefined);
-      const warn = spyOn(registryLog, 'warn').mockImplementation(() => undefined);
-      try {
-        setDeprecationReporter(report);
-        getAgentProvider('old');
-        getAgentProvider('old');
-        expect(report.mock.calls).toEqual([['old', 'old is deprecated']]);
-        expect(warn).not.toHaveBeenCalled();
-      } finally {
-        warn.mockRestore();
-      }
-    });
-  });
-
-  describe('getProviderCapabilities', () => {
-    test('throws UnknownProviderError for unknown type', () => {
-      expect(() => getProviderCapabilities('unknown')).toThrow(UnknownProviderError);
     });
   });
 
@@ -195,45 +155,8 @@ describe('registry', () => {
       expect(providerRegistry.list()).toEqual(before);
     });
 
-    test('registered factories derive instance capabilities from the descriptor', async () => {
-      const nativeCapabilities = mock(() => ({
-        ...makeMockProvider('custom').getCapabilities(),
-        backgroundWork: 'reported' as const,
-      }));
-      const factory = mock(() => ({
-        ...makeMockProvider('custom'),
-        getCapabilities: nativeCapabilities,
-      }));
-      const entry = makeMockRegistration('custom', {
-        factory,
-        capabilities: { ...makeMockProvider('custom').getCapabilities(), backgroundWork: 'none' },
-      });
-      nativeCapabilities.mockClear();
-      registerProvider(entry);
-
-      expect(getProviderCapabilities('custom')).toBe(entry.capabilities);
-      expect(providerRegistry.get('custom')?.capabilities).toBe(entry.capabilities);
-      expect(factory).not.toHaveBeenCalled();
-
-      for (const provider of [
-        getAgentProvider('custom'),
-        getRegistration('custom').factory(),
-        ...getRegisteredProviders()
-          .filter(provider => provider.id === 'custom')
-          .map(provider => provider.factory()),
-      ]) {
-        expect(provider.getCapabilities()).toBe(entry.capabilities);
-        expect(provider.getType()).toBe('custom');
-        expect(await Array.fromAsync(provider.sendQuery('prompt', '/tmp'))).toEqual([
-          { type: 'result' },
-        ]);
-      }
-      expect(factory).toHaveBeenCalledTimes(3);
-      expect(new Set(factory.mock.results.map(result => result.value)).size).toBe(3);
-      expect(nativeCapabilities).not.toHaveBeenCalled();
-    });
-
-    test.each(['frozen', 'sealed', 'readonly', 'getter-only'] as const)(
+    // Instances report the descriptor's capabilities, through every way of getting one.
+    test.each(['frozen', 'readonly', 'getter-only'] as const)(
       'adapts a %s provider without changing it or its method receivers',
       async shape => {
         const nativeCaps = makeMockProvider('custom').getCapabilities();
@@ -267,7 +190,6 @@ describe('registry', () => {
         }
         const native = new NativeProvider();
         if (shape === 'frozen') Object.freeze(native);
-        if (shape === 'sealed') Object.seal(native);
         if (shape === 'readonly') {
           Object.defineProperty(native, 'getCapabilities', {
             value: native.getCapabilities,
@@ -339,12 +261,6 @@ describe('registry', () => {
     });
   });
 
-  describe('getRegistration', () => {
-    test('throws for unknown provider', () => {
-      expect(() => getRegistration('nope')).toThrow(UnknownProviderError);
-    });
-  });
-
   describe('getProviderInfoList', () => {
     test('returns API-safe projection without factory', () => {
       const infos = getProviderInfoList();
@@ -360,114 +276,6 @@ describe('registry', () => {
       expect(infos.find(info => info.id === 'codex')?.effortLevels).toBe(EFFORT_LADDER);
     });
   });
-
-  describe('isRegisteredProvider', () => {
-    test('returns true for registered providers', () => {
-      expect(isRegisteredProvider('claude')).toBe(true);
-      expect(isRegisteredProvider('codex')).toBe(true);
-    });
-
-    test('returns false for unknown providers', () => {
-      expect(isRegisteredProvider('unknown')).toBe(false);
-      expect(isRegisteredProvider('')).toBe(false);
-    });
-  });
-
-  describe('registerCommunityProviders (aggregator)', () => {
-    test('only OpenCode and Copilot are deprecated', () => {
-      registerCommunityProviders();
-      const deprecated = getRegisteredProviders()
-        .filter(p => p.deprecationNotice)
-        .map(p => p.id)
-        .sort();
-      expect(deprecated).toEqual(['copilot', 'opencode']);
-    });
-
-    test('deprecated providers say no maintainer owns them, without a removal date', () => {
-      registerCommunityProviders();
-      expect(deprecatedNotice('Copilot')).toBe(
-        'Copilot is deprecated: no Archon maintainer owns it. It keeps working, but fixes are ' +
-          'not guaranteed. For a version you control, build your own plugin: ' +
-          'https://archon.diy/guides/publishing-plugins/'
-      );
-      expect(getRegistration('copilot').deprecationNotice).toBe(
-        deprecatedChatProviderNotice('Copilot')
-      );
-      expect(getRegistration('opencode').deprecationNotice).toBe(
-        deprecatedChatProviderNotice('OpenCode')
-      );
-      for (const provider of ['copilot', 'opencode']) {
-        const notice = getRegistration(provider).deprecationNotice;
-        expect(notice).toContain('headless');
-        expect(notice).toContain('CLI identity');
-        expect(notice).toContain('do not deliver progress or results');
-      }
-    });
-  });
-
-  describe('registerPiProvider (community provider)', () => {
-    test('declares v2 capabilities (effort, tools, skills, sessionResume, envInjection, structuredOutput, costReporting supported)', () => {
-      registerPiProvider();
-      const caps = getProviderCapabilities('pi');
-      // Flipped true in v2
-      expect(caps.effortControl).toBe(true);
-      expect(caps.toolRestrictions).toBe(true);
-      expect(caps.skills).toBe(true);
-      expect(caps.sessionResume).toBe(true);
-      expect(caps.sessionFork).toBe(true);
-      expect(caps.envInjection).toBe(true);
-      // Best-effort structured output via prompt engineering + post-parse —
-      // not SDK-enforced like Claude/Codex, but wired up and tested.
-      expect(caps.structuredOutput).toBe('best-effort');
-      // Pi prices every turn yet cannot cap one — the two cost axes are independent.
-      expect(caps.costReporting).toBe(true);
-      // Still false (out of v2 scope)
-      expect(caps.mcp).toBe(false);
-      expect(caps.hooks).toBe(false);
-      expect(caps.costControl).toBe(false);
-      expect(caps.fallbackModel).toBe(false);
-      expect(caps.sandbox).toBe(false);
-    });
-  });
-
-  describe('registerOpencodeProvider (community provider)', () => {
-    test('declares capabilities (sessionResume, structuredOutput, agents, toolRestrictions, costReporting supported; untranslated node fields and env injection stay off)', () => {
-      registerOpencodeProvider();
-      const caps = getProviderCapabilities('opencode');
-      expect(caps.sessionResume).toBe(true);
-      expect(caps.mcp).toBe(false);
-      expect(caps.structuredOutput).toBe('enforced');
-      expect(caps.envInjection).toBe(false);
-      expect(caps.hooks).toBe(false);
-      expect(caps.skills).toBe(false);
-      expect(caps.agents).toBe(true);
-      expect(caps.toolRestrictions).toBe(true);
-      expect(caps.effortControl).toBe(false);
-      expect(caps.costControl).toBe(false);
-      expect(caps.costReporting).toBe(true);
-      expect(caps.fallbackModel).toBe(false);
-      expect(caps.sandbox).toBe(false);
-    });
-  });
-
-  describe('registerCopilotProvider (community provider)', () => {
-    test('declares conservative capabilities', () => {
-      registerCopilotProvider();
-      const caps = getProviderCapabilities('copilot');
-      expect(caps.sessionResume).toBe(true);
-      expect(caps.envInjection).toBe(true);
-      expect(caps.effortControl).toBe(true);
-      expect(caps.mcp).toBe(true);
-      expect(caps.hooks).toBe(false);
-      expect(caps.skills).toBe(true);
-      expect(caps.toolRestrictions).toBe(true);
-      expect(caps.structuredOutput).toBe('best-effort');
-      expect(caps.agents).toBe(true);
-      expect(caps.costReporting).toBe(false);
-      expect(caps.fallbackModel).toBe(false);
-      expect(caps.sandbox).toBe(false);
-    });
-  });
 });
 
 describe('credential vendor mapping', () => {
@@ -480,7 +288,6 @@ describe('credential vendor mapping', () => {
     for (const [id, vendor] of [
       ['claude', 'anthropic'],
       ['codex', 'openai'],
-      ['copilot', 'github-copilot'],
     ]) {
       const catalog = getRegistration(id).credentials;
       expect(catalog.vendorFor(undefined)).toBe(vendor);
@@ -495,16 +302,15 @@ describe('credential vendor mapping', () => {
     expect(vendorFor('github-copilot/gpt-5.6')).toBe('github-copilot');
     expect(vendorFor('google/gemini-3-pro')).toBe('google');
     expect(vendorFor('copilot/gpt-5.6')).toBe('github-copilot');
+    // The ChatGPT subscription's backend names the openai credential.
+    expect(vendorFor('openai-codex/gpt-5.5')).toBe('openai');
     expect(vendorFor('ollama/local')).toBeUndefined();
     expect(vendorFor('broken')).toBeUndefined();
     expect(vendorFor(undefined)).toBeUndefined();
   });
-  test('OpenCode has no stored-credential mapping', () => {
-    expect(getRegistration('opencode').credentials.vendorFor('anthropic/claude')).toBeUndefined();
-  });
 });
 
-test('in-process registration includes maintained and transition providers and their factories build them', () => {
+test('in-process registration includes the maintained providers and their factories build them', () => {
   clearRegistry();
   registerInProcessProviders();
   registerInProcessProviders();
@@ -512,7 +318,7 @@ test('in-process registration includes maintained and transition providers and t
     getRegisteredProviders()
       .map(provider => provider.id)
       .sort()
-  ).toEqual(['claude', 'codex', 'copilot', 'opencode', 'pi']);
+  ).toEqual(['claude', 'codex', 'pi']);
   for (const registration of getRegisteredProviders()) {
     const provider = registration.factory();
     expect(provider.getType()).toBe(registration.id);

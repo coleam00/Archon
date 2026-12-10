@@ -2,7 +2,11 @@ import { hostname } from 'node:os';
 import { serializeNodeStateRecord } from '../node-record-serialization';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { PAUSE_CAUSE_METADATA_KEY, type PauseCause } from '../schemas/pause-cause';
-import type { RunCancelReason } from '../schemas/run-terminal-reason';
+import {
+  CANCELLED_BY_NODE_METADATA_KEY,
+  type CancelledByNodeMetadata,
+  type RunCancelReason,
+} from '../schemas/run-terminal-reason';
 import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
@@ -171,6 +175,18 @@ export function sourceReleaseMetadata(
   };
 }
 
+/**
+ * What a won cancellation merges into the run's metadata: the ending `cancel:` node, or nothing
+ * for every other cancel. A store merges it only into a run that had not failed, so a run
+ * another writer failed first ends as a plain cancel that names no node.
+ */
+export function cancelledByNodeMetadata(
+  event: WorkflowCancellationEventDetails | undefined
+): { [CANCELLED_BY_NODE_METADATA_KEY]: CancelledByNodeMetadata } | undefined {
+  if (event?.cancel_reason !== 'halt_node') return undefined;
+  return { [CANCELLED_BY_NODE_METADATA_KEY]: { node_id: event.step_name, reason: event.reason } };
+}
+
 /** The row every store's source release commits with its write. */
 export function sourceReleasedEvent(
   workflowRunId: string,
@@ -297,12 +313,31 @@ export const FAN_OUT_CANCEL_REASONS = [
 ] as const;
 export type FanOutCancelReason = (typeof FAN_OUT_CANCEL_REASONS)[number];
 
-export interface WorkflowCancellationEventDetails {
+/** A cancellation's event details; a `cancel:` node always names itself and gives its reason. */
+export type WorkflowCancellationEventDetails = {
   warnings?: string[];
-  step_name?: string;
-  reason?: string;
-  /** Categorical cause, reported to telemetry; `reason` is free text and never is. */
-  cancel_reason?: RunCancelReason;
   /** A start refused because this run held its item (`holdsItem`), so item reads can name it. */
   held_by_run_id?: string;
+} & (
+  | {
+      step_name?: string;
+      reason?: string;
+      /** Categorical cause, reported to telemetry; `reason` is free text and never is. */
+      cancel_reason?: Exclude<RunCancelReason, 'halt_node'>;
+    }
+  | { step_name: string; reason: string; cancel_reason: 'halt_node' }
+);
+
+/** How a cancellation writes, besides its event details. */
+export interface WorkflowCancellationOptions {
+  /**
+   * Cancel only a run still pending, so a caller that has not claimed the run never cancels one
+   * another process claimed meanwhile; a mismatch writes nothing.
+   */
+  pendingOnly?: true;
+  /**
+   * The `cancel:` node's completion. The store commits it only when it writes `cancelled_by_node`,
+   * before the terminal event so the terminal record shows the node finished, and hands it back.
+   */
+  nodeEvent?: NodeStateEventInput;
 }

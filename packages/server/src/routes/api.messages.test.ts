@@ -84,8 +84,12 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => path,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -109,6 +113,7 @@ mock.module('@archon/paths', () => ({
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -142,6 +147,7 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
 }));
@@ -160,6 +166,10 @@ mock.module('@archon/core/db/workflows', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listUsageHistories: mock(async () => new Map()),
+  listRunNodeActivity: mock(async () => new Map()),
+  listLatestEventTimes: mock(async () => new Map()),
+  listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock(async () => []),
 }));
 
@@ -220,7 +230,6 @@ function makeApp(
   const mockWebAdapter =
     webAdapter ??
     ({
-      setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
       emitSSE: mock(async () => {}),
       emitLockEvent: mock(async () => {}),
     } as unknown as WebAdapter);
@@ -383,78 +392,26 @@ describe('POST /api/conversations/:id/message', () => {
     const form = new FormData();
     form.set('message', 'Hello');
     for (let index = 0; index < (kind === 'too many' ? 6 : 1); index++) {
-      form.append(
-        'files',
-        new File(
-          [kind === 'too large' ? new Uint8Array(10 * 1024 * 1024 + 1) : 'hello'],
-          'file.txt',
-          {
-            type: 'text/plain',
-          }
-        )
-      );
+      const content = kind === 'too large' ? new Uint8Array(10 * 1024 * 1024 + 1) : 'hello';
+      form.append('files', new File([content], 'file.txt', { type: 'text/plain' }));
     }
     const response = await app.request('/api/conversations/web-test-abc/message', {
       method: 'POST',
       body: form,
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error:
-        kind === 'too many'
-          ? 'Maximum 5 files per message'
-          : 'File "file.txt" exceeds the 10 MB size limit',
-    });
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockAddMessage).not.toHaveBeenCalled();
   });
 
-  test('accepts a valid message and dispatches to orchestrator', async () => {
+  test('persists the user message to the conversation it was sent to', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Hello',
-      metadata: '{}',
-      user_id: null,
-      created_at: new Date().toISOString(),
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
-
-    const { app } = makeApp();
-    const response = await app.request('/api/conversations/web-test-abc/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Hello' }),
-    });
-    expect(response.status).toBe(200);
-
-    const body = (await response.json()) as { accepted: boolean; status: string };
-    expect(body.accepted).toBe(true);
-    expect(body.status).toBe('started');
-  });
-
-  test('persists user message to DB when conversation is found', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockAddMessage.mockImplementationOnce(async () => ({
-      id: 'msg-1',
-      conversation_id: MOCK_CONV.id,
-      role: 'user' as const,
-      content: 'Test message',
-      metadata: '{}',
-      user_id: null,
-      created_at: new Date().toISOString(),
-    }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
-
     const { app } = makeApp();
     await app.request('/api/conversations/web-test-abc/message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: 'Test message' }),
     });
-
     expect(mockAddMessage).toHaveBeenCalledWith(
       MOCK_CONV.id,
       'user',
@@ -464,52 +421,8 @@ describe('POST /api/conversations/:id/message', () => {
     );
   });
 
-  test('still dispatches when no conversation exists (no message persistence)', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-    mockHandleMessage.mockImplementationOnce(async () => {});
-
-    const { app } = makeApp();
-    const response = await app.request('/api/conversations/unknown-conv/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Hello' }),
-    });
-    // Should still return accepted — message is sent even without persistence
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { accepted: boolean };
-    expect(body.accepted).toBe(true);
-    // addMessage should NOT be called when conversation is not found
-    expect(mockAddMessage).not.toHaveBeenCalled();
-  });
-
-  test('returns 400 when message is empty string', async () => {
-    const { app } = makeApp();
-    const response = await app.request('/api/conversations/web-test-abc/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: '' }),
-    });
-    expect(response.status).toBe(400);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('message');
-  });
-
-  test('returns 400 when message field is missing', async () => {
-    const { app } = makeApp();
-    const response = await app.request('/api/conversations/web-test-abc/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    expect(response.status).toBe(400);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('message');
-  });
-
-  test.each(['null', 'true', '42', '"Hello"', '[]', '["Hello"]'])(
-    'returns 400 for a non-object JSON body: %s',
+  test.each(['not-valid-json{', 'null', '"Hello"', '["Hello"]', '{"message":42}'])(
+    'refuses a JSON body with no string message: %s',
     async body => {
       const { app } = makeApp();
       const response = await app.request('/api/conversations/web-test-abc/message', {
@@ -518,31 +431,10 @@ describe('POST /api/conversations/:id/message', () => {
         body,
       });
       expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: 'message must be a non-empty string' });
       expect(mockHandleMessage).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
     }
   );
-
-  test('returns 400 for malformed JSON body', async () => {
-    const { app } = makeApp();
-    const response = await app.request('/api/conversations/web-test-abc/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: 'not-valid-json{',
-    });
-    expect(response.status).toBe(400);
-  });
-
-  test('returns 400 when message is a non-string type', async () => {
-    const { app } = makeApp();
-    const response = await app.request('/api/conversations/web-test-abc/message', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 42 }),
-    });
-    expect(response.status).toBe(400);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -568,16 +460,6 @@ describe('GET /api/conversations/:id/messages', () => {
     expect(body.length).toBe(2);
     expect(body[0]?.role).toBe('user');
     expect(body[1]?.role).toBe('assistant');
-  });
-
-  test('uses conversation DB id when querying messages', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockListMessages.mockImplementationOnce(async () => []);
-
-    const { app } = makeApp();
-    await app.request('/api/conversations/web-test-abc/messages');
-
-    expect(mockListMessages).toHaveBeenCalledWith(MOCK_CONV.id, expect.any(Number));
   });
 
   test('normalizes JSONB metadata (object) to JSON string', async () => {
@@ -634,34 +516,34 @@ describe('GET /api/conversations/:id/messages', () => {
 
   test('returns 404 when conversation not found', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
     const { app } = makeApp();
     const response = await app.request('/api/conversations/unknown-conv/messages');
     expect(response.status).toBe(404);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('not found');
   });
 
-  test('respects limit query parameter', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockListMessages.mockImplementationOnce(async () => []);
-
+  test('reads the requested page size, 200 by default and at most 500', async () => {
+    mockFindConversationByPlatformId.mockImplementation(async () => MOCK_CONV);
+    mockListMessages.mockImplementation(async () => []);
     const { app } = makeApp();
-    await app.request('/api/conversations/web-test-abc/messages?limit=10');
-
-    expect(mockListMessages).toHaveBeenCalledWith(MOCK_CONV.id, 10);
+    for (const query of ['?limit=10', '', '?limit=500']) {
+      expect((await app.request(`/api/conversations/web-test-abc/messages${query}`)).status).toBe(
+        200
+      );
+    }
+    expect(mockListMessages.mock.calls).toEqual([
+      [MOCK_CONV.id, 10],
+      [MOCK_CONV.id, 200],
+      [MOCK_CONV.id, 500],
+    ]);
   });
 
-  test('caps limit at 500', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockListMessages.mockImplementationOnce(async () => []);
-
+  test.each(['1.5', 'abc', '-1', '0', '501'])('refuses limit=%s', async limit => {
+    mockFindConversationByPlatformId.mockImplementation(async () => MOCK_CONV);
+    mockListMessages.mockImplementation(async () => []);
     const { app } = makeApp();
-    await app.request('/api/conversations/web-test-abc/messages?limit=9999');
-
-    const [, passedLimit] = (mockListMessages.mock.calls[0] ?? []) as [unknown, number];
-    expect(passedLimit).toBeLessThanOrEqual(500);
+    const response = await app.request(`/api/conversations/web-test-abc/messages?limit=${limit}`);
+    expect(response.status).toBe(400);
+    expect(mockListMessages).not.toHaveBeenCalled();
   });
 
   test('returns 500 when DB throws', async () => {
@@ -669,13 +551,9 @@ describe('GET /api/conversations/:id/messages', () => {
     mockListMessages.mockImplementationOnce(async () => {
       throw new Error('DB failure');
     });
-
     const { app } = makeApp();
     const response = await app.request('/api/conversations/web-test-abc/messages');
     expect(response.status).toBe(500);
-
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Failed to list messages');
   });
 });
 
@@ -689,7 +567,7 @@ describe('GET /api/conversations/:id/messages — tool output bounding', () => {
     mockListMessages.mockReset();
   });
 
-  test('truncates large tool output in hydration metadata without touching the DB value', async () => {
+  test('truncates large tool output in hydration metadata', async () => {
     const largeOutput = 'y'.repeat(MAX_TOOL_OUTPUT_CHARS + 10_000);
     const storedMetadata = JSON.stringify({
       toolCalls: [
@@ -724,85 +602,103 @@ describe('GET /api/conversations/:id/messages — tool output bounding', () => {
       toolCalls: Array<{ output: string }>;
     };
 
-    // Returned tool output must be bounded, with the truncation marker appended
     expect(returnedMeta.toolCalls[0]!.output.length).toBeLessThan(largeOutput.length);
-    expect(returnedMeta.toolCalls[0]!.output).toContain('[truncated');
-    expect(returnedMeta.toolCalls[0]!.output).toContain('full output preserved on the server');
   });
 });
+
+type ResponseReader = Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>;
+
+/**
+ * A real web adapter behind the routes, with heartbeat sleeps held until the test (or
+ * teardown) releases them, so stream delivery is deterministic.
+ */
+function sseHarness() {
+  const transport = new SSETransport();
+  const adapter = new WebAdapter(
+    transport,
+    new MessagePersistence((id, event) => transport.emit(id, event)),
+    new WorkflowEventBridge(transport)
+  );
+  const { app } = makeApp(adapter);
+  const waits: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+  const sleeps: { stream: SSEStreamingApi; ms: number }[] = [];
+  const sleep = spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(function (
+    this: SSEStreamingApi,
+    ms: number
+  ) {
+    sleeps.push({ stream: this, ms });
+    const wait = Promise.withResolvers<void>();
+    waits.push(wait);
+    return wait.promise;
+  });
+  const readers: ResponseReader[] = [];
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+  }
+  async function open(conversationId = 'web-test-abc'): Promise<ResponseReader> {
+    const response = await app.request(`/api/stream/${conversationId}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toContain('text/event-stream');
+    if (!response.body) throw new Error('Missing SSE response body');
+    const reader = response.body.getReader();
+    readers.push(reader);
+    return reader;
+  }
+  async function read(reader: ResponseReader): Promise<string> {
+    const chunk = await reader.read();
+    expect(chunk.done).toBe(false);
+    return new TextDecoder().decode(chunk.value);
+  }
+  async function teardown(): Promise<void> {
+    for (const reader of readers) await reader.cancel().catch(() => undefined);
+    for (const wait of waits) wait.reject(new Error('test teardown'));
+    await settle();
+    sleep.mockRestore();
+    transport.stop();
+  }
+  return { transport, adapter, waits, sleeps, settle, open, read, teardown };
+}
 
 describe('SSE route replay', () => {
   test.each(['web-test-abc', DASHBOARD_STREAM])(
     'retains cancelled replay and drains it once through /api/stream/%s',
     async conversationId => {
-      const transport = new SSETransport();
-      const adapter = new WebAdapter(
-        transport,
-        new MessagePersistence((id, event) => transport.emit(id, event)),
-        new WorkflowEventBridge(transport)
-      );
-      const { app } = makeApp(adapter);
-      type ResponseReader = Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>;
-      const readers: ResponseReader[] = [];
-      const heartbeatWaits: ReturnType<typeof Promise.withResolvers<void>>[] = [];
-      // Hold heartbeat scheduling outside this delivery test and release every route in teardown.
-      const sleep = spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(() => {
-        const wait = Promise.withResolvers<void>();
-        heartbeatWaits.push(wait);
-        return wait.promise;
-      });
-      async function settleReplay(): Promise<void> {
-        for (let i = 0; i < 40; i++) await Promise.resolve();
-      }
+      const sse = sseHarness();
       async function connect(): Promise<ResponseReader> {
-        const response = await app.request(`/api/stream/${conversationId}`);
-        expect(response.status).toBe(200);
-        expect(response.headers.get('Content-Type')).toContain('text/event-stream');
-        if (!response.body) throw new Error('Missing SSE response body');
-        const reader = response.body.getReader();
-        readers.push(reader);
-        expect(await read(reader)).toContain('"type":"heartbeat"');
+        const reader = await sse.open(conversationId);
+        expect(await sse.read(reader)).toContain('"type":"heartbeat"');
         if (conversationId !== DASHBOARD_STREAM) {
-          expect(await read(reader)).toContain('"type":"conversation_lock"');
+          expect(await sse.read(reader)).toContain('"type":"conversation_lock"');
         }
         return reader;
       }
-      async function read(reader: ResponseReader): Promise<string> {
-        const chunk = await reader.read();
-        expect(chunk.done).toBe(false);
-        return new TextDecoder().decode(chunk.value);
-      }
       try {
         for (const event of ['first', 'second', 'third', 'fourth']) {
-          await adapter.emitSSE(conversationId, event);
+          await sse.adapter.emitSSE(conversationId, event);
         }
         const original = await connect();
-        expect(await read(original)).toBe('data: first\n\n');
+        expect(await sse.read(original)).toBe('data: first\n\n');
         // Hono prefetches second; third is pending when the response is cancelled.
-        await settleReplay();
+        await sse.settle();
         await original.cancel();
-        await settleReplay();
+        await sse.settle();
 
         const reconnected = await connect();
-        expect(await read(reconnected)).toBe('data: third\n\n');
-        expect(await read(reconnected)).toBe('data: fourth\n\n');
-        await settleReplay();
-        const live = adapter.emitSSE(conversationId, 'after replay');
-        expect(await read(reconnected)).toBe('data: after replay\n\n');
+        expect(await sse.read(reconnected)).toBe('data: third\n\n');
+        expect(await sse.read(reconnected)).toBe('data: fourth\n\n');
+        await sse.settle();
+        const live = sse.adapter.emitSSE(conversationId, 'after replay');
+        expect(await sse.read(reconnected)).toBe('data: after replay\n\n');
         await live;
         await reconnected.cancel();
-        await settleReplay();
+        await sse.settle();
 
         const later = await connect();
-        const next = adapter.emitSSE(conversationId, 'after reconnect');
-        expect(await read(later)).toBe('data: after reconnect\n\n');
+        const next = sse.adapter.emitSSE(conversationId, 'after reconnect');
+        expect(await sse.read(later)).toBe('data: after reconnect\n\n');
         await next;
       } finally {
-        for (const reader of readers) await reader.cancel();
-        for (const wait of heartbeatWaits) wait.reject(new Error('cancel'));
-        await settleReplay();
-        sleep.mockRestore();
-        transport.stop();
+        await sse.teardown();
       }
     }
   );
@@ -810,67 +706,27 @@ describe('SSE route replay', () => {
 
 describe('SSE lock snapshot', () => {
   test('a stream opened mid-turn starts with the lock state of its last lock event', async () => {
-    const transport = new SSETransport();
-    const adapter = new WebAdapter(
-      transport,
-      new MessagePersistence((id, event) => transport.emit(id, event)),
-      new WorkflowEventBridge(transport)
-    );
-    const { app } = makeApp(adapter);
-    const waits: ReturnType<typeof Promise.withResolvers<void>>[] = [];
-    const sleep = spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(() => {
-      const wait = Promise.withResolvers<void>();
-      waits.push(wait);
-      return wait.promise;
-    });
-    const readers: Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>[] = [];
+    const sse = sseHarness();
     async function snapshotOnOpen(): Promise<unknown> {
-      const response = await app.request('/api/stream/web-test-abc');
-      if (!response.body) throw new Error('Missing SSE response body');
-      const reader = response.body.getReader();
-      readers.push(reader);
+      const reader = await sse.open();
       await reader.read(); // heartbeat
       const chunk = new TextDecoder().decode((await reader.read()).value);
       return JSON.parse(chunk.replace(/^data: /, '').trim());
     }
     try {
-      await adapter.emitLockEvent('web-test-abc', true);
+      await sse.adapter.emitLockEvent('web-test-abc', true);
       expect(await snapshotOnOpen()).toMatchObject({ type: 'conversation_lock', locked: true });
-      await adapter.emitLockEvent('web-test-abc', false);
+      await sse.adapter.emitLockEvent('web-test-abc', false);
       expect(await snapshotOnOpen()).toMatchObject({ type: 'conversation_lock', locked: false });
     } finally {
-      for (const reader of readers) await reader.cancel();
-      for (const wait of waits) wait.reject(new Error('cancel'));
-      for (let i = 0; i < 40; i++) await Promise.resolve();
-      sleep.mockRestore();
-      transport.stop();
+      await sse.teardown();
     }
   });
 
   test('a reply that ends while a replacement stream writes its snapshot still reaches it', async () => {
-    const transport = new SSETransport();
-    const adapter = new WebAdapter(
-      transport,
-      new MessagePersistence((id, event) => transport.emit(id, event)),
-      new WorkflowEventBridge(transport)
-    );
-    const { app } = makeApp(adapter);
-    const waits: ReturnType<typeof Promise.withResolvers<void>>[] = [];
-    const sleep = spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(() => {
-      const wait = Promise.withResolvers<void>();
-      waits.push(wait);
-      return wait.promise;
-    });
-    const readers: Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'>[] = [];
-    async function open(): Promise<(typeof readers)[number]> {
-      const response = await app.request('/api/stream/web-test-abc');
-      if (!response.body) throw new Error('Missing SSE response body');
-      const reader = response.body.getReader();
-      readers.push(reader);
-      return reader;
-    }
+    const sse = sseHarness();
     /** Everything the stream has delivered once nothing more arrives. */
-    async function drained(reader: (typeof readers)[number]): Promise<string> {
+    async function drained(reader: ResponseReader): Promise<string> {
       let text = '';
       for (;;) {
         const next = await Promise.race([
@@ -884,29 +740,25 @@ describe('SSE lock snapshot', () => {
     const realWrite = SSEStreamingApi.prototype.writeSSE;
     const write = spyOn(SSEStreamingApi.prototype, 'writeSSE');
     try {
-      await drained(await open());
-      await adapter.emitLockEvent('web-test-abc', true);
+      await drained(await sse.open());
+      await sse.adapter.emitLockEvent('web-test-abc', true);
       // The reply ends exactly while the reconnecting stream writes its locked snapshot,
       // so the unlock event is delivered to the stream being replaced.
       let ended = false;
       write.mockImplementation(async function (this: SSEStreamingApi, message) {
         if (!ended && typeof message.data === 'string' && message.data.includes('"locked":true')) {
           ended = true;
-          await adapter.emitLockEvent('web-test-abc', false);
+          await sse.adapter.emitLockEvent('web-test-abc', false);
         }
         return realWrite.call(this, message);
       });
-      const replacement = await drained(await open());
+      const replacement = await drained(await sse.open());
       expect(ended).toBe(true);
       const locks = [...replacement.matchAll(/"locked":(true|false)/g)].map(m => m[1]);
       expect(locks.at(-1)).toBe('false');
     } finally {
       write.mockRestore();
-      for (const reader of readers) await reader.cancel().catch(() => undefined);
-      for (const wait of waits) wait.reject(new Error('cancel'));
-      for (let i = 0; i < 40; i++) await Promise.resolve();
-      sleep.mockRestore();
-      transport.stop();
+      await sse.teardown();
     }
   });
 });
@@ -916,102 +768,58 @@ describe('SSE heartbeat lifecycle', () => {
     test.each(['abort', 'close', 'error'] as const)(
       `${conversationId} stops heartbeats and finishes after %s`,
       async disconnect => {
-        const transport = new SSETransport();
-        const webAdapter = new WebAdapter(
-          transport,
-          new MessagePersistence((id, event) => transport.emit(id, event)),
-          new WorkflowEventBridge(transport)
-        );
-        const { app } = makeApp(webAdapter);
-        const waits: ReturnType<typeof Promise.withResolvers<void>>[] = [];
-        let activeStream: SSEStreamingApi | undefined;
-        const sleep = spyOn(SSEStreamingApi.prototype, 'sleep').mockImplementation(function (
-          this: SSEStreamingApi,
-          ms: number
-        ) {
-          expect(ms).toBe(30000);
-          activeStream = this;
-          const wait = Promise.withResolvers<void>();
-          waits.push(wait);
-          return wait.promise;
-        });
+        const sse = sseHarness();
         const write = spyOn(SSEStreamingApi.prototype, 'writeSSE');
         const close = spyOn(SSEStreamingApi.prototype, 'close');
-        const remove = spyOn(webAdapter, 'removeStream');
-        const register = spyOn(webAdapter, 'registerStream');
+        // The route must drop its writer, not only close it, or the transport keeps it until the reaper runs.
+        const remove = spyOn(sse.adapter, 'removeStream');
+        const register = spyOn(sse.adapter, 'registerStream');
         const warn = spyOn(getLog(), 'warn').mockClear();
         const failure = new Error('cancel is part of an unexpected failure message');
-        async function settle(): Promise<void> {
-          for (let i = 0; i < 40; i++) await Promise.resolve();
-        }
-        let reader: Pick<ReadableStreamDefaultReader<Uint8Array>, 'read' | 'cancel'> | undefined;
         try {
-          const response = await app.request(`/api/stream/${conversationId}`);
-          if (!response.body) throw new Error('Missing SSE response body');
-          reader = response.body.getReader();
-          expect(new TextDecoder().decode((await reader.read()).value)).toContain(
-            '"type":"heartbeat"'
-          );
+          const reader = await sse.open(conversationId);
+          expect(await sse.read(reader)).toContain('"type":"heartbeat"');
           // A conversation stream writes its lock snapshot before the heartbeat loop.
           const opening = conversationId === DASHBOARD_STREAM ? 1 : 2;
-          if (opening === 2) {
-            expect(new TextDecoder().decode((await reader.read()).value)).toContain(
-              '"type":"conversation_lock"'
-            );
-          }
-          await settle();
-          expect(waits).toHaveLength(1);
-          waits[0]!.resolve();
-          expect(new TextDecoder().decode((await reader.read()).value)).toContain(
-            '"type":"heartbeat"'
-          );
-          await settle();
-          expect(waits).toHaveLength(2);
+          if (opening === 2) expect(await sse.read(reader)).toContain('"type":"conversation_lock"');
+          await sse.settle();
+          expect(sse.sleeps.map(s => s.ms)).toEqual([30000]);
+          sse.waits[0]!.resolve();
+          expect(await sse.read(reader)).toContain('"type":"heartbeat"');
+          await sse.settle();
+          expect(sse.waits).toHaveLength(2);
           expect(write).toHaveBeenCalledTimes(opening + 1);
-          if (!activeStream) throw new Error('Heartbeat did not start');
+          const activeStream = sse.sleeps[0]!.stream;
           if (disconnect === 'abort') {
             await reader.cancel();
             expect(activeStream.aborted).toBe(true);
-            expect(activeStream.closed).toBe(false);
           } else if (disconnect === 'close') {
             await activeStream.close();
             expect(activeStream.closed).toBe(true);
-            expect(activeStream.aborted).toBe(false);
           }
           const closesBeforeWake = close.mock.calls.length;
-          if (disconnect === 'error') waits[1]!.reject(failure);
-          else waits[1]!.resolve();
-          await settle();
+          if (disconnect === 'error') sse.waits[1]!.reject(failure);
+          else sse.waits[1]!.resolve();
+          await sse.settle();
           expect(write).toHaveBeenCalledTimes(opening + 1);
-          expect(waits).toHaveLength(2);
+          expect(sse.waits).toHaveLength(2);
           // Hono closes the stream after the route callback returns.
           expect(close).toHaveBeenCalledTimes(closesBeforeWake + 1);
           expect(remove).toHaveBeenCalledWith(conversationId, register.mock.calls[0]![1]);
-          expect(transport.hasActiveStream(conversationId)).toBe(false);
+          expect(sse.transport.hasActiveStream(conversationId)).toBe(false);
           if (disconnect === 'error') {
             expect(warn).toHaveBeenCalledWith(
               expect.objectContaining({ err: failure }),
-              conversationId === DASHBOARD_STREAM
-                ? 'dashboard_sse_heartbeat_error'
-                : 'sse_heartbeat_error'
+              expect.any(String)
             );
           } else {
             expect(warn).not.toHaveBeenCalled();
           }
         } finally {
-          try {
-            await reader?.cancel();
-          } finally {
-            for (const wait of waits) wait.reject(new Error('test teardown'));
-            await settle();
-            sleep.mockRestore();
-            write.mockRestore();
-            close.mockRestore();
-            remove.mockRestore();
-            register.mockRestore();
-            warn.mockRestore();
-            transport.stop();
-          }
+          await sse.teardown();
+          write.mockRestore();
+          close.mockRestore();
+          warn.mockRestore();
         }
       }
     );

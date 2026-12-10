@@ -3,7 +3,7 @@ import * as skill from '../skills';
 import type {
   AgentCredentialStatus,
   AgentCredentials,
-  OpencodeCredentialProvider,
+  CredentialStatus,
   ProviderKeyConnection,
 } from '../skills';
 import { invalidate } from '../store/cache';
@@ -12,6 +12,7 @@ import {
   agentReadiness,
   connectionLabel,
   filterCredentials,
+  nativeCheckVerdict,
   splitPiCredentials,
   unconsumedConnectionNote,
   type AgentReadinessState,
@@ -25,16 +26,25 @@ const GHOST_BUTTON =
 const BRAND_BUTTON =
   'brand-bar shrink-0 rounded px-3 py-1 text-console-11 font-medium text-white transition-all hover:brightness-110 disabled:opacity-40';
 
+// "Not checked" is not a warning: the agent may well be signed in natively.
 const DOT_CLASS: Record<AgentReadinessState, string> = {
   ready: 'bg-success',
-  'needs-credential': 'bg-warning',
+  'not-checked': 'bg-accent-bright',
   dynamic: 'bg-text-tertiary',
 };
 
 const READINESS_TEXT: Record<AgentReadinessState, string> = {
   ready: 'text-success',
-  'needs-credential': 'text-warning',
+  'not-checked': 'text-accent-bright',
   dynamic: 'text-text-tertiary',
+};
+
+const VERDICT_TEXT: Record<CredentialStatus['state'], string> = {
+  usable: 'text-success',
+  not_connected: 'text-warning',
+  unusable: 'text-warning',
+  check_failed: 'text-text-tertiary',
+  not_checked: 'text-text-tertiary',
 };
 
 /** Human description of an ambient chain's source for the status-only rows. */
@@ -47,11 +57,10 @@ function ambientSource(vendor: string): string {
 /**
  * One agent card for the Settings → Agents panel (#1956). Renders the agent's
  * credential surface from the grouped GET /api/auth/providers matrix:
- * - static single-credential agents (Claude/Codex/Copilot): all rows inline;
+ * - static single-credential agents (Claude/Codex): all rows inline;
  * - Pi: connected/install-env rows + a searchable "Add backend…" picker over
  *   the rest, ambient chains as status-only rows at the bottom;
- * - dynamic agents (OpenCode): collapsed until an explicit "Load backends"
- *   action hits the heavyweight introspection endpoint.
+ * - dynamic agents: no rows; the agent resolves its credentials at runtime.
  *
  * `connectEnabled` is false when per-user keys are unavailable
  * (no TOKEN_ENCRYPTION_KEY) — cards stay visible as status display, but every
@@ -73,10 +82,13 @@ export function AgentCredentialCard({
   const [keyVendor, setKeyVendor] = useState<string | null>(null);
   const [loginVendor, setLoginVendor] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  // The agent's own login check, run on request; the listing never runs it.
+  const [checking, setChecking] = useState(false);
+  const [verdict, setVerdict] = useState<CredentialStatus | null>(null);
 
-  // Guards only the card's own async action (disconnect). KeyConnectForm and
-  // OpencodeBackends carry their own refs — their lifetimes are shorter than
-  // the card's (they unmount when the inline flow closes).
+  // Guards only the card's own async actions (disconnect, check). KeyConnectForm
+  // carries its own ref — its lifetime is shorter than the card's (it
+  // unmounts when the inline flow closes).
   const cancelledRef = useCancelledRef();
 
   const disconnect = async (vendor: string): Promise<void> => {
@@ -93,6 +105,23 @@ export function AgentCredentialCard({
       setMessage(e instanceof Error ? e.message : 'Disconnect failed.');
     } finally {
       if (!cancelledRef.current) setDisconnecting(null);
+    }
+  };
+
+  const checkNativeLogin = async (): Promise<void> => {
+    setChecking(true);
+    setMessage(null);
+    // A new check replaces the last answer; a failed one must not leave it on screen.
+    setVerdict(null);
+    try {
+      const status = await skill.checkAgentCredential(agent.id);
+      if (cancelledRef.current) return;
+      setVerdict(status);
+    } catch (e: unknown) {
+      if (cancelledRef.current) return;
+      setMessage(e instanceof Error ? e.message : 'Check failed.');
+    } finally {
+      if (!cancelledRef.current) setChecking(false);
     }
   };
 
@@ -195,10 +224,32 @@ export function AgentCredentialCard({
             className={`h-1.75 w-1.75 rounded-full ${DOT_CLASS[readiness.state]}`}
           />
           {readiness.detail}
+          {readiness.state === 'not-checked' ? (
+            <button
+              type="button"
+              onClick={() => void checkNativeLogin()}
+              disabled={checking}
+              className={GHOST_BUTTON}
+            >
+              {checking ? 'Checking…' : 'Check'}
+            </button>
+          ) : null}
         </span>
       </div>
 
-      {agent.catalog === 'dynamic' ? <OpencodeBackends /> : renderStaticCredentials()}
+      {readiness.state === 'not-checked' && verdict !== null ? (
+        <p className={`font-mono text-console-11 ${VERDICT_TEXT[verdict.state]}`}>
+          {nativeCheckVerdict(verdict)}
+        </p>
+      ) : null}
+
+      {agent.catalog === 'dynamic' ? (
+        <p className="text-console-12 text-text-tertiary">
+          This agent resolves its credentials at runtime; Archon stores none for it.
+        </p>
+      ) : (
+        renderStaticCredentials()
+      )}
 
       {message !== null ? <p className="font-mono text-console-11 text-error">{message}</p> : null}
     </div>
@@ -473,113 +524,6 @@ function BackendPicker({
       ) : null}
       {searching && matches.length === 0 ? (
         <p className="px-1 font-mono text-console-11 text-text-tertiary">No backend matches.</p>
-      ) : null}
-    </div>
-  );
-}
-
-type OpencodePhase = 'idle' | 'loading' | 'loaded' | 'error';
-
-/**
- * OpenCode's dynamic backend list. The introspection endpoint is heavyweight
- * (it boots the embedded runtime), so nothing loads until the user explicitly
- * asks; any load failure (503 runtime-unavailable, network error, timeout)
- * gets a retry affordance instead of a dead card.
- */
-function OpencodeBackends(): ReactElement {
-  const [phase, setPhase] = useState<OpencodePhase>('idle');
-  const [providers, setProviders] = useState<OpencodeCredentialProvider[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
-  const cancelledRef = useCancelledRef();
-
-  const load = async (): Promise<void> => {
-    setPhase('loading');
-    setError(null);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const result = await Promise.race([
-        skill.listOpencodeCredentials(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error('Timed out waiting for the OpenCode runtime — retry.'));
-          }, skill.OPENCODE_LOAD_TIMEOUT_MS);
-        }),
-      ]);
-      if (cancelledRef.current) return;
-      setProviders(result);
-      setPhase('loaded');
-    } catch (e: unknown) {
-      if (cancelledRef.current) return;
-      setError(e instanceof Error ? e.message : 'Failed to load OpenCode backends.');
-      setPhase('error');
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-2 text-console-12">
-      <p className="text-text-tertiary">
-        Backends and connection state come from the embedded OpenCode runtime. Connections are
-        install-wide, not per-user.
-      </p>
-
-      {phase === 'idle' ? (
-        <button type="button" onClick={() => void load()} className={`${GHOST_BUTTON} self-start`}>
-          Load backends
-        </button>
-      ) : null}
-
-      {phase === 'loading' ? (
-        <p className="font-mono text-console-11 text-text-tertiary">
-          Loading backends… (starting the OpenCode runtime can take a moment)
-        </p>
-      ) : null}
-
-      {phase === 'error' ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="font-mono text-console-11 text-error">{error}</p>
-          <button type="button" onClick={() => void load()} className={GHOST_BUTTON}>
-            Retry
-          </button>
-        </div>
-      ) : null}
-
-      {phase === 'loaded' ? (
-        <>
-          <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto">
-            {providers.map(p => (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded border border-border bg-surface-inset px-3 py-2"
-              >
-                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="font-medium text-text-primary">{p.name}</span>
-                  <span className="font-mono text-console-10 text-text-tertiary">{p.id}</span>
-                  {p.connected ? (
-                    <span className="font-mono text-console-11 text-success">connected</span>
-                  ) : null}
-                </span>
-                <span className="flex shrink-0 items-baseline gap-2 font-mono text-console-10 text-text-tertiary">
-                  <span>
-                    {p.modelCount} model{p.modelCount === 1 ? '' : 's'}
-                  </span>
-                  {p.authMethods.length > 0 ? (
-                    <span>{p.authMethods.map(m => m.label).join(' · ')}</span>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => void load()}
-            className={`${GHOST_BUTTON} self-start`}
-          >
-            Refresh
-          </button>
-        </>
       ) : null}
     </div>
   );

@@ -1,6 +1,6 @@
 /**
  * Zod schemas for the per-user AI-provider credential ("AI Provider Keys")
- * endpoints — the API-key connect surface (Phase 2, PR-2).
+ * endpoints: the API-key connect surface.
  *
  * Filename carries a `provider-key` (not `credential`) stem to clear a
  * user-global Write/Edit guard hook that blocks basenames matching
@@ -51,28 +51,54 @@ export type AgentCredentialStatusSchemaConformance = Assert<
   Equal<Shape<AgentCredentialStatus>, Shape<z.output<typeof agentCredentialStatusSchema>>>
 >;
 
+/** The agent fields both catalog arms carry. */
+const agentCredentialsBase = { id: z.string(), displayName: z.string() };
+
 /**
- * One agent's credential surface. `catalog: 'dynamic'` (OpenCode) means the
- * vendor set is resolved at runtime via the agent's own introspection
- * endpoint; `credentials` is empty and `ready` is always false for those.
+ * One agent's credential surface. A `static` agent reads `ready` when Archon sees a
+ * usable credential, or `not_checked` when it sees none and the provider's own login
+ * was not checked; this endpoint never runs that check. A `dynamic` agent resolves
+ * its credentials at runtime: `credentials` is empty and it carries no readiness.
  */
 export const agentCredentialsSchema = z
-  .object({
-    id: z.string(),
-    displayName: z.string(),
-    catalog: z.enum(['static', 'dynamic']),
-    ready: z.boolean(),
-    credentials: z.array(agentCredentialStatusSchema),
-  })
+  .discriminatedUnion('catalog', [
+    z.object({
+      ...agentCredentialsBase,
+      catalog: z.literal('static'),
+      readiness: z.enum(['ready', 'not_checked']),
+      credentials: z.array(agentCredentialStatusSchema),
+    }),
+    z.object({
+      ...agentCredentialsBase,
+      catalog: z.literal('dynamic'),
+      credentials: z.array(agentCredentialStatusSchema).max(0),
+    }),
+  ])
   .openapi('AgentCredentials');
 
-export type AgentCredentialsSchemaConformance = Assert<
-  Equal<Shape<AgentCredentialMatrixEntry>, Shape<z.output<typeof agentCredentialsSchema>>>
->;
+type StaticEntry<T> = Extract<T, { catalog: 'static' }>;
+type DynamicEntry<T> = Extract<T, { catalog: 'dynamic' }>;
+type AgentCredentialsOutput = z.output<typeof agentCredentialsSchema>;
+
+export type AgentCredentialsSchemaConformance = [
+  Assert<
+    Equal<
+      Shape<StaticEntry<AgentCredentialMatrixEntry>>,
+      Shape<StaticEntry<AgentCredentialsOutput>>
+    >
+  >,
+  Assert<
+    Equal<
+      Shape<DynamicEntry<AgentCredentialMatrixEntry>>,
+      Shape<DynamicEntry<AgentCredentialsOutput>>
+    >
+  >,
+];
 
 /**
- * GET /api/auth/providers response. `enabled` reflects the per-user-keys gate
- * (TOKEN_ENCRYPTION_KEY); `available` is the server-owned catalog of
+ * GET /api/auth/providers response. `enabled` says whether this caller can connect
+ * credentials: false when the per-user-keys gate (TOKEN_ENCRYPTION_KEY) is off, or on
+ * a solo install when the request carries no identity; `available` is the server-owned catalog of
  * connectable vendor ids (registry-derived) so the client never duplicates
  * it; `agents` is the agent → credential matrix (#1955) the console settings
  * cards render from.
@@ -119,7 +145,7 @@ export const providerKeyDeleteResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('ProviderKeyDeleteResponse');
 
-// ---- Subscription (OAuth) connect — start/poll (PR-3) ----
+// ---- Subscription (OAuth) connect: start/poll ----
 
 /**
  * POST /api/auth/providers/:provider/oauth/start response. `mode` is `manual`

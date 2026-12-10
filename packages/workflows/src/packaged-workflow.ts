@@ -14,6 +14,9 @@ import { resolveWorkflowName } from './router';
 
 export const PACK_SHARED_DIRECTORY = '.shared';
 
+export const PACK_SHARED_COMMANDS_PATH = `${PACK_SHARED_DIRECTORY}/commands`;
+export const PACK_SHARED_SCHEMAS_PATH = `${PACK_SHARED_DIRECTORY}/schemas`;
+
 /**
  * A pack's shared scripts, relative to the pack root. A workflow's named script that its
  * own `scripts/` does not hold resolves here, so several workflows of a pack can run one
@@ -106,29 +109,33 @@ function qualifyResourceReference(reference: string, owner: WorkflowResourceOwne
   return formatPackagedResourceReference(owner, reference);
 }
 
-function qualifyNodeResources(
+/**
+ * Visit each resource reference of `node` that discovery qualifies to its pack: an agent's
+ * command and tool scripts, an exec node's named script, a loop's command, and those of a
+ * loop group's children. `rewrite` returns the reference to keep.
+ */
+function rewriteNodeResources(
   node: WorkflowDefinition['nodes'][number],
-  owner: WorkflowResourceOwner
+  rewrite: (reference: string) => string
 ): void {
-  // An include directive carries no resources of its own to qualify here (matches
-  // prior behavior — it fell through every check unmutated before #2486 too).
+  // An include directive carries no resources of its own.
   if (isIncludeDirective(node)) return;
   if (isAgentNode(node) && node.source.kind === 'command') {
-    node.source.name = qualifyResourceReference(node.source.name, owner);
+    node.source.name = rewrite(node.source.name);
   }
   if (isAgentNode(node)) {
     for (const tool of Object.values(node.tools ?? {})) {
-      tool.script = qualifyResourceReference(tool.script, owner);
+      tool.script = rewrite(tool.script);
     }
   }
   if (isExecNode(node) && node.runtime !== 'sh' && isNamedScript(node.script)) {
-    node.script = qualifyResourceReference(node.script, owner);
+    node.script = rewrite(node.script);
   }
   if (isLoopNode(node) && node.loop.command !== undefined) {
-    node.loop.command = qualifyResourceReference(node.loop.command, owner);
+    node.loop.command = rewrite(node.loop.command);
   }
   if (isLoopGroupNode(node)) {
-    for (const child of node.loop_group.nodes) qualifyNodeResources(child, owner);
+    for (const child of node.loop_group.nodes) rewriteNodeResources(child, rewrite);
   }
 }
 
@@ -136,14 +143,34 @@ export function qualifyWorkflowResources(
   workflow: WorkflowDefinition,
   owner: WorkflowResourceOwner
 ): WorkflowDefinition {
-  for (const node of workflow.nodes) qualifyNodeResources(node, owner);
+  for (const node of workflow.nodes) {
+    rewriteNodeResources(node, reference => qualifyResourceReference(reference, owner));
+  }
   return workflow;
+}
+
+/**
+ * Whether discovered nodes name a resource discovery qualified to a pack: a command or
+ * script that resolves only inside that pack.
+ */
+export function namesPackagedResource(
+  nodes: readonly WorkflowDefinition['nodes'][number][]
+): boolean {
+  let found = false;
+  for (const node of nodes) {
+    rewriteNodeResources(node, reference => {
+      if (parsePackagedResourceReference(reference) !== null) found = true;
+      return reference;
+    });
+  }
+  return found;
 }
 
 /**
  * Rewrite an installed pack workflow's references to workflows of the same pack from
  * their authored `name:` to their qualified discovery identity: `include:` targets
- * (a fan-out's too), `workflow:` targets, and inputs' `result_of`, since a run is stored
+ * (a fan-out's too), `workflow:` targets, and inputs' `result_of`, `history_of` and
+ * `reset_on`, since a run is stored
  * under the qualified name. A name the pack does not hold is left as written. Public
  * identities take precedence over authored aliases, including other packs' entrypoints
  * and targets that failed to load.
@@ -190,6 +217,9 @@ export function qualifyPackReferences(
   visit(workflow.nodes);
   for (const spec of Object.values(workflow.inputs ?? {})) {
     if (spec.result_of !== undefined) spec.result_of = resolve(spec.result_of) ?? spec.result_of;
+    if (spec.history_of !== undefined)
+      spec.history_of = resolve(spec.history_of) ?? spec.history_of;
+    if (spec.reset_on !== undefined) spec.reset_on = resolve(spec.reset_on) ?? spec.reset_on;
   }
   return { supportChildren, ambiguousReferences: [...ambiguousReferences] };
 }

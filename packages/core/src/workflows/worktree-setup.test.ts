@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -188,7 +189,7 @@ for (const background of [false, true]) {
   });
 }
 
-// Windows taskkill cannot end leftovers once the command has exited.
+// The Windows stop cannot end leftovers once the command's exit was observed.
 test.skipIf(process.platform === 'win32').each([
   { exitCode: 0, redirect: false },
   { exitCode: 3, redirect: false },
@@ -369,7 +370,7 @@ for (const scenario of [
       GITHUB_TOKEN: process.env.GITHUB_TOKEN,
       COPILOT_GITHUB_TOKEN: process.env.COPILOT_GITHUB_TOKEN,
       ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK: process.env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK,
-      ARCHON_PORT: process.env.ARCHON_PORT,
+      [GIT_CREDENTIAL_PORT_ENV]: process.env[GIT_CREDENTIAL_PORT_ENV],
     };
     Object.assign(process.env, {
       GH_TOKEN: 'host-setup-credential',
@@ -377,7 +378,7 @@ for (const scenario of [
       COPILOT_GITHUB_TOKEN: 'host-copilot-credential',
       ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK: String(scenario.fallback),
     });
-    delete process.env.ARCHON_PORT;
+    delete process.env[GIT_CREDENTIAL_PORT_ENV];
     try {
       const credentialsDeps = {
         store: {
@@ -393,8 +394,10 @@ for (const scenario of [
         githubApp: {
           resolveInstallationToken: async () => 'bot-setup-credential',
           installCliShim: () => {
-            throw new Error('ARCHON_PORT is unset in this test');
+            throw new Error('the credential source port is unset in this test');
           },
+          folderHasTokenReach: async () => false,
+          installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => scenario.perUser,
         getUserGithubToken: async () => scenario.token,

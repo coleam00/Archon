@@ -1,12 +1,13 @@
-import { expect, test } from 'bun:test';
-import type { AttentionQueueItem, AttentionQueueScope } from '@archon/workflows/attention-queue';
+import { expect, setSystemTime, test } from 'bun:test';
+import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
+import type { AttentionQueueScope } from '@archon/workflows/attention-query';
+import { refusedStartLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
 import {
   attentionItemLines,
   attentionListBlocks,
   attentionStreamText,
-  refusedStartLines,
 } from './workflow-attention-text';
 
 const scope: AttentionQueueScope = { kind: 'all' };
@@ -336,7 +337,12 @@ test('a refused start names its item, its reason and what moves it on', () => {
         ...base,
         kind: 'refused_start',
         ref: 'refused:r-1:build',
-        start: { ...start, reason, ...(limit === undefined ? {} : { limit }) },
+        start: {
+          ...start,
+          reason,
+          reasonText: reason,
+          ...(limit === undefined ? {} : { limit }),
+        },
       },
       'brief'
     ).join('\n');
@@ -345,6 +351,11 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('on item issue-1');
   expect(provider).toContain('archon ai default <provider>');
   expect(provider).toContain('archon trigger inspect r-1');
+  // It says how it clears: a step on the item, or its binding firing again.
+  expect(provider).toContain(
+    'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
+  );
+  expect(provider).toContain('or when binding build fires again and starts it');
   const limited = lines('start_limit', {
     name: 'rounds',
     starts: 1,
@@ -356,6 +367,26 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
+  // A linked start names the run on another item that caused it.
+  const linked = attentionItemLines(
+    {
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:build',
+      start: {
+        ...start,
+        reason: 'no_default_provider',
+        reasonText: 'no default AI provider is set',
+        causedBy: { runId: 'run-7', workflow: 'deliver' },
+      },
+    },
+    'brief'
+  ).join('\n');
+  expect(linked.split('\n')).toContainEqual(
+    expect.stringMatching(/^\s*caused by the end of run run-7 \(deliver\)$/)
+  );
+  expect(linked).toContain('archon workflow run build --item issue-1');
+  expect(linked).toContain("closing run run-7's stop does not clear this");
 });
 
 test('a lost preparation names its start and the recovery that returns it to pending', () => {
@@ -396,6 +427,71 @@ test('an unreadable queued start names what it holds and the withdrawal that fre
   expect(block).toContain('archon trigger withdraw q-1');
 });
 
+test('a failed observing run names its reason and each way to clear it', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'run_failed',
+      ref: 'run-failed:run-9',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
+      failedIn: { runId: 'run-9', workflow: 'inspect' },
+      failed: { error: 'the provider refused the request' },
+      checkout: null,
+      restart: 'record',
+      resumable: true,
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain('run-failed:run-9  run failed');
+  expect(block).toContain('item pr-7');
+  expect(block).toContain('inspect failed: the provider refused the request');
+  for (const clears of ['run --supersedes run-9', 'resume run-9', 'abandon run-9'])
+    expect(block).toContain(`archon workflow ${clears}`);
+});
+
+test("a launch failure on a pull request's head offers only what the engine accepts", () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'run_failed',
+      ref: 'run-failed:run-11',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
+      failedIn: { runId: 'run-11', workflow: 'review' },
+      failed: { error: 'launch failed before the first node' },
+      checkout: null,
+      restart: 'binding',
+      resumable: false,
+    },
+    'brief'
+  ).join('\n');
+  expect(block).not.toContain('--supersedes');
+  expect(block).toContain('a new event its binding matches');
+  // It failed before its checkout was prepared, so resume is refused too.
+  expect(block).not.toContain('resume run-11');
+  expect(block).toContain('archon workflow abandon run-11');
+});
+
+test('a failed run on no item says so and names no item to read', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'run_failed',
+      ref: 'run-failed:run-10',
+      failedIn: { runId: 'run-10', workflow: 'nightly' },
+      failed: { error: 'exit 1' },
+      checkout: null,
+      restart: 'record',
+      resumable: true,
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain('run-failed:run-10  run failed');
+  expect(block).toContain('nightly failed: exit 1');
+  expect(block).toContain('it ran on no item');
+  expect(block).not.toContain('--item-of');
+  expect(block).toContain('archon workflow resume run-10');
+});
+
 test('a stopped item names its stage and outcome, and its commands work from any directory', () => {
   const stopped: Extract<AttentionQueueItem, { kind: 'stopped' }> = {
     ...base,
@@ -415,6 +511,31 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain(
     "archon workflow run <workflow> --item 'release 1' --cwd '/srv/acme web'"
   );
+  // Or the operator ends it, which is the other decision that closes it.
+  expect(block).toContain(
+    "archon workflow end --item 'release 1' --cwd '/srv/acme web' -- <reason>"
+  );
+
+  // A run whose asks or waits closed with nothing after it recorded no summary and no outcome.
+  const settled = attentionItemLines(
+    { ...stopped, stoppedIn: { runId: 'run-9', workflow: 'plan', outcome: null }, summary: null },
+    'brief'
+  ).join('\n');
+  expect(settled).toContain(
+    'plan ended; no step followed it and nothing it left (an ask or a wait) is still open'
+  );
+  // A cancelled or abandoned run says so, not that it ended.
+  const cancelled = attentionItemLines(
+    {
+      ...stopped,
+      stoppedIn: { runId: 'run-9', workflow: 'build', outcome: null },
+      summary: null,
+      cancelled: true,
+    },
+    'brief'
+  ).join('\n');
+  expect(cancelled).toContain('build was cancelled; no step followed it');
+  expect(cancelled).toContain("archon workflow end --item 'release 1'");
 
   // A failed run: its error, and the restart from its record that closes it.
   const failed = attentionItemLines(
@@ -499,4 +620,41 @@ test('a missing file setting points the fix at whoever owns the value', () => {
   // A supplied value beats the project file, so editing that file would not clear it.
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
+});
+
+test('a stall names its node, how long it was quiet, each open call and how to end it', () => {
+  setSystemTime(new Date('2026-12-07T06:00:00.000Z'));
+  const call = {
+    startedAt: '2026-12-07T02:30:00.000Z',
+    lastProgressAt: '2026-12-07T02:40:00.000Z',
+  };
+  const stall: AttentionQueueItem = {
+    ...base,
+    labels: {},
+    kind: 'stalled',
+    ref: 'run-1:stream',
+    pausedAt: '2026-12-07T05:55:00.000Z',
+    run: { ...held, node: 'inspect' },
+    provider: 'codex',
+    quietSince: '2026-12-07T02:40:00.000Z',
+    calls: [
+      { ...call, toolCallId: 'call-1', name: 'shell', title: 'find /\n-name zod' },
+      { ...call, toolCallId: 'call-2', name: 'web_search', startedAt: '2026-12-07T05:00:00.000Z' },
+    ],
+  };
+  try {
+    const listed = attentionListBlocks([stall]).map(block => block.join('\n'));
+    expect(listed).toHaveLength(1);
+    for (const block of [opened(stall), ...listed])
+      for (const fact of [
+        'inspect',
+        '3h 20m',
+        'shell: find / -name zod (running 3h 30m)',
+        'web_search (running 1h 0m)',
+        'archon workflow end-turn run-1',
+      ])
+        expect(block).toContain(fact);
+  } finally {
+    setSystemTime();
+  }
 });

@@ -78,7 +78,7 @@ FROM oven/bun:${BUN_VERSION}-slim AS production
 
 # OCI Labels for GHCR
 LABEL org.opencontainers.image.source="https://github.com/coleam00/Archon"
-LABEL org.opencontainers.image.description="Control AI coding assistants remotely from Telegram, Slack, Discord, and GitHub"
+LABEL org.opencontainers.image.description="Control AI coding assistants remotely from Slack, GitHub, and the Web UI"
 LABEL org.opencontainers.image.licenses="MIT"
 
 # Prevent interactive prompts during installation

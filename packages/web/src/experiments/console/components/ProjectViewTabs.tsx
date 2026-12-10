@@ -1,14 +1,14 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router';
-import { askReadOf } from '../factory/lib/item-asks';
+import { useProjectAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { ProjectForge } from '../skills/forge';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import type { Project } from '../primitives/project';
+import { boardPath } from '../primitives/run';
 import { ForgeIcon } from './ForgeIcon';
-import { useItemAsks } from './ItemAsksSection';
 
 type ProjectView = 'runs' | 'overview' | 'board' | 'needs-you' | 'chat' | 'metrics' | 'forge';
 
@@ -20,16 +20,21 @@ interface ProjectViewTabsProps {
 interface Tab {
   key: ProjectView;
   label: ReactNode;
-  suffix: string;
+  to: (projectId: string) => string;
 }
 
+const projectView =
+  (suffix: string) =>
+  (projectId: string): string =>
+    `/console/p/${projectId}${suffix}`;
+
 const TABS: readonly Tab[] = [
-  { key: 'needs-you', label: 'Needs you', suffix: '/needs-you' },
-  { key: 'runs', label: 'Runs', suffix: '' },
-  { key: 'overview', label: 'Overview', suffix: '/overview' },
-  { key: 'board', label: 'Board', suffix: '/board' },
-  { key: 'chat', label: 'Chat', suffix: '/chat' },
-  { key: 'metrics', label: 'Metrics', suffix: '/metrics' },
+  { key: 'needs-you', label: 'Needs you', to: projectView('/needs-you') },
+  { key: 'runs', label: 'Runs', to: projectView('') },
+  { key: 'overview', label: 'Overview', to: projectView('/overview') },
+  { key: 'board', label: 'Board', to: boardPath },
+  { key: 'chat', label: 'Chat', to: projectView('/chat') },
+  { key: 'metrics', label: 'Metrics', to: projectView('/metrics') },
 ];
 
 /** Open issues plus open pull requests, of whichever the forge reports; none when neither. */
@@ -50,7 +55,7 @@ function forgeTab(forge: ProjectForge | undefined, active: ProjectView): Tab[] {
   return [
     {
       key: 'forge',
-      suffix: '/forge',
+      to: projectView('/forge'),
       label: (
         <span className="inline-flex items-center gap-1.5">
           <ForgeIcon icon={named?.icon} />
@@ -106,18 +111,14 @@ function RepoLink({ forge }: { forge: ProjectForge | undefined }): ReactElement 
  * Overview and Board are listed only for a project with an item on a pack stage. That comes with the
  * project list the rail already holds, so a project without one costs no request.
  *
- * The Needs you badge counts the project's open asks by `askReadOf`, the rule the Board and the
- * Overview read them by, and shows "?" when they could not be read, so a failed read never looks
- * like none (#263).
+ * The Needs you badge counts what that tab draws, from the same read: the project's attention
+ * list as the server selects it (`useProjectAttention`), by `waitingCount`. It shows "?" when the read failed,
+ * so a failed read never looks like none (#263).
  */
 export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): ReactElement {
   const { data: projects } = useEntity<Project[]>(K.projects, () => skill.listProjects());
-  const { data: attention, error: attentionError } = useEntity<skill.RunsAttention>(
-    K.runsAttention,
-    skill.listRunsNeedingAttention
-  );
-  const asks = askReadOf(attention, attentionError, useItemAsks(attention, projectId));
-  const openAsks = typeof asks === 'string' ? 0 : asks.asks.length;
+  const { data: attention, error: attentionError } = useProjectAttention(projectId);
+  const needsYou = attention === undefined ? 0 : waitingCount(attention);
   const hasBoard = (projects?.find(project => project.id === projectId)?.itemPacks.length ?? 0) > 0;
   const { data: forge } = useProjectForge(projectId);
   const tabs = [
@@ -127,12 +128,12 @@ export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): Re
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <div className="flex items-center gap-1">
-        {tabs.map(({ key, label, suffix }) => {
+        {tabs.map(({ key, label, to }) => {
           const isActive = key === active;
           return (
             <Link
               key={key}
-              to={`/console/p/${projectId}${suffix}`}
+              to={to(projectId)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative rounded px-2 py-1 text-console-11 font-medium uppercase tracking-wider transition-colors ${
                 isActive
@@ -141,18 +142,18 @@ export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): Re
               }`}
             >
               {label}
-              {key === 'needs-you' && asks === 'failed' && attentionError !== undefined ? (
+              {key === 'needs-you' && attention === undefined && attentionError !== undefined ? (
                 <span
                   data-needs-count
                   className="ml-1 text-text-tertiary"
-                  title={`The asks could not be read: ${attentionError.message}`}
+                  title={`What needs you could not be read: ${attentionError.message}`}
                 >
                   ?
                 </span>
               ) : null}
-              {key === 'needs-you' && openAsks > 0 ? (
+              {key === 'needs-you' && needsYou > 0 ? (
                 <span data-needs-count className="ml-1 text-warning">
-                  {String(openAsks)}
+                  {String(needsYou)}
                 </span>
               ) : null}
               {isActive ? (

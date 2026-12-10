@@ -26,6 +26,35 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       store = harness.store;
     });
 
+    test('a listed run names its active nodes waiting for a provider slot', async () => {
+      const run = await running(store);
+      const event = (
+        step: string,
+        event_type: 'node_started' | 'node_completed' | 'provider_slot_wait',
+        state?: 'waiting' | 'admitted'
+      ) =>
+        store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type,
+          step_name: step,
+          data:
+            state === undefined
+              ? {}
+              : { state, nodeId: step, provider: 'codex', attemptId: `${step}-a`, capacity: 1 },
+        });
+      await event('queued', 'node_started');
+      await event('queued', 'provider_slot_wait', 'waiting');
+      await event('admitted', 'node_started');
+      await event('admitted', 'provider_slot_wait', 'waiting');
+      await event('admitted', 'provider_slot_wait', 'admitted');
+      await event('ended', 'node_started');
+      await event('ended', 'provider_slot_wait', 'waiting');
+      await event('ended', 'node_completed');
+      const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
+      expect(listedRun?.active_nodes).toEqual(['queued', 'admitted']);
+      expect(listedRun?.queued_nodes).toEqual([{ node_id: 'queued', provider: 'codex' }]);
+    });
+
     test('run tree orders children and caps nearest-first ancestry', async () => {
       const root = await create(store);
       const first = await create(store, { parent_run_id: root.id });
@@ -156,12 +185,16 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         limit: 1,
       });
       expect(listed.runs.map(run => run.id)).toEqual([second.id]);
+      expect(listed.runs[0]?.codebase_name).toBe('conformance');
       expect(listed.total).toBe(2);
       expect(listed.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
-      expect(
-        (await store.listWorkflowRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, status: 'paused' }))
-          .total
-      ).toBe(1);
+      // A codebase alone scopes the counts too: the pending run outside it is not counted.
+      const codebaseOnly = await store.listWorkflowRuns({
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+        status: 'paused',
+      });
+      expect(codebaseOnly.total).toBe(1);
+      expect(codebaseOnly.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
       expect(
         (
           await store.listWorkflowRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 1, offset: 1 })
@@ -187,7 +220,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       });
       expect(
         await store.findWorkflowRunsByIdPrefix('abcdef00', CONFORMANCE_CODEBASE_ID)
-      ).toHaveLength(2);
+      ).toHaveLength(3);
       expect(await store.findWorkflowRunsByIdPrefix('abcdef00', crypto.randomUUID())).toEqual([]);
       for (const prefix of ['', '%', '_', 'not-a-uuid'])
         expect(await store.findWorkflowRunsByIdPrefix(prefix, CONFORMANCE_CODEBASE_ID)).toEqual([]);
@@ -302,6 +335,9 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       expect(
         (await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).map(run => run.id)
       ).toEqual([failed.id]);
+      expect((await store.findOpenWorkRuns({ limit: null })).map(run => run.id)).toEqual([
+        failed.id,
+      ]);
       const first = await create(store, { adopted_from_run_id: failed.id });
       await harness.backdate(first.id, { started_at: old });
       const second = await create(store, { adopted_from_run_id: failed.id });
@@ -310,6 +346,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         first.id,
       ]);
       expect(await store.findOpenWorkRuns()).toEqual([]);
+      expect(await store.findOpenWorkRuns({ limit: null })).toEqual([]);
       const scope = { workflow_name: 'conformance', scope_key: 'cleanup' };
       await store.upsertWorkflowNodeSession({
         ...scope,
@@ -343,6 +380,25 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       expect(await rejection(store.deleteOldWorkflowRuns(-1))).toBeInstanceOf(Error);
+    });
+    test('open work with a null limit returns every candidate beyond the numeric default', async () => {
+      const expected: string[] = [];
+      for (let index = 0; index < 51; index++) {
+        const run = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
+        await store.failWorkflowRun(run.id, 'failed');
+        expected.push(run.id);
+      }
+      const runs = await store.findOpenWorkRuns({
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+        limit: null,
+      });
+      expect(runs.map(run => run.id).sort()).toEqual(expected.sort());
+      expect(await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID })).toHaveLength(
+        50
+      );
+      expect(
+        await store.findOpenWorkRuns({ codebaseId: CONFORMANCE_CODEBASE_ID, limit: 3 })
+      ).toHaveLength(3);
     });
     test('cleanup keeps an old tree while a run in it is live and removes it once it ends', async () => {
       const old = new Date(Date.now() - 10 * 86_400_000);
@@ -387,14 +443,16 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
           else if (status === 'failed') await store.failWorkflowRun(id, 'finished');
           else await store.cancelWorkflowRun(id);
         };
-        const resumed = await running(store);
+        // Each run its own workflow: a deleted run closes an earlier failure of its workflow
+        // (`listRunFailures`), which is not what this test is about.
+        const resumed = await running(store, { workflow_name: 'resumed' });
         await harness.backdate(resumed.id, { started_at: daysAgo(10) });
         await store.failWorkflowRun(resumed.id, 'retry');
         await store.resumeWorkflowRun(resumed.id);
         await harness.backdate(resumed.id, { active_phase_started_at: daysAgo(1) });
         await finish(resumed.id);
 
-        const oldPhase = await running(store);
+        const oldPhase = await running(store, { workflow_name: 'oldPhase' });
         await store.failWorkflowRun(oldPhase.id, 'retry');
         await store.resumeWorkflowRun(oldPhase.id);
         await harness.backdate(oldPhase.id, {
@@ -403,7 +461,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         });
         await finish(oldPhase.id);
 
-        const olderWriter = await running(store);
+        const olderWriter = await running(store, { workflow_name: 'olderWriter' });
         await store.failWorkflowRun(olderWriter.id, 'retry');
         await store.resumeWorkflowRun(olderWriter.id);
         await harness.backdate(olderWriter.id, {
@@ -412,10 +470,10 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         });
         await finish(olderWriter.id);
 
-        const oldLegacy = await running(store);
+        const oldLegacy = await running(store, { workflow_name: 'oldLegacy' });
         await harness.backdate(oldLegacy.id, { started_at: daysAgo(10) });
         await finish(oldLegacy.id);
-        const recentLegacy = await running(store);
+        const recentLegacy = await running(store, { workflow_name: 'recentLegacy' });
         await harness.backdate(recentLegacy.id, { started_at: daysAgo(1) });
         await finish(recentLegacy.id);
 

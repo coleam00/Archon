@@ -1,10 +1,11 @@
-import type { checkCredentialRequestSchema } from './plugin/wire';
+import type { checkCredentialRequestSchema, diagnoseRequestSchema } from './plugin/wire';
 import type { ProviderDiagnostics, ProviderModelList } from './information';
 import { z } from 'zod';
 import type { CredentialStatus } from './credential-status';
 import type { ProviderCapabilities } from './capabilities';
 import type { ProviderChunk } from './events';
-import type { EffortRung } from './effort';
+import type { AssertNever, EffortRung } from './effort';
+import type { StoredCredentialKind } from './registration';
 
 /**
  * Claude Agent SDK AgentDefinition — inline sub-agent available via the Task tool.
@@ -57,6 +58,15 @@ export const systemPromptInputSchema = z.union([z.string(), z.array(z.string())]
 export type SystemPromptInput = z.infer<typeof systemPromptInputSchema>;
 
 /**
+ * The text of a request's system prompt: an array's parts joined by a blank line. Every
+ * provider reads the prompt through this, so a multi-part prompt is the same text whichever
+ * provider runs it; how the text reaches the vendor SDK stays the provider's own.
+ */
+export function systemPromptText(systemPrompt: SystemPromptInput): string {
+  return typeof systemPrompt === 'string' ? systemPrompt : systemPrompt.join('\n\n');
+}
+
+/**
  * Where a provider turn (or a deterministic bash/script subprocess) runs.
  *  - `host`      — directly on the Archon host process, inheriting its environment.
  *    This is today's behavior and the default everywhere.
@@ -83,16 +93,86 @@ export type ExecutionContext = z.infer<typeof executionContextSchema>;
  * Env keys NEVER forwarded into a container via `docker exec -e` — the runner
  * image sets these correctly and a host/project value would break in-container
  * resolution (PATH must point at the in-container binaries; HOME must be the
- * container user's home). Shared by BOTH container exec paths (the Claude spawn
- * hook and the bash/script deterministic exec) so their env policy can't drift.
+ * container user's home). Read only by `dockerExecPrefix`.
  */
-export const CONTAINER_ENV_DENYLIST: ReadonlySet<string> = new Set([
+const CONTAINER_ENV_DENYLIST: ReadonlySet<string> = new Set([
   'PATH',
   'HOME',
   'PWD',
   'OLDPWD',
   'SHLVL',
 ]);
+
+/**
+ * `exec [-i] [-u user] [-w cwd] -e K=V... <container>`: the `docker exec` argv
+ * every container command runs after. BOTH container exec paths (the Claude
+ * spawn hook and the bash/script deterministic exec) build it here, so which
+ * host env reaches a container can't drift between them. Env is delivered only
+ * as `-e` flags, in insertion order; undefined values and denylisted keys are
+ * left out.
+ */
+export function dockerExecPrefix(
+  execContext: Extract<ExecutionContext, { kind: 'container' }>,
+  options: {
+    /** Keep stdin open (`-i`) for a command that reads it. */
+    interactive: boolean;
+    cwd?: string;
+    env: Readonly<Record<string, string | undefined>>;
+  }
+): string[] {
+  const args = ['exec'];
+  if (options.interactive) args.push('-i');
+  if (execContext.execUser) args.push('-u', execContext.execUser);
+  if (options.cwd !== undefined) args.push('-w', options.cwd);
+  for (const [key, value] of Object.entries(options.env)) {
+    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
+    args.push('-e', `${key}=${value}`);
+  }
+  args.push(execContext.containerId);
+  return args;
+}
+
+/**
+ * One of the requesting user's connected credentials, as request data: a pasted key, or
+ * a subscription's raw OAuth grant. `vendor` is the credential vendor id (`openai`,
+ * `github-copilot`, ...), not a provider id.
+ */
+export const userCredentialSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ vendor: z.string().min(1), kind: z.literal('api_key'), key: z.string().min(1) }),
+  z.strictObject({
+    vendor: z.string().min(1),
+    kind: z.literal('oauth'),
+    grant: z.record(z.string(), z.json()),
+  }),
+]);
+export type UserCredential = z.infer<typeof userCredentialSchema>;
+export type UserCredentialKinds = AssertNever<
+  | Exclude<StoredCredentialKind, UserCredential['kind']>
+  | Exclude<UserCredential['kind'], StoredCredentialKind>
+>;
+
+// An OAuth grant's secrets: its access and refresh tokens, and OpenAI's OIDC token.
+// Its other fields are public provider metadata.
+const OAUTH_SECRET_FIELDS = ['access', 'refresh', 'id_token'] as const;
+
+/** The secret values in one OAuth grant: its access and refresh tokens and OIDC token. */
+export function oauthGrantSecretValues(grant: Readonly<Record<string, unknown>>): string[] {
+  return OAUTH_SECRET_FIELDS.flatMap(field => {
+    const value = grant[field];
+    return typeof value === 'string' && value.length > 0 ? [value] : [];
+  });
+}
+
+/** The exact secret values in `credentials`, for scrubbing output that echoes one. */
+export function userCredentialSecretValues(credentials: readonly UserCredential[]): string[] {
+  return [
+    ...new Set(
+      credentials.flatMap(credential =>
+        credential.kind === 'api_key' ? [credential.key] : oauthGrantSecretValues(credential.grant)
+      )
+    ),
+  ];
+}
 
 /**
  * Universal request options accepted by all providers.
@@ -105,8 +185,7 @@ export interface AgentRequestOptions {
   /**
    * Instructions added to the provider's own system prompt. A provider that
    * cannot extend its prompt uses them as its system prompt. A `systemPrompt`
-   * (request or node) takes precedence, using the provider's native behavior.
-   * Copilot appends explicit prompts to preserve its foundation instructions.
+   * takes precedence, using the provider's native behavior.
    */
   appendSystemPrompt?: string;
   outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
@@ -118,6 +197,19 @@ export interface AgentRequestOptions {
   protectedEnvKeys?: readonly string[];
   /** Names in `env` delivered from the requesting user's stored provider credentials. */
   userCredentialEnvKeys?: readonly string[];
+  /**
+   * The user's connected credentials this provider consumes, as data. A provider
+   * authenticates from them in memory and never puts them in a process or tool env.
+   * Core sends them only to a provider that reads them.
+   */
+  userCredentials?: readonly UserCredential[];
+  /**
+   * Called when the provider replaced one of `userCredentials` during the turn (an OAuth
+   * refresh that rotated the grant). A refresh can invalidate the grant it replaced, so the
+   * host saves the new one as the user's stored credential. Host-only: a plugin reaches it
+   * as an `_archon/credential_rotated` request.
+   */
+  onUserCredentialRotated?: (credential: UserCredential) => Promise<void>;
   maxBudgetUsd?: number;
   fallbackModel?: string;
   /**
@@ -131,11 +223,51 @@ export interface AgentRequestOptions {
    * In-process tools the model may call this turn. Defined once by the caller
    * (e.g. core's manage_run) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.
-   * Providers without an
-   * in-process tool path (OpenCode/Copilot) ignore them. Gated on the
+   * Providers without an in-process tool path ignore them. Gated on the
    * `nativeTools` capability.
    */
   nativeTools?: NativeTool[];
+}
+
+/**
+ * What one provider's requests carry of a user's credentials: env its CLI reads, or
+ * request data it authenticates from in memory.
+ */
+export interface UserCredentialDelivery {
+  env: Readonly<Record<string, string>>;
+  userCredentials: readonly UserCredential[];
+  /** Saves a credential the provider rotated; see `onUserCredentialRotated`. */
+  onRotated?: (credential: UserCredential) => Promise<void>;
+}
+
+/**
+ * `options` for a request of the provider `delivery` was made for. Its env lies over the
+ * request's, named as the user's credential env and protected from node overrides; its
+ * credentials travel as request data. This is the only way a delivery joins a request:
+ * it never enters an env that another provider or process inherits.
+ */
+export function withUserCredentials<T extends AgentRequestOptions>(
+  options: T,
+  delivery: UserCredentialDelivery | undefined
+): T {
+  if (delivery === undefined) return options;
+  const keys = Object.keys(delivery.env);
+  return {
+    ...options,
+    ...(keys.length > 0
+      ? {
+          env: { ...options.env, ...delivery.env },
+          protectedEnvKeys: [...new Set([...(options.protectedEnvKeys ?? []), ...keys])],
+        }
+      : {}),
+    userCredentialEnvKeys: keys,
+    ...(delivery.userCredentials.length > 0
+      ? {
+          userCredentials: delivery.userCredentials,
+          ...(delivery.onRotated ? { onUserCredentialRotated: delivery.onRotated } : {}),
+        }
+      : {}),
+  };
 }
 
 /**
@@ -229,10 +361,6 @@ export interface NodeConfig {
   effort?: EffortRung;
   sandbox?: unknown;
   betas?: string[];
-  output_format?: Record<string, unknown>;
-  maxBudgetUsd?: number;
-  systemPrompt?: SystemPromptInput;
-  fallbackModel?: string;
   /**
    * Per-node override for Claude Code settingSources — which filesystem
    * setting sources the SDK loads (CLAUDE.md, skills, commands, agents).
@@ -252,7 +380,11 @@ export interface NodeConfig {
   [key: string]: unknown;
 }
 
-/** Typed admission transitions for one capped provider attempt. */
+/**
+ * Typed admission transitions for one capped provider attempt. `admitted` reports that the
+ * attempt proceeds; one that proceeds because its cap was removed mid-wait holds no slot, and
+ * no `released` follows. A wait that is cancelled or fails ends without `admitted`.
+ */
 export interface ProviderAdmissionEvent {
   state: 'waiting' | 'admitted' | 'released';
   /** Provider registration ID. */
@@ -299,10 +431,12 @@ export interface SendQueryOptions extends AgentRequestOptions {
  * Allows supporting multiple agent providers (Claude, Codex, etc.)
  */
 export interface IAgentProvider {
-  diagnose?(request: {
-    signal: AbortSignal;
-    assistantConfig?: SendQueryOptions['assistantConfig'];
-  }): Promise<ProviderDiagnostics>;
+  diagnose?(
+    request: Omit<z.infer<typeof diagnoseRequestSchema>, 'assistantConfig'> & {
+      assistantConfig?: SendQueryOptions['assistantConfig'];
+      signal: AbortSignal;
+    }
+  ): Promise<ProviderDiagnostics>;
   listModels?(request: { signal: AbortSignal }): Promise<ProviderModelList>;
 
   resolveCredentialModel?(request: {

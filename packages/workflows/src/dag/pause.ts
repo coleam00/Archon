@@ -237,14 +237,6 @@ async function recoverGatePauseConflict(
   if (status === 'paused') {
     const run = await deps.store.getWorkflowRun(runId);
     const active = run?.metadata?.approval;
-    const wait = run?.metadata?.wait;
-    if (isWorkflowWaitContext(wait)) {
-      getLog().info(
-        { workflowRunId: runId, nodeId: approvalContext.nodeId, activeNodeId: wait.nodeId },
-        'dag.gate_deferred'
-      );
-      return undefined;
-    }
     if (
       !isApprovalContext(active) ||
       (active.nodeId === approvalContext.nodeId && active.bodyGateId === approvalContext.bodyGateId)

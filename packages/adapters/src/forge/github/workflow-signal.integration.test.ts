@@ -108,7 +108,7 @@ describe('GitHub completed-check workflow signal — real SQLite', () => {
       },
     });
 
-    await adapter.handleWebhook(payload, signature, 'check-signal-delivery', 'check_run');
+    await adapter.receiveWebhook(payload, signature, 'check-signal-delivery', 'check_run');
 
     const ownedRun = await getWorkflowRun('owned-pr-run');
     expect(ownedRun?.metadata.wait).toMatchObject({

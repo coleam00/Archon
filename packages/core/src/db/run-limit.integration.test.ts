@@ -1,10 +1,15 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { RunLimitError, WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
+import {
+  ResumeCheckoutHeldError,
+  RunLimitError,
+  WorkflowRunDeleteRefusedError,
+} from '@archon/workflows/store';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
@@ -118,6 +123,28 @@ describe('run limit', () => {
     expect(await drainHost()).toEqual([]);
     await end(first.id);
     expect(await drainHost()).toEqual([second.id]);
+  });
+
+  test('the run-limit read does not wait on another connection holding the writer lock', async () => {
+    await setRunLimit(1);
+    await bound();
+    const second = await bound();
+    // A zero busy timeout keeps a read that wrongly waits on the lock in the adapter's async
+    // backoff, so the event loop stays free for the failsafe below.
+    await getDatabase().query('PRAGMA busy_timeout = 0');
+    const holder = new Database(join(root, 'archon.db'));
+    holder.run('BEGIN IMMEDIATE');
+    // A read that needed the lock would wait for it with no deadline. The failsafe releases
+    // it so such a read finishes, after the release, and the assertion below fails.
+    const failsafe = setTimeout(() => holder.run('ROLLBACK'), 2000);
+    try {
+      expect(await store.getRunLimit()).toEqual({ limit: 1, live: 1, waiting: [second.id] });
+      expect(holder.inTransaction).toBe(true);
+    } finally {
+      clearTimeout(failsafe);
+      if (holder.inTransaction) holder.run('ROLLBACK');
+      holder.close();
+    }
   });
 
   test('a start the resource refuses keeps its resource blocker and is not waiting for the limit', async () => {
@@ -404,6 +431,25 @@ describe('run limit', () => {
       for (const id of ended) expect(await status(id)).toBe('completed');
     });
   }
+
+  test("a recovery its checkout and the run limit both hold reports the checkout's holder", async () => {
+    await setRunLimit(1);
+    const parent = await running();
+    const child = await hand(parent.id);
+    await store.claimPendingWorkflowRun(child.id, '/checkout/shared');
+    await getDatabase().query(
+      `UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = $2 WHERE id = $1`,
+      [child.id, JSON.stringify({ cancelled_reason: 'fan_out_sibling' })]
+    );
+    await setStatus(parent.id, 'cancelled');
+    // Another tree takes the one place, in the child's checkout.
+    const other = await hand();
+    await store.claimPendingWorkflowRun(other.id, '/checkout/shared');
+    const refused = await refusal(store.recoverCancelledFanOutRun(child.id));
+    expect(refused).toBeInstanceOf(ResumeCheckoutHeldError);
+    expect((refused as Error).message).toContain(other.id);
+    expect(await status(child.id)).toBe('cancelled');
+  });
 
   test('a sub-run created or recovered after its whole tree ended needs room', async () => {
     await setRunLimit(1);

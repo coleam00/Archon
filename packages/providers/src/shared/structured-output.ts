@@ -2,30 +2,11 @@ import { jsonrepair } from 'jsonrepair';
 import { isObjectSchemaNode, visitJsonSchema } from '@archon/provider-contract';
 
 /**
- * Append a "respond with JSON matching this schema" instruction to the user
- * prompt, for a best-effort provider that has no structured channel. Pi asks
- * for its `structured_output` tool call instead.
- */
-export function augmentPromptForJsonSchema(
-  prompt: string,
-  schema: Record<string, unknown>
-): string {
-  return `${prompt}
-
----
-
-CRITICAL: Respond with ONLY a JSON object matching the schema below. No prose before or after the JSON. No markdown code fences. Just the raw JSON object as your final message.
-
-Schema:
-${JSON.stringify(schema, null, 2)}`;
-}
-
-/**
  * Attempt to parse an assistant transcript as the structured-output JSON object.
  * Handles four common model failure modes, in tiers:
  *  - trailing/leading whitespace (always stripped)
  *  - markdown code fences (```json ... ``` or bare ``` ... ```) that models
- *    emit despite the "no code fences" instruction in the prompt
+ *    emit despite being asked for raw JSON
  *  - prose preamble followed by a single trailing JSON object — pattern
  *    observed on Minimax M2.7 reasoning models that "think out loud" before
  *    emitting structured output despite explicit JSON-only prompts
@@ -33,8 +14,7 @@ ${JSON.stringify(schema, null, 2)}`;
  *    `max_tokens`-truncated tail) repaired via jsonrepair (tier 3)
  *
  * The contract is a JSON OBJECT: top-level arrays/primitives return `undefined`
- * (the augmentation always asks for an object, and `output_format` is an object
- * schema). Returns the parsed object on success, `undefined` on any failure.
+ * (`output_format` is an object schema). Returns the parsed object on success, `undefined` on any failure.
  * `undefined` means "structured output unavailable" — for a node that declared
  * `output_format`, the dag-executor fails the node (fail-fast), it does not
  * silently degrade.
@@ -96,8 +76,7 @@ export function tryParseStructuredOutput(text: string): unknown {
 
 /**
  * Parse `text` as JSON and only return it if the result is a non-null, non-array
- * object. Schema augmentation always asks for an object and `output_format` is an
- * object schema — bare `null`, numbers, strings, AND top-level arrays parse
+ * object. `output_format` is an object schema — bare `null`, numbers, strings, AND top-level arrays parse
  * cleanly but are not valid structured output, so all of them are treated as
  * missing (returns `undefined`). Object-only across every tier keeps the contract
  * consistent and stops jsonrepair's prose→array coercion from leaking through.

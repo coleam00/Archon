@@ -4,10 +4,13 @@ import { attentionAnswerLines, spellWorkflowCommand } from './deps';
 import type { WorkflowRun } from './schemas';
 import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
-import { workflowPathPriorityTime } from './workflow-path-lock';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
-function formatRunCommand(platform: IWorkflowPlatform, action: string, shortId?: string): string {
+export function formatRunCommand(
+  platform: IWorkflowPlatform,
+  action: string,
+  shortId?: string
+): string {
   return spellWorkflowCommand(platform, shortId ? `${action} ${shortId}` : action);
 }
 
@@ -16,14 +19,13 @@ export function checkoutInUseMessage(
   platform: IWorkflowPlatform,
   activeWorkflow: WorkflowRun
 ): string {
-  const elapsedMs = Date.now() - workflowPathPriorityTime(activeWorkflow).getTime();
-  const duration = formatDuration(elapsedMs);
+  const duration = phaseDuration(activeWorkflow);
   const shortId = activeWorkflow.id.slice(0, 8);
 
   let stateLine: string;
   let actionLines: string;
   if (activeWorkflow.status === 'paused') {
-    ({ stateLine, actionLines } = pausedCheckoutState(platform, activeWorkflow, duration, shortId));
+    ({ stateLine, actionLines } = pausedCheckoutState(platform, activeWorkflow));
     actionLines +=
       // Cancel stops live work, and a paused run has none: abandon discards it.
       `• Discard it: \`${formatRunCommand(platform, 'abandon', shortId)}\`\n` +
@@ -48,12 +50,22 @@ export function checkoutInUseMessage(
   );
 }
 
+/** What lets a paused run continue, one `• ` line each, as its checkout notices say it. */
+export function pausedRunActionLines(platform: IWorkflowPlatform, pausedRun: WorkflowRun): string {
+  return pausedCheckoutState(platform, pausedRun).actionLines;
+}
+
+function phaseDuration(run: WorkflowRun): string {
+  const since = run.active_phase_started_at ?? run.started_at;
+  return formatDuration(Date.now() - since.getTime());
+}
+
 function pausedCheckoutState(
   platform: IWorkflowPlatform,
-  activeWorkflow: WorkflowRun,
-  duration: string,
-  shortId: string
+  activeWorkflow: WorkflowRun
 ): { stateLine: string; actionLines: string } {
+  const duration = phaseDuration(activeWorkflow);
+  const shortId = activeWorkflow.id.slice(0, 8);
   let stateLine: string, actionLines: string;
   const attention = runAttention(activeWorkflow);
   const wait = pendingWorkflowWaitDeadline(activeWorkflow);

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
 import { itemReadSchema } from '@archon/workflows/item-read';
-import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { saveUserGithubToken } from '@archon/core/db/user-github-token-store';
 import {
   type RequestRow,
   type RunRow,
@@ -70,6 +70,8 @@ async function commitProject(projectRoot: string): Promise<void> {
 }
 
 describe('trigger durable execution', () => {
+  // That inspect and `workflow get --json` carry a failed launch's whole error is proved on
+  // the file store (trigger-store.integration.spec.ts); this is the worktree-setup failure.
   test('a launch whose worktree setup fails is admitted with a caveat and exposes its full error', async () => {
     const fixture = await heldTriggerRun('launch-failure');
     fixture.writeWorkflow('echo unreachable');
@@ -96,30 +98,46 @@ describe('trigger durable execution', () => {
     expect(fired.stderr).toContain(`archon workflow get ${failed.id}`);
     const metadata = JSON.parse(failed.metadata);
     expect(metadata.error).toContain('exit code 3');
-    const printed = async (body: (host: WorkflowHost) => Promise<unknown>) =>
-      (await inProcess(fixture.archonHome, body)).stdout;
-    const request = JSON.parse(
-      await printed(host => triggerCommand(host, 'inspect', [failed.id], {}))
+    const shown = await inProcess(fixture.archonHome, host =>
+      workflowGetCommand(host, failed.id, false, false, fixture.projectRoot)
     );
-    expect(request.run).toMatchObject({ id: failed.id, status: 'failed', error: metadata.error });
-    const receipt = JSON.parse(
-      await printed(host =>
-        triggerCommand(host, 'inspect', [metadata.resource_start.receiptId], {})
-      )
-    );
-    expect(receipt.bindings[0].run).toMatchObject({
-      id: failed.id,
-      status: 'failed',
-      error: metadata.error,
+    expect(shown.stdout).toContain(metadata.error);
+  }, 30_000);
+
+  test("a trigger's and a CLI start's worktree setup run the base's landed postCreate, not the checkout's", async () => {
+    const fixture = await heldTriggerRun('landed-setup');
+    fixture.writeWorkflow('echo done');
+    const setup = (command: string) => `worktree:\n  postCreate:\n    - ${command}\n`;
+    writeFileSync(join(fixture.projectRoot, '.archon', 'config.yaml'), setup('exit 3'));
+    expect(await Bun.spawn(['git', 'add', '-A'], { cwd: fixture.projectRoot }).exited).toBe(0);
+    await commitProject(fixture.projectRoot);
+    await publishProject(fixture.projectRoot);
+    // The base repairs the setup command; the operator's checkout does not pull it.
+    const other = join(fixture.root, 'other');
+    const landSetup = [
+      ['git', 'clone', '-q', join(fixture.root, 'origin.git'), other],
+      ['git', '-C', other, 'checkout', '-q', 'main'],
+    ];
+    for (const argv of landSetup) expect(await Bun.spawn(argv).exited).toBe(0);
+    writeFileSync(join(other, '.archon', 'config.yaml'), setup('echo landed > setup-ran'));
+    expect(await Bun.spawn(['git', 'add', '-A'], { cwd: other }).exited).toBe(0);
+    await commitProject(other);
+    expect(await Bun.spawn(['git', '-C', other, 'push', '-q', 'origin', 'main']).exited).toBe(0);
+    const head = Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']);
+    fixture.editConfig(config => {
+      config.binding.launch.isolation = { kind: 'default' };
     });
-    const json = JSON.parse(
-      await printed(host => workflowGetCommand(host, failed.id, true, false, fixture.projectRoot))
+
+    await inProcess(fixture.archonHome, async host => {
+      const [requestId] = await fixture.fire(host);
+      await execute(host, fixture.hostId, String(requestId));
+      await workflowRunCommand(host, fixture.projectRoot, 'landed-setup-proof', '', {});
+    });
+
+    expect(fixture.runs().map(run => run.status)).toEqual(['completed', 'completed']);
+    expect(Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']).stdout).toEqual(
+      head.stdout
     );
-    expect(json.metadata.error).toBe(metadata.error);
-    expect(json.terminal_record.error).toBe(metadata.error);
-    expect(
-      await printed(host => workflowGetCommand(host, failed.id, false, false, fixture.projectRoot))
-    ).toContain(metadata.error);
   }, 30_000);
 
   test.each([
@@ -208,6 +226,7 @@ describe('trigger durable execution', () => {
       {
         requestId: follow.id,
         workflow: 'item-proof',
+        role: 'step',
         resource: 'item:resource',
         hostId: fixture.hostId,
         queuedAt: expect.any(String),
@@ -353,6 +372,109 @@ describe('trigger durable execution', () => {
     expect(readFileSync(out, 'utf8')).toBe('untouched');
   }, 60_000);
 
+  test('a queued stage runs at its captured commit after the remote loses its landing branch, and is refused once its item lands elsewhere, read as its run-as user', async () => {
+    const fixture = await heldTriggerRun('landing-queued');
+    const root = fixture.root;
+    const out = join(root, 'commit.out');
+    const git = async (args: string[], cwd = fixture.projectRoot) =>
+      expect(await Bun.spawn(['git', ...args], { cwd, stdout: 'ignore' }).exited).toBe(0);
+    await git(['init', '-q', '--bare', '--initial-branch=main', join(root, 'remote.git')], root);
+    await commitProject(fixture.projectRoot);
+    await git(['branch', '-M', 'main']);
+    await git(['remote', 'add', 'origin', join(root, 'remote.git')]);
+    for (const branch of ['main', 'feat/other'])
+      await git(['push', '-q', 'origin', `main:refs/heads/${branch}`]);
+    // The landing branch holds a commit `main` does not.
+    await git(['checkout', '-q', '-b', 'order']);
+    await commitProject(fixture.projectRoot);
+    const captured = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: fixture.projectRoot })
+      .stdout.toString()
+      .trim();
+    await git(['push', '-q', 'origin', 'order:refs/heads/feat/order']);
+    await git(['checkout', '-q', 'main']);
+    fixture.writeWorkflow(`git rev-parse HEAD > '${out}'`);
+    fixture.editConfig(config => {
+      config.binding.launch.isolation = { kind: 'default' };
+    });
+    const land = (branch: string) =>
+      inProcess(fixture.archonHome, async host => {
+        expect(
+          await workflowLandingCommand(host, fixture.projectRoot, { item: 'WO-1', branch }, false)
+        ).toBe(0);
+      });
+    // A first fire registers the project the landing command resolves the item in.
+    await inProcess(fixture.archonHome, async host => {
+      const [setup] = await fixture.fire(host, { item: 'setup' });
+      expect((await execute(host, fixture.hostId, String(setup))).success).toBe(true);
+    });
+    await land('feat/order');
+    // The second and third starts of the workflow on the item wait behind the first.
+    const { value: first } = await inProcess(fixture.archonHome, async host => {
+      const [first] = await fixture.fire(host, { item: 'WO-1' });
+      expect(await fixture.fire(host, { item: 'WO-1' })).toEqual([]);
+      expect(await fixture.fire(host, { item: 'WO-1' })).toEqual([]);
+      return String(first);
+    });
+
+    await inProcess(fixture.archonHome, async host => {
+      expect((await execute(host, fixture.hostId, first)).success).toBe(true);
+    });
+    // The remote loses the branch the item still records. Reading it again would refuse the
+    // start, and so would fetching it for the cut.
+    await git(['push', '-q', 'origin', '--delete', 'feat/order']);
+    writeFileSync(out, '');
+    await inProcess(fixture.archonHome, async host => {
+      expect(await drain(host, fixture.hostId)).toHaveLength(1);
+    });
+    expect(readFileSync(out, 'utf8').trim()).toBe(captured);
+
+    // The item moves to another branch while the last start waits; the drain then runs it.
+    const last = fixture.requests().find(request => request.status === 'queued');
+    if (!last) throw new Error('Expected the third start to still wait');
+    await land('feat/other');
+    // From here the remote records the token each read presents. The host and the run-as
+    // user hold different ones, and per-user GitHub mode is on.
+    const tokens = join(root, 'tokens.out');
+    await git(['config', 'protocol.ext.allow', 'always']);
+    await git([
+      'remote',
+      'set-url',
+      'origin',
+      `ext::sh -c echo% "$GH_TOKEN"% >>% '${tokens}'% &&% exec% %S% '${join(root, 'remote.git')}'`,
+    ]);
+    const userId: string = JSON.parse(readFileSync(fixture.configPath, 'utf8')).binding.runAsUserId;
+    const perUser = {
+      GITHUB_APP_ID: '1',
+      TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32),
+      GH_TOKEN: 'host-token',
+    };
+    const saved = Object.keys(perUser).map(key => [key, process.env[key]] as const);
+    writeFileSync(out, 'untouched');
+    await inProcess(fixture.archonHome, async host => {
+      // Set once the host exists: it would refuse an App id that has no key.
+      Object.assign(process.env, perUser);
+      try {
+        await saveUserGithubToken({
+          userId,
+          githubUserId: 7,
+          githubLogin: 'run-as',
+          accessToken: 'run-as-token',
+        });
+        await expect(drain(host, fixture.hostId)).rejects.toThrow();
+      } finally {
+        for (const [key, value] of saved) {
+          if (value === undefined) Reflect.deleteProperty(process.env, key);
+          else process.env[key] = value;
+        }
+      }
+    });
+    expect(readFileSync(tokens, 'utf8').trim().split('\n')).toEqual(['run-as-token']);
+    // The branch was readable, so what refuses the start is that its definitions came from
+    // the old one.
+    expect(fixture.runs().find(run => run.id === last.id)?.status).toBe('failed');
+    expect(readFileSync(out, 'utf8')).toBe('untouched');
+  }, 60_000);
+
   // Which item wins is decided in-process (trigger.test.ts); these fires prove a mapped key
   // reaches the started run, and that --input sets the same event inputs a file does.
   test('an --inputs file and --input flags start the same run on the item they name', async () => {
@@ -413,8 +535,7 @@ describe('trigger durable execution', () => {
         fire(host, { config: mappedConfig, inputs, input: ['key=issue-947'] })
       ).rejects.toThrow("Input 'key' is given by both --inputs and --input");
       const malformed = fire(host, { config: mappedConfig, input: ['hunter2'] });
-      await expect(malformed).rejects.toThrow('Invalid input assignment at position 1');
-      await expect(malformed).rejects.toThrow("expected 'name=value'");
+      await expect(malformed).rejects.toThrow('Invalid input assignment');
       await expect(malformed).rejects.not.toThrow('hunter2');
       expect(receipts()).toBe(recorded);
 

@@ -79,10 +79,10 @@ async function insertCodebase(
 ): Promise<Codebase> {
   assertAbsoluteDefaultCwd(data.default_cwd, data.name);
   // Reading every registered project's remote identity runs git for seconds. Inside the
-  // transaction, any write another process commits meanwhile fails the INSERT with
-  // SQLITE_BUSY_SNAPSHOT and the block replays, reads included, so under steady writers it
-  // never finishes. The reads happen here; the transaction reads only rows that are new or
-  // changed since. A folder project owns no remote, so nothing is read for it.
+  // transaction it would hold SQLite's write lock that long (the adapter takes it at
+  // BEGIN), stalling every other writer on the install. The reads happen here; the
+  // transaction reads only rows that are new or changed since. A folder project owns no
+  // remote, so nothing is read for it.
   const knownIdentities =
     data.kind === 'folder'
       ? undefined
@@ -154,13 +154,11 @@ export async function removeUnregisteredCheckout(
 ): Promise<void> {
   await removeCheckoutUnlessRegistered(path, remove, detachIfUnregistered =>
     getDatabase().withTransaction(async query => {
+      // SQLite holds its write lock from BEGIN, before filesystem ownership is checked.
       if (getDatabaseType() === 'postgresql') {
         await query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
           CODEBASE_IDENTITY_LOCK,
         ]);
-      } else {
-        // BEGIN is deferred; reserve the SQLite writer before checking filesystem ownership.
-        await query('UPDATE remote_agent_codebases SET id = id WHERE 1 = 0');
       }
       await detachIfUnregistered(
         async () => (await query<Codebase>('SELECT * FROM remote_agent_codebases')).rows
@@ -260,15 +258,6 @@ export async function findCodebaseByPathPrefix(cwdPath: string): Promise<Codebas
     if (best === null || rootLength > best.rootLength) best = { row, rootLength };
   }
   return best?.row ?? null;
-}
-
-export async function findCodebaseByName(name: string): Promise<Codebase | null> {
-  const result = await pool.query<Codebase>(
-    'SELECT * FROM remote_agent_codebases WHERE name = $1 ORDER BY created_at DESC LIMIT 1',
-    [name]
-  );
-  const row = result.rows[0];
-  return row ? validateCodebase(row) : null;
 }
 
 /**
@@ -372,13 +361,14 @@ const CODEBASE_IDENTITY_LOCK = JSON.stringify(['codebase-rename']);
  * Refuse changes to managed locations rather than splitting existing state
  * and future runs across different roots.
  *
- * Names are not UNIQUE in the schema, but `findCodebaseByName` resolves them
- * for `--project` and `/update-project`, so a name another project already uses
- * is refused, compared by `toLowerCase()` as registration does. A project may
+ * Names are not UNIQUE in the schema, and `resolveProjectReference` refuses a
+ * name two projects share rather than guess, so a name another project already
+ * uses is refused here, compared by `toLowerCase()` as registration does. That
+ * keeps every name a user can type resolvable. A project may
  * still change the case of its own name. The check reads every name inside the
  * transaction, after the PostgreSQL identity lock that registrations share, so
  * a concurrent rename or registration cannot claim the name between the check
- * and the UPDATE. SQLite retries a transaction whose read snapshot went stale.
+ * and the UPDATE. SQLite holds its write lock from BEGIN.
  */
 export async function renameCodebase(id: string, name: string): Promise<Codebase> {
   const current = await getCodebase(id);
@@ -438,14 +428,16 @@ export async function listCodebases(): Promise<readonly Codebase[]> {
   return (await listCodebaseClaims()).map(validateCodebase);
 }
 
-export async function deleteCodebase(
-  id: string,
-  options: { requireWorktreeCleanup?: boolean } = {}
-): Promise<void> {
+/**
+ * Delete a project row. Refuses while any container or worktree environment of it is
+ * active: their cleanup (deleteProject) comes first, so no checkout is left with nothing
+ * pointing at it.
+ */
+export async function deleteCodebase(id: string): Promise<void> {
   getLog().debug({ codebaseId: id }, 'db.codebase_delete_cascade_started');
   await getDatabase().withTransaction(async query => {
     // PostgreSQL FK inserts take a key-share lock on the parent. FOR UPDATE
-    // serializes registration with deletion; SQLite retries stale write snapshots.
+    // serializes registration with deletion; SQLite holds its write lock from BEGIN.
     await query(
       'SELECT id FROM remote_agent_codebases WHERE id = $1' +
         (getDatabaseType() === 'postgresql' ? ' FOR UPDATE' : ''),
@@ -460,16 +452,14 @@ export async function deleteCodebase(
     if (containers.rows.length > 0) {
       throw new ActiveContainerEnvironmentsError(containers.rows.map(env => env.id));
     }
-    if (options.requireWorktreeCleanup) {
-      const worktrees = await query<{ id: string }>(
-        `SELECT id FROM remote_agent_isolation_environments
-         WHERE codebase_id = $1 AND provider = 'worktree' AND status = 'active'
-         ORDER BY id`,
-        [id]
-      );
-      if (worktrees.rows.length > 0) {
-        throw new ActiveWorktreeEnvironmentsError(worktrees.rows.map(env => env.id));
-      }
+    const worktrees = await query<{ id: string }>(
+      `SELECT id FROM remote_agent_isolation_environments
+       WHERE codebase_id = $1 AND provider = 'worktree' AND status = 'active'
+       ORDER BY id`,
+      [id]
+    );
+    if (worktrees.rows.length > 0) {
+      throw new ActiveWorktreeEnvironmentsError(worktrees.rows.map(env => env.id));
     }
     await query('UPDATE remote_agent_sessions SET codebase_id = NULL WHERE codebase_id = $1', [id]);
     await query('UPDATE remote_agent_conversations SET codebase_id = NULL WHERE codebase_id = $1', [

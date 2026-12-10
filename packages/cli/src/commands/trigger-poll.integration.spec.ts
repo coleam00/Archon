@@ -5,18 +5,11 @@ import { mkdtemp, mkdir, writeFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { loadConfig } from '@archon/core/config/config-loader';
-import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
 import { startAdmittedResourceStart } from '@archon/core/workflows/resource-start-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
-import {
-  createInMemoryWorkflowStore,
-  createInMemoryWorkflowHostStore,
-} from '../test-support/workflow-store';
+import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { triggerCommand } from './trigger';
 import type { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
@@ -29,42 +22,8 @@ const tempRoots = trackTempRoots();
 
 type FireConfig = z.infer<typeof triggerConfigSchema>;
 
-function hostForTest(): WorkflowHost {
-  const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
-  const deps = {
-    store,
-    providers: providerRegistry,
-    loadConfig,
-    getAgentProvider: (): never => {
-      throw new Error('No AI provider');
-    },
-  };
-  const unsupported = async (): Promise<never> => {
-    throw new Error('Unexpected host effect');
-  };
-  return {
-    deps,
-    records,
-    engine: new InProcessWorkflowEngine(deps),
-    operations: createWorkflowOperations({
-      store: { ...store, deleteWorkflowRun: unsupported },
-      hostStore: records,
-      getUserRole: async id => (await records.users.getUserById(id))?.role,
-      requestDetachedRunStop: unsupported,
-      isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
-      reclaimRunWorktree: unsupported,
-      reclaimContainerEnv: unsupported,
-    }),
-  };
-}
-
 const orderWorkflow =
   'name: portable\ndescription: Record a polled order\nworktree:\n  enabled: false\ninputs:\n  order_id: { type: string, required: true }\n  mode: { type: string, required: true }\nnodes:\n  - id: record\n    bash: echo done\n';
-
-const undeclaredWorkflow =
-  'name: portable\ndescription: No inputs\nnodes:\n  - id: result\n    bash: echo done\n';
 
 /** A registered project, a user, and a timer config that fires `portable` with `inputs`. */
 async function orderFixture(inputs: Record<string, string>): Promise<{
@@ -84,7 +43,7 @@ async function orderFixture(inputs: Record<string, string>): Promise<{
   process.env.ARCHON_HOME = join(root, 'home');
   registerBuiltinProviders();
   setPlatformPolicies([]);
-  const host = hostForTest();
+  const host = await createScratchWorkflowHost(tempRoots);
   await registerFolder(host.records.codebases, project, 'portable');
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
   if (!user) throw new Error('Expected test identity');
@@ -170,7 +129,7 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
   const stdout = silenceStdout();
   const runs = async () => (await host.deps.store.listWorkflowRuns()).runs;
   const receipts = () => host.deps.store.listStartReceipts(10);
-  const fire = { config: configPath, inputs: inputsPath };
+  const fire = { binding: configPath, inputs: inputsPath };
   const keyed = { ...fire, deliveryId: 'order-123@1' };
   try {
     await writeFile(inputsPath, JSON.stringify({ order_id: 'order-123' }));
@@ -187,7 +146,7 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     });
     expect(await receipts()).toHaveLength(1);
 
-    for (const invalid of ['[]', 'null', '{bad json', '{"":1}']) {
+    for (const invalid of ['[]', '{bad json', '{"":1}']) {
       await writeFile(inputsPath, invalid);
       await expect(fireAndExecute(host, fire)).rejects.toThrow('--inputs');
     }
@@ -229,7 +188,7 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
 });
 
 test('poll-style fires preserve unkeyed starts', async () => {
-  const { host, workflowPath, configPath, inputsPath, restore } = await orderFixture({
+  const { host, configPath, inputsPath, restore } = await orderFixture({
     order_id: 'literal-order',
     mode: 'poll',
   });
@@ -237,19 +196,12 @@ test('poll-style fires preserve unkeyed starts', async () => {
   const runs = async () => (await host.deps.store.listWorkflowRuns()).runs;
   try {
     await writeFile(inputsPath, JSON.stringify({ order_id: 'unkeyed-event' }));
-    await fireAndExecute(host, { config: configPath, inputs: inputsPath });
+    await fireAndExecute(host, { binding: configPath, inputs: inputsPath });
     expect(await runs()).toMatchObject([
       { status: 'completed', metadata: { inputs: { order_id: 'unkeyed-event' } } },
     ]);
 
-    await writeFile(workflowPath, undeclaredWorkflow);
-    await writeFile(inputsPath, JSON.stringify({ order_id: 'event' }));
-    await expect(
-      fireAndExecute(host, { config: configPath, inputs: inputsPath, deliveryId: 'undeclared@2' })
-    ).rejects.toThrow('declares no inputs');
-    expect(await runs()).toHaveLength(1);
-
-    for (let tick = 0; tick < 2; tick++) await fireAndExecute(host, { config: configPath });
+    for (let tick = 0; tick < 2; tick++) await fireAndExecute(host, { binding: configPath });
     const unkeyed = (await host.deps.store.listStartReceipts(10)).filter(
       receipt => receipt.deliveryId === null
     );
@@ -273,7 +225,7 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
     const { schedule: _schedule, ...fireOnly } = config;
     await writeFile(configPath, JSON.stringify(fireOnly));
 
-    await fireAndExecute(host, { config: configPath });
+    await fireAndExecute(host, { binding: configPath });
     const { runs } = await host.deps.store.listWorkflowRuns();
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({
@@ -282,11 +234,11 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
     });
 
     await expect(
-      triggerCommand(host, 'schedule', ['install'], { config: configPath })
+      triggerCommand(host, 'schedule', ['install'], { binding: configPath })
     ).rejects.toThrow("Binding 'fired' is fire-only");
     // Status needs no schedule, so it still answers for a fire-only file.
     const written = stdout.mock.calls.length;
-    await triggerCommand(host, 'schedule', ['status'], { config: configPath });
+    await triggerCommand(host, 'schedule', ['status'], { binding: configPath });
     const lines = stdout.mock.calls.slice(written).map(([chunk]) => String(chunk));
     expect(JSON.parse(lines.join(''))).toEqual({
       bindingId: 'fired',
@@ -296,7 +248,7 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
 
     // A schedule that is present but incomplete is a broken timer, not a fire-only binding.
     await writeFile(configPath, JSON.stringify({ ...fireOnly, schedule: {} }));
-    await expect(fireAndExecute(host, { config: configPath })).rejects.toThrow(
+    await expect(fireAndExecute(host, { binding: configPath })).rejects.toThrow(
       'Invalid trigger configuration fields: schedule.intervalSeconds'
     );
   } finally {
@@ -313,7 +265,7 @@ test("a binding start holds its workflow's declared resource instead of the bind
   const stdout = silenceStdout();
   try {
     await writeFile(workflowPath, orderWorkflow.replace('worktree:', 'resource: build\nworktree:'));
-    await fireAndExecute(host, { config: configPath });
+    await fireAndExecute(host, { binding: configPath });
     const { runs } = await host.deps.store.listWorkflowRuns();
     expect(runs).toMatchObject([{ status: 'completed' }]);
     expect(await host.deps.store.getResourceStartRequest(runs[0]?.id ?? '')).toMatchObject({

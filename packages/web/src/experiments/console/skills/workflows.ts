@@ -18,34 +18,19 @@ import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { BuilderWorkflowDefinition } from '../builder/types';
 import type { WireWorkflowDefinition } from '../builder/types/wire';
 
-type RawNode = components['schemas']['DagNode'];
-
-export async function listWorkflows(cwd?: string): Promise<WorkflowListResult> {
+export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   return { workflows: res.workflows.map(toWorkflow), recommended: res.recommended ?? [] };
-}
-
-function nodeKind(n: RawNode): WorkflowGraphNode['kind'] {
-  if (n.loop !== undefined) return 'loop';
-  if (n.approval !== undefined) return 'approval';
-  if (n.wait !== undefined) return 'wait';
-  if (n.cancel !== undefined) return 'cancel';
-  if (n.bash !== undefined) return 'bash';
-  if (n.command !== undefined) return 'command';
-  if (n.script !== undefined) return 'script';
-  return 'prompt';
 }
 
 /**
  * Get a workflow's DAG structure (nodes + dependencies) for the graph panel.
  *
- * We route through the list endpoint and filter by name rather than calling
- * `/api/workflows/:name` directly because the single-fetch route doesn't
- * recurse into `.archon/workflows/<subdir>/` while the list route does. Both
- * carry the full DAG, so this trades one extra row of JSON for correctness
- * across subfoldered workflows.
+ * Read from the list, not `GET /api/workflows/{name}`: the two routes serve different
+ * things. The by-name route serves the definition the builder edits; the list serves the
+ * display summary, whose nodes carry the closed node kind the graph draws.
  */
-export async function getWorkflowGraph(name: string, cwd?: string): Promise<WorkflowGraphNode[]> {
+export async function getWorkflowGraph(name: string, cwd: string): Promise<WorkflowGraphNode[]> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   const match = res.workflows.find(w => w.workflow.name === name);
   if (match === undefined) {
@@ -56,7 +41,7 @@ export async function getWorkflowGraph(name: string, cwd?: string): Promise<Work
     (n): WorkflowGraphNode => ({
       id: n.id,
       dependsOn: n.depends_on ?? [],
-      kind: nodeKind(n),
+      kind: n.kind,
     })
   );
 }
@@ -76,13 +61,7 @@ export type WorkflowSaveSource = NonNullable<QueryParams<'/api/workflows/{name}'
 export type GetWorkflowResponse = components['schemas']['GetWorkflowResponse'];
 export type ValidateWorkflowResponse = components['schemas']['ValidateWorkflowResponse'];
 
-/**
- * Load a single workflow definition by name for the selected project.
- *
- * GOTCHA: the single-name `GET /api/workflows/:name` does NOT recurse into
- * `.archon/workflows/<subdir>/` (matches `getWorkflowGraph`'s note). Workflows
- * in subfolders won't load here — callers surface a "not found" empty state.
- */
+/** Load a single workflow definition by name for the selected project. */
 export async function loadWorkflow(name: string, cwd: string): Promise<WorkflowLoad> {
   const res = await requestJson('/api/workflows/{name}', 'get', {
     params: { name },
@@ -124,12 +103,17 @@ export async function deleteWorkflow(
 }
 
 /**
- * Server-tier validation. Returns HTTP 200 even when invalid, so `requestJson`
- * will NOT throw — branch on `valid` and map `errors[]` into the issue panel.
- * NO `?cwd=` (validation is stateless).
+ * Validate a definition as `archon validate workflows` would, against the project
+ * at `cwd`. Returns HTTP 200 even when invalid, so `requestJson` will NOT throw;
+ * branch on `valid` and map `issues` into the panel.
  */
 export function validateWorkflow(
-  definition: BuilderWorkflowDefinition
+  definition: BuilderWorkflowDefinition,
+  opts: { cwd: string; signal?: AbortSignal }
 ): Promise<ValidateWorkflowResponse> {
-  return requestJson('/api/workflows/validate', 'post', { body: { definition } });
+  return requestJson('/api/workflows/validate', 'post', {
+    query: { cwd: opts.cwd },
+    body: { definition },
+    signal: opts.signal,
+  });
 }

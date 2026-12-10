@@ -189,7 +189,7 @@ export async function editPullRequestBody(
     return applied(request, {
       changed: false,
       pr: prRecord(request.ref.repo, before),
-      bodyDigest: contentDigest(request.body),
+      bodyDigest: contentDigest(before.body ?? ''),
     });
   }
   const { root, path } = location(request.ref.repo);
@@ -210,10 +210,13 @@ export async function editPullRequestBody(
   } catch (cause) {
     return unreadable(request, 'Updated pull request could not be read back', cause, leaveBehind);
   }
-  const pr = prRecord(request.ref.repo, after);
-  return (after.body ?? '') === request.body
-    ? applied(request, { changed: true, pr, bodyDigest: contentDigest(request.body) })
-    : unverified(request, 'Pull request body read-back did not match', leaveBehind, { pr });
+  // The receipt is the body GitHub stored, whatever it is; the host says whether it is the
+  // requested one.
+  return applied(request, {
+    changed: true,
+    pr: prRecord(request.ref.repo, after),
+    bodyDigest: contentDigest(after.body ?? ''),
+  });
 }
 
 export async function setDraftState(
@@ -326,6 +329,30 @@ export async function closePullRequest(
   return pr.state === 'closed'
     ? applied(request, { changed: true, pr })
     : unverified(request, 'Pull request close read-back did not match', leaveBehind, { pr });
+}
+
+/**
+ * The ref GitHub keeps at a pull request's head in the base repository, wherever the head
+ * branch lives, a fork included.
+ */
+export function githubPullHeadRef(number: number): string {
+  return `refs/pull/${String(number)}/head`;
+}
+
+export async function handleGithubPrHead(
+  request: Extract<ForgeRequest, { op: 'pr.head' }>,
+  fetchImpl: Fetch,
+  token: string
+): Promise<ForgeResponse> {
+  const pull = await readPull(fetchImpl, token, request.ref);
+  return {
+    operationId: request.operationId,
+    ok: true,
+    result: {
+      op: 'pr.head',
+      value: { pr: request.ref, revision: pull.head.sha, ref: githubPullHeadRef(pull.number) },
+    },
+  };
 }
 
 export async function handleGithubPrView(

@@ -6,7 +6,7 @@ import { Database, SQLiteError, constants, type SQLQueryBindings } from 'bun:sql
 import { existsSync, mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { pathToFileURL } from 'node:url';
-import type { IDatabase, QueryResult, SqlDialect } from './types';
+import type { IDatabase, QueryResult, SqlDialect, TransactionOptions } from './types';
 import { createLogger } from '@archon/paths';
 import { APP_VERSION } from '../schema-version';
 import { DatabaseSchemaNotCurrentError } from './read-only';
@@ -202,26 +202,27 @@ export class SqliteAdapter implements IDatabase {
   }
 
   async withTransaction<T>(
-    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>
+    fn: (query: <U>(sql: string, params?: unknown[]) => Promise<QueryResult<U>>) => Promise<T>,
+    { readOnly = false }: TransactionOptions = {}
   ): Promise<T> {
     this.assertNotInOwnTransaction();
-    // A busy snapshot requires replaying the whole transaction, never a single statement.
     const execute = this.execute.bind(this);
-    const runOnce = async (): Promise<T> => {
-      // Remember busy errors even when the callback catches or wraps them.
-      let busy: SQLiteError | undefined;
-      const blockQuery = async <U>(sql: string, params?: unknown[]): Promise<QueryResult<U>> => {
-        try {
-          return await execute<U>(sql, params);
-        } catch (error) {
-          if (isSqliteBusy(error)) busy = error;
-          throw error;
-        }
-      };
-      await execute('BEGIN');
+    return this.serialize(async () => {
+      if (readOnly) {
+        // A deferred BEGIN takes no lock until the first read, which pins one WAL snapshot
+        // and never waits on a writer. query_only makes a write fail instead of upgrading
+        // to the writer lock, where a stale snapshot would fail SQLITE_BUSY_SNAPSHOT.
+        await execute('BEGIN');
+        await execute('PRAGMA query_only = ON');
+      } else {
+        // IMMEDIATE takes the write lock at BEGIN, so another process's commit can't make a
+        // later write fail SQLITE_BUSY_SNAPSHOT, as a deferred BEGIN's could. In WAL mode
+        // nothing after BEGIN fails busy. Only BEGIN is retried (busy past busy_timeout,
+        // before the block ran), so the block runs once.
+        await retryWhileBusy('transaction', () => execute('BEGIN IMMEDIATE'));
+      }
       try {
-        const result = await this.transactionScope.run(this, () => fn(blockQuery));
-        if (busy) throw busy;
+        const result = await this.transactionScope.run(this, () => fn(execute));
         await execute('COMMIT');
         return result;
       } catch (e) {
@@ -230,12 +231,11 @@ export class SqliteAdapter implements IDatabase {
         } catch (rollbackError) {
           getLog().error({ err: rollbackError as Error }, 'db.sqlite_transaction_rollback_failed');
         }
-        throw busy ?? e;
+        throw e;
+      } finally {
+        if (readOnly) await execute('PRAGMA query_only = OFF');
       }
-    };
-    // A busy failure anywhere in the block, COMMIT included, has already rolled back,
-    // so the block reruns from BEGIN against fresh state.
-    return this.serialize(() => retryWhileBusy('transaction', runOnce));
+    });
   }
 
   /**
@@ -822,7 +822,37 @@ export class SqliteAdapter implements IDatabase {
       CREATE TABLE IF NOT EXISTS remote_agent_install_hold (
         id TEXT PRIMARY KEY,
         set_by TEXT NOT NULL,
-        set_at TEXT NOT NULL DEFAULT (datetime('now'))
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT
+      );
+
+      -- A hold on one project or item, and an allow excepting one hold; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_holds (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+        project_key TEXT NOT NULL,
+        item_id TEXT REFERENCES remote_agent_items(id),
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        CHECK ((scope = 'item') = (item_id IS NOT NULL))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_project
+        ON remote_agent_holds(project_key) WHERE scope = 'project';
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_holds_item
+        ON remote_agent_holds(item_id) WHERE scope = 'item';
+      CREATE TABLE IF NOT EXISTS remote_agent_hold_allows (
+        id TEXT PRIMARY KEY,
+        scope TEXT NOT NULL CHECK (scope IN ('project', 'item')),
+        project_key TEXT NOT NULL,
+        item_id TEXT REFERENCES remote_agent_items(id),
+        excepts_hold_id TEXT REFERENCES remote_agent_holds(id) ON DELETE CASCADE,
+        excepts_install_at TEXT,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL DEFAULT (datetime('now')),
+        reason TEXT,
+        CHECK ((scope = 'item') = (item_id IS NOT NULL)),
+        CHECK ((excepts_hold_id IS NULL) <> (excepts_install_at IS NULL))
       );
 
       ${resourceSlotHoldersTable('remote_agent_resource_slot_holders')}
@@ -980,7 +1010,7 @@ export class SqliteAdapter implements IDatabase {
  * SQLite SQL dialect helpers
  */
 export const sqliteDialect: SqlDialect = {
-  messageOrderTieBreaker: 'rowid',
+  rowOrderTieBreaker: 'rowid',
   generateUuid(): string {
     return crypto.randomUUID();
   },

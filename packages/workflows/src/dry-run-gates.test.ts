@@ -296,6 +296,21 @@ describe('dry-run gates and waits', () => {
     }
   );
 
+  test('previews an unsupplied history_of input as an empty list', async () => {
+    const result = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'rounds',
+        inputs: { prior: { history_of: 'check', reset_on: 'plan' } },
+        nodes: [{ id: 'recover', wait: { attention: 'Rounds were $INPUTS.prior.' } }],
+      }),
+    });
+
+    expect(result.trace.at(-1)).toMatchObject({
+      nodeId: 'recover',
+      resolvedText: 'Rounds were [].',
+    });
+  });
+
   test('gate messages, cancel reasons and wait messages keep $ARGUMENTS literal, as a real run renders them', async () => {
     const preview = async (node: Record<string, unknown>): Promise<string | undefined> => {
       const result = await dryRunWorkflow({

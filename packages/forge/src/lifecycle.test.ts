@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { RATE_LIMIT_BACKOFF_MS } from '@archon/paths/rate-limit-backoff';
 import { discoverPlugins } from './discovery';
 import { dispatchForge } from './dispatch';
 import {
@@ -61,6 +62,47 @@ async function dispatch(
   return dispatchForge(request, { discovery, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
 }
 
+describe('a create that names its labels', () => {
+  const labelled = {
+    operationId: 'create-labels',
+    op: 'workitem.create',
+    repo: ref.repo,
+    title: 'A title',
+    body: `${marker}\nA body`,
+    marker,
+    labels: ['ready', 'engine'],
+  } satisfies ForgeRequest;
+
+  test('is answered with them, and an answer that lacks any is not believed', async () => {
+    // Another writer's label on the item does not make the answer wrong.
+    const applied = await dispatch(labelled);
+    expect(applied.response).toMatchObject({
+      ok: true,
+      result: {
+        op: 'workitem.create',
+        value: { outcome: 'applied', labels: ['ready', 'engine', 'triaged'] },
+      },
+    });
+    // A recovered item is held to the same answer: `applied` means the item carries them.
+    for (const mode of ['drop-labels', 'first-label', 'recovery-unlabelled']) {
+      const dropped = await dispatch(labelled, mode);
+      expect(dropped.response).toMatchObject({
+        ok: false,
+        error: { kind: 'invalid_response', message: expect.stringContaining('`labels`') },
+        mutation: { op: 'workitem.create', outcome: 'outcome_unknown' },
+      });
+    }
+  });
+
+  test('recovers an item it created before that carries them', async () => {
+    const recovered = await dispatch(labelled, 'recovery');
+    expect(recovered.response).toMatchObject({
+      ok: true,
+      result: { value: { changed: false, labels: ['ready', 'engine', 'triaged'] } },
+    });
+  });
+});
+
 describe('mutation evidence at the dispatch boundary', () => {
   test('accepts an applied result that answers the request', async () => {
     const result = await dispatch(edit);
@@ -74,11 +116,8 @@ describe('mutation evidence at the dispatch boundary', () => {
     expect(result.audit).toMatchObject({ operation: 'pr.edit-body', target: ref });
   });
 
-  test.each([
-    ['a different pull request', 'wrong-target'],
-    ['a body it did not write', 'mismatch'],
-  ])('refuses an applied result naming %s, without claiming a refusal', async (_label, mode) => {
-    const result = await dispatch(edit, mode);
+  test('refuses an applied result naming a different pull request, without claiming a refusal', async () => {
+    const result = await dispatch(edit, 'wrong-target');
     expect(result.response).toMatchObject({
       ok: false,
       error: { kind: 'invalid_response' },
@@ -109,7 +148,7 @@ describe('mutation evidence at the dispatch boundary', () => {
     ['pr.ready', 'a pull request still in draft', ready],
     ['pr.draft', 'a pull request still ready', draft],
     ['pr.close', 'a pull request still open', close],
-    ['comment.upsert', 'a body it did not write', upsert],
+    ['comment.upsert', 'a comment that is not its marked one', upsert],
   ] as const)('refuses a %s result naming %s', async (op, _label, request) => {
     const result = await dispatch(request, 'mismatch');
     expect(result.response).toMatchObject({
@@ -660,6 +699,12 @@ describe('review threads and issue bodies', () => {
       repo: ref.repo,
       at: { kind: 'revision', revision: 'asked' },
     },
+    {
+      operationId: 'checks-2',
+      op: 'checks.commit',
+      repo: ref.repo,
+      at: { kind: 'branch', name: 'release' },
+    },
     { operationId: 'merge-state-1', op: 'pr.merge-state', ref },
     { operationId: 'file-1', op: 'repo.file', repo: ref.repo, path: 'src/a.ts', revision: 'asked' },
   ] satisfies ForgeRequest[])('a $op read that answers the request is accepted', async request => {
@@ -673,6 +718,12 @@ describe('review threads and issue bodies', () => {
       repo: ref.repo,
       at: { kind: 'revision', revision: 'asked' },
     },
+    {
+      operationId: 'checks-2',
+      op: 'checks.commit',
+      repo: ref.repo,
+      at: { kind: 'branch', name: 'release' },
+    },
     { operationId: 'merge-state-1', op: 'pr.merge-state', ref },
     { operationId: 'file-1', op: 'repo.file', repo: ref.repo, path: 'src/a.ts', revision: 'asked' },
   ] satisfies ForgeRequest[])(
@@ -684,6 +735,19 @@ describe('review threads and issue bodies', () => {
       });
     }
   );
+
+  test('a plugin answering a named branch without its required set is an invalid response', async () => {
+    const { response } = await dispatch(
+      {
+        operationId: 'checks-2',
+        op: 'checks.commit',
+        repo: ref.repo,
+        at: { kind: 'branch', name: 'release' },
+      },
+      'no-required'
+    );
+    expect(response).toMatchObject({ ok: false, error: { kind: 'invalid_response' } });
+  });
 
   test('a plugin answering merge state in the pre-base shape is told which field is missing', async () => {
     const { response } = await dispatch(
@@ -698,6 +762,65 @@ describe('review threads and issue bodies', () => {
   });
 });
 
+describe('a body the forge stored differently', () => {
+  // Trailing spaces, which the `normalizing` forge trims on write.
+  const body = `${marker}\nSecret line.  \nAnother.`;
+  const writes = [
+    { operationId: 'create', op: 'workitem.create', repo: ref.repo, title: 'T', body, marker },
+    { operationId: 'pr-comment', op: 'comment.upsert', ref, marker, body },
+    {
+      operationId: 'item-comment',
+      op: 'workitem.comment.upsert',
+      subject: { kind: 'issue', ref },
+      marker,
+      body,
+    },
+    { operationId: 'pr-body', op: 'pr.edit-body', ref, body },
+    { operationId: 'reply', op: 'pr.thread.reply', ref, thread: 'thread-1', body },
+    { operationId: 'issue-body', op: 'workitem.edit-body', ref, body },
+  ] satisfies ForgeRequest[];
+
+  /** The stored-body digest a body write's receipt carries. */
+  const receiptDigest = (response: ForgeResponse): unknown => {
+    if (!response.ok) throw new Error(JSON.stringify(response));
+    const value = response.result.value as {
+      bodyDigest?: string;
+      comment?: { bodyDigest: string };
+    };
+    return value.bodyDigest ?? value.comment?.bodyDigest;
+  };
+
+  test.each(writes)('is applied and recorded as stored differently: $op', async request => {
+    const result = await dispatch(request, 'normalizing');
+    expect(result.response).toMatchObject({ ok: true, result: { value: { outcome: 'applied' } } });
+    // The receipt names the body the forge stored, not the one it was sent.
+    expect(receiptDigest(result.response)).toBe(contentDigest(body.replace(/[ \t]+$/gm, '')));
+    expect(receiptDigest(result.response)).not.toBe(contentDigest(body));
+    expect(result.audit.bodyStored).toBe('differently');
+    expect(JSON.stringify(result.audit)).not.toContain('Secret line');
+  });
+
+  test.each(writes)('a body stored as asked is recorded so: $op', async request => {
+    expect((await dispatch(request)).audit.bodyStored).toBe('as_requested');
+  });
+
+  test('a write that is not a body write carries no verdict', async () => {
+    expect((await dispatch(ready, 'normalizing')).audit.bodyStored).toBeUndefined();
+  });
+
+  test.each(writes.filter(request => request.op.endsWith('comment.upsert')))(
+    'a plugin that predates the upsert marker digest is believed when it stored the body exactly: $op',
+    async request => {
+      const result = await dispatch(request, 'older-plugin');
+      expect(result.response).toMatchObject({
+        ok: true,
+        result: { value: { outcome: 'applied' } },
+      });
+      expect(result.audit.bodyStored).toBe('as_requested');
+    }
+  );
+});
+
 describe('temporary failures at the dispatch boundary', () => {
   const root = mkdtempSync(join(tmpdir(), 'forge-temporary-'));
   afterAll(() => removeTempTree(root));
@@ -706,15 +829,19 @@ describe('temporary failures at the dispatch boundary', () => {
     op: 'pr.view',
     selector: { kind: 'number', ref },
   } satisfies ForgeRequest;
+  const in30 = '2026-12-09T12:30:00.000Z';
 
   /** Dispatch against a plugin whose first `fail` calls fail with `kind`. */
   async function temporary(
     request: ForgeRequest,
     fail: number,
-    kind = 'unavailable'
+    kind = 'unavailable',
+    extraArgs: string[] = [],
+    options: Parameters<typeof dispatchForge>[1] = {}
   ): Promise<{
     result: Awaited<ReturnType<typeof dispatchForge>>;
     calls: number;
+    requests: unknown[];
     waits: number[];
   }> {
     const calls = join(root, crypto.randomUUID());
@@ -734,6 +861,7 @@ describe('temporary failures at the dispatch boundary', () => {
               String(fail),
               '--kind',
               kind,
+              ...extraArgs,
             ],
           },
         ],
@@ -746,8 +874,13 @@ describe('temporary failures at the dispatch boundary', () => {
       sleep: async ms => {
         waits.push(ms);
       },
+      ...options,
     });
-    return { result, calls: readFileSync(calls, 'utf8').length, waits };
+    const requests = readFileSync(calls, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(line => JSON.parse(line) as unknown);
+    return { result, calls: requests.length, requests, waits };
   }
 
   test('a read that fails once and then succeeds returns the result and records the retry', async () => {
@@ -758,23 +891,181 @@ describe('temporary failures at the dispatch boundary', () => {
     expect(waits).toEqual([1_000]);
   });
 
-  test.each(['unavailable', 'rate_limited'])(
-    'a read that stays %s stops at the bound and names its operation and subject',
-    async kind => {
-      const { result, calls, waits } = await temporary(view, 99, kind);
-      expect(result.response).toEqual({
-        operationId: 'view-1',
-        ok: false,
-        error: {
+  test('a read that stays unavailable stops at the bound and names its operation and subject', async () => {
+    const { result, calls, waits } = await temporary(view, 99);
+    expect(result.response).toEqual({
+      operationId: 'view-1',
+      ok: false,
+      error: {
+        kind: 'unavailable',
+        message: 'the forge is down (pr.view on forge.example/a/b#42, retried 3 times)',
+      },
+    });
+    expect(result.audit.retries).toBe(3);
+    expect(calls).toBe(4);
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+  });
+
+  test('a rate-limited read is not repeated within seconds, and nothing waits without a run', async () => {
+    const { result, calls, waits } = await temporary(view, 99, 'rate_limited', [
+      '--retry-at',
+      in30,
+    ]);
+    expect(result.response).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt: in30 },
+    });
+    expect(calls).toBe(1);
+    expect(waits).toEqual([]);
+  });
+
+  describe('a run-owned call waits out a rate limit and resends once', () => {
+    const now = Date.parse('2026-12-09T12:00:00.000Z');
+    /** Dispatch as a run would, recording what the host was told before it waited. */
+    async function limited(
+      request: ForgeRequest,
+      fail: number,
+      args: string[],
+      onLimitWait?: (refused: Awaited<ReturnType<typeof dispatchForge>>['audit']) => Promise<void>
+    ) {
+      const told: Awaited<ReturnType<typeof dispatchForge>>['audit'][] = [];
+      const run = await temporary(request, fail, 'rate_limited', args, {
+        now: () => now,
+        onLimitWait:
+          onLimitWait ??
+          (async refused => {
+            told.push(refused);
+          }),
+      });
+      return { ...run, told };
+    }
+
+    test('a refused merge waits until the reported reset and lands on the resend', async () => {
+      // A message that says nothing of a limit: only `kind` and `retryAt` decide.
+      const { result, calls, requests, waits, told } = await limited(merge, 1, [
+        ...['--outcome', 'refused', '--retry-at', in30, '--message', 'request declined'],
+      ]);
+      expect(result.response).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
+      expect(calls).toBe(2);
+      // The resend is the refused request itself: same target, method and approved head.
+      expect(requests[1]).toEqual(requests[0]);
+      expect(requests[0]).toMatchObject({
+        operationId: 'merge',
+        ref,
+        method: 'squash',
+        conditions: { head: 'headsha' },
+      });
+      expect(waits).toEqual([30 * 60_000 + 2_000]);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({
+        operationId: 'merge',
+        result: { ok: false, error: { kind: 'rate_limited', retryAt: in30 } },
+        limitWait: { until: new Date(now + 30 * 60_000 + 2_000).toISOString() },
+      });
+    });
+
+    test.each(['outcome_unknown', 'verification_failed'])(
+      'a rate-limited write whose outcome is %s is not resent',
+      async outcome => {
+        const { result, calls, waits, told } = await limited(merge, 1, [
+          '--outcome',
+          outcome,
+          '--retry-at',
+          in30,
+        ]);
+        expect(result.response).toMatchObject({ ok: false, mutation: { outcome } });
+        expect(calls).toBe(1);
+        expect(waits).toEqual([]);
+        expect(told).toEqual([]);
+      }
+    );
+
+    test.each(['conflict', 'authorization', 'not_found'])(
+      'a refused merge of kind %s is not waited on or resent',
+      async kind => {
+        const told: unknown[] = [];
+        const { result, calls, waits } = await temporary(
+          merge,
+          1,
           kind,
-          message: 'the forge is down (pr.view on forge.example/a/b#42, retried 3 times)',
+          ['--outcome', 'refused', '--retry-at', in30],
+          {
+            now: () => now,
+            onLimitWait: async refused => {
+              told.push(refused);
+            },
+          }
+        );
+        expect(result.response).toMatchObject({
+          ok: false,
+          error: { kind },
+          mutation: { outcome: 'refused' },
+        });
+        expect(calls).toBe(1);
+        expect(waits).toEqual([]);
+        expect(told).toEqual([]);
+      }
+    );
+
+    test('a rate-limited read without a reset waits the rate-limit backoff, once', async () => {
+      const { result, calls, waits } = await limited(view, 1, []);
+      expect(result.response).toMatchObject({ ok: true });
+      expect(calls).toBe(2);
+      expect(waits).toHaveLength(1);
+      expect(waits[0]).toBeGreaterThanOrEqual(RATE_LIMIT_BACKOFF_MS / 2);
+      expect(waits[0]).toBeLessThanOrEqual((RATE_LIMIT_BACKOFF_MS * 3) / 2);
+    });
+
+    test('a reported reset that has already passed waits the margin from now, not the backoff', async () => {
+      const passed = new Date(now - 5_000).toISOString();
+      const { result, calls, waits, told } = await limited(view, 1, ['--retry-at', passed]);
+      expect(result.response).toMatchObject({ ok: true });
+      expect(calls).toBe(2);
+      expect(waits).toEqual([2_000]);
+      expect(told[0]).toMatchObject({
+        limitWait: { until: new Date(now + 2_000).toISOString() },
+      });
+    });
+
+    test('a reset past the cap fails at once with the reset', async () => {
+      const late = new Date(now + 66 * 60_000).toISOString();
+      const { result, calls, waits } = await limited(view, 1, ['--retry-at', late]);
+      expect(result.response).toMatchObject({
+        ok: false,
+        error: { kind: 'rate_limited', retryAt: late },
+      });
+      expect(calls).toBe(1);
+      expect(waits).toEqual([]);
+    });
+
+    test('a wait that cannot be recorded is not taken', async () => {
+      const { result, calls, waits } = await limited(view, 1, ['--retry-at', in30], async () => {
+        throw new Error('the store is down');
+      });
+      expect(result.response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
+      expect(calls).toBe(1);
+      expect(waits).toEqual([]);
+    });
+
+    test('a second refusal is the answer, with no second wait', async () => {
+      const { result, calls, waits, told } = await limited(view, 2, ['--retry-at', in30]);
+      expect(result.response).toMatchObject({ ok: false, error: { kind: 'rate_limited' } });
+      expect(calls).toBe(2);
+      expect(waits).toHaveLength(1);
+      expect(told).toHaveLength(1);
+    });
+
+    test('an unavailable read keeps its short repeats', async () => {
+      const { result, waits } = await temporary(view, 1, 'unavailable', [], {
+        now: () => now,
+        onLimitWait: async () => {
+          throw new Error('not called');
         },
       });
-      expect(result.audit.retries).toBe(3);
-      expect(calls).toBe(4);
-      expect(waits).toEqual([1_000, 2_000, 4_000]);
-    }
-  );
+      expect(result.response).toMatchObject({ ok: true });
+      expect(waits).toEqual([1_000]);
+    });
+  });
 
   test('a mutation that fails temporarily runs once and keeps its outcome', async () => {
     const { result, calls, waits } = await temporary(edit, 99);

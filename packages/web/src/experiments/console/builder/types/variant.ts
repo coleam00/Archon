@@ -2,23 +2,23 @@
  * Builder type definitions — the in-editor data model for a workflow under edit.
  *
  * A `BuilderNode` partitions a wire `DagNode` into `{ id, variant, base, data }`:
- *   - `variant`  — the discriminant (which of the eight node kinds this is)
+ *   - `variant`  — the discriminant (which of the eight authorable node kinds this is)
  *   - `base`     — shared base fields (depends_on, when, model, …) minus `id`
  *   - `data`     — variant-specific fields, discriminated by `variant`
  *
- * Wire shapes are reached only through `./wire`; the variant id is the
- * console's existing `WorkflowNodeKind` primitive.
+ * Wire shapes are reached only through `./wire`; the variant id is derived from
+ * the console's `WorkflowNodeKind` primitive.
  */
 import type { WorkflowNodeKind } from '../../primitives/workflow-graph';
 import type { WireDagNode, WireWorkflowDefinition } from './wire';
 import type { WireBaseKey } from './wire-keys';
 
 /**
- * The eight representable node variants — an alias of the console's
- * `WorkflowNodeKind` primitive so the builder and the graph renderer share one
- * union (the builder does not redefine the kinds).
+ * The eight node variants the builder authors: the server's `WorkflowNodeKind`
+ * without the kinds the builder does not author (a child workflow, a loop group
+ * and a composed fan-out), so the builder does not redefine the kinds.
  */
-export type VariantId = WorkflowNodeKind;
+export type VariantId = Exclude<WorkflowNodeKind, 'workflow' | 'loop_group' | 'compose_fan_out'>;
 
 // ---------------------------------------------------------------------------
 // Base fields — shared across every variant (the wire base keys minus `id`)
@@ -59,9 +59,6 @@ export type LoopNodeData = NonNullable<WireDagNode['loop']> & {
  * custom gate back into approve/reject.
  */
 export type ApprovalNodeData = NonNullable<WireDagNode['approval']>;
-
-/** The `on_reject` sub-object on an approval node. */
-export type ApprovalOnReject = NonNullable<ApprovalNodeData['on_reject']>;
 
 /** Cancel data — the wire `cancel` is a bare string; we wrap it as `reason`. */
 export interface CancelNodeData {
@@ -162,8 +159,8 @@ export type VariantData = VariantDataMap[VariantId];
  * A node under edit. Modelled as a discriminated union over `variant` so that
  * `node.data` narrows to the correct shape in a `switch (node.variant)`.
  *
- * No `position`/selection/clipboard fields — those are canvas concerns owned by
- * PR-2 (added as an additive extension later).
+ * No `position`/selection/clipboard fields: those are canvas concerns that
+ * `editor/state.ts` owns.
  */
 export type BuilderNode =
   | {

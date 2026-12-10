@@ -145,8 +145,9 @@ whose body is loaded as the iteration prompt. **Exactly one of `prompt` or
 load time with a clear error.
 
 The named command resolves exactly like a [`command:` node](/guides/authoring-commands/).
-In a packaged workflow it resolves only from that workflow's `commands/`
-directory, including after `include:` expansion. In a legacy workflow it uses
+In a packaged workflow it resolves from that workflow's `commands/`
+directory, then from the pack's `.shared/commands/`, including after `include:`
+expansion. In a legacy workflow it uses
 repo → home → bundled precedence. The same command-name safety
 rules apply — no path separators, no `..`, no leading `.` — and unsafe names
 are rejected at parse time. Static workflow validation also flags a
@@ -287,15 +288,20 @@ Controls session continuity between iterations:
 | `true` | Each iteration starts a fresh AI session. No memory of prior iterations. | Work state lives on disk (files, git). Prevents context window exhaustion on long loops. |
 | `false` (default) | Sessions thread — each iteration resumes the prior conversation. | Iterative refinement where the agent needs to remember what it tried before. |
 
-The first iteration is always fresh regardless of this setting.
+The first iteration is always fresh regardless of this setting. Each later iteration resumes
+a fork of the previous iteration's session, so a failed attempt never changes the session the
+iteration started from. A provider that cannot fork (`capabilities.sessionFork` is not set)
+may resume that session in place instead.
 
 A structured-output re-ask (see [`until_field`](#until_field)) does **not** disturb
-threading. On Pi and Copilot it runs in its own throwaway session so an invalid turn is
+threading. On Pi it runs in its own throwaway session so an invalid turn is
 not carried forward as context, and that session is discarded — the next iteration still
 resumes the conversation the loop was already threading. The repaired answer still
 reaches it through `$LOOP_PREV_OUTPUT`. On Codex the correction continues the
 iteration's own thread with only the schema errors, so that thread stays the one the
-next iteration resumes.
+next iteration resumes. A retry after a failed attempt starts the iteration again from its
+prompt and the previous iteration's session, never inside an earlier attempt's work or
+correction. On a provider that resumes in place, the retry continues after the failed attempt.
 
 ### `until_bash`
 
@@ -316,7 +322,9 @@ loop:
 ended, so a loop declaring more than one never pays for a redundant check.
 
 The check uses the node's `timeout`: a positive, finite number of milliseconds,
-with no limit when omitted. This applies to `loop:` and `loop_group:`, including the
+with no limit when omitted in live runs. Executed dry-run and fixture probes default
+to 300000 ms (five minutes); set `timeout` explicitly for a longer check. This applies
+to `loop:` and `loop_group:`, including the
 completion recheck after a group continues past a terminal pause. It limits each check,
 not the AI iteration or the group's body nodes. To bound a check, declare the budget on
 the node:
@@ -414,9 +422,9 @@ the same strict field access every other producer enforces, and `$LOOP_PREV_OUTP
 carries the same value.
 
 **Per-provider behavior is the same as any other node.** On a provider with
-*enforced* structured output (Claude, Codex, OpenCode) the schema constrains
+*enforced* structured output (Claude, Codex) the schema constrains
 decoding. On a *best-effort* provider the model is asked for the schema (Pi through
-a `structured_output` tool call, Copilot through the prompt). On Pi, Copilot and Codex
+a `structured_output` tool call). On Pi and Codex
 a payload that fails validation is re-asked up to three times **within the same
 iteration** — a reask does not consume a loop iteration. If those are
 exhausted, the node **fails** with the validation errors; it is never treated as an
@@ -526,6 +534,38 @@ refinement where remembering previous attempts matters.
 where the agent needs to remember what it already tried.
 
 ### Deterministic exit with `until_bash`
+
+#### Dry-run loop fixtures
+
+Prove a refusal/revision/acceptance route without an AI call. This minimal workflow reads the current review's typed verdict in its own completion probe:
+
+```yaml
+name: review-rounds
+description: Revise until the review accepts
+nodes:
+  - id: rounds
+    loop_group:
+      max_iterations: 4
+      until_bash: 'done=$verdict.output.done; test "$done" = true'
+      nodes:
+        - id: verdict
+          prompt: Review the revision
+          output_format:
+            type: object
+            properties:
+              done: { type: boolean }
+              note: { type: string }
+            required: [done, note]
+  - id: after
+    depends_on: [rounds]
+    prompt: Report $rounds.output
+```
+
+Place the [two-entry fixture](/reference/cli/#workflow-test) beside this workflow in `fixtures/`. `exec-code: true` runs the probe: a false verdict continues, a true verdict completes, and `after` reads the accepted result. The same sequence facility applies to `loop:`; its probe receives the previous iteration's text in `LOOP_PREV_OUTPUT`, while current structured judgment uses `until_field`. A group's probe reads current body outputs as `$verdict.output` and the prior body snapshot as `$LOOP_PREV.verdict.output`.
+
+False or omitted `exec-code` never runs probes and retains the first-iteration assumption. Enabled probes short-circuit when an output field or legacy signal already completes the loop. A short sequence repeats its last value; a never-true condition fails at `max_iterations`, or completes with the last output when `on_exhausted: complete` is declared. Body/probe failures never become exhaustion success. Static stubs still repeat verbatim, and an ordinary array remains one output.
+
+Fixture probes and unstubbed executable bodies run in a scratch checkout, including reads and writes through `$DOCS_DIR`. Dry runs currently use `docs/` under that checkout regardless of configured `docs.path` (see the [variable reference](/reference/variables/#workflow-variables)); they are trusted host code, not sandboxed code. Enabled probes require authored or executed verdicts and refuse generated placeholders, including tolerated missing stubs. A deadline remains fatal even when a shell cleanup handler exits successfully. The [CLI reference](/reference/cli/#workflow-test) covers local indexing, nesting, schema validation, strict probe references and observation files.
 
 Combine LLM work with a deterministic completion check:
 
@@ -946,8 +986,16 @@ nodes:
             additionalProperties: false
 ```
 
-The owner's first executed turn immutably forks `implement`, preserving the source.
-Subsequent iterations continue that private branch with the same session ID. Reviewers
+The owner's first executed turn immutably forks `implement`, preserving the source. When
+a node upstream of the group also resumed `implement`, such as a `fix` step between them,
+the owner forks the newest such node instead, so it carries that node's turns too (see
+[Chains of resumers](/reference/workflow-language/#chains-of-resumers)).
+Each later owner turn forks the owner's own last completed turn, so the branch keeps every
+completed turn and never a failed or rejected attempt. Once the
+group completes, a node after it that resumes `implement` continues the latest session the
+group's owners of `implement` continued, an owner in a nested group included. When owners
+diverged, it continues their last shared session and the group's node record names the
+branches it gave up. Reviewers
 start fresh and cannot replace the owner's cursor. Explicit named ownership also wins
 over `fresh_context` and parallel-layer resets. Multiple owners fork separate branches;
 a skipped owner keeps its cursor, or waits to fork until its first executed turn.
@@ -963,8 +1011,8 @@ as is an include with `fan_out:`, which has no single session. A source in the s
 cursors for each enclosing invocation. Nested pauses retain every enclosing
 owner cursor and resume within the paused enclosing iteration before advancing.
 The resolved provider must match the source and
-support session resume and immutable forks. Missing context or a replacement owner
-session ID fails the node rather than starting a new conversation.
+support session resume and immutable forks. Missing context, or a provider that hands back
+the session it was asked to fork, fails the node rather than starting a new conversation.
 
 ### One node across rounds: `context: same`
 

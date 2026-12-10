@@ -1,67 +1,173 @@
-import type { DagNode } from '../schemas';
+import { collectNamedResumeProblems } from '../dag/capability-preflight';
+import {
+  type DagNode,
+  type IncludeDirective,
+  isNodeContextSame,
+  sessionCapabilityProblem,
+} from '../schemas';
+import {
+  type IgnoredField,
+  type ScopedCapability,
+  ignoredFieldsMessage,
+  ignoredNodeFields,
+  scopedCapabilityMismatchMessage,
+  unsupportedScopedCapabilities,
+} from '../dag/provider-resolution';
+import { readComposedMeta, readWorkflowScopedFields } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
-import type { NodeValidation, ResourceValidation } from './context';
+import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
 type ProviderCapabilities = NonNullable<NodeValidation['capabilities']>;
 
+const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => string> = {
+  mcp: () =>
+    'Remove the mcp field, declare it optional (optional: true), or switch to a provider whose mcp capability is true',
+  skills: provider =>
+    provider === 'codex'
+      ? 'Remove the skills field and invoke an installed Codex skill explicitly in the command or prompt with $skill-name'
+      : 'Remove the required skills, declare them optional ({ name, optional: true }), or switch to a provider whose skills capability is true',
+  plugins: () =>
+    'Remove the plugins field or switch to a provider whose plugins capability is true',
+  nativeTools: () =>
+    'Remove the tools field or switch to a provider whose nativeTools capability is true',
+};
+
+/** The node field a scoped capability is named by. */
+const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
+  mcp: 'mcp',
+  skills: 'skills',
+  plugins: 'plugins',
+  nativeTools: 'tools',
+};
+
+/** Where to change an ignored field, by where the node got it. */
+function ignoredFieldHint({ field, source }: IgnoredField): string {
+  switch (source) {
+    case 'node':
+      return `Remove ${field} from the node or switch to a provider that supports it`;
+    case 'workflow':
+      return `${field} is set at workflow level; remove it there or switch to a provider that supports it`;
+    case 'model ref':
+      return `${field} comes from the node's tier or alias; change that tier or alias, or switch to a provider that supports it`;
+    case 'config':
+      return `${field} comes from the install's config; the provider runs without it`;
+  }
+}
+
 /**
- * Node fields the provider cannot honor. Plugins are an error like mcp and skills — the
- * engine refuses to run them. Hooks, inline agents and tool restrictions are warnings:
- * the provider ignores them.
+ * A workflow-level field a provider ignores is the finding of the workflow that set it,
+ * reported once per provider that ignores it, however many of its nodes run there. A
+ * field the collapse pushed onto a node an include brought in names the included
+ * workflow. Any other (`webSearchMode`, which never travels) is the validated workflow's.
+ */
+function pushWorkflowIgnoredField(
+  validation: ResourceValidation,
+  { node, invocation }: { node: DagNode; invocation: NodeInvocation },
+  field: string
+): void {
+  const { provider } = invocation;
+  const pushed = readWorkflowScopedFields(invocation.node).some(scoped => scoped === field);
+  const origin = pushed ? readComposedMeta(node)?.origin : undefined;
+  const set =
+    origin === undefined ? `Workflow-level ${field}` : `${field} set by workflow '${origin}'`;
+  const message = `${set} is ignored where it runs on ${provider}, which doesn't support it.`;
+  if (validation.issues.some(issue => issue.nodeId === undefined && issue.message === message))
+    return;
+  validation.issues.push({
+    level: 'warning',
+    field,
+    message,
+    hint: ignoredFieldHint({ field, source: 'workflow' }),
+  });
+}
+
+/**
+ * What the run decides about the node's provider, reported before it runs: named
+ * capabilities the provider cannot load fail the run, and fields it does not support
+ * are ignored with a warning. Both come from the run's own decisions.
  */
 export function validateProviderCapabilities(
   validation: ResourceValidation,
-  { node, provider, capabilities }: NodeValidation
+  { node, capabilities, invocation }: NodeValidation
 ): void {
+  if (!invocation || !capabilities) return;
   const { issues } = validation;
-  if ('plugins' in node && node.plugins?.length && capabilities?.plugins === false) {
+  const nodeId = invocation.node.id;
+  for (const capability of unsupportedScopedCapabilities(invocation.node, capabilities)) {
     issues.push({
       level: 'error',
-      nodeId: node.id,
-      field: 'plugins',
-      message: `Provider '${provider}' cannot load named plugins — the run would fail before any node starts`,
-      hint: 'Remove the plugins field or switch to a provider whose plugins capability is true',
+      nodeId,
+      field: SCOPED_CAPABILITY_FIELD[capability],
+      hint: SCOPED_CAPABILITY_HINT[capability](invocation.provider),
+      message: scopedCapabilityMismatchMessage([
+        { nodeId, provider: invocation.provider, capabilities: [capability] },
+      ]),
     });
   }
-  if (!capabilities) return;
-  issues.push(...declaredToolsIssue(node, provider, capabilities));
-
-  if ('hooks' in node && node.hooks && !capabilities.hooks) {
+  const session = sessionCapabilityProblem(
+    node,
+    invocation.persistSessionsDefault,
+    invocation.provider,
+    capabilities
+  );
+  if (session) {
     issues.push({
-      level: 'warning',
+      level: session.level,
       nodeId: node.id,
-      field: 'hooks',
-      message: `Hooks are not supported by provider '${provider}' — this will be ignored`,
-      hint: 'Remove the hooks field or switch to a provider that supports hooks',
+      field: isNodeContextSame(node.context) ? 'context' : 'persist_session',
+      message: session.message,
     });
   }
-
-  if ('agents' in node && node.agents && !capabilities.agents) {
-    issues.push({
-      level: 'warning',
-      nodeId: node.id,
-      field: 'agents',
-      message: `Inline agents are not supported by provider '${provider}' — this will be ignored`,
-      hint: 'Remove the agents field or switch to a provider that supports inline agents (e.g. claude)',
-    });
-  }
-
-  if (!capabilities.toolRestrictions) {
-    if (
-      ('allowed_tools' in node && node.allowed_tools !== undefined) ||
-      ('denied_tools' in node && node.denied_tools !== undefined)
-    ) {
-      issues.push({
-        level: 'warning',
-        nodeId: node.id,
-        field: 'allowed_tools/denied_tools',
-        message: `Tool restrictions are not supported by provider '${provider}' — this will be ignored`,
-        hint: 'Remove tool restriction fields or switch to a provider that supports them',
-      });
+  const ignored = ignoredNodeFields(invocation.node, invocation.provider, capabilities, {
+    effort: invocation.effort,
+    effortOrigin: invocation.effortOrigin,
+    workflowOptions: validation.workflowOptions,
+    envVars: validation.config?.env,
+  });
+  for (const entry of ignored) {
+    if (entry.source === 'workflow') {
+      pushWorkflowIgnoredField(validation, { node, invocation }, entry.field);
+      continue;
     }
-  } else if (capabilities.knownToolNames !== undefined && capabilities.knownToolNames.length > 0) {
-    validateToolNames(validation, node, provider, capabilities);
+    issues.push({
+      level: 'warning',
+      nodeId,
+      field: entry.field,
+      message: ignoredFieldsMessage(nodeId, invocation.provider, [entry.field]),
+      hint: ignoredFieldHint(entry),
+    });
+  }
+  if (capabilities.toolRestrictions && capabilities.knownToolNames?.length) {
+    validateToolNames(validation, node, invocation.provider, capabilities);
+  }
+}
+
+/**
+ * A `context.resume` consumer that cannot fork its source's session on the providers the
+ * run resolves, reported on the consumer with the message its dispatch would throw.
+ */
+export function validateNamedResumes(
+  validation: ResourceValidation,
+  nodes: readonly (DagNode | IncludeDirective)[],
+  invocations: ReadonlyMap<DagNode, NodeInvocation>
+): void {
+  const providerOf = (node: DagNode) => invocations.get(node)?.provider;
+  const problems = collectNamedResumeProblems(nodes, validation.providers, {
+    consumer: ({ consumer }) => providerOf(consumer.node),
+    source: ({ source }) => {
+      const provider = source === undefined ? undefined : providerOf(source.node);
+      return provider === undefined ? [] : [provider];
+    },
+  });
+  for (const { nodeId, message } of problems) {
+    validation.issues.push({
+      level: 'error',
+      nodeId,
+      field: 'context',
+      message,
+      hint: 'Make the source and this node resolve to the same provider (provider:, a tier or an @alias), or use a provider with sessionFork',
+    });
   }
 }
 
@@ -77,7 +183,7 @@ export function validateProviderCapabilities(
 function validateToolNames(
   validation: ResourceValidation,
   node: DagNode,
-  provider: string | undefined,
+  provider: string,
   capabilities: ProviderCapabilities
 ): void {
   const toolLists = [
@@ -96,7 +202,7 @@ function toolNameIssue(
   nodeId: string,
   entry: string,
   field: 'allowed_tools' | 'denied_tools',
-  provider: string | undefined,
+  provider: string,
   capabilities: ProviderCapabilities
 ): ValidationIssue | undefined {
   const known = capabilities.knownToolNames ?? [];
@@ -131,22 +237,4 @@ function toolNameIssue(
     issue.suggestions = similar;
   }
   return issue;
-}
-
-/** `tools:` is an error like plugins: the engine refuses the run. */
-function declaredToolsIssue(
-  node: DagNode,
-  provider: NodeValidation['provider'],
-  capabilities: ProviderCapabilities
-): ValidationIssue[] {
-  if (node.kind !== 'agent' || !node.tools || capabilities.nativeTools) return [];
-  return [
-    {
-      level: 'error',
-      nodeId: node.id,
-      field: 'tools',
-      message: `Provider '${provider}' cannot offer declared tools — the run would fail before any node starts`,
-      hint: 'Remove the tools field or switch to a provider whose nativeTools capability is true',
-    },
-  ];
 }

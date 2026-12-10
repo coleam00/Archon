@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { GITHUB_APP_CREDENTIAL_KEYS } from '@archon/core/utils/github-auth-mode';
 import { getSourceWebDistDir } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 
@@ -45,9 +46,9 @@ test('source archon serve starts the server on the requested port and serves the
         GITEA_TOKEN: '',
         GITLAB_TOKEN: '',
         WEBHOOK_SECRET: '',
-        GITHUB_APP_ID: '',
+        // Any App credential the shell carries would make startup demand a full App config.
+        ...Object.fromEntries(GITHUB_APP_CREDENTIAL_KEYS.map(key => [key, ''])),
         LOG_LEVEL: 'info',
-        CLAUDE_USE_GLOBAL_AUTH: 'true',
         ARCHON_TELEMETRY_DISABLED: '1',
       },
       stdin: 'ignore',
@@ -137,6 +138,7 @@ test('source archon serve starts the server on the requested port and serves the
     }
     expect(ready, `${readFileSync(stdout, 'utf8')}\n${readFileSync(stderr, 'utf8')}`).toBe(true);
     const consoleResponse = await fetch(`http://127.0.0.1:${port}/`, {
+      headers: { Accept: 'text/html' },
       signal: AbortSignal.timeout(1000),
     });
     expect(consoleResponse.ok).toBe(true);

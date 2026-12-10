@@ -9,10 +9,8 @@ import {
   mutationAttempt,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
-  temporaryErrorKinds,
   type ForgeAccessRefusalKind,
   type ForgeError,
-  type ForgeMutationRequest,
   type ForgeRequest,
   type ForgeResponse,
   type PluginMetadata,
@@ -25,13 +23,19 @@ import {
   type PluginDiscovery,
   type SourcePlugin,
 } from './discovery';
-import { normalizeHost, type ForgePluginConfig } from './plugin-config';
+import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { runPluginProcess, type PluginProcessResult } from './plugin-process';
+import { retryRead, waitOutLimit } from './repeat';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 import { selectCredential } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { parseRemoteUrl } from './remote-url';
-import { httpsDefaultPortRemoteHost, matchesForgeOperationResponse } from './response-match';
+import {
+  httpsDefaultPortRemoteHost,
+  matchesForgeOperationResponse,
+  mismatchedResultField,
+  storedBody,
+} from './response-match';
 
 export type ForgeOperationAudit = z.infer<typeof forgeOperationAuditSchema>;
 export interface ForgeDispatchResult {
@@ -147,6 +151,7 @@ function retainHostClaim(response: ForgeResponse, host: string, claim: string): 
 }
 
 function discoveryFailure(error: unknown): ForgeError {
+  if (error instanceof ForgeConfigError) return { kind: 'process_failed', message: error.message };
   return error instanceof PluginDiscoveryError
     ? { kind: error.kind, message: error.message }
     : { kind: 'process_failed', message: 'forge plugin discovery failed' };
@@ -156,6 +161,13 @@ interface DispatchOptions {
   config?: ForgePluginConfig;
   env?: NodeJS.ProcessEnv;
   credentialEnv?: NodeJS.ProcessEnv;
+  /**
+   * `credentialEnv` is a run environment Archon resolved, so a GitHub App refresh runs the
+   * `gh` shim on its PATH with its App markers. By default the refresh runs in `env`: a
+   * caller such as `archon forge` layers the repository's `.archon/.env` into
+   * `credentialEnv`, and that layer must not pick the executable or the App's port.
+   */
+  appRefreshInCredentialEnv?: boolean;
   discovery?: PluginDiscovery;
   /** Passed to `discoverPlugins`; the host owns where installed plugins live. */
   pluginsDir?: string;
@@ -166,6 +178,15 @@ interface DispatchOptions {
   signal?: AbortSignal;
   /** How the host waits between repeats of a read; tests replace it so they do not sleep. */
   sleep?: (ms: number) => Promise<unknown>;
+  /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
+  now?: () => number;
+  /**
+   * Given only by a run-owned caller. Its presence turns the rate-limit wait on. It
+   * receives the refused attempt's audit, with `limitWait.until` set, before the host
+   * waits. If it throws, the host does not wait and answers with the refusal, because a
+   * wait nobody can see must not happen.
+   */
+  onLimitWait?: (refused: ForgeOperationAudit) => Promise<void>;
 }
 
 interface Dispatched {
@@ -187,8 +208,17 @@ export async function dispatchForge(
   input: ForgeRequest,
   options: DispatchOptions = {}
 ): Promise<ForgeDispatchResult> {
-  const started = performance.now();
   const request = forgeRequestSchema.parse(input);
+  return waitOutLimit(request, await dispatchOnce(request, options), options, () =>
+    dispatchOnce(request, options)
+  );
+}
+
+async function dispatchOnce(
+  request: ForgeRequest,
+  options: DispatchOptions
+): Promise<ForgeDispatchResult> {
+  const started = performance.now();
   const { response, plugin, credentialSource, retries = 0 } = await dispatch(request, options);
   return {
     ...finish(request, plugin, named(request, response, retries), retries, started),
@@ -236,29 +266,6 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     plugin: identity,
     credentialSource: selected?.source,
   };
-}
-
-/** The waits before each repeat of a read; their count is the number of repeats. */
-const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
-
-/**
- * Run a read, repeating it from its start while it fails with a temporary kind. A read
- * changes nothing, so a repeat is safe. The request type excludes every mutation, so a
- * write cannot be passed here.
- */
-async function retryRead(
-  read: Exclude<ForgeRequest, ForgeMutationRequest>,
-  run: (read: Exclude<ForgeRequest, ForgeMutationRequest>) => Promise<ForgeResponse>,
-  sleep: (ms: number) => Promise<unknown>
-): Promise<{ response: ForgeResponse; retries: number }> {
-  for (let retries = 0; ; retries++) {
-    const response = await run(read);
-    const delay = READ_RETRY_DELAYS_MS[retries];
-    const temporary =
-      !response.ok && temporaryErrorKinds.some(kind => kind === response.error.kind);
-    if (!temporary || delay === undefined) return { response, retries };
-    await sleep(delay);
-  }
 }
 
 /** A failure names its operation and subject, so its reader knows what it was about. */
@@ -356,7 +363,14 @@ function pluginCredential(
 ): Promise<OperationCredential> {
   const env = options.env ?? process.env;
   const { names, github } = credentialEnvNames(plugin, discovery, selectedHost);
-  return selectCredential(names, github, selectedHost, options.credentialEnv ?? env, env);
+  return selectCredential(
+    names,
+    github,
+    selectedHost,
+    options.credentialEnv ?? env,
+    env,
+    options.appRefreshInCredentialEnv
+  );
 }
 
 /**
@@ -580,6 +594,39 @@ function refused(
   return { ok: false, error, remedy: remedy(error.kind, plugin, tokenEnvOverride) };
 }
 
+/** Where a dispatch of an operation on a repository reads its credential from. */
+export interface RepoCredentialSource {
+  /**
+   * The repository's own host, as the plugin is asked to reach it, such as `github.com` or
+   * `github.com:443`. Where a credential is sent depends on this, not on the claim.
+   */
+  repository: string;
+  /** The claim whose plugin serves the repository; it chooses the plugin and the names. */
+  claim: string;
+  plugin: DiscoveredPlugin;
+  /** The variables the credential is read from, in the order dispatch tries them. */
+  names: readonly string[];
+  /** The `token_env` from Archon's config that replaced the plugin's own names, if any. */
+  override?: string;
+}
+
+/**
+ * The plugin and credential variables a dispatch of an operation on `repo` selects, so a
+ * caller that builds the credential environment fills exactly the names dispatch reads.
+ * `undefined` when no plugin claims the repository.
+ */
+export function repoCredentialSource(
+  repo: RepoRef,
+  discovery: PluginDiscovery
+): RepoCredentialSource | undefined {
+  const repository = normalizeHost(repo.host);
+  const claim = repoClaim(repo, repository);
+  const plugin = discovery.byHost.get(claim);
+  if (plugin === undefined) return undefined;
+  const { names, override } = credentialEnvNames(plugin, discovery, claim);
+  return { repository, claim, plugin, names, ...(override ? { override } : {}) };
+}
+
 /**
  * The operator's next step for an `unsupported_op` or `no_credential` refusal of a read of
  * `repo`: the one `checkForgeAccess` gives for the plugin and credential that read selects.
@@ -589,14 +636,9 @@ export function readRefusalRemedy(
   repo: RepoRef,
   discovery: PluginDiscovery
 ): string | undefined {
-  const host = repoClaim(repo, normalizeHost(repo.host));
-  const plugin = discovery.byHost.get(host);
-  if (plugin === undefined) return undefined;
-  return remedy(
-    kind,
-    plugin,
-    kind === 'no_credential' ? credentialEnvNames(plugin, discovery, host).override : undefined
-  );
+  const source = repoCredentialSource(repo, discovery);
+  if (source === undefined) return undefined;
+  return remedy(kind, source.plugin, kind === 'no_credential' ? source.override : undefined);
 }
 
 function remedy(
@@ -651,6 +693,7 @@ async function runOperation(
     forge: plugin.metadata.forge,
     stdin: JSON.stringify(request),
     token,
+    remote: request.op === 'resolve' ? request.remote : null,
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
@@ -675,9 +718,13 @@ async function runOperation(
     response.value.ok !== (outcome.exitCode === 0) ||
     !matchesForgeOperationResponse(request, response.value, plugin.metadata, hosts.repository)
   ) {
+    const field = mismatchedResultField(request, response.value);
     return errorResponse(
       request,
-      { kind: 'invalid_response', message: 'forge plugin returned an invalid response' },
+      {
+        kind: 'invalid_response',
+        message: `forge plugin returned an invalid response${field ? `: result field \`${field}\` does not answer the request` : ''}`,
+      },
       lost
     );
   }
@@ -741,6 +788,7 @@ function finish(
     result: forgeAuditResponse(response),
     retries,
     durationMs: Math.max(0, performance.now() - started),
+    bodyStored: storedBody(request, response),
   });
   return { response, plugin, audit };
 }

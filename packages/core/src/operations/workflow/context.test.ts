@@ -17,7 +17,7 @@ import {
   makePausedRun,
   createWorkflowOperations,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
 } from './test-harness';
 
 describe('run action authorization precedes effects and state validation', () => {
@@ -59,7 +59,7 @@ describe('run action authorization precedes effects and state validation', () =>
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: stop,
           isRunOwnedByThisProcess,
-          isRunOwnerAnswering,
+          probeRunOwner,
           reclaimRunWorktree: async () => ({ warnings: [] }),
           reclaimContainerEnv: mockReclaimContainerEnv,
         });
@@ -109,7 +109,7 @@ describe('run action authorization precedes effects and state validation', () =>
       hostStore: { isolation: isolationStore },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: cleanup,
       reclaimContainerEnv: mockReclaimContainerEnv,
     });
@@ -129,7 +129,7 @@ describe('run action authorization precedes effects and state validation', () =>
       hostStore: { isolation: isolationStore },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: mockReclaimContainerEnv,
     });
@@ -210,7 +210,7 @@ describe('starter, admin and operator can act through core', () => {
           hostStore: { isolation: isolationStore },
           requestDetachedRunStop: mockRequestDetachedRunStop,
           isRunOwnedByThisProcess: () => true,
-          isRunOwnerAnswering: async () => false,
+          probeRunOwner: async () => 'absent',
           reclaimRunWorktree: async () => ({ warnings: [] }),
           reclaimContainerEnv: mockReclaimContainerEnv,
         });

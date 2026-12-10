@@ -5,26 +5,40 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { describeWorkflowStoreConformance } from '@archon/workflows/store-conformance';
+import type { NodeStateEventInput } from '@archon/workflows/store';
 import {
   makeSqlConformanceHarness,
   describeSqlStatusReadConformance,
 } from './workflow-store.conformance-harness';
+import { describeInstallHoldResumeConformance } from './install-hold-resume.conformance';
+import { describeRunItemListingConformance } from './workflow-run-listing.conformance-harness';
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeHoldConformance } from './holds.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import { describeLinkedStartConformance } from './linked-starts.conformance-harness';
 import { describeSqlItemAskStartConformance } from './item-ask-starts.conformance';
 import { describeSqlItemAskConformance } from './item-asks.conformance';
 import { describeSqlRunDeleteConformance } from './workflow-run-delete.conformance';
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
+import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
+import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlRunFailureConformance } from './run-failures.conformance';
+import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
+import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
+import { rootLogger, setLogSink } from '@archon/paths';
+import { getLog } from './workflow-run-shared';
+import { readOpenWorkRuns } from '../operations/open-work';
 
 const trackTempRoot = trackTempRoots();
 
@@ -46,21 +60,116 @@ const makeHarness = async () => {
 describeWorkflowStoreConformance('SQLite', makeHarness);
 
 describeSqlStatusReadConformance(makeHarness);
+describeInstallHoldResumeConformance(makeHarness);
+describeRunItemListingConformance(makeHarness);
 describeItemLinkConformance(makeHarness);
 describeItemLandingConformance(makeHarness);
 describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
+describeHoldConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
 describeSqlItemAskConformance(makeHarness);
 describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
+describeSqlDerivedItemStopConformance(makeHarness);
+describeSqlCheckoutGoneWakeConformance(makeHarness);
+describeSqlItemStopScopeConformance(makeHarness);
+describeSqlRunFailureConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
+describeSqlUsageHistoryConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
+describeSqlAdmissionOrderConformance(makeHarness);
+describeEngineResumeCheckoutConformance(makeHarness);
+
+test('open work skips a newer invalid start time before the eligible limit', async () => {
+  const harness = await makeHarness();
+  const log = getLog();
+  const previousLevel = log.level;
+  const previousRootLevel = rootLogger.level;
+  const logs: string[] = [];
+  log.level = 'error';
+  rootLogger.level = 'error';
+  try {
+    const healthy = await harness.store.createWorkflowRun({
+      workflow_name: 'healthy',
+      user_message: '',
+    });
+    const malformed = await harness.store.createWorkflowRun({
+      workflow_name: 'malformed',
+      user_message: '',
+    });
+    await harness.store.failWorkflowRun(healthy.id, 'failed');
+    await harness.store.failWorkflowRun(malformed.id, 'failed');
+    await harness.db.query('UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id = $2', [
+      '9999-invalid-private-time',
+      malformed.id,
+    ]);
+    setLogSink(line => logs.push(line));
+    const runs = await readOpenWorkRuns(harness.store, { limit: 1 });
+    expect(runs.map(run => run.id)).toEqual([healthy.id]);
+    expect(runs[0]?.started_at.toISOString()).toBe(healthy.started_at.toISOString());
+    expect(logs.map(line => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        msg: 'open_work_run_normalization_failed',
+        workflowRunId: malformed.id,
+      })
+    );
+    expect(logs.join('')).not.toContain('9999-invalid-private-time');
+  } finally {
+    setLogSink(undefined);
+    log.level = previousLevel;
+    rootLogger.level = previousRootLevel;
+    await harness.close();
+  }
+});
+
+test('a cancel node whose terminal event is refused rolls back the status, the cancelling node and the completion together', async () => {
+  const harness = await makeHarness();
+  try {
+    const { store, db } = harness;
+    const run = await store.createWorkflowRun({ workflow_name: 'refused', user_message: '' });
+    expect((await store.claimPendingWorkflowRun(run.id))?.status).toBe('running');
+    const nodeEvent: NodeStateEventInput = {
+      workflow_run_id: run.id,
+      event_type: 'node_completed',
+      step_name: 'stop',
+      data: { node_output: '' },
+    };
+    const cancel = () =>
+      store.cancelWorkflowRun(
+        run.id,
+        { step_name: 'stop', reason: 'rejected on purpose', cancel_reason: 'halt_node' },
+        { nodeEvent }
+      );
+    await db.query(
+      `CREATE TRIGGER refuse_cancelled BEFORE INSERT ON remote_agent_workflow_events
+       WHEN NEW.event_type = 'workflow_cancelled'
+       BEGIN SELECT RAISE(ABORT, 'terminal event refused'); END`,
+      []
+    );
+    await expect(cancel()).rejects.toThrow('terminal event refused');
+    const after = await store.getWorkflowRun(run.id);
+    expect(after?.status).toBe('running');
+    expect(after?.metadata).not.toHaveProperty('cancelled_by_node');
+    expect((await store.listWorkflowEvents(run.id)).map(event => event.event_type)).not.toContain(
+      'node_completed'
+    );
+    // The same cancel, once the terminal event is accepted, commits the completion it rolled back.
+    await db.query('DROP TRIGGER refuse_cancelled', []);
+    expect(await cancel()).toEqual({ cancelled: true, nodeEvent });
+    expect((await store.listWorkflowEvents(run.id)).map(event => event.event_type)).toEqual([
+      'node_completed',
+      'workflow_cancelled',
+    ]);
+  } finally {
+    await harness.close();
+  }
+});
 
 test('explicit deletion retains SQL feed payloads from an earlier cursor', async () => {
   const harness = await makeHarness();

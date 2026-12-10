@@ -143,6 +143,7 @@ function archon(command: string, args: readonly string[], stdin?: string): HostA
     stdin: stdin === undefined ? 'ignore' : Buffer.from(stdin),
     stdout: 'pipe',
     stderr: 'pipe',
+    windowsHide: true,
   });
   let value: unknown;
   try {
@@ -182,11 +183,13 @@ function withJsonFile<T>(value: unknown, use: (path: string) => T): T {
 /**
  * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
  * is set for a write and says whether it was refused, applied but unverified, or left
- * with an unknown outcome; never retry a write past an unknown outcome.
+ * with an unknown outcome; never retry a write past an unknown outcome. `retryAt` is when
+ * a `rate_limited` limit ends, when the forge reported it.
  */
 export class ForgeError extends Error {
   readonly kind: ForgeFailure['error']['kind'];
   readonly mutation: ForgeFailure['mutation'];
+  readonly retryAt: ForgeFailure['error']['retryAt'];
   constructor(
     readonly op: keyof ForgeOperations,
     readonly failure: ForgeFailure
@@ -195,6 +198,7 @@ export class ForgeError extends Error {
     this.name = 'ForgeError';
     this.kind = failure.error.kind;
     this.mutation = failure.mutation;
+    this.retryAt = failure.error.retryAt;
   }
 }
 
@@ -204,6 +208,11 @@ export class ForgeError extends Error {
  * Throws {@link ForgeError} when the host answers with a failure, and
  * {@link HostCommandError} when it gives no answer, in which case a write may or may not
  * have happened. The host validates the request and the result against the forge contract.
+ *
+ * In a workflow node, a call the forge refused as `rate_limited` without applying anything (a read,
+ * or a write whose outcome is `refused`) is resent once by the host after the limit ends,
+ * waiting at most 65 minutes, so `forge()` can block that long. A {@link ForgeError} with
+ * kind `rate_limited` means the limit outlasted that wait, or the resend was refused too.
  */
 export function forge<Op extends keyof ForgeOperations>(
   op: Op,
@@ -225,6 +234,12 @@ export function forge<Op extends keyof ForgeOperations>(
       answer.stderr || `forge ${op} answered, but the host could not record it on the run.`
     );
   if (!response.ok) throw new ForgeError(op, response as ForgeFailure);
+  // The write was applied, but the forge rewrote the body: the result's `bodyDigest` is the
+  // stored body's, not the requested one's.
+  if (response.bodyStored === 'differently')
+    console.error(
+      `forge ${op} applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.`
+    );
   const result = response.result;
   if (!isRecord(result) || result.op !== op) throw failed(command, answer);
   // Exit 2 with a result: the operation completed. Reporting a performed write as a failure
@@ -543,6 +558,16 @@ export interface TriggerFireOptions {
    * Left out, a fire from a run on an item inherits it.
    */
   readonly item?: string | null;
+  /**
+   * The run config layer these starts run on (`--config`), outranking the config the item
+   * carries. Relative paths resolve against the script's working directory.
+   */
+  readonly config?: string;
+  /**
+   * Tier and `@alias` rebindings for these starts (`--model <name>=<spec>`), as the flag
+   * takes them.
+   */
+  readonly model?: readonly string[];
 }
 
 /** A fire's receipt and the admission its binding's request got; null when it got none. */
@@ -573,8 +598,19 @@ export const trigger = {
         : options.item === null
           ? ['--no-item']
           : ['--item', options.item];
+    const config = options.config === undefined ? [] : ['--config', options.config];
+    const model = (options.model ?? []).flatMap(spec => ['--model', spec]);
     const answer = withJsonFile(sorted, path =>
-      archon('trigger fire', ['--config', binding, ...delivery, ...item, '--inputs', path])
+      archon('trigger fire', [
+        '--binding',
+        binding,
+        ...config,
+        ...model,
+        ...delivery,
+        ...item,
+        '--inputs',
+        path,
+      ])
     );
     const receipt = answer.value;
     if (answer.code !== 0 || !isRecord(receipt) || typeof receipt.id !== 'string')

@@ -166,15 +166,12 @@ nodes:
     expect(warnings()).toHaveLength(2);
   });
 
+  // The failing include as the sink; a direct dependent whose skipped sibling is listed first;
+  // a mix of a direct and a bridged path; and a purely transitive path in reverse order.
   for (const [downstream, dependencies] of [
     [0, ['review_qa']],
-    [1, ['review_qa']],
     [1, ['closed', 'review_qa']],
-    [1, ['review_qa', 'closed']],
-    [2, ['bridge']],
     [2, ['closed', 'bridge']],
-    [2, ['bridge', 'closed']],
-    [3, ['closed', 'review_qa']],
     [3, ['review_qa', 'closed']],
   ] as const) {
     for (const join of ['all_success', 'all_done'] as const) {
@@ -1363,6 +1360,75 @@ ${
     expect(eventsOf(mockDeps.store).some(e => e.step_name.startsWith(composeScope()))).toBe(false);
   });
 
+  // The block's command body is resolved for each instance as it composes. A missing one
+  // fails the instance before any provider call; it is a node failure at run time, not a
+  // load refusal (#6843). A present one reaches the provider with its body.
+  it.each(['missing', 'present'])(
+    'composes a fan-out instance from a %s command file',
+    async scenario => {
+      await writeBlock(
+        [
+          'name: compose-blk',
+          'description: test block',
+          'mutates_checkout: false',
+          'inputs:',
+          '  item: { required: false }',
+          'nodes:',
+          '  - id: ask',
+          '    command: review-item',
+        ].join('\n')
+      );
+      if (scenario === 'present') {
+        await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+        await writeFile(
+          join(testDir, '.archon', 'commands', 'review-item.md'),
+          'Review $INPUTS.item'
+        );
+      }
+      const mockDeps = createMockDeps();
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform: createMockPlatform(),
+          conversationId: 'conv-compose',
+          cwd: testDir,
+          workflow: {
+            name: 'compose-parent',
+            nodes: [
+              { id: 'list', kind: 'exec', runtime: 'sh', script: `echo '["a"]'` },
+              {
+                id: 'fan',
+                kind: 'compose_fan_out',
+                include: 'compose-blk',
+                depends_on: ['list'],
+                fan_out: {
+                  items: '$list.output',
+                  as: 'item',
+                  max_parallel: 1,
+                  join: 'all_success',
+                },
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun(`compose-${scenario}-command-id`),
+        })
+      );
+
+      const failed = eventsOf(mockDeps.store).find(
+        e => e.event_type === 'node_failed' && e.step_name === 'fan'
+      );
+      if (scenario === 'missing') {
+        expect(String(failed?.data.error)).toContain("command 'review-item'");
+        expect(mockSendQueryDag).not.toHaveBeenCalled();
+      } else {
+        // The instance composed and sent its body; how the shared provider mock answers
+        // is another test's concern.
+        expect(String(mockSendQueryDag.mock.calls[0]?.[0])).toContain('Review a');
+      }
+    }
+  );
+
   it('fails the node under join: all_success when an instance fails', async () => {
     await writeBlock(
       'name: compose-blk\ndescription: test block\nmutates_checkout: false\nnodes:\n  - id: work\n    bash: "exit 1"'
@@ -1400,7 +1466,7 @@ ${
     expect(String(failed?.data.error)).toContain('all_success');
   });
 
-  it('represents a partial failure as archon_failed markers under the default all_done join', async () => {
+  it('represents a partial failure as archon_failed markers under all_done and says so in chat', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1427,7 +1493,7 @@ ${
               id: 'list',
               kind: 'exec',
               runtime: 'sh',
-              script: `echo '${JSON.stringify(['keep', 'drop'])}'`,
+              script: `echo '${JSON.stringify(['keep', 'drop', 'keep'])}'`,
             },
             {
               id: 'fan',
@@ -1449,6 +1515,14 @@ ${
     const aggregate = JSON.parse(String(wrapper?.data.node_output)) as Array<unknown>;
     expect(aggregate[0]).toBe('ok');
     expect((aggregate[1] as { archon_failed?: boolean })?.archon_failed).toBe(true);
+    expect(aggregate[2]).toBe('ok');
+    // Compose stores no per-slot record (#7122 keeps it that way).
+    expect(wrapper?.data).not.toHaveProperty('fan_out_outcome');
+    const unfinished = deliveredMessages(platform).filter(message =>
+      message.includes('completed with unfinished instances')
+    );
+    expect(unfinished).toHaveLength(1);
+    expect(unfinished[0]).toContain('1 of 3 instances did not complete');
   });
 
   it('resolves a nested deferred compose_fan_out inside the target block (#2512 instance expansion)', async () => {

@@ -11,17 +11,19 @@ import {
 } from '../../schemas';
 import {
   bindingShellContext,
-  nodeType,
+  hasAuthoredStub,
   recordFailed,
   stubFor,
   type DryRunContext,
 } from '../context';
+import { nodeTypeName } from '../../node-type-name';
 import { completedOutput, type DryRunStubValue } from '../stubs';
 
 function resolveChildRunStub(
   node: WorkflowNode,
   outputs: Map<string, NodeOutput>,
-  ctx: DryRunContext
+  ctx: DryRunContext,
+  iteration?: number
 ): { stub: DryRunStubValue; state: 'completed' | 'stubbed' } | undefined {
   let itemCount: number | undefined;
   if (node.fan_out !== undefined) {
@@ -34,8 +36,8 @@ function resolveChildRunStub(
     if (itemCount === 0) return { stub: [], state: 'completed' };
   }
   // Only authored stubs can stand in for child runs; generated placeholders cannot.
-  if (!Object.hasOwn(ctx.stubs, node.id)) return undefined;
-  const stub = stubFor(node, ctx);
+  if (!hasAuthoredStub(node, ctx)) return undefined;
+  const stub = stubFor(node, ctx, iteration);
   if (stub === undefined) return undefined;
   if (itemCount !== undefined && !Array.isArray(stub)) {
     throw new Error(`Stub for fan-out workflow node '${node.id}' must be a JSON array`);
@@ -57,13 +59,15 @@ export function simulateChildRunNode(
   ctx: DryRunContext,
   iteration?: number
 ): void {
-  const result = isWorkflowNode(node) ? resolveChildRunStub(node, outputs, ctx) : undefined;
+  const result = isWorkflowNode(node)
+    ? resolveChildRunStub(node, outputs, ctx, iteration)
+    : undefined;
   if (result !== undefined) {
     const hydrated = completedOutput(node, result.stub);
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: nodeType(node),
+      nodeType: nodeTypeName(node),
       state: result.state,
       output: hydrated.output,
       ...(iteration ? { iteration } : {}),
@@ -74,7 +78,7 @@ export function simulateChildRunNode(
     node,
     outputs,
     ctx,
-    `Dry-run does not execute reachable ${nodeType(node)} nodes`,
+    `Dry-run does not execute reachable ${nodeTypeName(node)} nodes`,
     undefined,
     iteration
   );

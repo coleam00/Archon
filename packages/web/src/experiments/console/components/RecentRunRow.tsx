@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
+import { startOriginLabel } from '../lib/start-origin';
 import { OriginBadge } from './OriginBadge';
-import { RelativeRunStart } from './RelativeRunStart';
+import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince, formatCost } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
-import { statusTextClass } from '../lib/run-status';
+import { ENDED_BY_WORKFLOW_LABEL, statusTextClass, workflowEnding } from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
 interface RecentRunRowProps {
@@ -37,18 +38,16 @@ export function RecentRunRow({
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
-  const canOpen = !run.id.startsWith('demo-');
-  const canOpenIde =
-    !isDocker && run.workingPath !== null && run.workingPath !== '' && !run.id.startsWith('demo-');
+  const canOpenIde = !isDocker && run.workingPath !== null && run.workingPath !== '';
   const canRerun =
     run.projectId !== null &&
     run.workflow !== '' &&
-    !run.id.startsWith('demo-') &&
     (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled');
   const glyph = STATUS_GLYPH[run.status] ?? '·';
+  const ending = workflowEnding(run);
 
   const onClick = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
 
   const onRerun = (): void => {
@@ -75,7 +74,7 @@ export function RecentRunRow({
       <span
         className={`font-mono text-console-11 font-semibold uppercase tracking-wider ${statusTextClass[run.status]}`}
       >
-        {run.status}
+        {ending === null ? run.status : ENDED_BY_WORKFLOW_LABEL.toLowerCase()}
       </span>
       <RunOutcomeBadge outcome={run.outcome} />
     </span>
@@ -84,6 +83,16 @@ export function RecentRunRow({
   const renderRunSummary = (): ReactElement => (
     <>
       <span className="flex min-w-0 flex-1 basis-72 items-baseline gap-2.5">
+        {/* Which item this run is for. Rendered whole: an item key is the run's subject,
+            and half of one identifies nothing. Absent for a run on no item. */}
+        {run.itemKey != null ? (
+          <span
+            className="min-w-0 break-words font-mono text-console-11 text-text-tertiary"
+            title={`On item ${run.itemKey}`}
+          >
+            {run.itemKey}
+          </span>
+        ) : null}
         <span className="max-w-[60%] shrink-0 truncate font-mono text-console-13 font-bold text-text-primary">
           {run.workflow}
         </span>
@@ -102,6 +111,22 @@ export function RecentRunRow({
           >
             {run.userMessage}
           </span>
+        ) : run.startOrigin != null ? (
+          <span
+            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            title={startOriginLabel(run.startOrigin)}
+          >
+            {startOriginLabel(run.startOrigin)}
+          </span>
+        ) : null}
+        {/* The reason's first line; the whole reason is in the title and on the run's page. */}
+        {ending !== null ? (
+          <span
+            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            title={ending.reason}
+          >
+            {ending.reason.split('\n', 1)[0]}
+          </span>
         ) : null}
       </span>
 
@@ -116,9 +141,10 @@ export function RecentRunRow({
       </span>
       <span className="whitespace-nowrap text-right font-mono text-console-12 tabular-nums text-text-secondary">
         {elapsed}
-        <RelativeRunStart
+        <RelativeRunTime
           className="ml-2 whitespace-nowrap text-text-tertiary"
-          startedAt={run.startedAt}
+          at={run.finishedAt ?? run.startedAt}
+          verb={run.finishedAt === null ? 'Started' : 'Ended'}
         />
       </span>
       <span
@@ -136,24 +162,17 @@ export function RecentRunRow({
     <div
       data-run-id={run.id}
       onClick={onClick}
-      role={canOpen ? 'button' : undefined}
-      tabIndex={canOpen ? 0 : undefined}
-      onKeyDown={
-        canOpen
-          ? (event): void => {
-              if (
-                event.target === event.currentTarget &&
-                (event.key === 'Enter' || event.key === ' ')
-              ) {
-                event.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event): void => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onClick();
+        }
+      }}
       className={`group flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border/40 px-4.5 py-3.25 transition-colors last:border-b-0 hover:bg-surface-hover ${
         selected ? 'bg-surface-hover ring-2 ring-inset ring-accent-bright/40' : ''
-      } ${canOpen ? 'cursor-pointer' : ''}`}
+      } cursor-pointer`}
     >
       {renderStatus()}
 
@@ -162,7 +181,7 @@ export function RecentRunRow({
       {/* trailing: origin + hover actions + CLI */}
       <span className="ml-auto flex items-center justify-end gap-1.5">
         {/* Origin + quick actions reveal on hover; the resting row matches the
-            design (status · body · id · duration + start · cost · CLI). */}
+            design (status · body · id · duration + end · cost · CLI). */}
         <span className="flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100">
           <OriginBadge origin={run.origin} />
           {canRerun ? (
@@ -206,10 +225,7 @@ export function RecentRunRow({
           }}
           title={`Copy CLI command: archon workflow get ${shortRunId(run.id)}`}
           aria-label="Copy CLI command"
-          className="inline-flex items-center gap-1.5 rounded-md border bg-surface-elevated px-2.5 py-1.25 font-mono text-console-11 font-semibold text-text-secondary transition-colors hover:border-accent-bright/50 hover:text-text-primary"
-          // Inline because the console scope's wildcard border-color rule
-          // repaints Tailwind border utilities (see theme.css).
-          style={{ borderColor: 'var(--border-bright)' }}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border-bright bg-surface-elevated px-2.5 py-1.25 font-mono text-console-11 font-semibold text-text-secondary transition-colors hover:border-accent-bright/50 hover:text-text-primary"
         >
           <span aria-hidden className="text-console-10 leading-none">
             ❯_

@@ -1,10 +1,19 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { mock, describe, test, expect, beforeEach, spyOn } from 'bun:test';
+import * as paths from '@archon/paths';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run';
 import { mockWorkflowRun } from '../test/mocks/workflow-run';
 
 const mockQuery = createMockQuery();
+const loggedErrors: Record<string, unknown>[] = [];
+{
+  const logger = paths.createLogger('workflow-run-reads-test');
+  spyOn(paths, 'createLogger').mockReturnValue(logger);
+  spyOn(logger, 'error').mockImplementation((entry: Record<string, unknown>) => {
+    loggedErrors.push(entry);
+  });
+}
 
 // Mock the connection module before importing the module under test.
 mock.module('./connection', () => ({
@@ -17,6 +26,8 @@ mock.module('./connection', () => ({
 
 import {
   getWorkflowRun,
+  getWorkflowRunsByIds,
+  getWorkflowRunForAttention,
   getWorkflowRunStatus,
   getRunByIsolationEnvId,
   getRunIdsByIsolationEnvId,
@@ -24,7 +35,6 @@ import {
   getWorkflowRunByWorkerPlatformId,
   WorkflowStatusReadError,
   getActiveWorkflowRun,
-  getActiveWorkflowRunByPath,
   findChildRuns,
   getRunAncestry,
 } from './workflow-run-reads';
@@ -55,6 +65,31 @@ describe('workflow run reads', () => {
 
       expect(result).toBeNull();
     });
+  });
+
+  test('keeps malformed origin text out of batch and single-child lookup logs', async () => {
+    const malformed = {
+      ...mockWorkflowRun,
+      id: 'bad',
+      origin: 'PRIVATE_ORIGIN',
+    };
+    mockQuery.mockResolvedValue(createQueryResult([malformed]));
+    loggedErrors.length = 0;
+
+    await expect(getWorkflowRunsByIds(['bad', 'good'])).rejects.toThrow('PRIVATE_ORIGIN');
+    await expect(getWorkflowRunsByIds(['bad'])).rejects.toThrow('PRIVATE_ORIGIN');
+
+    expect(loggedErrors).toEqual([
+      { errorName: 'SyntaxError', count: 2 },
+      { errorName: 'SyntaxError', count: 1 },
+    ]);
+    expect(JSON.stringify(loggedErrors)).not.toContain('PRIVATE_ORIGIN');
+  });
+
+  test('attention point reads preserve query failures', async () => {
+    const failure = new Error('offline');
+    mockQuery.mockRejectedValueOnce(failure);
+    await expect(getWorkflowRunForAttention('run')).rejects.toBe(failure);
   });
 
   test.each([
@@ -176,137 +211,6 @@ describe('workflow run reads', () => {
       await expect(getActiveWorkflowRun('conv-123')).rejects.toThrow(
         'Failed to get active workflow run: Invalid query'
       );
-    });
-  });
-
-  describe('getActiveWorkflowRunByPath', () => {
-    test('returns active or failed run for the given working path', async () => {
-      const activeRun = { ...mockWorkflowRun, working_path: '/repo/path' };
-      mockQuery.mockResolvedValueOnce(createQueryResult([activeRun]));
-
-      const result = await getActiveWorkflowRunByPath('/repo/path');
-
-      expect(result).toEqual(activeRun);
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(query).toContain("status IN ('running', 'paused')");
-      expect(query).toContain('working_path = $1');
-      expect(params).toEqual(['/repo/path']);
-    });
-
-    test('includes pending rows within the stale-pending age window', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getActiveWorkflowRunByPath('/repo/path');
-
-      const [query] = mockQuery.mock.calls[0] as [string, unknown[]];
-      // Fresh `pending` counts as active so the lock is held immediately
-      // after pre-create — without this, two near-simultaneous dispatches
-      // both pass the guard.
-      expect(query).toContain("status = 'pending'");
-      // Age window cutoff prevents orphaned pending rows (from crashed
-      // dispatches) from permanently blocking a path.
-      expect(query).toMatch(/started_at >.*INTERVAL.*milliseconds/);
-    });
-
-    test('excludes self and applies older-wins tiebreaker when self is provided', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      const startedAt = new Date('2026-04-14T10:00:00Z');
-
-      await getActiveWorkflowRunByPath('/repo/path', { id: 'self-id', startedAt });
-
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(query).toContain('id != $2');
-      expect(query).toContain(
-        'GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) < COALESCE((SELECT GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) FROM remote_agent_workflow_runs WHERE id = $2), $3::timestamptz)'
-      );
-      expect(query).toContain(
-        'GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) = COALESCE((SELECT GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) FROM remote_agent_workflow_runs WHERE id = $2), $3::timestamptz) AND id < $2'
-      );
-      // selfStartedAt serialized to ISO — bun:sqlite rejects Date bindings.
-      expect(params).toEqual(['/repo/path', 'self-id', startedAt.toISOString()]);
-    });
-
-    test('skips self exclusion + tiebreaker when self is omitted (no caller context)', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getActiveWorkflowRunByPath('/repo/path');
-
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      // Without `self`, neither the id-exclusion nor the tiebreaker apply.
-      expect(query).not.toContain('id !=');
-      expect(query).not.toContain('started_at <');
-      expect(params).toEqual(['/repo/path']);
-    });
-
-    test('orders by effective phase time and id so older-wins is deterministic', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getActiveWorkflowRunByPath('/repo/path');
-
-      const [query] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(query).toContain(
-        'ORDER BY GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) ASC, id ASC'
-      );
-    });
-
-    test('returns null when no active run on path', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      const result = await getActiveWorkflowRunByPath('/repo/path');
-
-      expect(result).toBeNull();
-    });
-
-    test('throws on database error', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('Connection refused'));
-
-      await expect(getActiveWorkflowRunByPath('/repo/path')).rejects.toThrow(
-        'Failed to get active workflow run by path: Connection refused'
-      );
-    });
-
-    // #2121 Phase 2: the ancestor chain of a shared-checkout sub-run must not
-    // count as a lock — each id gets its own positional placeholder (no array
-    // binding, works on both dialects).
-    test('excludes ancestor run ids via NOT IN with positional placeholders', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-      const startedAt = new Date('2026-04-14T10:00:00Z');
-
-      await getActiveWorkflowRunByPath('/repo/path', {
-        id: 'child-id',
-        startedAt,
-        excludeRunIds: ['parent-id', 'grandparent-id'],
-      });
-
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(query).toContain('id != $2');
-      expect(query).toContain('id NOT IN ($3, $4)');
-      // The tiebreaker's id comparison must reference SELF ($2) — a positional
-      // back-reference once pointed it at $4 (an ancestor id) when excludeRunIds
-      // params landed between the self id and startedAt.
-      expect(query).toContain(
-        'GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) = COALESCE((SELECT GREATEST(started_at, COALESCE(active_phase_started_at, started_at)) FROM remote_agent_workflow_runs WHERE id = $2), $5::timestamptz) AND id < $2'
-      );
-      expect(params).toEqual([
-        '/repo/path',
-        'child-id',
-        'parent-id',
-        'grandparent-id',
-        startedAt.toISOString(),
-      ]);
-    });
-
-    test('omits the NOT IN clause when excludeRunIds is empty', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getActiveWorkflowRunByPath('/repo/path', {
-        id: 'child-id',
-        startedAt: new Date(),
-        excludeRunIds: [],
-      });
-
-      const [query] = mockQuery.mock.calls[0] as [string, unknown[]];
-      expect(query).not.toContain('NOT IN');
     });
   });
 

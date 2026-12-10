@@ -1,10 +1,11 @@
 // @archon-test-isolated
 import { providerRegistry } from '@archon/providers';
-import { describe, it, expect, beforeEach, afterEach, mock, type Mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn, type Mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
+import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { unlinkSync } from 'fs';
-import { join } from 'path';
+import { dirname, join, relative, sep } from 'path';
 import { tmpdir } from 'os';
 import {
   createMockStore,
@@ -153,6 +154,137 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     const startedData = (started![0] as Record<string, unknown>).data as Record<string, unknown>;
     expect(startedData.command).toBe('read-once-loop');
   });
+
+  it('CHECK-24 a loop turn runs the shared packaged command', async () => {
+    const pack = join(testDir, '.archon', 'workflows', 'pack');
+    const commandDir = join(pack, '.shared', 'commands');
+    const flowDir = join(pack, 'repeat');
+    await mkdir(commandDir, { recursive: true });
+    await mkdir(flowDir, { recursive: true });
+    await writeFile(join(commandDir, 'turn.md'), 'Shared loop prompt.');
+    await writeFile(
+      join(flowDir, 'repeat.yaml'),
+      [
+        'name: repeat',
+        'description: Shared command loop.',
+        'nodes:',
+        '  - id: repeat',
+        '    loop:',
+        '      command: turn',
+        '      until: COMPLETE',
+        '      max_iterations: 1',
+      ].join('\n')
+    );
+    const { workflows, errors } = await discoverWorkflows(testDir, {
+      providers: providerRegistry,
+      loadDefaults: false,
+    });
+    expect(errors).toEqual([]);
+    const workflow = workflows.find(entry => entry.workflow.name === 'repeat')!.workflow;
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
+      yield { type: 'result', sessionId: 'turn-1' };
+    });
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun(),
+        workflow: { name: workflow.name, nodes: [...workflow.nodes] },
+      })
+    );
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.completeWorkflowRun).toHaveBeenCalled();
+    expect(mockSendQueryDag.mock.calls).toHaveLength(1);
+    expect(mockSendQueryDag.mock.calls[0]?.[0]).toContain('Shared loop prompt.');
+  });
+
+  // `empty`: the files are emptied after discovery, as for a run admitted before they were.
+  it.each(['missing', 'empty', 'unreadable'])(
+    'CHECK-25 INTEG-8 %s packaged commands fail ordinary nodes and loop turns before calling a provider',
+    async scenario => {
+      const pack = join(testDir, '.archon', 'workflows', 'pack');
+      const shared = join(pack, '.shared', 'commands', 'review.md');
+      const ownPaths = ['ordinary', 'loop'].map(folder =>
+        join(pack, folder, 'commands', 'review.md')
+      );
+      const definitions = {
+        ordinary: [{ id: 'ordinary', command: 'review' }],
+        loop: [{ id: 'loop', loop: { command: 'review', until: 'COMPLETE', max_iterations: 2 } }],
+        caller: [{ id: 'include', include: 'loop' }],
+      };
+      for (const [name, nodes] of Object.entries(definitions)) {
+        const file = join(pack, name, `${name}.yaml`);
+        await mkdir(dirname(file), { recursive: true });
+        await writeFile(
+          file,
+          JSON.stringify({ name, description: 'Packaged command fixture', nodes })
+        );
+      }
+      if (scenario !== 'missing') {
+        await mkdir(dirname(shared), { recursive: true });
+        await writeFile(shared, 'must never reach a provider');
+      }
+      if (scenario !== 'missing') {
+        for (const path of ownPaths) {
+          await mkdir(dirname(path), { recursive: true });
+          await writeFile(path, 'own prompt');
+        }
+      }
+      const read = fs.readFile;
+      const unreadable =
+        scenario === 'unreadable'
+          ? spyOn(fs, 'readFile').mockImplementation((async (path, options) => {
+              if (typeof path === 'string' && ownPaths.includes(path)) {
+                throw Object.assign(new Error('blocked command read'), { code: 'EACCES' });
+              }
+              return read(path, options);
+            }) as typeof fs.readFile)
+          : undefined;
+      try {
+        const { workflows, errors } = await discoverWorkflows(testDir, {
+          providers: providerRegistry,
+          loadDefaults: false,
+        });
+        expect(errors).toEqual([]);
+        if (scenario === 'empty') await Promise.all(ownPaths.map(path => writeFile(path, '  \n')));
+        for (const [name, nodeId, own] of [
+          ['ordinary', 'ordinary', ownPaths[0]!],
+          ['loop', 'loop', ownPaths[1]!],
+          ['caller', 'include__loop', ownPaths[1]!],
+        ]) {
+          // An included loop compiled its body when it loaded, before the file was emptied.
+          if (scenario === 'empty' && name === 'caller') continue;
+          const workflow = workflows.find(entry => entry.workflow.name === name)!.workflow;
+          const store = createMockStore();
+          await executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              cwd: testDir,
+              workflow: { name: workflow.name, nodes: [...workflow.nodes] },
+              workflowRun: makeWorkflowRun(),
+            })
+          );
+          expect(mockSendQueryDag).not.toHaveBeenCalled();
+          expect(store.failWorkflowRun).toHaveBeenCalled();
+          const events = store.createWorkflowEvent.mock.calls.map(([event]) => event);
+          const failed = events.find(
+            event => event.event_type === 'node_failed' && event.step_name === nodeId
+          );
+          const error = String(failed?.data?.error);
+          // An empty command is named by its path in the pack, the same live or captured,
+          // and with `/` separators on every platform.
+          expect(error).toContain(
+            scenario === 'empty' ? relative(dirname(pack), own).split(sep).join('/') : own
+          );
+          if (scenario === 'missing') expect(error).toContain(shared);
+        }
+      } finally {
+        unreadable?.mockRestore();
+      }
+    }
+  );
 
   it('fails fast with node_failed when loop.command names a missing file', async () => {
     // Schema rejection at parse only fires when the workflow is parsed via
@@ -640,69 +772,6 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     expect(failures).toHaveLength(1);
     expect((failures[0]?.[0] as { data: { error: string } }).data.error).toContain(
       'malformed compiled command metadata'
-    );
-  });
-
-  it('keeps a whitespace-only included loop discoverable but fails a fresh run', async () => {
-    const workflowDir = join(testDir, '.archon', 'workflows');
-    await mkdir(workflowDir, { recursive: true });
-    await Promise.all([
-      writeFile(
-        join(workflowDir, 'empty-loop-block.yaml'),
-        JSON.stringify({
-          name: 'empty-loop-block',
-          description: 'Whitespace loop command block',
-          nodes: [
-            {
-              id: 'repeat',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                command: 'empty-included-loop',
-                until: 'DONE',
-                max_iterations: 1,
-              },
-            },
-          ],
-        })
-      ),
-      writeFile(
-        join(workflowDir, 'empty-loop-parent.yaml'),
-        JSON.stringify({
-          name: 'empty-loop-parent',
-          description: 'Includes whitespace loop command block',
-          nodes: [{ id: 'inc', include: 'empty-loop-block' }],
-        })
-      ),
-      writeFile(join(testDir, '.archon', 'commands', 'empty-included-loop.md'), '  \n\t'),
-    ]);
-    const discovery = await discoverWorkflows(testDir, {
-      providers: providerRegistry,
-      loadDefaults: false,
-    });
-    expect(discovery.errors).toHaveLength(0);
-    const workflow = discovery.workflows.find(
-      item => item.workflow.name === 'empty-loop-parent'
-    )?.workflow;
-    expect(workflow).toBeDefined();
-    const store = createMockStore();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: ready(workflow!),
-        workflowRun: makeWorkflowRun('empty-included-loop-run'),
-      })
-    );
-
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-    const failures = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.filter(
-      (call: unknown[]) => (call[0] as Record<string, unknown>).event_type === 'node_failed'
-    );
-    expect(failures).toHaveLength(1);
-    expect((failures[0]?.[0] as { data: { error: string } }).data.error).toContain(
-      "command 'empty-included-loop' is empty"
     );
   });
 });

@@ -6,6 +6,7 @@ import {
   type NativeTool,
   systemPromptInputSchema,
   type SendQueryOptions,
+  userCredentialSchema,
 } from '../agent-provider';
 import { providerDiagnosticsSchema, providerModelListSchema } from '../information';
 import { providerCapabilitiesSchema } from '../capabilities';
@@ -16,7 +17,7 @@ import { credentialSpecSchema } from '../registration';
 import { providerStopReasonSchema, type ProviderStopReason } from '../result';
 import { skillDiscoverySchema } from '../skills';
 
-export const PROVIDER_PLUGIN_PROTOCOL = 4;
+export const PROVIDER_PLUGIN_PROTOCOL = 6;
 export { PLUGIN_MAX_MESSAGE_BYTES as PROVIDER_PLUGIN_MAX_MESSAGE_BYTES } from './rpc';
 
 export const providerPluginDescriptorSchema = z.object({
@@ -45,6 +46,8 @@ export const HOST_ONLY_REQUEST_KEYS = [
   'onAdmission',
   // Crosses the wire as `_archon/turn_message` notifications, one per text.
   'turnMessages',
+  // Called through `_archon/credential_rotated` requests from the plugin.
+  'onUserCredentialRotated',
 ] as const satisfies readonly (keyof SendQueryOptions)[];
 const configSchema = z.record(z.string(), z.json());
 export const nativeToolSpecSchema = z.object({
@@ -62,6 +65,7 @@ export const providerSessionRequestSchema = z.strictObject({
   outputFormat: z.object({ type: z.literal('json_schema'), schema: configSchema }).optional(),
   protectedEnvKeys: z.array(z.string()).readonly().optional(),
   userCredentialEnvKeys: z.array(z.string()).readonly().optional(),
+  userCredentials: z.array(userCredentialSchema).readonly().optional(),
   maxBudgetUsd: z.number().optional(),
   fallbackModel: z.string().optional(),
   forkSession: z.boolean().optional(),
@@ -140,6 +144,11 @@ export const toolCallRequestSchema = cancelNotificationSchema.extend({
   providerCallId: z.string().min(1).optional(),
 });
 export const toolCallResponseSchema = z.object({ text: z.string() });
+/** A delivered credential the plugin's provider rotated during `sessionId`'s turn. */
+export const credentialRotatedRequestSchema = cancelNotificationSchema.extend({
+  credential: userCredentialSchema,
+});
+export const credentialRotatedResponseSchema = z.object({});
 export const logNotificationSchema = z.object({
   level: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']),
   msg: z.string(),
@@ -165,8 +174,10 @@ export const resolveCredentialModelRequestSchema = checkCredentialRequestSchema
   });
 export const resolveCredentialModelResponseSchema = z.object({ model: z.string().optional() });
 
-export const diagnoseRequestSchema = z.object({
-  assistantConfig: configSchema.optional(),
+/** `model` is the model the host resolved for this provider, when it has one. */
+export const diagnoseRequestSchema = checkCredentialRequestSchema.pick({
+  model: true,
+  assistantConfig: true,
 });
 export const listModelsRequestSchema = z.object({});
 
@@ -193,6 +204,8 @@ export const providerPluginWireSchemas = {
   ProviderChunkNotification: chunkNotificationSchema,
   ProviderToolCallRequest: toolCallRequestSchema,
   ProviderToolCallResponse: toolCallResponseSchema,
+  ProviderCredentialRotatedRequest: credentialRotatedRequestSchema,
+  ProviderCredentialRotatedResponse: credentialRotatedResponseSchema,
   ProviderLogNotification: logNotificationSchema,
   ProviderCheckCredentialRequest: checkCredentialParamsSchema,
   ProviderCheckCredentialResponse: credentialStatusSchema,

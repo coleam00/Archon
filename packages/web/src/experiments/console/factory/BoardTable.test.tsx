@@ -163,3 +163,24 @@ test('an item with open asks shows its state label and one Needs you link in its
   expect(other?.querySelector('[data-needs-you-link]')).toBeNull();
   expect(other?.querySelector('[data-cell="state"] [data-chip]')).not.toBeNull();
 });
+
+test('an item whose run is stalled links to that run in its State cell, beside Running', () => {
+  const [base] = reads;
+  if (base === undefined) throw new Error('the fixture has no items');
+  const read = {
+    ...base,
+    standing: { ...base.standing, state: 'running' },
+    questions: [{ kind: 'stalled', ref: 'run-7:stream', run: { id: 'run-7' } }],
+  } as unknown as ItemRead;
+  const page = new Window().document;
+  page.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <BoardTable projectId="web" rows={[{ read, column: 'Build', columnOrder: 0 }]} earlier={[]} />
+    </MemoryRouter>
+  );
+  const cell = page.querySelector('[data-cell="state"]');
+  expect(cell?.querySelector('[data-chip]')?.textContent).toBe('Running');
+  const link = cell?.querySelector('[data-stalled-link]');
+  expect(link?.textContent).toContain('Stalled');
+  expect(link?.getAttribute('href')).toBe('/console/p/web/r/run-7');
+});

@@ -33,12 +33,13 @@ afterEach(async () => {
   if (saved.app === undefined) delete process.env.SLACK_APP_TOKEN;
   else process.env.SLACK_APP_TOKEN = saved.app;
 });
-async function started(): Promise<void> {
+async function started(runId = 'run', triggerMessageId = '1'): Promise<void> {
   await plugin.onRunEvent({
     type: 'workflow_started',
-    runId: 'run',
+    runId,
     workflowName: 'assist',
     conversationId: 'C1:1',
+    triggerMessageId,
   });
 }
 async function approval(): Promise<void> {
@@ -149,6 +150,41 @@ test('approval renders host-supplied decisions and exact gate identity', async (
   expect(rendered()).toContain('workflow resumed');
   expect(rendered()).toContain('Ship?');
 });
+test('a long prompt is cut so the settled card keeps the refusal reason within Slack limits', async () => {
+  await started();
+  const prompt = 'x'.repeat(2830);
+  await plugin.onRunEvent({
+    type: 'approval_pending',
+    runId: 'run',
+    nodeId: 'review',
+    pauseId: 'pause',
+    message: prompt,
+    decisions: [{ id: 'ship', label: 'Ship it' }],
+  });
+  const reason =
+    "Item 'issue-6824' is held by run 3f2b1c9e-7a4d-4c1e-9b2a-5d6e7f8a9b0c of workflow 'archon-fix-github-issue'.";
+  runAction.mockResolvedValueOnce({
+    status: 'done',
+    result: {
+      kind: 'approved',
+      type: 'approval_gate',
+      resumed: false,
+      refusal: { kind: 'item_held', message: reason },
+    },
+  });
+  await click(
+    'respond:0',
+    JSON.stringify({ runId: 'run', nodeId: 'review', pauseId: 'pause', decision: 'ship' })
+  );
+  const settled = slack.updates.at(-1);
+  expect(JSON.stringify(settled)).toContain(reason);
+  const sections = (settled && 'blocks' in settled ? (settled.blocks ?? []) : []).flatMap(block =>
+    block.type === 'section' && 'text' in block && block.text ? [block.text.text] : []
+  );
+  expect(sections.length).toBeGreaterThan(0);
+  for (const text of sections) expect(text.length).toBeLessThanOrEqual(3000);
+});
+
 test('legacy action IDs with colon-containing node IDs remain usable', async () => {
   await started();
   await click('approve:run:parent:review');
@@ -166,7 +202,7 @@ test('invalid button values never dispatch an action', async () => {
   expect(runAction).not.toHaveBeenCalled();
 });
 for (const status of ['completed', 'failed', 'cancelled'] as const) {
-  test(`${status} removes controls, closes approvals, shows final facts and clears trigger`, async () => {
+  test(`${status} removes controls, closes approvals, shows final facts and marks its trigger`, async () => {
     await started();
     await approval();
     await plugin.onRunEvent({
@@ -188,13 +224,39 @@ for (const status of ['completed', 'failed', 'cancelled'] as const) {
     expect(rendered()).toContain('Authored outcome');
     expect(rendered()).toContain('0.0234');
     expect(JSON.stringify(slack.updates.slice(-2))).not.toContain('cancel:run');
-    expect(adapter.getTriggeringMessage('C1:1')).toBeUndefined();
     expect(slack.removed[0]?.name).toBe('arrows_counterclockwise');
     if (status === 'completed')
       expect(slack.added.map(reaction => reaction.name)).toContain('white_check_mark');
     expect(slack.added.map(reaction => reaction.name)).toContain('x');
   });
 }
+// One thread, two runs from two messages: each run's reactions mark the message that started
+// it, and a resumed run keeps its first trigger.
+test('each run marks the message that started it', async () => {
+  await started('run-1', '10');
+  await started('run-2', '20');
+  await plugin.onRunEvent({
+    type: 'workflow_started',
+    runId: 'run-1',
+    workflowName: 'assist',
+    conversationId: 'C1:1',
+  });
+  await plugin.onRunEvent({ type: 'terminal', runId: 'run-1', status: 'completed' });
+  await plugin.onRunEvent({ type: 'terminal', runId: 'run-2', status: 'failed', error: 'no' });
+  const marks = (list: { name: string; timestamp?: string }[]) =>
+    list.map(reaction => `${reaction.timestamp}:${reaction.name}`);
+  expect(marks(slack.added)).toEqual([
+    '10:arrows_counterclockwise',
+    '20:arrows_counterclockwise',
+    '10:arrows_counterclockwise',
+    '10:white_check_mark',
+    '20:x',
+  ]);
+  expect(marks(slack.removed)).toEqual([
+    '10:arrows_counterclockwise',
+    '20:arrows_counterclockwise',
+  ]);
+});
 test('event rendering preserves emission order through a slow initial post', async () => {
   let release = (): void => {};
   slack.postBarrier = new Promise<void>(resolve => {
@@ -374,8 +436,18 @@ test('gate notes retain resume and rejection distinctions', () => {
     { kind: 'approved', type: 'interactive_loop', resumed: true },
     { kind: 'approved', type: 'approval_gate', resumed: false },
     { kind: 'approved', type: 'approval_gate', resumed: false, waitingForCapacity: true },
-    { kind: 'answered', resumed: false, waitingForCapacity: true },
+    {
+      kind: 'answered',
+      resumed: false,
+      waitingForCapacity: true,
+      refusal: { kind: 'resource_busy', message: 'busy' },
+    },
     { kind: 'resumed', resumed: false },
+    {
+      kind: 'resumed',
+      resumed: false,
+      refusal: { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+    },
     {
       kind: 'rejected',
       cancelled: false,
@@ -426,6 +498,7 @@ test('gate notes retain resume and rejection distinctions', () => {
     expect.stringContaining('waiting for capacity'),
     expect.stringContaining('waiting for capacity'),
     expect.stringContaining('resume was not accepted'),
+    "not resumed: Item 'issue-7' is held by run holder.",
     expect.stringContaining('waiting for capacity'),
     'cancelled — max reject attempts reached',
     'cancelled — warning: Container reclaim failed.',

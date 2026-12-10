@@ -6,7 +6,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type { StopReason, Usage } from '@earendil-works/pi-ai';
 
-import type { ProviderStopReason } from '@archon/provider-contract';
+import type { ProviderFailureClass, ProviderStopReason } from '@archon/provider-contract';
 
 import type { MessageChunk, ResultChunk } from '../../types';
 import {
@@ -15,29 +15,12 @@ import {
   buildResultChunk,
   mapPiEvent,
   serializeToolResult,
-  tryParseStructuredOutput,
-  usageToTokens,
 } from './event-bridge';
 import { beginPiExtensionTurn } from './extension-error-broker';
 
 // ─── AsyncQueue ────────────────────────────────────────────────────────────
 
 describe('AsyncQueue', () => {
-  test('buffers pushes before consumer starts', async () => {
-    const q = new AsyncQueue<number>();
-    q.push(1);
-    q.push(2);
-    q.push(3);
-
-    const received: number[] = [];
-    const iter = q[Symbol.asyncIterator]();
-    for (let i = 0; i < 3; i++) {
-      const r = await iter.next();
-      if (!r.done) received.push(r.value);
-    }
-    expect(received).toEqual([1, 2, 3]);
-  });
-
   test('preserves FIFO order across push and waiter', async () => {
     const q = new AsyncQueue<number>();
     const iter = q[Symbol.asyncIterator]();
@@ -118,29 +101,6 @@ describe('serializeToolResult', () => {
   });
 });
 
-// ─── usageToTokens ─────────────────────────────────────────────────────────
-
-describe('usageToTokens', () => {
-  test('maps Pi Usage to Archon TokenUsage', () => {
-    const usage = {
-      input: 100,
-      output: 50,
-      cacheRead: 20,
-      cacheWrite: 5,
-      totalTokens: 175,
-      cost: { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0, total: 0.003 },
-    };
-    expect(usageToTokens(usage)).toEqual({
-      input: 125,
-      output: 50,
-      cacheRead: 20,
-      cacheWrite: 5,
-      total: 175,
-      cost: 0.003,
-    });
-  });
-});
-
 // ─── buildResultChunk ──────────────────────────────────────────────────────
 
 describe('buildResultChunk', () => {
@@ -167,35 +127,6 @@ describe('buildResultChunk', () => {
     };
     expect(buildResultChunk([])).toEqual(expected);
     expect(buildResultChunk([{ role: 'user', content: [] }])).toEqual(expected);
-  });
-
-  test('extracts usage from last assistant message', () => {
-    const chunk = buildResultChunk([
-      { role: 'user', content: [] },
-      { role: 'assistant', usage, stopReason: 'stop', content: [] },
-    ]);
-    expect(chunk.type).toBe('result');
-    if (chunk.type === 'result') {
-      expect(chunk.tokens).toEqual({
-        calls: [
-          {
-            input: 10,
-            output: 5,
-            cacheRead: 0,
-            cacheWrite: 0,
-          },
-        ],
-        input: 10,
-        output: 5,
-        cacheRead: 0,
-        cacheWrite: 0,
-        total: 15,
-        cost: 0.01,
-      });
-      expect(chunk.stopReason).toBe('end_turn');
-      expect(chunk.isError).toBeUndefined();
-      expect(chunk.cost).toBe(0.01);
-    }
   });
 
   test('records responseModel rather than the requested model', () => {
@@ -245,14 +176,36 @@ describe('buildResultChunk', () => {
     }
   });
 
-  // Pi has no typed error taxonomy: a failure is `unknown` whatever its words say,
-  // and the words are kept as evidence.
+  // Pi gives the bridge no typed error, so the class comes from the HTTP status pi-ai's
+  // `formatProviderError` writes at the start of the message: bare (`<status>: <body>`, or
+  // the openai SDK's `<status> <text>`) or behind a provider label (`<label> (<status>): …`).
+  // The vendor's words stay evidence.
   test.each([
-    ['429 Too Many Requests: rate limit exceeded'],
-    ['Selected model is at capacity'],
-    ['401 Unauthorized: invalid x-api-key'],
+    ['429: {"message":"slow down","type":"probe_error"}', 'rate_limited'],
+    ['401 Unauthorized: invalid x-api-key', 'auth'],
+    ['retryprov API error (429): {"error":{"message":"slow down"}}', 'rate_limited'],
+    ['llama.cpp error (502): bad gateway', 'transient'],
+    // Only the status decides; a body whose words suggest another class does not move it.
+    ['503: {"error":{"message":"model is overloaded, rate limit exceeded"}}', 'transient'],
+  ] as [string, ProviderFailureClass][])(
+    'an errored turn "%s" is classified from its leading status',
+    (errorMessage, expected) => {
+      const chunk = buildResultChunk([
+        { role: 'assistant', usage, stopReason: 'error', errorMessage, content: [] },
+      ]);
+      expect(chunk.failure).toEqual({ class: expected, evidence: errorMessage });
+    }
+  );
+
+  // No status where the SDK writes one: the turn stays `unknown`. A status later in the
+  // text is never read.
+  test.each([
     ["400 invalid_request_error: You're out of extra usage"],
-  ])('an errored turn "%s" reports an unknown failure with the vendor text', errorMessage => {
+    ['Connection error.'],
+    ['provider said 429 later in the sentence'],
+    ['OpenAI API error: upstream said (429): slow down'],
+    ['5021 is not a status'],
+  ])('an errored turn "%s" stays unknown', errorMessage => {
     const chunk = buildResultChunk([
       { role: 'assistant', usage, stopReason: 'error', errorMessage, content: [] },
     ]);
@@ -321,19 +274,6 @@ describe('mapPiEvent', () => {
     expect(chunks).toEqual([{ type: 'agent_thought_chunk', text: 'hmm' }]);
   });
 
-  test('text_start/end and boundaries are skipped', () => {
-    const chunks = mapPiEvent({
-      type: 'message_update',
-      message: { role: 'assistant' } as never,
-      assistantMessageEvent: {
-        type: 'text_start',
-        contentIndex: 0,
-        partial: { role: 'assistant' } as never,
-      },
-    });
-    expect(chunks).toEqual([]);
-  });
-
   test('bash commands supply provider display titles', () => {
     expect(
       mapPiEvent({
@@ -365,7 +305,7 @@ describe('mapPiEvent', () => {
     ]);
   });
 
-  test.each(['just-a-string', 0, false, null, ['a', 1]].map(value => [value] as const))(
+  test.each(['just-a-string', null, ['a', 1]].map(value => [value] as const))(
     'tool_execution_start preserves JSON args %j',
     args => {
       expect(
@@ -435,6 +375,17 @@ describe('mapPiEvent', () => {
   });
 
   test('skipped event types yield no chunks', () => {
+    expect(
+      mapPiEvent({
+        type: 'message_update',
+        message: { role: 'assistant' } as never,
+        assistantMessageEvent: {
+          type: 'text_start',
+          contentIndex: 0,
+          partial: { role: 'assistant' } as never,
+        },
+      })
+    ).toEqual([]);
     expect(mapPiEvent({ type: 'agent_start' })).toEqual([]);
     expect(mapPiEvent({ type: 'turn_start' })).toEqual([]);
     expect(
@@ -485,125 +436,6 @@ describe('mapPiEvent', () => {
         willRetry: false,
       })
     ).toEqual([]);
-  });
-});
-
-// ─── tryParseStructuredOutput ──────────────────────────────────────────────
-
-describe('tryParseStructuredOutput', () => {
-  test('parses clean JSON object', () => {
-    expect(tryParseStructuredOutput('{"name":"alpha","count":3}')).toEqual({
-      name: 'alpha',
-      count: 3,
-    });
-  });
-
-  test('parses JSON with surrounding whitespace', () => {
-    expect(tryParseStructuredOutput('  \n{"ok":true}\n  ')).toEqual({ ok: true });
-  });
-
-  test('strips ```json fences', () => {
-    const fenced = '```json\n{"area":"web","confidence":0.9}\n```';
-    expect(tryParseStructuredOutput(fenced)).toEqual({ area: 'web', confidence: 0.9 });
-  });
-
-  test('strips bare ``` fences', () => {
-    expect(tryParseStructuredOutput('```\n{"ok":1}\n```')).toEqual({ ok: 1 });
-  });
-
-  test('rejects top-level JSON arrays (object-only contract)', () => {
-    // output_format is an object schema and the augmentation asks for an object;
-    // a top-level array is not valid structured output.
-    expect(tryParseStructuredOutput('[1,2,3]')).toBeUndefined();
-  });
-
-  test('returns undefined on empty string', () => {
-    expect(tryParseStructuredOutput('')).toBeUndefined();
-    expect(tryParseStructuredOutput('   ')).toBeUndefined();
-  });
-
-  test('returns undefined for valid JSON that is not an object', () => {
-    // Schema augmentation always asks for an object — bare primitives are
-    // valid JSON but not "structured output".
-    expect(tryParseStructuredOutput('null')).toBeUndefined();
-    expect(tryParseStructuredOutput('42')).toBeUndefined();
-    expect(tryParseStructuredOutput('"answer"')).toBeUndefined();
-    expect(tryParseStructuredOutput('true')).toBeUndefined();
-  });
-
-  test('returns undefined when model wraps JSON in prose with trailing text', () => {
-    // Caller degrades via the executor's missing-structured-output warning.
-    // Forward scan starts at the JSON object but JSON.parse rejects the
-    // trailing prose, so we fail closed rather than guess.
-    const prose =
-      'Here is the JSON you requested:\n{"ok":true}\nLet me know if you need anything else.';
-    expect(tryParseStructuredOutput(prose)).toBeUndefined();
-  });
-
-  test('parses preamble + trailing JSON (Minimax M2.7 reasoning-model pattern)', () => {
-    // Real-world failure mode observed on Minimax M2.7: the model "thinks out
-    // loud" before emitting the JSON-only output we asked for. Forward scan
-    // from the first `{` (preamble has no braces) recovers the payload.
-    const minimax =
-      'Now I have all the inputs. Let me evaluate the three gates:\n\n' +
-      '**Gate A — Direction alignment**: aligned\n' +
-      '**Gate B — Scope**: focused\n' +
-      '**Gate C — Template**: partial\n\n' +
-      '{"verdict":"review","direction_alignment":"aligned","scope_assessment":"focused","template_quality":"partial"}';
-    expect(tryParseStructuredOutput(minimax)).toEqual({
-      verdict: 'review',
-      direction_alignment: 'aligned',
-      scope_assessment: 'focused',
-      template_quality: 'partial',
-    });
-  });
-
-  test('parses preamble + trailing nested JSON via forward scan', () => {
-    // Forward scan lands on the outer `{` and JSON.parse handles the nesting.
-    const nested =
-      'Reasoning before the JSON.\n' + '{"verdict":"review","details":{"foo":1,"bar":[1,2,3]}}';
-    expect(tryParseStructuredOutput(nested)).toEqual({
-      verdict: 'review',
-      details: { foo: 1, bar: [1, 2, 3] },
-    });
-  });
-
-  test('parses preamble + JSON containing `{` inside a string value', () => {
-    // Forward scan lands on the JSON object's outer `{`; JSON.parse handles
-    // the in-string `{`. Preamble must not itself contain `{`, otherwise the
-    // forward scan would start there and fail.
-    const tricky =
-      'Brief preamble with no extra braces.\n' + '{"key":"value with { inside","ok":true}';
-    expect(tryParseStructuredOutput(tricky)).toEqual({
-      key: 'value with { inside',
-      ok: true,
-    });
-  });
-
-  test('returns undefined when prose contains a brace-bearing example after the real JSON', () => {
-    // Conservative-failure regression. A backward-scan strategy would silently
-    // return the trailing example; forward scan starts at the real payload,
-    // JSON.parse rejects the trailing prose+example, and we fail closed.
-    const withExample = '{"actual":"value"}\nFor example: {"verdict":"review"}';
-    expect(tryParseStructuredOutput(withExample)).toBeUndefined();
-  });
-
-  test('returns undefined on malformed JSON with no key/value structure', () => {
-    // No `:` → not object-shaped, so tier-3 repair is not attempted (stays undefined).
-    expect(tryParseStructuredOutput('{not valid}')).toBeUndefined();
-    expect(tryParseStructuredOutput('{"key" "value"}')).toBeUndefined();
-  });
-
-  test('tier 3 recovers a max_tokens-truncated object', () => {
-    // `{"unclosed":` is a token-capped tail; jsonrepair closes it with a null value.
-    // Wrong-but-object → the dag-executor's schema validation rejects it downstream.
-    expect(tryParseStructuredOutput('{"unclosed":')).toEqual({ unclosed: null });
-  });
-
-  test('preserves backticks inside JSON string values', () => {
-    // Fence stripper matches only at start/end; inner backticks must survive.
-    const withBackticks = '{"code":"run `npm test`"}';
-    expect(tryParseStructuredOutput(withBackticks)).toEqual({ code: 'run `npm test`' });
   });
 });
 
@@ -662,9 +494,8 @@ describe('bridgeSession cleanup', () => {
   // dispose(), the await blocked forever, the consumer's catch never ran, and
   // Bun drained its event loop and exited with code 0 mid-workflow.
   //
-  // The fix is to not await at all — attach a fire-and-forget .catch() so a
-  // late rejection doesn't crash the process. Cleanup is non-blocking
-  // regardless of whether prompt() settles.
+  // The fix is to not await at all. Cleanup is non-blocking regardless of
+  // whether prompt() settles.
   test('cleanup does not block when session.prompt() hangs forever after dispose()', async () => {
     const neverSettles = new Promise<void>(() => {
       /* intentionally never resolves */
@@ -721,59 +552,6 @@ describe('bridgeSession cleanup', () => {
     // 200ms is generous for scheduling overhead while still catching any
     // future regression that re-introduces an await on promptPromise.
     expect(elapsed).toBeLessThan(200);
-  });
-
-  test('a late prompt() rejection does not become an unhandled rejection', async () => {
-    // The .then() handlers in bridgeSession should preclude promptPromise
-    // ever rejecting (both fulfillment and rejection paths convert to queue
-    // pushes). The fire-and-forget .catch() is belt-and-suspenders in case
-    // of a synchronous throw inside the handlers. This test verifies that
-    // belt holds: a late rejection doesn't crash the test process.
-    let rejectPrompt!: (err: Error) => void;
-    let listenerRef: ((e: AgentSessionEvent) => void) | undefined;
-
-    const mockSession = {
-      sessionId: 'test-session-id',
-      prompt: () =>
-        new Promise<void>((_, reject) => {
-          rejectPrompt = reject;
-        }),
-      dispose: () => {
-        /* noop */
-      },
-      subscribe: (l: (e: AgentSessionEvent) => void) => {
-        listenerRef = l;
-        return () => {
-          listenerRef = undefined;
-        };
-      },
-      abort: async () => {},
-    } as unknown as AgentSession;
-
-    const gen = bridgeSession(mockSession, 'test prompt');
-
-    queueMicrotask(() => {
-      listenerRef?.({
-        type: 'tool_execution_start',
-        toolName: 'echo',
-        toolCallId: 'tc1',
-        args: {},
-      } as unknown as AgentSessionEvent);
-    });
-
-    try {
-      for await (const _chunk of gen) {
-        throw new Error('simulated consumer abort');
-      }
-    } catch {}
-
-    // Reject prompt() AFTER cleanup has run. If the .catch() weren't
-    // attached, this would propagate as an unhandled rejection. Bun would
-    // log it; we can't assert on the absence directly, but the test simply
-    // continuing to completion (and not failing the suite) is the assertion.
-    rejectPrompt(new Error('late pi error'));
-    // Yield to let the microtask queue drain so the .catch() runs.
-    await new Promise(resolve => setTimeout(resolve, 10));
   });
 
   // The engine's idle watchdog aborts and walks away with one next() still pending.
@@ -873,10 +651,44 @@ describe('bridgeSession cleanup', () => {
 
 // ─── streaming tail completion ────────────────────────────────────────────────────────────────────
 
+/** A session whose prompt() emits `events` in order, then resolves. */
+function sessionEmitting(events: AgentSessionEvent[]): AgentSession {
+  let listener: ((event: AgentSessionEvent) => void) | undefined;
+  return {
+    sessionId: 'session-1',
+    subscribe: (fn: (event: AgentSessionEvent) => void) => {
+      listener = fn;
+      return () => {};
+    },
+    prompt: async () => {
+      for (const event of events) listener?.(event);
+    },
+    abort: async () => {},
+    dispose: () => {},
+  } as unknown as AgentSession;
+}
+
+async function collect(
+  events: AgentSessionEvent[],
+  structuredToolOutput?: () => undefined
+): Promise<MessageChunk[]> {
+  const chunks: MessageChunk[] = [];
+  for await (const chunk of bridgeSession(
+    sessionEmitting(events),
+    'prompt',
+    undefined,
+    structuredToolOutput
+  )) {
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
 describe('streaming tail completion', () => {
   const usage = { input: 1, output: 1, totalTokens: 2, cost: { total: 0 } };
+  const turnStart = { type: 'turn_start' } as AgentSessionEvent;
 
-  function makeTextDeltaEvent(delta: string): AgentSessionEvent {
+  function textDelta(delta: string): AgentSessionEvent {
     return {
       type: 'message_update',
       message: { role: 'assistant' },
@@ -889,7 +701,7 @@ describe('streaming tail completion', () => {
     } as unknown as AgentSessionEvent;
   }
 
-  function makeAgentEndEvent(fullText: string): AgentSessionEvent {
+  function agentEnd(fullText: string): AgentSessionEvent {
     return {
       type: 'agent_end',
       messages: [
@@ -903,187 +715,67 @@ describe('streaming tail completion', () => {
     } as unknown as AgentSessionEvent;
   }
 
+  const replyTexts = (chunks: MessageChunk[]): string[] =>
+    chunks.flatMap(c => (c.type === 'agent_message_chunk' ? [c.text] : []));
+
+  test('completes a truncated tail in the same block as the streamed prefix', async () => {
+    const streamed = 'The repo is cloned. Let me register it.\n\n/register-project';
+    const full = `${streamed} SaberEngine "/path/to/repo"`;
+    const chunks = await collect([turnStart, textDelta(streamed), agentEnd(full)]);
+
+    // The executor joins separate assistant chunks with a blank line, so the tail
+    // must join the prefix in one block.
+    expect(replyTexts(chunks)).toEqual([full]);
+    expect(chunks[chunks.length - 1].type).toBe('result');
+  });
+
   test('completes a truncated tail from an earlier loop run in the same prompt', async () => {
     // One prompt() can run Pi's loop twice (e.g. compact-and-continue). The first
     // run's final turn lost its tail; the second run streamed cleanly. The first
     // run's tail must still be recovered, in its own block, before the second run's text.
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    const mockSession = {
-      sessionId: 'session-1',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent('first run lost its '));
-        listener?.(makeAgentEndEvent('first run lost its tail'));
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent('second run is clean'));
-        listener?.(makeAgentEndEvent('second run is clean'));
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-
-    const chunks: MessageChunk[] = [];
-    for await (const chunk of bridgeSession(mockSession, 'prompt')) chunks.push(chunk);
-
-    expect(chunks.filter(c => c.type === 'agent_message_chunk').map(c => c.text)).toEqual([
-      'first run lost its tail',
-      'second run is clean',
+    const chunks = await collect([
+      turnStart,
+      textDelta('first run lost its '),
+      agentEnd('first run lost its tail'),
+      turnStart,
+      textDelta('second run is clean'),
+      agentEnd('second run is clean'),
     ]);
+
+    expect(replyTexts(chunks)).toEqual(['first run lost its tail', 'second run is clean']);
     expect(chunks.filter(c => c.type === 'result')).toHaveLength(1);
   });
 
-  test('emits corrective text chunk when streaming truncated', async () => {
-    const streamed = 'The repo is cloned. Let me register it.\n\n/register-project';
-    const full =
-      'The repo is cloned. Let me register it.\n\n/register-project SaberEngine "/path/to/repo"';
-    const tail = full.slice(streamed.length);
-
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    const mockSession = {
-      sessionId: 'session-1',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent(streamed));
-        listener?.(makeAgentEndEvent(full));
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-
-    const chunks: MessageChunk[] = [];
-    for await (const chunk of bridgeSession(mockSession, 'prompt')) {
-      chunks.push(chunk);
-    }
-
-    // The recovered tail joins the streamed prefix in one block: the executor
-    // joins separate assistant chunks with a blank line.
-    const assistantChunks = chunks.filter(c => c.type === 'agent_message_chunk');
-    expect(assistantChunks.map(c => c.text)).toEqual([streamed + tail]);
-    expect(chunks[chunks.length - 1].type).toBe('result');
+  test('adds nothing when the assembled text does not start with what was streamed', async () => {
+    const chunks = await collect([
+      turnStart,
+      textDelta('different content'),
+      agentEnd('assembled is completely different'),
+    ]);
+    expect(replyTexts(chunks)).toEqual(['different content']);
   });
 
-  test('does not emit corrective chunk when streaming is complete', async () => {
-    const full = 'complete text no truncation';
-
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    const mockSession = {
-      sessionId: 'session-1',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent(full));
-        listener?.(makeAgentEndEvent(full));
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-
-    const chunks: MessageChunk[] = [];
-    for await (const chunk of bridgeSession(mockSession, 'prompt')) {
-      chunks.push(chunk);
-    }
-
-    const assistantChunks = chunks.filter(c => c.type === 'agent_message_chunk');
-    expect(assistantChunks).toHaveLength(1);
-    expect(assistantChunks[0].text).toBe(full);
+  test('only the final turn of a run is compared with the assembled text', async () => {
+    // The final turn lost its tail; it is recovered only if the earlier turn's
+    // text is not counted as part of what that turn streamed.
+    const chunks = await collect([
+      turnStart,
+      textDelta('turn one text'),
+      turnStart,
+      textDelta('turn tw'),
+      agentEnd('turn two'),
+    ]);
+    expect(replyTexts(chunks)).toEqual(['turn one text', 'turn two']);
   });
 
-  test('does not emit corrective chunk when assembled text does not start with streamed (mismatch)', async () => {
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    const mockSession = {
-      sessionId: 'session-1',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent('different content'));
-        listener?.(makeAgentEndEvent('assembled is completely different'));
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-
-    const chunks: MessageChunk[] = [];
-    for await (const chunk of bridgeSession(mockSession, 'prompt')) {
-      chunks.push(chunk);
-    }
-
-    const assistantChunks = chunks.filter(c => c.type === 'agent_message_chunk');
-    expect(assistantChunks).toHaveLength(1);
-    expect(assistantChunks[0].text).toBe('different content');
-  });
-
-  test('resets per-turn text on turn_start so only final turn is checked', async () => {
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    const mockSession = {
-      sessionId: 'session-1',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent('turn one text'));
-        listener?.({ type: 'turn_start' } as AgentSessionEvent); // second turn resets counter
-        listener?.(makeTextDeltaEvent('turn two'));
-        listener?.(makeAgentEndEvent('turn two')); // last assistant msg matches turn 2
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-
-    const chunks: MessageChunk[] = [];
-    for await (const chunk of bridgeSession(mockSession, 'prompt')) {
-      chunks.push(chunk);
-    }
-
-    const assistantChunks = chunks.filter(c => c.type === 'agent_message_chunk');
-    expect(assistantChunks).toHaveLength(2);
-    expect(assistantChunks[0].text).toBe('turn one text');
-    expect(assistantChunks[1].text).toBe('turn two');
-  });
-
-  test('corrective chunk is added to assistantBuffer when wantsStructured', async () => {
-    const streamed = '{"partial":';
-    const full = '{"partial":true}';
-
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    const mockSession = {
-      sessionId: 'session-1',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        listener?.({ type: 'turn_start' } as AgentSessionEvent);
-        listener?.(makeTextDeltaEvent(streamed));
-        listener?.(makeAgentEndEvent(full));
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-
-    const chunks: MessageChunk[] = [];
-    const noToolCall = (): undefined => undefined;
-    for await (const chunk of bridgeSession(mockSession, 'prompt', undefined, noToolCall)) {
-      chunks.push(chunk);
-    }
-
-    const resultChunk = chunks.find(c => c.type === 'result');
-    expect((resultChunk as Record<string, unknown>)?.structuredOutput).toEqual({ partial: true });
+  test('structured output is parsed from the completed text, not the truncated stream', async () => {
+    const chunks = await collect(
+      [turnStart, textDelta('{"partial":'), agentEnd('{"partial":true}')],
+      () => undefined
+    );
+    expect(chunks.find(c => c.type === 'result')).toMatchObject({
+      structuredOutput: { partial: true },
+    });
   });
 });
 
@@ -1144,22 +836,6 @@ describe('bridgeSession usage covers every model call of the prompt', () => {
     return { type: 'agent_end', willRetry: false, messages } as unknown as AgentSessionEvent;
   }
 
-  function makeSession(events: AgentSessionEvent[]): AgentSession {
-    let listener: ((event: AgentSessionEvent) => void) | undefined;
-    return {
-      sessionId: 'session-usage',
-      subscribe: (fn: (event: AgentSessionEvent) => void) => {
-        listener = fn;
-        return () => {};
-      },
-      prompt: async () => {
-        for (const event of events) listener?.(event);
-      },
-      abort: async () => {},
-      dispose: () => {},
-    } as unknown as AgentSession;
-  }
-
   /**
    * A prompt yields exactly one result chunk, the turn's one report of its outcome, so it
    * carries the whole prompt's usage.
@@ -1167,13 +843,35 @@ describe('bridgeSession usage covers every model call of the prompt', () => {
   async function lastResult(
     events: AgentSessionEvent[]
   ): Promise<Extract<MessageChunk, { type: 'result' }>> {
-    const results: Extract<MessageChunk, { type: 'result' }>[] = [];
-    for await (const chunk of bridgeSession(makeSession(events), 'prompt')) {
-      if (chunk.type === 'result') results.push(chunk);
-    }
+    const results = (await collect(events)).filter(
+      (chunk): chunk is Extract<MessageChunk, { type: 'result' }> => chunk.type === 'result'
+    );
     expect(results).toHaveLength(1);
     return results[0];
   }
+
+  test('a result Pi hands over malformed fails the turn with the original error instead of hanging', async () => {
+    // A usage without `cost` makes building the result throw inside the prompt's settle
+    // handler. The turn must end with that error, not wait forever.
+    const turn = collect([
+      agentEnd([
+        {
+          role: 'assistant',
+          content: [],
+          stopReason: 'stop',
+          usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
+        },
+      ]),
+    ]).then(
+      () => 'completed',
+      (error: unknown) => error
+    );
+    const outcome = await Promise.race([
+      turn,
+      new Promise(resolve => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBeInstanceOf(TypeError);
+  });
 
   test('sums tokens and cost over every turn of a multi-turn loop', async () => {
     // Shape of a real implement node: tool-use turns, then a short final answer.

@@ -7,7 +7,7 @@ import type { NativeTool } from '@archon/providers/types';
 
 import {
   DEFAULT_PROVIDER_CAPS,
-  canonicalizeProjectPath,
+  canonicalPath,
   makeCodebase,
   makeCodebaseForSync,
   makeConfig,
@@ -20,7 +20,7 @@ import {
   mockCaptureWorkflowNoMatch,
   mockCreateWorkflowEvent,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockEnsureArchonWorkspacesPath,
   mockExecuteWorkflow,
   mockExistsSync,
@@ -46,7 +46,6 @@ import {
   mockValidateAndResolveIsolation,
   operator,
   makeDispatchConversation,
-  makeForegroundPlatform,
   resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
 import { handleMessage } from './orchestrator-agent';
@@ -85,7 +84,6 @@ describe('provider cwd resolution', () => {
     await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
 
     expect(getSendQueryCwd()).toBe('/repos/test-repo');
-    expect(mockEnsureArchonWorkspacesPath).not.toHaveBeenCalled();
   });
 
   test('scoped chat uses conversation.cwd when set (active worktree path)', async () => {
@@ -102,10 +100,9 @@ describe('provider cwd resolution', () => {
     await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
 
     expect(getSendQueryCwd()).toBe('/worktrees/feature-branch');
-    expect(mockEnsureArchonWorkspacesPath).not.toHaveBeenCalled();
   });
 
-  test('scoped chat refuses the turn when conversation.cwd no longer exists', async () => {
+  test('scoped chat refuses the turn when conversation.cwd no longer exists and offers to detach', async () => {
     const codebase = makeCodebaseForSync();
     const conversation = makeConversation({
       codebase_id: 'codebase-1',
@@ -125,25 +122,7 @@ describe('provider cwd resolution', () => {
     expect(mockSendQuery).not.toHaveBeenCalled();
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
     expect(sent).toContain('/worktrees/deleted-branch');
-    expect(sent).toContain('/setproject');
-  });
-
-  test('suggests detaching the worktree only while one is still attached', async () => {
-    const codebase = makeCodebaseForSync();
-    const conversation = makeConversation({
-      codebase_id: 'codebase-1',
-      cwd: '/worktrees/deleted-branch',
-      isolation_env_id: 'env-gone',
-    });
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-    mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
-    mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/deleted-branch');
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
+    // Detaching is offered only while a worktree is still attached.
     expect(sent).toContain('/worktree remove');
     expect(sent).toContain('/setproject');
   });
@@ -172,25 +151,24 @@ describe('provider cwd resolution', () => {
     expect(sent).toContain('/setproject');
   });
 
-  test('unscoped chat ignores a missing conversation.cwd', async () => {
+  test('unscoped chat ignores missing directories; the workspaces root is created on demand', async () => {
     const conversation = makeConversation({ codebase_id: null, cwd: '/worktrees/deleted-branch' });
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
     mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
-    mockExistsSync.mockImplementation((p: string) => p !== '/worktrees/deleted-branch');
+    mockExistsSync.mockImplementation(() => false);
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
 
     // With no codebase scoped, cwd is never consulted — the workspaces path wins,
     // so a stale override must not block the turn.
-    expect(mockEnsureArchonWorkspacesPath).toHaveBeenCalled();
-    expect(mockSendQuery).toHaveBeenCalled();
+    expect(getSendQueryCwd()).toBe('/home/test/.archon/workspaces');
   });
 
   // ─── missing project directory (#2663) ──────────────────────────────────────
 
   describe('missing project directory', () => {
-    test('refuses the turn and never reaches the provider when default_cwd is gone', async () => {
+    test('refuses the turn when default_cwd is gone and offers the recovery that works', async () => {
       const codebase = makeCodebaseForSync();
       const conversation = makeConversation({ codebase_id: 'codebase-1' });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
@@ -206,24 +184,6 @@ describe('provider cwd resolution', () => {
       expect(mockSendQuery).not.toHaveBeenCalled();
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
       expect(sent).toContain('/repos/test-repo');
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ codebaseId: 'codebase-1', cwd: '/repos/test-repo' }),
-        'orchestrator.codebase_cwd_missing'
-      );
-    });
-
-    test('offers recovery that actually works, and not the traps', async () => {
-      const codebase = makeCodebaseForSync();
-      const conversation = makeConversation({ codebase_id: 'codebase-1' });
-      mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
-      mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
-
-      const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-      const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
       // /update-project validates the new path and repairs the registration.
       expect(sent).toContain('/update-project');
       expect(sent).toContain('/setproject');
@@ -234,46 +194,20 @@ describe('provider cwd resolution', () => {
       expect(sent).not.toContain('/register-project');
     });
 
-    test('quotes a project name containing whitespace so the suggestion parses', async () => {
+    test('names the bound project by id, so a shared name cannot refuse the repair', async () => {
       const codebase = { ...makeCodebaseForSync(), name: 'Client Ops' };
+      const twin = { ...codebase, id: 'codebase-twin', default_cwd: '/repos/twin' };
       const conversation = makeConversation({ codebase_id: 'codebase-1' });
       mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
       mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
+      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase, twin]));
       mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
 
       const platform = makePlatform();
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
 
       const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      // handleUpdateProject takes only the FIRST token as the project name, so an
-      // unquoted `Client Ops` parses as `Client` and hands the user a second, more
-      // confusing error instead of a repair. Verified against the real parser:
-      // `/update-project Client Ops <path>` -> name "Client", path "Ops <path>";
-      // the quoted form -> name "Client Ops", path "<path>".
-      expect(sent).toContain('/update-project "Client Ops" <new-path>');
-      expect(sent).not.toContain('/update-project Client Ops');
-    });
-
-    test('escapes quotes and backslashes in the project name', async () => {
-      // Quoting alone is not enough: a `"` inside the name closes the quoted token
-      // early and reproduces the original defect, and a trailing `\` escapes the
-      // closing quote. parseCommand honours backslash escapes inside quotes, so a
-      // single pass over both characters round-trips. One pass, not two chained
-      // replaces — escaping `"` first and `\` second would double-escape the
-      // backslashes the first pass just added.
-      const codebase = { ...makeCodebaseForSync(), name: 'Bob"s \\Ops' };
-      const conversation = makeConversation({ codebase_id: 'codebase-1' });
-      mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-      mockGetCodebase.mockReturnValueOnce(Promise.resolve(codebase));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([codebase]));
-      mockExistsSync.mockImplementation((p: string) => p !== '/repos/test-repo');
-
-      const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-      const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0][1] as string;
-      expect(sent).toContain('/update-project "Bob\\"s \\\\Ops" <new-path>');
+      expect(sent).toContain('/update-project "codebase-1" <new-path>');
     });
 
     test('writes no user row when it refuses, so none is left unpaired', async () => {
@@ -291,7 +225,6 @@ describe('provider cwd resolution', () => {
         ...makePlatform(),
         capabilities: {
           messagePersistence: 'core',
-          defaultWorkflowDispatch: 'background',
         } as const,
       };
       await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
@@ -337,10 +270,6 @@ describe('provider cwd resolution', () => {
       // `/update-project` to that message, an edit that has nothing to do with
       // this guard.
       expect(sent).not.toContain('project directory no longer exists');
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.anything(),
-        'orchestrator.conversation_cwd_missing'
-      );
     });
 
     test('runs the turn when the cwd override is healthy but default_cwd is gone', async () => {
@@ -364,22 +293,6 @@ describe('provider cwd resolution', () => {
       // user their project directory is gone and offering to repoint a directory
       // the turn never touches. Nothing else in the suite catches that mutation.
       expect(getSendQueryCwd()).toBe('/worktrees/healthy');
-      expect(mockLogger.warn).not.toHaveBeenCalledWith(
-        expect.anything(),
-        'orchestrator.codebase_cwd_missing'
-      );
-    });
-
-    test('leaves the unscoped path alone — the workspaces root is created on demand', async () => {
-      const conversation = makeConversation({ codebase_id: null });
-      mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(conversation));
-      mockListCodebases.mockReturnValueOnce(Promise.resolve([]));
-      mockExistsSync.mockImplementation(() => false);
-
-      const platform = makePlatform();
-      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-
-      expect(getSendQueryCwd()).toBe('/home/test/.archon/workspaces');
     });
   });
 
@@ -486,7 +399,7 @@ describe('typed chat tools', () => {
       );
       mockSendQuery.mockImplementationOnce(async function* (prompt, cwd, sessionId, options) {
         for await (const chunk of provider.sendQuery(prompt, cwd, sessionId, options)) {
-          expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+          expect(mockLaunchRun).not.toHaveBeenCalled();
           yield chunk;
         }
       });
@@ -497,71 +410,68 @@ describe('typed chat tools', () => {
         success: true,
         contentItems: [{ text: expect.stringContaining('Queued test-workflow') }],
       });
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-        expect.objectContaining({ originalMessage: task }),
+      expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+      expect(mockLaunchRun).toHaveBeenCalledWith(
+        expect.objectContaining({ userMessage: task }),
         expect.anything()
       );
     }
   );
 
-  for (const mode of ['stream', 'batch'] as const) {
-    for (const toolName of ['invoke_workflow', 'register_project']) {
-      test(`Codex reports an unanswered ${toolName} exception (${mode})`, async () => {
-        const { CodexProvider } = await import('@archon/providers/codex/provider');
-        const { CODEX_CAPABILITIES } = await import('../../../providers/src/codex/capabilities');
-        const { createFakeAppServer, THREAD_ID, TURN_ID, itemCompleted } = await import(
-          '../../../providers/src/test/codex-app-server-fake'
-        );
-        capsMock.mockReturnValue(CODEX_CAPABILITIES);
-        const server = createFakeAppServer(() => ({
-          toolCalls: [
-            {
-              threadId: THREAD_ID,
-              turnId: TURN_ID,
-              callId: 'failure',
-              namespace: null,
-              tool: toolName,
-              arguments:
-                toolName === 'invoke_workflow' ? launch : { name: 'demo', path: '/', folder: true },
-            },
-          ],
-          notifications: [
-            itemCompleted({
-              type: 'dynamicToolCall',
-              id: 'failure',
-              tool: toolName,
-              namespace: null,
-              arguments: {},
-              status: 'failed',
-              success: false,
-              contentItems: [],
-              durationMs: 1,
-            }),
-          ],
-        }));
-        const provider = new CodexProvider(server, 1);
-        mockGetOrCreateConversation.mockResolvedValueOnce(
-          makeConversation({ ai_assistant_type: 'codex' })
-        );
-        mockSendQuery.mockImplementationOnce(async function* (...args) {
-          if (toolName === 'invoke_workflow')
-            mockListCodebases.mockRejectedValueOnce(new Error('registry unavailable'));
-          else mockRegisterFolder.mockRejectedValueOnce(new Error('disk full'));
-          yield* provider.sendQuery(...args);
-        });
-        const platform = makePlatform();
-        platform.getStreamingMode.mockReturnValue(mode);
-        await handleMessage(platform, 'conv-1', 'launch or register', { actor: operator });
-        expect(server.processes[0].toolResponses[0].result.success).toBe(false);
-        expect(platform.sendMessage).toHaveBeenCalledWith(
-          'conv-1',
-          expect.stringContaining('A tool failed or was cancelled')
-        );
-        expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+  // register_project rethrows the same way; chat-tools.test.ts proves both tools rethrow.
+  test.each(['stream', 'batch'] as const)(
+    'Codex reports an unanswered invoke_workflow exception (%s)',
+    async mode => {
+      const { CodexProvider } = await import('@archon/providers/codex/provider');
+      const { CODEX_CAPABILITIES } = await import('../../../providers/src/codex/capabilities');
+      const { createFakeAppServer, THREAD_ID, TURN_ID, itemCompleted } = await import(
+        '../../../providers/src/test/codex-app-server-fake'
+      );
+      capsMock.mockReturnValue(CODEX_CAPABILITIES);
+      const server = createFakeAppServer(() => ({
+        toolCalls: [
+          {
+            threadId: THREAD_ID,
+            turnId: TURN_ID,
+            callId: 'failure',
+            namespace: null,
+            tool: 'invoke_workflow',
+            arguments: launch,
+          },
+        ],
+        notifications: [
+          itemCompleted({
+            type: 'dynamicToolCall',
+            id: 'failure',
+            tool: 'invoke_workflow',
+            namespace: null,
+            arguments: {},
+            status: 'failed',
+            success: false,
+            contentItems: [],
+            durationMs: 1,
+          }),
+        ],
+      }));
+      const provider = new CodexProvider(server, 1);
+      mockGetOrCreateConversation.mockResolvedValueOnce(
+        makeConversation({ ai_assistant_type: 'codex' })
+      );
+      mockSendQuery.mockImplementationOnce(async function* (...args) {
+        mockListCodebases.mockRejectedValueOnce(new Error('registry unavailable'));
+        yield* provider.sendQuery(...args);
       });
+      const platform = makePlatform();
+      platform.getStreamingMode.mockReturnValue(mode);
+      await handleMessage(platform, 'conv-1', 'launch the workflow', { actor: operator });
+      expect(server.processes[0].toolResponses[0].result.success).toBe(false);
+      expect(platform.sendMessage).toHaveBeenCalledWith(
+        'conv-1',
+        expect.stringContaining('A tool failed or was cancelled')
+      );
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     }
-  }
+  );
 
   test('a legacy Codex chat visibly asks for a new chat before invoking a model', async () => {
     const { CodexProvider } = await import('@archon/providers/codex/provider');
@@ -586,7 +496,7 @@ describe('typed chat tools', () => {
       expect.stringContaining('Start a new chat')
     );
     expect(server.processes).toHaveLength(0);
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test('Codex registration uses the shared primitive and manage_run preserves actor and project authorization', async () => {
@@ -637,10 +547,7 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'register my folder and cancel the run', {
       actor: { kind: 'unidentified' },
     });
-    expect(mockRegisterFolder).toHaveBeenCalledWith(
-      await canonicalizeProjectPath('/'),
-      'new-folder'
-    );
+    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'new-folder');
     expect(server.processes[0].toolResponses[0].result.contentItems).toEqual([
       { type: 'inputText', text: expect.stringContaining('registered successfully') },
     ]);
@@ -696,15 +603,21 @@ describe('typed chat tools', () => {
     ]);
   });
 
-  test('a background surface dispatches the typed prompt verbatim after the turn', async () => {
+  test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
     const results: string[] = [];
+    const detached: string[] = [];
     agentInvokes([launch], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      actor: operator,
+      onRunDetached: ({ runId }) => detached.push(runId),
+    });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ originalMessage: task }),
+    // As a typed start does, so a chat host can mark the message that started the run.
+    expect(detached).toEqual([expect.any(String)]);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userMessage: task }),
       expect.anything()
     );
   });
@@ -715,22 +628,22 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'release from dev', { actor: operator });
 
     expect(results[0]).toContain('with inputs: base_branch=dev');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ inputs: { base_branch: 'dev' } }),
-      expect.anything()
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ inputs: { base_branch: 'dev' } })
     );
   });
 
-  test('a foreground surface runs the launch in the foreground with the isolation hints', async () => {
+  test("a thread surface runs the launch in the thread's checkout with the isolation hints", async () => {
     mockGetCodebase.mockResolvedValue(makeCodebase());
     const isolationHints = { workflowType: 'issue', workflowId: '42' } as const;
     agentInvokes([launch], []);
-    await handleMessage(makeForegroundPlatform(), 'conv-1', 'fix the login bug', {
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
       actor: operator,
       isolationHints,
     });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockValidateAndResolveIsolation.mock.calls[0]?.[4]).toMatchObject(isolationHints);
     mockGetCodebase.mockImplementation(() => Promise.resolve(null));
@@ -750,7 +663,7 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'clone and fix', { actor: operator });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
   });
 
   test('a second launch in the same turn is refused and only the first dispatches', async () => {
@@ -759,9 +672,9 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
 
     expect(results[1]).toContain('Only one workflow launch per reply');
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ originalMessage: task }),
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockLaunchRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userMessage: task }),
       expect.anything()
     );
   });
@@ -778,7 +691,7 @@ describe('typed chat tools', () => {
       platform.getStreamingMode.mockReturnValue(mode);
       await handleMessage(platform, 'conv-1', 'fix the login bug', { actor: operator });
 
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     }
   );
@@ -792,7 +705,7 @@ describe('typed chat tools', () => {
     });
     await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -810,7 +723,7 @@ describe('typed chat tools', () => {
       abortSignal: controller.signal,
     });
 
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 });

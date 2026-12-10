@@ -27,7 +27,7 @@ import { getDatabaseType, getDatabase, pool } from './connection';
 import { readItemAsksIn, readRunMetadataIn } from './item-asks';
 import { recordRunRefusedStart } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 
 interface WaitRow {
   id: string;
@@ -48,18 +48,13 @@ interface WaitRow {
   replaced_by_run_id: string | null;
 }
 
-function isoTime(value: string | Date): string {
-  const time = toHydratedTimestamp(value);
-  return Number.isNaN(time.getTime()) ? String(value) : time.toISOString();
-}
-
 /**
  * How the row closed. A close this binary does not know (a later one wrote it) reads as a
  * withdrawal: the wait is not open, and nothing here acts on how it closed.
  */
 function closure(row: WaitRow): StoredItemWait['closed'] {
   if (row.closed_as === null) return null;
-  const at = isoTime(row.closed_at ?? row.created_at);
+  const at = toIsoTimestamp(row.closed_at ?? row.created_at);
   if (row.closed_as === 'met' && row.met_by_receipt_id !== null && row.met_by_binding_id !== null)
     return { as: 'met', at, receiptId: row.met_by_receipt_id, bindingId: row.met_by_binding_id };
   if (row.closed_as === 'replaced' && row.replaced_by_run_id !== null)
@@ -84,8 +79,8 @@ function readWait(row: WaitRow): StoredItemWait {
     event: row.event,
     about: row.about,
     subject: subjectOf(row),
-    openedAt: isoTime(row.created_at),
-    deadlineAt: isoTime(row.deadline_at),
+    openedAt: toIsoTimestamp(row.created_at),
+    deadlineAt: toIsoTimestamp(row.deadline_at),
     closed: closure(row),
   };
 }
@@ -284,8 +279,9 @@ function waitScope(
 /**
  * What a wake carries from the run that left the matched wait `row`, never the latest run on
  * the item: the inputs and checkout `wakeStart` maps, nothing for a wake that carries neither,
- * or why the start is refused. A refusal is recorded on the waiting run, so attention lists it
- * beside the open wait; the caller leaves the set open.
+ * or why the start is refused. A refusal is recorded on the waiting run, where the run and
+ * item reads show it, and the stop it makes shows once the set closes; the caller leaves the
+ * set open.
  */
 async function carriedFromWaitingRun(
   query: TransactionQuery,
@@ -413,8 +409,8 @@ async function resolveWake(
     subject: subjectOf(row),
     workflow: row.workflow_name,
     runId: row.run_id,
-    waitingSince: isoTime(row.created_at),
-    deadline: isoTime(row.deadline_at),
+    waitingSince: toIsoTimestamp(row.created_at),
+    deadline: toIsoTimestamp(row.deadline_at),
   };
   const eventInputs = {
     ...rest.eventInputs,

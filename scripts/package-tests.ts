@@ -34,8 +34,10 @@ import { runReportedGroup, writeCombinedReport, type TestReport } from './packag
  * `ARCHON_TEST_PART=<index>/<count>` runs one of `count` parts of the package's groups, split
  * by the measured group times in `test-weights.json` (see `partitionTestGroups`). CI uses it to
  * spread one shard across runners. Each group ends with a
- * `◀ <package> <first selector> <seconds>s` line, which `update-test-weights.ts` reads back
- * from a CI run to refresh the weights.
+ * `◀ <package> <first selector> <seconds>s cpu <seconds>s rss <megabytes>MB` line.
+ * `update-test-weights.ts` reads the wall time back from a CI run to refresh the weights. Wall
+ * time moves with machine load; the group process's CPU time (user plus system, its own
+ * children included) and peak resident memory do not, so those are what runs compare.
  *
  * `--windows` runs only the package's files marked `WINDOWS_TEST_DIRECTIVE`, each named by its
  * exact path, in the package's isolation groups. A package with none runs nothing and passes.
@@ -48,13 +50,22 @@ const packageDir = process.cwd();
 const manifestPath = join(packageDir, 'package.json');
 const manifest: unknown = await Bun.file(manifestPath).json();
 
-const run = async (args: string[]): Promise<number> => {
+type ResourceUsage = NonNullable<ReturnType<Bun.Subprocess['resourceUsage']>>;
+/** Runs one group's process; `exited` receives its resource use once it has exited. */
+type GroupRunner = (
+  args: string[],
+  exited: (usage: ResourceUsage | undefined) => void
+) => Promise<number>;
+
+const run: GroupRunner = async (args, exited) => {
   const child = Bun.spawn(bunTestCommand(args), {
     cwd: packageDir,
     env: bunTestEnv(),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
-  return await child.exited;
+  const code = await child.exited;
+  exited(child.resourceUsage());
+  return code;
 };
 
 const requested = Bun.argv.slice(2);
@@ -126,24 +137,39 @@ if (groups.length > 1 && singleGroupOption !== undefined) {
 }
 const reports: TestReport[] = [];
 
-/** Runs one group and reports how long it took, for `update-test-weights.ts`. */
-const timed = async (group: string[], runGroup: (group: string[]) => Promise<number>) => {
+/** ` cpu <s>s rss <MB>MB`, or nothing when Bun could not read the process's usage. */
+function formatResourceUsage(usage: ResourceUsage | undefined): string {
+  if (usage === undefined) return '';
+  const cpuSeconds = Number(usage.cpuTime.user + usage.cpuTime.system) / 1e6;
+  return ` cpu ${cpuSeconds.toFixed(1)}s rss ${Math.round(usage.maxRSS / 2 ** 20)}MB`;
+}
+
+/**
+ * Runs one group and reports how long it took, for `update-test-weights.ts`, and the CPU
+ * time and peak memory its process used.
+ */
+const timed = async (group: string[], runGroup: GroupRunner) => {
   const startedAt = performance.now();
+  let usage: ResourceUsage | undefined;
+  const runOnce = (args: string[]) =>
+    runGroup(args, exitedUsage => {
+      usage = exitedUsage;
+    });
   let result: number;
   if (request?.reporterOutfile !== undefined) {
-    const reported = await runReportedGroup(group, runGroup);
+    const reported = await runReportedGroup(group, runOnce);
     reports.push(reported.report);
     result = reported.code;
   } else {
-    result = await runGroup(group);
+    result = await runOnce(group);
   }
   console.log(
-    `◀ ${packageName} ${selectedFiles(group)[0] ?? 'Test process'} ${((performance.now() - startedAt) / 1000).toFixed(1)}s`
+    `◀ ${packageName} ${selectedFiles(group)[0] ?? 'Test process'} ${((performance.now() - startedAt) / 1000).toFixed(1)}s${formatResourceUsage(usage)}`
   );
   return result;
 };
 
-const runBuffered = async (group: string[]): Promise<number> => {
+const runBuffered: GroupRunner = async (group, exited) => {
   console.log(`▶ ${selectedFiles(group)[0] ?? 'Test process'}`);
   const child = Bun.spawn(bunTestCommand(group), {
     cwd: packageDir,
@@ -159,6 +185,7 @@ const runBuffered = async (group: string[]): Promise<number> => {
   ]);
   process.stdout.write(stdout);
   process.stderr.write(stderr);
+  exited(child.resourceUsage());
   return code;
 };
 

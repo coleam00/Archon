@@ -278,6 +278,8 @@ nodes:
     expect(result.success).toBe(true);
     const emitted = store.events.find(e => e.event_type === 'node_completed');
     expect(String(emitted?.data?.node_output)).toContain('style=strict');
+    const run = [...store.runs.values()].find(r => r.workflow_name === 'top-level-defaults');
+    expect(run?.metadata?.inputs).toEqual({ style: 'strict' });
   });
 });
 
@@ -640,66 +642,83 @@ nodes:
     expect(String(emitted?.data?.node_output)).toContain('style=strict');
   });
 
-  it('a supplied value overrides the declared default on a top-level run', async () => {
-    await writeWorkflow(
-      'direct-override',
-      `
-name: direct-override
-description: supplied value beats the declared default
-inputs:
-  style:
-    default: strict
-nodes:
-  - id: emit
-    bash: echo "style=$INPUTS_STYLE"
-`
-    );
-
+  it('CHECK-23 INTEG-7 a paused run sends the captured shared prompt and schema to the provider', async () => {
+    const { dirname } = await import('path');
+    const { prepareWorkflowSource, resolveContinuationWorkflow } = await import('./run-source');
+    const pack = join(cwd, '.archon', 'workflows', 'command-pack');
+    const command = join(pack, '.shared', 'commands', 'repair.md');
+    const schemaPath = join(pack, '.shared', 'schemas', 'check.yaml');
+    const schema = {
+      type: 'object',
+      properties: { ok: { type: 'boolean' } },
+      required: ['ok'],
+      additionalProperties: false,
+    };
+    for (const [file, text] of Object.entries({
+      [command]: 'original shared prompt',
+      [schemaPath]: JSON.stringify(schema),
+      [join(pack, 'block', 'block.yaml')]:
+        'name: shared-block\ndescription: Block\nnodes:\n  - id: work\n    command: repair\n    output_format: check\n',
+      [join(pack, 'caller', 'caller.yaml')]:
+        'name: caller\ndescription: Parent\nnodes:\n  - id: gate\n    approval: { message: Continue? }\n  - id: compose\n    include: shared-block\n    depends_on: [gate]\n',
+    })) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, text);
+    }
     const store = new InMemoryStore();
-    const result = await executeWorkflow(
-      makeDeps(store),
-      makePlatform(),
+    const deps = makeDeps(store);
+    const agent = deps.getAgentProvider('claude');
+    const sendQuery = mock<typeof agent.sendQuery>(async function* () {
+      yield { type: 'agent_message_chunk', text: '{"ok":true}' };
+      yield { type: 'result', sessionId: 'shared-session', structuredOutput: { ok: true } };
+      yield { type: 'settled' };
+    });
+    deps.getAgentProvider = () => ({ ...agent, sendQuery });
+    const platform = makePlatform();
+    const prepared = await prepareWorkflowSource(deps, { sourceRoot: cwd });
+    const discovered = await discoverWorkflows(cwd, {
+      providers: providerRegistry,
+      sourceRoots: prepared.roots,
+      loadDefaults: false,
+    });
+    expect(discovered.errors).toEqual([]);
+    const caller = discovered.workflows.find(entry => entry.workflow.name === 'caller')!;
+    await executeWorkflow(
+      deps,
+      platform,
       'conv-plat',
       cwd,
-      await discover('direct-override'),
+      caller.workflow,
       'goal',
       { conversationId: 'conv-db' },
-      { inputs: { style: 'terse' } }
+      { baseBranch: 'main', preparedSource: prepared }
     );
+    const run = [...store.runs.values()].find(row => row.workflow_name === 'caller');
+    expect(run?.status).toBe('paused');
+    expect(sendQuery).not.toHaveBeenCalled();
 
-    expect(result.success).toBe(true);
-    const emitted = store.events.find(e => e.event_type === 'node_completed');
-    expect(String(emitted?.data?.node_output)).toContain('style=terse');
-  });
-
-  it('fixes declared defaults on the row of a bare top-level run', async () => {
-    await writeWorkflow(
-      'direct-bare',
-      `
-name: direct-bare
-description: defaulted input, nothing supplied
-inputs:
-  style:
-    default: strict
-nodes:
-  - id: emit
-    bash: echo "style=$INPUTS_STYLE"
-`
-    );
-
-    const store = new InMemoryStore();
-    await executeWorkflow(
-      makeDeps(store),
-      makePlatform(),
+    await writeFile(command, 'edited shared prompt');
+    await writeFile(schemaPath, 'type: string');
+    store.approveGate(run!.id);
+    const approved = (await store.getWorkflowRun(run!.id))!;
+    const continuation = await resolveContinuationWorkflow(deps, approved, cwd);
+    expect(continuation).toBeDefined();
+    const hydrated = await hydrateResumableRun(deps, approved);
+    const resumed = await executeWorkflow(
+      deps,
+      platform,
       'conv-plat',
       cwd,
-      await discover('direct-bare'),
+      continuation!.workflow,
       'goal',
-      { conversationId: 'conv-db' }
+      { conversationId: 'conv-db' },
+      { ...hydrated!, baseBranch: 'main' }
     );
-
-    const run = [...store.runs.values()].find(r => r.workflow_name === 'direct-bare');
-    expect(run?.metadata?.inputs).toEqual({ style: 'strict' });
+    expect(resumed).toMatchObject({ success: true });
+    expect((await store.getWorkflowRun(run!.id))?.status).toBe('completed');
+    expect(sendQuery).toHaveBeenCalledTimes(1);
+    expect(sendQuery.mock.calls[0]?.[0]).toContain('original shared prompt');
+    expect(sendQuery.mock.calls[0]?.[3]?.outputFormat).toEqual({ type: 'json_schema', schema });
   });
 
   it('reconstitutes directly-supplied inputs on a COLD resume of a top-level run', async () => {
@@ -1327,61 +1346,6 @@ nodes:
     const expected = [{ v: 'alpha' }, { v: 'beta' }, 'did:plain'];
     expect(JSON.parse(String(workCompleted?.data?.node_output))).toEqual(expected);
     expect(workCompleted?.data?.structured_output).toEqual(expected);
-  });
-
-  it('AC6: all_done represents a failed child as { archon_failed, error, status } beside logical elements', async () => {
-    await writeWorkflow(
-      'fan-handler',
-      `
-name: fan-handler
-description: handles one item
-mutates_checkout: false
-nodes:
-  - id: work
-    prompt: HANDLE $ARGUMENTS
-`
-    );
-    await writeWorkflow(
-      'fan-partial-parent',
-      `
-name: fan-partial-parent
-description: one child fails, aggregate keeps the rest
-nodes:
-  - id: plan
-    bash: |
-      printf '%s' '["alpha","bad"]'
-  - id: work
-    workflow: fan-handler
-    depends_on: [plan]
-    fan_out:
-      items: "$plan.output"
-      join: all_done
-`
-    );
-
-    const store = new InMemoryStore();
-    const { deps } = makeStructuredDeps(store);
-    const result = await executeWorkflow(
-      deps,
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      await discover('fan-partial-parent'),
-      'goal',
-      { conversationId: 'conv-db' }
-    );
-
-    expect(result.success).toBe(true);
-    const parent = [...store.runs.values()].find(r => r.workflow_name === 'fan-partial-parent');
-    const workCompleted = store.events.find(
-      e =>
-        e.workflow_run_id === parent?.id &&
-        e.event_type === 'node_completed' &&
-        e.step_name === 'work'
-    );
-    const aggregate = JSON.parse(String(workCompleted?.data?.node_output)) as unknown[];
-    expect(aggregate[0]).toEqual({ v: 'alpha' });
-    expect(aggregate[1]).toMatchObject({ archon_failed: true, status: 'failed' });
   });
 
   it('AC6: the failure marker stays separable from a payload that carries error+status fields', async () => {

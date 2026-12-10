@@ -1,8 +1,6 @@
 /**
- * Shared scaffolding for the run-route tests: the module mocks, fakes, fixtures and
- * `makeApp`. Importing this module installs the mocks, so a test file imports it before
- * anything that reads a mocked module. Describes assign the mocked auth session and
- * ARCHON_HOME through the setters, since an imported binding cannot be assigned.
+ * Shared run-route test scaffolding. Import this before anything reads its module mocks;
+ * use the setters for the auth session and ARCHON_HOME.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { mock, beforeAll } from 'bun:test';
@@ -13,7 +11,7 @@ import type { User } from '@archon/core';
 import { providerRegistry } from '@archon/providers';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import type { DashboardWorkflowRun } from '@archon/core/db/workflows';
-import type { resolveRunWorkflow } from '@archon/core/workflows/resolve-run-workflow';
+import { resolveRunWorkflow } from '@archon/core/workflows/resolve-run-workflow';
 import { PROVIDER_EVENT_ROW_TYPES, type IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -24,7 +22,24 @@ import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from '../routes/openapi-defaults';
 import { makeIdleLockStats } from './conversation-lock-fixtures';
+import { TEST_WORKTREE } from './api-workflow-runs-fixtures';
 import { makeListDashboardRunsMock, mockAllWorkflowModules } from './workflow-mock-factories';
+
+/** The one logger every module under test gets, so a test can read what was logged. */
+export const mockLogger = {
+  fatal: mock((..._args: unknown[]) => undefined),
+  error: mock((..._args: unknown[]) => undefined),
+  warn: mock((..._args: unknown[]) => undefined),
+  info: mock((..._args: unknown[]) => undefined),
+  debug: mock((..._args: unknown[]) => undefined),
+  trace: mock((..._args: unknown[]) => undefined),
+  child: mock(function (this: unknown) {
+    return this;
+  }),
+  bindings: mock(() => ({ module: 'test' })),
+  isLevelEnabled: mock(() => true),
+  level: 'info',
+};
 
 beforeAll(async (): Promise<void> => {
   const { registerBuiltinProviders, registerCommunityProviders } = await import(
@@ -39,12 +54,13 @@ beforeAll(async (): Promise<void> => {
 // ---------------------------------------------------------------------------
 
 let sessionUserId: string | undefined;
-let requireRunIdentity = false;
+let distinctUsers = false;
 export function setSessionUserId(id: string | undefined): void {
   sessionUserId = id;
 }
-export function setRequireRunIdentity(required: boolean): void {
-  requireRunIdentity = required;
+/** Whether the install has distinct users (web auth, or a proxy identity header). */
+export function setDistinctUsers(value: boolean): void {
+  distinctUsers = value;
 }
 mock.module('../auth', () => ({
   getAuth: () =>
@@ -53,11 +69,13 @@ mock.module('../auth', () => ({
           api: { getSession: async () => ({ user: { id: sessionUserId } }) },
         }
       : null,
-  isWebAuthEnabled: () => requireRunIdentity || sessionUserId !== undefined,
+  isWebAuthEnabled: () => sessionUserId !== undefined,
   isApiGateEnabled: () => false,
   // Conversation ownership has its own suite (api.conversation-ownership.test.ts).
-  isConversationOwnershipEnforced: () => false,
+  installHasDistinctUsers: () => distinctUsers,
   getSignupMode: () => 'disabled',
+  // Every /api/auth/* path stays with Archon's routes: Better Auth is not under test here.
+  isArchonOwnedAuthPath: () => true,
 }));
 export function makeUser(id: string): User {
   return {
@@ -76,6 +94,7 @@ export const mockFindOrCreateUser = mock(
 export const realGetUserById = (await import('@archon/core/db/users')).getUserById;
 export const mockGetUserById = mock(async (id: string): Promise<User | null> => makeUser(id));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
   getUserById: mockGetUserById,
 }));
@@ -84,6 +103,7 @@ export const mockFindWorkflowRunsByIdPrefix = mock<IWorkflowStore['findWorkflowR
   async () => []
 );
 export const mockGetWorkflowRun = mock(async (_id: string) => null as null | MockWorkflowRun);
+export const mockUpdateWorkflowRunMetadataIfRunning = mock(async () => true);
 export const mockListDueWorkflowContinuations = mock<
   IWorkflowStore['listDueWorkflowContinuations']
 >(async () => []);
@@ -94,6 +114,9 @@ type ListWorkflowRunsOptions = Parameters<
 
 export const mockListWorkflowRuns = mock<
   (_options?: ListWorkflowRunsOptions) => Promise<MockWorkflowRun[]>
+>(async () => []);
+export const mockFindOpenWorkRuns = mock<
+  typeof import('@archon/core/db/workflows')['findOpenWorkRuns']
 >(async () => []);
 export const mockListAttentionQueueRows = mock(
   async (): Promise<AttentionRead<DashboardWorkflowRun>[]> => []
@@ -127,9 +150,16 @@ export const mockFindConversationByPlatformId = mock(
       codebase_id: string | null;
     }
 );
-export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(
-  async () => {}
-);
+/** What a dispatch that starts its run does: report the run to a launch that waits for it. */
+export const startsRun: typeof import('@archon/core')['handleMessage'] = async (
+  _platform,
+  _conversationId,
+  _message,
+  context
+) => {
+  context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+};
+export const mockHandleMessage = mock<typeof import('@archon/core')['handleMessage']>(startsRun);
 /** The engine's answer to a run start; `undefined` admits it. */
 export const mockWorkflowStartRefusal = mock<
   typeof import('@archon/core/operations/workflow-start-admission')['workflowStartRefusal']
@@ -199,28 +229,17 @@ mock.module('@archon/core', () => ({
   createWorkflowDeps: mock(() => ({
     store: {
       getWorkflowRun: mockGetWorkflowRun,
+      readCheckoutRefusal: async () => undefined,
       findWorkflowRunsByIdPrefix: mockFindWorkflowRunsByIdPrefix,
       getWorkflowRunForAttention: mockGetWorkflowRun,
       signalWorkflowWait: mockSignalWorkflowWait,
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mock(async () => {}),
+      listCheckoutPaths: async () => [],
     },
   })),
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
-  createLogger: () => ({
-    fatal: mock(() => undefined),
-    error: mock(() => undefined),
-    warn: mock(() => undefined),
-    info: mock(() => undefined),
-    debug: mock(() => undefined),
-    trace: mock(() => undefined),
-    child: mock(function (this: unknown) {
-      return this;
-    }),
-    bindings: mock(() => ({ module: 'test' })),
-    isLevelEnabled: mock(() => true),
-    level: 'info',
-  }),
+  createLogger: () => mockLogger,
 }));
 
 function parseOwnerRepoFake(name: string): { owner: string; repo: string } | null {
@@ -273,30 +292,19 @@ function storagePathsForRootFake(root: string): {
 }
 
 export const mockCaptureApprovalResolved = mock(() => undefined);
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => path,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
   captureApprovalResolved: mockCaptureApprovalResolved,
-  createLogger: () => ({
-    fatal: mock(() => undefined),
-    error: mock(() => undefined),
-    warn: mock(() => undefined),
-    info: mock(() => undefined),
-    debug: mock(() => undefined),
-    trace: mock(() => undefined),
-    child: mock(function (this: unknown) {
-      return this;
-    }),
-    bindings: mock(() => ({ module: 'test' })),
-    isLevelEnabled: mock(() => true),
-    level: 'info',
-  }),
+  createLogger: () => mockLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => wsRoot(),
   getArchonHome: () => mockArchonHome,
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    join(wsRoot(), owner, repo, 'artifacts', 'runs', runId),
   // Mirrors the real parseOwnerRepo semantics (exactly owner/repo, no
   // traversal segments, GitHub-safe characters only).
   parseOwnerRepo: parseOwnerRepoFake,
@@ -318,13 +326,13 @@ mock.module('@archon/paths', () => ({
       : null;
   },
   getStoragePathsForRoot: storagePathsForRootFake,
-  getRunArtifactsDirForKey: (key: realStorage.ProjectStorageKey, runId: string): string =>
-    join(storageRootFake(key), 'artifacts', 'runs', runId),
+  getRunArtifactsDirForRoot: realStorage.getRunArtifactsDirForRoot,
 }));
 
 mockAllWorkflowModules();
 
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
   toWorktreePath: (p: string) => p,
@@ -372,12 +380,18 @@ mock.module('@archon/core/db/codebases', () => ({
 export const mockFindLatestEnvironment = mock(
   async (): Promise<{ branch_name: string } | null> => null
 );
+const { createIsolationStore } = await import('@archon/core/db/isolation-environments');
+export const mockGetIsolationEnvironment = mock(
+  async (_id: string): Promise<{ branch_name: string } | null> => null
+);
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
+  getById: mockGetIsolationEnvironment,
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
+  createIsolationStore,
 }));
-
 export const mockDeleteWorkflowRun = mock(async (_id: string) => {});
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
 // CAS gate resolvers (#2113) — the real approve/reject operations stamp the
@@ -392,6 +406,7 @@ export const mockResolveAndCancelApprovalGate = mock<
   typeof import('@archon/core/db/workflows')['resolveAndCancelApprovalGate']
 >(async () => ({ resolved: true }));
 export const mockFindChildRuns = mock(async (_parentRunId: string): Promise<unknown[]> => []);
+export const mockFindAdoptingRuns = mock(async (_runId: string): Promise<WorkflowRun[]> => []);
 export const mockSignalWorkflowWait = mock(
   async (_id: string, _wait: unknown, _payload?: unknown) => ({
     signaled: true,
@@ -410,11 +425,14 @@ mock.module('@archon/core/db/workflows', () => ({
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   listWorkflowRuns: mockListWorkflowRuns,
+  findOpenWorkRuns: mockFindOpenWorkRuns,
   listDashboardRuns: mockListDashboardRuns,
   listAttentionQueueRows: mockListAttentionQueueRows,
   getWorkflowRun: mockGetWorkflowRun,
   getWorkflowRunForAttention: mockGetWorkflowRun,
+  updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,
+  findAdoptingRuns: mockFindAdoptingRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
   deleteWorkflowRun: mockDeleteWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
@@ -431,6 +449,15 @@ export const mockCreateWorkflowEvent = mock(async (_event: unknown) => {});
 export const mockListEventsForRuns = mock(
   async (runIds: readonly string[], _types: readonly string[]) =>
     new Map<string, MockWorkflowEvent[]>(runIds.map(id => [id, []]))
+);
+export const mockListLatestEventTimes = mock(
+  async (runIds: readonly string[]) => new Map<string, Date | null>(runIds.map(id => [id, null]))
+);
+export const mockListLatestAgentMessages = mock(
+  async (runIds: readonly string[]) =>
+    new Map<string, { stepName: string; observedAt: string; text: string } | null>(
+      runIds.map(id => [id, null])
+    )
 );
 const unexpected = (name: string) => async (): Promise<never> => {
   throw new Error(`Unexpected ${name}`);
@@ -487,10 +514,11 @@ mock.module('@archon/core/db/resource-starts', () => ({
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
 }));
 // The item read reads the install hold; no hold is set here.
-const realInstallHold = { ...(await import('@archon/core/db/install-hold')) };
-mock.module('@archon/core/db/install-hold', () => ({
-  ...realInstallHold,
-  getInstallHold: async () => null,
+const realHolds = { ...(await import('@archon/core/db/holds')) };
+mock.module('@archon/core/db/holds', () => ({
+  ...realHolds,
+  listHolds: async () => ({ holds: [], allows: [] }),
+  holdsKeeping: async () => [],
 }));
 type ItemRulingsDb = typeof import('@archon/core/db/item-rulings');
 export const mockListItemRulings = mock<ItemRulingsDb['listItemRulings']>(async () => []);
@@ -516,9 +544,10 @@ mock.module('@archon/core/db/item-landings', () => ({
 }));
 type ItemEndsDb = typeof import('@archon/core/db/item-ends');
 export const mockRecordItemEnd = mock<ItemEndsDb['recordItemEnd']>(unexpected('recordItemEnd'));
+export const mockGetHoldingItemEnd = mock<ItemEndsDb['getHoldingItemEnd']>(async () => null);
 mock.module('@archon/core/db/item-ends', () => ({
   ...unusedItemEnds,
-  getHoldingItemEnd: mock(async () => null),
+  getHoldingItemEnd: mockGetHoldingItemEnd,
   recordItemEnd: mockRecordItemEnd,
 }));
 
@@ -546,8 +575,13 @@ mock.module('@archon/core/db/item-asks', () => ({
 }));
 
 mock.module('@archon/core/db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
+  // The usage report's read: the same rows, so a test seeds one history for both.
+  listUsageHistories: mockListEventsForRuns,
+  listLatestEventTimes: mockListLatestEventTimes,
+  listLatestAgentMessages: mockListLatestAgentMessages,
   createWorkflowEvent: mockCreateWorkflowEvent,
   listProviderEvents: mockListProviderEvents,
   PROVIDER_EVENT_ROW_TYPES,
@@ -567,6 +601,7 @@ export const mockResolveRunWorkflow = mock<typeof resolveRunWorkflow>(async () =
   workflow: makeTestResolvedWorkflow({ name: 'deploy' }),
 }));
 // Capture the real class before mock.module replaces the module.
+export const realResolveRunWorkflow = resolveRunWorkflow;
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '@archon/core/services/run-owner-stop';
 export { RealDetachedRunOwnerUnavailableError };
 export const mockReclaimContainerEnv = mock(async () => {});
@@ -626,131 +661,29 @@ mock.module('@archon/workflows/executor', () => ({
   executeWorkflow: mockExecuteWorkflow,
 }));
 
-import { registerApiRoutes } from '../routes/api';
+import { registerServerRoutes } from '../server-routes';
+import { NO_PLATFORM_ADAPTERS } from '../platform-adapters';
+import type { AttentionRouter } from '../services/attention-router';
+import { WebPushDestination } from '../services/web-push';
 
 // ---------------------------------------------------------------------------
 // Test fixtures
 // ---------------------------------------------------------------------------
 
-export const NOW = new Date().toISOString();
-export const NOW_DATE = new Date(NOW);
-
-export const MOCK_RUNNING_RUN = {
-  origin: { conversationId: 'conv-uuid-1' },
-  id: 'run-uuid-1',
-  workflow_name: 'deploy',
-  conversation_id: 'conv-uuid-1',
-  parent_conversation_id: null,
-  codebase_id: 'cb-uuid-1',
-  status: 'running',
-  outcome: null,
-  completed_outcome: null,
-  user_message: 'Deploy to staging',
-  active_phase_started_at: null,
-  started_at: NOW_DATE,
-  completed_at: null,
-  metadata: {},
-  working_path: '/tmp/worktrees/feature',
-  last_activity_at: NOW_DATE,
-  user_id: null,
-  parent_run_id: null,
-  adopted_from_run_id: null,
-  output_root: null,
-  checkout_baseline: null,
-  files_retired_at: null,
-  item_id: null,
-} satisfies MockWorkflowRun;
-
-export const MOCK_COMPLETED_RUN = {
-  ...MOCK_RUNNING_RUN,
-  id: 'run-uuid-2',
-  status: 'completed',
-  outcome: 'failed',
-  completed_at: NOW_DATE,
-} satisfies MockWorkflowRun;
-
-export const MOCK_FAILED_RUN: MockWorkflowRun = {
-  ...MOCK_RUNNING_RUN,
-  id: 'run-uuid-4',
-  status: 'failed',
-  outcome: 'succeeded',
-  completed_at: NOW_DATE,
-};
-
-export const MOCK_PENDING_RUN: MockWorkflowRun = {
-  ...MOCK_RUNNING_RUN,
-  id: 'run-uuid-3',
-  status: 'pending',
-};
-
-export function makeDashboardWorkflowRun(run: WorkflowRun): DashboardWorkflowRun {
-  return {
-    ...run,
-    codebase_name: null,
-    platform_type: null,
-    worker_platform_id: null,
-    parent_platform_id: null,
-    active_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
-  };
-}
-
-export const MOCK_EVENTS: MockWorkflowEvent[] = [
-  {
-    id: 'evt-1',
-    workflow_run_id: 'run-uuid-1',
-    event_type: 'step_started',
-    step_index: 0,
-    step_name: 'plan',
-    data: {},
-    created_at: NOW,
-  },
-  {
-    id: 'evt-2',
-    workflow_run_id: 'run-uuid-1',
-    event_type: 'step_completed',
-    step_index: 0,
-    step_name: 'plan',
-    data: { duration_ms: 1234 },
-    created_at: NOW,
-  },
-  {
-    id: 'evt-3',
-    workflow_run_id: 'run-uuid-1',
-    event_type: 'tool_called',
-    step_index: 0,
-    step_name: 'plan',
-    data: { tool_name: 'Read', tool_input: { file_path: '/tmp/test.ts' } },
-    created_at: NOW,
-  },
-];
-
-export const MOCK_CONV = {
-  id: 'internal-uuid-123',
-  platform_conversation_id: 'web-test-abc',
-  title: null,
-  ai_assistant_type: 'claude',
-  created_at: new Date(),
-  updated_at: new Date(),
-  platform_type: 'web',
-  deleted_at: null,
-  codebase_id: null,
-};
+export * from './api-workflow-runs-fixtures';
 
 export function makeApp(lockManager?: ConversationLockManager): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
 } {
+  // Built the way index.ts builds the server, so route tests run its error handling.
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const mockWebAdapter = {
-    setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
+    sendMessage: mock(async () => {}),
+    sendNotice: mock(async () => {}),
+    getPlatformType: () => 'web',
   } as unknown as WebAdapter;
   const mockLockManager = {
     acquireLock: mock(async (_id: string, fn: () => Promise<void>) => {
@@ -759,19 +692,21 @@ export function makeApp(lockManager?: ConversationLockManager): {
     }),
     getStats: mock(makeIdleLockStats),
   } as unknown as ConversationLockManager;
-  registerApiRoutes(app, mockWebAdapter, lockManager ?? mockLockManager);
+  registerServerRoutes(app, {
+    webAdapter: mockWebAdapter,
+    lockManager: lockManager ?? mockLockManager,
+    activePlatforms: [],
+    attention: {
+      webPush: new WebPushDestination(),
+      router: { health: () => [] } as unknown as AttentionRouter,
+      tracker: undefined,
+    },
+    adapters: NO_PLATFORM_ADAPTERS,
+    githubAppAuthProvider: null,
+    webhookSources: undefined,
+    requestResourceStartDrain: () => {},
+    webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
+    commit: undefined,
+  });
   return { app, mockWebAdapter };
 }
-
-export const MOCK_PAUSED_RUN: MockWorkflowRun = {
-  ...MOCK_RUNNING_RUN,
-  id: 'run-paused-1',
-  status: 'paused',
-  metadata: {
-    approval: {
-      type: 'approval',
-      nodeId: 'review-gate',
-      message: 'Review the plan',
-    },
-  },
-};

@@ -97,5 +97,5 @@ wsl -d Ubuntu -- bash -c '
 - **`localhost` doesn't work from WSL2** - must use the Windows host IP (`172.18.64.1`)
 - **Vite must bind to `0.0.0.0`** - default `localhost` isn't reachable from WSL
 - **Git Bash path expansion** - `/status` gets expanded to `C:/Program Files/Git/status` when passed through Git Bash. Not an agent-browser issue; it's the shell expanding `/` paths
-- **SSE `Connected` indicator** - only shows for `web` platform conversations; Telegram/Slack conversations show `Disconnected` (expected)
+- **SSE `Connected` indicator** - only shows for `web` platform conversations; Slack conversations show `Disconnected` (expected)
 - **Daemon startup** - if `agent-browser open` fails with "Daemon failed to start", kill stale daemons: `wsl -d Ubuntu -- pkill -f daemon.js` and retry

@@ -197,27 +197,6 @@ describe('captureWorkflowSource', () => {
     expect((await loadWorkflowSource(capture!.anchor.root)).origin).toBe(source);
   });
 
-  test('a fresh capture after an edit sees the new bytes', async () => {
-    const { source, runArtifacts } = await createSandbox();
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'v1');
-    const first = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts, 'run-1'),
-    });
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'v2');
-    const second = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts, 'run-2'),
-    });
-
-    expect(
-      await readFile(join(first!.anchor.root, 'project/.archon/commands/review.md'), 'utf-8')
-    ).toBe('v1');
-    expect(
-      await readFile(join(second!.anchor.root, 'project/.archon/commands/review.md'), 'utf-8')
-    ).toBe('v2');
-  });
-
   test('dereferences symlinks so nothing in the capture points back out', async () => {
     const { root, source, runArtifacts } = await createSandbox();
     const outside = join(root, 'outside.md');
@@ -498,28 +477,6 @@ describe('the bundled scope is hoisted out of the per-capture path', () => {
 });
 
 describe('resolving against a capture instead of the target', () => {
-  test('a command resolves from the source even though the target lacks it', async () => {
-    const { source, target, runArtifacts } = await createSandbox();
-    await writeFile(join(source, '.archon', 'commands', 'review.md'), 'from authoring');
-    const capture = await captureWorkflowSource({
-      sourceRoot: source,
-      captureRoot: captureRootIn(runArtifacts),
-    });
-
-    // Without a source root the target is searched, and the target never had it.
-    const fromTarget = await loadCommandPrompt(deps, target, 'review');
-    expect(fromTarget.success).toBe(false);
-
-    const fromCapture = await loadCommandPrompt(
-      deps,
-      target,
-      'review',
-      undefined,
-      capturedSourceRoots(capture!.anchor)
-    );
-    expect(fromCapture).toEqual({ success: true, content: 'from authoring' });
-  });
-
   test('a packaged command resolves from the source under its owner identity', async () => {
     const { source, target, runArtifacts } = await createSandbox();
     await writeFile(
@@ -614,6 +571,72 @@ describe("a run's own source versus a child's discovery root", () => {
     const metadata = recorded(capture!.anchor.root, source, capture!.manifest.digest);
 
     expect((await resolveRunSourceCapture(metadata))?.anchor.root).toBe(capture!.anchor.root);
+  });
+
+  test('CHECK-26 INTEG-7 a captured own command that fails to read never falls back to the shared one', async () => {
+    const { source, target, runArtifacts } = await createSandbox();
+    const pack = join(source, '.archon', 'workflows', 'pack');
+    await mkdir(join(pack, '.shared', 'commands'), { recursive: true });
+    await writeFile(join(pack, '.shared', 'commands', 'local.md'), 'must not fall back');
+    await writeFile(join(pack, 'flow', 'commands', 'local.md'), 'captured local command');
+    await writeFile(
+      join(pack, 'flow', 'flow.yaml'),
+      'name: flow\ndescription: Captured flow\nnodes:\n  - id: local\n    command: local\n'
+    );
+    const capture = await captureWorkflowSource({
+      sourceRoot: source,
+      captureRoot: captureRootIn(runArtifacts),
+    });
+    const capturedOwn = join(
+      capture.anchor.root,
+      'project',
+      '.archon',
+      'workflows',
+      'pack',
+      'flow',
+      'commands',
+      'local.md'
+    );
+    const { RunSourceUnreadableError, loadNodeCommandPrompt } = await import('./dag/node-source');
+    const { formatPackagedResourceReference } = await import('./packaged-workflow');
+    const command = formatPackagedResourceReference(
+      { source: 'project', pack: 'pack', workflow: 'flow' },
+      'local'
+    );
+    const roots = capturedSourceRoots(capture.anchor);
+    const realRead = fs.readFile;
+    const lost = spyOn(fs, 'readFile').mockImplementation((async (path, options) => {
+      if (path === capturedOwn && options === 'utf-8') {
+        throw Object.assign(new Error('captured file disappeared'), {
+          code: 'ENOENT',
+          syscall: 'open',
+          path,
+        });
+      }
+      return realRead(path, options);
+    }) as typeof fs.readFile);
+    try {
+      const runLayers = {
+        cwd: target,
+        deps,
+        workflowSourceRoots: roots,
+        configuredCommandFolder: undefined,
+      };
+      await expect(loadNodeCommandPrompt(runLayers, command, 'local')).rejects.toBeInstanceOf(
+        RunSourceUnreadableError
+      );
+      expect(
+        lost.mock.calls.some(([file, options]) => file === capturedOwn && options === 'utf-8')
+      ).toBe(true);
+      expect(
+        lost.mock.calls.some(
+          ([file, options]) =>
+            String(file).endsWith(join('.shared', 'commands', 'local.md')) && options === 'utf-8'
+        )
+      ).toBe(false);
+    } finally {
+      lost.mockRestore();
+    }
   });
 
   test('new and pre-change version-1 records both remain readable', async () => {

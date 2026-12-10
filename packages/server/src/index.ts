@@ -1,6 +1,6 @@
 /**
  * Remote Coding Agent - Main Entry Point
- * Multi-platform AI coding assistant (Telegram, Discord, GitHub, Gitea, chat plugins)
+ * Multi-platform AI coding assistant (Web UI, GitHub, chat plugins)
  */
 
 // Strip CWD .env keys FIRST — before any application imports read process.env.
@@ -9,50 +9,38 @@
 // into the server process. stripCwdEnv() removes them before ~/.archon/.env loads.
 import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
-import { envPath } from './boot/load-env';
-import { BUNDLED_IS_BINARY, getArchonEnvPath } from '@archon/paths';
-// Pure env→bool boot helper (zero deps) — safe to import before the heavier
-// application imports below. Decides the Claude global-auth sentinel posture.
-import {
-  shouldDefaultClaudeGlobalAuth,
-  hasClaudeBootAuthPosture,
-} from './boot/claude-auth-posture';
+import './boot/load-env';
+import { BUNDLED_IS_BINARY } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
 
-// Smart default: fall back to Claude Code's built-in OAuth (`claude /login`)
-// ONLY for solo installs with no explicit credentials. Per-user installs
-// (TOKEN_ENCRYPTION_KEY) deliver Claude auth per-request, so the global-auth
-// sentinel is skipped there — it's misleading, not load-bearing (#1983).
-if (shouldDefaultClaudeGlobalAuth(process.env)) {
-  process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
-}
-
-import { getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
-import { formatCodexSetupDeprecation } from '@archon/providers/codex/setup-env';
-import { CODEX_BOOT_CHECKED, readCodexBootAuth } from './boot/codex-auth-posture';
+import { checkAiAuth } from './boot/ai-auth-check';
 
 await registerHostProviders();
 
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { validationErrorHook } from './routes/openapi-defaults';
-import type { TelegramAdapter } from '@archon/adapters';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
-import { retiredAdapterNotices } from '@archon/adapters/retired-adapters';
-import { loadPlatformPolicies, loadChatPlugins } from '@archon/core/platforms/chat-plugins';
+import { removedAdapterNotices, retiredAdapterNotices } from '@archon/adapters/retired-adapters';
+import {
+  loadChatPlugins,
+  platformPolicies,
+  type LoadedChatPlugin,
+} from '@archon/core/platforms/chat-plugins';
+import { loadConfiguredChatPlugins } from '@archon/core/platforms/configured-chat-plugins';
 import { createChatHost } from './chat-host/runtime';
-import type { InstalledChatPlugin } from './chat-host/supervisor';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
 import { SSETransport } from './adapters/web/transport';
 import { WorkflowEventBridge } from './adapters/web/workflow-bridge';
-import { DashboardEventPoller } from './adapters/web/dashboard-event-poller';
+import { DashboardEventPoller, wakeOnLocalEvents } from './adapters/web/dashboard-event-poller';
 import { PgNotifyListener } from './adapters/web/pg-notify-listener';
 import { AttentionRouter } from './services/attention-router';
 import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
@@ -81,14 +69,14 @@ import {
   loadConfig,
   logConfig,
   getPort,
+  initializeWorkflowGitHubAppAuth,
   isPerUserGitHubEnabled,
-  isPerUserProviderKeysEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
-  type IGitHubAppAuthProvider,
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import {
   logArchonPaths,
   validateAppDefaultsPaths,
@@ -97,17 +85,13 @@ import {
   captureArchonActive,
 } from '@archon/paths';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
-import { closeAuth, isWebAuthEnabled, assertWebAuthAtBoot } from './auth';
+import { closeAuth, isWebAuthEnabled, installHasDistinctUsers, assertWebAuthAtBoot } from './auth';
 // From the pure config module: tests mock './auth', and the header name must stay real.
 import { webAuthHeaderName } from './auth/config';
 import {
   NO_PLATFORM_ADAPTERS,
-  giteaEnv,
-  gitlabEnv,
   startPlatformAdapters,
-  startTelegramAdapter,
   type PlatformAdapterContext,
-  type PlatformAdapters,
   type PlatformRegistry,
 } from './platform-adapters';
 import {
@@ -118,6 +102,7 @@ import {
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
 import { registerServerRoutes } from './server-routes';
+import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
 
 export function handleUnhandledRejection(reason: unknown): void {
@@ -162,21 +147,25 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // that run's node trees, and each node's watcher ends its tree if the server dies.
   // The server never ends every tree at once, so the handle is not kept.
   recordNodeProcessTrees();
-  setPlatformPolicies(await loadPlatformPolicies(getPluginsPath(), defaultPlatformPolicies));
+  const installedChat = await loadChatPlugins(getPluginsPath());
+  const configuredChat = opts.skipPlatformAdapters
+    ? []
+    : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
+  const knownChat = [...installedChat, ...configuredChat];
+  setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
+  // Cleanup needs the installed plugins' policies even when this server hosts no chat.
+  const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');
-  const chatPlugins = opts.skipPlatformAdapters ? [] : await loadChatPlugins(getPluginsPath());
   reportDeploymentShape(chatPlugins);
 
-  // Phase 2: validate the encryption key the moment per-user provider keys are
-  // enabled, regardless of GitHub App configuration. TOKEN_ENCRYPTION_KEY alone
-  // is the gate — a malformed key must fail boot here rather than at the first
-  // PUT /api/auth/providers/* (when an operator is already wired in).
-  // No-op when the feature is disabled.
+  // Resolve the credential vault key at boot, regardless of GitHub App
+  // configuration: a malformed TOKEN_ENCRYPTION_KEY must fail boot here rather
+  // than at the first PUT /api/auth/providers/* (when an operator is already wired in).
   assertProviderKeysKeyAtBoot();
 
   // Database auto-detected: SQLite (default) or PostgreSQL (if DATABASE_URL set)
   // No required environment variables - SQLite works out of the box
-  await requireAiCredentials();
+  reportAiCredentials();
   await connectDatabase();
   const storeId = ensureStoreId();
 
@@ -226,15 +215,28 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
 
+  // App credentials are a server credential, not part of the webhook adapter: they feed
+  // the git credential source and API clones with or without WEBHOOK_SECRET. Incomplete
+  // App settings, or App credentials beside GH_TOKEN or GITHUB_TOKEN, fail boot here.
+  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
+  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+
   // Platform adapters (skipped in CLI serve mode or when not configured)
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
-  else adapters = await startPlatformAdapters(adapterContext);
+  else adapters = await startPlatformAdapters(adapterContext, githubAppAuthProvider);
 
   // Fail fast on a misconfigured web-auth secret before binding a socket: when
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
   // signing key. No-op when web auth is disabled.
   assertWebAuthAtBoot();
+  // In App mode, runs and the server's own git get their tokens from a loopback-only
+  // source, never from the public listener below.
+  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider);
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());
@@ -245,6 +247,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     activePlatforms: registry.activePlatforms,
     attention: { webPush: chat.webPush, router: chat.router, tracker },
     adapters,
+    githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
@@ -252,7 +255,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
-  assertInternalEndpointBind(hostname, adapters.githubAppAuthProvider);
   warnWebAuthHeaderTrust(hostname);
 
   const server = Bun.serve({
@@ -263,12 +265,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
   // Bun reports no port only for a unix socket, which this server never binds.
   if (server.port === undefined) throw new Error('Server is listening without a TCP port');
-  // Children must use the bound socket, including explicit overrides and worktree ports.
-  process.env.ARCHON_PORT = String(server.port);
   getLog().info({ port: server.port, hostname }, 'server_listening');
-
-  // Telegram starts after the listener (skipped in CLI serve mode).
-  const telegram = opts.skipPlatformAdapters ? null : await startTelegramAdapter(adapterContext);
 
   // Web background runs execute against a hidden worker conversation but deliver
   // to their visible parent; other runs use their owning conversation directly.
@@ -282,7 +279,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   );
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
-  const shutdown = createShutdown({ web, dashboard, chat, tracker, adapters, telegram });
+  const shutdown = createShutdown({ web, dashboard, chat, tracker });
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   // Published only once shutdown is wired, so a clean stop always removes it.
@@ -340,17 +337,13 @@ async function assertSqlStore(): Promise<void> {
  * derived from which integrations are configured, never the config values
  * themselves. loadArchonEnv() ran at module load, so process.env is final here.
  */
-function reportDeploymentShape(chatPlugins: readonly InstalledChatPlugin[]): void {
+function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
   const deploymentShape = {
     dbKind: getDatabaseType(),
     webAuthEnabled: isWebAuthEnabled(),
-    multiUser: isPerUserProviderKeysEnabled(),
+    multiUser: installHasDistinctUsers(),
     githubAuthMode: selectGitHubAuthMode(process.env).kind,
     chatPluginIds: chatPlugins.map(plugin => plugin.descriptor.id),
-    adapterTelegram: Boolean(process.env.TELEGRAM_BOT_TOKEN),
-    adapterDiscord: Boolean(process.env.DISCORD_BOT_TOKEN),
-    adapterGitea: giteaEnv(process.env) !== undefined,
-    adapterGitlab: gitlabEnv(process.env) !== undefined,
   };
   // assertSqlStore refused the file store at boot, so the store is the database.
   captureArchonStarted({ surface: 'server', store: deploymentShape.dbKind, ...deploymentShape });
@@ -368,51 +361,12 @@ function reportDeploymentShape(chatPlugins: readonly InstalledChatPlugin[]): voi
 }
 
 /**
- * Validate AI assistant credentials: warn on each missing provider, exit when none is set.
- * A per-user install (TOKEN_ENCRYPTION_KEY) is a valid posture even with no
- * shared Claude key — auth is delivered per request from the encrypted store,
- * so it must NOT trip the no-credentials exit (#1983).
+ * Warn about each agent with no credential Archon can see. Never exits: the agent may
+ * be signed in natively, and run preflight refuses one that cannot authenticate. Runs
+ * after `registerHostProviders()`, because the matrix reads the provider registry.
  */
-async function requireAiCredentials(): Promise<void> {
-  const hasClaudeCredentials = hasClaudeBootAuthPosture(process.env);
-  const codexAuth = readCodexBootAuth(process.env);
-  if (codexAuth.deprecated.length > 0) {
-    getLog().warn(
-      { hint: formatCodexSetupDeprecation(codexAuth.deprecated) },
-      'codex_setup_env_deprecated'
-    );
-  }
-  const hasCodexCredentials = codexAuth.hasCredentials;
-
-  if (!hasClaudeCredentials && !hasCodexCredentials) {
-    getLog().fatal(
-      {
-        checked: {
-          claude: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_USE_GLOBAL_AUTH'],
-          codex: CODEX_BOOT_CHECKED,
-        },
-        hints: [
-          'Set CLAUDE_USE_GLOBAL_AUTH=true in .env (requires `claude /login` first)',
-          'Or set CLAUDE_API_KEY in .env',
-          `Or set ${CODEX_BOOT_CHECKED.join(' + ')} in .env`,
-          'See .env.example for all options',
-        ],
-        envFile: BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath,
-      },
-      'no_ai_credentials'
-    );
-    await exitAfterTelemetryFlush(1);
-  }
-
-  if (!hasClaudeCredentials) {
-    getLog().warn(
-      { checked: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_USE_GLOBAL_AUTH'] },
-      'claude_credentials_missing'
-    );
-  }
-  if (!hasCodexCredentials) {
-    getLog().warn({ checked: CODEX_BOOT_CHECKED }, 'codex_credentials_missing');
-  }
+function reportAiCredentials(): void {
+  for (const event of checkAiAuth(process.env)) getLog()[event.level](event.fields, event.msg);
 }
 
 async function connectDatabase(): Promise<void> {
@@ -457,27 +411,26 @@ async function startWebAdapter(): Promise<WebPlatform> {
 
 interface DashboardFeed {
   poller: DashboardEventPoller;
+  stopLocalWake: () => void;
   pgNotifyListener: PgNotifyListener | undefined;
 }
 
 /**
- * Stream workflow runs started in ANY process (incl. the `archon` CLI / `--detach`)
- * to the console dashboard. The in-process WorkflowEventBridge only sees runs
- * executed inside the server; this poller follows the store's event feed. On
- * Postgres, LISTEN/NOTIFY wakes it for near-instant push (poll becomes a slow
- * backstop); on SQLite it polls fast.
+ * Stream workflow runs started in ANY process (this server, the `archon` CLI,
+ * `--detach`) to the console dashboard. The poller follows the store's event feed
+ * and is the dashboard's only source. This server's own workflow events wake it at
+ * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
+ * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.
  */
 async function startDashboardFeed(transport: SSETransport): Promise<DashboardFeed> {
   const poller = new DashboardEventPoller(createWorkflowStore());
   const dbNotifier = getDbNotificationListener();
-  if (!dbNotifier) {
-    await poller.start(transport, 1_500);
-    return { poller, pgNotifyListener: undefined };
-  }
-  await poller.start(transport, 10_000);
+  await poller.start(transport, dbNotifier ? 10_000 : 1_500);
+  const stopLocalWake = wakeOnLocalEvents(poller, getWorkflowEventEmitter());
+  if (!dbNotifier) return { poller, stopLocalWake, pgNotifyListener: undefined };
   const pgNotifyListener = new PgNotifyListener(dbNotifier, poller);
   await pgNotifyListener.start();
-  return { poller, pgNotifyListener };
+  return { poller, stopLocalWake, pgNotifyListener };
 }
 
 function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
@@ -485,6 +438,12 @@ function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
     getLog().warn(
       { platform: notice.id, hint: `${notice.guidance} Manual install: ${notice.command}` },
       'chat.bundled_adapter_retired'
+    );
+  }
+  for (const notice of removedAdapterNotices(process.env, installedChatIds)) {
+    getLog().warn(
+      { platform: notice.id, hint: notice.message },
+      'platform.bundled_adapter_removed'
     );
   }
 }
@@ -496,7 +455,7 @@ interface ChatHosting {
 }
 
 async function startChatHosting(
-  chatPlugins: readonly InstalledChatPlugin[],
+  chatPlugins: readonly LoadedChatPlugin[],
   config: MergedConfig,
   lockManager: ConversationLockManager,
   registry: PlatformRegistry
@@ -581,38 +540,6 @@ const isLoopbackHost = (hostname: string): boolean =>
   hostname === '127.0.0.1' || hostname === 'localhost';
 
 /**
- * Security guardrail: /internal/git-credential hands out live installation
- * access tokens. Fail fast (not just WARN) when App mode is active and the
- * server is bound to a non-loopback interface — a WARN line in startup
- * logs is too easy to scroll past, and the failure mode is "anyone on the
- * network who can hit the port pulls a live token". Operators who deliberately
- * firewall externally (so loopback bind would block their reverse proxy's
- * upstream) can opt out via ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.
- *
- * Runs BEFORE Bun.serve so a rejected config never opens the listening
- * socket — even briefly — and `server_listening` is never logged.
- */
-function assertInternalEndpointBind(
-  hostname: string,
-  githubAppAuthProvider: IGitHubAppAuthProvider | null
-): void {
-  if (!githubAppAuthProvider || isLoopbackHost(hostname)) return;
-  if (process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND === '1') {
-    getLog().warn({ hostname }, 'github_app.internal_endpoint_exposed_acknowledged');
-    return;
-  }
-  getLog().fatal({ hostname }, 'github_app.internal_endpoint_public_bind_rejected');
-  throw new Error(
-    'GitHub App mode is active but the server is bound to a non-loopback ' +
-      `interface (${hostname}). The /internal/git-credential endpoint hands out ` +
-      'live installation tokens — exposing it would leak credentials to the network. ' +
-      'Either bind to 127.0.0.1 (HOST=127.0.0.1), or, if your reverse proxy already ' +
-      'drops /internal/* and the upstream needs a non-loopback bind, opt out by ' +
-      'setting ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.'
-  );
-}
-
-/**
  * Security guardrail (advisory): the web identity header (ARCHON_WEB_AUTH_HEADER,
  * see webAuthHeaderName) is trusted as-is — Archon attributes web requests to
  * whoever the header names. That is only sound when Archon is reachable SOLELY
@@ -644,8 +571,6 @@ interface ServerServices {
   dashboard: DashboardFeed;
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
-  adapters: PlatformAdapters;
-  telegram: TelegramAdapter | null;
 }
 
 /** Graceful shutdown: flush buffered messages, stop services, then close the pool and exit. */
@@ -679,14 +604,7 @@ function createShutdown(services: ServerServices): () => void {
   };
 }
 
-async function stopServices({
-  web,
-  dashboard,
-  chat,
-  tracker,
-  adapters,
-  telegram,
-}: ServerServices): Promise<void> {
+async function stopServices({ web, dashboard, chat, tracker }: ServerServices): Promise<void> {
   try {
     await tracker?.stop();
   } catch (error) {
@@ -700,10 +618,7 @@ async function stopServices({
   }
   // Stop adapters (these should not throw, but be defensive)
   try {
-    telegram?.stop();
-    adapters.discord?.stop();
-    adapters.gitea?.stop();
-    adapters.gitlab?.stop();
+    dashboard.stopLocalWake();
     dashboard.pgNotifyListener?.stop();
     dashboard.poller.stop();
     await web.adapter.stop();

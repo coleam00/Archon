@@ -41,7 +41,7 @@ A workflow lives in its own folder under `.archon/workflows/<pack>/<workflow>/`,
 └── fixtures/
 ```
 
-`my-team` is the pack name; choose your own. A command or script that `build-change.yaml` names resolves only from its own `commands/` and `scripts/` folders, so two workflows can each have a `fix-tests.md` without colliding.
+`my-team` is the pack name; choose your own. A command or script that `build-change.yaml` names resolves from its own `commands/` and `scripts/` folders first, so two workflows can each have a `fix-tests.md` without colliding. One that several workflows of the pack share can live in the pack's `.shared/commands/` or `.shared/scripts/` instead.
 
 ## Write a command
 
@@ -302,7 +302,7 @@ BRIEF
 )"
 ```
 
-The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused — waiting for approval.` and returns. Read the plan and answer:
+The run works in its own git worktree on the branch `feat/version-flag`, so its edits stay out of your checkout. After `plan` finishes, the command prints `Workflow paused.` with the gate's question and the commands that answer it, and returns. Read the plan and answer:
 
 ```bash
 archon workflow attention                       # paused runs that need you, with their IDs
