@@ -125,7 +125,7 @@ afterEach(async () => {
 describe('install hold', () => {
   test('is kept as first set until lifted, and outlives the connection that set it', async () => {
     const store = createWorkflowStore();
-    const { hold, alreadySet } = await store.setHold({
+    const { hold, alreadySet, setId } = await store.setHold({
       target: { scope: 'install' },
       setBy: 'first',
       reason: null,
@@ -133,7 +133,7 @@ describe('install hold', () => {
     expect(alreadySet).toBe(false);
     expect(
       await store.setHold({ target: { scope: 'install' }, setBy: 'second', reason: null })
-    ).toEqual({ hold, alreadySet: true });
+    ).toEqual({ hold, alreadySet: true, setId });
 
     await closeDatabase();
     resetDatabase();

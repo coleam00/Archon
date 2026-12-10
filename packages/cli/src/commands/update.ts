@@ -58,7 +58,7 @@ export interface UpdateReport {
   hold: {
     /** The install hold set before this update; it is never lifted here. */
     before: InstallHold | null;
-    /** The hold this update set, recognised at the lift by its `setAt`. */
+    /** The hold this update set; the lift recognises it by the set id `setHold` returned. */
     setByThisUpdate: InstallHold | null;
     liftedByThisUpdate: boolean;
   };
@@ -118,9 +118,12 @@ export interface UpdateOptions {
 /** The writes the update makes on the install, open only after preflight passed. */
 export interface InstallWrites {
   /** Hold the install; a hold already set is kept as it is (`alreadySet`). */
-  setHold(): Promise<{ hold: InstallHold; alreadySet: boolean }>;
-  /** Lift the install hold only while it is the one set at `setAt`; true when lifted. */
-  liftIfSetAt(setAt: string): Promise<boolean>;
+  setHold(): Promise<
+    | { hold: InstallHold; alreadySet: true }
+    | { hold: InstallHold; alreadySet: false; setId: string }
+  >;
+  /** Lift the install hold only while it is the set `setHold` named `setId`; true when lifted. */
+  liftIfSet(setId: string): Promise<boolean>;
   /** Start what the lifted hold kept; returns what to run for each drain that failed. */
   startHeld(): Promise<string[]>;
 }
@@ -257,6 +260,8 @@ class Update {
   private sources: WorkflowSource[] = [];
   private wake: WakeJob = { installed: false };
   private writes: InstallWrites | undefined;
+  /** The set id of the hold this update set; the lift compares it, nothing else. */
+  private setId: string | undefined;
 
   constructor(
     private readonly options: UpdateOptions,
@@ -524,9 +529,10 @@ class Update {
   /** `setHold` keeps a hold that is already set and says so, so ownership is decided by the same write that would take it. */
   private async hold(): Promise<void> {
     this.writes = await this.deps.openForWrites();
-    const { hold, alreadySet } = await this.writes.setHold();
+    const set = await this.writes.setHold();
+    const { hold } = set;
     const report = this.report.hold;
-    if (alreadySet) {
+    if (set.alreadySet) {
       report.before = hold;
       this.step(
         'hold',
@@ -537,6 +543,7 @@ class Update {
     }
     report.before = null;
     report.setByThisUpdate = hold;
+    this.setId = set.setId;
     this.step('hold', 'done', 'new starts are held');
   }
 
@@ -673,12 +680,12 @@ class Update {
    */
   private async lift(updated: string): Promise<UpdateReport> {
     const { hold } = this.report;
-    const writes = this.writes;
-    if (!hold.setByThisUpdate || !writes) {
+    const { writes, setId } = this;
+    if (!hold.setByThisUpdate || !writes || setId === undefined) {
       this.step('lift', 'skipped', 'the hold was set before this update; it stays set');
       return this.finish(`${updated}.`);
     }
-    if (!(await writes.liftIfSetAt(hold.setByThisUpdate.setAt))) {
+    if (!(await writes.liftIfSet(setId))) {
       this.step(
         'lift',
         'skipped',

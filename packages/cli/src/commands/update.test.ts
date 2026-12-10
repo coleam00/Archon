@@ -79,6 +79,7 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
   const ran: string[] = [];
   const cwds: Record<string, string> = {};
   const calls: string[] = [];
+  const setIds = new WeakMap<InstallHold, string>();
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
   let runReads = 0;
   let head = FROM;
@@ -128,13 +129,16 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
       return {
         setHold: async () => {
           calls.push('setHold');
-          const alreadySet = install.hold !== null;
-          install.hold ??= { setBy: 'updater', setAt: new Date(clock).toISOString() };
-          return { hold: install.hold, alreadySet };
+          if (install.hold !== null) return { hold: install.hold, alreadySet: true };
+          install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString() };
+          const setId = crypto.randomUUID();
+          setIds.set(install.hold, setId);
+          return { hold: install.hold, alreadySet: false, setId };
         },
-        liftIfSetAt: async setAt => {
-          calls.push('liftIfSetAt');
-          if (install.hold?.setAt !== setAt) return false;
+        liftIfSet: async setId => {
+          calls.push('liftIfSet');
+          // Only the set this id names: a hold set again, even at the same time, has another.
+          if (!install.hold || setIds.get(install.hold) !== setId) return false;
           install.hold = null;
           return true;
         },
@@ -245,7 +249,7 @@ describe('archon update on a source install', () => {
       { kind: 'hand-started' },
     ]);
     expect(report.hold.liftedByThisUpdate).toBe(true);
-    expect(calls.indexOf('liftIfSetAt')).toBeLessThan(calls.indexOf('startHeld'));
+    expect(calls.indexOf('liftIfSet')).toBeLessThan(calls.indexOf('startHeld'));
     expect(install.hold).toBeNull();
   });
 
@@ -282,18 +286,19 @@ describe('archon update on a source install', () => {
       setByThisUpdate: null,
       liftedByThisUpdate: false,
     });
-    expect(calls).not.toContain('liftIfSetAt');
+    expect(calls).not.toContain('liftIfSet');
     expect(stepOf(report, 'lift')?.status).toBe('skipped');
     expect(install.hold).toEqual(owner);
   });
 
   it('keeps the hold when it is no longer the one this update set', async () => {
     const { install, deps } = fakeInstall();
-    const replaced = { setBy: 'owner', setAt: '2026-12-09T11:00:00.000Z' };
-    // Someone lifts this update's hold and sets their own while it installs.
+    let replaced: InstallHold | undefined;
+    // Someone lifts this update's hold and sets their own, recorded at the same time.
     const exec = deps.exec;
     deps.exec = async (argv, cwd) => {
-      if (argv[1] === 'install') install.hold = replaced;
+      if (argv[1] === 'install' && install.hold)
+        install.hold = replaced = { setBy: 'owner', setAt: install.hold.setAt };
       return exec(argv, cwd);
     };
     const report = await update(deps);
@@ -302,7 +307,8 @@ describe('archon update on a source install', () => {
       summary: expect.stringContaining('no longer the one this update set'),
     });
     expect(report.hold.liftedByThisUpdate).toBe(false);
-    expect(install.hold).toEqual(replaced);
+    expect(replaced).toBeDefined();
+    expect(install.hold).toBe(replaced ?? null);
   });
 
   it('waits for a live run to end on its own and cancels nothing', async () => {
@@ -329,7 +335,7 @@ describe('archon update on a source install', () => {
     expect(report.ok).toBe(false);
     expect(ran).toContain('archon trigger check --json');
     expect(ran).toContain('archon validate workflows --workflow-source /packs/factory --json');
-    expect(calls).not.toContain('liftIfSetAt');
+    expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(stepOf(report, 'doctor')?.status).toBe('failed');
     expect(report.message).toContain('archon hold lift');
@@ -343,7 +349,7 @@ describe('archon update on a source install', () => {
       'failed',
       'failed',
     ]);
-    expect(calls).not.toContain('liftIfSetAt');
+    expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
   });
 

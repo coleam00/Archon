@@ -36,7 +36,7 @@ import { listLiveRuns } from './workflow-held-starts';
 
 const INSTALL = { scope: 'install' } as const;
 
-/** Who set the hold and when: the report's shape, and the `setAt` the lift compares. */
+/** Who set the hold and when, as the report shows it. */
 const installHold = ({ setBy, setAt }: Hold): InstallHold => ({ setBy, setAt });
 
 async function exec(argv: string[], cwd: string): Promise<CommandResult> {
@@ -123,15 +123,18 @@ export async function connectUpdateDeps(
     const host = await createCliWorkflowHost({ forgeTrustedEnv });
     return {
       setHold: async () => {
-        const { hold, alreadySet } = await host.deps.store.setHold({
+        const { hold, alreadySet, setId } = await host.deps.store.setHold({
           target: INSTALL,
           setBy: requireCliUserId(),
           reason: 'archon update',
         });
-        return { hold: installHold(hold), alreadySet };
+        if (alreadySet) return { hold: installHold(hold), alreadySet };
+        // This binary wrote the row just now, with a set id.
+        if (setId === null) throw new Error('The install hold was set without a set id.');
+        return { hold: installHold(hold), alreadySet, setId };
       },
-      liftIfSetAt: async setAt =>
-        (await host.deps.store.liftHold(INSTALL, { setAt })).lifted === 'hold',
+      liftIfSet: async setId =>
+        (await host.deps.store.liftHold(INSTALL, { setId })).lifted === 'hold',
       startHeld: async () => {
         const { failures } = await drainInstallHosts(host, {
           dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),

@@ -302,22 +302,61 @@ export function describeHoldConformance(makeHarness: () => Promise<Harness>): vo
     });
   });
 
-  test('a lift that names the hold it set keeps a hold set again since', async () => {
+  test('a set id names one set of a hold, also when a hold set again has the same time', async () => {
     await withStore(async (store, db) => {
-      await holdOn(store, INSTALL, 'updater');
-      // An earlier time than the next set, which SQLite records to the second.
-      await db.query('UPDATE remote_agent_install_hold SET set_at = $1', ['2026-01-01 00:00:00']);
-      const [mine] = (await store.listHolds()).holds;
-      if (!mine) throw new Error('the install hold was not set');
-      await store.liftHold(INSTALL);
-      const { hold: theirs } = await holdOn(store, INSTALL, 'owner');
+      const site = await project(db, 'sets');
+      const allowSite = { scope: 'project', projectKey: site.key } as const;
+      const mine = await holdOn(store, INSTALL, 'updater');
+      await store.allowHold({ target: allowSite, setBy: 'lead', reason: null });
+      const setAt = async () =>
+        (await db.query<{ set_at: unknown }>('SELECT set_at FROM remote_agent_install_hold'))
+          .rows[0]?.set_at;
+      const at = await setAt();
+      // Lifted as an older binary lifts it: the row goes, the allow stays behind.
+      await db.query("DELETE FROM remote_agent_install_hold WHERE id = 'install'");
+      const theirs = await holdOn(store, INSTALL, 'owner');
+      // The same clock tick: the time alone cannot tell the two sets apart.
+      await db.query('UPDATE remote_agent_install_hold SET set_at = $1', [at]);
+      expect(await setAt()).toEqual(at);
+      const [held] = (await store.listHolds()).holds;
+      if (!mine.setId || !theirs.setId) throw new Error('an install hold was set without a set id');
+      expect(theirs.setId).not.toBe(mine.setId);
 
-      expect(await store.liftHold(INSTALL, { setAt: mine.setAt })).toEqual({ lifted: null });
-      expect((await store.listHolds()).holds).toEqual([theirs]);
-      expect(await store.liftHold(INSTALL, { setAt: theirs.setAt })).toMatchObject({
+      // The allow excepted the earlier set, so it does not open the one set again.
+      expect((await store.listHolds()).allows).toEqual([]);
+      expect(await store.liftHold(INSTALL, { setId: mine.setId })).toEqual({ lifted: null });
+      expect((await store.listHolds()).holds).toEqual([held]);
+      expect(await store.liftHold(INSTALL, { setId: theirs.setId })).toMatchObject({
         lifted: 'hold',
-        hold: theirs,
+        hold: { setBy: 'owner' },
       });
+
+      // A scoped hold's set id is its own id, new on each set.
+      const scoped = await holdOn(store, allowSite);
+      expect(scoped.setId).toBe(scoped.hold.id);
+      await store.liftHold(allowSite);
+      const again = await holdOn(store, allowSite);
+      expect(await store.liftHold(allowSite, { setId: scoped.hold.id })).toEqual({ lifted: null });
+      expect(await store.liftHold(allowSite, { setId: again.hold.id })).toMatchObject({
+        lifted: 'hold',
+      });
+    });
+  });
+
+  test('an install hold an older binary set has no set id: a named lift keeps it, an allow still counts', async () => {
+    await withStore(async (store, db) => {
+      const site = await project(db, 'older');
+      const allowSite = { scope: 'project', projectKey: site.key } as const;
+      await db.query(
+        "INSERT INTO remote_agent_install_hold (id, set_by, reason) VALUES ('install', 'older', NULL)"
+      );
+      const { hold, alreadySet, setId } = await holdOn(store, INSTALL);
+      expect({ alreadySet, setId }).toEqual({ alreadySet: true, setId: null });
+      const { allows } = await store.allowHold({ target: allowSite, setBy: 'lead', reason: null });
+      expect(allows).toMatchObject([{ excepts: hold }]);
+      expect((await store.listHolds()).allows).toHaveLength(1);
+      expect(await store.liftHold(INSTALL, { setId: 'any' })).toEqual({ lifted: null });
+      expect(await store.liftHold(INSTALL)).toMatchObject({ lifted: 'hold', hold });
     });
   });
 

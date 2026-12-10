@@ -339,7 +339,7 @@ Update an install that runs from a source checkout without breaking running work
 6. **install** runs `bun install --frozen-lockfile`.
 7. **doctor**, **trigger-check** and **validate** run `archon doctor`, `archon trigger check` and `archon validate workflows` with the checkout's new code, in the checkout and, for each pack source, in the project its binding launches in. Every check runs; its exit code decides it.
 8. **wake-restart** waits for an installed wake job to record a successful pass from a new process after the install: its watch exits when the code changes, and its scheduler starts it again. A failed pass keeps it waiting, up to two minutes.
-9. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the time it was set). The lift is the update's last write.
+9. **lift** lifts the hold, only when this update set it, every step passed, and the hold is still the one it set (by the set id the hold recorded when this update set it). The lift is the update's last write.
 10. **start-held** starts what the hold kept, like `archon hold lift`. If a host does not drain, the hold is already lifted; the step names the `archon trigger drain` command to run.
 
 When a step before the lift fails, the hold this update set stays set, and the report names the step; fix it, then lift the hold with `archon hold lift` (an update run again keeps a hold that is already set). `archon update` never restarts `archon serve` or an archon process you started by hand, such as `workflow wake --watch`; it names them so you can restart them.
