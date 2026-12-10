@@ -64,19 +64,16 @@ interface SetupCommandIdentity {
 }
 
 /**
- * App-mode setup's git asks Archon's helper for the GitHub host and no other. Setup holds no
- * Archon git credential (`runSubprocess` empties it), so that helper refuses and stops git,
- * which then never reaches an inherited helper or askpass program that would answer as the
- * operator. The reset is appended to any Git settings the environment carries, which stay.
- * It is skipped only when the engine itself chose the setup's GitHub helpers
- * (`engineChoseGitHelpers`), never on anything project config can set. A process serving the
- * credential source is in App mode; outside it setup's git is unchanged.
+ * A standalone setup's git in App mode asks Archon's helper for the GitHub host and no other.
+ * Standalone setup belongs to no run, so no identity was selected for it, and it holds no
+ * Archon git credential (`runSubprocess` empties it): the helper refuses and stops git, which
+ * then never reaches an inherited helper or askpass program that would answer as the
+ * operator. The reset is appended to any Git settings the environment carries, which stay. A
+ * process serving the credential source is in App mode; outside it setup's git is unchanged.
+ * A run's setup gets its helpers from `resolveWorkflowGithubEnvironment` (`'refuse'`) instead.
  */
-function setupGitEnvironment(
-  environment: WorkflowEnvironment,
-  engineChoseGitHelpers: boolean
-): WorkflowEnvironment {
-  if (!process.env[GIT_CREDENTIAL_PORT_ENV] || engineChoseGitHelpers) return environment;
+function standaloneSetupGitEnvironment(environment: WorkflowEnvironment): WorkflowEnvironment {
+  if (!process.env[GIT_CREDENTIAL_PORT_ENV]) return environment;
   const helperEnv = archonCredentialHelperEnv(installCredentialHelperScript(), {
     ...process.env,
     ...environment.envVars,
@@ -85,14 +82,12 @@ function setupGitEnvironment(
 }
 
 function createSetupExecutor(
-  baseEnvironment: WorkflowEnvironment,
-  engineChoseGitHelpers: boolean,
+  environment: WorkflowEnvironment,
   audit: (event: WorktreeSetupEvent) => Promise<void>,
   retention: SetupRetention,
   attribution?: SetupAttribution
 ): WorktreeSetupExecutor {
   return async input => {
-    const environment = setupGitEnvironment(baseEnvironment, engineChoseGitHelpers);
     const attemptId = randomUUID();
     const credentials = collectCredentialValues(
       { ...process.env, ...environment.envVars },
@@ -250,7 +245,10 @@ export function createRunWorktreeSetupExecutor(
       deps,
       input.codebaseId,
       run.user_id ?? undefined,
-      environment
+      environment,
+      // Setup holds no run git credential: with no helper chain selected, its git refuses
+      // rather than reach the operator's own helpers.
+      { unselectedGitHubGit: 'refuse' }
     );
     const { logDir } = await resolveProjectPaths(
       deps,
@@ -258,15 +256,8 @@ export function createRunWorktreeSetupExecutor(
       run.id,
       input.codebaseId
     );
-    // The resolver sets GIT_CONFIG_PARAMETERS only when it selects the run's GitHub helper
-    // chain (its App helper, a per-user token's helper or the scrub), so a change to it is the
-    // engine's choice; a value project config supplied is on both sides and changes nothing.
-    const engineChoseGitHelpers =
-      effectiveEnvironment.envVars?.GIT_CONFIG_PARAMETERS !==
-      environment.envVars?.GIT_CONFIG_PARAMETERS;
     await createSetupExecutor(
       effectiveEnvironment,
-      engineChoseGitHelpers,
       async event => {
         await deps.store.persistWorkflowEvent({
           workflow_run_id: run.id,
@@ -286,12 +277,10 @@ export const executeStandaloneWorktreeSetup: WorktreeSetupExecutor = async input
   const managed = await getCodebaseEnvVars(input.codebaseId);
   const log = createLogger('isolation.worktree-setup');
   await createSetupExecutor(
-    {
+    standaloneSetupGitEnvironment({
       envVars: { ...config.envVars, ...managed },
       protectedCredentialValues: Object.values(managed),
-    },
-    // No run, so no identity the engine selected.
-    false,
+    }),
     async event => {
       if (event.type === 'worktree_setup_failed') log.error(event, event.type);
       else log.info(event, event.type);

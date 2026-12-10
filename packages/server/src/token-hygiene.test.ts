@@ -993,7 +993,8 @@ const PATHS: TokenPath[] = [
               },
               widgetCodebase(),
               undefined,
-              { envVars: {} }
+              { envVars: {} },
+              { unselectedGitHubGit: 'inherit' }
             );
             must(environment.envVars?.GH_TOKEN === token, 'the bot token in the run env');
             captured.record(JSON.stringify(environment.protectedEnvKeys));
@@ -1017,7 +1018,8 @@ const PATHS: TokenPath[] = [
             },
             widgetCodebase(),
             'user-1',
-            { envVars: {} }
+            { envVars: {} },
+            { unselectedGitHubGit: 'inherit' }
           );
           must(environment.envVars?.GH_TOKEN === token, 'the user token over the bot token');
           captured.record(JSON.stringify(environment.protectedEnvKeys));
@@ -1038,7 +1040,8 @@ const PATHS: TokenPath[] = [
               },
               widgetCodebase(),
               'user-1',
-              { envVars: {} }
+              { envVars: {} },
+              { unselectedGitHubGit: 'inherit' }
             )
           );
         },
@@ -1059,7 +1062,8 @@ const PATHS: TokenPath[] = [
             },
             widgetCodebase(),
             'user-1',
-            { envVars: {} }
+            { envVars: {} },
+            { unselectedGitHubGit: 'inherit' }
           );
           must(environment.envVars?.GH_TOKEN === '', 'the scrub');
           captured.record(JSON.stringify(environment.protectedEnvKeys));

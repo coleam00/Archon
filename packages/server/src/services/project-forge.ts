@@ -109,9 +109,13 @@ export function projectCredentialEnv(
         parseGitHubHost(`https://${source.repository}`)?.host === GITHUB_COM_HOST.host;
       return Object.fromEntries(source.names.map(name => [name, githubCom ? token : '']));
     }
-    const { envVars = {} } = await resolveWorkflowGithubEnvironment(host, codebase, userId, {
-      envVars: {},
-    });
+    const { envVars = {} } = await resolveWorkflowGithubEnvironment(
+      host,
+      codebase,
+      userId,
+      { envVars: {} },
+      { unselectedGitHubGit: 'inherit' }
+    );
     return { ...env, ...envVars };
   };
 }

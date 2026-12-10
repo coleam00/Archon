@@ -93,8 +93,12 @@ export async function remoteReadEnv(
   codebase: Pick<Codebase, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
   userId: string | undefined
 ): Promise<NodeJS.ProcessEnv> {
-  const { envVars } = await resolveWorkflowGithubEnvironment(deps, codebase, userId, {
-    envVars: {},
-  });
+  const { envVars } = await resolveWorkflowGithubEnvironment(
+    deps,
+    codebase,
+    userId,
+    { envVars: {} },
+    { unselectedGitHubGit: 'inherit' }
+  );
   return { ...process.env, ...envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
 }
