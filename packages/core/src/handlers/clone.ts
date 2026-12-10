@@ -590,8 +590,10 @@ export async function registerRepository(
     }
   }
 
-  const remoteUrl = await unclaimedRegistrationRemote(codebases, registeredPath);
-  await validateRegistrationChoice(registeredPath, options);
+  // The requested checkout's settings (`worktree.remote`) choose the remote, as they do for
+  // the preview; only the stored path moves to the primary.
+  const remoteUrl = await unclaimedRegistrationRemote(codebases, localPath, registeredPath);
+  await validateRegistrationChoice(localPath, options);
   const name = await claimProjectName(codebases, {
     kind: 'repo',
     name: options.name?.trim() || registrationName(registeredPath, remoteUrl),
@@ -643,20 +645,22 @@ export function existingRegistration(existing: Codebase): RegisterResult {
 }
 
 /**
- * The checkout's selected remote URL, or null when none is selected. Refuses a
- * remote another project already owns.
+ * The remote URL `checkout` selects, or null when none is selected. Refuses a remote
+ * another project already owns; the refusal names `registeredPath`, where this
+ * registration would store the project.
  */
 async function unclaimedRegistrationRemote(
   codebases: IWorkflowHostStore['codebases'],
-  localPath: string
+  checkout: string,
+  registeredPath: string
 ): Promise<string | null> {
-  const { selected, names } = await registrationRemotes(localPath);
+  const { selected, names } = await registrationRemotes(checkout);
   // With several remotes and none selected, the checkout registers without a
   // URL, as before remote selection existed. It is refused when another project
   // already owns one of its remotes, but it owns none of them itself, so a
   // later clone of one still registers separately.
   for (const remote of selected ? [] : names) {
-    const url = await effectiveRegistrationUrl(localPath, remote);
+    const url = await effectiveRegistrationUrl(checkout, remote);
     const owner = url && (await findRegisteredRemote(codebases, url));
     if (owner) {
       throw new ProjectRegistrationError(
@@ -666,16 +670,16 @@ async function unclaimedRegistrationRemote(
     }
   }
   if (!selected) return null;
-  const remoteUrl = await effectiveRegistrationUrl(localPath, selected);
+  const remoteUrl = await effectiveRegistrationUrl(checkout, selected);
   const registeredRemote = remoteUrl ? await findRegisteredRemote(codebases, remoteUrl) : null;
   if (registeredRemote) {
     throw new ProjectRegistrationError(
       `Project "${registeredRemote.name}" is already registered at ${registeredRemote.default_cwd}, ` +
-        `a different clone of the same remote than ${localPath}. Two clones of one remote ` +
+        `a different clone of the same remote than ${registeredPath}. Two clones of one remote ` +
         'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
         `from ${registeredRemote.default_cwd}, or run workflows with --branch). If this checkout ` +
         `replaces the registered one, run /update-project ${quoteCommandArg(registeredRemote.name)} ` +
-        quoteCommandArg(localPath)
+        quoteCommandArg(registeredPath)
     );
   }
   return remoteUrl;

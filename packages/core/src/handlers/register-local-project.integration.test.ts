@@ -5,12 +5,12 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rename } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowHost } from '../workflows/file-host';
-import { cloneRepository } from './clone';
+import { cloneRepository, ProjectRegistrationError } from './clone';
 import { registerLocalProject } from './register-local-project';
 
 const trackTempRoot = trackTempRoots();
@@ -234,5 +234,56 @@ describe('registerLocalProject from linked worktrees', () => {
     await expect(refusal).rejects.toThrow(`/update-project "repro/origin" "${repo}"`);
     await expect(refusal).rejects.not.toThrow(wt2);
     expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+  });
+  test('a worktree of a separate clone of the same remote is refused beside a live worktree row', async () => {
+    const { root, codebases } = await setup();
+    const { wt1 } = await worktrees(root);
+    await codebases.createCodebase({
+      name: 'repro/origin',
+      repository_url: remote,
+      default_cwd: wt1,
+      kind: 'repo',
+    });
+    // Its own Git directory, so the shared-Git-directory step must not match it.
+    const other = await repository(join(root, 'other'));
+    git(other, 'remote', 'add', 'origin', remote);
+    git(other, 'commit', '--allow-empty', '-qm', 'Initial');
+    const otherWorktree = join(root, 'other-wt');
+    git(other, 'worktree', 'add', '-q', otherWorktree);
+
+    await expect(registerLocalProject(codebases, { path: otherWorktree })).rejects.toBeInstanceOf(
+      ProjectRegistrationError
+    );
+    expect((await codebases.listCodebases()).map(row => row.default_cwd)).toEqual([wt1]);
+  });
+
+  test("the requested worktree's worktree.remote chooses the remote the primary is stored with", async () => {
+    const { root, codebases } = await setup();
+    const bare = join(root, 'second.git');
+    execFileSync('git', ['init', '-q', '--bare', bare]);
+    const repo = await repository(join(root, 'repo'));
+    git(repo, 'remote', 'add', 'first', 'https://github.com/repro/first.git');
+    git(repo, 'remote', 'add', 'second', bare);
+    git(repo, 'commit', '--allow-empty', '-qm', 'Initial');
+    git(repo, 'push', '-q', 'second', 'HEAD:main');
+    const wt1 = join(root, 'wt1');
+    git(repo, 'worktree', 'add', '-q', wt1);
+    // Set in the worktree only: the primary checkout selects no remote.
+    await mkdir(join(wt1, '.archon'));
+    await writeFile(join(wt1, '.archon', 'config.yaml'), 'worktree:\n  remote: second\n');
+
+    const registered = await registerLocalProject(codebases, { path: wt1, baseBranch: 'main' });
+    expect(registered.status === 'registered' && registered.result).toMatchObject({
+      defaultCwd: repo,
+      repositoryUrl: expect.stringContaining('second.git'),
+      defaultBranch: 'main',
+    });
+
+    // The remote is owned, so a separate clone of it is still told apart.
+    const clone = join(root, 'clone');
+    execFileSync('git', ['clone', '-q', bare, clone]);
+    await expect(registerLocalProject(codebases, { path: clone })).rejects.toBeInstanceOf(
+      ProjectRegistrationError
+    );
   });
 });
