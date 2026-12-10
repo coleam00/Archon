@@ -127,8 +127,21 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
   return refused.flatMap(start => [
     `the start of ${start.workflow} (binding ${start.bindingId}) was refused before launch at ${start.refusedAt}: ${start.fileSetting === undefined ? REFUSAL_REASONS[start.reason] : fileSettingReason(start.fileSetting)}`,
     ...refusalFixLines(start),
+    retryLine(start.receiptId),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
+}
+
+/**
+ * The command that starts a refused start again from its receipt, as its binding would: one
+ * spelling for attention and the CLI's refused-again message.
+ */
+export function retryCommand(receiptId: string): string {
+  return `archon trigger retry ${receiptId}`;
+}
+
+function retryLine(receiptId: string): string {
+  return `once that is fixed, start it again as its binding would: ${retryCommand(receiptId)}`;
 }
 
 /**
@@ -500,6 +513,8 @@ function refusedStartItemLines(
   if (causedBy !== undefined)
     lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
   lines.push(...refusalFixLines(item.start));
+  // Only a start a run caused has a recorded cause to rebuild from; a fire fires again.
+  if (causedBy !== undefined && limit === undefined) lines.push(retryLine(receiptId));
   // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
   // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
   if (limit === undefined)

@@ -29,6 +29,7 @@ export const WORKFLOW_PERSISTENCE_CONSUMERS = [
   'packages/core/src/workflows/continuation-host.ts',
   'packages/core/src/workflows/continuation-resume.ts',
   'packages/core/src/workflows/resource-start-host.ts',
+  'packages/core/src/workflows/retry-start.ts',
   'packages/core/src/workflows/child-isolation-resolver.ts',
   'packages/core/src/workflows/headless-platform.ts',
   'packages/core/src/handlers/clone.ts',

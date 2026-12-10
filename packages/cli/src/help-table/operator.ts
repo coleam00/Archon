@@ -29,7 +29,7 @@ export const operatorHelp: HelpGroup = {
     },
     {
       command: 'trigger',
-      spec: 'trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>',
+      spec: 'trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>',
       description: 'Start configured workflows and inspect durable resource admission',
     },
     {
@@ -224,6 +224,13 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'inspect',
       spec: 'trigger inspect <receipt-or-request-id>',
       description: 'Show causal receipt, disposition, blockers, and recovery guidance',
+    },
+    {
+      command: 'trigger',
+      subcommand: 'retry',
+      spec: 'trigger retry <receipt-id>',
+      description:
+        'Start a refused run-ended, run-failed or asks-settled start again once its cause is fixed',
     },
     {
       command: 'trigger',

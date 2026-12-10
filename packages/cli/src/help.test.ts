@@ -509,7 +509,7 @@ Commands:
   project list               List registered projects (id, kind, name, key, path)
   project add [path]         Register a project (this checkout, or path) before its first run; --folder for a non-git directory
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
-  trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>
+  trigger <fire|retry|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
   hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
                              hold, or lift either and start what it kept; running runs continue

@@ -126,6 +126,8 @@ export interface StartReceiptInspection {
   occurredAt: string | null;
   sourceActor: SourceReceiptInput['sourceActor'];
   itemKey: string | null;
+  /** The refused receipt this one retries (`archon trigger retry`), or null. */
+  retries: string | null;
   outcome: SourceReceiptAcceptance['outcome'];
   reason: string | null;
   bindings: StartBindingInspection[];

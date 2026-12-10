@@ -8,6 +8,7 @@ import { getDatabase } from './connection';
 import { giveItemPriority } from './item-priorities';
 import { openWaitingRuns, resolveWakes, type PreparedWake, type WakeMapping } from './item-waits';
 import { ensureItemInProject } from './items';
+import { recordRefusedHandoffStops } from './item-stops';
 import type { TransactionQuery as Query } from './resource-slots';
 
 /**
@@ -51,13 +52,18 @@ export async function acceptStartReceipt(
         ? undefined
         : claimed => resolveWakes(query, claimed, prepared, wakes?.start)
     );
-    // Only the acceptance that claims the delivery gives priority; a replay changes nothing.
-    if (!accepted.replay)
+    // Only the acceptance that claims the delivery gives priority or records a stop; a
+    // replay changes nothing.
+    if (!accepted.replay) {
       for (const target of priority)
         await giveItemPriority(
           query,
           await ensureItemInProject(query, target.projectKey, target.key)
         );
+      // A retry refused again at the hand-off (`retry-start.ts`) shows on its causing run's
+      // stop, as the write that completes a run or settles asks records it.
+      await recordRefusedHandoffStops(query, [input]);
+    }
     return accepted;
   });
 }
@@ -114,8 +120,8 @@ export async function insertStartReceipt(
 ): Promise<{ receiptId: string; replay: boolean }> {
   const inserted = await query(
     `INSERT INTO remote_agent_start_receipts
-     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     (id, source_instance_id, delivery_id, content_digest, received_at, occurred_at, source_actor, outcome, reason, item_key, retries_receipt_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      ON CONFLICT DO NOTHING`,
     [
       input.receipt.id,
@@ -128,6 +134,7 @@ export async function insertStartReceipt(
       input.outcome,
       input.reason ?? null,
       input.receipt.itemKey ?? null,
+      input.receipt.retries ?? null,
     ]
   );
   if (inserted.rowCount === 0) {

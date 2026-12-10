@@ -252,6 +252,8 @@ export const sourceReceiptInputSchema = z
     itemKey: itemKeySchema.optional(),
     /** Give `itemKey` priority when the receipt is first accepted (`trigger fire --priority`). */
     priority: z.literal(true).optional(),
+    /** The refused receipt this one retries (`archon trigger retry`). */
+    retries: z.string().uuid().optional(),
   })
   .strict();
 export type SourceReceiptInput = z.infer<typeof sourceReceiptInputSchema>;

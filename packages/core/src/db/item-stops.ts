@@ -294,15 +294,17 @@ function storedActor(stored: unknown) {
  * has no such run, and is listed on its own item instead. Any other refusal is shown on the
  * run that caused it, whichever item the start was for. The one reader of where a refusal belongs, for the stop written here
  * and the refused starts listed without one. With the run come its workflow and the key of
- * the item it is on (null for none).
+ * the item it is on (null for none), and the refused receipt the start's receipt retries
+ * (null for none).
  */
 export async function causingRunOf(
   query: Query,
   start: { receiptId: string; bindingId: string; atLimit: boolean }
-): Promise<(RefusalCause & { itemKey: string | null }) | undefined> {
+): Promise<(RefusalCause & { itemKey: string | null; retries: string | null }) | undefined> {
   const row = (
-    await query<{ source_actor: unknown; item_key: string | null }>(
-      `SELECT r.source_actor, COALESCE(b.item_key, r.item_key) AS item_key
+    await query<{ source_actor: unknown; item_key: string | null; retries: string | null }>(
+      `SELECT r.source_actor, COALESCE(b.item_key, r.item_key) AS item_key,
+              r.retries_receipt_id AS retries
          FROM remote_agent_start_receipts r
          LEFT JOIN remote_agent_start_receipt_bindings b
            ON b.receipt_id = r.id AND b.binding_id = $2
@@ -324,7 +326,12 @@ export async function causingRunOf(
   ).rows[0];
   return found === undefined
     ? undefined
-    : { runId, workflow: found.workflow_name, itemKey: found.key };
+    : {
+        runId,
+        workflow: found.workflow_name,
+        itemKey: found.key,
+        retries: row?.retries == null ? null : String(row.retries),
+      };
 }
 
 /**
@@ -345,18 +352,21 @@ export async function recordRefusedStartStop(
       ? { receiptId, bindingId: refusal.limit.bindingId, atLimit: true }
       : { receiptId, bindingId: refusal.refused.bindingId, atLimit: false }
   );
-  if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy.runId, refusal);
+  if (causedBy !== undefined)
+    await recordRunRefusedStart(query, causedBy.runId, refusal, causedBy.retries);
 }
 
 /**
  * The write behind `recordRefusedStartStop`, on a run already known to have caused the
  * start: `runId`'s end or settled asks, or the run whose met wait a wake binding was
  * refused for. Nothing is written when that run is not a completed run on an item.
+ * `retries` names the refused receipt a retry's receipt retries, whose refusal it replaces.
  */
 export async function recordRunRefusedStart(
   query: Query,
   runId: string,
-  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
+  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal },
+  retries: string | null = null
 ): Promise<void> {
   const source = { id: runId };
   // Locked, so a sibling binding's refusal in another transaction adds to this stop rather
@@ -374,25 +384,36 @@ export async function recordRunRefusedStart(
     [
       source.id,
       JSON.stringify(
-        withRefusal(normalizeMetadata(run.metadata, { workflowRunId: source.id }), refusal)
+        withRefusal(normalizeMetadata(run.metadata, { workflowRunId: source.id }), refusal, retries)
       ),
     ]
   );
 }
 
-/** The run's stop with `refusal` added: a limit replaces the limit, a refusal is appended. */
+/**
+ * The run's stop with `refusal` added: a limit replaces the limit, a refusal is appended. A
+ * retry's refusal, at a limit or before launch, replaces the refusal of the receipt it
+ * retries (`retries`), so the stop shows the current reason once, not every attempt.
+ */
 function withRefusal(
   metadata: Record<string, unknown>,
-  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
+  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal },
+  retries: string | null
 ): Record<string, unknown> {
-  const { summary, ...prior } = readItemStopped(metadata) ?? {
+  const {
+    summary,
+    refused: recorded,
+    ...rest
+  } = readItemStopped(metadata) ?? {
     summary: null,
   };
+  const kept = (recorded ?? []).filter(entry => entry.receiptId !== retries);
+  const prior = { ...rest, ...(kept.length > 0 ? { refused: kept } : {}) };
   return itemStoppedMetadata(
     summary,
     'limit' in refusal
       ? { ...prior, limit: refusal.limit }
-      : { ...prior, refused: [...(prior.refused ?? []), refusal.refused] }
+      : { ...prior, refused: [...kept, refusal.refused] }
   );
 }
 

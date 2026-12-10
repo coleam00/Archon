@@ -613,9 +613,7 @@ export function bindingReceipt(
       : checkout && 'refused' in checkout
         ? `Checkout: ${checkout.refused}`
         : undefined;
-  const refusal = 'missing' in mapped ? (mapped.reason ?? 'inputs_unmapped') : 'checkout_refused';
   const handoff = checkout && 'handoff' in checkout ? checkout.handoff : undefined;
-  const bindingRevision = startRevision(candidate);
   const content = refused ?? inputs;
   const receipt = {
     id: randomUUID(),
@@ -630,23 +628,11 @@ export function bindingReceipt(
     itemKey: delivery.itemKey,
   };
   if (refused !== undefined)
-    return sourceReceiptAcceptanceSchema.parse({
-      receipt,
-      outcome: 'unmatched',
-      // On the receipt as well as its binding, so `trigger list` shows why nothing started.
-      reason: `${candidate.file}: ${refused}; '${candidate.binding.launch.workflowName}' was not started`,
-      bindings: [],
-      evaluatedBindings: [
-        {
-          bindingId: candidate.binding.bindingId,
-          bindingRevision,
-          status: 'rejected',
-          reason: refused,
-          refused: { workflow: candidate.binding.launch.workflowName, reason: refusal },
-          intent: { ...candidate.binding, bindingRevision },
-        },
-      ],
+    return refusedAcceptance(candidate, receipt, {
+      reason: 'missing' in mapped ? (mapped.reason ?? 'inputs_unmapped') : 'checkout_refused',
+      detail: refused,
     });
+  const bindingRevision = startRevision(candidate);
   const binding: ResourceStartBindingIntent = withCheckoutFrom(
     {
       ...candidate.binding,
@@ -656,6 +642,36 @@ export function bindingReceipt(
     handoff
   );
   return sourceReceiptAcceptanceSchema.parse({ receipt, outcome: 'matched', bindings: [binding] });
+}
+
+/**
+ * The receipt of a start `candidate` refused before it was prepared: unmatched, with its one
+ * binding rejected for `refusal`, recorded with the binding as the file registers it, so a
+ * retry (`retry-start.ts`) can rebuild it from that file while its revision is unchanged.
+ */
+export function refusedAcceptance(
+  candidate: OnBinding,
+  receipt: SourceReceiptInput,
+  refusal: { reason: StartRefusalReason; detail: string }
+): SourceReceiptAcceptance {
+  const bindingRevision = startRevision(candidate);
+  return sourceReceiptAcceptanceSchema.parse({
+    receipt,
+    outcome: 'unmatched',
+    // On the receipt as well as its binding, so `trigger list` shows why nothing started.
+    reason: `${candidate.file}: ${refusal.detail}; '${candidate.binding.launch.workflowName}' was not started`,
+    bindings: [],
+    evaluatedBindings: [
+      {
+        bindingId: candidate.binding.bindingId,
+        bindingRevision,
+        status: 'rejected',
+        reason: refusal.detail,
+        refused: { workflow: candidate.binding.launch.workflowName, reason: refusal.reason },
+        intent: { ...candidate.binding, bindingRevision },
+      },
+    ],
+  });
 }
 
 /**

@@ -9,7 +9,8 @@ import {
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
-import { checkoutHeldText } from '@archon/workflows/attention-text';
+import { checkoutHeldText, retryCommand } from '@archon/workflows/attention-text';
+import { retryRefusedStart } from '@archon/core/workflows/retry-start';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
@@ -377,6 +378,39 @@ async function triggerFire(
 }
 
 /**
+ * `trigger retry <receipt-id>`: start a refused start again from its receipt
+ * (`retryRefusedStart`), then prepare it as `fire` does. A receipt already retried replays
+ * that retry. Fails, after printing the receipt, when the retry was refused again.
+ */
+async function retryTrigger(
+  host: WorkflowHost,
+  args: string[],
+  dispatch: TriggerDispatch,
+  wait: PreparationWait
+): Promise<void> {
+  const [refusedId, ...rest] = args;
+  if (refusedId === undefined || rest.length > 0)
+    throw new Error('Usage: archon trigger retry <receipt-id>');
+  const receipt = await retryRefusedStart(host, refusedId);
+  if (receipt.replay)
+    process.stderr.write(`Receipt ${refusedId} was already retried as ${receipt.receiptId}.\n`);
+  const retained = await host.deps.store.getStartReceipt(receipt.receiptId);
+  // A retry refused at the hand-off has no binding to prepare.
+  if (retained?.outcome === 'matched') {
+    await drainReceipt(host, receipt.receiptId, dispatch);
+    await awaitOthersPreparation(host, receipt, wait);
+  }
+  await writeFiredReceipt(host, receipt.receiptId);
+  const refused = (await host.deps.store.getStartReceipt(receipt.receiptId))?.bindings.find(
+    binding => binding.status === 'rejected'
+  );
+  if (refused)
+    throw new Error(
+      `The retry was refused again: ${refused.error ?? refused.refusal?.reason ?? 'no reason was recorded'}. Fix it, then ${retryCommand(receipt.receiptId)}`
+    );
+}
+
+/**
  * How long `fire` waits for another process preparing its binding. Bounded because a
  * stopped owner looks the same as a slow one; past it the fire changes nothing and names
  * the owner.
@@ -730,7 +764,7 @@ export interface TriggerDependencies {
   env?: NodeJS.ProcessEnv;
   /** The scheduler `check` and `schedule` use; by default this host's. */
   schedules?: NativeScheduleOptions;
-  /** How long `fire` waits for another process preparing its binding; by default a minute. */
+  /** How long `fire` and `retry` wait for another process preparing their binding; by default a minute. */
   preparationWait?: PreparationWait;
 }
 
@@ -777,6 +811,8 @@ export async function triggerCommand(
       return triggerDrain(host, options, dispatch);
     case 'execute':
       return triggerExecute(host, args, options);
+    case 'retry':
+      return retryTrigger(host, args, dispatch, dependencies.preparationWait ?? PREPARATION_WAIT);
     case 'inspect':
       return triggerInspect(host, args);
     case 'recover-preparation':
@@ -787,7 +823,7 @@ export async function triggerCommand(
       return scheduleTrigger(host, args, options, dependencies.schedules ?? {});
     default:
       throw new Error(
-        'Usage: archon trigger <fire|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
+        'Usage: archon trigger <fire|retry|drain|execute|list|add|remove|check|inspect|withdraw|recover-preparation|schedule|whoami>'
       );
   }
 }

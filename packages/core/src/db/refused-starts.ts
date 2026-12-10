@@ -42,7 +42,8 @@ export interface StoredRefusedStart {
  * prepared launch runs a step (`launchRunsStep`), so a start of an observing workflow under
  * the binding clears nothing. A rejection with no item key (the source could not map one)
  * names nothing to list it on, and one an older binary wrote has no `refusal`; both stay in
- * `archon trigger list` only. Oldest refusal first, as `listStoredRefusedStarts` reads it.
+ * `archon trigger list` only. A refusal a retry receipt retries is listed as that retry.
+ * Oldest refusal first, as `listStoredRefusedStarts` reads it.
  */
 export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.host_id, b.intent,
             b.refusal, b.updated_at, COALESCE(b.item_key, r.item_key) AS item_key
@@ -50,6 +51,9 @@ export const refusedStartBindingsSql = `SELECT b.receipt_id, b.binding_id, b.hos
        JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
       WHERE b.preparation_status = 'rejected' AND b.refusal IS NOT NULL
         AND COALESCE(b.item_key, r.item_key) IS NOT NULL
+        -- A retried refusal is listed as its retry, not beside it.
+        AND NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts rr
+                         WHERE rr.retries_receipt_id = b.receipt_id)
       ORDER BY b.updated_at, b.binding_id`;
 
 export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
