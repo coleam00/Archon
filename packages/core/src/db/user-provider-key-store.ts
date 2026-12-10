@@ -21,8 +21,8 @@ import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   normalizeCredentialVendor,
   type OAuthCredentials,
+  type ReadCurrentCredential,
   type ResolvedCredential,
-  type SaveRotation,
 } from '../credentials/delivery';
 import { subscriptionOAuthProviderFor } from '../credentials/oauth-providers';
 import type { CredentialStatus } from '@archon/provider-contract';
@@ -180,11 +180,12 @@ const ROTATION_SUPERSEDED: StoredStatusWarning = {
 };
 
 /**
- * Serializes concurrent OAuth reads per `(userId, provider)` so a burst of
- * inject calls in one run never triggers (or races) more than one token
- * refresh. Mirrors `getDecryptedAccessToken`'s inflight Map in the github store.
+ * Serializes concurrent reads per `(userId, provider)` so a burst of reads (nodes of a
+ * run, concurrent Pi turns asking for the current grant) never triggers (or races) more
+ * than one token refresh. Mirrors `getDecryptedAccessToken`'s inflight Map in the github
+ * store.
  */
-const inflightOAuthReads = new Map<string, Promise<StoredCredential>>();
+const inflightReads = new Map<string, Promise<StoredCredential>>();
 
 /**
  * Decrypt the user's credential for a provider into a {@link ResolvedCredential}
@@ -205,6 +206,20 @@ export async function getDecryptedProviderCredential(
   userId: string,
   provider: string
 ): Promise<StoredCredential> {
+  // Coalesce concurrent reads so we refresh at most once per (user, provider) in this
+  // process. The row read is inside the flight: a read that fetched the row before another
+  // read's refresh saved its rotation would refresh again with the spent token.
+  const flightKey = `${userId}:${provider}`;
+  const existing = inflightReads.get(flightKey);
+  if (existing) return existing;
+  const promise = readProviderCredential(userId, provider).finally(() =>
+    inflightReads.delete(flightKey)
+  );
+  inflightReads.set(flightKey, promise);
+  return promise;
+}
+
+async function readProviderCredential(userId: string, provider: string): Promise<StoredCredential> {
   const row = await getUserProviderKeyRecord(userId, provider);
   if (!row) {
     getLog().debug({ userId, provider }, 'user_provider_key.not_connected');
@@ -227,21 +242,11 @@ export async function getDecryptedProviderCredential(
       return UNREADABLE;
     }
   }
-
-  // OAuth: coalesce concurrent reads so we refresh at most once per (user, provider).
   if (!row.oauth_creds_encrypted) {
     getLog().warn({ userId, provider }, 'user_provider_key.missing_oauth_ciphertext');
     return UNREADABLE;
   }
-  const ciphertext = row.oauth_creds_encrypted;
-  const flightKey = `${userId}:${provider}`;
-  const existing = inflightOAuthReads.get(flightKey);
-  if (existing) return existing;
-  const promise = resolveOAuthCredential(userId, provider, ciphertext, key).finally(() =>
-    inflightOAuthReads.delete(flightKey)
-  );
-  inflightOAuthReads.set(flightKey, promise);
-  return promise;
+  return resolveOAuthCredential(userId, provider, row.oauth_creds_encrypted, key);
 }
 
 /**
@@ -429,56 +434,29 @@ async function saveRotatedOAuthCredentials(
 }
 
 /**
- * Save a grant a provider rotated during a turn (an OAuth refresh inside the provider),
- * when the stored grant is still the one the provider started from (`previous`): the
- * refresh can invalidate the refresh token it replaced, so the next read needs the new
- * one. A stored grant that changed meanwhile (a reconnect, or core's own refresh) wins.
- * Fields the provider does not return, such as the OIDC token, keep their stored values.
+ * The `readCurrent` for a delivery of `delivered`, the user's credentials as read from the
+ * store: reads a vendor's current credential again from the stored row it came from, which
+ * refreshes it when needed and saves a rotation once. Throws when that credential can no
+ * longer be used, with the stored status's evidence and never a value. (Not
+ * `ConnectedCredentialUnavailableError`: that one says a chat message was not sent, and
+ * this read happens mid-turn.)
  */
-async function saveProviderRotatedOAuthGrant(
-  userId: string,
-  provider: string,
-  previous: OAuthCredentials,
-  next: OAuthCredentials
-): Promise<void> {
-  const row = await getUserProviderKeyRecord(userId, provider);
-  const key = getEncryptionKey();
-  const stored =
-    row?.kind === 'oauth' && row.oauth_creds_encrypted
-      ? readOAuthCredentials(userId, provider, row.oauth_creds_encrypted, key)
-      : null;
-  if (!row?.oauth_creds_encrypted || !stored || stored.refresh !== previous.refresh) {
-    getLog().info({ userId, provider }, 'user_provider_key.provider_rotation_superseded');
-    return;
-  }
-  // Logs and retries on its own; a rotation it could not save leaves the stored grant to be
-  // reported unusable by the next read, as a failed save of core's own refresh does.
-  await saveRotatedOAuthCredentials(
-    userId,
-    provider,
-    stored,
-    { ...stored, ...next },
-    key,
-    row.oauth_creds_encrypted
-  );
-}
-
-/**
- * The `SaveRotation` for a delivery of `delivered`, the user's credentials as read from the
- * store: saves a grant a provider rotated under the stored row its vendor came from.
- */
-export function providerRotationSaver(
+export function storedCredentialReader(
   userId: string,
   delivered: readonly { provider: string; cred: ResolvedCredential }[]
-): SaveRotation {
+): ReadCurrentCredential {
   const providers = new Map(
     delivered.map(({ provider }) => [normalizeCredentialVendor(provider), provider])
   );
-  return async (previous, next) => {
-    const provider = providers.get(previous.vendor);
+  return async vendor => {
+    const provider = providers.get(vendor);
     if (provider === undefined) {
-      throw new Error(`No stored '${previous.vendor}' credential was delivered to save into.`);
+      throw new Error(`No stored '${vendor}' credential was delivered to read again.`);
     }
-    await saveProviderRotatedOAuthGrant(userId, provider, previous.grant, next.grant);
+    const stored = await getDecryptedProviderCredential(userId, provider);
+    if (stored.state === 'usable') return stored.credential;
+    const reason =
+      stored.state === 'not_connected' ? 'it is no longer connected.' : stored.evidence;
+    throw new Error(`Your connected ${vendor} credential cannot be used: ${reason}`);
   };
 }

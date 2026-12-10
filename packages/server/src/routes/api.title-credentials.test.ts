@@ -135,7 +135,9 @@ const listCredentials = mock(async (_userId: string) => []);
 mock.module('../../../core/src/db/user-provider-key-store', () => ({
   listUserProviderKeys: listCredentials,
   getDecryptedProviderCredential: async () => ({ state: 'not_connected', source: 'archon' }),
-  providerRotationSaver: () => async () => {},
+  storedCredentialReader: () => async () => {
+    throw new Error('no test reads the stored credential again');
+  },
 }));
 const findUser = mock(async () => ({ id: 'requesting-user', role: 'member' }));
 mock.module('@archon/core/db/users', () => ({
