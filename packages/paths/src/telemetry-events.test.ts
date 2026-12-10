@@ -57,9 +57,11 @@ describe('runRefForTelemetry', () => {
 });
 
 describe('resolveInstallChannel', () => {
-  test('a source build is docker only when running in the Archon image', () => {
-    expect(resolveInstallChannel({})).toBe('source');
-    expect(resolveInstallChannel({ ARCHON_DOCKER: 'true' })).toBe('docker');
+  test('reports both compiled kinds as binary and keeps docker and source', () => {
+    expect(resolveInstallChannel('homebrew')).toBe('binary');
+    expect(resolveInstallChannel('quick-installer')).toBe('binary');
+    expect(resolveInstallChannel('docker')).toBe('docker');
+    expect(resolveInstallChannel('source')).toBe('source');
   });
 });
 

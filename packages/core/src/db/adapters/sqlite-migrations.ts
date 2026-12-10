@@ -214,6 +214,12 @@ const sqliteMigrations: readonly Migration[] = [
     failureEvent: 'db.sqlite_migration_retries_receipt_column_failed',
     apply: addRetriesReceiptColumn,
   },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_install_hold_set_id_columns_failed',
+    apply: addInstallHoldSetIdColumns,
+  },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
 ];
 
@@ -694,6 +700,14 @@ function addRetriesReceiptColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('retries_receipt_id')) {
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN retries_receipt_id TEXT');
   }
+}
+
+// Which set of the install hold a row or an allow means; see migrations/000_combined.sql.
+function addInstallHoldSetIdColumns(db: Database): void {
+  if (!columnNames(db, 'remote_agent_install_hold').has('set_id'))
+    db.run('ALTER TABLE remote_agent_install_hold ADD COLUMN set_id TEXT');
+  if (!columnNames(db, 'remote_agent_hold_allows').has('excepts_install_set_id'))
+    db.run('ALTER TABLE remote_agent_hold_allows ADD COLUMN excepts_install_set_id TEXT');
 }
 
 // writer_via: the surface a state write outside a run came through; older rows came
