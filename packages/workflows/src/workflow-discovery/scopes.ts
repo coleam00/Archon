@@ -1,5 +1,5 @@
 import { readdir, access } from 'fs/promises';
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
 import {
@@ -185,7 +185,11 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
     if (owner !== undefined) {
       qualifyWorkflowResources(result.workflow, { source: 'bundled', ...owner });
     }
-    workflows.set(filename, { workflow: result.workflow, parseWarnings: result.warnings });
+    workflows.set(filename, {
+      workflow: result.workflow,
+      parseWarnings: result.warnings,
+      origin: { kind: 'embedded', key: name, relativePath: filename },
+    });
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
   return { workflows, errors };
@@ -219,7 +223,15 @@ async function loadLiveBundle(
       continue;
     }
     qualifyWorkflowResources(parsed.workflow, { source: 'bundled', ...file.owner });
-    result.workflows.set(filename, { workflow: parsed.workflow, parseWarnings: parsed.warnings });
+    result.workflows.set(filename, {
+      workflow: parsed.workflow,
+      parseWarnings: parsed.warnings,
+      origin: {
+        kind: 'file',
+        path: resolve(file.sourcePath),
+        relativePath: filename,
+      },
+    });
   }
   return result;
 }

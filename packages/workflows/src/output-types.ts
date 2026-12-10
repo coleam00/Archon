@@ -276,8 +276,8 @@ async function loadProjectWorkflows(
 
 /** Whether `folderPath` is the folder that holds the workflow's file. */
 async function isWorkflowFolder(entry: ParsedWorkflowFile, folderPath: string): Promise<boolean> {
-  if (entry.filePath === undefined) return false;
-  const file = await existingRealPath(entry.filePath);
+  if (entry.origin.kind !== 'file') return false;
+  const file = await existingRealPath(entry.origin.path);
   return file !== undefined && dirname(file) === folderPath;
 }
 
