@@ -383,7 +383,7 @@ async function getWorkflowDefinition(
     return apiError(c, 500, `Workflow file is invalid: ${found.error.error}`);
   }
   const { entry } = found;
-  // An installed workflow is read through its pack and edited there, not in the builder.
+  // An installed workflow is read through its pack and edited there, not through this API.
   if (entry.source === 'installed') {
     const workflow = Object.assign({}, entry.workflow, entry.declared);
     return c.json({ workflow, filename: entry.workflow.name, source: entry.source });

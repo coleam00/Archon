@@ -227,7 +227,7 @@ function resolveInvocations(
           validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
         } else if (resolved.error instanceof UnknownProviderError) {
           // A warning, not an error: a workflow may be written before its provider is
-          // installed, and the builder must still save it. A run and a dry run refuse it.
+          // installed, and a save must still accept it. A run and a dry run refuse it.
           validation.issues.push(
             missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
           );
