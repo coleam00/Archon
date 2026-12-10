@@ -266,10 +266,10 @@ Returns the active isolation environments (worktrees and containers) associated 
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/workflows` | List available workflows |
-| GET | `/api/workflows/{name}` | Get a single workflow definition |
+| GET | `/api/workflows/{name}` | Get a single workflow definition, by the name `GET /api/workflows` lists it under |
 | POST | `/api/workflows/validate` | Validate a workflow definition (in-memory, no save) |
-| PUT | `/api/workflows/{name}` | Save (create or update) a workflow |
-| DELETE | `/api/workflows/{name}` | Delete a user-defined workflow |
+| PUT | `/api/workflows/{name}` | Save (create or update) a workflow, by the name `GET /api/workflows` lists it under |
+| DELETE | `/api/workflows/{name}` | Delete a user-defined workflow, by the name `GET /api/workflows` lists it under |
 | GET | `/api/observing` | What this install reads for event bindings without receiving webhooks, as `Observing`: `sources`, the observing sources of the file the server started with (`ARCHON_WEBHOOK_SOURCES`), each with its interval, the label reads its bindings name and the label bindings it cannot read with why; `lastPass`, the last pass the wake watcher recorded with its failures, null when none is recorded or its record does not read; and `lastPassUnreadable`, why a record that exists could not be read or validated, null otherwise. The reads are the whole install's, not a project's. It does not say whether a scheduler job runs the watcher: `archon workflow wake schedule status` does |
 | GET | `/api/packs/{pack}/graph` | A pack's [stage graph](/guides/workflow-triggers/#see-how-a-packs-stages-connect) as `PackGraph`: its stages with their outcomes and nodes, and the run-ended arrows between them, each active or declared and inactive. A stage, outcome value and node carry the workflow's `display:` words as written, absent when it has none, and the pack's document its groups, `words` and `exit`. A stage's `options` are the options every ask of it offers, its declared `returns.options` in order, each with its `label` when it declares one, then the reserved `other`; null when it declares none. `codebaseId` (required) names the project the pack is discovered from and its arrows launch in; `workflowSource` (an absolute directory, optional) discovers the pack there instead, as a binding's `launch.discoveryCwd` does. 400 for a relative `workflowSource`; 404 for an unknown codebase or a pack with no workflow there; 422 naming the files for run-ended files under `store: files`. A trigger file that does not read is served in `unreadTriggerFiles` with why and its fix, not refused. The same read as `archon pack graph --json` |
 | DELETE | `/api/workflows/{name}/node-sessions` | Reset persisted per-node provider sessions with optional `scope` and `node` filters; omitting `scope` requires `confirm=all-scopes`, and returns `403` when conversations are private ([Security](/reference/security/#adapter-authorization)); there `scope` must name an existing conversation, and a web or CLI one must be the caller's own (chat and forge conversations need no ownership) |
@@ -300,7 +300,7 @@ curl 'http://localhost:3090/api/workflows/archon-investigate?cwd=/path/to/projec
 Query parameters:
 - `cwd` (required) -- A path inside a registered project; the lookup reads that project's root
 
-Returns `{ workflow, filename, source: "project" | "global" | "bundled" }`. The endpoint auto-discovers across all three scopes in order (project → home-scoped → bundled). `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`.
+Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the file's parsed definition in `workflow` (the one the builder edits: includes as written and no execution plan; the list serves a display summary, with each node's closed kind), the YAML mapping as written in `authored`, and in `filename` the file it was read from. For a project or home workflow, `filename` is a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`); for a workflow Archon ships, it is the bare file name (`<file>.yaml`) and `source` is `"bundled"`, also in Archon's own source checkout, where the shipped packs sit in the project's workflow folder. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
 
 #### Validate a Workflow
 
@@ -315,7 +315,7 @@ Query parameters:
 
 Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings and the resource checks against the project (commands, scripts, MCP configs, skills, models and providers, including a provider that is not installed), and `valid` is false when any issue is an error. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
 
-Workflow names follow one rule in GET, PUT and DELETE: a name may sit one folder deep, such as `triage/review`, sent percent-encoded (`triage%2Freview`).
+GET, PUT and DELETE resolve a name the way the list does: the name a workflow declares (`name:`), whatever its file is called and whichever folder holds it. A name containing `/` or `:` is sent percent-encoded.
 
 #### Save a Workflow
 
@@ -329,7 +329,7 @@ Query parameters:
 - `cwd` (required) -- A path inside a registered project. A project save goes to that project's root, in `<project root>/.archon/workflows/`.
 - `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project`. Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. Returns the saved workflow. A refused `cwd` writes nothing, with `source=global` too. A project save only writes inside the project's workflow folder, `<project root>/.archon/workflows/`, or anywhere in the project when its root is itself a workflow pack (it has an `archon-plugin.json` of kind `workflow-pack`). A save whose file or folder is a symbolic link leading anywhere else, or to nothing, is **400** and writes nothing.
+Validates the definition before saving, by the rules discovery reads the target file with (a packaged workflow with its pack's settings and named schemas); an invalid definition returns 400 with the parse error as `detail` and writes nothing. When the target scope already holds a workflow of that name, the save overwrites the file it was read from. When another scope holds it (a home or bundled workflow saved into a project), the save creates a file of the same file name in the target scope, which overrides that workflow, since workflows override by file name. The exception is a packaged workflow that uses its pack: it runs one of the pack's commands or scripts, reads a setting the pack declares, or reads `$PACK_DIR`. Those resolve only inside the pack, so the save returns 400 and writes nothing. A name no scope holds creates `<name>.yaml` in the scope's workflow folder. A create never replaces a file: when its file already exists (for example as the file of a workflow declaring another name), it returns 409 and writes nothing. A name that discovery reports as a load error is refused with 500, and a workflow Archon ships with 400, and nothing is written. A refused `cwd` writes nothing, with `source=global` too. A project save only writes inside the project's workflow folder, `<project root>/.archon/workflows/`, or anywhere in the project when its root is itself a workflow pack (it has an `archon-plugin.json` of kind `workflow-pack`). A save whose file or folder is a symbolic link leading anywhere else, or to nothing, is **400** and writes nothing. Returns the saved workflow.
 
 #### Delete a Workflow
 
@@ -341,7 +341,7 @@ Query parameters:
 - `cwd` (required) -- A path inside a registered project; a project delete acts on that project's root
 - `source` (optional, enum: `project` \| `global`) -- Scope to delete from. Defaults to `project`. Pass `source=global` to delete from `~/.archon/workflows/`. Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Only user-defined workflows can be deleted. Bundled defaults cannot be removed. A project delete is bounded the same way as a save: through a symbolic link leading outside that folder it is **400** and removes nothing.
+Only user-defined workflows can be deleted: the file the target scope's workflow of that name was read from, or the whole workflow folder of a packaged workflow. Workflows Archon ships cannot be removed (400), including the shipped packs of Archon's own source checkout, and a name that discovery reports as a load error is refused with 500. A project delete is bounded the same way as a save: through a symbolic link leading outside that folder it is **400** and removes nothing.
 
 ### Runs
 
