@@ -334,6 +334,7 @@ mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
 mock.module('./routes/openapi-defaults', () => ({
   formatValidationIssues: (): string => '',
   validationErrorHook: (): void => undefined,
+  appErrorHandler: (): Response => new Response(null, { status: 500 }),
 }));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({

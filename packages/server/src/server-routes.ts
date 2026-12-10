@@ -6,6 +6,7 @@ import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
 import type { WebAdapter } from './adapters/web';
 import { type ApiRoutes, registerApiRoutes } from './routes/api';
+import { appErrorHandler } from './routes/openapi-defaults';
 import type { AppCommit } from './routes/schemas/system.schemas';
 import type { AttentionRouter } from './services/attention-router';
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
@@ -38,11 +39,7 @@ export interface ServerRouteDeps {
 export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): ApiRoutes {
   const { adapters } = deps;
 
-  // Global error handler for unhandled exceptions
-  app.onError((err, c) => {
-    getLog().error({ err, path: c.req.path, method: c.req.method }, 'unhandled_request_error');
-    return c.json({ error: 'Internal server error' }, 500);
-  });
+  app.onError(appErrorHandler);
 
   mountWebAuth(app);
 
