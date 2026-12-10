@@ -32,6 +32,8 @@ const SCOPED_CAPABILITY_HINT: Record<ScopedCapability, (provider: string) => str
     'Remove the plugins field or switch to a provider whose plugins capability is true',
   nativeTools: () =>
     'Remove the tools field or switch to a provider whose nativeTools capability is true',
+  costControl: () =>
+    'Remove maxBudgetUsd or switch to a provider whose costControl capability is true; for a run-wide ceiling use budget.max_spend_usd on a provider that reports cost',
 };
 
 /** The node field a scoped capability is named by. */
@@ -40,6 +42,7 @@ const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
   skills: 'skills',
   plugins: 'plugins',
   nativeTools: 'tools',
+  costControl: 'maxBudgetUsd',
 };
 
 /** Where to change an ignored field, by where the node got it. */

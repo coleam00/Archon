@@ -991,6 +991,28 @@ describe('assertRunCapabilities — a spend ceiling needs every provider to repo
   });
 });
 
+describe('assertRunCapabilities — node maxBudgetUsd needs cost control', () => {
+  const assert = (provider: string) => () =>
+    assertRunCapabilities(
+      providerRegistry,
+      {
+        name: 'w',
+        nodes: makeTestResolvedWorkflow({
+          name: 'w',
+          nodes: [{ id: 'capped', prompt: 'p', provider, maxBudgetUsd: 1 }],
+        }).nodes,
+      },
+      runStart('claude'),
+      { kind: 'host' }
+    );
+
+  it('refuses it on a provider that cannot cap spend, and admits it on Claude', () => {
+    expect(assert('codex')).toThrow("Node 'capped' (provider 'codex') names costControl");
+    expect(assert('pi')).toThrow("Node 'capped' (provider 'pi') names costControl");
+    expect(assert('claude')).not.toThrow();
+  });
+});
+
 describe('executeDagWorkflow — a spend ceiling on Codex is refused before any spend', () => {
   it('makes no provider query and reserves no work unit', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'dag-spend-ceiling-'));

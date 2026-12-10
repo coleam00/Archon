@@ -223,8 +223,8 @@ export interface ScopedCapabilityMismatch {
 }
 
 /**
- * Collect AI nodes that name `mcp:`, `skills:`, `plugins:` or `tools:` while their resolved
- * provider declares that capability `false`. Unknown providers are skipped here;
+ * Collect AI nodes that name `mcp:`, `skills:`, `plugins:`, `tools:` or `maxBudgetUsd` while
+ * their resolved provider declares that capability `false`. Unknown providers are skipped here;
  * they fail later with a clearer "unknown provider" error.
  */
 export function collectScopedCapabilityMismatches(
@@ -424,11 +424,11 @@ function runsThisPass(node: DagNode, continuation: RunContinuation | undefined):
 
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
- * a run that a later node would fail: a node whose MCP servers, skills or plugins cannot
- * load, a node whose provider cannot report cost in a run with `budget.max_spend_usd`
- * (every node counts, including one on a `when:` branch the run may not take), a
- * `context: same` or `persist_session` node whose provider cannot resume a
- * session, a `context.resume` node whose source runs on another provider or whose
+ * a run that a later node would fail: a node whose MCP servers, skills, plugins or tools
+ * cannot load, a node whose `maxBudgetUsd` its provider cannot enforce, a node whose
+ * provider cannot report cost in a run with `budget.max_spend_usd` (every node counts,
+ * including one on a `when:` branch the run may not take), a `context: same` or
+ * `persist_session` node whose provider cannot resume a session, a `context.resume` node whose source runs on another provider or whose
  * provider cannot fork a session, a container run whose AI nodes resolve to a provider
  * that cannot spawn in-container (no silent downgrade to the host: the user asked for
  * isolation and must get it or a clear error), or an AI node whose `output_format` a strict provider rejects at its first

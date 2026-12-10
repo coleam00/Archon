@@ -140,7 +140,7 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 | `agents` | object | unset | Inline sub-agent definitions keyed by kebab-case ID. Claude only. See [Inline sub-agents](#inline-sub-agents) |
 | `tools` | object | unset | Named scripts the node's agent can call as tools. Claude, Codex and Pi; any other provider fails the run before it starts. See [Script tools](#script-tools) |
 | `effort` | `'minimal'`\|`'low'`\|`'medium'`\|`'high'`\|`'xhigh'`\|`'max'`\|`'ultra'`\|`'persistent'` | unset | Reasoning depth. Every provider with a request-level reasoning control: Claude/Codex/Pi. Codex accepts all eight; the others clamp unsupported rungs down to the nearest weaker value. Also settable at workflow level |
-| `maxBudgetUsd` | number | unset | USD cost cap; node fails if exceeded. Claude only. Per-node only. For a ceiling across the whole run, see [Run budgets](#run-budgets) |
+| `maxBudgetUsd` | number | unset | USD cost cap; node fails if exceeded. Claude only: on a provider without the `costControl` capability the run is refused before any node starts, and `archon validate workflows` reports the error. Per-node only. For a ceiling across the whole run, see [Run budgets](#run-budgets) |
 | `systemPrompt` | string | unset | Set system instructions for this node (Claude/Codex/Pi). Replaces the default `claude_code` prompt on Claude. Per-node only |
 | `fallbackModel` | string | unset | Model to use if primary model fails. Claude only. Also settable at workflow level |
 | `betas` | string[] | unset | SDK beta feature flags (e.g., `'context-1m-2025-08-07'`). Claude only. Also settable at workflow level |
@@ -316,7 +316,7 @@ A node that keeps its session keeps its earlier reasoning too. A reviewer that c
 
 ### Claude SDK Advanced Options
 
-These node options pass through to the provider. `effort`, `fallbackModel`, `betas` and `sandbox` can also be set at the workflow level as defaults; a node's own value wins. `maxBudgetUsd`, `systemPrompt` and `settingSources` are per node only (`settingSources` also has an assistant-level default in `.archon/config.yaml`). A provider that does not support an option warns and ignores it, and `archon validate workflows` reports the same warning for the node before any run.
+These node options pass through to the provider. `effort`, `fallbackModel`, `betas` and `sandbox` can also be set at the workflow level as defaults; a node's own value wins. `maxBudgetUsd`, `systemPrompt` and `settingSources` are per node only (`settingSources` also has an assistant-level default in `.archon/config.yaml`). A provider that does not support an option warns and ignores it, and `archon validate workflows` reports the same warning for the node before any run. `maxBudgetUsd` is the exception: a cap the provider cannot enforce refuses the run before any node starts, since dropping it would let the node spend past it.
 
 **effort** is the one reasoning-depth field, on every provider that has a request-level reasoning control (Claude, Codex, Pi):
 
@@ -1148,8 +1148,9 @@ not from the YAML on disk. Start a new run with a higher ceiling to continue.
 An included workflow's own `budget:` is dropped with the run-owned-field warning; the composing
 run's budget governs every node.
 
-**Node-level `maxBudgetUsd`** is unchanged and applies alongside a run budget: it caps one
-Claude node, while `budget:` caps the whole run.
+**Node-level `maxBudgetUsd`** applies alongside a run budget: it caps one Claude node, while
+`budget:` caps the whole run. On a provider that cannot enforce it, the run is refused before
+any node starts.
 
 ## DAG Resume on Failure
 

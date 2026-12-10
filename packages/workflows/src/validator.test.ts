@@ -1438,6 +1438,25 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(error?.message).toContain("(provider 'pi') names plugins");
   });
 
+  test('maxBudgetUsd on a provider without cost control is an error', async () => {
+    const workflow = makeWorkflow(
+      'test',
+      [dagNodeSchema.parse({ id: 'step1', prompt: 'do work', maxBudgetUsd: 1 })],
+      'codex'
+    );
+
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        nodeId: 'step1',
+        field: 'maxBudgetUsd',
+        message: expect.stringContaining("(provider 'codex') names costControl"),
+        hint: expect.stringContaining('budget.max_spend_usd'),
+      }),
+    ]);
+  });
+
   test('uses a node model alias provider for Claude skill validation', async () => {
     const workflow = makeWorkflow(
       'test',
@@ -2102,7 +2121,7 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
   }[] = [
     // One case per place a field can come from: the node, the workflow, a tier, config,
     // and a gate's rework node.
-    { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
+    { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
     {
       field: 'effort',
       provider: 'lean',

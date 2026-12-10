@@ -1561,8 +1561,11 @@ describe('executeDagWorkflow -- a workflow-level provider/model conflict is not 
   });
 });
 
-describe('resolveNodeProviderAndModel -- a spend ceiling is refused at dispatch', () => {
-  const resolve = (limits: { max_spend_usd?: number; max_work_units?: number }) =>
+describe('resolveNodeProviderAndModel -- spend the provider cannot see or cap is refused at dispatch', () => {
+  const resolve = (
+    limits: { max_spend_usd?: number; max_work_units?: number },
+    node: DagNode = { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'work' } }
+  ) =>
     resolveNodeProviderAndModel(
       {
         deps: createMockDeps(),
@@ -1578,7 +1581,7 @@ describe('resolveNodeProviderAndModel -- a spend ceiling is refused at dispatch'
         execContext: { kind: 'host' },
         runBudget: createRunBudgetLedger(limits, emptyRunBudgetUsage()),
       },
-      { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'work' } },
+      node,
       { resolveAiText: text => text, warnedProviderConflicts: undefined }
     );
 
@@ -1586,6 +1589,20 @@ describe('resolveNodeProviderAndModel -- a spend ceiling is refused at dispatch'
     await expect(resolve({ max_spend_usd: 5 })).rejects.toThrow(
       "node 'work' runs on provider 'codex', which does not report cost"
     );
+  });
+
+  it('throws before the attempt when a node caps spend on a provider without cost control', async () => {
+    await expect(
+      resolve(
+        { max_work_units: 2 },
+        {
+          id: 'capped',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'work' },
+          maxBudgetUsd: 1,
+        }
+      )
+    ).rejects.toThrow("Node 'capped' (provider 'codex') names costControl");
   });
 
   it('resolves under a work-unit ceiling alone', async () => {
