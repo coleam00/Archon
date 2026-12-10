@@ -315,7 +315,12 @@ archon serve --port 4000
 
 # Download the server and web UI without starting the server (binary installs only)
 archon serve --download-only
+
+# Serve the API and web UI, but continue no paused runs
+archon serve --no-wake
 ```
+
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (`approve`, `reject` and `respond` with `--detach` start their own process, and an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. An answer given through this server's API or Web UI is recorded, and its response names those wakers instead of saying the run continues on its own. A run you start or resume through the server still runs in the server. Trigger starts and webhook-source observation still run.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 
@@ -2184,7 +2189,7 @@ the value, so it is attribution, not proof: do not let an approval or a permissi
 depend on it. Like `approve`,
 human mode continues the run inline unless a continuation host claims it first, and `--json` records the answer and returns
 `{ ok, runId, action: "answer", answer, workflowName, resumable }` without continuing
-it; `archon serve` or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
+it; `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it. The HTTP equivalent
 is `POST /api/workflows/runs/<run-id>/answer` with
 `{ occurrence, choose?, recommended?, text?, as? }`, where `recommended: true` takes the
 place of `choose`.
@@ -2265,7 +2270,7 @@ archon workflow approve <run-id> --occurrence <occurrence> --json   # refused if
 archon workflow approve <run-id> --json   # record approval + ack; does NOT auto-resume inline
 ```
 
-In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
+In human mode `approve` and a `reject` that leaves the run resumable attempt to resume it inline, unless a running `archon serve` or [`workflow wake`](#workflow-wake) on the same database claims it first. The command then returns with `Run <run-id> is already continuing in another process.` if that host is still running it, or `Run <run-id> has already continued in another process and is completed.` if it has finished. `respond` and `answer` behave the same way for resumable answers. Rejecting a legacy `approval:` gate without authored decisions or `on_reject` cancels the run instead. When the run they continue is ended by its own `cancel:` node, like the `stop` node after a reject in the [approval example](/guides/approval-nodes/), they print `Ended by the workflow at node '<node-id>': <reason>` and exit 0, as `workflow run` and `workflow resume` do. In `--json` mode they record the decision and return an ack **without** resuming. An answered gate is a due continuation, so a running `archon serve` (unless started with `--no-wake`) or [`workflow wake`](#workflow-wake) continues it; `workflow resume <run-id>` continues it by hand. Container runs are the exception and need the manual resume.
 
 #### Detached control verbs
 
