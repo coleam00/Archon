@@ -23,8 +23,11 @@ export interface WaitingStart {
 }
 
 export type StartFile =
-  /** Run it as it is. */
-  | { keep: true }
+  /**
+   * Run it as it is: with the file that made it, unchanged since (its recorded revision), when
+   * it has one; undefined for a start no `on` file made, or whose file is gone.
+   */
+  | { keep: OnBinding | undefined }
   /** Its own file does not read, or two files register it: it waits for the operator. */
   | { unknown: Error }
   /** Its file can no longer start it. */
@@ -80,10 +83,10 @@ export function registeredStartFile(
  */
 export function startFile(start: WaitingStart, files: StartFiles): StartFile {
   const found = registeredStartFile(start, files);
-  if ('none' in found) return { keep: true };
+  if ('none' in found) return { keep: undefined };
   if (!('file' in found)) return found;
   return startRevision(found.file) === start.bindingRevision
-    ? { keep: true }
+    ? { keep: found.file }
     : { changed: found.file };
 }
 

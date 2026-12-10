@@ -21,6 +21,7 @@ import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause'
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
+import { handOffIncompleteLines } from '@archon/workflows/attention-text';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
@@ -166,6 +167,12 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
       `            change: ${files} file${files === 1 ? '' : 's'}, +${added} -${removed} at ${commit.slice(0, 12)} from ${base.slice(0, 12)}`
     );
   }
+  return [...lines, ...runStandingLines(run)];
+}
+
+/** What holds a run, or what its end may have left undone: a pause, a wait, a lost hand-off. */
+function runStandingLines(run: ItemRun | WindowItemRun): string[] {
+  const lines: string[] = [];
   if (run.operatorPause) lines.push(`            ${describeOperatorPause(run.operatorPause)}`);
   if (run.awaitingExecution)
     lines.push(`            ${awaitingExecutionText(run.awaitingExecution)}`);
@@ -176,6 +183,8 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
         run.heldBehind
       )
     );
+  if (run.handOffIncomplete)
+    lines.push(...handOffIncompleteLines(run.handOffIncomplete).map(line => `            ${line}`));
   return lines;
 }
 

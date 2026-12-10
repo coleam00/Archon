@@ -157,6 +157,7 @@ export type MockModelRuntime = Pick<
   | 'hasConfiguredAuth'
   | 'getProviderAuthStatus'
   | 'listCredentials'
+  | 'streamSimple'
 >;
 function makeMockRegistry(runtime: MockModelRuntime): MockModelRegistry {
   return {
@@ -191,6 +192,12 @@ export const mockModelRegistryConstruct = mock(
   MockModelRegistryCtorImpl as unknown as (...args: unknown[]) => unknown
 );
 
+// The backend call. A scripted session only reaches it when a test's prompt calls it.
+function noBackend(): never {
+  throw new Error('this scripted session does not call the backend');
+}
+export const mockStreamSimple = mock<ModelRuntime['streamSimple']>(noBackend);
+
 export const mockModelRuntimeCreate = mock(
   async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
@@ -200,6 +207,7 @@ export const mockModelRuntimeCreate = mock(
     hasConfiguredAuth: mockHasConfiguredAuth,
     getProviderAuthStatus: () => ({ configured: false }),
     listCredentials: async () => [],
+    streamSimple: mockStreamSimple,
   })
 );
 
@@ -295,6 +303,7 @@ mock.module('@earendil-works/pi-coding-agent', () => ({
   createLsTool: mockCreateLsTool,
   createPowerShellTool: mockCreatePowerShellTool,
   defineTool: mockDefineTool,
+  SHELL_COMMAND_ENV_VAR: 'PI_BASH_COMMAND',
 }));
 
 export async function consume(generator: AsyncGenerator<unknown>): Promise<{
@@ -357,6 +366,7 @@ export function scriptedAgentEnd(): FakeEvent[] {
 beforeEach(() => {
   mock.clearAllMocks();
   mockLoaderRuntime.pendingProviderRegistrations = [];
+  mockStreamSimple.mockImplementation(noBackend);
   mockSessionList.mockImplementation(async () => []);
   mockSettingsManagerDrainErrors.mockReset();
   mockSettingsManagerDrainErrors.mockImplementation(() => []);
@@ -371,7 +381,6 @@ beforeEach(() => {
   delete process.env.GEMINI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_OAUTH_TOKEN;
-  delete process.env.ARCHON_PI_AUTH_PATH;
 
   resetReloadedExtensionLoaderCache();
 });

@@ -302,6 +302,8 @@ describe('credential vendor mapping', () => {
     expect(vendorFor('github-copilot/gpt-5.6')).toBe('github-copilot');
     expect(vendorFor('google/gemini-3-pro')).toBe('google');
     expect(vendorFor('copilot/gpt-5.6')).toBe('github-copilot');
+    // The ChatGPT subscription's backend names the openai credential.
+    expect(vendorFor('openai-codex/gpt-5.5')).toBe('openai');
     expect(vendorFor('ollama/local')).toBeUndefined();
     expect(vendorFor('broken')).toBeUndefined();
     expect(vendorFor(undefined)).toBeUndefined();

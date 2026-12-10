@@ -1,0 +1,19 @@
+---
+title: Upgrading
+description: One page per release that needs operator action, newest first.
+category: upgrading
+audience: [user, operator]
+sidebar:
+  label: Overview
+  order: -1000 # before every release page
+---
+
+import UpgradePages from '../../../components/UpgradePages.astro';
+
+Each release that needs an operator to act when updating has a page here,
+newest first. It lists the update steps for that release and every breaking
+change with what to do. Read the page of each release you are updating across,
+oldest first, alongside [Updating Archon](/getting-started/updating/), which
+holds the update procedure for every release.
+
+<UpgradePages />

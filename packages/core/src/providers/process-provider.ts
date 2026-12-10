@@ -88,6 +88,7 @@ function startProcess(
   // One logger per process, not a module cache: a logger cached by an earlier caller
   // would outlive any test that replaces createLogger to observe these diagnostics.
   const log = createLogger('core.provider-process');
+  // `userCredentials` travel to the plugin as request data, never in its process env.
   const env = buildProviderSubprocessEnv(options.execContext?.kind === 'container' ? {} : options);
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),

@@ -21,7 +21,7 @@ import {
   type UsageLimit,
 } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
-import type { StartRefusalReason } from './schemas/run-metadata';
+import type { StartRefusalReason, TriggerFileReport } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
@@ -188,8 +188,8 @@ export type HeldStart = { holds: Hold[] } & (
 
 /**
  * A binding start refused for a stored reason (`refusal`) and listed on its own item: no run
- * caused it (a fire, a schedule, a webhook or a label made it), or a run on another item did
- * (`causedBy`). Its `codebase` is the project its checkout is registered as, and `item` the
+ * caused it (a fire, a schedule, a webhook or a label made it), or a run did (`causedBy`): on
+ * another item, or on this one when its stop no longer shows it or the binding cannot start. Its `codebase` is the project its checkout is registered as, and `item` the
  * item its key names there once that exists.
  */
 export interface RefusedStart {
@@ -578,8 +578,10 @@ export interface IResourceStartStore {
   /** Every binding a process is preparing now. A store that records no preparer returns none. */
   listPreparingStarts(): Promise<PreparingStart[]>;
   /**
-   * The refused starts no existing run caused (a run whose stop would show them) that are still their item's newest step: neither the
-   * same binding nor any run has started on the item since. A store without items has none.
+   * The refused starts listed on their own item (`RefusedStart`) that no step answered: neither
+   * the same binding nor a run other than a sibling start of the same end has started on the
+   * item since. One a run on its own item caused is that run's stop while the run is the item's
+   * newest step, unless the binding itself cannot start. A store without items has none.
    */
   listRefusedStarts(): Promise<RefusedStart[]>;
   /**
@@ -714,6 +716,8 @@ export interface IResourceStartStore {
     fileSetting?: FileSettingRefusal;
     /** Who held the checkout of a `checkout_refused` start, recorded with it on the binding. */
     checkoutHeld?: CheckoutHeld;
+    /** The binding's file, why it cannot start and the fix, recorded on the binding and the stop. */
+    binding?: TriggerFileReport;
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

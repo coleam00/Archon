@@ -651,11 +651,6 @@ describe('run-scoped config layer (#2482)', () => {
         defaultProvider: 'codex',
         tiers: { large: { provider: 'codex', model: 'gpt-5.5' } },
       })),
-      getUserProviderEnv: mock(async () => ({
-        env: { PROTECTED_TOKEN: 'credential-wins' },
-        files: [],
-        protectedValues: ['credential-wins'],
-      })),
     };
 
     await startWorkflow({
@@ -669,7 +664,7 @@ describe('run-scoped config layer (#2482)', () => {
           layer: {
             assistant: 'pi',
             tiers: { large: { provider: 'pi', model: 'minimax/MiniMax-M3' } },
-            envVars: { SHARED: 'run', PROTECTED_TOKEN: 'must-not-win' },
+            envVars: { SHARED: 'run' },
           },
         },
         modelOverrideLayer: overrideLarge('openai/gpt-5.6'),
@@ -685,9 +680,7 @@ describe('run-scoped config layer (#2482)', () => {
         REPO_ONLY: 'kept',
         DB_ONLY: 'kept',
         SHARED: 'run',
-        PROTECTED_TOKEN: 'credential-wins',
       },
-      protectedEnvKeys: ['PROTECTED_TOKEN'],
     });
     expect(createRun.mock.calls[0]?.[0].metadata).toMatchObject({
       run_config: sealedMetadata,

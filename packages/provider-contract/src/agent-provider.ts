@@ -4,7 +4,8 @@ import { z } from 'zod';
 import type { CredentialStatus } from './credential-status';
 import type { ProviderCapabilities } from './capabilities';
 import type { ProviderChunk } from './events';
-import type { EffortRung } from './effort';
+import type { AssertNever, EffortRung } from './effort';
+import type { StoredCredentialKind } from './registration';
 
 /**
  * Claude Agent SDK AgentDefinition — inline sub-agent available via the Task tool.
@@ -132,6 +133,48 @@ export function dockerExecPrefix(
 }
 
 /**
+ * One of the requesting user's connected credentials, as request data: a pasted key, or
+ * a subscription's raw OAuth grant. `vendor` is the credential vendor id (`openai`,
+ * `github-copilot`, ...), not a provider id.
+ */
+export const userCredentialSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ vendor: z.string().min(1), kind: z.literal('api_key'), key: z.string().min(1) }),
+  z.strictObject({
+    vendor: z.string().min(1),
+    kind: z.literal('oauth'),
+    grant: z.record(z.string(), z.json()),
+  }),
+]);
+export type UserCredential = z.infer<typeof userCredentialSchema>;
+export type UserCredentialKinds = AssertNever<
+  | Exclude<StoredCredentialKind, UserCredential['kind']>
+  | Exclude<UserCredential['kind'], StoredCredentialKind>
+>;
+
+// An OAuth grant's secrets: its access and refresh tokens, and OpenAI's OIDC token.
+// Its other fields are public provider metadata.
+const OAUTH_SECRET_FIELDS = ['access', 'refresh', 'id_token'] as const;
+
+/** The secret values in one OAuth grant: its access and refresh tokens and OIDC token. */
+export function oauthGrantSecretValues(grant: Readonly<Record<string, unknown>>): string[] {
+  return OAUTH_SECRET_FIELDS.flatMap(field => {
+    const value = grant[field];
+    return typeof value === 'string' && value.length > 0 ? [value] : [];
+  });
+}
+
+/** The exact secret values in `credentials`, for scrubbing output that echoes one. */
+export function userCredentialSecretValues(credentials: readonly UserCredential[]): string[] {
+  return [
+    ...new Set(
+      credentials.flatMap(credential =>
+        credential.kind === 'api_key' ? [credential.key] : oauthGrantSecretValues(credential.grant)
+      )
+    ),
+  ];
+}
+
+/**
  * Universal request options accepted by all providers.
  * Provider-specific fields go through `nodeConfig` and `assistantConfig` in SendQueryOptions.
  */
@@ -154,6 +197,19 @@ export interface AgentRequestOptions {
   protectedEnvKeys?: readonly string[];
   /** Names in `env` delivered from the requesting user's stored provider credentials. */
   userCredentialEnvKeys?: readonly string[];
+  /**
+   * The user's connected credentials this provider consumes, as data. A provider
+   * authenticates from them in memory and never puts them in a process or tool env.
+   * Core sends them only to a provider that reads them.
+   */
+  userCredentials?: readonly UserCredential[];
+  /**
+   * Called when the provider replaced one of `userCredentials` during the turn (an OAuth
+   * refresh that rotated the grant). A refresh can invalidate the grant it replaced, so the
+   * host saves the new one as the user's stored credential. Host-only: a plugin reaches it
+   * as an `_archon/credential_rotated` request.
+   */
+  onUserCredentialRotated?: (credential: UserCredential) => Promise<void>;
   maxBudgetUsd?: number;
   fallbackModel?: string;
   /**
@@ -171,6 +227,47 @@ export interface AgentRequestOptions {
    * `nativeTools` capability.
    */
   nativeTools?: NativeTool[];
+}
+
+/**
+ * What one provider's requests carry of a user's credentials: env its CLI reads, or
+ * request data it authenticates from in memory.
+ */
+export interface UserCredentialDelivery {
+  env: Readonly<Record<string, string>>;
+  userCredentials: readonly UserCredential[];
+  /** Saves a credential the provider rotated; see `onUserCredentialRotated`. */
+  onRotated?: (credential: UserCredential) => Promise<void>;
+}
+
+/**
+ * `options` for a request of the provider `delivery` was made for. Its env lies over the
+ * request's, named as the user's credential env and protected from node overrides; its
+ * credentials travel as request data. This is the only way a delivery joins a request:
+ * it never enters an env that another provider or process inherits.
+ */
+export function withUserCredentials<T extends AgentRequestOptions>(
+  options: T,
+  delivery: UserCredentialDelivery | undefined
+): T {
+  if (delivery === undefined) return options;
+  const keys = Object.keys(delivery.env);
+  return {
+    ...options,
+    ...(keys.length > 0
+      ? {
+          env: { ...options.env, ...delivery.env },
+          protectedEnvKeys: [...new Set([...(options.protectedEnvKeys ?? []), ...keys])],
+        }
+      : {}),
+    userCredentialEnvKeys: keys,
+    ...(delivery.userCredentials.length > 0
+      ? {
+          userCredentials: delivery.userCredentials,
+          ...(delivery.onRotated ? { onUserCredentialRotated: delivery.onRotated } : {}),
+        }
+      : {}),
+  };
 }
 
 /**

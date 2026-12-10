@@ -24,6 +24,10 @@ import {
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
 } from '@archon/workflows/run-config';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import { refusePendingStart } from '@archon/workflows/start-refusal';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { providerRegistry } from '@archon/providers';
+import { loadConfig } from '../config/config-loader';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { deleteWorkflowRun } from '../db/workflows';
@@ -497,6 +501,38 @@ test('an unreadable trigger file of another source does not affect a start whose
     status: 'admitted',
     inputs: { task: 'Fix the login page' },
   });
+});
+
+// The 2026-12-09 incident: a pack dropped the stage its binding starts, beside a file that
+// does not read. Nothing about bindings is checked at admission, so every run and hand start
+// on the install is admitted; `run-ended-hand.integration.spec.ts` follows the feeding run's
+// end to its refused start.
+test('a binding whose stage is gone, beside a file that does not read, refuses no run or hand start', async () => {
+  const { host, store, runs } = await setup();
+  // stage-b, the workflow the binding starts, is not written: the pack dropped it.
+  await writeFile(
+    join(project, '.archon/workflows/stage-a.yaml'),
+    'name: stage-a\ndescription: A\nworktree:\n  enabled: false\nnodes:\n  - id: a\n    bash: echo a\n'
+  );
+  await trigger(afterA({}));
+  await writeFile(join(getTriggersPath(), 'broken.json'), '{ not json');
+  const elsewhere = join(root, 'elsewhere');
+  await mkdir(elsewhere, { recursive: true });
+  const other = await registerFolder(host.records.codebases, elsewhere, 'elsewhere');
+  const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, providerRegistry);
+  const stageA = workflows.find(found => found.workflow.name === 'stage-a')?.workflow;
+  if (!stageA) throw new Error('stage-a did not load');
+
+  // The feeding run on the item, and hand starts in this project and another.
+  for (const created of [
+    { ...runs, workflow_name: 'stage-a' },
+    { codebase_id: runs.codebase_id, user_message: '', workflow_name: 'stage-a' },
+    { codebase_id: other.codebaseId, user_message: '', workflow_name: 'stage-a' },
+  ]) {
+    const run = await store.createWorkflowRun(created);
+    expect(await refusePendingStart(host.deps, stageA, run, {})).toBeUndefined();
+    expect((await store.getWorkflowRun(run.id))?.status).toBe('pending');
+  }
 });
 
 const askOf = (question: string): ItemAsk => ({

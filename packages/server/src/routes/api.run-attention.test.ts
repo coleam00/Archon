@@ -25,6 +25,7 @@ import {
   MOCK_RUNNING_RUN,
   makeDashboardWorkflowRun,
   makeApp,
+  mockLogger,
   TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
 import { describe, test, expect, mock, spyOn } from 'bun:test';
@@ -1091,10 +1092,52 @@ test('a linked refused start keeps the run that caused it in the body and its li
     expect(refused.start.reason).toBe('no_default_provider');
     expect(refused.start.reasonText).toBe('no default AI provider is set');
     expect(lines[refused.ref]).toContainEqual(
-      expect.stringContaining('caused by run run-member (stage-a) on another item')
+      expect.stringContaining('caused by the end of run run-member (stage-a)')
     );
   } finally {
     mockListStoredRefusedStarts.mockImplementation(async () => []);
     mockListAttentionQueueRows.mockReset();
   }
+});
+
+describe('malformed JSON body', () => {
+  // makeApp composes the app with registerServerRoutes, as the server does. The
+  // body carries a bare word, which the JSON parser quotes in its error, so a
+  // test can see that no log call holds it.
+  const marker = 'bodymarker7439';
+  const body = `{"ref":${marker}`;
+  const loggedText = (): string =>
+    JSON.stringify(
+      (['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const).flatMap(
+        level => mockLogger[level].mock.calls
+      ),
+      // An Error's message and stack are not enumerable; the real log serializer keeps them.
+      (_key, value: unknown) =>
+        value instanceof Error ? { message: value.message, stack: value.stack } : value
+    );
+  const send = (path: string): Promise<Response> =>
+    Promise.resolve(
+      makeApp().app.request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      })
+    );
+
+  test.each(['/api/runs/run-1/attention/labels', '/api/conversations'])(
+    'POST %s answers 400 saying the JSON did not parse, and logs no body',
+    async path => {
+      const response = await send(path);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'Malformed JSON in request body' });
+      expect(loggedText()).not.toContain(marker);
+    }
+  );
+
+  test('a route that reads its own JSON body logs no body either', async () => {
+    const response = await send('/api/conversations/conv-1/message');
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Invalid JSON in request body' });
+    expect(loggedText()).not.toContain(marker);
+  });
 });

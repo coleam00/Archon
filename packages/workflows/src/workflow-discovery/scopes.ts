@@ -1,5 +1,5 @@
 import { readdir, access } from 'fs/promises';
-import { basename, join } from 'path';
+import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
 import {
@@ -23,7 +23,7 @@ import {
 } from '../pack-schemas';
 import { embeddedPackFiles } from '../pack-file-source';
 import { directoryPackFiles } from '../pack-files';
-import { PACK_DECLARATION_PATH, qualifyWorkflowResources } from '../packaged-workflow';
+import { PACK_DECLARATION_PATH } from '../packaged-workflow';
 import { PackSettingsError, parsePackDeclaration, type PackDeclaration } from '../pack-settings';
 import type { DiscoveryContext } from './context';
 import {
@@ -32,6 +32,7 @@ import {
   loadScopeDirectory,
   loadWorkflowsFromDir,
   mergeScopeResults,
+  parsedWorkflowFile,
   type DirLoadResult,
   type ParsedWorkflowFile,
   type ScopeFile,
@@ -182,10 +183,15 @@ function loadEmbeddedWorkflows(context: WorkflowParseContext): DirLoadResult {
       errors.push(result.error);
       continue;
     }
-    if (owner !== undefined) {
-      qualifyWorkflowResources(result.workflow, { source: 'bundled', ...owner });
-    }
-    workflows.set(filename, { workflow: result.workflow, parseWarnings: result.warnings });
+    workflows.set(
+      filename,
+      parsedWorkflowFile(
+        result.workflow,
+        result.warnings,
+        { kind: 'embedded', key: name, relativePath: filename },
+        owner && { source: 'bundled', ...owner }
+      )
+    );
     getLog().debug({ workflowName: result.workflow.name }, 'bundled_workflow_loaded');
   }
   return { workflows, errors };
@@ -218,8 +224,15 @@ async function loadLiveBundle(
       result.errors.push(parsed.error);
       continue;
     }
-    qualifyWorkflowResources(parsed.workflow, { source: 'bundled', ...file.owner });
-    result.workflows.set(filename, { workflow: parsed.workflow, parseWarnings: parsed.warnings });
+    result.workflows.set(
+      filename,
+      parsedWorkflowFile(
+        parsed.workflow,
+        parsed.warnings,
+        { kind: 'file', path: resolve(file.sourcePath), relativePath: filename },
+        { source: 'bundled', ...file.owner }
+      )
+    );
   }
   return result;
 }

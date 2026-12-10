@@ -19,20 +19,13 @@ import {
   createRunEndedStarts,
   launchProjectKey,
   readOnBindings,
-  readOnBindingsDirectory,
   readStartFiles,
   readTriggerFileHosts,
   rebuiltStart,
   type OnBinding,
 } from './run-ended';
-import { createRunEndedPreflight } from './run-ended-checks';
 import { runEndedStops } from './run-ended-stops';
 import { readUnknownTriggerKeys } from './trigger-files';
-
-/** No project is registered in these tests. */
-const NO_PROJECT_LOOKUPS = {
-  projectOf: async () => null,
-};
 
 const track = trackTempRoots();
 
@@ -244,7 +237,7 @@ describe('run-ended starts', () => {
     ['another outcome', facts({ outcome: { kind: 'enum', value: 'blocked' } })],
   ])('%s starts nothing', async (_label, ended) => {
     const starts = await triggersWith({ 'build.json': trigger() });
-    expect(await starts(ended)).toEqual({ receipts: [], linked: [] });
+    expect(await starts(ended)).toEqual({ receipts: [], linked: [], unread: [] });
   });
 
   test('a run with no item reads no trigger file, so a malformed one cannot fail it', async () => {
@@ -261,14 +254,8 @@ describe('run-ended starts', () => {
     expect(await createRunEndedStarts(dependencies)(facts({ run: noItem }))).toEqual({
       receipts: [],
       linked: [],
+      unread: [],
     });
-    const preflight = createRunEndedPreflight({
-      ...dependencies,
-      providers: providerRegistry,
-      loadConfig: () => Promise.reject(new Error('a run with no item loads no config')),
-      ...NO_PROJECT_LOOKUPS,
-    });
-    expect(await preflight(noItem)).toBeUndefined();
   });
 
   test('a binding that launches in another project starts nothing, even with a bad mapping', async () => {
@@ -278,7 +265,7 @@ describe('run-ended starts', () => {
         on: { runEnded: { workflowName: 'plan', outcome: 'typo' } },
       }),
     });
-    expect(await starts(facts())).toEqual({ receipts: [], linked: [] });
+    expect(await starts(facts())).toEqual({ receipts: [], linked: [], unread: [] });
   });
 
   test('no triggers directory starts nothing', async () => {
@@ -289,7 +276,7 @@ describe('run-ended starts', () => {
       endedCheckout: noCheckout,
       listItemAsks: noItemAnswers,
     });
-    expect(await starts(facts())).toEqual({ receipts: [], linked: [] });
+    expect(await starts(facts())).toEqual({ receipts: [], linked: [], unread: [] });
   });
 
   test('a linked binding becomes a linked start for the write to resolve, and no receipt', async () => {
@@ -328,6 +315,7 @@ describe('run-ended starts', () => {
     expect(await starts(facts({ outcome: { kind: 'enum', value: 'blocked' } }))).toEqual({
       receipts: [],
       linked: [],
+      unread: [],
     });
   });
 
@@ -405,7 +393,11 @@ describe('run-ended starts', () => {
     });
 
     test('an empty list starts nothing and records nothing', async () => {
-      expect(await (await split())(withStart([]))).toEqual({ receipts: [], linked: [] });
+      expect(await (await split())(withStart([]))).toEqual({
+        receipts: [],
+        linked: [],
+        unread: [],
+      });
     });
 
     test.each([
@@ -428,7 +420,7 @@ describe('run-ended starts', () => {
     });
   });
 
-  test('a linked binding naming an unknown link kind or taking a checkout is refused', async () => {
+  test('a linked binding naming an unknown link kind or taking a checkout does not read and starts nothing', async () => {
     for (const runEnded of [
       { linked: { kind: 'blocks', holder: 'to' } },
       { linked: { kind: 'part_of', holder: 'to' }, checkout: 'ended-run' },
@@ -438,7 +430,14 @@ describe('run-ended starts', () => {
           on: { runEnded: { workflowName: 'plan', outcome: 'planned', ...runEnded } },
         }),
       });
-      await expect(starts(facts())).rejects.toThrow('linked.json is invalid');
+      const { receipts, linked, unread } = await starts(facts());
+      expect([receipts, linked]).toEqual([[], []]);
+      expect(unread).toMatchObject([
+        {
+          reason: expect.stringContaining('linked.json is invalid'),
+          fix: 'archon trigger remove build',
+        },
+      ]);
     }
   });
 
@@ -467,42 +466,105 @@ describe('run-ended starts', () => {
     expect(receipt?.evaluatedBindings?.[0]?.reason).toContain('/missing');
   });
 
-  test.each([
-    [
-      'reads an input the ended workflow does not declare',
-      {
-        runEnded: { workflowName: 'plan', outcome: 'planned', inputs: { x: { input: 'secret' } } },
-      },
-      'secret',
-    ],
-    [
-      'names an outcome the ended workflow cannot complete with',
-      { runEnded: { workflowName: 'plan', outcome: 'plannned' } },
-      'plannned',
-    ],
-  ])('a binding that %s is refused naming its file', async (_label, on, offending) => {
-    const starts = await triggersWith({ 'build.json': trigger({ on }) });
-    const refused = starts(facts());
-    await expect(refused).rejects.toThrow(offending);
-    await expect(refused).rejects.toThrow('build.json');
+  test('a matching binding that reads an input the ended workflow does not declare refuses only its own start, naming its file', async () => {
+    const starts = await triggersWith({
+      'build.json': trigger({
+        on: {
+          runEnded: {
+            workflowName: 'plan',
+            outcome: 'planned',
+            inputs: { x: { input: 'secret' } },
+          },
+        },
+      }),
+      'check.json': trigger({
+        sourceInstanceId: 'check-after-plan',
+        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      }),
+    });
+    const { receipts, unread } = await starts(facts());
+    expect(unread).toEqual([]);
+    expect(receipts.map(receipt => [receipt.receipt.sourceInstanceId, receipt.outcome])).toEqual([
+      ['build-after-plan', 'unmatched'],
+      ['check-after-plan', 'matched'],
+    ]);
+    expect(receipts[0]).toMatchObject({
+      evaluatedBindings: [
+        { status: 'rejected', refused: { workflow: 'build', reason: 'inputs_unmapped' } },
+      ],
+    });
+    expect(receipts[0]?.reason).toContain('build.json');
+    expect(receipts[0]?.reason).toContain('secret');
+  });
+
+  // `trigger check` reports it: no end of the workflow could start it.
+  test('a binding naming an outcome the ended workflow cannot complete with matches no end', async () => {
+    const starts = await triggersWith({
+      'build.json': trigger({ on: { runEnded: { workflowName: 'plan', outcome: 'plannned' } } }),
+    });
+    expect(await starts(facts())).toEqual({ receipts: [], linked: [], unread: [] });
   });
 
   test.each([
     ['a file that is not JSON', { 'broken.json': '{ not json' }, ['broken.json']],
     [
       'an invalid on.runEnded',
-      { 'build.json': trigger({ on: { runEnded: { workflowName: 'plan' } } }) },
-      ['build.json'],
+      { 'broken.json': trigger({ on: { runEnded: { workflowName: 'plan' } } }) },
+      ['broken.json'],
     ],
     [
       'two files with one source',
       { 'a.json': trigger(), 'b.json': trigger() },
       ['a.json', 'b.json'],
     ],
-  ])('%s fails the read loudly', async (_label, files, named) => {
-    const starts = await triggersWith(files);
-    const refused = starts(facts());
-    for (const name of named) await expect(refused).rejects.toThrow(name);
+  ])(
+    '%s fails nothing: the end still starts the other bindings and names each file in unread',
+    async (_label, files, named) => {
+      const starts = await triggersWith({
+        ...files,
+        'check.json': trigger({
+          sourceInstanceId: 'check-after-plan',
+          on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+        }),
+      });
+      const { receipts, unread } = await starts(facts());
+      expect(receipts.map(receipt => [receipt.receipt.sourceInstanceId, receipt.outcome])).toEqual([
+        ['check-after-plan', 'matched'],
+      ]);
+      expect(unread).toHaveLength(named.length);
+      for (const [index, name] of named.entries()) {
+        expect(unread[index]?.file).toEndWith(name);
+        expect(unread[index]?.reason).toContain(name);
+        expect(unread[index]?.fix).not.toBe('');
+      }
+    }
+  );
+
+  test('an end with no outcome starts nothing, but still names a file that does not read', async () => {
+    const starts = await triggersWith({ 'build.json': trigger(), 'broken.json': '{ not json' });
+    const { receipts, linked, unread } = await starts({ run: endedRun() });
+    expect([receipts, linked]).toEqual([[], []]);
+    expect(unread).toMatchObject([{ file: expect.stringContaining('broken.json') }]);
+  });
+
+  test('a file that does not read is recorded by the end it may bind: its workflow ending or leaving asks, not a failure', async () => {
+    const starts = await triggersWith({
+      'asks.json': trigger({
+        sourceInstanceId: 'asks',
+        on: { asksSettled: { workflowName: 'plan', settled: 'sometimes' } },
+      }),
+      'failed.json': trigger({
+        sourceInstanceId: 'failed',
+        on: { runFailed: { workflowName: 'plan', unknown: 1 } },
+      }),
+      'review.json': trigger({ on: { runEnded: { workflowName: 'review' } } }),
+    });
+    expect((await starts(facts())).unread).toMatchObject([
+      { file: expect.stringContaining('asks.json') },
+    ]);
+    expect(
+      (await starts(facts({ run: endedRun({ workflow_name: 'review' }) }))).unread
+    ).toMatchObject([{ file: expect.stringContaining('review.json') }]);
   });
 
   test('a binding whose project cannot be resolved fails naming its file', async () => {
@@ -515,20 +577,9 @@ describe('run-ended starts', () => {
       endedCheckout: noCheckout,
       listItemAsks: noItemAnswers,
     };
-    for (const read of [
-      () => createRunEndedStarts(dependencies)(facts()),
-      () =>
-        createRunEndedPreflight({
-          ...dependencies,
-          providers: providerRegistry,
-          loadConfig: () => Promise.reject(new Error('not reached')),
-          ...NO_PROJECT_LOOKUPS,
-        })(endedRun()),
-    ]) {
-      const refused = read();
-      await expect(refused).rejects.toThrow('build.json');
-      await expect(refused).rejects.toThrow('Failed to find repo root');
-    }
+    const refused = createRunEndedStarts(dependencies)(facts());
+    await expect(refused).rejects.toThrow('build.json');
+    await expect(refused).rejects.toThrow('Failed to find repo root');
   });
 
   test('a binding that takes the ended checkout starts on its branch and records the commit', async () => {
@@ -581,7 +632,7 @@ describe('run-ended starts', () => {
     expect(receipt?.reason).toContain(refused);
   });
 
-  test('a fixed isolation beside checkout: ended-run is refused when the file is read', async () => {
+  test('a fixed isolation beside checkout: ended-run does not read, so the file starts nothing', async () => {
     const base = trigger({
       on: { runEnded: { workflowName: 'plan', outcome: 'planned', checkout: 'ended-run' } },
     });
@@ -593,7 +644,9 @@ describe('run-ended starts', () => {
       },
     };
     const starts = await triggersWith({ 'build.json': file });
-    await expect(starts(facts())).rejects.toThrow('binding.launch.isolation');
+    const { receipts, unread } = await starts(facts());
+    expect(receipts).toEqual([]);
+    expect(unread[0]?.reason).toContain('binding.launch.isolation');
   });
 
   test("a binding reading the item's answers gets every settled set on the item, oldest answer first", async () => {
@@ -820,10 +873,9 @@ describe('trigger files a newer writer or a removal changed', () => {
       onFile({ pack: { key: 'p', repository: 'r', binding: 'b', later: 1 }, schedul: {} })
     );
     await writeFile(join(directory, 'b.json'), onFile({ sourceInstanceId: 'other' }));
-    expect((await readOnBindings(directory)).map(entry => entry.sourceInstanceId)).toEqual([
-      'build-after-plan',
-      'other',
-    ]);
+    expect((await readOnBindings(directory)).bindings.map(entry => entry.sourceInstanceId)).toEqual(
+      ['build-after-plan', 'other']
+    );
     expect(await readUnknownTriggerKeys(directory)).toEqual([
       { file: join(directory, 'a.json'), keys: ['schedul'] },
     ]);
@@ -838,9 +890,9 @@ describe('trigger files a newer writer or a removal changed', () => {
       await writeFile(join(directory, 'a.json'), onFile());
       await symlink(join(directory, 'missing'), join(directory, 'gone.json'));
 
-      expect((await readOnBindings(directory)).map(entry => entry.sourceInstanceId)).toEqual([
-        'build-after-plan',
-      ]);
+      expect(
+        (await readOnBindings(directory)).bindings.map(entry => entry.sourceInstanceId)
+      ).toEqual(['build-after-plan']);
       const files = await readStartFiles(directory);
       expect(files.unread).toEqual([]);
       expect([...files.hosts]).toEqual(['host']);
@@ -848,17 +900,82 @@ describe('trigger files a newer writer or a removal changed', () => {
   );
 });
 
+describe('the triggers directory, each file read on its own', () => {
+  test('returns the files that read and names each one that does not with its fix', async () => {
+    const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
+    const fromPack = { key: 'acme.factory', repository: 'github.com/acme/widgets', binding: 'b' };
+    await writeFile(join(directory, 'a-good.json'), JSON.stringify(trigger()));
+    await writeFile(join(directory, 'b-not-json.json'), '{ not json');
+    await writeFile(
+      join(directory, 'c-invalid.json'),
+      JSON.stringify({
+        ...trigger({ sourceInstanceId: 'c', on: { runEnded: {} } }),
+        pack: fromPack,
+      })
+    );
+    await writeFile(
+      join(directory, 'd-twin.json'),
+      JSON.stringify(trigger({ sourceInstanceId: 'd' }))
+    );
+    await writeFile(
+      join(directory, 'e-twin.json'),
+      JSON.stringify(trigger({ sourceInstanceId: 'd' }))
+    );
+
+    const read = await readOnBindings(directory);
+    expect(read.bindings.map(binding => binding.file)).toEqual([join(directory, 'a-good.json')]);
+    expect(read.unread).toEqual([
+      {
+        file: join(directory, 'b-not-json.json'),
+        reason: expect.stringContaining('b-not-json.json is not readable JSON'),
+        fix: `fix the JSON in ${join(directory, 'b-not-json.json')} or delete it`,
+        loose: {},
+      },
+      {
+        file: join(directory, 'c-invalid.json'),
+        reason: expect.stringContaining('c-invalid.json is invalid'),
+        fix: 'archon trigger remove build or archon pack bindings acme.factory --repo github.com/acme/widgets --apply',
+        loose: {
+          bindingId: 'build',
+          sourceInstanceId: 'c',
+          hostId: 'factory-host',
+          on: { kind: 'runEnded' },
+        },
+      },
+      expect.objectContaining({
+        file: join(directory, 'd-twin.json'),
+        reason: expect.stringContaining(join(directory, 'e-twin.json')),
+      }),
+      expect.objectContaining({
+        file: join(directory, 'e-twin.json'),
+        reason: expect.stringContaining(join(directory, 'd-twin.json')),
+      }),
+    ]);
+
+    // The start host still files each start under its own files, the twins together.
+    const files = await readStartFiles(directory);
+    expect(files.unread.map(error => error.message)).toEqual([
+      expect.stringContaining('b-not-json.json'),
+      expect.stringContaining('c-invalid.json'),
+    ]);
+    expect([...files.byStart.keys()].map(key => JSON.parse(key) as unknown)).toEqual([
+      ['build-after-plan', 'factory-host'],
+      ['c', 'factory-host'],
+      ['d', 'factory-host'],
+    ]);
+  });
+});
+
 describe('the triggers directory as the check reads it', () => {
   test('is missing, and stays missing, when it does not exist; starts still read no bindings', async () => {
     const missing = join(track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-'))), 'missing');
-    expect(await readOnBindingsDirectory(missing)).toEqual({ exists: false });
-    expect(await readOnBindings(missing)).toEqual([]);
+    expect(await readOnBindings(missing)).toEqual({ exists: false, bindings: [], unread: [] });
     expect(existsSync(missing)).toBe(false);
   });
 
   test('exists with no bindings when empty', async () => {
     const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
-    expect(await readOnBindingsDirectory(directory)).toEqual({ exists: true, bindings: [] });
+    expect(await readOnBindings(directory)).toEqual({ exists: true, bindings: [], unread: [] });
   });
 
   test('fails with the original error when it cannot be read', async () => {
@@ -867,7 +984,7 @@ describe('the triggers directory as the check reads it', () => {
     // reports it as ENOENT, which reads as a missing directory.
     const file = join(directory, 'triggers');
     await writeFile(file, '');
-    await expect(readOnBindingsDirectory(file)).rejects.toMatchObject({
+    await expect(readOnBindings(file)).rejects.toMatchObject({
       code: 'ENOTDIR',
       syscall: 'scandir',
       path: file,

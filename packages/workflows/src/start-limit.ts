@@ -111,8 +111,8 @@ export type StartLimitBinding = z.infer<typeof startLimitBindingSchema>;
 
 /**
  * A start limit on the item, as `startLimitStanding` counts it, with the trigger files
- * that count under it. `bindings` is null when the host reads no trigger files or they
- * did not read; an empty list means no file on this install names the limit any more.
+ * that count under it. `bindings` is null when the host reads no trigger files; an empty
+ * list means no file on this install that reads names the limit any more.
  */
 export const itemStartLimitSchema = startLimitStandingSchema.extend({
   bindings: z.array(startLimitBindingSchema).nullable(),
@@ -120,12 +120,10 @@ export const itemStartLimitSchema = startLimitStandingSchema.extend({
 
 /**
  * What an item read's host gives to name each limit's `bindings`: this install's trigger
- * files that declare a start limit, each with the limit's name, or null when they did not
- * read. A host without one names none.
+ * files that declare a start limit, each with the limit's name. A file that does not read
+ * names none. A host without one names none.
  */
-export type LimitBindingsReader = () => Promise<
-  readonly (StartLimitBinding & { limit: string })[] | null
->;
+export type LimitBindingsReader = () => Promise<readonly (StartLimitBinding & { limit: string })[]>;
 
 /** Each limit with the trigger files that count under it; read only when there is a limit. */
 export async function withLimitBindings(
