@@ -34,6 +34,7 @@ import { PACK_DECLARATION_PATH, PACK_SHARED_DIRECTORY } from './packaged-workflo
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import { sourcePackFolder } from './workflow-source/source-pack';
 import { isYamlFile, readScopePacks } from './workflow-discovery/pack-layout';
+import { liveFiles } from './workflow-discovery/files';
 import { shellWord } from './shell-word';
 
 /** Where a pack's generated types live, relative to the pack directory. */
@@ -261,7 +262,7 @@ async function loadProjectWorkflows(
 ): Promise<{ parsed: ParsedWorkflowFile[]; errors: WorkflowLoadError[] }> {
   const flat = await loadWorkflowsFromDir(context, workflowsRoot);
   const parsed = [...flat.workflows.values()];
-  const scope = await readScopePacks(workflowsRoot);
+  const scope = await readScopePacks(liveFiles, workflowsRoot);
   const errors = [...flat.errors, ...scope.errors];
   for (const pack of scope.packs) {
     const loaded = await loadPackWorkflows(
@@ -331,7 +332,7 @@ async function packHolding(
   workflowsRoot: string,
   packPath: string
 ): Promise<{ name: string; path: string } | undefined> {
-  for (const pack of (await readScopePacks(workflowsRoot)).packs) {
+  for (const pack of (await readScopePacks(liveFiles, workflowsRoot)).packs) {
     if ((await existingRealPath(pack.path)) === packPath) return pack;
   }
   const root = (await existingRealPath(workflowsRoot)) ?? workflowsRoot;
@@ -433,6 +434,7 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
   if (workflowFolder === undefined) throw new Error('No workflow folder is configured.');
   const workflowsRoot = join(cwd, workflowFolder);
   const context: WorkflowParseContext = {
+    files: liveFiles,
     providers: options.providers,
     configuredEnvNames: new Set([
       ...archonPaths.getArchonEnvNames(cwd),

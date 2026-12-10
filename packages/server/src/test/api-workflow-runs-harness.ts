@@ -666,7 +666,10 @@ import { WebPushDestination } from '../services/web-push';
 
 export * from './api-workflow-runs-fixtures';
 
-export function makeApp(lockManager?: ConversationLockManager): {
+export function makeApp(
+  lockManager?: ConversationLockManager,
+  wakes = true
+): {
   app: OpenAPIHono;
   mockWebAdapter: WebAdapter;
 } {
@@ -701,6 +704,7 @@ export function makeApp(lockManager?: ConversationLockManager): {
     requestResourceStartDrain: () => {},
     webDistPath: join(TEST_WORKTREE, 'no-web-ui'),
     commit: undefined,
+    wakes,
   });
   return { app, mockWebAdapter };
 }

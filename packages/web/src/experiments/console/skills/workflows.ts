@@ -1,22 +1,7 @@
-import type { components } from '@/lib/api.generated';
-import type { QueryParams } from '../lib/api-types';
-import type {
-  WorkflowListResult,
-  LoadedWorkflow,
-  InstalledPackWorkflow,
-  WorkflowLoad,
-} from '../primitives/workflow';
-export type {
-  WorkflowListResult,
-  LoadedWorkflow,
-  InstalledPackWorkflow,
-  WorkflowLoad,
-} from '../primitives/workflow';
 import { requestJson } from '../lib/http';
-import { toWorkflow, type WorkflowSource } from '../primitives/workflow';
+import { toWorkflow, type WorkflowListResult } from '../primitives/workflow';
 import type { WorkflowGraphNode } from '../primitives/workflow-graph';
-import type { BuilderWorkflowDefinition } from '../builder/types';
-import type { WireWorkflowDefinition } from '../builder/types/wire';
+export type { WorkflowListResult } from '../primitives/workflow';
 
 export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
@@ -27,7 +12,7 @@ export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
  * Get a workflow's DAG structure (nodes + dependencies) for the graph panel.
  *
  * Read from the list, not `GET /api/workflows/{name}`: the two routes serve different
- * things. The by-name route serves the definition the builder edits; the list serves the
+ * things. The by-name route serves the authored definition; the list serves the
  * display summary, whose nodes carry the closed node kind the graph draws.
  */
 export async function getWorkflowGraph(name: string, cwd: string): Promise<WorkflowGraphNode[]> {
@@ -44,76 +29,4 @@ export async function getWorkflowGraph(name: string, cwd: string): Promise<Workf
       kind: n.kind,
     })
   );
-}
-
-/**
- * Where a loaded workflow lives. Read-only for `bundled` and `installed` (see `isReadOnlySource`).
- * Re-exported from `primitives/workflow` (single source of truth) so the union
- * cannot silently diverge between the list primitive and the CRUD verbs.
- */
-export type { WorkflowSource };
-
-export function isInstalledPackWorkflow(load: WorkflowLoad): load is InstalledPackWorkflow {
-  return 'installedPack' in load;
-}
-
-export type WorkflowSaveSource = NonNullable<QueryParams<'/api/workflows/{name}', 'put'>['source']>;
-export type GetWorkflowResponse = components['schemas']['GetWorkflowResponse'];
-export type ValidateWorkflowResponse = components['schemas']['ValidateWorkflowResponse'];
-
-/** Load a single workflow definition by name for the selected project. */
-export async function loadWorkflow(name: string, cwd: string): Promise<WorkflowLoad> {
-  const res = await requestJson('/api/workflows/{name}', 'get', {
-    params: { name },
-    query: { cwd },
-  });
-  if (res.authored === undefined) {
-    if (res.source === 'installed') return { installedPack: true, name };
-    // Editing the normalized form would open every node as unrecognised and
-    // write them back as empty prompts — refuse rather than corrupt on save.
-    throw new Error(`GET /api/workflows/${name} returned no authored form; cannot edit it`);
-  }
-  // The server parsed this same mapping with parseWorkflow before answering.
-  const definition = res.authored as unknown as WireWorkflowDefinition;
-  return { definition, filename: res.filename, source: res.source };
-}
-
-/** Persist (create or update) a workflow YAML via PUT `?cwd=&source=`. */
-export async function saveWorkflow(
-  name: string,
-  definition: WireWorkflowDefinition,
-  opts: { cwd: string; source: WorkflowSaveSource }
-): Promise<LoadedWorkflow> {
-  const res = await requestJson('/api/workflows/{name}', 'put', {
-    params: { name },
-    query: opts,
-    body: { definition },
-  });
-  // The file now holds exactly `definition` (the PUT response carries only the
-  // normalized form), so that is the authored definition to report back.
-  return { definition, filename: res.filename, source: res.source };
-}
-
-/** Delete a user-defined workflow via DELETE `?cwd=&source=`. Bundled deletes 400 server-side. */
-export async function deleteWorkflow(
-  name: string,
-  opts: { cwd: string; source: WorkflowSaveSource }
-): Promise<void> {
-  await requestJson('/api/workflows/{name}', 'delete', { params: { name }, query: opts });
-}
-
-/**
- * Validate a definition as `archon validate workflows` would, against the project
- * at `cwd`. Returns HTTP 200 even when invalid, so `requestJson` will NOT throw;
- * branch on `valid` and map `issues` into the panel.
- */
-export function validateWorkflow(
-  definition: BuilderWorkflowDefinition,
-  opts: { cwd: string; signal?: AbortSignal }
-): Promise<ValidateWorkflowResponse> {
-  return requestJson('/api/workflows/validate', 'post', {
-    query: { cwd: opts.cwd },
-    body: { definition },
-    signal: opts.signal,
-  });
 }

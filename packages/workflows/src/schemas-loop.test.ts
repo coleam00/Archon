@@ -336,7 +336,7 @@ describe('dagNodeSchema — loop completion channel (#2563)', () => {
     expect(issue?.path).toEqual(['loop', 'until_bash']);
   });
 
-  describe('channel verdict matrix (twin: builder structural.test.ts)', () => {
+  describe('channel verdict matrix', () => {
     const cases: Array<[string, Record<string, string>, boolean]> = [
       ['neither declared', {}, false],
       ['until_bash only, real', { until_bash: 'bun run test' }, true],

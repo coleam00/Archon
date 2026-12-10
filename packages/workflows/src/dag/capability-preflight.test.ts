@@ -928,3 +928,126 @@ describe('a run is refused before any node when a composed fan-out body cannot r
     expect(persistedEvents(store).some(event => event.event_type === 'node_started')).toBe(false);
   });
 });
+
+describe('assertRunCapabilities — a spend ceiling needs every provider to report cost', () => {
+  // Codex declares costReporting: false; Claude reports cost.
+  const host = { kind: 'host' } as const;
+  const assert = (
+    nodes: Parameters<typeof makeTestResolvedWorkflow>[0]['nodes'],
+    budget: ResolvedWorkflow['budget'] = { max_spend_usd: 5 },
+    continuation?: Parameters<typeof assertRunCapabilities>[4],
+    workflowProvider = 'claude'
+  ) =>
+    assertRunCapabilities(
+      providerRegistry,
+      { name: 'w', nodes: makeTestResolvedWorkflow({ name: 'w', nodes }).nodes, budget },
+      runStart(workflowProvider),
+      host,
+      continuation
+    );
+
+  it('refuses a Codex node, naming the node, provider and capability', () => {
+    expect(() => assert([{ id: 'work', prompt: 'p', provider: 'codex' }])).toThrow(
+      "Workflow declares budget.max_spend_usd, but node 'work' runs on provider 'codex', which does not report cost (costReporting capability)"
+    );
+  });
+
+  it('refuses a Claude-then-Codex run before the Claude node runs', () => {
+    expect(() =>
+      assert([
+        { id: 'first', prompt: 'p' },
+        { id: 'second', prompt: 'p', provider: 'codex', depends_on: ['first'] },
+      ])
+    ).toThrow("node 'second' runs on provider 'codex'");
+  });
+
+  it('refuses a Codex node on a when: branch the run may not take', () => {
+    expect(() =>
+      assert([{ id: 'maybe', prompt: 'p', provider: 'codex', when: "'a' == 'b'" }])
+    ).toThrow("node 'maybe' runs on provider 'codex'");
+  });
+
+  it('refuses an approval gate whose rework turn runs on Codex', () => {
+    const gate = { id: 'review', approval: { message: 'ok?', on_reject: { prompt: 'fix it' } } };
+    expect(() => assert([gate], undefined, undefined, 'codex')).toThrow(
+      "node 'review' runs on provider 'codex'"
+    );
+  });
+
+  it('admits Codex under max_work_units alone, and Claude under max_spend_usd', () => {
+    expect(() =>
+      assert([{ id: 'work', prompt: 'p', provider: 'codex' }], { max_work_units: 3 })
+    ).not.toThrow();
+    expect(() => assert([{ id: 'work', prompt: 'p' }])).not.toThrow();
+  });
+
+  it('does not judge a Codex node a continued run reuses', () => {
+    const nodes = [
+      { id: 'done', prompt: 'p', provider: 'codex' },
+      { id: 'next', prompt: 'p', depends_on: ['done'] },
+    ];
+    const continued = (fate: NodeFate) => ({
+      plan: new Map<string, NodeFate>([
+        ['done', fate],
+        ['next', 'run'],
+      ]),
+      nodeSessionHandles: new Map(),
+    });
+    expect(() => assert(nodes, undefined, continued('reuse'))).not.toThrow();
+    expect(() => assert(nodes, undefined, continued('may_run'))).toThrow("node 'done'");
+  });
+});
+
+describe('assertRunCapabilities — node maxBudgetUsd needs cost control', () => {
+  const assert = (provider: string) => () =>
+    assertRunCapabilities(
+      providerRegistry,
+      {
+        name: 'w',
+        nodes: makeTestResolvedWorkflow({
+          name: 'w',
+          nodes: [{ id: 'capped', prompt: 'p', provider, maxBudgetUsd: 1 }],
+        }).nodes,
+      },
+      runStart('claude'),
+      { kind: 'host' }
+    );
+
+  it('refuses it on a provider that cannot cap spend, and admits it on Claude', () => {
+    expect(assert('codex')).toThrow("Node 'capped' (provider 'codex') names costControl");
+    expect(assert('pi')).toThrow("Node 'capped' (provider 'pi') names costControl");
+    expect(assert('claude')).not.toThrow();
+  });
+});
+
+describe('executeDagWorkflow — a spend ceiling on Codex is refused before any spend', () => {
+  it('makes no provider query and reserves no work unit', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dag-spend-ceiling-'));
+    mockSendQueryDag.mockClear();
+    const store = createMockStore();
+    try {
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd,
+            workflow: {
+              name: 'budgeted',
+              budget: { max_spend_usd: 5 },
+              nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } }],
+            },
+            workflowRun: makeWorkflowRun('budgeted'),
+            workflowProvider: 'codex',
+            config: { ...minimalConfig, assistant: 'codex' },
+          })
+        )
+      ).rejects.toThrow("node 'work' runs on provider 'codex'");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+      expect(persistedEvents(store).map(event => event.event_type)).not.toContain(
+        'run_budget_work_unit'
+      );
+    } finally {
+      await removeTempTree(cwd);
+    }
+  });
+});

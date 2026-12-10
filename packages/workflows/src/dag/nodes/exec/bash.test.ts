@@ -716,7 +716,7 @@ describe('executeDagWorkflow -- env var injection', () => {
           ...minimalConfig,
           envVars: { MY_SECRET: 'abc123' },
           providerCredentials: {
-            pi: { env: {}, userCredentials: [grant] },
+            pi: { env: {}, userCredentials: [grant], current: async () => grant },
             codex: { env: codexEnv, userCredentials: [] },
           },
         },
@@ -797,8 +797,15 @@ describe('executeDagWorkflow -- env var injection', () => {
         Object.keys(env)
           .filter(key => key.toUpperCase() !== 'PATH')
           .sort()
-      ).toEqual(['ARCHON_CLI_COMMAND', 'ARCHON_NODE_EXECUTION', 'WORKFLOW_ID']);
+      ).toEqual([
+        'ARCHON_AGENT_SHELL',
+        'ARCHON_CLI_COMMAND',
+        'ARCHON_NODE_EXECUTION',
+        'WORKFLOW_ID',
+      ]);
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      // `archon forge` in the agent's shell bounds its rate-limit wait by this mark.
+      expect(env.ARCHON_AGENT_SHELL).toBe('1');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');

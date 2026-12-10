@@ -14,6 +14,9 @@
  * note: `disproved` when two votes say it is not real; a pre-existing defect when
  * two votes say it is real but outside the change, added to the discoveries so it
  * is relayed rather than dropped; otherwise an open note, with no claim about why.
+ * Such a discovery cites the finding's own `evidence` from findings.json: the
+ * discoveries are published, and the verifiers' reasons are prose that may name
+ * anything, so they stay in findings.json and discoveries.md.
  *
  * Readiness is decided again only from typed facts: the verdict is ready when no
  * blocking finding stays open and synthesis declared no coverage gap. Otherwise
@@ -36,7 +39,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { artifactsDir, emit, input, refuse } from 'archon:script';
 import { isObject } from '../../.shared/inputs.ts';
-import { FINDING_VALUES, type Finding, readFindings } from '../../.shared/review-item.ts';
+import { FINDING_VALUES, type Finding, readFindings, requireRepositoryLocations } from '../../.shared/review-item.ts';
 
 /** The verifier nodes' numbers; each writes review/verify-<n>.json. */
 const VOTERS = [1, 2, 3] as const;
@@ -105,6 +108,9 @@ try {
     contract_left: JSON.parse(input('contract_left')) as unknown,
   };
   const gaps = JSON.parse(input('coverage_gaps')) as unknown[];
+  // Discoveries are published: refuse an unreadable citation here, before the verdict
+  // settles, rather than at publication after it has.
+  for (const discovery of verdict.discoveries) requireRepositoryLocations(`discovery "${discovery.title}"`, discovery.evidence);
   // A Ready verdict ran no verifier and has nothing to settle.
   if (verdict.ready) {
     emit(verdict);
@@ -116,6 +122,8 @@ try {
     const votes = VOTERS.map(voter => votesOf(dir, voter));
     const disproved: string[] = [];
     const preExisting: string[] = [];
+    /** discoveries.md's entry for each pre-existing finding, the verifiers' reasons included. */
+    const relayed: string[] = [];
     const rejected: string[] = [];
     const findings = synthesized.map((finding): Finding => {
       if (!isOpenBlocker(finding) || finding.sources.includes('contract')) return finding;
@@ -133,14 +141,19 @@ try {
         rejected.push(finding.id);
         return demoted;
       }
+      if (finding.evidence === undefined || finding.evidence.length === 0) {
+        throw new Error(`${finding.id} predates this change but carries no evidence, so it cannot become a discovery`);
+      }
       preExisting.push(finding.id);
+      const title = `${finding.id} predates this change`;
       verdict.discoveries.push({
-        title: `${finding.id} predates this change`,
+        title,
         claim: finding.claim,
-        evidence: reasons.length > 0 ? reasons : [`verifiers judged ${finding.id} outside this change`],
+        evidence: [...finding.evidence],
         relation: 'unrelated',
         source_nodes: [...finding.sources, 'verify'],
       });
+      relayed.push(`- **${title}**: ${finding.claim}\n  - ${[...finding.evidence, ...reasons].join('\n  - ')}`);
       return demoted;
     });
     if (disproved.length + preExisting.length + rejected.length > 0) {
@@ -174,11 +187,9 @@ try {
         if (file !== undefined) writeFileSync(file, header + readFileSync(file, 'utf8'));
       }
       if (preExisting.length > 0) {
-        const listed = verdict.discoveries.slice(-preExisting.length);
-        const section = listed.map(record => `- **${record.title}**: ${record.claim}\n  - ${record.evidence.join('\n  - ')}`);
         const discoveriesFile = join(artifactsDir(), 'discoveries.md');
         const before = existsSync(discoveriesFile) ? readFileSync(discoveriesFile, 'utf8') : '';
-        writeFileSync(discoveriesFile, `${before}\n## unrelated (demoted by verification)\n\n${section.join('\n')}\n`);
+        writeFileSync(discoveriesFile, `${before}\n## unrelated (demoted by verification)\n\n${relayed.join('\n')}\n`);
       }
       verdict.findings_summary = `${verdict.findings_summary} ${summary}`;
     }

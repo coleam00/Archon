@@ -584,7 +584,10 @@ describe('server resource-start host', () => {
       return nativeSetInterval(callback, 60_000);
     });
     try {
-      startWorkflowContinuationScheduler(workflowHost, undefined, () => void host.requestDrain());
+      startWorkflowContinuationScheduler({
+        wake: { host: workflowHost },
+        onTick: () => void host.requestDrain(),
+      });
       await host.requestDrain();
       expect(engine.submitted).toHaveLength(0);
       expect(await workflowHost.deps.store.getResourceStartRequest(manual.id)).toBeNull();
@@ -665,11 +668,10 @@ describe('server resource-start host', () => {
       [firstRun]
     );
     // The scheduler's first tick runs immediately; no receipt or CLI drain happens here.
-    startWorkflowContinuationScheduler(
-      createSqlWorkflowHost(),
-      undefined,
-      () => void host.requestDrain()
-    );
+    startWorkflowContinuationScheduler({
+      wake: { host: createSqlWorkflowHost() },
+      onTick: () => void host.requestDrain(),
+    });
     const second = await until(() => engine.submitted[1]);
     expect(second.options?.preCreatedRun?.id).toBe(queued.disposition?.requestId);
     expect(second.options?.preparedAiConfiguration?.config.assistant).toBe('codex');

@@ -279,6 +279,29 @@ describe('serveCommand in a source checkout', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(listeners()).toEqual(before);
   });
+  it('archon serve --no-wake reaches the server argv through the CLI dispatch; plain serve does not', async () => {
+    const { runCli } = await import('../run-cli');
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'serve-no-wake-home-')));
+    const savedHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    const spawned: string[][] = [];
+    const spawnSpy = spyOn(Bun, 'spawn').mockImplementation(((argv: string[]) => {
+      spawned.push(argv);
+      return fakeChild(0);
+    }) as unknown as typeof Bun.spawn);
+    try {
+      const env = { inheritedEnv: process.env, forgeTrustedEnv: process.env };
+      expect(await runCli(['serve', '--no-wake'], env)).toBe(0);
+      expect(await runCli(['serve'], env)).toBe(0);
+      expect(spawned).toHaveLength(2);
+      expect(spawned[0]).toContain('--no-wake');
+      expect(spawned[1]).not.toContain('--no-wake');
+    } finally {
+      spawnSpy.mockRestore();
+      if (savedHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = savedHome;
+    }
+  });
   it('leaves SIGINT to the foreground group and forwards SIGTERM once to the recorded child', async () => {
     const before = listeners();
     let finish!: (code: number) => void;

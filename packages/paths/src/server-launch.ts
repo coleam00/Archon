@@ -3,8 +3,15 @@ import { releaseAsset } from './release-asset';
 
 export interface ServerLaunchOptions {
   cliVersion: string;
+  /** Override the port. Range: 1–65535. */
   port?: number;
+  /**
+   * Override the web dist path (for CLI binary with downloaded web-dist).
+   * Only effective in production mode (NODE_ENV=production or WEB_UI_DEV unset).
+   */
   webDistPath?: string;
+  /** Run no continuation wake pass: this server never continues a due run and writes no watch waker record. */
+  noWake?: boolean;
 }
 
 export const SERVER_LAUNCH_REQUIRED = 'archon-server is started by `archon serve`';
@@ -17,6 +24,7 @@ export function serverLaunchArgv(options: ServerLaunchOptions): string[] {
   const argv = ['--cli-version', options.cliVersion];
   if (options.port !== undefined) argv.push('--port', String(options.port));
   if (options.webDistPath !== undefined) argv.push('--web-dist', options.webDistPath);
+  if (options.noWake) argv.push('--no-wake');
   return argv;
 }
 
@@ -30,6 +38,7 @@ export function parseServerLaunchArgv(args: readonly string[]): ServerLaunchOpti
       'cli-version': { type: 'string' },
       port: { type: 'string' },
       'web-dist': { type: 'string' },
+      'no-wake': { type: 'boolean' },
     },
   });
   const seen = new Set<string>();
@@ -43,5 +52,10 @@ export function parseServerLaunchArgv(args: readonly string[]): ServerLaunchOpti
   if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new Error('--port must be an integer between 1 and 65535');
   }
-  return { cliVersion: values['cli-version'], port, webDistPath: values['web-dist'] };
+  return {
+    cliVersion: values['cli-version'],
+    port,
+    webDistPath: values['web-dist'],
+    noWake: values['no-wake'] === true ? true : undefined,
+  };
 }

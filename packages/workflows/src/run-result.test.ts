@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readCheckoutMark } from './checkout-mark';
 import * as checkout from './checkout-observation';
-import { REPOSITORY_SELECTORS } from './checkout-observation';
+import { withoutRepositorySelectors } from '@archon/git/archon-commit';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import {
   readItemInputs,
@@ -458,9 +458,7 @@ const host = { kind: 'host' } as const;
 
 // The production reader's own selector list: an inherited one would point the test's
 // commits at another repository while the reader reads this one.
-const gitEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !REPOSITORY_SELECTORS.has(key))
-);
+const gitEnv = withoutRepositorySelectors(process.env);
 
 /** A scratch repository with commit X. */
 function scratchRepo(): { cwd: string; git: (...args: string[]) => string } {
