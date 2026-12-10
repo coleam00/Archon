@@ -13,10 +13,12 @@
  * its name, and an installed timer only by the provenance of the file its job fires. A file
  * without provenance was written by hand: no apply removes it or unschedules its timer, and
  * one at a path the pack writes, in the triggers directory or `--out`, refuses the apply
- * unless `--force` takes it over. Changes go through the same per-file primitives as `trigger add` (rename
- * into place), `trigger remove` (one unlink) and `trigger schedule`, adds and replaces
- * first: a run that ends meanwhile may see an old file beside a new one, never a moment with
- * neither, and a timer's job is gone before its file.
+ * unless `--force` takes it over. The exception is the pack's own event file in the format
+ * before `pack`: when its binding equals the pack's, it is rewritten in the current format.
+ * Changes go through the same per-file primitives as `trigger add` (rename into place),
+ * `trigger remove` (one unlink) and `trigger schedule`, adds and replaces first: a run that
+ * ends meanwhile may see an old file beside a new one, never a moment with neither, and a
+ * timer's job is gone before its file.
  */
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
@@ -85,6 +87,11 @@ export interface ApplyPlan {
   replace: DesiredTriggerFile[];
   /** Hand-written files at a path the pack writes, replaced because of `--force`. */
   takeOver: DesiredTriggerFile[];
+  /**
+   * The pack's own event files in the format before `pack`, whose binding equals the pack's;
+   * written again in the current format.
+   */
+  rewrite: DesiredTriggerFile[];
   unchanged: DesiredTriggerFile[];
   /** This pack's files for the repository that it no longer produces. */
   remove: RegisteredTriggerFile[];
@@ -149,6 +156,28 @@ function comparable(value: unknown): string {
   return JSON.stringify(strip(value, ''));
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * The dotted paths at which two objects differ, ignoring key order as `comparable` does:
+ * objects are walked key by key, and anything else (arrays, values, a type mismatch) is
+ * compared whole at its own path. Empty when they are equal.
+ */
+function differingFields(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  path = ''
+): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap(key => {
+    const at = path === '' ? key : `${path}.${key}`;
+    const [left, right] = [a[key], b[key]];
+    if (isPlainObject(left) && isPlainObject(right)) return differingFields(left, right, at);
+    return comparable(left) === comparable(right) ? [] : [at];
+  });
+}
+
 /** What an apply of `desired` changes in a directory holding `registered`. */
 export function planApply(
   desired: readonly DesiredTriggerFile[],
@@ -160,6 +189,7 @@ export function planApply(
     add: [],
     replace: [],
     takeOver: [],
+    rewrite: [],
     unchanged: [],
     remove: [],
     refused: [],
@@ -178,20 +208,33 @@ export function planApply(
       plan.refused.push(
         `${present.file} belongs to pack '${present.pack.key}' for ${present.pack.repository}, not to this apply; move it out or apply that pack.`
       );
-    else if (force) plan.takeOver.push(item);
-    else
-      plan.refused.push(
-        `${present.file} has no pack provenance, so it counts as written by hand. Pass --force to replace it with the pack's file.`
-      );
+    else {
+      // Only the content tells the pack's own file from a hand-written one: the name never does.
+      const previous = previousFormat(item.document);
+      const fields =
+        isPlainObject(previous) && isPlainObject(present.value)
+          ? differingFields(present.value, previous)
+          : undefined;
+      if (fields?.length === 0) plan.rewrite.push(item);
+      else if (force) plan.takeOver.push(item);
+      else if (fields !== undefined)
+        plan.refused.push(
+          `${present.file} has no pack provenance, and differs from the binding the pack writes there in ${fields.join(', ')}. If it is the pack's own file from before files carried 'pack', bring those back to the pack's values and it is rewritten; otherwise pass --force to replace it with the pack's file.`
+        );
+      else
+        plan.refused.push(
+          `${present.file} has no pack provenance, so it counts as written by hand. Pass --force to replace it with the pack's file.`
+        );
+    }
   }
   for (const file of registered)
     if (ownedBy(file.pack, scope) && !wanted.has(file.name)) plan.remove.push(file);
   return plan;
 }
 
-/** Carries out a plan without refusals: adds, replaces and take-overs first, then removes. */
+/** Carries out a plan without refusals: every file it writes first, then removes. */
 async function executeApply(plan: ApplyPlan, directory: string): Promise<void> {
-  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver])
+  for (const item of [...plan.add, ...plan.replace, ...plan.takeOver, ...plan.rewrite])
     await addTriggerFile(item.path, directory);
   // Gone already means nothing is left to remove.
   for (const file of plan.remove) await rm(file.file, { force: true });
@@ -339,6 +382,17 @@ function eventBindingId(value: unknown): string | undefined {
 }
 
 /**
+ * What the pack wrote at an event file's path before #7397: the plugin binding alone, with no
+ * `version`, `pack` or `binding` envelope. Every other kind already carried `pack`, so
+ * undefined for them.
+ */
+function previousFormat(document: unknown): unknown {
+  return eventBindingId(document) === undefined
+    ? undefined
+    : (document as { binding: unknown }).binding;
+}
+
+/**
  * This pack's event bindings in `--out` that the pack no longer produces, by binding id: an
  * event the update turned into a timer under the same id is still a dropped event, though
  * its path is written again. Each is named with where it sits in the sources file
@@ -474,8 +528,8 @@ export function fileText(document: unknown): string {
 
 /**
  * Plans the apply and, unless `dryRun`, carries it out: writes only the `--out` files it
- * adds, replaces or takes over, each renamed into place, since a timer may read its file at
- * any tick, then the triggers directory, the timers and the removals. The user store, which
+ * adds, replaces, takes over or rewrites, each renamed into place, since a timer may read
+ * its file at any tick, then the triggers directory, the timers and the removals. The user store, which
  * checks a timer's run-as user, is opened only when a timer is installed, and never in a
  * dry run: opening it can create the install's database.
  */
@@ -498,11 +552,12 @@ export async function applyPack(
     options.dryRun ? undefined : knownRunAsUser
   );
   if (options.dryRun) return plan;
-  const { add, replace, takeOver } = plan.out.plan;
-  const written = [...add, ...replace, ...takeOver];
-  await checkReplacedFiles(written, true);
+  const { add, replace, takeOver, rewrite } = plan.out.plan;
+  // A rewrite changes no binding, and the old file has no `binding.launch` to compare with.
+  await checkReplacedFiles([...add, ...replace, ...takeOver], true);
   await mkdir(plan.out.directory, { recursive: true });
-  for (const item of written) await writeTriggerFile(item.path, fileText(item.document));
+  for (const item of [...add, ...replace, ...takeOver, ...rewrite])
+    await writeTriggerFile(item.path, fileText(item.document));
   await executePackApply(plan, schedules, knownRunAsUser);
   return plan;
 }
@@ -516,8 +571,9 @@ function fileLines(plan: ApplyPlan, where: string): string[] {
     ...plan.add.map(item => line('add', item.name)),
     ...plan.replace.map(item => line('replace', item.name)),
     ...plan.takeOver.map(item => `${line('take over', item.name)} (written by hand; --force)`),
+    ...plan.rewrite.map(item => `${line('rewrite', item.name)} (old format, same binding)`),
     ...plan.remove.map(file => line('remove', file.name)),
-    `${String(plan.add.length)} to add, ${String(plan.replace.length)} to replace, ${String(plan.takeOver.length)} to take over, ${String(plan.remove.length)} to remove, ${String(plan.unchanged.length)} unchanged${tag}.`,
+    `${String(plan.add.length)} to add, ${String(plan.replace.length)} to replace, ${String(plan.takeOver.length)} to take over, ${String(plan.rewrite.length)} to rewrite, ${String(plan.remove.length)} to remove, ${String(plan.unchanged.length)} unchanged${tag}.`,
   ];
 }
 
@@ -563,7 +619,13 @@ export function planLines(plan: PackApplyPlan, dryRun: boolean): string[] {
 
 /** How many files the pack writes to a directory, changed or not. */
 function fileChangeCount(plan: ApplyPlan): number {
-  return plan.add.length + plan.replace.length + plan.takeOver.length + plan.unchanged.length;
+  return (
+    plan.add.length +
+    plan.replace.length +
+    plan.takeOver.length +
+    plan.rewrite.length +
+    plan.unchanged.length
+  );
 }
 
 /** One directory's changes in `--json`: the file names of each kind. */
@@ -572,6 +634,7 @@ function fileChanges(plan: ApplyPlan) {
     added: plan.add.map(item => item.name),
     replaced: plan.replace.map(item => item.name),
     takenOver: plan.takeOver.map(item => item.name),
+    rewritten: plan.rewrite.map(item => item.name),
     removed: plan.remove.map(file => file.name),
     unchanged: plan.unchanged.map(item => item.name),
   };
