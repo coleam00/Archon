@@ -90,7 +90,11 @@ export type PackWorkflowFolder =
   | { readonly kind: 'error'; readonly folder: string; readonly error: WorkflowLoadError };
 
 export type PackListing =
-  | { readonly folders: PackWorkflowFolder[] }
+  | {
+      readonly folders: PackWorkflowFolder[];
+      /** The groups the pack declares; an error entry whose folder is one is that group's. */
+      readonly groups: readonly string[];
+    }
   | { readonly error: WorkflowLoadError };
 
 function sorted(entries: string[]): string[] {
@@ -188,7 +192,7 @@ export async function readPackWorkflowFolders(
   if (declarationError !== undefined && !listed.some(entry => entry.kind === 'workflow')) {
     listed.push({ kind: 'error', folder: dirname(PACK_DECLARATION_PATH), error: declarationError });
   }
-  return { folders: listed };
+  return { folders: listed, groups };
 }
 
 /**

@@ -59,7 +59,7 @@ Projects, home scopes and packs all allow one grouping folder. A packaged workfl
 
 Grouping only organizes files: `release.yaml` above can `include:` the workflow in `steps/build/` by its YAML `name:`, and each grouped workflow keeps its own `commands/` and `scripts/`, the pack's `.shared/`, and `$PACK_DIR`.
 
-Workflows of one scope are keyed by file name, so a top-level `deploy.yaml`, a grouped `team/deploy.yaml` and a packaged `team/flows/deploy/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name.
+Workflows of one scope are keyed by file name, so a top-level `deploy.yaml`, a grouped `team/deploy.yaml` and a packaged `team/deploy/deploy.yaml` hold the same key in one scope, and only one of them loads. Give each file a unique name. A workflow in a pack's group is keyed by its path instead (`team/flows/deploy/deploy.yaml`), so files in different group folders may share a name; its `name:` must still be unique.
 
 Inside a pack, each folder of a declared group that holds YAML loads as a workflow, whatever its file is named. A folder the pack does not declare is never read deeper, so a pack can keep test data and docs, such as `tests/cases/example.yaml`, beside its workflows. A declared group that is missing or holds YAML of its own is reported as a load error, and YAML in a group's folder that is not a workflow fails to load as one. YAML deeper than one group is not loaded. A dot directory (`.shared`, `.github`) and a `fixtures` folder are never read, at the pack root or in a group. A workflow folder with two or more direct YAML files is reported as invalid rather than ignored silently.
 

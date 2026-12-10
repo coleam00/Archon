@@ -201,8 +201,9 @@ function assertPackTree(
 }
 
 /**
- * Each entrypoint is the one YAML of a workflow folder, as discovery will read the
- * installed tree: the pack layout decides which folders are workflow folders.
+ * Each entrypoint is the one YAML of a workflow folder, and each declared group is sound, as
+ * discovery will read the installed tree: the pack layout decides which folders are
+ * workflow folders.
  */
 async function assertEntrypointFolders(
   ref: PluginRef,
@@ -211,6 +212,12 @@ async function assertEntrypointFolders(
 ): Promise<void> {
   const listing = await readPackWorkflowFolders(tree, ref.id);
   if ('error' in listing) throw new Error(`Refusing ${ref.id}: ${listing.error.error}`);
+  // A declared group the tree breaks (missing, or holding YAML of its own) is refused
+  // whether or not an entrypoint sits in it, as local validation reports it.
+  for (const entry of listing.folders) {
+    if (entry.kind === 'error' && listing.groups.includes(entry.folder))
+      throw new Error(`Refusing ${ref.id}: ${entry.error.error}`);
+  }
   for (const [name, path] of Object.entries(manifest.entrypoints)) {
     const folder = posix.dirname(path);
     const entry = listing.folders.find(listed => listed.folder === folder);

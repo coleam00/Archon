@@ -110,6 +110,10 @@ beforeAll(async () => {
   await write('packs/grouped/flows/go/go.yaml', 'name: go\n');
   await write('packs/grouped/steps/a/block.yaml', 'name: step-a\n');
   await write('packs/grouped/.pack/pack.yaml', 'groups: [flows, steps]\n');
+  // A declared group the tree lacks, with no entrypoint in it.
+  await write('packs/gappy/archon-plugin.json', manifest('gappy', { go: 'flows/go/go.yaml' }));
+  await write('packs/gappy/flows/go/go.yaml', 'name: go\n');
+  await write('packs/gappy/.pack/pack.yaml', 'groups: [flows, missing]\n');
   git(['add', '.']);
   git(['update-index', '--chmod=+x', `${kit}/review/scripts/check.ts`]);
   git(['commit', '-q', '-m', 'v1']);
@@ -531,6 +535,11 @@ describe('archon plugin: workflow packs', () => {
       'a folder with two YAML files',
       'owner/packs/packs/crowded@v1',
       'must contain exactly one .yaml or .yml file (found 2)',
+    ],
+    [
+      'a declared group that is missing',
+      'owner/packs/packs/gappy@v1',
+      'declared in .pack/pack.yaml is not a folder of the pack',
     ],
     ['a symlink', `${ID}@crafted-symlink`, '"review/readme" is a symlink'],
     ['a submodule', `${ID}@crafted-submodule`, '"vendor" is a submodule'],

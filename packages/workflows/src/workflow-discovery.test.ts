@@ -372,8 +372,8 @@ nodes:
       const result = await discoverWorkflows(testDir, { loadDefaults: false });
       expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('shared-name');
       expect(result.errors.map(error => [error.filename, error.workflowName])).toEqual([
-        ['first.yaml', 'shared-name'],
-        ['second.yaml', 'shared-name'],
+        ['team-kit/flows/first/first.yaml', 'shared-name'],
+        ['team-kit/steps/second/second.yaml', 'shared-name'],
       ]);
     });
 
