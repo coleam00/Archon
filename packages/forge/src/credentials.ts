@@ -2,7 +2,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { envPath } from '@archon/paths/env-path';
-import { GH_DOTCOM_TOKEN_KEYS, GH_ENTERPRISE_TOKEN_KEYS } from '@archon/paths/github-token-env';
+import {
+  GH_DOTCOM_TOKEN_KEYS,
+  GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_PORT_ENV,
+} from '@archon/paths/github-token-env';
 
 const execFileAsync = promisify(execFile);
 
@@ -25,7 +29,7 @@ export async function selectCredential(
   const refreshApp =
     github &&
     host === appHostName(credentialEnv) &&
-    Boolean(credentialEnv.ARCHON_GITHUB_APP_REPO && credentialEnv.ARCHON_PORT) &&
+    Boolean(credentialEnv.ARCHON_GITHUB_APP_REPO && credentialEnv[GIT_CREDENTIAL_PORT_ENV]) &&
     credentialEnv.GH_TOKEN?.startsWith('ghs_') === true;
   for (const name of names) {
     const token = credentialEnv[name];

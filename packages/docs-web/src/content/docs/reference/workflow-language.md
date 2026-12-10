@@ -1947,10 +1947,12 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
 `archon workflow runs --item <key>` shows, for each run, `hasResult`: whether a reader would
 get a value from it, `resultCommit`: the commit its result holds at, and `changeSize`: how
 large the change was when the run completed or failed (`files`, `added`, `removed`) from
-`base`, the commit the item's work was cut from, to `commit`, the clean commit it ended on.
-A run on a checkout another run left (a hand-off, or `--adopt`) keeps that run's base.
-`changeSize` is `null` when the checkout ended on no clean commit or no cut-from is known for
-its work, such as a branch reused with `--branch`, never zeros.
+`base`, the merge base of `commit` with the run's landing branch (`$BASE_BRANCH`), to
+`commit`, the clean commit it ended on: what a pull request to that branch shows. A merge of
+the landing branch into the change adds nothing to it. `changeSize` is `null`, never zeros,
+when the checkout ended on no clean commit, the run resolved no landing branch or no single
+remote, or the landing branch shares no commit with the change. The landing branch is read
+as last fetched; the [CLI reference](/reference/cli/#items) says where and lists every case.
 
 ### The result that holds at this run's commit
 
@@ -4561,13 +4563,13 @@ A workflow started from the Web UI runs in the background in a worker conversati
 
 ### Provider Validation
 
-Loading a workflow checks that the workflow-level `provider:` and every node's `provider:` name a registered provider:
+A provider that is not installed does not stop a workflow from loading or saving, whether the workflow-level or node `provider:` names it directly or a tier or alias reaches it. `archon validate workflows` and `POST /api/workflows/validate` (with a project `cwd`) report it as a warning on each AI node that would run on it, with the hint to install it or point the node at an installed provider. When any node would run on it, a run or dry run refuses before any node starts:
 
 ```
 Unknown provider: 'claud'. Available: claude, codex, pi
 ```
 
-The list shows the providers registered on your install. Tier and alias model refs are resolved during validation, so malformed `tiers:` or `aliases:` config, unknown aliases and missing tier presets fail before execution. Literal model strings are not checked by Archon; the provider's API accepts or rejects them at request time.
+The list shows the providers registered on your install. A `provider:` that no node runs on does not stop a run: a workflow-level one on a workflow with no AI node, or one a node's tier or alias resolves to another provider (that case is reported as a provider conflict). Tier and alias model refs are resolved during validation, so malformed `tiers:` or `aliases:` config, unknown aliases and missing tier presets fail before execution. Literal model strings are not checked by Archon; the provider's API accepts or rejects them at request time.
 
 ### Resource Validation (CLI)
 

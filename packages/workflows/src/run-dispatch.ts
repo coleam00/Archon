@@ -1,5 +1,5 @@
 import { resolveRunExecutionMode, type RunExecutionMode } from './container-context';
-import { getDefaultBranch, getDefaultRemote, toRepoPath } from '@archon/git';
+import { getDefaultBranch, toRepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { requireProvider } from '@archon/provider-contract';
 import type { IWorkflowPlatform, WorkflowConfig, WorkflowDeps } from './deps';
@@ -11,6 +11,7 @@ import { hasRunModelOverrides, runOverrideAppliesToRef, selectModelRef } from '.
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from './run-ai-configuration';
 import { providerConflictMessage } from './node-model-resolution';
 import { isFolderCodebase } from './run-paths';
+import { resolveRunRemote } from './run-remote';
 import { prepareRunAiConfiguration, type PreparedRunAiConfiguration } from './run-preflight';
 import { runProjectConfigRoot } from './workflow-source/load';
 import type {
@@ -421,12 +422,13 @@ async function resolveBaseBranch(
   if (await isFolderCodebase(deps, opts.codebaseId)) return '';
   try {
     const repoPath = toRepoPath(cwd);
-    const remote = config.remote ?? (await getDefaultRemote(repoPath));
-    // No remote to detect from is the normal state of a local repository. A CLI or trigger
-    // worktree run already has its base from creation (`resolvedBaseBranch` above);
-    // otherwise, like a folder project, $BASE_BRANCH stays unresolved.
-    if (!remote) return '';
-    return await getDefaultBranch(repoPath, remote);
+    const remote = await resolveRunRemote(config, cwd);
+    // No remote to detect from is the normal state of a local repository, and several leave
+    // nothing to detect from. A CLI or trigger worktree run already has its base from creation
+    // (`resolvedBaseBranch` above); otherwise, like a folder project, $BASE_BRANCH stays
+    // unresolved.
+    if (remote.kind !== 'remote') return '';
+    return await getDefaultBranch(repoPath, remote.name);
   } catch (error) {
     // Intentional fallback: auto-detection failure is non-fatal.
     // substituteWorkflowVariables throws if $BASE_BRANCH is actually referenced in a prompt.

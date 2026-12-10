@@ -50,6 +50,9 @@
       "src/routes/api.workflows.test.ts"
     ],
     [
+      "src/routes/api.workflows-save.test.ts"
+    ],
+    [
       "src/routes/api.conversations.test.ts"
     ],
     [
@@ -156,9 +159,6 @@
     ],
     [
       "src/boot/cleanup-env.test.ts"
-    ],
-    [
-      "src/github-auth-bootstrap.test.ts"
     ],
     [
       "src/routes/auth-poll-status.test.ts"

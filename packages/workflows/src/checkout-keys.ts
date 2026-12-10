@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
 import type { ResourceSlotOccupancy } from './resource-start-store';
 import {
-  AdmissionCheckoutGuardError,
+  AdmissionMetadataError,
   readAdmissionCheckoutGuard,
   type PreparedWorkflowLaunch,
 } from './schemas/prepared-launch';
@@ -129,7 +129,7 @@ function holderMayMutate(run: { id: string; launch?: PreparedWorkflowLaunch }): 
   try {
     return readAdmissionCheckoutGuard(run.launch);
   } catch (error) {
-    if (!(error instanceof AdmissionCheckoutGuardError)) throw error;
+    if (!(error instanceof AdmissionMetadataError)) throw error;
     createLogger('resource-start').error(
       { err: error, runId: run.id },
       'resource_start.invalid_holder_guard'

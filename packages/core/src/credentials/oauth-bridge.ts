@@ -1,8 +1,7 @@
 /** Holds abortable subscription logins across start/poll requests. */
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type {
   OAuthAuthInfo,
   OAuthDeviceCodeInfo,
@@ -30,7 +29,6 @@ const ABORT_MESSAGES = {
   'superseded-same-user': 'Login superseded by a newer attempt.',
   'superseded-port-conflict': 'Login superseded by a newer attempt.',
   expired: 'Login session expired.',
-  cancelled: 'Login cancelled.',
   'test-reset': 'Test reset.',
 };
 
@@ -291,7 +289,7 @@ function settleLogin(
       getLog().info({ userId, provider }, 'oauth_bridge.connected');
     })
     .catch((err: unknown) => {
-      // An intentional cancel (supersede / expiry sweep / cancelOAuth) unwinding
+      // An intentional cancel (supersede / expiry sweep) unwinding
       // through login is expected — don't mark error state.
       if (err instanceof OAuthLoginAbortedError || session.abort.signal.aborted) {
         session.firstSignal.resolve(true);
@@ -301,10 +299,7 @@ function settleLogin(
       if (session.status !== 'connected') {
         session.status = 'error';
         // Persistence errors also cross this boundary; redact before exposing them.
-        session.detail = maskRemoteCredentialsInText(redactCredentialValues(rawMessage)).slice(
-          0,
-          200
-        );
+        session.detail = redactCredentialText(rawMessage).slice(0, 200);
       }
       // Unblock start()'s race on an early failure (rejection before any callback),
       // so it doesn't wait the full timeout then return a bogus url-less result (I1).
@@ -378,15 +373,6 @@ export function pollOAuth(sessionId: string, userId: string, code?: string): Pol
     userCode: session.userCode,
     verificationUri: session.verificationUri,
   };
-}
-
-/** Cancel + drop a login session (best-effort). */
-export function cancelOAuth(sessionId: string, userId: string): void {
-  const session = sessions.get(sessionId);
-  if (session?.userId === userId) {
-    abortSession(session, { reason: 'cancelled' });
-    sessions.delete(sessionId);
-  }
 }
 
 function sleep(ms: number): Promise<void> {
