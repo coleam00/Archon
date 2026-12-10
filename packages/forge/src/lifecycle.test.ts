@@ -1016,6 +1016,15 @@ describe('temporary failures at the dispatch boundary', () => {
       expect(waits[0]).toBeLessThanOrEqual((RATE_LIMIT_BACKOFF_MS * 3) / 2);
     });
 
+    test('a reported reset that has already passed is resent at once, not after the backoff', async () => {
+      const passed = new Date(now - 5_000).toISOString();
+      const { result, calls, waits, told } = await limited(view, 1, ['--retry-at', passed]);
+      expect(result.response).toMatchObject({ ok: true });
+      expect(calls).toBe(2);
+      expect(waits).toEqual([0]);
+      expect(told[0]).toMatchObject({ limitWait: { until: new Date(now).toISOString() } });
+    });
+
     test('a reset past the cap fails at once with the reset', async () => {
       const late = new Date(now + 66 * 60_000).toISOString();
       const { result, calls, waits } = await limited(view, 1, ['--retry-at', late]);
