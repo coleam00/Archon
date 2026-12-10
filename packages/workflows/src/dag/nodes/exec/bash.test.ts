@@ -682,12 +682,19 @@ describe('executeDagWorkflow -- env var injection', () => {
       WORKFLOW_ID: 'project-run',
       ARCHON_NODE_EXECUTION: '{"runId":"project-run","path":"elsewhere"}',
       ARCHON_CLI_COMMAND: '["project-archon"]',
+      ARTIFACTS_DIR: '/project/artifacts',
     };
+    // Not the checkout and not the fixture default, so a wrong source cannot pass.
+    const runArtifactsDir = (): string => join(testDir, 'run-artifacts');
 
     async function runIdentityEnv(
       node: TestWorkflowDefinition['nodes'][number],
       envVars: Record<string, string>
-    ): Promise<{ env: Record<string, string>; execution: Record<string, unknown> }> {
+    ): Promise<{
+      env: Record<string, string>;
+      execution: Record<string, unknown>;
+      prompt: string;
+    }> {
       const store = createMockStore();
       await executeDagWorkflow(
         dagOptions({
@@ -696,16 +703,26 @@ describe('executeDagWorkflow -- env var injection', () => {
           cwd: testDir,
           workflow: { name: 'dag-identity', nodes: [node] },
           workflowRun: makeWorkflowRun('identity-run'),
+          artifactsDir: runArtifactsDir(),
           config: { ...minimalConfig, envVars },
         })
       );
-      const env = (mockSendQueryDag.mock.calls[0]?.[3] as { env: Record<string, string> }).env;
-      return { env, execution: JSON.parse(env.ARCHON_NODE_EXECUTION ?? '') };
+      const [prompt, , , options] = mockSendQueryDag.mock.calls[0] ?? [];
+      const env = (options as { env: Record<string, string> }).env;
+      return {
+        env,
+        execution: JSON.parse(env.ARCHON_NODE_EXECUTION ?? ''),
+        prompt: String(prompt),
+      };
     }
 
-    it("a prompt: node's environment carries its run, node and the CLI command", async () => {
-      const { env, execution } = await runIdentityEnv(
-        { id: 'notes', kind: 'agent', source: { kind: 'inline', prompt: 'Keep notes.' } },
+    it("a prompt: node's environment carries its run, node, artifacts and the CLI command", async () => {
+      const { env, execution, prompt } = await runIdentityEnv(
+        {
+          id: 'notes',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Keep notes in $ARTIFACTS_DIR.' },
+        },
         {}
       );
       // The search path also arrives (under the inherited key's spelling); the CLI
@@ -714,8 +731,11 @@ describe('executeDagWorkflow -- env var injection', () => {
         Object.keys(env)
           .filter(key => key.toUpperCase() !== 'PATH')
           .sort()
-      ).toEqual(['ARCHON_CLI_COMMAND', 'ARCHON_NODE_EXECUTION', 'WORKFLOW_ID']);
+      ).toEqual(['ARCHON_CLI_COMMAND', 'ARCHON_NODE_EXECUTION', 'ARTIFACTS_DIR', 'WORKFLOW_ID']);
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      // The provider gets the directory the prompt names.
+      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
+      expect(prompt).toContain(`Keep notes in ${runArtifactsDir()}.`);
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
       expect(execution).toHaveProperty('invocation');
@@ -729,6 +749,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       );
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
@@ -747,6 +768,7 @@ describe('executeDagWorkflow -- env var injection', () => {
       );
       expect(env.MY_VAR).toBe('keep-me');
       expect(env.WORKFLOW_ID).toBe('identity-run');
+      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(envPath(env)?.split(delimiter)[0]).toBe(shimDir());
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'iterate' });
