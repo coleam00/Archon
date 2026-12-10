@@ -41,6 +41,7 @@ import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
 import type { PlatformAdapterContext } from './platform-adapters';
 import { rootLogger } from '@archon/paths';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import {
   assertTokenAbsent,
   type CapturedOutput,
@@ -981,17 +982,25 @@ const PATHS: TokenPath[] = [
         run: async (token, _form, captured) => {
           fake.appToken = token;
           const provider = appProvider();
-          const environment = await resolveWorkflowGithubEnvironment(
-            {
-              githubApp: appInstallations(provider),
-              store: { getCodebase: async () => null },
-            },
-            widgetCodebase(),
-            undefined,
-            { envVars: {} }
-          );
-          must(environment.envVars?.GH_TOKEN === token, 'the bot token in the run env');
-          captured.record(JSON.stringify(environment.protectedEnvKeys));
+          // A running App host serves a git credential source, so the run gets the shim.
+          const previousPort = process.env[GIT_CREDENTIAL_PORT_ENV];
+          process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
+          try {
+            const environment = await resolveWorkflowGithubEnvironment(
+              {
+                githubApp: appInstallations(provider),
+                store: { getCodebase: async () => null },
+              },
+              widgetCodebase(),
+              undefined,
+              { envVars: {} }
+            );
+            must(environment.envVars?.GH_TOKEN === token, 'the bot token in the run env');
+            captured.record(JSON.stringify(environment.protectedEnvKeys));
+          } finally {
+            if (previousPort === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+            else process.env[GIT_CREDENTIAL_PORT_ENV] = previousPort;
+          }
         },
       },
       'user token injected over the bot token': {

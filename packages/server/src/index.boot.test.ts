@@ -378,7 +378,6 @@ mock.module('@archon/core/workflows/sql-host', () => ({
     throw new Error('No plugin action expected during boot');
   },
 }));
-mock.module('@archon/core/workflows/store-adapter', () => ({ createWorkflowStore: () => ({}) }));
 
 mock.module('./services/workflow-resume-service', () => ({
   resumeWorkflowRunFromServer: async (): Promise<never> => {
@@ -401,44 +400,39 @@ mock.module('./auth', () => ({
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
-// The git credential source's run lookup reads one run and its codebase; the rest of each
-// module stays real.
+// The git credential source reads one run and its codebase through the workflow store.
 const credentialRun = {
   id: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
   codebaseId: '1a2b3c4d-0000-4000-8000-000000000001',
   credential: newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b'),
   status: 'running',
 };
-const realRunReads = await import('@archon/core/db/workflow-run-reads');
-mock.module('@archon/core/db/workflow-run-reads', () => ({
-  ...realRunReads,
-  getWorkflowRun: async (runId: string) =>
-    runId === credentialRun.id
-      ? {
-          id: runId,
-          status: credentialRun.status,
-          codebase_id: credentialRun.codebaseId,
-          metadata: {
-            [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
-              credentialRun.credential.secret
-            ),
-          },
-        }
-      : realRunReads.getWorkflowRun(runId),
-}));
-const realCodebases = await import('@archon/core/db/codebases');
-mock.module('@archon/core/db/codebases', () => ({
-  ...realCodebases,
-  getCodebase: async (id: string) =>
-    id === credentialRun.codebaseId
-      ? {
-          id,
-          kind: 'repository',
-          name: 'acme/factory',
-          default_cwd: '/nonexistent/acme/factory',
-          repository_url: 'https://github.com/acme/factory',
-        }
-      : realCodebases.getCodebase(id),
+mock.module('@archon/core/workflows/store-adapter', () => ({
+  createWorkflowStore: () => ({
+    getWorkflowRun: async (runId: string) =>
+      runId === credentialRun.id
+        ? {
+            id: runId,
+            status: credentialRun.status,
+            codebase_id: credentialRun.codebaseId,
+            metadata: {
+              [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
+                credentialRun.credential.secret
+              ),
+            },
+          }
+        : null,
+    getCodebase: async (id: string) =>
+      id === credentialRun.codebaseId
+        ? {
+            id,
+            kind: 'repo',
+            name: 'acme/factory',
+            default_cwd: '/nonexistent/acme/factory',
+            repository_url: 'https://github.com/acme/factory',
+          }
+        : null,
+  }),
 }));
 const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({

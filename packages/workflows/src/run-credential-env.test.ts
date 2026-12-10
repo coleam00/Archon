@@ -15,11 +15,6 @@ const archonHelper = expect.stringMatching(
   /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
 );
 
-/** Without a credential source, a repository run's git asks for its own start-time token. */
-const startTokenHelper = expect.stringMatching(
-  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get \|\| exit 0; test -n "\$GH_TOKEN"/
-);
-
 describe('gh shim activation', () => {
   let previousPort: string | undefined;
   beforeEach(() => {
@@ -83,7 +78,7 @@ describe('gh shim activation', () => {
   );
 
   it('on an Enterprise Server, mints for its repositories only and puts the token where gh reads it', async () => {
-    delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
     const previous = process.env.GITHUB_URL;
     process.env.GITHUB_URL = 'https://github.example.com';
     try {
@@ -94,8 +89,8 @@ describe('gh shim activation', () => {
         undefined,
         {}
       );
-      expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: startTokenHelper,
+      expect(environment.envVars).toMatchObject({
+        GIT_CONFIG_PARAMETERS: archonHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
@@ -115,27 +110,14 @@ describe('gh shim activation', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'keeps the dispatch token and warns once without a credential source',
+    'fails the run, naming why, when this process serves no credential source',
     async () => {
       delete process.env[GIT_CREDENTIAL_PORT_ENV];
       const deps = githubDeps();
-      mockLogFn.mockClear();
-      const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {});
-      expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: startTokenHelper,
-        GH_TOKEN: 'ghs_dispatch',
-        GITHUB_TOKEN: 'ghs_dispatch',
-      });
+      await expect(
+        resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {})
+      ).rejects.toThrow('serves no git credential source (ARCHON_GIT_CREDENTIAL_PORT is unset)');
       expect(deps.githubApp.installCliShim).not.toHaveBeenCalled();
-      const warnings = (mockLogFn.mock.calls as unknown[][]).filter(
-        call => call[1] === 'workflow.gh_token_refresh_unavailable'
-      );
-      expect(warnings).toEqual([
-        [
-          { remote: 'https://github.com/acme/demo', reason: 'credential_source_unset' },
-          'workflow.gh_token_refresh_unavailable',
-        ],
-      ]);
     }
   );
 
