@@ -313,7 +313,12 @@ archon serve --port 4000
 
 # Download the server and web UI without starting the server (binary installs only)
 archon serve --download-only
+
+# Serve the API and web UI, but continue no paused runs
+archon serve --no-wake
 ```
+
+By default the server is a continuation host: every 5 seconds it continues due runs, including runs started or answered in a terminal, in its own process and with its own environment, and records each pass as the watch waker (`ARCHON_HOME/schedules/waker-watch.last-pass.json`). With `--no-wake` it does neither and logs `workflow_continuation_wake_disabled` at start. A run then continues where it was answered (`approve`, `reject` and `respond` with `--detach` start their own process, and an answer in a terminal continues the run in place), or through [`workflow wake`](#workflow-wake), `workflow wake --watch` or the installed wake job. Trigger starts and webhook-source observation still run, and a run you start or answer through this server's API or Web UI still runs in the server.
 
 The server starts [trigger bindings](/guides/workflow-triggers/) for one host: `ARCHON_TRIGGER_HOST` when set, otherwise this machine's host name, the same host [`pack bindings`](#pack-bindings) writes by default. So an answer given in the Web UI starts the next stage of a default setup with nothing to configure. At start it logs `resource_start_host_enabled` with the host and where it came from. Set `ARCHON_TRIGGER_HOST` to pin the host when the host name is not stable, or when several machines share one database.
 

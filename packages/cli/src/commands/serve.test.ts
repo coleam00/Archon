@@ -279,6 +279,15 @@ describe('serveCommand in a source checkout', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(listeners()).toEqual(before);
   });
+  it('passes --no-wake to the server only when asked', async () => {
+    const launched = async (opts: { noWake?: boolean }): Promise<string[]> => {
+      const spawn = mock((_argv: string[]) => fakeChild(0));
+      await serveCommand(opts, spawn);
+      return spawn.mock.calls[0]?.[0] ?? [];
+    };
+    expect(await launched({ noWake: true })).toContain('--no-wake');
+    expect(await launched({})).not.toContain('--no-wake');
+  });
   it('leaves SIGINT to the foreground group and forwards SIGTERM once to the recorded child', async () => {
     const before = listeners();
     let finish!: (code: number) => void;

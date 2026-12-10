@@ -714,6 +714,7 @@ Options:
                              conversation and no persist_session scope
   --port <port>              Override server port for 'serve' (default: 3090)
   --download-only            Download server and web UI without starting the server
+  --no-wake                  For 'serve': continue no paused runs and record no waker pass; another waker continues them
   --force                    For 'setup': overwrite existing values instead of merging
                              For 'complete': remove even when safety checks block it
 

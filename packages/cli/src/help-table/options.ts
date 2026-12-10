@@ -326,6 +326,12 @@ export const orderedFlags: FlagHelp[] = [
     owners: [{ command: 'serve' }],
   },
   {
+    spec: '--no-wake',
+    description:
+      "For 'serve': continue no paused runs and record no waker pass; another waker continues them",
+    owners: [{ command: 'serve' }],
+  },
+  {
     spec: '--force',
     description:
       "For 'setup': overwrite existing values instead of merging\nFor 'complete': remove even when safety checks block it",
