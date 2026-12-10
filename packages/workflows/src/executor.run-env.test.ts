@@ -15,8 +15,9 @@ import {
   resumeOf,
   startWorkflow,
 } from './executor/test-utils';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'path';
@@ -189,6 +190,18 @@ describe('user provider env injection', () => {
 });
 
 describe('GitHub credentials', () => {
+  // An App-mode run is executed by a process serving a git credential source; without its
+  // port the run is refused (run-credential-env.test.ts proves that).
+  let previousPort: string | undefined;
+  beforeEach(() => {
+    previousPort = process.env[GIT_CREDENTIAL_PORT_ENV];
+    process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
+  });
+  afterEach(() => {
+    if (previousPort === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    else process.env[GIT_CREDENTIAL_PORT_ENV] = previousPort;
+  });
+
   const demoCodebase = (repositoryUrl: string) =>
     mock(async () => ({
       id: 'codebase-1',

@@ -8,6 +8,7 @@ import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workfl
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { Codebase } from '../schemas/codebase';
 import { projectKeyForCodebase } from '@archon/paths';
+import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import {
   resolveWorkflowGithubEnvironment,
   type WorkflowGithubDeps,
@@ -83,7 +84,9 @@ async function launchItem(
 
 /**
  * This process's env with `userId`'s GitHub credential, or its scrub, for reading the
- * remote as the user the run works for rather than as the process that starts it.
+ * remote as the user the run works for rather than as the process that starts it. Marked
+ * as carrying the run's identity, so the engine's own App helper (`engineGitEnv`) does
+ * not replace it.
  */
 export async function remoteReadEnv(
   deps: WorkflowGithubDeps,
@@ -93,5 +96,5 @@ export async function remoteReadEnv(
   const { envVars } = await resolveWorkflowGithubEnvironment(deps, codebase, userId, {
     envVars: {},
   });
-  return { ...process.env, ...envVars };
+  return { ...process.env, ...envVars, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' };
 }

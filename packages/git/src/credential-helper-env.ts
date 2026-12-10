@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_PORT_ENV, carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
 import { resolveGitHubHost } from './github-host';
 
 const execFileAsync = promisify(execFile);
@@ -120,15 +120,19 @@ async function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Pro
  * registered its helper for the GitHub host asks that helper and no other: no inherited
  * helper (the macOS keychain, `gh auth git-credential`) answers for it, or stores the
  * installation token after it. Every command in a checkout without Archon's helper keeps
- * its env unchanged and authenticates as before, with the operator's own credentials. Per
- * call, so the processes Archon starts inherit nothing from it.
+ * its env unchanged and authenticates as before, with the operator's own credentials. So
+ * does a command whose env carries a run's GitHub identity (`carriesRunGitHubIdentity`): it
+ * already chose its helpers (a run-as user's token or scrub, or the run's own App helper),
+ * and the engine's App credential must not answer in their place. Per call, so the
+ * processes Archon starts inherit nothing from it.
  */
 export async function engineGitEnv(
   args: readonly string[],
   options: { cwd?: string; env?: NodeJS.ProcessEnv }
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
-  if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV]) return env;
+  if (!env.ARCHON_GIT_CREDENTIAL || !env[GIT_CREDENTIAL_PORT_ENV] || carriesRunGitHubIdentity(env))
+    return env;
   const dir = gitDirectory(args);
   const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
   if (!(await checkoutHasArchonHelper(checkout, env))) return env;

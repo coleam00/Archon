@@ -377,8 +377,9 @@ for (const scenario of [
       GITHUB_TOKEN: 'host-setup-credential',
       COPILOT_GITHUB_TOKEN: 'host-copilot-credential',
       ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK: String(scenario.fallback),
+      // An App-mode process serves a git credential source; the bot cases put its shim on PATH.
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
     });
-    delete process.env[GIT_CREDENTIAL_PORT_ENV];
     try {
       const credentialsDeps = {
         store: {
@@ -393,9 +394,7 @@ for (const scenario of [
         },
         githubApp: {
           resolveInstallationToken: async () => 'bot-setup-credential',
-          installCliShim: () => {
-            throw new Error('the credential source port is unset in this test');
-          },
+          installCliShim: () => '/archon/bin/gh-shim',
           folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },

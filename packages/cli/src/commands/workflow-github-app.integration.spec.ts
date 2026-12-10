@@ -50,7 +50,6 @@ import {
   workflowApproveCommand,
   workflowResumeCommand,
 } from './workflow-control';
-import { workflowContinuationCommand } from './workflow-continuations';
 import { workflowRunCommand } from './workflow-run-owned';
 
 // The loader refuses an empty GITHUB_APP_INSTALLATION_ID, and captureCommand can only set
@@ -122,6 +121,12 @@ async function answerGitHub(request: Request): Promise<Response> {
 }
 
 const GIT_REPOSITORY = '/fixture-owner/fixture-repo.git';
+
+/**
+ * Whether runs get the `gh` shim. It is a POSIX script, so Windows runs keep the start
+ * token for `gh` (a documented limit); git's pushes are proven on every platform.
+ */
+const SHIM = process.platform !== 'win32';
 
 /** Every installation token the stub GitHub minted for the fixture, oldest first. */
 function mintedTokens(f: Fixture): string[] {
@@ -381,6 +386,11 @@ interface FixtureOptions {
    * answer if anything asked them.
    */
   push?: 'live' | 'dead';
+  /**
+   * Make the project a managed clone of the stub GitHub's repository: its origin is the
+   * fixture repository over HTTP, with Archon's helper registered as repository setup does.
+   */
+  githubOrigin?: boolean;
 }
 
 const WAIT_BODY: Record<NonNullable<FixtureOptions['wait']>, string> = {
@@ -398,6 +408,7 @@ function pushScript(f: Fixture, push: NonNullable<FixtureOptions['push']>): stri
   // The stub gh goes right after the gh shim's directory on the run's PATH, ahead of any gh
   // installed on this machine.
   const gh = `PATH="$(printf %s "$PATH" | sed 's|/gh-shim:|/gh-shim:${join(f.root, 'bin')}:|')" gh api user`;
+  const ghSteps = (step: string): string[] => (SHIM ? [step] : []);
   const steps = [
     "printf '%s\\n' \"$GH_TOKEN\" > '" + join(f.root, 'run-token') + "'",
     `git init -q '${work}'`,
@@ -409,14 +420,15 @@ function pushScript(f: Fixture, push: NonNullable<FixtureOptions['push']>): stri
       `git -C '${work}' push -q '${url}' HEAD:refs/heads/first`,
       `${commit} -m second`,
       `git -C '${work}' push -q '${url}' HEAD:refs/heads/second`,
-      gh,
+      ...ghSteps(gh),
     ].join('\n');
   return [
     ...steps,
     `export ${GIT_CREDENTIAL_PORT_ENV}=${String(f.deadPort)}`,
-    `export GIT_ASKPASS='${join(f.root, 'askpass')}' HOME='${join(f.root, 'operator-home')}'`,
+    // The operator's askpass and global helper, as git would find them in their shell.
+    `export GIT_ASKPASS='${join(f.root, 'askpass')}' GIT_CONFIG_GLOBAL='${join(f.root, 'operator.gitconfig')}'`,
     `if git -C '${work}' push -q '${url}' HEAD:refs/heads/first 2> '${join(f.root, 'push-error')}'; then exit 51; fi`,
-    `if ${gh} 2> '${join(f.root, 'gh-error')}'; then exit 52; fi`,
+    ...ghSteps(`if ${gh} 2> '${join(f.root, 'gh-error')}'; then exit 52; fi`),
   ].join('\n');
 }
 
@@ -489,7 +501,8 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   let project = join(root, 'project');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   project = await canonicalPath(project);
-  const repository = options.git === true || options.push === 'live';
+  const repository =
+    options.git === true || options.push === 'live' || options.githubOrigin === true;
   if (repository) initGit(project);
   const mode = options.mode ?? 'bot';
   const closed = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
@@ -527,8 +540,14 @@ await import(${JSON.stringify(CLI_ENTRY)});
       (repository ? 'worktree:\n  path: .worktrees\n  baseBranch: main\n' : '')
   );
   if (repository) publishGit(root, project);
+  const githubRepository = join(root, 'github', GIT_REPOSITORY);
+  if (options.push || options.githubOrigin)
+    git(['init', '--bare', '-q', '-b', 'main', githubRepository]);
+  if (options.githubOrigin) {
+    git(['push', '-q', githubRepository, 'main'], project);
+    git(['remote', 'set-url', 'origin', `${github.url.origin}${GIT_REPOSITORY}`], project);
+  }
   if (options.push) {
-    git(['init', '--bare', '-q', join(root, 'github', GIT_REPOSITORY)]);
     // A script, never a copied system binary: records the token gh was run with.
     mkdirSync(join(root, 'bin'));
     writeFileSync(
@@ -544,9 +563,8 @@ await import(${JSON.stringify(CLI_ENTRY)});
         mode: 0o755,
       }
     );
-    mkdirSync(join(root, 'operator-home'));
     writeFileSync(
-      join(root, 'operator-home', '.gitconfig'),
+      join(root, 'operator.gitconfig'),
       `[credential]\n\thelper = "!f() { touch '${join(root, 'helper-asked')}'; echo username=operator; echo password=operator-secret; }; f"\n`
     );
   }
@@ -562,6 +580,13 @@ await import(${JSON.stringify(CLI_ENTRY)});
         options.repositoryUrl ?? `${github.url.origin}/fixture-owner/fixture-repo.git`,
     });
     f.codebaseId = codebase.id;
+    if (options.githubOrigin) {
+      const { installCredentialHelper } = await import(
+        '@archon/core/github-auth/credential-helper-install'
+      );
+      const installed = await installCredentialHelper(project);
+      if (installed.kind === 'failed') throw installed.error;
+    }
     f.triggerUserId = (await users.findOrCreateUserByPlatformIdentity('cli', 'trigger-fixture')).id;
     if (mode === 'user') {
       const { saveUserGithubToken } = await import('@archon/core/db/user-github-token-store');
@@ -625,8 +650,9 @@ async function pausedRun(f: Fixture): Promise<RunRow> {
 }
 
 /**
- * The `live` push node pushed twice and called `gh` once as the App, each with a token the
- * source minted for that call: four distinct minted tokens counting the run's own.
+ * The `live` push node pushed twice and called `gh` once (where the shim runs) as the App,
+ * each with a token the source minted for that call: distinct minted tokens, counting the
+ * run's own.
  */
 function expectPushedAsApp(f: Fixture): void {
   const used = [
@@ -634,16 +660,16 @@ function expectPushedAsApp(f: Fixture): void {
     ...new Set(lines(join(f.root, 'git-tokens'))),
     ...lines(join(f.root, 'gh-tokens')),
   ];
-  expect(used).toHaveLength(4);
-  expect(new Set(used).size).toBe(4);
+  expect(used).toHaveLength(1 + PUSH_MINTS);
+  expect(new Set(used).size).toBe(1 + PUSH_MINTS);
   for (const token of used) expect(mintedTokens(f)).toContain(token);
   const bare = join(f.root, 'github', GIT_REPOSITORY);
   for (const branch of ['first', 'second'])
     git(['--git-dir', bare, 'rev-parse', '-q', '--verify', `refs/heads/${branch}`]);
 }
 
-/** Mints beside the `live` push node's three (two pushes and a gh call). */
-const PUSH_MINTS = 3;
+/** The `live` push node's mints: two pushes, and a gh call where the shim runs. */
+const PUSH_MINTS = SHIM ? 3 : 2;
 
 function markers(f: Fixture): string {
   return existsSync(f.marker) ? readFileSync(f.marker, 'utf8') : '';
@@ -771,7 +797,7 @@ test('a dead credential source fails the push and gh with their reasons, never t
   const result = await runForeground(f);
   expect(result.status, result.output).toBe(0);
   expect(readFileSync(join(f.root, 'push-error'), 'utf8')).toContain('git-credential-archon:');
-  expect(readFileSync(join(f.root, 'gh-error'), 'utf8')).toContain('gh (archon shim):');
+  if (SHIM) expect(readFileSync(join(f.root, 'gh-error'), 'utf8')).toContain('gh (archon shim):');
   expect(existsSync(join(f.root, 'gh-tokens'))).toBe(false);
   expect(existsSync(join(f.root, 'git-tokens'))).toBe(false);
   expect(existsSync(join(f.root, 'askpass-asked'))).toBe(false);
@@ -819,22 +845,54 @@ test('invalid configuration prevents detached dispatch before a pending run exis
   expect(existsSync(join(f.root, 'mint'))).toBe(false);
 });
 
-test('cold wake initializes credentials before admitting a due workflow', async () => {
-  const f = await fixture({ wait: 'timer', push: 'live' });
+test('the wake watcher serves the credentials of the run it resumes from its own process', async () => {
+  const f = await fixture({ wait: 'timer', push: 'live', ai: false });
   const paused = await pausedRun(f);
   const { resumeAt } = (JSON.parse(paused.metadata) as { wait: { resumeAt: string } }).wait;
   await Bun.sleep(Math.max(0, Date.parse(resumeAt) - Date.now() + 10));
-  const woken = await cli(f, host => workflowContinuationCommand(host, 'wake', [], { json: true }));
-  expect(woken.status, woken.output).toBe(0);
-  expect(row(f)?.status).toBe('completed');
-  expect(markers(f)).toBe('bash\nscript\nai\n');
+  // The real `wake --watch` entry, as the installed wake job starts it.
+  const watcher = Bun.spawn(
+    [process.execPath, CLI_ENTRY, 'workflow', 'wake', '--watch', '--json'],
+    {
+      cwd: f.project,
+      env: {
+        ...process.env,
+        ...f.env,
+        ARCHON_HOME: f.home,
+        DATABASE_URL: '',
+        ARCHON_TELEMETRY_DISABLED: '1',
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    }
+  );
+  const output = Promise.all([
+    new Response(watcher.stdout).text(),
+    new Response(watcher.stderr).text(),
+  ]).then(texts => texts.join(''));
+  try {
+    const deadline = Date.now() + 20000;
+    while (row(f)?.status !== 'completed' && Date.now() < deadline) await Bun.sleep(25);
+  } finally {
+    watcher.kill('SIGTERM');
+    await watcher.exited;
+  }
+  const printed = await output;
+  expect(row(f)?.status, printed).toBe('completed');
+  expect(markers(f)).toBe('bash\nscript\n');
   expectPushedAsApp(f);
-});
+  expect(printed.includes('ghs_stub-')).toBe(false);
+}, 30000);
 
 test('default worktree CLI execution delivers repository-scoped App credentials to every node', async () => {
-  const f = await fixture({ git: true });
+  const f = await fixture({ githubOrigin: true });
   const result = await cli(f, host => workflowRunCommand(host, f.project, 'app', 'verify'));
   expect(result.status, result.output).toBe(0);
+  // The worktree's base was fetched from the managed clone's GitHub origin before the run
+  // started, through Archon's helper with this process's engine credential.
+  const fetched = lines(join(f.root, 'git-tokens'));
+  expect(fetched.length).toBeGreaterThan(0);
+  for (const token of fetched) expect(mintedTokens(f)).toContain(token);
   expect(markers(f)).toBe('bash\nscript\nai\n');
   expect(readFileSync(join(f.root, 'scope'), 'utf8')).toBe('scoped\n');
   expect(row(f)?.status).toBe('completed');
