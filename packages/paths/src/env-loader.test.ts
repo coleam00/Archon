@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { getArchonEnvNames, getPluginsPath, loadArchonEnv } from './env-loader';
+import {
+  getArchonEnvNames,
+  getPluginsPath,
+  loadArchonEnv,
+  loadSourceCheckoutEnv,
+} from './env-loader';
+import { GITHUB_APP_KEYS } from './github-token-env';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { getLogLevel, resetLogLevelOverride, rootLogger, setLogLevel } from './logger';
 
@@ -25,7 +31,7 @@ const TEST_KEYS = ['TEST_EL_HOME_ONLY', 'TEST_EL_REPO_ONLY', 'TEST_EL_OVERLAP', 
 
 // The keys a repo `.archon/.env` may not set. The refusal tests write each one, and a
 // loader that applied it would leak it into later tests, so all are saved and restored.
-const REFUSED_KEYS = [...ARCHON_HOME_INPUT_KEYS, 'PATH'] as const;
+const REFUSED_KEYS = [...ARCHON_HOME_INPUT_KEYS, 'PATH', ...GITHUB_APP_KEYS] as const;
 let originalRefused: Partial<Record<(typeof REFUSED_KEYS)[number], string>>;
 let originalArchonVerboseBoot: string | undefined;
 let originalLogLevel: string | undefined;
@@ -236,6 +242,81 @@ describe('loadArchonEnv', () => {
       }
     });
   }
+
+  it('refuses a repo .archon/.env that blanks a GitHub App key', () => {
+    const repoEnv = join(repoDir, '.archon', '.env');
+    writeFileSync(repoEnv, 'GITHUB_APP_ID=\n');
+    const errors: string[] = [];
+    const errorSpy = spyOn(console, 'error').mockImplementation((msg: unknown) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+    try {
+      expect(() => loadArchonEnv(repoDir)).toThrow('process.exit called');
+      expect(errors.join('\n')).toContain(`${repoEnv} sets GITHUB_APP_ID`);
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
+
+  it('loads the GitHub App keys from ~/.archon/.env', () => {
+    writeFileSync(
+      join(archonHomeDir, '.env'),
+      GITHUB_APP_KEYS.map(key => `${key}=from-home-${key}`).join('\n') + '\n'
+    );
+
+    loadArchonEnv(repoDir);
+
+    for (const key of GITHUB_APP_KEYS) expect(process.env[key]).toBe(`from-home-${key}`);
+  });
+
+  it('keeps GitHub App keys from the process environment when no env file exists', () => {
+    process.env.GITHUB_APP_CLIENT_ID = 'from-process';
+
+    loadArchonEnv(repoDir);
+
+    expect(process.env.GITHUB_APP_CLIENT_ID).toBe('from-process');
+  });
+
+  it('fills a source checkout .env without overriding the process environment', () => {
+    const checkoutDir = join(tmpRoot, 'checkout');
+    mkdirSync(checkoutDir);
+    writeFileSync(
+      join(checkoutDir, '.env'),
+      'TEST_EL_OTHER=from-checkout\nTEST_EL_OVERLAP=from-checkout\n'
+    );
+    process.env.TEST_EL_OVERLAP = 'from-process';
+
+    loadSourceCheckoutEnv(checkoutDir);
+
+    expect(process.env.TEST_EL_OTHER).toBe('from-checkout');
+    expect(process.env.TEST_EL_OVERLAP).toBe('from-process');
+  });
+
+  it('refuses a source checkout .env that names an install-only key, changing nothing', () => {
+    const checkoutDir = join(tmpRoot, 'checkout');
+    mkdirSync(checkoutDir);
+    writeFileSync(join(checkoutDir, '.env'), 'TEST_EL_OTHER=from-checkout\nGITHUB_APP_ID=1\n');
+    const errors: string[] = [];
+    const errorSpy = spyOn(console, 'error').mockImplementation((msg: unknown) => {
+      errors.push(String(msg));
+    });
+    const exitSpy = spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('process.exit called');
+    }) as never);
+    try {
+      expect(() => loadSourceCheckoutEnv(checkoutDir)).toThrow('process.exit called');
+      expect(errors.join('\n')).toContain(`${join(checkoutDir, '.env')} sets GITHUB_APP_ID`);
+      expect(process.env.ARCHON_HOME).toBe(archonHomeDir);
+      expect(process.env.TEST_EL_OTHER).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
+  });
 
   it('refuses a refused key in any case on Windows, where env names ignore case', () => {
     const repoEnv = join(repoDir, '.archon', '.env');

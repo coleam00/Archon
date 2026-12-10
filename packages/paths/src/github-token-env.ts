@@ -38,3 +38,40 @@ export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
  * the source; a run that inherits none has no source to refresh from.
  */
 export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';
+
+/**
+ * The env keys that name the install's GitHub App identity. One install serves one
+ * operator, so the CLI, the server and every run it executes read them only from the
+ * install env (the process environment or `ARCHON_HOME/.env`); a repository's
+ * `.archon/.env` that sets one is refused by the env loader.
+ */
+export const GITHUB_APP_PRIVATE_KEY_KEYS = [
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_PRIVATE_KEY_PATH',
+] as const;
+export const GITHUB_APP_CREDENTIAL_KEYS = [
+  'GITHUB_APP_ID',
+  ...GITHUB_APP_PRIVATE_KEY_KEYS,
+] as const;
+export const GITHUB_APP_KEYS = [
+  ...GITHUB_APP_CREDENTIAL_KEYS,
+  'GITHUB_APP_CLIENT_ID',
+  'GITHUB_APP_SLUG',
+  'GITHUB_APP_INSTALLATION_ID',
+] as const;
+
+export type GitHubAppKey = (typeof GITHUB_APP_KEYS)[number];
+
+/**
+ * The GitHub App settings in `env`. Runtime authentication reads App settings only through
+ * this, so reading a key that {@link GITHUB_APP_KEYS} does not name is a type error, and
+ * every setting it reads is one the env loader keeps to the install env.
+ */
+export function readGitHubAppEnv(env: NodeJS.ProcessEnv): Partial<Record<GitHubAppKey, string>> {
+  const app: Partial<Record<GitHubAppKey, string>> = {};
+  for (const key of GITHUB_APP_KEYS) {
+    const value = env[key];
+    if (value !== undefined) app[key] = value;
+  }
+  return app;
+}

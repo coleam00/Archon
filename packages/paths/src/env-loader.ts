@@ -7,7 +7,8 @@
  *
  * Load order (later sources win because `override: true`):
  *   1. ~/.archon/.env         — user-scope defaults, apply everywhere
- *   2. <cwd>/.archon/.env     — repo-scope overrides for this project
+ *   2. <cwd>/.archon/.env     — repo-scope overrides for this project, except the keys
+ *                                in INSTALL_ONLY_KEYS, which only the install env sets
  *
  * `<cwd>/.env` is intentionally NOT loaded — it belongs to the user's target
  * repo and is stripped by stripCwdEnv() (see #1302 / #1303 three-path model).
@@ -38,6 +39,7 @@ import {
   getArchonHome,
   getRepoArchonEnvPath,
 } from './home-paths';
+import { GITHUB_APP_KEYS } from './github-token-env';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
 
@@ -64,21 +66,27 @@ export function isVerboseBoot(): boolean {
 /**
  * `<ARCHON_HOME>/plugins`: where every plugin kind installs, and where forge discovery
  * and workflow-pack discovery read them. A repository's `.archon/.env` cannot move
- * ARCHON_HOME (see {@link REPO_SCOPE_REFUSED_KEYS}), so install and every reader agree.
+ * ARCHON_HOME (see {@link INSTALL_ONLY_KEYS}), so install and every reader agree.
  */
 export function getPluginsPath(archonHome: string = getArchonHome()): string {
   return join(archonHome, 'plugins');
 }
 
 /**
- * Keys a repository's `.archon/.env` may not set: every key in
- * {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home), and
- * PATH, which redirects executable lookup. Letting the repo scope set them would let a
- * repository choose which plugins run. A deployment sets the Docker markers in its image
- * or process environment. The process environment and the user-scope `~/.archon/.env`
- * may still set all of them.
+ * Keys only the install env (the process environment and `~/.archon/.env`) may set: every
+ * key in {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home),
+ * PATH, which redirects executable lookup, and the GitHub App keys
+ * ({@link GITHUB_APP_KEYS}). Letting a repository set the first two would let it choose
+ * which plugins run; a deployment sets the Docker markers in its image or process
+ * environment. The App keys are the install's GitHub identity, which CLI runs and server
+ * runs must share. A repository's `.archon/.env` that sets one is refused, and so is the
+ * `.env` of the Archon checkout a source server runs from ({@link loadSourceCheckoutEnv}).
  */
-const REPO_SCOPE_REFUSED_KEYS: readonly string[] = [...ARCHON_HOME_INPUT_KEYS, 'PATH'];
+const INSTALL_ONLY_KEYS: readonly string[] = [
+  ...ARCHON_HOME_INPUT_KEYS,
+  'PATH',
+  ...GITHUB_APP_KEYS,
+];
 
 /**
  * The files that make up the install's env, in load order: the user scope
@@ -100,7 +108,7 @@ export function archonEnvFiles(
  *   - `~/.archon/.env` wins over shell-inherited vars (archon intent wins).
  *   - `<cwd>/.archon/.env` wins over `~/.archon/.env` (repo scope wins).
  *
- * A repo-scope file that sets any of {@link REPO_SCOPE_REFUSED_KEYS} is refused before
+ * A repo-scope file that sets any of {@link INSTALL_ONLY_KEYS} is refused before
  * any of its keys apply.
  *
  * An archon env file that exists but cannot be read (a directory, a permission error) stops the
@@ -139,6 +147,32 @@ export function loadArchonEnv(
   if (keys.length > 0) createLogger('env').debug({ cwd, files, keys }, 'env.cwd_keys_stripped');
 }
 
+/** The install-only keys among `keys`. Windows env names ignore case, so `Path` there is PATH. */
+function installOnlyKeysIn(keys: readonly string[]): string[] {
+  return keys.filter(key =>
+    INSTALL_ONLY_KEYS.includes(process.platform === 'win32' ? key.toUpperCase() : key)
+  );
+}
+
+/**
+ * The message refusing a repository's `.archon/.env` at `repoPath` when its `parsed`
+ * content sets any of {@link INSTALL_ONLY_KEYS}, or undefined when it may load. The
+ * loader and `archon setup`, which writes that file, apply this one rule.
+ */
+export function repoScopeRefusal(
+  repoPath: string,
+  parsed: Record<string, string>,
+  homePath: string = getArchonEnvPath()
+): string | undefined {
+  const refused = installOnlyKeysIn(Object.keys(parsed));
+  if (refused.length === 0) return undefined;
+  return (
+    `${repoPath} sets ${refused.join(', ')}. A repository's .archon/.env cannot set ` +
+    `${INSTALL_ONLY_KEYS.join(', ')}; set them in the environment or in ` +
+    `${displayPath(homePath)} instead.`
+  );
+}
+
 function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv): void {
   if (existsSync(repoPath)) {
     // Parse without applying, so a refused file changes nothing.
@@ -149,16 +183,9 @@ function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv)
       process.exit(1);
     }
     const parsed = result.parsed ?? {};
-    // Windows env names are case-insensitive, so `Path=` there is PATH.
-    const refused = Object.keys(parsed).filter(key =>
-      REPO_SCOPE_REFUSED_KEYS.includes(process.platform === 'win32' ? key.toUpperCase() : key)
-    );
-    if (refused.length > 0) {
-      console.error(
-        `${repoPath} sets ${refused.join(', ')}. A repository's .archon/.env cannot set ` +
-          `${REPO_SCOPE_REFUSED_KEYS.join(', ')}; set them in the environment or in ` +
-          `${displayPath(homePath)} instead.`
-      );
+    const refusal = repoScopeRefusal(repoPath, parsed, homePath);
+    if (refusal) {
+      console.error(refusal);
       process.exit(1);
     }
     Object.assign(env, parsed);
@@ -168,6 +195,43 @@ function loadRepoEnv(repoPath: string, homePath: string, env: NodeJS.ProcessEnv)
         `[archon] loaded ${count} keys from ${displayPath(repoPath)} (repo scope, overrides user scope)\n`
       );
     }
+  }
+}
+
+/**
+ * Fill development settings from the `.env` of the Archon checkout a source server runs
+ * from, without overriding values already in `env`. Call before {@link loadArchonEnv}.
+ *
+ * This is the only reader of checkout env files: the root `bunfig.toml` turns Bun's dotenv
+ * autoload off, so no checkout file reaches the process before Archon runs and every value
+ * in `env` is the operator's own. A `.env` that names an {@link INSTALL_ONLY_KEYS} key, whatever
+ * its value, is refused before anything from it applies.
+ */
+export function loadSourceCheckoutEnv(
+  checkoutDir: string,
+  env: NodeJS.ProcessEnv = process.env
+): void {
+  // Before the fill, so the remediation names the operator's own install env.
+  const installEnvPath = displayPath(getArchonEnvPath(env));
+  const path = join(checkoutDir, '.env');
+  const result = config({ path, processEnv: {}, quiet: true });
+  if (result.error) {
+    console.error(`Failed to load .env from ${path}: ${result.error.message}`);
+    console.error('Hint: Copy .env.example to .env and configure your credentials.');
+    return;
+  }
+  const parsed = result.parsed ?? {};
+  const refused = installOnlyKeysIn(Object.keys(parsed));
+  if (refused.length > 0) {
+    console.error(
+      `${path} sets ${refused.join(', ')}. The Archon checkout's .env cannot set ` +
+        `${INSTALL_ONLY_KEYS.join(', ')}; move them to ${installEnvPath} or export them in ` +
+        'your shell.'
+    );
+    process.exit(1);
+  }
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!(key in env)) env[key] = value;
   }
 }
 
