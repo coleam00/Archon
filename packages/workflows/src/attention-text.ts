@@ -3,8 +3,7 @@
  * says, for every surface that shows it.
  *
  * `runAttentionLines` is what a run needs and how to answer it, with commands spelled for the
- * surface passed in: chat `/workflow get` and `/workflow status`, the `manage_run` tool and the
- * CLI's `workflow status`, `workflow get` and paused print all render it. The queue-item
+ * surface passed in: the CLI's `workflow status`, `workflow get` and paused print render it. The queue-item
  * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
  * serves them so the Web UI shows the same text and the same next step.
  */

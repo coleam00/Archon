@@ -426,29 +426,6 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
-  test('uses the actual state when explicit resume ignores supplied model bindings', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
-    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    mockHandleCommand.mockReturnValueOnce(
-      Promise.resolve(
-        fixture.makeWorkflowResult({
-          resumeRun: makeResumableRun({ id: 'failed-model-resume', status: 'failed' }),
-        })
-      )
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/workflow resume failed-model-resume', {
-      actor: operator,
-      workflowModelOverrides: { tiers: { large: 'openai/gpt-5.6' } },
-    });
-
-    const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('Resuming the failed run');
-    expect(sent).not.toContain('Resuming the paused run');
-    expect(mockExecuteWorkflow).toHaveBeenCalled();
-  });
-
   test('reports a deferred input error on a lost resume race when values were supplied', async () => {
     // The last exit that can abandon the dispatch after the gate deferred. The caller
     // supplied an undeclared key, so the violation is about something they actually did
@@ -550,9 +527,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       Promise.resolve(
         fixture.makeWorkflowResult({
           inputs: { diff: { required: true } },
-          resumeRun: makeResumableRun({ status: 'paused' }),
         })
       )
+    );
+    mockListResumableRunsByParentConversation.mockReturnValueOnce(
+      Promise.resolve([makeResumableRun({ status: 'paused' })])
     );
 
     const platform = makePlatform();

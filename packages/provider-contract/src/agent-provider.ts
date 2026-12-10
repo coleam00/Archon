@@ -221,7 +221,7 @@ export interface AgentRequestOptions {
   forkSession?: boolean;
   /**
    * In-process tools the model may call this turn. Defined once by the caller
-   * (e.g. core's manage_run) and adapted per provider — Claude wraps each via
+   * (e.g. core's attention tool) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.
    * Providers without an in-process tool path ignore them. Gated on the
    * `nativeTools` capability.

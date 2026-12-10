@@ -95,8 +95,8 @@ export function captureChatTurn(props: ChatTurnProperties): void {
 
 /**
  * Capture a `workflow_approval_resolved` event — one per human approve/reject
- * decision at an approval gate, across every surface (chat command, CLI, web API,
- * Slack buttons, manage_run tool, natural language). Carries ONLY the binary
+ * decision at an approval gate, across every surface (CLI, web API, Slack buttons,
+ * the attention tool). Carries ONLY the binary
  * resolution — no run ids, workflow names, comments, or rejection reasons.
  */
 export function captureApprovalResolved(props: { resolution: 'approved' | 'rejected' }): void {

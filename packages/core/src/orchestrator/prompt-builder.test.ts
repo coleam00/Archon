@@ -495,13 +495,13 @@ describe('formatPausedGateSection', () => {
   });
 
   test('names no tool, so the section stays usable by every provider', () => {
-    // Claude/Codex/Pi reach the verbs through `manage_run`; OpenCode/Copilot reach
-    // them through the CLI section. Naming either here advertises the wrong route
-    // to half the providers.
+    // Claude/Codex/Pi answer through the `attention` tool; OpenCode/Copilot through
+    // the CLI section. Naming either here advertises the wrong route to half the
+    // providers. The commands the user can type themselves are named.
     const section = formatPausedGateSection(openGate);
 
-    expect(section).not.toContain('manage_run');
-    expect(section).not.toContain('archon workflow');
+    expect(section).not.toContain('`attention`');
+    expect(section).not.toContain('--chat-project-id');
   });
 
   test('tells the agent to pass the user’s own words through', () => {
@@ -577,13 +577,13 @@ describe('formatPausedGateSection', () => {
   });
 
   test('does not tell the agent to resolve the gate when it has no route to the verbs', () => {
-    // No project scope means neither manage_run nor the CLI section is present.
+    // No project scope means the CLI section is not present.
     const section = formatPausedGateSection({ ...openGate, agentCanResolve: false });
 
     expect(section).toContain('## Paused Approval Gate');
     expect(section).toContain('Approve the plan above.');
     expect(section).toContain('no project is attached');
-    expect(section).toContain('/workflow approve run-abc');
+    expect(section).toContain('archon workflow approve run-abc');
     // It must not hand out the decision policy for verbs it cannot reach.
     expect(section).not.toContain('resolve the gate as APPROVED');
     expect(section).not.toContain('no separate resume step');
@@ -604,9 +604,9 @@ describe('formatPausedGateSection', () => {
     for (const approval of [undefined, null, {}, { nodeId: 'x' }, 'garbage']) {
       const section = formatPausedGateSection(pausedRun(approval));
       expect(section).toContain('missing or malformed');
-      expect(section).toContain('/workflow get run-abc');
-      expect(section).toContain('/workflow reject run-abc <reason>');
-      expect(section).not.toContain('/workflow approve');
+      expect(section).toContain('archon workflow get run-abc');
+      expect(section).toContain('archon workflow reject run-abc <reason>');
+      expect(section).not.toContain('archon workflow approve');
     }
   });
 
@@ -615,9 +615,9 @@ describe('formatPausedGateSection', () => {
       pausedRun({ nodeId: 'review', message: 'Choose', decisionsAuthored: true })
     );
     expect(section).toContain('missing or malformed');
-    expect(section).toContain('/workflow get run-abc');
-    expect(section).not.toContain('/workflow approve');
-    expect(section).not.toContain('/workflow reject');
+    expect(section).toContain('archon workflow get run-abc');
+    expect(section).not.toContain('archon workflow approve');
+    expect(section).not.toContain('archon workflow reject');
   });
 
   test('does not advertise a gate this build cannot resolve as approvable', () => {
@@ -673,10 +673,10 @@ describe('formatPausedGateSection', () => {
 
     expect(section).toContain('## Paused, needs attention');
     expect(section).toContain('Re-run the windows check, then resume.');
-    expect(section).toContain('/workflow resume run-abc');
+    expect(section).toContain('archon workflow resume run-abc');
     expect(section).toContain('Abandon it');
     expect(section).not.toContain('Paused Approval Gate');
-    expect(section).not.toContain('/workflow approve');
+    expect(section).not.toContain('archon workflow approve');
   });
 
   test('tells the agent how to answer an attention wait in its form', () => {
@@ -700,8 +700,8 @@ describe('formatPausedGateSection', () => {
     });
 
     expect(section).toContain("in the 'approval' form");
-    expect(section).toContain('Approve: `/workflow approve run-abc [text]`');
-    expect(section).toContain('Reject: `/workflow reject run-abc [text]`');
-    expect(section).not.toContain('/workflow resume');
+    expect(section).toContain('Approve: `archon workflow approve run-abc [text]`');
+    expect(section).toContain('Reject: `archon workflow reject run-abc [text]`');
+    expect(section).not.toContain('archon workflow resume');
   });
 });

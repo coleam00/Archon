@@ -7,36 +7,31 @@ import {
   type WorkflowWithSource,
   type WorkflowLoadError,
 } from '@archon/workflows/schemas/workflow';
-import {
-  spellWorkflowChatCommand,
-  spellWorkflowCommand,
-  type WorkflowCommandSurface,
-} from '@archon/workflows/deps';
-import type { RunActor } from '../../operations/run-authorization';
+import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { WorkflowOperations } from '../../operations/workflow-operations';
 import { loadConfig } from '../../config/config-loader';
 import * as codebaseDb from '../../db/codebases';
 import type { CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
-import { spell, type WorkflowCommand } from './workflow-command';
-import {
-  abandonWorkflowRun,
-  cancelWorkflowRun,
-  getWorkflowRun,
-  listActiveWorkflowRuns,
-  resetWorkflowSessions,
-  resumeWorkflowRun,
-} from './workflow-runs';
-import { approveWorkflowRun, rejectWorkflowRun, respondToWorkflowRun } from './workflow-gates';
+import { REMOVED_WORKFLOW_SUBCOMMANDS, findRemoved, removedCommandReply } from './removed';
 import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
+
+/** One `/workflow <subcommand>` invocation: its arguments and who sent it from where. */
+interface WorkflowCommand {
+  operations: WorkflowOperations;
+  conversation: Conversation;
+  /** The words after `/workflow`; `args[0]` is the subcommand. */
+  args: string[];
+  surface: WorkflowCommandSurface;
+}
 
 /** One `/workflow` subcommand: how it is spelled, what it does, and who runs it. */
 export interface WorkflowSubcommand {
-  /** The verb after `/workflow`, e.g. `approve`. */
+  /** The verb after `/workflow`, e.g. `run`. */
   readonly name: string;
   /** Other verbs dispatched to the same handler. */
   readonly aliases?: readonly string[];
-  /** The arguments after the verb, e.g. `<id> [comment]`; absent when it takes none. */
+  /** The arguments after the verb, e.g. `<name> [message]`; absent when it takes none. */
   readonly args?: string;
   readonly summary: string;
   readonly handler: (input: WorkflowCommand) => Promise<CommandResult> | CommandResult;
@@ -44,7 +39,9 @@ export interface WorkflowSubcommand {
 
 /**
  * The `/workflow` subcommands. Dispatch, the usage reply and `/help` all read
- * this table, so a verb added here is routed and advertised at once.
+ * this table, so a verb added here is routed and advertised at once. They read
+ * and start workflows and manage this conversation's workflow sessions; a verb
+ * that operates a run belongs to the CLI (see `./removed`).
  */
 export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
   {
@@ -57,49 +54,6 @@ export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
     name: 'reload',
     summary: 'Reload workflow definitions',
     handler: ({ conversation }) => reloadWorkflows(conversation),
-  },
-  { name: 'status', summary: 'Show all active workflows', handler: listActiveWorkflowRuns },
-  {
-    name: 'get',
-    args: '<id>',
-    summary: 'Show one run, whatever its status',
-    handler: getWorkflowRun,
-  },
-  {
-    name: 'cancel',
-    args: '[id]',
-    summary: 'Cancel a running workflow (default: the one in this conversation)',
-    handler: cancelWorkflowRun,
-  },
-  {
-    name: 'resume',
-    args: '<id>',
-    summary: 'Resume a failed, paused or killed run',
-    handler: resumeWorkflowRun,
-  },
-  {
-    name: 'abandon',
-    args: '<id>',
-    summary: 'Abandon a running, failed, or paused run',
-    handler: abandonWorkflowRun,
-  },
-  {
-    name: 'approve',
-    args: '<id> [comment]',
-    summary: 'Approve a paused gate',
-    handler: approveWorkflowRun,
-  },
-  {
-    name: 'reject',
-    args: '<id> [reason]',
-    summary: 'Reject a paused gate',
-    handler: rejectWorkflowRun,
-  },
-  {
-    name: 'respond',
-    args: '<id> <decision> [text]',
-    summary: 'Answer a paused gate with one of its declared decisions',
-    handler: respondToWorkflowRun,
   },
   {
     name: 'reset-sessions',
@@ -115,7 +69,7 @@ export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
   },
 ];
 
-/** A subcommand's verb with its arguments, e.g. `approve <id> [comment]`. */
+/** A subcommand's verb with its arguments, e.g. `run <name> [message]`. */
 export function usageOf(subcommand: WorkflowSubcommand, verb = subcommand.name): string {
   return subcommand.args ? `${verb} ${subcommand.args}` : verb;
 }
@@ -140,15 +94,18 @@ export async function handleWorkflowCommand(
   operations: WorkflowOperations,
   conversation: Conversation,
   args: string[],
-  surface: WorkflowCommandSurface,
-  actor: RunActor
+  surface: WorkflowCommandSurface
 ): Promise<CommandResult> {
-  const input: WorkflowCommand = { operations, conversation, args, surface, actor };
+  const input: WorkflowCommand = { operations, conversation, args, surface };
   const verb = args[0];
   const subcommand = WORKFLOW_SUBCOMMANDS.find(
     s => s.name === verb || (verb !== undefined && s.aliases?.includes(verb))
   );
-  return subcommand ? subcommand.handler(input) : workflowUsage(input);
+  if (subcommand) return subcommand.handler(input);
+  const removed = findRemoved(REMOVED_WORKFLOW_SUBCOMMANDS, verb);
+  return removed
+    ? removedCommandReply(spellWorkflowChatCommand(surface, removed.name), removed)
+    : workflowUsage(input);
 }
 
 async function listWorkflows(conversation: Conversation): Promise<CommandResult> {
@@ -231,7 +188,7 @@ async function reloadWorkflows(conversation: Conversation): Promise<CommandResul
 
 function runWorkflow(input: WorkflowCommand): Promise<CommandResult> | CommandResult {
   const { conversation, args, surface } = input;
-  const cmd = (command: string): string => spell(input, command);
+  const cmd = (command: string): string => spellWorkflowChatCommand(surface, command);
   // Directly invoke a workflow by name (bypasses AI router)
   const workflowName = args[1];
   const restArgs = args.slice(2);
@@ -246,6 +203,37 @@ function runWorkflow(input: WorkflowCommand): Promise<CommandResult> | CommandRe
   }
 
   return startWorkflow(conversation, workflowName, workflowArgs, force, surface);
+}
+
+async function resetWorkflowSessions(input: WorkflowCommand): Promise<CommandResult> {
+  const { operations, conversation, args, surface } = input;
+  const workflowName = args[1];
+  const nodeId = args[2];
+  if (!workflowName) {
+    return {
+      success: false,
+      message: `Usage: ${spellWorkflowChatCommand(surface, 'reset-sessions <workflow-name> [<node-id>]')}\n\nClears persisted AI session memory for this workflow in this conversation.`,
+    };
+  }
+  try {
+    const { deleted } = await operations.resetWorkflowNodeSessions({
+      workflow_name: workflowName,
+      scope_key: conversation.id,
+      node_id: nodeId,
+    });
+    const nodeSuffix = nodeId ? ` node \`${nodeId}\` of` : '';
+    return {
+      success: true,
+      message: `Cleared ${deleted} persisted session(s) for${nodeSuffix} workflow \`${workflowName}\` in this conversation.`,
+    };
+  } catch (error) {
+    const err = error as Error;
+    getLog().error({ err, workflowName, nodeId }, 'cmd.workflow_reset_sessions_failed');
+    return {
+      success: false,
+      message: `Failed to reset workflow sessions: ${err.message}`,
+    };
+  }
 }
 
 function workflowUsage(input: WorkflowCommand): CommandResult {
@@ -284,7 +272,7 @@ export async function startWorkflow(
   force: boolean,
   surface: WorkflowCommandSurface
 ): Promise<CommandResult> {
-  const cmd = (command: string): string => spellWorkflowCommand(surface, command);
+  const cmd = (command: string): string => spellWorkflowChatCommand(surface, command);
   const workflowCwd = await resolveWorkflowCwd(conversation);
 
   getLog().debug(

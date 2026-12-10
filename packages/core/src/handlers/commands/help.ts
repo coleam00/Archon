@@ -2,6 +2,7 @@ import { spellWorkflowChatCommand, type WorkflowCommandSurface } from '@archon/w
 import type { CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
 import { WORKFLOW_COMMAND, WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
+import { REMOVED_CHAT_COMMANDS, REMOVED_WORKFLOW_SUBCOMMANDS } from './removed';
 
 /** How `/help` presents one top-level chat command. */
 export interface ChatCommandHelp {
@@ -15,7 +16,9 @@ export interface ChatCommandHelp {
 /**
  * `/help`. The command lists render from `commands` (the chat command table in
  * command-handler.ts) and from `WORKFLOW_SUBCOMMANDS`, so help names every
- * command the router accepts and every `/workflow` subcommand.
+ * command the router accepts and every `/workflow` subcommand. The run-control
+ * list renders from the removed-command tables, so it names each CLI command a
+ * removed chat command points to.
  */
 export function helpCommand(
   surface: WorkflowCommandSurface,
@@ -33,6 +36,9 @@ export function helpCommand(
     ...groupLines('workflows'),
     ...WORKFLOW_SUBCOMMANDS.map(s => line(spellingsOf(surface, s), s.summary)),
   ];
+  const runControlLines = [...REMOVED_WORKFLOW_SUBCOMMANDS, ...REMOVED_CHAT_COMMANDS]
+    .flatMap(removed => removed.instead)
+    .map(command => `- \`${command}\``);
   return {
     success: true,
     message: `## Archon Orchestrator
@@ -54,6 +60,11 @@ ${groupLines('projects').join('\n')}
 
 **Session**
 ${groupLines('session').join('\n')}
+
+**Run control**
+Chat does not operate runs or worktrees. Use the CLI, or the run's controls in the Web UI:
+${runControlLines.join('\n')}
+- \`archon workflow logs <run-id>\` and the rest of \`archon workflow --help\`
 
 ### Tips
 - You don't need to select a project first — just describe what you want

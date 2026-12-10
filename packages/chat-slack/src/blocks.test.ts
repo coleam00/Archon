@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { descriptor } from './descriptor';
 
 import {
   buildApprovalBlocks,
@@ -59,7 +58,7 @@ describe('buildApprovalBlocks', () => {
         { text: { text: 'cancel' }, action_id: 'respond:2' },
       ],
     });
-    expect(fallbackText).toContain('/archon-workflow respond r1 revise [text]');
+    expect(fallbackText).toContain('archon workflow respond r1 revise [text]');
     expect(fallbackText).toContain('Try again (revise)');
     expect(fallbackText).not.toContain('reject');
   });
@@ -120,7 +119,7 @@ describe('buildApprovalBlocks', () => {
       decisions: [{ id: 'approve' }, { id: decision }],
     });
     expect(blocks.some(block => block.type === 'actions')).toBe(false);
-    expect(fallbackText).toContain(`/archon-workflow respond r1 ${decision} [text]`);
+    expect(fallbackText).toContain(`archon workflow respond r1 ${decision} [text]`);
     expect(blocks).toEqual([]);
   });
 
@@ -361,36 +360,29 @@ describe('buildStatusBlocks', () => {
   });
 });
 
-test('approval and recovery hints follow the descriptor prefix', () => {
-  const original = descriptor.workflowCommand.prefix;
-  descriptor.workflowCommand.prefix = '/test-workflow ';
-  try {
-    expect(
-      buildApprovalBlocks({
-        runId: 'run',
-        nodeId: 'review',
-        message: 'Choose',
-        decisions: [{ id: 'approve' }],
-      }).fallbackText
-    ).toBe(
-      'Approval needed for run run\nChoose\napprove: /test-workflow respond run approve [text]'
-    );
-    const recovery = buildStatusBlocks(
-      {
-        runId: 'run',
-        workflowName: 'assist',
-        startedAt: 0,
-        nodes: [],
-        status: 'paused',
-        approvalDeliveryFailed: true,
-      },
-      0
-    );
-    expect(recovery.fallbackText).toContain('`/test-workflow get run`');
-    expect(recovery.fallbackText).toContain('`/test-workflow respond`');
-    expect(JSON.stringify(recovery.blocks)).toContain('`/test-workflow get run`');
-    expect(JSON.stringify(recovery.blocks)).toContain('`/test-workflow respond`');
-  } finally {
-    descriptor.workflowCommand.prefix = original;
-  }
+test('approval and recovery hints name the CLI commands', () => {
+  expect(
+    buildApprovalBlocks({
+      runId: 'run',
+      nodeId: 'review',
+      message: 'Choose',
+      decisions: [{ id: 'approve' }],
+    }).fallbackText
+  ).toBe(
+    'Approval needed for run run\nChoose\napprove: archon workflow respond run approve [text]'
+  );
+  const recovery = buildStatusBlocks(
+    {
+      runId: 'run',
+      workflowName: 'assist',
+      startedAt: 0,
+      nodes: [],
+      status: 'paused',
+      approvalDeliveryFailed: true,
+    },
+    0
+  );
+  expect(recovery.fallbackText).toContain('`archon workflow get run`');
+  expect(recovery.fallbackText).toContain('`archon workflow respond`');
+  expect(JSON.stringify(recovery.blocks)).toContain('`archon workflow get run`');
 });

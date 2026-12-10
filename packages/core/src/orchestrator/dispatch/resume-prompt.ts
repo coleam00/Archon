@@ -1,5 +1,9 @@
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
+import {
+  spellWorkflowChatCommand,
+  spellWorkflowCommand,
+  type WorkflowCommandSurface,
+} from '@archon/workflows/deps';
 
 const FAILED_RUN_PROMPT_PREVIEW_MAX = 160;
 
@@ -60,12 +64,12 @@ export function buildFailedRunResumePrompt(
     '```',
     'then re-run your command:',
     '```',
-    spellWorkflowCommand(surface, `${run} "${escapedMessage}"`),
+    spellWorkflowChatCommand(surface, `${run} "${escapedMessage}"`),
     '```',
     '',
     `**3. Start fresh with your current message, leave the ${stateLabel} run as-is** (skips the resume check):`,
     '```',
-    spellWorkflowCommand(surface, `${run} --force "${escapedMessage}"`),
+    spellWorkflowChatCommand(surface, `${run} --force "${escapedMessage}"`),
     '```',
   ].join('\n');
 }
@@ -91,7 +95,7 @@ export function buildAmbiguousContinuationPrompt(
     '',
     'Or start fresh with your current message and leave them as they are:',
     '```',
-    spellWorkflowCommand(
+    spellWorkflowChatCommand(
       surface,
       `run ${workflowName} --force "${escapeWorkflowCommandArg(userMessage)}"`
     ),

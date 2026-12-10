@@ -97,7 +97,7 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
       expect(onSlack.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
       expect(onSlack).not.toContain('archon workflow ');
       // A surface with no spelling of its own still goes through the one mechanism.
-      expect(error.messageFor({})).toContain(`/workflow ${verb} child-9`);
+      expect(error.messageFor({})).toContain(`archon workflow ${verb} child-9`);
     }
   });
 
@@ -122,8 +122,8 @@ describe('assertApprovable / assertRejectable — shared precondition gate', () 
       expect(error.childRunIds).toEqual(['kid-0', 'kid-2']);
       expect(error.message).toContain("waiting on sub-runs kid-0, kid-2 ('fan_out' node 'work')");
       const spelled = error.messageFor({});
-      expect(spelled).toContain(`/workflow ${error.action} kid-0`);
-      expect(spelled).toContain(`/workflow ${error.action} kid-2`);
+      expect(spelled).toContain(`archon workflow ${error.action} kid-0`);
+      expect(spelled).toContain(`archon workflow ${error.action} kid-2`);
     }
   });
 
