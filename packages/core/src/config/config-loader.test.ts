@@ -11,7 +11,6 @@ import {
   toSafeConfig,
   updateGlobalConfig,
 } from './config-loader';
-import { clearLoggedConfigWarnings } from './config-file';
 import { InvalidConfigError } from './config-validation';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 import {
@@ -225,50 +224,32 @@ ${field}:
       }
     );
 
-    test('rejects malformed quota continuation policy at config ingress', async () => {
+    test('rejects a malformed quota continuation policy at config ingress', async () => {
       mockFsReadFile.mockResolvedValue(`
 workflows:
   autoResumeOnQuotaReset: yes
-  quotaMaxAttempts: 1.5
-  quotaDeadlineMs: -1
 `);
 
       await expect(loadGlobalConfig()).rejects.toThrow('Invalid workflows config');
     });
 
-    test('rejects quota continuation delays beyond the persisted timestamp range', async () => {
+    test('refuses the removed quota keys in global and repository config, naming the replacement', async () => {
       mockFsReadFile.mockResolvedValue(`
 workflows:
-  quotaFallbackDelayMs: 31536000000001
-  quotaDeadlineMs: 31536000000001
+  quotaMaxAttempts: 2
 `);
+      const global = await loadGlobalConfig().catch((error: unknown) => error);
+      expect(global).toBeInstanceOf(InvalidConfigError);
+      expect(String(global)).toContain('workflows.quotaMaxAttempts has been removed');
+      expect(String(global)).toContain("'workflows.autoResumeOnQuotaReset: false' turns that off");
 
-      await expect(loadGlobalConfig()).rejects.toThrow('Invalid workflows config');
-    });
-
-    test('parses deprecated quota settings at the persisted timestamp bound, with a warning', async () => {
-      clearLoggedConfigWarnings();
       mockFsReadFile.mockResolvedValue(`
 workflows:
-  quotaFallbackDelayMs: 31536000000000
-  quotaDeadlineMs: 31536000000000
+  quotaFallbackDelayMs: 60000
+  quotaDeadlineMs: 60000
 `);
-
-      const config = await loadGlobalConfig();
-
-      expect(config.workflows).toEqual({
-        quotaFallbackDelayMs: 31_536_000_000_000,
-        quotaDeadlineMs: 31_536_000_000_000,
-      });
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({
-          details: [
-            expect.stringContaining(
-              'workflows.quotaFallbackDelayMs, workflows.quotaDeadlineMs are deprecated and have no effect'
-            ),
-          ],
-        }),
-        'config.keys_ignored'
+      await expect(loadRepoConfig('/repo')).rejects.toThrow(
+        'workflows.quotaFallbackDelayMs, workflows.quotaDeadlineMs have been removed'
       );
     });
 
@@ -552,11 +533,11 @@ tiers:
       mockFsReadFile.mockResolvedValue(`
 workflows:
   autoResumeOnQuotaReset: false
-  quotaMaxAttempts: 2
+  toolCallAttentionMs: 60000
 `);
 
       await updateGlobalConfig({
-        workflows: { autoResumeOnQuotaReset: true, quotaFallbackDelayMs: 60_000 },
+        workflows: { autoResumeOnQuotaReset: true, stallMessageLimit: 1 },
       });
 
       const writtenContent = mockFsWriteFile.mock.calls[0]?.[1] as string;
@@ -565,8 +546,8 @@ workflows:
       };
       expect(written.workflows).toEqual({
         autoResumeOnQuotaReset: true,
-        quotaMaxAttempts: 2,
-        quotaFallbackDelayMs: 60_000,
+        toolCallAttentionMs: 60_000,
+        stallMessageLimit: 1,
       });
     });
 
@@ -702,11 +683,11 @@ tiers:
       mockFsReadFile.mockResolvedValue(`
 botName: MyBot
 workflows:
-  quotaMaxAttempts: many
+  toolCallAttentionMs: many
 `);
 
       await expect(updateGlobalConfig({ defaultAssistant: 'claude' })).rejects.toThrow(
-        /Invalid workflows config.*quotaMaxAttempts/
+        /Invalid workflows config.*toolCallAttentionMs/
       );
       expect(mockFsWriteFile).not.toHaveBeenCalled();
     });
@@ -715,13 +696,13 @@ workflows:
       mockFsReadFile.mockResolvedValue(`
 botName: MyBot
 workflows:
-  quotaMaxAttempts: many
+  toolCallAttentionMs: many
 `);
 
-      await updateGlobalConfig({ workflows: { quotaMaxAttempts: 3 } });
+      await updateGlobalConfig({ workflows: { toolCallAttentionMs: 3 } });
 
       const written = Bun.YAML.parse(mockFsWriteFile.mock.calls[0]?.[1] as string);
-      expect(written).toEqual({ botName: 'MyBot', workflows: { quotaMaxAttempts: 3 } });
+      expect(written).toEqual({ botName: 'MyBot', workflows: { toolCallAttentionMs: 3 } });
     });
 
     test.each([

@@ -52,21 +52,17 @@ defaults:
       });
     });
 
-    test('merges global and repo workflow policy per field, without deprecated quota keys', async () => {
+    test('merges global and repo workflow policy per field', async () => {
       mockFsReadFile
         .mockResolvedValueOnce(`
 workflows:
   toolCallAttentionMs: 60000
   autoResumeOnQuotaReset: true
-  quotaFallbackDelayMs: 3600000
-  quotaMaxAttempts: 2
 `)
         .mockResolvedValueOnce(`
 workflows:
   toolCallAttentionMs: 0
   stallMessageLimit: 0
-  quotaMaxAttempts: 3
-  quotaDeadlineMs: 43200000
 `);
 
       const config = await loadConfig('/test/repo');
