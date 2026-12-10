@@ -379,11 +379,23 @@ describe('workflow run config', () => {
     const metadata = {
       version: 1 as const,
       ciphertext: encryptToken(
-        JSON.stringify({ workflows: { quotaMaxAttempts: 3, autoResumeOnQuotaReset: false } }),
+        JSON.stringify({
+          workflows: {
+            quotaFallbackDelayMs: 60_000,
+            quotaMaxAttempts: 3,
+            quotaDeadlineMs: 3_600_000,
+            autoResumeOnQuotaReset: false,
+          },
+        }),
         getEncryptionKey()
       ),
       source: { kind: 'cli' as const, label: 'config.yaml' },
-      keys: ['workflows.quotaMaxAttempts', 'workflows.autoResumeOnQuotaReset'],
+      keys: [
+        'workflows.quotaFallbackDelayMs',
+        'workflows.quotaMaxAttempts',
+        'workflows.quotaDeadlineMs',
+        'workflows.autoResumeOnQuotaReset',
+      ],
     };
     expect(unsealWorkflowRunConfig(metadata)).toEqual({
       workflows: { autoResumeOnQuotaReset: false },

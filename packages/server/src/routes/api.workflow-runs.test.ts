@@ -1636,3 +1636,16 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
   });
 });
+
+describe('removed run routes', () => {
+  test('the by-worker lookup and single-run delete are not in the published API', async () => {
+    const { app } = makeApp();
+    const response = await app.request('/api/openapi.json');
+    expect(response.status).toBe(200);
+    const doc = (await response.json()) as ReturnType<typeof app.getOpenAPIDocument>;
+    expect(doc.paths['/api/workflows/runs/by-worker/{platformId}']).toBeUndefined();
+    const run = doc.paths['/api/workflows/runs/{runId}'];
+    expect(run?.get).toBeDefined();
+    expect(run?.delete).toBeUndefined();
+  });
+});
