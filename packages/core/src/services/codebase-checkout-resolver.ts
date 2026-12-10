@@ -89,7 +89,7 @@ export async function findRegisteredCheckout(
  * The checkout's primary path in canonical form (the checkout itself when it is not a linked
  * worktree), or undefined when Git cannot name one (`--separate-git-dir`).
  */
-export async function primaryCheckoutPath(
+async function primaryCheckoutPath(
   cwd: string,
   deps: Partial<Pick<CodebaseCheckoutResolverDeps, 'getCanonicalRepoPath'>> = {}
 ): Promise<string | undefined> {
@@ -101,6 +101,15 @@ export async function primaryCheckoutPath(
     if (!(error instanceof CanonicalRepoPathUnavailableError)) throw error;
     return undefined;
   }
+}
+
+/**
+ * The checkout a repository registers as: its primary checkout, so every linked worktree
+ * resolves to one project. A `--separate-git-dir` worktree has no pointer back to a primary
+ * and registers as itself. Registration and its preview both read the project's settings here.
+ */
+export async function repositoryRegistrationPath(checkout: string): Promise<string> {
+  return (await primaryCheckoutPath(checkout)) ?? checkout;
 }
 
 /**
