@@ -2258,9 +2258,10 @@ the start the same way, but the server prepares only starts on its trigger host:
 `pack bindings` defaults to. A start on any other host waits for that host's next drain. See
 [who prepares the start](/guides/workflow-triggers/#who-prepares-the-start).
 
-`--json` prints `{ ok: true, ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`,
-the answer operation's result, the same on every surface: `item` is the item the answer went to,
-as it was read; `unchanged: true` when it already had this answer; `settled` is true when this
+`--json` prints `{ ok: true, ...result }`, the answer operation's result, the same on every
+surface. `answered` says what was answered. For an ask, `answered: "ask"` with
+`{ ref, action: "answer", unchanged, item, settled?, nothingStarted?, starts }`: `item` is the
+ask, as it was read; `unchanged: true` when it already had this answer; `settled` is true when this
 write settled the set, and `nothingStarted: true` when it settled the set and no binding
 matched, so nothing was started (the text says so too). `starts` lists each start the
 settlement wrote, as `{ receiptId, outcome, reason?, bindings, unread? }`: `outcome` is
@@ -2271,8 +2272,10 @@ drain), or `failed`, `rejected` or `unmatched` (not started, `error` says why). 
 the starts on its own install's hosts before it returns; a server prepares only those on its
 trigger host, so through the API a start on another host reads `pending`. `unread` holds the
 error when a start was written but where it stands could not be read back; the answer still
-stands, and `archon trigger inspect <receipt>` shows it. An answer to a run-held item adds
-`runId`, `cancelled` and `continues`, and has no `settled`. The text names, for each start
+stands, and `archon trigger inspect <receipt>` shows it. For the pause a run holds,
+`answered: "run"` with `{ ref, action: "answer", item, runId, cancelled, continues }`:
+`cancelled` when a gate was rejected with no rework path, `continues` when a continuation host
+continues the run by itself. The text names, for each start
 waiting on a host, whether a trigger file on this install names that host, and for each one not
 started, how to start the stage by hand.
 
@@ -2288,9 +2291,13 @@ on `code`, never on `message`:
 | `not_withdrawable` | Only an ask, or the waits a completed run left, can be withdrawn |
 | `already_answered` | The ask was answered differently; that answer stands |
 | `answer_invalid` | The answer does not fit the item: an option it does not declare, `other` without text, `--recommended` with no recommendation, or a gate given anything but one decision it declares |
+| `input_invalid` | The input does not match the operation's schema, such as `choose` and `recommended` together or an empty `ref` |
 
-Exit `1` is a usage error, such as both `--data-file` and an answer flag, or input the
-operation's schema refuses (`{ ok: false, error }`), or a failure of Archon's own. The HTTP
+Exit `1` is a usage error (`{ ok: false, error }`): no input, both `--data-file` and an answer
+flag, a `--data-file` that is not JSON, a positional, or a flag the command does not take (an
+attention command by ref takes only its own flags and `--json`, `--cwd`, `--quiet`,
+`--verbose`; `--chat-project-id` is refused, since project scope on refs is not enforced yet).
+It is also a failure of Archon's own. The HTTP
 equivalents are `GET /api/attention/item`, `POST /api/attention/answer` and
 `POST /api/attention/withdraw`, which answer the same refusal with an HTTP status.
 

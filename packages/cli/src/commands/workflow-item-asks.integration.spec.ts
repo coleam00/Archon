@@ -249,6 +249,7 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     expect(JSON.parse(answered.stdout)).toEqual({
       ok: true,
       ref: first.ref,
+      answered: 'ask',
       action: 'answer',
       unchanged: false,
       item: expect.objectContaining({ ref: first.ref }),

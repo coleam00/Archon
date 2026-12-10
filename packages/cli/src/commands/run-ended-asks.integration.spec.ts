@@ -184,6 +184,7 @@ describe('an asks-settled binding', () => {
         ])
       )
     );
+    if (last.answered !== 'ask') throw new Error('expected an ask answered');
     expect(last.settled).toBe(true);
     // The settlement wrote the start, and its one binding could not be prepared.
     expect(last.starts).toEqual([

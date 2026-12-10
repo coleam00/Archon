@@ -13,16 +13,20 @@ import {
   ATTENTION_REFUSAL_STATUS,
   registerAttentionOperationRoutes,
 } from './api.attention-operations';
+import { validationErrorHook } from './openapi-defaults';
 
 runAttentionConformance('HTTP', ({ deps }) => {
-  const app = new OpenAPIHono();
+  // As the server builds it, so its default validation answer is in play.
+  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   registerAttentionOperationRoutes(app, deps);
   return {
     call: async (op, input) => {
       const route = ATTENTION_OPERATION_ROUTES[op];
       const response =
         route.method === 'get'
-          ? await app.request(`${route.path}?${new URLSearchParams({ ref: String(input.ref) })}`)
+          ? await app.request(
+              `${route.path}?${new URLSearchParams(typeof input.ref === 'string' ? { ref: input.ref } : {})}`
+            )
           : await app.request(route.path, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },

@@ -55,6 +55,24 @@ describe('the starts a settling close reports', () => {
   });
 });
 
+describe('a start text that cannot be read', () => {
+  test('is reported beside the recorded answer, naming the receipt, and does not throw', async () => {
+    const failing = {
+      getWorkflowRun: async () => {
+        throw new Error('database locked');
+      },
+    };
+    const refused = start({ outcome: 'unmatched', reason: 'no binding names drop' });
+    const asked = {
+      ...ITEM,
+      askedIn: { runId: 'run-left', workflow: 'plan' },
+    } as AttentionQueueItem;
+    const text = await startsText({ item: asked, starts: [refused] }, failing, served);
+    expect(text).toContain('database locked');
+    expect(text).toContain('receipt-1');
+  });
+});
+
 describe('a settling close that starts nothing', () => {
   test('says nothing was started, so a choice no binding names reads as a stop', () => {
     expect(settlementText({ settled: true, nothingStarted: true }, '')).toContain(

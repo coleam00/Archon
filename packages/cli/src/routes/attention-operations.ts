@@ -1,46 +1,87 @@
 /**
- * Routes for the attention operations named by an item's ref: `workflow attention --ref`,
- * `workflow answer --ref` and `workflow withdraw`. The command reads the operation's own
- * flags and `--data-file`; a route only refuses what does not belong with a ref.
+ * How the CLI reaches each attention operation: the words that name its command, the flag
+ * that selects it when its command also has another mode, and the flags it takes. The CLI's
+ * dispatch, its project gate and its help usage all read this one table, so a new operation
+ * is routed by its entry. Typed over the whole operation table: an operation with no entry
+ * fails the type-check here. It imports no command code, so dispatch stays light.
  */
 import type { AttentionOperationName } from '@archon/core/operations/attention-operations';
 import { fail } from './context';
 import type { WorkflowRoute } from './workflow';
 
-/** A positional or a run's `--occurrence` beside a ref is a mistake. */
+type Flags = Record<string, unknown>;
+
+interface AttentionCommandRoute {
+  /** The words after `archon` that name the command. */
+  argv: readonly ['workflow', string];
+  /** Whether the command's flags select this operation rather than the command's other mode. */
+  selects(flags: Flags): boolean;
+  /** The flags the operation reads; every other flag but the global ones is refused. */
+  flags: readonly string[];
+  usage: string;
+}
+
+const byRef = (flags: Flags): boolean =>
+  flags.ref !== undefined || flags['data-file'] !== undefined;
+
+export const ATTENTION_COMMAND_ROUTES = {
+  get: {
+    argv: ['workflow', 'attention'],
+    selects: byRef,
+    flags: ['ref', 'data-file', 'as'],
+    usage:
+      'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
+  },
+  answer: {
+    argv: ['workflow', 'answer'],
+    selects: byRef,
+    flags: ['ref', 'choose', 'recommended', 'text', 'data-file', 'as'],
+    usage:
+      'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
+      '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
+  },
+  withdraw: {
+    argv: ['workflow', 'withdraw'],
+    selects: () => true,
+    flags: ['ref', 'data-file', 'as'],
+    usage:
+      'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
+  },
+} as const satisfies Record<AttentionOperationName, AttentionCommandRoute>;
+
+/** The flags every command takes: output, working directory and help. */
+const GLOBAL_FLAGS: readonly string[] = ['json', 'cwd', 'quiet', 'verbose', 'help'];
+
+const NAMES = Object.keys(ATTENTION_COMMAND_ROUTES) as AttentionOperationName[];
+
+/** The attention operation `workflow <subcommand>` with these flags runs, if any. */
+export function attentionOperationOf(
+  subcommand: string | undefined,
+  flags: Flags
+): AttentionOperationName | undefined {
+  return NAMES.find(name => {
+    const route = ATTENTION_COMMAND_ROUTES[name];
+    return route.argv[1] === subcommand && route.selects(flags);
+  });
+}
+
+/**
+ * Run attention operation `name` from its command. A positional, or a flag the operation does
+ * not read, is refused rather than dropped: `withdraw --ref x --choose a` must not withdraw.
+ */
 export async function runAttentionOperation(
   route: WorkflowRoute,
   name: AttentionOperationName
 ): Promise<number> {
   const { positionals, values, json, commands } = route;
-  if (positionals[2] !== undefined || values.occurrence !== undefined)
-    return await fail(json, await commands.attentionOperationUsage(name));
+  const { usage } = ATTENTION_COMMAND_ROUTES[name];
+  const flags: readonly string[] = ATTENTION_COMMAND_ROUTES[name].flags;
+  const stray = Object.keys(values).find(
+    flag => values[flag] !== undefined && !flags.includes(flag) && !GLOBAL_FLAGS.includes(flag)
+  );
+  if (stray !== undefined)
+    return await fail(json, `--${stray} does not apply to this command.\n${usage}`);
+  if (positionals[2] !== undefined)
+    return await fail(json, `'${positionals[2]}' does not apply to this command.\n${usage}`);
   return await commands.attentionOperationCommand(route.host, name, values, json);
-}
-
-/** `workflow withdraw --ref <ref>`: close an ask, or the open waits a completed run left. */
-export async function runWorkflowWithdraw(route: WorkflowRoute): Promise<number> {
-  return await runAttentionOperation(route, 'withdraw');
-}
-
-/** The `workflow attention` flags that shape a list or a watch, not the read of one item. */
-const LIST_FLAGS = [
-  'project',
-  'all',
-  'label',
-  'sort',
-  'count-by',
-  'since',
-  'watch',
-  'protocol',
-  'notices',
-  'after',
-] as const;
-
-/** `workflow attention --ref <ref>`: the open item a ref names. */
-export async function runAttentionGet(route: WorkflowRoute): Promise<number> {
-  const other = LIST_FLAGS.find(flag => route.values[flag] !== undefined);
-  if (other !== undefined)
-    return await fail(route.json, `--${other} does not apply with --ref: the ref names one item.`);
-  return await runAttentionOperation(route, 'get');
 }

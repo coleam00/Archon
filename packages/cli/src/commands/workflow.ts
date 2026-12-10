@@ -171,12 +171,6 @@ export async function workflowLinkCommand(
 ): ReturnType<LinkModule['workflowLinkCommand']> {
   return (await import('./workflow-link')).workflowLinkCommand(...args);
 }
-/** The usage line of attention operation `name`'s command. */
-export async function attentionOperationUsage(
-  name: Parameters<AttentionOperationsModule['attentionOperationCommand']>[1]
-): Promise<string> {
-  return (await import('./attention-operations')).ATTENTION_OPERATION_COMMANDS[name].usage;
-}
 export async function attentionOperationCommand(
   ...args: Parameters<AttentionOperationsModule['attentionOperationCommand']>
 ): ReturnType<AttentionOperationsModule['attentionOperationCommand']> {

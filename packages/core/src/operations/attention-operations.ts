@@ -8,7 +8,7 @@
  */
 import {
   attentionQueueItemSchema,
-  type AttentionQueueItem,
+  attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import {
@@ -33,6 +33,18 @@ const refSchema = z.string().min(1);
 /** How an item that is no longer open closed, when the store says. */
 export const attentionClosedAsSchema = z.enum(['answered', 'withdrawn', 'replaced', 'met']);
 
+/** The kinds of item that are open but take no answer, each with what does move it. */
+export const takesNoAnswerItemSchema = z.discriminatedUnion('kind', [
+  attentionQueueItemVariants.usage_limit,
+  attentionQueueItemVariants.stalled,
+  attentionQueueItemVariants.unreadable,
+  attentionQueueItemVariants.owner_lost,
+  attentionQueueItemVariants.overdue_wait,
+  attentionQueueItemVariants.stopped,
+  attentionQueueItemVariants.run_failed,
+  attentionQueueItemVariants.no_waker,
+]);
+
 /**
  * Why an operation did not do what was asked. `message` is for whoever reads it; `code` and
  * the fields beside it are what a program branches on.
@@ -52,7 +64,7 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   z.object({
     code: z.literal('takes_no_answer'),
     message: z.string(),
-    item: attentionQueueItemSchema,
+    item: takesNoAnswerItemSchema,
   }),
   /** Only an ask, or the open waits a completed run left, can be withdrawn. */
   z.object({ code: z.literal('not_withdrawable'), message: z.string() }),
@@ -60,6 +72,8 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('already_answered'), message: z.string() }),
   /** The answer does not fit the item's form. Nothing was recorded. */
   z.object({ code: z.literal('answer_invalid'), message: z.string() }),
+  /** The input does not match the operation's schema; every operation can refuse it. */
+  z.object({ code: z.literal('input_invalid'), message: z.string() }),
 ]);
 export type AttentionRefusal = z.infer<typeof attentionRefusalSchema>;
 export type AttentionRefusalCode = AttentionRefusal['code'];
@@ -77,7 +91,10 @@ export interface AttentionOperation<
   name: Name;
   input: z.ZodType<Input>;
   result: z.ZodType<Result>;
-  /** Every refusal code `run` can return. */
+  /**
+   * Every refusal code `run` can return; `run` is checked against it. `input_invalid` comes
+   * before `run`, from `parseAttentionInput`.
+   */
   refusals: readonly Code[];
   /** Unexpected failures still throw: a refusal is the caller's to act on, a throw is not. */
   run(
@@ -85,7 +102,33 @@ export interface AttentionOperation<
     input: NoInfer<Input>,
     actor: RunActor,
     via: RecordSurface
-  ): Promise<AttentionOperationOutcome<NoInfer<Result>, Code>>;
+  ): Promise<AttentionOperationOutcome<NoInfer<Result>, NoInfer<Code>>>;
+}
+
+/**
+ * `raw` as `operation`'s input, or the `input_invalid` refusal naming what does not match.
+ * Every surface parses through it, so a malformed input is refused the same way everywhere.
+ */
+export function parseAttentionInput<Input>(
+  operation: Pick<AttentionOperation<string, Input, unknown, AttentionRefusalCode>, 'input'>,
+  raw: unknown
+):
+  | { ok: true; input: Input }
+  | { ok: false; refusal: Extract<AttentionRefusal, { code: 'input_invalid' }> } {
+  const parsed = operation.input.safeParse(raw);
+  return parsed.success
+    ? { ok: true, input: parsed.data }
+    : { ok: false, refusal: inputInvalid(parsed.error) };
+}
+
+/** The `input_invalid` refusal for what an operation's input schema found wrong. */
+export function inputInvalid(
+  error: z.ZodError
+): Extract<AttentionRefusal, { code: 'input_invalid' }> {
+  const message = error.issues
+    .map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+    .join('; ');
+  return { code: 'input_invalid', message };
 }
 
 function operation<Name extends string, Input, Result, Code extends AttentionRefusalCode>(
@@ -103,18 +146,15 @@ function refuse<Code extends AttentionRefusalCode>(
 /** A close that changed the item: whether it settled its set, and the starts it wrote. */
 async function closed(
   deps: AttentionItemDeps,
-  item: AttentionQueueItem,
   result: { settled: boolean; startReceipts: readonly SourceReceiptAcceptance[] }
 ): Promise<{
   unchanged: false;
-  item: AttentionQueueItem;
   settled: boolean;
   nothingStarted?: true;
   starts: AttentionStart[];
 }> {
   return {
     unchanged: false,
-    item,
     settled: result.settled,
     ...(settledWithNothingStarted(result) ? { nothingStarted: true as const } : {}),
     starts: await startsOf(deps, result.startReceipts),
@@ -247,30 +287,44 @@ async function startsOf(
 }
 
 /**
- * The item a close acted on, as it was read, and what its close did. `unchanged` when it
- * already was so; `settled` when it closed the last open ask of its set, `starts` what that
- * settlement wrote, and `nothingStarted` when it wrote none.
+ * What a close of an ask (or of a run's waits) did. `unchanged` when it already was so;
+ * `settled` when it closed the last open ask of its set, `starts` what that settlement wrote,
+ * and `nothingStarted` when it wrote none.
  */
-const closeResultFields = {
+const closeFields = {
   ref: refSchema,
   unchanged: z.boolean(),
-  item: attentionQueueItemSchema,
   settled: z.boolean().optional(),
   nothingStarted: z.literal(true).optional(),
   starts: z.array(attentionStartSchema),
 };
 
 /**
- * An answer's result. An answer to a paused run names it in `runId`, with `cancelled` (a gate
- * rejected with no rework path) and `continues` (a continuation host continues it).
+ * An answer's result, by what it answered. `ask`: an ask a completed run left, with what
+ * its close did. `run`: the pause a run holds, named by `runId`, with `cancelled` (a gate
+ * rejected with no rework path) and `continues` (a continuation host continues it). `item`
+ * is the item answered, as it was read.
  */
-export const answerAttentionItemResultSchema = z.object({
-  ...closeResultFields,
-  action: z.literal('answer'),
-  runId: z.string().optional(),
-  continues: z.boolean().optional(),
-  cancelled: z.boolean().optional(),
-});
+export const answerAttentionItemResultSchema = z.discriminatedUnion('answered', [
+  z.object({
+    ...closeFields,
+    answered: z.literal('ask'),
+    action: z.literal('answer'),
+    item: attentionQueueItemVariants.attention,
+  }),
+  z.object({
+    ref: refSchema,
+    answered: z.literal('run'),
+    action: z.literal('answer'),
+    item: z.discriminatedUnion('kind', [
+      attentionQueueItemVariants.attention,
+      attentionQueueItemVariants.awaiting_response,
+    ]),
+    runId: z.string(),
+    continues: z.boolean(),
+    cancelled: z.boolean(),
+  }),
+]);
 export type AnswerAttentionItemResult = z.infer<typeof answerAttentionItemResultSchema>;
 
 function answerRequest(input: AnswerAttentionItemInput): AttentionAnswerRequest {
@@ -304,21 +358,20 @@ async function answerOutcome(
     case 'ask_answered':
       return {
         ok: true,
-        result: { ...base, ...(await closed(deps, result.item, result)) },
+        result: { ...base, answered: 'ask', item: result.item, ...(await closed(deps, result)) },
       };
     case 'unchanged':
       return {
         ok: true,
-        result: { ...base, unchanged: true, item: result.item, starts: [] },
+        result: { ...base, answered: 'ask', item: result.item, unchanged: true, starts: [] },
       };
     case 'answered':
       return {
         ok: true,
         result: {
           ...base,
-          unchanged: false,
+          answered: 'run',
           item: result.item,
-          starts: [],
           runId: result.item.run.id,
           continues: result.continues,
           cancelled: result.cancelled,
@@ -372,8 +425,10 @@ export const withdrawAttentionItemInputSchema = z.object({ ref: refSchema });
 
 /** A withdrawal's result: `unchanged` when it was already withdrawn. */
 export const withdrawAttentionItemResultSchema = z.object({
-  ...closeResultFields,
+  ...closeFields,
   action: z.literal('withdraw'),
+  /** The ask, or the run's waits, as they were read. */
+  item: attentionQueueItemSchema,
 });
 
 /** Withdraw an ask, or the open waits a completed run left: they close unanswered. */
@@ -387,9 +442,12 @@ const withdraw = operation({
     const base = { ref, action: 'withdraw' as const };
     switch (result.kind) {
       case 'withdrawn':
-        return { ok: true, result: { ...base, ...(await closed(deps, result.item, result)) } };
+        return {
+          ok: true,
+          result: { ...base, item: result.item, ...(await closed(deps, result)) },
+        };
       case 'unchanged':
-        return { ok: true, result: { ...base, unchanged: true, item: result.item, starts: [] } };
+        return { ok: true, result: { ...base, item: result.item, unchanged: true, starts: [] } };
       case 'unknown':
         return unknownRef(ref, 'withdraw');
       case 'not_an_ask':

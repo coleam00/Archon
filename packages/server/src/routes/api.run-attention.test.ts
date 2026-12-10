@@ -942,6 +942,7 @@ describe('asks answered and withdrawn by ref over HTTP', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       ref: 'ask:a1',
+      answered: 'ask',
       action: 'answer',
       unchanged: false,
       item: expect.objectContaining({ ref: 'ask:a1', message: 'Keep the flag?' }),

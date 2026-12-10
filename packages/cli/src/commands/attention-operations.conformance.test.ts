@@ -12,7 +12,7 @@ import {
   type AttentionSurfaceOutcome,
 } from '@archon/core/operations/attention-operations.conformance';
 import { captureCommand } from '../test-support/command';
-import { ATTENTION_REFUSAL_EXIT, runAttentionOperation } from './attention-operations';
+import { ATTENTION_REFUSAL_EXIT, runAttentionCommand } from './attention-operations';
 
 const track = trackTempRoots();
 
@@ -25,7 +25,7 @@ runAttentionConformance('the CLI', ({ deps, store }) => {
       );
       await writeFile(file, JSON.stringify(input));
       const { status, stdout, stderr } = await captureCommand({}, () =>
-        runAttentionOperation({ ...deps, store }, op, { 'data-file': file }, true)
+        runAttentionCommand({ ...deps, store }, op, { 'data-file': file }, true)
       );
       const printed = JSON.parse(stdout) as { ok: boolean } & Record<string, unknown>;
       if (printed.ok) {

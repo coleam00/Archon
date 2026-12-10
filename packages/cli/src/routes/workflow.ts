@@ -8,7 +8,6 @@ import type { ItemTarget } from '../commands/item-target';
 import type { WorkflowLinkRequest } from '../commands/workflow-link';
 import { writeJsonLine } from '../utils/stdout';
 import { type CliRouteContext, fail } from './context';
-import { runAttentionGet, runAttentionOperation } from './attention-operations';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 
 export type WorkflowCommands = typeof import('../commands/workflow');
@@ -445,8 +444,6 @@ export async function runWorkflowRespond(route: WorkflowRoute): Promise<number> 
 
 export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
-  if (values.ref !== undefined || values['data-file'] !== undefined)
-    return await runAttentionOperation(route, 'answer');
   const answerRunId = positionals[2];
   const answerOccurrence = values.occurrence as string | undefined;
   const choose = (values.choose as string[] | undefined) ?? [];
@@ -477,8 +474,6 @@ export async function runWorkflowAnswer(route: WorkflowRoute): Promise<number> {
 export async function runWorkflowAttention(route: WorkflowRoute): Promise<number> {
   const { positionals, values, json, effectiveCwd } = route;
   if (positionals[2] === 'label') return await runWorkflowAttentionLabel(route);
-  if (values.ref !== undefined || values['data-file'] !== undefined)
-    return await runAttentionGet(route);
   if (positionals[3] !== undefined) {
     return await fail(
       json,

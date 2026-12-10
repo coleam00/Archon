@@ -2186,13 +2186,13 @@ export interface paths {
             'application/json': components['schemas']['GetAttentionItemResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description The request does not fit the item */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
         /** @description Nothing the caller may see has this ref */
@@ -2340,13 +2340,13 @@ export interface paths {
             'application/json': components['schemas']['WithdrawAttentionItemResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description The request does not fit the item */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['AttentionRefusalError'];
           };
         };
         /** @description Nothing the caller may see has this ref */
@@ -8081,627 +8081,683 @@ export interface components {
       base_branch: string | null;
     } | null;
     AttentionQueueItem:
-      | {
-          /** @enum {string} */
-          kind: 'attention';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run?: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-            occurrence: string;
-          };
-          message: string;
-          /** @enum {string} */
-          form: 'message' | 'approval' | 'select' | 'multi_select';
-          options: {
-            id: string;
-            label?: string;
-            does?: string;
-            value?: unknown;
-            cost?: string;
-          }[];
-          /** @enum {boolean} */
-          other?: true;
-          recommendation?: {
-            option: string;
-            why: string;
-            /** @enum {string} */
-            confidence?: 'low' | 'medium' | 'high';
-          };
-          noRecommendation?: string;
-          context?: string;
-          artifacts?: {
-            /** @enum {string} */
-            type: 'archon_artifact';
-            run_id: string;
-            path: string;
-          }[];
-          askedIn?: {
-            runId: string;
-            workflow: string;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'awaiting_response';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-            occurrence: string;
-          };
-          message: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'usage_limit';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-          };
-          /** Format: date-time */
-          resetAt: string;
-          provider?: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'stalled';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-            node: string;
-          };
-          provider?: string;
-          /** Format: date-time */
-          quietSince: string;
-          calls: {
-            toolCallId: string;
-            name: string;
-            title?: string;
-            /** Format: date-time */
-            startedAt: string;
-            /** Format: date-time */
-            lastProgressAt: string;
-          }[];
-        }
-      | {
-          /** @enum {string} */
-          kind: 'unreadable';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-          };
-          /** @enum {string} */
-          reason:
-            | 'malformed_tool_call_attention'
-            | 'malformed_gate'
-            | 'unrecognized_gate_type'
-            | 'child_pointer_missing'
-            | 'child_run_missing'
-            | 'child_chain_too_deep'
-            | 'source_release_not_continued'
-            | 'continuation_given_up';
-          detail: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'owner_lost';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          run: {
-            id: string;
-            workflow: string;
-            parentRunId: string | null;
-            fanOut: {
-              parentRunId: string;
-              nodeId: string;
-              index: number;
-            } | null;
-            context: {
-              artifactsDir: string | null;
-              transcript: string | null;
-              workingPath: string | null;
-              branch: string | null;
-            };
-          };
-          /** @enum {string} */
-          observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
-          start?: {
-            requestId: string;
-            hostId: string;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'overdue_wait';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          waitingIn: {
-            runId: string;
-            workflow: string;
-          };
-          waits: {
-            event: string;
-            about: string;
-          }[];
-          /** Format: date-time */
-          deadline: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'stopped';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          stoppedIn: {
-            runId: string;
-            workflow: string;
-            outcome: string | null;
-          };
-          summary: string | null;
-          limit?: {
-            name: string;
-            starts: number;
-            granted: number;
-            used: number;
-            bindingId: string;
-            workflow: string;
-          };
-          refused?: {
-            receiptId: string;
-            bindingId: string;
-            workflow: string;
-            /** @enum {string} */
-            reason:
-              | 'checkout_refused'
-              | 'inputs_unmapped'
-              | 'link_refused'
-              | 'no_default_provider'
-              | 'file_setting_missing'
-              | 'run_as_user_failed'
-              | 'run_configuration_failed'
-              | 'launch_preparation_failed';
-            refusedAt: string;
-            fileSetting?: {
-              setting: string;
-              path: string;
-              /** @enum {string} */
-              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-            };
-          }[];
-          failed?: {
-            error: string | null;
-            outcomeUnknown?: string[];
-          };
-          /** @enum {boolean} */
-          cancelled?: true;
-          checkout: string | null;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'run_failed';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          failedIn: {
-            runId: string;
-            workflow: string;
-          };
-          failed: {
-            error: string | null;
-            outcomeUnknown?: string[];
-          };
-          checkout: string | null;
-          /** @enum {string} */
-          restart: 'record' | 'binding';
-          resumable: boolean;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'refused_start';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            receiptId: string;
-            bindingId: string;
-            hostId: string | null;
-            workflow: string | null;
-            itemKey: string;
-            reason: string;
-            limit?: {
-              name: string;
-              starts: number;
-              granted: number;
-              used: number;
-              bindingId: string;
-              workflow: string;
-            };
-            fileSetting?: {
-              setting: string;
-              path: string;
-              /** @enum {string} */
-              origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
-            };
-            checkoutHeld?: {
-              runId: string;
-              /** @enum {string} */
-              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
-              itemKey?: string;
-              requestId?: string;
-            };
-            reasonText: string;
-            causedBy?: {
-              runId: string;
-              workflow: string;
-            };
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'preparation_lost';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            receiptId: string;
-            bindingId: string;
-            hostId: string | null;
-            workflow: string | null;
-            itemKey: string | null;
-            ownerId: string;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'unreadable_start';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            requestId: string;
-            resource: string;
-            hostId: string;
-            behind: number;
-          };
-        }
-      | {
-          /** @enum {string} */
-          kind: 'usage_limited_start';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          start: {
-            requestId: string;
-            resource: string;
-            hostId: string;
-            workflow: string;
-          };
-          provider: string;
-          /** Format: date-time */
-          resetAt: string;
-          heldBy: string;
-        }
-      | {
-          /** @enum {string} */
-          kind: 'no_waker';
-          ref: string;
-          project: {
-            key: string;
-            codebaseId: string | null;
-            name: string;
-          } | null;
-          item?: {
-            id: string;
-            projectKey: string;
-            key: string;
-            title?: string | null;
-          };
-          priority: boolean;
-          revision: number;
-          labels: {
-            [key: string]: string;
-          };
-          /** Format: date-time */
-          pausedAt: string | null;
-          continuations: {
-            runId: string;
-            workflow: string;
-            project: {
-              key: string;
-              codebaseId: string | null;
-              name: string;
-            } | null;
-          }[];
-          lastPass: string | null;
-          wakeWith: string[];
+      | components['schemas']['AttentionQueueAttentionItem']
+      | components['schemas']['AttentionQueueAwaitingResponseItem']
+      | components['schemas']['AttentionQueueUsageLimitItem']
+      | components['schemas']['AttentionQueueStalledItem']
+      | components['schemas']['AttentionQueueUnreadableItem']
+      | components['schemas']['AttentionQueueOwnerLostItem']
+      | components['schemas']['AttentionQueueOverdueWaitItem']
+      | components['schemas']['AttentionQueueStoppedItem']
+      | components['schemas']['AttentionQueueRunFailedItem']
+      | components['schemas']['AttentionQueueRefusedStartItem']
+      | components['schemas']['AttentionQueuePreparationLostItem']
+      | components['schemas']['AttentionQueueUnreadableStartItem']
+      | components['schemas']['AttentionQueueUsageLimitedStartItem']
+      | components['schemas']['AttentionQueueNoWakerItem'];
+    AttentionQueueAttentionItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'attention';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run?: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
         };
+        node: string;
+        occurrence: string;
+      };
+      message: string;
+      /** @enum {string} */
+      form: 'message' | 'approval' | 'select' | 'multi_select';
+      options: {
+        id: string;
+        label?: string;
+        does?: string;
+        value?: unknown;
+        cost?: string;
+      }[];
+      /** @enum {boolean} */
+      other?: true;
+      recommendation?: {
+        option: string;
+        why: string;
+        /** @enum {string} */
+        confidence?: 'low' | 'medium' | 'high';
+      };
+      noRecommendation?: string;
+      context?: string;
+      artifacts?: {
+        /** @enum {string} */
+        type: 'archon_artifact';
+        run_id: string;
+        path: string;
+      }[];
+      askedIn?: {
+        runId: string;
+        workflow: string;
+      };
+    };
+    AttentionQueueAwaitingResponseItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'awaiting_response';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+        node: string;
+        occurrence: string;
+      };
+      message: string;
+    };
+    AttentionQueueUsageLimitItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'usage_limit';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+        node: string;
+      };
+      /** Format: date-time */
+      resetAt: string;
+      provider?: string;
+    };
+    AttentionQueueStalledItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stalled';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+        node: string;
+      };
+      provider?: string;
+      /** Format: date-time */
+      quietSince: string;
+      calls: {
+        toolCallId: string;
+        name: string;
+        title?: string;
+        /** Format: date-time */
+        startedAt: string;
+        /** Format: date-time */
+        lastProgressAt: string;
+      }[];
+    };
+    AttentionQueueUnreadableItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unreadable';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      /** @enum {string} */
+      reason:
+        | 'malformed_tool_call_attention'
+        | 'malformed_gate'
+        | 'unrecognized_gate_type'
+        | 'child_pointer_missing'
+        | 'child_run_missing'
+        | 'child_chain_too_deep'
+        | 'source_release_not_continued'
+        | 'continuation_given_up';
+      detail: string;
+    };
+    AttentionQueueOwnerLostItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'owner_lost';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      run: {
+        id: string;
+        workflow: string;
+        parentRunId: string | null;
+        fanOut: {
+          parentRunId: string;
+          nodeId: string;
+          index: number;
+        } | null;
+        context: {
+          artifactsDir: string | null;
+          transcript: string | null;
+          workingPath: string | null;
+          branch: string | null;
+        };
+      };
+      /** @enum {string} */
+      observedStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
+      start?: {
+        requestId: string;
+        hostId: string;
+      };
+    };
+    AttentionQueueOverdueWaitItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'overdue_wait';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      waitingIn: {
+        runId: string;
+        workflow: string;
+      };
+      waits: {
+        event: string;
+        about: string;
+      }[];
+      /** Format: date-time */
+      deadline: string;
+    };
+    AttentionQueueStoppedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'stopped';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      stoppedIn: {
+        runId: string;
+        workflow: string;
+        outcome: string | null;
+      };
+      summary: string | null;
+      limit?: {
+        name: string;
+        starts: number;
+        granted: number;
+        used: number;
+        bindingId: string;
+        workflow: string;
+      };
+      refused?: {
+        receiptId: string;
+        bindingId: string;
+        workflow: string;
+        /** @enum {string} */
+        reason:
+          | 'checkout_refused'
+          | 'inputs_unmapped'
+          | 'link_refused'
+          | 'no_default_provider'
+          | 'file_setting_missing'
+          | 'run_as_user_failed'
+          | 'run_configuration_failed'
+          | 'launch_preparation_failed';
+        refusedAt: string;
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+      }[];
+      failed?: {
+        error: string | null;
+        outcomeUnknown?: string[];
+      };
+      /** @enum {boolean} */
+      cancelled?: true;
+      checkout: string | null;
+    };
+    AttentionQueueRunFailedItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'run_failed';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      failedIn: {
+        runId: string;
+        workflow: string;
+      };
+      failed: {
+        error: string | null;
+        outcomeUnknown?: string[];
+      };
+      checkout: string | null;
+      /** @enum {string} */
+      restart: 'record' | 'binding';
+      resumable: boolean;
+    };
+    AttentionQueueRefusedStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'refused_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string;
+        reason: string;
+        limit?: {
+          name: string;
+          starts: number;
+          granted: number;
+          used: number;
+          bindingId: string;
+          workflow: string;
+        };
+        fileSetting?: {
+          setting: string;
+          path: string;
+          /** @enum {string} */
+          origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+        };
+        checkoutHeld?: {
+          runId: string;
+          /** @enum {string} */
+          waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+          itemKey?: string;
+          requestId?: string;
+        };
+        reasonText: string;
+        causedBy?: {
+          runId: string;
+          workflow: string;
+        };
+      };
+    };
+    AttentionQueuePreparationLostItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'preparation_lost';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        itemKey: string | null;
+        ownerId: string;
+      };
+    };
+    AttentionQueueUnreadableStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'unreadable_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        requestId: string;
+        resource: string;
+        hostId: string;
+        behind: number;
+      };
+    };
+    AttentionQueueUsageLimitedStartItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'usage_limited_start';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      start: {
+        requestId: string;
+        resource: string;
+        hostId: string;
+        workflow: string;
+      };
+      provider: string;
+      /** Format: date-time */
+      resetAt: string;
+      heldBy: string;
+    };
+    AttentionQueueNoWakerItem: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: 'no_waker';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      continuations: {
+        runId: string;
+        workflow: string;
+        project: {
+          key: string;
+          codebaseId: string | null;
+          name: string;
+        } | null;
+      }[];
+      lastPass: string | null;
+      wakeWith: string[];
+    };
     AttentionQueueCountsResponse: {
       counts: components['schemas']['AttentionQueueCounts'];
       degraded?: {
@@ -8792,7 +8848,15 @@ export interface components {
           /** @enum {string} */
           code: 'takes_no_answer';
           message: string;
-          item: components['schemas']['AttentionQueueItem'];
+          item:
+            | components['schemas']['AttentionQueueUsageLimitItem']
+            | components['schemas']['AttentionQueueStalledItem']
+            | components['schemas']['AttentionQueueUnreadableItem']
+            | components['schemas']['AttentionQueueOwnerLostItem']
+            | components['schemas']['AttentionQueueOverdueWaitItem']
+            | components['schemas']['AttentionQueueStoppedItem']
+            | components['schemas']['AttentionQueueRunFailedItem']
+            | components['schemas']['AttentionQueueNoWakerItem'];
         }
       | {
           /** @enum {string} */
@@ -8808,35 +8872,53 @@ export interface components {
           /** @enum {string} */
           code: 'answer_invalid';
           message: string;
-        };
-    AnswerAttentionItemResponse: {
-      ref: string;
-      unchanged: boolean;
-      item: components['schemas']['AttentionQueueItem'];
-      settled?: boolean;
-      /** @enum {boolean} */
-      nothingStarted?: true;
-      starts: {
-        receiptId: string;
-        /** @enum {string} */
-        outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
-        reason?: string;
-        bindings: {
-          bindingId: string;
-          hostId: string | null;
-          workflow: string | null;
+        }
+      | {
           /** @enum {string} */
-          status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
-          error: string | null;
-        }[];
-        unread?: string;
-      }[];
-      /** @enum {string} */
-      action: 'answer';
-      runId?: string;
-      continues?: boolean;
-      cancelled?: boolean;
-    };
+          code: 'input_invalid';
+          message: string;
+        };
+    AnswerAttentionItemResponse:
+      | {
+          ref: string;
+          unchanged: boolean;
+          settled?: boolean;
+          /** @enum {boolean} */
+          nothingStarted?: true;
+          starts: {
+            receiptId: string;
+            /** @enum {string} */
+            outcome: 'matched' | 'unmatched' | 'unsupported' | 'malformed';
+            reason?: string;
+            bindings: {
+              bindingId: string;
+              hostId: string | null;
+              workflow: string | null;
+              /** @enum {string} */
+              status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
+              error: string | null;
+            }[];
+            unread?: string;
+          }[];
+          /** @enum {string} */
+          answered: 'ask';
+          /** @enum {string} */
+          action: 'answer';
+          item: components['schemas']['AttentionQueueAttentionItem'];
+        }
+      | {
+          ref: string;
+          /** @enum {string} */
+          answered: 'run';
+          /** @enum {string} */
+          action: 'answer';
+          item:
+            | components['schemas']['AttentionQueueAttentionItem']
+            | components['schemas']['AttentionQueueAwaitingResponseItem'];
+          runId: string;
+          continues: boolean;
+          cancelled: boolean;
+        };
     AnswerAttentionItemBody: {
       ref: string;
       choose?: string[];
@@ -8847,7 +8929,6 @@ export interface components {
     WithdrawAttentionItemResponse: {
       ref: string;
       unchanged: boolean;
-      item: components['schemas']['AttentionQueueItem'];
       settled?: boolean;
       /** @enum {boolean} */
       nothingStarted?: true;
@@ -8868,6 +8949,7 @@ export interface components {
       }[];
       /** @enum {string} */
       action: 'withdraw';
+      item: components['schemas']['AttentionQueueItem'];
     };
     WithdrawAttentionItemBody: {
       ref: string;

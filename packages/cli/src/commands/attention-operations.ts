@@ -8,6 +8,7 @@
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import {
   attentionOperations,
+  parseAttentionInput,
   type AttentionOperation,
   type AttentionOperationName,
   type AttentionRefusal,
@@ -26,6 +27,7 @@ import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
+import { ATTENTION_COMMAND_ROUTES } from '../routes/attention-operations';
 
 /**
  * The exit code of each refusal: 2, apart from success (0) and a usage or other failure
@@ -39,6 +41,7 @@ export const ATTENTION_REFUSAL_EXIT = {
   not_withdrawable: 2,
   already_answered: 2,
   answer_invalid: 2,
+  input_invalid: 2,
 } as const satisfies Record<AttentionRefusalCode, number>;
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
@@ -46,9 +49,6 @@ export type AttentionCommandFlags = Record<string, unknown>;
 
 /** How one operation reads as a CLI command. */
 interface AttentionCommand<Result> {
-  /** The words that select it after `archon`. */
-  argv: readonly string[];
-  usage: string;
   /**
    * The operation's input from its own flags, or undefined when none of them is given.
    * Validated by the operation's input schema, not here.
@@ -76,24 +76,18 @@ export function settlementText(
 }
 
 /**
- * The CLI command of every attention operation. Typed over the whole table, so an operation
- * with no command fails the type-check here.
+ * What each attention operation reads from its command's flags and prints. Typed over the
+ * whole table, so an operation with no entry fails the type-check here; how the CLI reaches
+ * each one is `ATTENTION_COMMAND_ROUTES`.
  */
 export const ATTENTION_OPERATION_COMMANDS: {
   [Name in AttentionOperationName]: CommandOf<(typeof attentionOperations)[Name]>;
 } = {
   get: {
-    argv: ['workflow', 'attention'],
-    usage:
-      'Usage: archon workflow attention --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
     fromFlags: flags => (flags.ref === undefined ? undefined : { ref: flags.ref }),
     text: async result => attentionItemLines(result.item, 'full').join('\n'),
   },
   answer: {
-    argv: ['workflow', 'answer'],
-    usage:
-      'Usage: archon workflow answer --ref <ref> [--choose <id>... | --recommended] [--text <text>] [--as <name>] [--json]\n' +
-      '       archon workflow answer --data-file <path|-> [--as <name>] [--json]',
     fromFlags: flags => {
       if (['ref', 'choose', 'recommended', 'text'].every(flag => flags[flag] === undefined))
         return undefined;
@@ -105,22 +99,19 @@ export const ATTENTION_OPERATION_COMMANDS: {
       };
     },
     text: async (result, store) => {
-      if (result.unchanged) return `${result.ref} already has this answer; nothing changed.`;
-      if (result.runId === undefined)
-        return `Answered ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`;
-      const after =
-        result.cancelled === true
-          ? ' The gate has no rework path, so the run is cancelled.'
-          : result.continues === true
-            ? ' The run continues on its own while an Archon server is running.'
-            : ` Continue it with archon workflow resume ${result.runId}.`;
+      if (result.answered === 'ask')
+        return result.unchanged
+          ? `${result.ref} already has this answer; nothing changed.`
+          : `Answered ${result.ref}.${settlementText(result, await startsText(result, store, servedHosts))}`;
+      const after = result.cancelled
+        ? ' The gate has no rework path, so the run is cancelled.'
+        : result.continues
+          ? ' The run continues on its own while an Archon server is running.'
+          : ` Continue it with archon workflow resume ${result.runId}.`;
       return `Answered ${result.ref} (run ${result.runId}).${after}`;
     },
   },
   withdraw: {
-    argv: ['workflow', 'withdraw'],
-    usage:
-      'Usage: archon workflow withdraw --ref <ref> | --data-file <path|-> [--as <name>] [--json]',
     fromFlags: flags => (flags.ref === undefined ? undefined : { ref: flags.ref }),
     text: async (result, store) =>
       result.unchanged
@@ -168,8 +159,23 @@ export async function startsText(
   store: AnswerStore,
   readServed: () => Promise<ReadonlySet<string>>
 ): Promise<string> {
+  if (result.starts.length === 0) return '';
+  try {
+    return await describeStarts(result, store, readServed);
+  } catch (error) {
+    // The close has committed: a failure to read what to say about its starts is reported
+    // beside the recorded answer, naming the receipts, and never fails the command.
+    const receiptIds = result.starts.map(start => start.receiptId);
+    return `\n\u26a0\ufe0f The settlement recorded ${String(receiptIds.length)} bound stage start(s), but what to do about them could not be read: ${(error as Error).message}. archon trigger inspect <receipt> shows each: ${receiptIds.join(', ')}.`;
+  }
+}
+
+async function describeStarts(
+  result: ClosedResult,
+  store: AnswerStore,
+  readServed: () => Promise<ReadonlySet<string>>
+): Promise<string> {
   const { starts } = result;
-  if (starts.length === 0) return '';
   const itemKey = result.item.item?.key ?? '<key>';
   const bindings = starts.flatMap(start =>
     start.bindings.map(binding => ({ receiptId: start.receiptId, ...binding }))
@@ -254,28 +260,25 @@ async function execute<Input, Result, Code extends AttentionRefusalCode>(
   deps: AttentionCommandDeps,
   operation: AttentionOperation<string, Input, Result, Code>,
   command: AttentionCommand<Result>,
+  usage: string,
   flags: AttentionCommandFlags,
   json: boolean | undefined,
   env: NodeJS.ProcessEnv
 ): Promise<number> {
-  let input: Input;
+  let raw: unknown;
   try {
-    const raw = await readInput(command, flags);
-    if (raw === undefined) throw new UsageError(command.usage);
-    const parsed = operation.input.safeParse(raw);
-    if (!parsed.success)
-      throw new UsageError(
-        `${parsed.error.issues.map(issue => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}\n${command.usage}`
-      );
-    input = parsed.data;
+    raw = await readInput(command, flags);
+    if (raw === undefined) throw new UsageError(usage);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     if (json) await writeJsonLine({ ok: false, error: error.message });
     else console.error(error.message);
     return 1;
   }
+  const parsed = parseAttentionInput(operation, raw);
+  if (!parsed.ok) return printRefusal(parsed.refusal, json);
   const actor = cliActor(string(flags.as), env);
-  const outcome = await operation.run(deps, input, actor, 'cli');
+  const outcome = await operation.run(deps, parsed.input, actor, 'cli');
   if (!outcome.ok) return printRefusal(outcome.refusal, json);
   if (json) await writeJsonLine({ ok: true, ...outcome.result });
   else console.log(await command.text(outcome.result, deps.store));
@@ -286,7 +289,7 @@ async function execute<Input, Result, Code extends AttentionRefusalCode>(
  * Run attention operation `name` from the CLI: 0 when it did what was asked, 2 for a typed
  * refusal, 1 for a usage error. A failure throws to the CLI's error handler.
  */
-export async function runAttentionOperation(
+export async function runAttentionCommand(
   deps: AttentionCommandDeps,
   name: AttentionOperationName,
   flags: AttentionCommandFlags,
@@ -294,17 +297,19 @@ export async function runAttentionOperation(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<number> {
   const commands = ATTENTION_OPERATION_COMMANDS;
+  const { usage } = ATTENTION_COMMAND_ROUTES[name];
+  const { get, answer, withdraw } = attentionOperations;
   switch (name) {
     case 'get':
-      return execute(deps, attentionOperations.get, commands.get, flags, json, env);
+      return execute(deps, get, commands.get, usage, flags, json, env);
     case 'answer':
-      return execute(deps, attentionOperations.answer, commands.answer, flags, json, env);
+      return execute(deps, answer, commands.answer, usage, flags, json, env);
     case 'withdraw':
-      return execute(deps, attentionOperations.withdraw, commands.withdraw, flags, json, env);
+      return execute(deps, withdraw, commands.withdraw, usage, flags, json, env);
   }
 }
 
-/** `runAttentionOperation` over the CLI's workflow host. */
+/** `runAttentionCommand` over the CLI's workflow host. */
 export async function attentionOperationCommand(
   host: WorkflowHost,
   name: AttentionOperationName,
@@ -316,5 +321,5 @@ export async function attentionOperationCommand(
     operations: host.operations,
     store: host.deps.store,
   };
-  return runAttentionOperation(deps, name, flags, json);
+  return runAttentionCommand(deps, name, flags, json);
 }

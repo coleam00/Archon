@@ -10,19 +10,14 @@ import type { AttentionItemDeps } from '@archon/core/operations/attention-items'
 import {
   attentionOperations,
   attentionRefusalSchema,
+  inputInvalid,
   type AttentionOperation,
+  type AttentionRefusal,
   type AttentionOperationName,
   type AttentionRefusalCode,
 } from '@archon/core/operations/attention-operations';
 import { resolveRunActor } from './api-request-auth';
-import {
-  apiError,
-  getLog,
-  getValidatedBody,
-  getValidatedQuery,
-  jsonError,
-  openApiRouteRegistrar,
-} from './api-route-kit';
+import { apiError, getLog, getValidatedBody, getValidatedQuery, jsonError } from './api-route-kit';
 
 /**
  * The status of each refusal: 404 when nothing the caller may see has the ref, 409 when the
@@ -37,6 +32,7 @@ export const ATTENTION_REFUSAL_STATUS = {
   not_withdrawable: 409,
   already_answered: 409,
   answer_invalid: 400,
+  input_invalid: 400,
 } as const satisfies Record<AttentionRefusalCode, 400 | 404 | 409>;
 
 type RefusalStatus = (typeof ATTENTION_REFUSAL_STATUS)[AttentionRefusalCode];
@@ -99,8 +95,11 @@ function registerOperation<Input, Result, Code extends AttentionRefusalCode>(
   // A query is a flat object of strings; an operation read by GET must take one.
   if (route.method === 'get' && !(input instanceof z.ZodObject))
     throw new Error(`Attention operation ${operation.name} is read by GET but takes no object`);
+  // Every operation refuses an input its schema does not match, before `run`.
   const statuses: RefusalStatus[] = [
-    ...new Set(operation.refusals.map(code => ATTENTION_REFUSAL_STATUS[code])),
+    ...new Set(
+      [...operation.refusals, 'input_invalid' as const].map(code => ATTENTION_REFUSAL_STATUS[code])
+    ),
   ];
   const refused = Object.fromEntries(
     statuses.map(status => [
@@ -130,27 +129,36 @@ function registerOperation<Input, Result, Code extends AttentionRefusalCode>(
         description: 'Done, or nothing changed because it already was',
       },
       ...refused,
-      // Input the schema refuses, before the operation runs.
-      ...(statuses.includes(400) ? {} : { 400: jsonError('Bad request') }),
       500: jsonError('Server error'),
     },
   });
-  openApiRouteRegistrar(app)(definition, async (c: Context) => {
-    const valid =
-      route.method === 'get'
-        ? getValidatedQuery(c, operation.input)
-        : getValidatedBody(c, operation.input);
-    try {
-      const actor = await resolveRunActor(c);
-      const outcome = await operation.run(deps, valid, actor, 'api');
-      if (outcome.ok) return c.json(outcome.result, 200);
-      const { refusal } = outcome;
-      return c.json({ error: refusal.message, refusal }, ATTENTION_REFUSAL_STATUS[refusal.code]);
-    } catch (error) {
-      getLog().error({ err: error, operation: operation.name }, 'api.attention_operation_failed');
-      return apiError(c, 500, `Failed to ${operation.name} the attention item`);
-    }
-  });
+  const refuse = (c: Context, refusal: AttentionRefusal): Response =>
+    c.json({ error: refusal.message, refusal }, ATTENTION_REFUSAL_STATUS[refusal.code]);
+  // An input the schema refuses is the operation's `input_invalid` refusal, as on every
+  // surface, not the API's generic validation error.
+  const hook = (result: { success: boolean; error?: unknown }, c: Context): Response | undefined =>
+    result.success || !(result.error instanceof z.ZodError)
+      ? undefined
+      : refuse(c, inputInvalid(result.error));
+  app.openapi(
+    definition,
+    (async (c: Context) => {
+      const valid =
+        route.method === 'get'
+          ? getValidatedQuery(c, operation.input)
+          : getValidatedBody(c, operation.input);
+      try {
+        const actor = await resolveRunActor(c);
+        const outcome = await operation.run(deps, valid, actor, 'api');
+        if (outcome.ok) return c.json(outcome.result, 200);
+        return refuse(c, outcome.refusal);
+      } catch (error) {
+        getLog().error({ err: error, operation: operation.name }, 'api.attention_operation_failed');
+        return apiError(c, 500, `Failed to ${operation.name} the attention item`);
+      }
+    }) as never,
+    hook as never
+  );
 }
 
 /**

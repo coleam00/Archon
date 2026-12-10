@@ -20,9 +20,13 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { AttentionItemDeps } from './attention-items';
 import {
   attentionOperations,
+  parseAttentionInput,
+  type AttentionOperation,
   type AttentionOperationName,
   type AttentionRefusal,
+  type AttentionRefusalCode,
 } from './attention-operations';
+import { StaleGateAnswerError } from './workflow-operations';
 
 /** What a surface answered: the operation's result, or its refusal. */
 export type AttentionSurfaceOutcome =
@@ -162,6 +166,7 @@ export function runAttentionConformance(
         ok: true,
         result: {
           ref,
+          answered: 'ask',
           action: 'answer',
           unchanged: false,
           item: expect.objectContaining({ ref, message: ASK.question }),
@@ -172,7 +177,14 @@ export function runAttentionConformance(
       });
       expect(await call('answer', { ref, choose: ['keep'] })).toEqual({
         ok: true,
-        result: { ref, action: 'answer', unchanged: true, item: asked(ref), starts: [] },
+        result: {
+          ref,
+          answered: 'ask',
+          action: 'answer',
+          unchanged: true,
+          item: asked(ref),
+          starts: [],
+        },
       });
       expect(await call('answer', { ref, choose: ['drop'] })).toEqual(refused('already_answered'));
       expect(await call('withdraw', { ref })).toEqual(
@@ -229,10 +241,9 @@ export function runAttentionConformance(
         ok: true,
         result: {
           ref,
+          answered: 'run',
           action: 'answer',
-          unchanged: false,
           item: expect.objectContaining({ ref, kind: 'awaiting_response' }),
-          starts: [],
           runId,
           continues: expect.any(Boolean),
           cancelled: false,
@@ -253,6 +264,70 @@ export function runAttentionConformance(
       );
     });
 
+    test('an input the operation schema refuses is input_invalid and records nothing', async () => {
+      const ref = await openAsk();
+      expect(await call('answer', { ref, choose: ['keep'], recommended: true })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('answer', { choose: ['keep'] })).toEqual(refused('input_invalid'));
+      expect(await call('withdraw', { ref: '' })).toEqual(refused('input_invalid'));
+      expect(await call('get', { ref })).toMatchObject({ ok: true });
+    });
+
+    /**
+     * Run `move` inside the gate's answer, before it is recorded, then refuse the answer as
+     * stale: the run left the pause between the read by ref and the write.
+     */
+    async function withGateMovedDuringAnswer(
+      move: () => Promise<void>,
+      act: () => Promise<void>
+    ): Promise<void> {
+      const operations = host.deps.operations;
+      const respond = operations.respondToWorkflow;
+      operations.respondToWorkflow = async () => {
+        await move();
+        throw new StaleGateAnswerError('The run is no longer paused at the expected gate.');
+      };
+      try {
+        await act();
+      } finally {
+        operations.respondToWorkflow = respond;
+      }
+    }
+
+    test('a gate that moves on while it is answered is reported where it went', async () => {
+      const runId = await runningRun('ship');
+      const first = await pauseAtGate(runId, 'first');
+      let second = '';
+      await withGateMovedDuringAnswer(
+        async () => {
+          await host.store.resumeWorkflowRun(runId);
+          second = await pauseAtGate(runId, 'second');
+        },
+        async () => {
+          expect(await call('answer', { ref: first, choose: ['approve'] })).toEqual(
+            refused('item_moved', { movedTo: second })
+          );
+        }
+      );
+    });
+
+    test('a gate whose run ends while it is answered is closed', async () => {
+      const runId = await runningRun('ship');
+      const ref = await pauseAtGate(runId, 'first');
+      await withGateMovedDuringAnswer(
+        async () => {
+          await host.store.resumeWorkflowRun(runId);
+          await host.store.completeWorkflowRun(runId, { duration_ms: 1 });
+        },
+        async () => {
+          expect(await call('answer', { ref, choose: ['approve'] })).toEqual(
+            refused('item_closed')
+          );
+        }
+      );
+    });
+
     test('a ref that names nothing is unknown to every operation', async () => {
       const ref = askItemRef('00000000-0000-4000-8000-000000000000');
       expect(await call('get', { ref })).toEqual(refused('unknown_ref'));
@@ -266,17 +341,20 @@ export function runAttentionConformance(
 export async function callAttentionOperation(
   deps: AttentionItemDeps,
   op: AttentionOperationName,
-  input: Record<string, unknown>
+  raw: Record<string, unknown>
 ): Promise<AttentionSurfaceOutcome> {
   const actor = { kind: 'operator' } as const;
+  const via = 'conformance';
+  const run = async <Input, Result, Code extends AttentionRefusalCode>(
+    operation: AttentionOperation<string, Input, Result, Code>
+  ): Promise<AttentionSurfaceOutcome> => {
+    const parsed = parseAttentionInput(operation, raw);
+    if (!parsed.ok) return parsed;
+    const outcome = await operation.run(deps, parsed.input, actor, via);
+    return outcome.ok
+      ? { ok: true, result: outcome.result }
+      : { ok: false, refusal: outcome.refusal };
+  };
   const { get, answer, withdraw } = attentionOperations;
-  const outcome =
-    op === 'get'
-      ? await get.run(deps, get.input.parse(input), actor, 'conformance')
-      : op === 'answer'
-        ? await answer.run(deps, answer.input.parse(input), actor, 'conformance')
-        : await withdraw.run(deps, withdraw.input.parse(input), actor, 'conformance');
-  return outcome.ok
-    ? { ok: true, result: outcome.result }
-    : { ok: false, refusal: outcome.refusal };
+  return op === 'get' ? run(get) : op === 'answer' ? run(answer) : run(withdraw);
 }
