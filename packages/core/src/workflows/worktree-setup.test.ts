@@ -479,3 +479,38 @@ test.each([false, true])(
     }
   }
 );
+
+test.skipIf(process.platform === 'win32')(
+  "setup never holds the host's engine credential, so it reaches no repository through the source",
+  async () => {
+    const keys = ['ARCHON_GIT_CREDENTIAL', GIT_CREDENTIAL_PORT_ENV, 'GITHUB_URL'];
+    const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    delete process.env.GITHUB_URL;
+    const { startGitCredentialSource } = await import('../github-auth/git-credential-source');
+    const getProjectToken = mock(async () => 'ghs_engine-reach');
+    // A CLI or server process in App mode: it serves a source and holds the engine credential.
+    const source = startGitCredentialSource(
+      { getProjectToken },
+      { getWorkflowRun: async () => null, getCodebase: async () => null }
+    );
+    const helper = join(process.env.ARCHON_HOME ?? '', 'bin', 'git-credential-archon');
+    const ask = `printf 'protocol=https\\nhost=github.com\\npath=acme/outside.git\\n\\n' | '${helper}' get`;
+    try {
+      // The host's own git reaches a repository outside any run's project.
+      // Async: the source answers from this process's event loop.
+      const host = Bun.spawn(['sh', '-c', ask], { env: process.env, stdout: 'pipe' });
+      expect(await new Response(host.stdout).text()).toContain('password=ghs_engine-reach');
+      getProjectToken.mockClear();
+
+      await createRunWorktreeSetupExecutor(deps, run, {})(input([`${ask} > setup-answer`]));
+      expect(await readFile(join(root, 'setup-answer'), 'utf8')).not.toContain('password=');
+      expect(getProjectToken).not.toHaveBeenCalled();
+    } finally {
+      source.stop();
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
+  }
+);
