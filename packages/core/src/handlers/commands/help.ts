@@ -64,7 +64,7 @@ ${groupLines('session').join('\n')}
 **Run control**
 Chat does not operate runs or worktrees. Use the CLI, or the run's controls in the Web UI:
 ${runControlLines.join('\n')}
-- \`archon workflow logs <run-id>\` and the rest of \`archon workflow --help\`
+- \`archon workflow logs <run-id>\` and the rest of \`archon --help\`
 
 ### Tips
 - You don't need to select a project first — just describe what you want

@@ -622,7 +622,7 @@ A real run prints a JSON payload only with `--detach`. Without it, `--json` supp
 
 Fresh CLI runs do not create a chat conversation, message history, or title. Execution output stays in stdout and the run's transcript, events, and artifacts. Resuming a run with an existing chat origin keeps recording into that conversation.
 
-A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it, so a start typed in a chat thread can be released by an answer typed in the same thread. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
+A start whose checkout another run holds waits for that run to end, like any other wait above, whether or not the workflow declares a `resource:`. The waiting message names the holding run and its workflow, says how to stop waiting (`archon workflow cancel <id>`), and mentions `--no-wait`; it is sent again if another run takes the checkout meanwhile. While it waits, the `pending` run records what it waits for in `metadata.start_wait` (see [database](/reference/database/)), so `workflow get`, `workflow runs` and the run APIs show it. When the holder is paused, the message also says how to answer it. One exception is refused at once instead, because the wait would block what has to free the checkout: a foreground `archon workflow run` from inside a run's node, when the checkout is held by that run or one of its ancestors, since the start would wait for itself. Use a `workflow:` node, `--detach` (a detached start waits for its caller to end), or a separate worktree. A start from a node waits for any other holder.
 
 #### Where the run executes
 
@@ -933,7 +933,7 @@ whose owner reads `unknown` is never listed. JSON carries `ownerFilter: "unreach
 on two reads; a live process whose endpoint is unresponsive reads the same way, so check before
 `abandon`.
 
-Each run that needs something says what, with the commands that answer it: a gate and its declared decisions (`respond <id> <decision>`) or approve and reject, an attention wait, a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat's `/workflow status` and `/workflow get` and the chat agent's `manage_run` tool print the same lines, with commands spelled for chat; `end-turn` and `logs` exist only in the CLI, so a stall names them as CLI commands everywhere. `workflow get` and the paused print of `workflow run` show the same lines; the paused print pins each gate answer to the pause it showed with `--occurrence`. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause and does not list a gate's declared decisions, which the text reads from the run's metadata.
+Each run that needs something says what, with the commands that answer it: a gate and its declared decisions (`respond <id> <decision>`) or approve and reject, an attention wait, a stall, an operator pause, a provider usage-limit wait, a sub-run it waits on, or a row that needs a look. Chat has no status command. Messages chat posts about a run, such as gate prompts and pause notices, spell their commands as these same `archon workflow` CLI commands on every surface. `workflow get` and the paused print of `workflow run` show the same lines; the paused print pins each gate answer to the pause it showed with `--occurrence`. JSON's `attention` field is the run's `RunAttention` value: it reports no operator pause and does not list a gate's declared decisions, which the text reads from the run's metadata.
 
 Tool-call advisories appear in nonverbose text and in the JSON `attention` field. The run remains `running`; every overdue tool shows its node, provider, sanitized command/title, and elapsed/no-progress duration. The default is 30 minutes without reported progress; see [workflow attention settings](/reference/configuration/#workflow-attention-and-continuation-settings).
 
@@ -1108,7 +1108,7 @@ labels, with an exact `archon workflow respond <run-id> <decision> [text]` comma
 for each choice. JSON exposes these choices in `metadata.approval.decisions`.
 
 Once answered, `metadata.approval` also records the surface the answer came through as
-`answeredVia` (`cli`, `api`, `manage_run`, or a chat platform id such as `slack`) and the
+`answeredVia` (`cli`, `api`, `attention_tool`, or a chat platform id such as `slack`) and the
 time as `answeredAt`. The `approval_received` event carries the same surface as `via`, and
 the `occurrence` it answered.
 A reject that cancels the run leaves no resumable gate context, so on that path the
@@ -2120,7 +2120,7 @@ write is the same as who may answer.
 
 `--json` prints `{ ok, action: "attention_label", runId, occurrence, revision, labels }`.
 HTTP: `POST /api/runs/<run-id>/attention/labels` with `{ occurrence, set?, unset? }`. Chat
-agents use the `manage_run` action `label`.
+has no label action.
 
 ### `workflow respond`
 
@@ -2391,9 +2391,8 @@ Two resumes of the same run cannot both start it. The first one admitted changes
 ### `workflow cancel`
 
 Stop a running workflow, or withdraw a `pending` one before it starts. Every cancel
-surface (this command, `/workflow cancel` in chat, the Web UI's Cancel action,
-`POST /api/workflows/runs/{runId}/cancel`, the Slack Cancel button, and the chat agent's
-`manage_run` tool) does the same thing, decided by the run's status and who owns it:
+surface (this command, the Web UI's Cancel action,
+`POST /api/workflows/runs/{runId}/cancel`, and the Slack Cancel button) does the same thing, decided by the run's status and who owns it:
 
 - **The run is `pending` and no process holds it** (an admitted start, or a detached
   launch, that no process has picked up; for a `workflow:` sub-run, no owner answers for
@@ -2973,7 +2972,7 @@ registration owns a branch: a replacement may publish the same commit after the
 selected registration retires. This refusal also applies with `--force` and with
 separate fetch/push URLs. See [recovering remote branch cleanup](#recovering-remote-branch-cleanup).
 
-These ownership checks also apply to `/worktree remove` and `archon complete`;
+These ownership checks also apply to `archon complete`;
 `--force` never bypasses them.
 
 To explicitly discard a resumable run and attempt removal of the worktree it created, use
@@ -3085,7 +3084,7 @@ modify a worktree or its branch while cleanup runs; a commit after inspection ca
 otherwise lose its checkout and branch reference.
 
 A running, pending, or paused run keeps its environment in both modes, regardless of
-age or merge state. The scheduled sweep and chat `/worktree cleanup` apply the same
+age or merge state. The scheduled sweep applies the same
 run lock. Stale environments with quiet conversations still pass the activity filter;
 the run lock is what keeps them on disk.
 
@@ -3108,7 +3107,7 @@ A **failed** run keeps its environment only until its outcome is settled:
   or one merged PR covers both existing local tips. Manual `--include-closed` also
   accepts a covering closed PR.
 - The stale sweep removes it once the run has been inactive since it failed for longer
-  than the stale window (`[days]` here; `STALE_THRESHOLD_DAYS` for the server and chat).
+  than the stale window (`[days]` here; `STALE_THRESHOLD_DAYS` for the server's scheduled cleanup).
 
 The output names each failed run whose environment it removed, with the reason:
 `merged`, `PR closed` or `stale`. Removal leaves the run's status unchanged. Resuming
@@ -3116,7 +3115,7 @@ it afterwards fails with `the working path from the run no longer exists`; start
 fresh run. To discard a failed run sooner, use `workflow abandon`.
 
 Age alone never removes work that exists nowhere else. The stale sweep, here and in the
-server's scheduled cleanup and chat `/worktree cleanup stale`, keeps any environment whose
+server's scheduled cleanup, keeps any environment whose
 worktree HEAD or branch holds a commit on no remote, whether or not a run owns it. It
 reports a failed run's environment as `failed run <id> has <n> unpushed commit(s)`, and
 any other as `<n> unpushed commit(s); remove it explicitly with archon complete <branch> --force`.
@@ -3317,8 +3316,7 @@ archon complete feature-auth other-branch
 archon complete feature-auth --force  # skip the uncommitted-change, live-run, open-PR and unmerged or unpushed commit checks; ownership checks still apply
 ```
 
-Without `--force`, completion refuses an environment a workflow run can still claim, the
-same live-run lock `/worktree remove` applies: a running, pending or paused run, or a
+Without `--force`, completion refuses an environment a workflow run can still claim: a running, pending or paused run, or a
 failed run that can still be resumed, or a start handed its worktree that still waits.
 Unlike `isolation cleanup`, completion never
 releases a failed run's lock by merge state or age. If that lookup fails, completion

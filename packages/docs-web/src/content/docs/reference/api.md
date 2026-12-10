@@ -425,8 +425,8 @@ If the conversation holds a run of the same workflow it would continue, or sever
 list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
 writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
-runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
-retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
+runs: resume one with `archon workflow resume <id>`, abandon it with `archon workflow abandon <id>`
+(or the run's controls in the Web UI) before retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
 resume, a failed run or one an operator paused, the declaration starts a fresh run and leaves that run
 as it is. A failed run can itself be the target, since it is terminal; a paused one cannot, so declare
 a different terminal run. An accepted fresh supersede records the replaced run ID in
