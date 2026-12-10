@@ -424,14 +424,15 @@ export async function loadPackagedWorkflowsFromDir(
  * Load one pack into a scope's packaged result. Two workflows of the scope's packs with
  * one filename both fail: a scope keys workflows by filename, so either would silently
  * replace the other. A pack-folder source is loaded through this too, so a pack folder
- * and a pack in `.archon/workflows` fail a filename collision the same way.
+ * and a pack in `.archon/workflows` fail a filename collision the same way. Returns the
+ * workflow files the pack loaded, before any collision drops one.
  */
 export async function addPackToScope(
   context: WorkflowParseContext,
   result: DirLoadResult,
   collided: Set<string>,
   pack: { name: string; path: string; source: WorkflowSource; published?: PublishedPackIdentity }
-): Promise<void> {
+): Promise<readonly PackWorkflowFile[]> {
   const loaded = await loadPackWorkflows(
     {
       ...context,
@@ -458,6 +459,7 @@ export async function addPackToScope(
     }
     result.workflows.set(filename, parsed);
   }
+  return loaded.files;
 }
 
 /**

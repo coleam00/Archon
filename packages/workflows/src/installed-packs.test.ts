@@ -822,6 +822,15 @@ describe('a pack folder given as the source', () => {
   const flow = (name: string): string =>
     `name: ${name}\ndescription: d\nnodes:\n  - id: a\n    bash: echo ${name}\n`;
 
+  test('reports a declared entrypoint the pack does not load, as installing would', async () => {
+    const folder = await rawPackFolder('gap-kit', { 'two/workflow.yaml': flow('two') });
+    const live = await discoverFrom(folder);
+    expect(live.workflows.map(entry => entry.workflow.name)).toContain('two');
+    expect(live.errors).toContainEqual(
+      expect.objectContaining({ filename: 'one/workflow.yaml', errorType: 'validation_error' })
+    );
+  });
+
   test('two workflow files with one filename fail live as they fail from the capture', async () => {
     const folder = await rawPackFolder('twin-kit', {
       'one/workflow.yaml': flow('one'),

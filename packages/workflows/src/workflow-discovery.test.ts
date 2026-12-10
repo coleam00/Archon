@@ -1130,9 +1130,10 @@ nodes:
     it('does NOT descend past a pack group folder', async () => {
       const nestedDir = join(homeDir, 'workflows', 'a', 'b', 'c', 'd');
       await mkdir(nestedDir, { recursive: true });
+      // A workflow folder `d` in every respect but its depth: pack `a`, group `b`, then `c`.
       await writeFile(
-        join(nestedDir, 'too-deep.yaml'),
-        'name: too-deep\ndescription: Nested too deep\nnodes:\n  - id: n\n    command: c\n'
+        join(nestedDir, 'd.yaml'),
+        'name: too-deep\ndescription: Nested too deep\nnodes:\n  - id: n\n    bash: echo deep\n'
       );
 
       const result = await discoverWorkflows(testDir, { loadDefaults: false });
