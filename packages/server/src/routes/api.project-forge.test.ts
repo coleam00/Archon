@@ -817,7 +817,6 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
         githubApp: {
           resolveInstallationToken: async () => INSTALLATION,
           installCliShim: () => shim,
-          folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => false,

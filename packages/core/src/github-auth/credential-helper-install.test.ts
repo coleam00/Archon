@@ -10,12 +10,20 @@ import { cp, mkdtemp, readFile, writeFile, mkdir, stat, open } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
+import { parseGitHubHost } from '@archon/git';
 import { skipCompiledBinaryTests, trackTempRoots } from '@archon/paths/test-utils';
 import {
   archonCredentialHelperEnv,
   credentialHelperCommand,
 } from '@archon/git/credential-helper-env';
+import {
+  formatGitCredential,
+  hashGitCredentialSecret,
+  newGitCredential,
+} from '@archon/workflows/run-git-credential-binding';
 import { installCredentialHelper } from './credential-helper-install';
+import { OutsideTokenReachError } from './errors';
+import { createGitCredentialHandler } from './git-credential-source';
 import { credentialHelperScript } from './credential-helper-script';
 
 const trackTempRoot = trackTempRoots();
@@ -682,6 +690,75 @@ describe('installCredentialHelper', () => {
         await operator.exited;
         expect(await Bun.file(askpassMarker).exists()).toBe(true);
       } finally {
+        github.stop(true);
+      }
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    "a repository outside the run's token reach stops git with the tokenRepositories remedy",
+    async () => {
+      const result = await installCredentialHelper('/tmp/some-worktree');
+      if (result.kind !== 'installed') throw result.error;
+      const github = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: () =>
+          new Response('auth', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="p"' } }),
+      });
+      const githubUrl = `http://127.0.0.1:${github.port}`;
+      const host = parseGitHubHost(githubUrl);
+      if (!host) throw new Error('bad fixture host');
+      const run = newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b');
+      // The real handler, for a running folder run whose reach does not cover the repository.
+      const source = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: createGitCredentialHandler({
+          getProjectToken: async (_project, requested) => {
+            throw new OutsideTokenReachError(
+              '_folder/services',
+              `${requested.owner}/${requested.repo}`
+            );
+          },
+          github: host,
+          readRun: async () => ({
+            status: 'running',
+            metadata: { git_credential_sha256: hashGitCredentialSecret(run.secret) },
+            project: { kind: 'folder', slug: 'services' },
+          }),
+          engineCredentialHash: hashGitCredentialSecret('a'.repeat(64)),
+        }),
+      });
+      try {
+        const home = join(archonHome, 'home');
+        await mkdir(home);
+        const env: NodeJS.ProcessEnv = {
+          PATH: process.env.PATH,
+          HOME: home,
+          XDG_CONFIG_HOME: join(home, '.config'),
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_TERMINAL_PROMPT: '0',
+          GITHUB_URL: githubUrl,
+          [GIT_CREDENTIAL_PORT_ENV]: String(source.port),
+          ARCHON_GIT_CREDENTIAL: formatGitCredential(run),
+        };
+        const child = Bun.spawn(['git', 'ls-remote', `${githubUrl}/acme/api.git`], {
+          env: { ...env, ...archonCredentialHelperEnv(result.helperPath, env) },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+        const [exitCode, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stderr).text(),
+        ]);
+        expect(exitCode).not.toBe(0);
+        expect(stderr).toContain(
+          'git-credential-archon: acme/api is outside the token reach of _folder/services; ' +
+            'list it under githubApp.tokenRepositories for _folder/services in ~/.archon/config.yaml'
+        );
+      } finally {
+        source.stop(true);
         github.stop(true);
       }
     }

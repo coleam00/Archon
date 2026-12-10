@@ -94,7 +94,7 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
-import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
+import { tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
@@ -591,11 +591,6 @@ export function createWorkflowDeps(
           resolveInstallationToken: (owner, repo): Promise<string> =>
             provider.getInstallationToken(owner, repo),
           installCliShim: installGitHubCliShim,
-          folderHasTokenReach: async (slug): Promise<boolean> =>
-            tokenReachFor(
-              (await loadGlobalConfig()).githubApp,
-              tokenProjectKey({ kind: 'folder', slug })
-            ).length > 0,
           installCredentialHelper: installCredentialHelperScript,
         }
       : undefined,

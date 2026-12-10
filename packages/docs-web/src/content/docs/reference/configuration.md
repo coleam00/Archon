@@ -136,8 +136,8 @@ streaming:
 #     acme/factory: [acme/widgets, acme/docs]
 #     acme/tools: [acme/*, partner/api]
 #     _folder/services: [acme/api]   # a folder project reaches only its list
-# A run of a listed folder project reaches GitHub over git only through Archon, for its
-# list: its commands clear your own keychain or `gh auth git-credential` login for GitHub
+# A run of a folder project, listed or not, reaches GitHub over git only through Archon,
+# for its list: its commands clear your own keychain or `gh auth git-credential` login for GitHub
 # URLs (nothing is written to disk; other hosts are untouched) and get no GH_TOKEN.
 
 # Server-wide conversation admission

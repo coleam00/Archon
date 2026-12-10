@@ -44,7 +44,6 @@ describe('gh shim activation', () => {
       githubApp: {
         resolveInstallationToken: mock(async () => 'ghs_dispatch'),
         installCliShim: mock(() => '/archon/bin/gh-shim'),
-        folderHasTokenReach: async () => false,
         installCredentialHelper: () => '/archon/bin/git-credential-archon',
       },
       isPerUserGitHubEnabled: () => perUser !== undefined,
@@ -206,6 +205,24 @@ describe('gh shim activation', () => {
       const refused = (await resolve(deps, 'refuse')).envVars?.GIT_CONFIG_PARAMETERS;
       expect(refused).toStartWith("'user.name=Project' ");
       expect(refused).toEqual(archonHelper);
+      expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+    });
+
+    it('a folder project is always selected: even when inheriting it gets Archon’s helper', async () => {
+      const deps = {
+        ...githubDeps(),
+        store: {
+          getCodebase: mock(async () => ({
+            id: 'codebase-1',
+            name: 'services',
+            repository_url: null,
+            default_cwd: '/tmp/services',
+            kind: 'folder' as const,
+          })),
+        },
+      };
+      for (const mode of modes)
+        expect((await resolve(deps, mode)).envVars?.GIT_CONFIG_PARAMETERS).toEqual(archonHelper);
       expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
     });
 

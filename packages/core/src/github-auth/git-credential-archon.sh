@@ -20,7 +20,8 @@
 # itself. Sends ARCHON_GIT_CREDENTIAL, which the source checks before it answers (see
 # run-git-credential-binding.ts). On any failure (malformed request, refused host,
 # source unreachable, empty response) the script exits 0 with a one-line stderr
-# diagnostic. Registered by the chain the engine writes for App-mode git, it is called with
+# diagnostic; a repository outside the run's token reach gets the remedy instead.
+# Registered by the chain the engine writes for App-mode git, it is called with
 # `--stop-on-failure` before git's action and then also prints `quit=1`, so git stops there
 # instead of asking a later helper, an askpass program or the terminal, any of which would
 # answer as the operator. The plain registration in a checkout's own git config has no such
@@ -103,15 +104,25 @@ esac
 
 # Bound curl's wait without forwarding server or transport text into diagnostics. The body
 # goes through stdin from the printf builtin, so the credential is in no process argument.
-# A curl failure is the status that matters, not printf's.
+# A curl failure is the status that matters, not printf's. No -f: a refusal's body is read
+# below, and any answer without a token fails there.
 resp=$(printf '{"protocol":"%s","host":"%s","path":"%s","credential":"%s"}' \
   "$protocol" "$host" "$path" "$credential" |
-  curl -fsS --connect-timeout 2 --max-time 5 -X POST \
+  curl -sS --connect-timeout 2 --max-time 5 -X POST \
     -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
 curl_status=$?
 if [ "$curl_status" -ne 0 ]; then
   fail "curl to $url failed (exit $curl_status)"
 fi
+
+# The one refusal with a remedy: the repository is outside the run's project's token reach.
+# The source names the project's tokenRepositories key; only key characters pass through.
+case "$resp" in
+  *'"refused":"outside_reach"'*)
+    project=$(printf '%s' "$resp" | sed -n 's/.*"project":"\([a-zA-Z0-9_./-]*\)".*/\1/p')
+    fail "${path%.git} is outside the token reach of ${project:-this project}; list it under githubApp.tokenRepositories for ${project:-the project} in ~/.archon/config.yaml"
+    ;;
+esac
 
 # Minimal JSON extract: only `{"token":"..."}` is supported. If the response
 # shape grows we should switch to a small Node/Bun script.

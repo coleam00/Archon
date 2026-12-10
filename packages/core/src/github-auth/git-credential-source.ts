@@ -109,7 +109,12 @@ async function credentialProject(
 }
 
 /** Answer 403, logging who asked for what and why; never the credential. */
-function refuse(reason: string, requested: GitHubRepository, holder: string | undefined): Response {
+function refuse(
+  reason: string,
+  requested: GitHubRepository,
+  holder: string | undefined,
+  outsideReach?: { project: string }
+): Response {
   // Only a holder Archon could have issued is logged: anything else may be a mistyped secret.
   const named =
     holder === ENGINE_GIT_CREDENTIAL_HOLDER || (holder && RUN_ID_PATTERN.test(holder))
@@ -119,7 +124,12 @@ function refuse(reason: string, requested: GitHubRepository, holder: string | un
     { reason, holder: named, requested: `${requested.owner}/${requested.repo}` },
     'git_credential.refused'
   );
-  return Response.json({ error: 'credential refused' }, { status: 403 });
+  return Response.json(
+    outsideReach
+      ? { error: 'credential refused', refused: 'outside_reach', project: outsideReach.project }
+      : { error: 'credential refused' },
+    { status: 403 }
+  );
 }
 
 /** The source's request handler: `POST /git-credential`, anything else 404. */
@@ -151,8 +161,11 @@ export function createGitCredentialHandler(
       try {
         return Response.json({ token: await deps.getProjectToken(holder.project, requested) });
       } catch (err) {
-        if (err instanceof OutsideTokenReachError)
-          return refuse('outside_reach', requested, credential?.holder);
+        if (err instanceof OutsideTokenReachError) {
+          // The caller holds a credential of this project, so naming its key tells it nothing
+          // new; the helper turns it into the remedy (list the repository under that key).
+          return refuse('outside_reach', requested, credential?.holder, { project: err.project });
+        }
         throw err;
       }
     } catch (err) {

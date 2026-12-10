@@ -515,7 +515,6 @@ function appInstallations(provider = appProvider()) {
     resolveInstallationToken: (owner: string, repo: string) =>
       provider.getInstallationToken(owner, repo),
     installCliShim: () => binDir,
-    folderHasTokenReach: async () => false,
     installCredentialHelper: installCredentialHelperScript,
   };
 }

@@ -95,7 +95,7 @@ type WorkflowGithubCodebase =
 
 /**
  * What an App-mode env gets for the GitHub host when the resolver selects no helper chain
- * (no App installation for the project, a folder without token reach, or no codebase record):
+ * (no App installation for the project, or no codebase record):
  * `'inherit'` keeps the process's own helpers, as a run's nodes and the engine's own reads do;
  * `'refuse'` gets Archon's helper as the only one, which quits git with its reason, so no
  * inherited helper, askpass program or terminal answers as the operator. `'refuse'` is for a
@@ -130,13 +130,7 @@ export async function resolveWorkflowGithubEnvironment(
       ? resolveGithubCliShimEnv(installation, environment.envVars?.PATH)
       : {};
   const helper = botIdentity
-    ? await archonHelperEnv(
-        deps,
-        record,
-        installation,
-        environment.envVars,
-        options.unselectedGitHubGit
-      )
+    ? archonHelperEnv(deps, record, installation, environment.envVars, options.unselectedGitHubGit)
     : {};
   return {
     ...environment,
@@ -154,38 +148,30 @@ export async function resolveWorkflowGithubEnvironment(
 
 /**
  * Make git ask Archon's credential helper, and no other, for the GitHub host: for a
- * repository project with an App installation, and for a folder project the install config
- * gives a token reach. Any other project gets nothing when the caller inherits, and the same
- * helper, which then refuses, when it refuses (see {@link UnselectedGitHubGit}). Clearing the inherited
- * helpers matters for a repository too, although its checkout registers Archon's helper:
- * after a push git calls `store` on every helper in the list, so a system or user helper
- * (the macOS keychain, `gh auth git-credential`) would keep the run's installation token
- * where any process of the user can read it.
+ * repository project with an App installation, and for every folder project. A folder has no
+ * remote of its own, so the source enforces its reach: a repository its `tokenRepositories`
+ * entry does not list is refused with that remedy, never passed to the operator's helpers.
+ * Any other project gets nothing when the caller inherits, and the same helper, which then
+ * refuses, when it refuses (see {@link UnselectedGitHubGit}). Clearing the inherited helpers
+ * matters for a repository too, although its checkout registers Archon's helper: after a
+ * push git calls `store` on every helper in the list, so a system or user helper (the macOS
+ * keychain, `gh auth git-credential`) would keep the run's installation token where any
+ * process of the user can read it.
  */
-async function archonHelperEnv(
+function archonHelperEnv(
   deps: WorkflowGithubDeps,
   record: Exclude<WorkflowGithubCodebase, string> | undefined,
   installation: AppInstallation | undefined,
   envVars: Record<string, string> | undefined,
   unselected: UnselectedGitHubGit
-): Promise<Record<string, string>> {
+): Record<string, string> {
   const app = deps.githubApp;
   if (!app) return {};
-  const archonHelper = () =>
-    archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
   const selected =
     installation !== undefined ||
-    (record !== undefined && (await folderWithTokenReach(app, record)));
-  if (selected || unselected === 'refuse') return archonHelper();
-  return {};
-}
-
-async function folderWithTokenReach(
-  app: GithubApp,
-  record: Exclude<WorkflowGithubCodebase, string>
-): Promise<boolean> {
-  const project = githubAppProject(record);
-  return project?.kind === 'folder' && (await app.folderHasTokenReach(project.slug));
+    (record !== undefined && githubAppProject(record)?.kind === 'folder');
+  if (!selected && unselected === 'inherit') return {};
+  return archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
 }
 
 interface AppInstallation {

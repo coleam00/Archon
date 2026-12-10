@@ -43,7 +43,10 @@ function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = 
   const getProjectToken = mock(
     async (project: GitHubTokenProject, requested: { owner: string; repo: string }) => {
       const name = project.kind === 'folder' ? project.slug : project.repo;
-      if (requested.repo === 'outside') throw new OutsideTokenReachError(name, 'acme/outside');
+      if (requested.repo === 'outside') {
+        const key = project.kind === 'folder' ? `_folder/${project.slug}` : 'acme/factory';
+        throw new OutsideTokenReachError(key, 'acme/outside');
+      }
       return `ghs_${name}_${requested.repo}`;
     }
   );
@@ -122,6 +125,18 @@ describe('git credential source', () => {
     expect((await ask(request('acme/outside', formatGitCredential(run)))).status).toBe(403);
   });
 
+  test('an outside-reach refusal names the project whose list would admit the repository', async () => {
+    const folder = { kind: 'folder' as const, slug: 'services' };
+    const { ask } = serve(undefined, { ...runRow('running'), project: folder });
+    const refused = await ask(request('acme/outside', formatGitCredential(run)));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({
+      error: 'credential refused',
+      refused: 'outside_reach',
+      project: '_folder/services',
+    });
+  });
+
   test("a folder run's credential reaches the repositories its project lists", async () => {
     const folder = { kind: 'folder' as const, slug: 'services' };
     const { ask } = serve(undefined, { ...runRow('running'), project: folder });
@@ -156,6 +171,10 @@ describe('git credential source', () => {
     try {
       const answered = await handle(post(request('acme/api', formatGitCredential(run))));
       expect(answered.status).toBe(403);
+      expect(await answered.json()).toMatchObject({
+        refused: 'outside_reach',
+        project: '_folder/services',
+      });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
@@ -189,6 +208,8 @@ describe('git credential source', () => {
     const { ask, getProjectToken } = serve(undefined, row);
     const refused = await ask(request('acme/factory', credential));
     expect(refused.status).toBe(403);
+    // Only an outside-reach refusal says why: the others name nothing a caller could use.
+    expect(await refused.json()).toEqual({ error: 'credential refused' });
     expect(getProjectToken).not.toHaveBeenCalled();
   });
 

@@ -399,7 +399,6 @@ for (const scenario of [
         githubApp: {
           resolveInstallationToken: async () => 'bot-setup-credential',
           installCliShim: () => '/archon/bin/gh-shim',
-          folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => scenario.perUser,
@@ -582,7 +581,6 @@ async function appModeSetup({
     githubApp: {
       resolveInstallationToken: async () => 'ghs_setup-start',
       installCliShim: installGitHubCliShim,
-      folderHasTokenReach: async () => false,
       installCredentialHelper: installCredentialHelperScript,
     },
   };
@@ -712,7 +710,7 @@ test.skipIf(process.platform === 'win32')(
     try {
       for (const project of [
         { kind: 'repo' as const, repository_url: 'https://gitlab.com/acme/project' },
-        // A folder project with no token reach (`folderHasTokenReach` is false).
+        // A folder project: always App-selected, but setup holds no run credential.
         { kind: 'folder' as const, repository_url: null },
       ]) {
         await writeFile(join(root, 'fill-errors'), '');

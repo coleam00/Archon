@@ -32,9 +32,8 @@ import * as forgeAccess from './run-forge-access';
 beforeEach(resetExecutorMocks);
 
 const asUser = { conversationId: 'db-c1', userId: 'u-1' };
-/** The App's folder-project half, for runs of repository projects. */
+/** The App's helper install, for runs of repository projects. */
 const repositoryOnlyApp = {
-  folderHasTokenReach: async (): Promise<boolean> => false,
   installCredentialHelper: (): string => '/archon/bin/git-credential-archon',
 };
 /** A delivery of `env` to the Claude provider. */
@@ -309,8 +308,7 @@ describe('GitHub credentials', () => {
       default_cwd: '/tmp/services',
       kind: 'folder' as const,
     }));
-    const folderRun = async (reach: boolean, deps: Partial<WorkflowDeps> = {}) => {
-      const folderHasTokenReach = mock(async (_slug: string) => reach);
+    const folderRun = async (deps: Partial<WorkflowDeps> = {}) => {
       const resolveInstallationToken = mock(async () => 'bot-token');
       await startWorkflow({
         deps: {
@@ -318,7 +316,6 @@ describe('GitHub credentials', () => {
           githubApp: {
             resolveInstallationToken,
             installCliShim: () => '/archon/bin/gh-shim',
-            folderHasTokenReach,
             installCredentialHelper: () => '/archon/bin/git-credential-archon',
           },
           ...deps,
@@ -326,12 +323,12 @@ describe('GitHub credentials', () => {
         origin: asUser,
         options: { codebaseId: 'codebase-1' },
       });
-      return { envVars: dagCall()?.config.envVars, folderHasTokenReach, resolveInstallationToken };
+      return { envVars: dagCall()?.config.envVars, resolveInstallationToken };
     };
 
-    it('with a token reach, gets Archon’s git helper and its credential, and no GH_TOKEN', async () => {
-      const { envVars, folderHasTokenReach, resolveInstallationToken } = await folderRun(true);
-      expect(folderHasTokenReach).toHaveBeenCalledWith('services');
+    // With or without a tokenRepositories entry: the source, not the env, enforces its reach.
+    it('gets Archon’s git helper and its credential, and no GH_TOKEN', async () => {
+      const { envVars, resolveInstallationToken } = await folderRun();
       expect(resolveInstallationToken).not.toHaveBeenCalled();
       expect(envVars).not.toHaveProperty('GH_TOKEN');
       expect(envVars?.ARCHON_GIT_CREDENTIAL).toStartWith(`${makeRun().id}.`);
@@ -341,13 +338,8 @@ describe('GitHub credentials', () => {
       expect(dagCall()?.config.protectedEnvKeys).toContain('GIT_CONFIG_PARAMETERS');
     });
 
-    it('without a token reach, gets no helper', async () => {
-      const { envVars } = await folderRun(false);
-      expect(envVars).not.toHaveProperty('GIT_CONFIG_PARAMETERS');
-    });
-
     it("leaves a per-user run's GitHub identity to its user", async () => {
-      const { envVars } = await folderRun(true, {
+      const { envVars } = await folderRun({
         isPerUserGitHubEnabled: () => true,
         getUserGithubToken: mock(async () => 'user-token'),
       });
