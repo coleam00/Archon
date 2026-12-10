@@ -222,8 +222,6 @@ export async function forgeCommand(
     const runId = env.WORKFLOW_ID;
     if (runId) {
       const recorded = await recordRunFacts(runId, result, context);
-      if (context.attempt.limitWaitInterrupted)
-        await announceLimitWaitEnded(result.audit.operation, runId, context);
       if (recorded.itemRecord) response = { ...response, itemRecord: recorded.itemRecord };
       for (const line of recorded.stderr) process.stderr.write(`${line}\n`);
       if (recorded.failed) {
@@ -413,6 +411,9 @@ async function recordRunFacts(
       `Forge operation ${context.operationId} completed but its run audit could not be persisted.`
     );
   }
+  // After the refusal's record, so the run's latest notice no longer promises a resend.
+  if (context.attempt.limitWaitInterrupted)
+    await announceLimitWaitEnded(audit.operation, runId, context);
   if (response.ok && response.result.op === 'pr.create') {
     await recordRunChangeFact(runId, response.result.value.pr.url, context, record);
     return record;

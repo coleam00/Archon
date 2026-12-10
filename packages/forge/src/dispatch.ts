@@ -181,16 +181,9 @@ interface DispatchOptions {
   sleep?: (ms: number) => Promise<unknown>;
   /** The clock the rate-limit wait reads; tests replace it, as they do `sleep`. */
   now?: () => number;
-  /**
-   * How the host waits out a rate limit before the resend. By default it sleeps the whole
-   * wait. A caller that can be stopped mid-wait answers `interrupted`, and the call's
-   * answer is then the refusal, not resent.
-   */
+  /** How the host waits out a rate limit; `interrupted` answers the refusal, unsent again. */
   waitForLimit?: (ms: number) => Promise<LimitWaitEnd>;
-  /**
-   * The longest rate-limit wait the caller can host, 65 minutes by default. A longer wait
-   * is not taken: the call answers with the refusal at once.
-   */
+  /** The longest rate-limit wait the caller can host (65 min by default); longer answers at once. */
   limitWaitCapMs?: number;
   /**
    * Given only by a run-owned caller. Its presence turns the rate-limit wait on. It
