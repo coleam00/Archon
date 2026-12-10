@@ -447,6 +447,7 @@ describe('CLI help output', () => {
       'checks.commit': [
         { repo, at: { kind: 'revision', revision: '<revision>' } },
         { repo, at: { kind: 'default_branch' } },
+        { repo, at: { kind: 'branch', name: '<name>' } },
       ],
       check: [
         { operations: ['<operations>'], host: '<host>' },
@@ -510,12 +511,12 @@ Commands:
   project config <id|name>   Show a project's merged config with secrets removed (env key names only)
   trigger <fire|drain|list|inspect|withdraw|recover-preparation|schedule>
                              Start configured workflows and inspect durable resource admission
-  hold <set|lift>            Hold all new runs on this install, or lift the hold and start what it kept;
-                             running runs continue
+  hold <set|allow|lift|list> Hold new runs on the install, a --project or an --item, allow one through a broader
+                             hold, or lift either and start what it kept; running runs continue
   pack graph <pack>          Show a pack's stages, their outcomes and the run-ended arrows between them,
                              each active in this install or declared and inactive (--json for the read)
   pack bindings <pack>       Write a pack's recommended trigger bindings as files for one repository;
-                             registers and schedules nothing. Needs --repo; prints each default it uses
+                             with --apply, also register its run-ended and asks-settled set. Needs --repo; prints each default it uses
   chat <message>             Send a message to the orchestrator
   setup [--scope <home|project>] Interactive setup wizard for credentials and config
   workflow list [name] [--full] [--json]
@@ -696,7 +697,7 @@ Options:
   --detach                   Run 'workflow run'/'approve'/'reject'/'respond'/'resume' in a detached background child (resume returns after acceptance, before completion)
   --no-wait                  For 'workflow run': refuse instead of waiting, naming the holding run when another run
                              holds the checkout or another run of the workflow on the same --item is not terminal,
-                             the resource when the workflow's resource is full, or who set the install hold while it is set
+                             the resource when the workflow's resource is full, or the holds that keep the start
   --lost                     For 'workflow status': show only active runs reported unreachable: their recorded owner on this host does not answer
   --all                      For 'workflow status/runs': list across all projects (ignore cwd scope)
   --status <status>          For 'workflow runs': filter to one status (running, completed, failed, ...)
@@ -765,20 +766,6 @@ Examples:
     expect(`${renderHelp()}\n`).toBe(EXPECTED_GLOBAL_HELP);
   });
 
-  it.each([
-    ['plugin', '<owner/repo[/path][@tag]>'],
-    ['skill', '[path]'],
-  ])('retains scoped help for the %s alias without advertising it globally', (command, args) => {
-    const result = spawnSync(process.execPath, [CLI_ENTRY, command, 'install', '--help'], {
-      encoding: 'utf8',
-      env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(`${command} install ${args}`);
-    expect(result.stdout).toContain(`Deprecated alias for archon ${command} add`);
-    expect(renderHelp()).not.toContain(`${command} install`);
-  });
-
   it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', () => {
     for (const argv of [
       ['workflow', 'run'],
@@ -820,18 +807,25 @@ it('provider and plugin add help exposes the supported commands and plugin examp
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 
-it('every supported attachment verb has scoped help, with aliases scoped only', () => {
+it('every supported attachment verb has scoped and global help', () => {
   const global = renderHelp();
   for (const [command, verbs] of Object.entries(attachmentCommands)) {
     for (const [verb, entry] of Object.entries(verbs)) {
       const spec = `${command} ${verb} ${entry.args}`.trimEnd();
       expect(renderHelp(command, verb)).toContain(spec);
-      if ('scopedOnly' in entry) {
-        expect(global).not.toContain(spec);
-      } else {
-        expect(global).toContain(spec);
-      }
+      expect(global).toContain(spec);
     }
+  }
+});
+
+it('no help advertises the removed plugin and skill install verbs', () => {
+  for (const help of [
+    renderHelp(),
+    renderHelp('plugin', 'install'),
+    renderHelp('skill', 'install'),
+  ]) {
+    expect(help).not.toContain('plugin install');
+    expect(help).not.toContain('skill install');
   }
 });
 

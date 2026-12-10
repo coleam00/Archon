@@ -572,7 +572,7 @@ export async function watchAttentionQueue(
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
    * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
-   * stop and failed observing run (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
+   * stop and failed run that stopped no item (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
    * of stopped items the read listed.
    */
   const reconcileItemsWithoutRun = async (scope?: AttentionScope): Promise<number> => {

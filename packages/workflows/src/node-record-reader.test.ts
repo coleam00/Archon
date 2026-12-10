@@ -269,7 +269,20 @@ describe('limitFailureProvider', () => {
     ).toBeUndefined();
   });
 
-  it('names no provider for an aggregate, even when another record holds an equal limit', () => {
+  it('names the provider a loop group recorded for the body failure it forwarded', () => {
+    const events = new Map([
+      [
+        'run',
+        [
+          failed('refine.work', { provider: 'codex', provider_failure: quota }),
+          failed('refine', { failure_provider: 'codex', provider_failure: quota }),
+        ],
+      ],
+    ]);
+    expect(limitFailureProvider(events, 'run', 'refine')).toBe('codex');
+  });
+
+  it('names no provider for a fan-out, even when another record holds an equal limit', () => {
     const events = new Map([
       [
         'run',

@@ -10,7 +10,7 @@ import { join } from 'path';
 import {
   execFileAsync,
   ConfiguredBaseBranchNotFoundError,
-  getDefaultRemote,
+  chooseRemote,
   getGitCheckoutIdentity,
   mkdirAsync,
   recordUntrackedCopies,
@@ -49,9 +49,9 @@ import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
   GIT_OPERATION_TIMEOUT_MS,
-  directoryExists,
   getForkReviewBranch,
   getLog,
+  pathExists,
   setupLockReasonFor,
 } from './shared';
 
@@ -89,7 +89,7 @@ export async function createWorktreeEnvironment(
     request.configRoot ?? request.canonicalRepoPath,
     loadConfig
   );
-  validateWorktreeConfig(repoConfig);
+  validateWorktreeConfig(repoConfig, request.canonicalRepoPath);
   // Here, not in validateWorktreeConfig: core's global config load calls that,
   // and a Windows refusal there would stop every config load.
   assertLinkFilesSupported(repoConfig?.linkFiles);
@@ -187,10 +187,10 @@ async function createWorktree(
   setupExecutor?: WorktreeSetupExecutor
 ): Promise<WorktreeCreationResult> {
   const repoPath = request.canonicalRepoPath;
-  if (await directoryExists(worktreePath)) {
+  if (await pathExists(worktreePath)) {
     throw new IsolationFailure(
       'path_exists',
-      `Cannot create worktree at ${worktreePath}: a pre-existing directory occupies this path. ` +
+      `Cannot create worktree at ${worktreePath}: something already occupies this path (a directory, file or link). ` +
         'It is not a worktree Archon created, so Archon leaves it intact; remove or move it, then retry.'
     );
   }
@@ -450,7 +450,7 @@ export type WorktreeStart = { kind: 'remote'; name: string } | { kind: 'none'; b
  * replace the base at run start, needs a remote.
  *
  * Remote resolution: explicit config (worktree.remote) > auto-detect via
- * getDefaultRemote() > none when the repository has no remote > actionable
+ * chooseRemote() > none when the repository has no remote > actionable
  * error when several remotes leave the choice ambiguous.
  */
 export async function checkWorktreeStart(
@@ -481,29 +481,20 @@ async function resolveRemote(
     return { kind: 'remote', name: configured };
   }
 
-  const detected = await getDefaultRemote(repoPath);
-  if (detected) {
-    if (detected !== 'origin') {
-      // Non-standard remote picked up automatically — log at info so the
-      // choice is visible when debugging fetch/push behavior.
-      getLog().info({ repoPath, remote: detected }, 'worktree.remote_auto_detected');
-    }
-    return { kind: 'remote', name: detected };
+  const choice = await chooseRemote(repoPath);
+  if (choice.kind === 'ambiguous') {
+    throw new Error(
+      `Cannot determine git remote for ${repoPath}: no 'origin' remote found and ` +
+        `multiple remotes exist (${choice.remotes.join(', ')}). ` +
+        'Set worktree.remote in .archon/config.yaml to specify which remote to use.'
+    );
   }
-
-  // getDefaultRemote returns null for both no remote and several non-origin remotes.
-  const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
-  const remoteNames = stdout
-    .split(/\r?\n/)
-    .map(remote => remote.trim())
-    .filter(remote => remote.length > 0);
-  if (remoteNames.length === 0) return { kind: 'none' };
-
-  throw new Error(
-    `Cannot determine git remote for ${repoPath}: no 'origin' remote found and ` +
-      `multiple remotes exist (${remoteNames.join(', ')}). ` +
-      'Set worktree.remote in .archon/config.yaml to specify which remote to use.'
-  );
+  if (choice.kind === 'remote' && choice.name !== 'origin') {
+    // Non-standard remote picked up automatically — log at info so the
+    // choice is visible when debugging fetch/push behavior.
+    getLog().info({ repoPath, remote: choice.name }, 'worktree.remote_auto_detected');
+  }
+  return choice;
 }
 
 /**

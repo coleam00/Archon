@@ -1,6 +1,7 @@
 import { existsSync } from 'fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { pool, type ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, IGitHubAppAuthProvider } from '@archon/core';
+import { resolveGitHubHost } from '@archon/git';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
@@ -12,7 +13,15 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
-import { registerGitCredentialRoute } from './git-credential-route';
+import {
+  type GitCredentialRun,
+  publishEngineGitCredential,
+  registerGitCredentialRoute,
+} from './git-credential-route';
+import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
+import { installCredentialHelperScript } from '@archon/core/github-auth/credential-helper-install';
+import { getCodebase } from '@archon/core/db/codebases';
+import { githubAppProject } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -27,6 +36,8 @@ export interface ServerRouteDeps {
     tracker: ItemTracker | undefined;
   };
   adapters: PlatformAdapters;
+  /** Present whenever GitHub App credentials are configured, webhooks or not. */
+  githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
   requestResourceStartDrain: () => void;
   webDistPath: string | undefined;
@@ -52,7 +63,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.lockManager,
     deps.activePlatforms,
     deps.attention,
-    { githubAppAuth: adapters.githubAppAuthProvider ?? undefined },
+    { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
     deps.webhookSources?.observing
   );
@@ -66,11 +77,19 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     registerWebhookSourceRoutes(app, deps.webhookSources, deps.requestResourceStartDrain);
     getLog().info('webhook_sources_registered');
   }
-  if (adapters.github?.getAuthMode() === 'app') {
-    registerGitCredentialRoute(app, adapters.github);
+  if (deps.githubAppAuthProvider) {
+    // Archon's own git asks this helper for the GitHub host (`engineGitEnv`).
+    installCredentialHelperScript();
+    registerGitCredentialRoute(
+      app,
+      {
+        host: resolveGitHubHost(),
+        tokens: deps.githubAppAuthProvider,
+        readRun: readGitCredentialRun,
+      },
+      publishEngineGitCredential()
+    );
   }
-
-  registerHealthRoutes(app, deps.lockManager);
 
   // Serve web UI static files in production
   if (process.env.NODE_ENV === 'production' || !process.env.WEB_UI_DEV) {
@@ -128,23 +147,23 @@ function mountWebAuth(app: OpenAPIHono): void {
   }
 }
 
-function registerHealthRoutes(app: OpenAPIHono, lockManager: ConversationLockManager): void {
-  app.get('/health', c => {
-    return c.json({ status: 'ok' });
-  });
-
-  app.get('/health/db', async c => {
+/** A run as the git credential endpoint checks it: its status, metadata and GitHub project. */
+async function readGitCredentialRun(runId: string): Promise<GitCredentialRun | null> {
+  const run = await getWorkflowRun(runId);
+  if (!run) return null;
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  let project: GitCredentialRun['project'] = null;
+  if (codebase) {
     try {
-      await pool.query('SELECT 1');
-      return c.json({ status: 'ok', database: 'connected' });
-    } catch (error) {
-      getLog().error({ err: error }, 'health_check_db_failed');
-      return c.json({ status: 'error', database: 'disconnected' }, 500);
+      project = githubAppProject(codebase);
+    } catch (err) {
+      // The remote is on the GitHub host but names no owner/repo, so the run has no project
+      // to reach. The error never carries the remote, which may embed a credential.
+      getLog().warn(
+        { err, runId, codebaseId: codebase.id },
+        'internal.git_credential_project_unreadable'
+      );
     }
-  });
-
-  app.get('/health/concurrency', c => {
-    const { active, queuedTotal, maxConcurrent } = lockManager.getStats();
-    return c.json({ status: 'ok', active, queuedTotal, maxConcurrent });
-  });
+  }
+  return { status: run.status, metadata: run.metadata, project };
 }

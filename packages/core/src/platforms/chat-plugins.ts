@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import type { ChatPluginDescriptor } from '@archon/chat-contract';
-import { isChatReceipt } from '@archon/plugin-manifest';
+import { isChatReceipt, pluginExecutableFile } from '@archon/plugin-manifest';
 import { loadRuntimeReceipts } from '../utils/plugin-receipts';
 import type { PlatformPolicy } from './types';
 
@@ -25,7 +25,7 @@ export async function loadChatPlugins(pluginsDir: string): Promise<InstalledChat
   const ids = new Set<string>();
   return (await loadRuntimeReceipts(pluginsDir)).filter(isChatReceipt).flatMap(receipt => {
     const { id: receiptId, descriptor, files, manifest } = receipt;
-    const executable = manifest.executable + (process.platform === 'win32' ? '.exe' : '');
+    const executable = pluginExecutableFile(manifest, process.platform);
     if (!files.some(file => file.path === executable)) {
       createLogger('core.chat-plugins').warn(
         {

@@ -108,14 +108,14 @@ export function webAuthHeaderName(env: NodeJS.ProcessEnv = process.env): string 
 }
 
 /**
- * Whether web and CLI conversations are private to the user who created them.
- * True wherever distinct identities actually arrive: Better Auth configured, or
- * a reverse proxy supplying `ARCHON_WEB_AUTH_HEADER`. The header name has a
- * default that is honored even when unset, so only an operator setting the
- * variable signals a multi-user install. Solo installs own nothing and refuse
- * nothing.
+ * Whether distinct users reach this install: Better Auth configured, or a reverse
+ * proxy supplying `ARCHON_WEB_AUTH_HEADER`. The header name has a default that is
+ * honored even when unset, so only an operator setting the variable signals a
+ * multi-user install. Where this holds, web and CLI conversations are private to
+ * their creator and a request without an identity acts on no run; a solo install
+ * owns nothing, refuses nothing, and treats that request as the operator.
  */
-export function isConversationOwnershipEnforced(env: NodeJS.ProcessEnv = process.env): boolean {
+export function installHasDistinctUsers(env: NodeJS.ProcessEnv = process.env): boolean {
   return isWebAuthEnabled(env) || Boolean(env.ARCHON_WEB_AUTH_HEADER);
 }
 
@@ -129,7 +129,7 @@ export function isConversationOwnershipEnforced(env: NodeJS.ProcessEnv = process
  * Keep this in lockstep with the Archon-owned `/api/auth/*` routes:
  *   - `/api/auth/status`            (web-auth status)
  *   - `/api/auth/github` + sub      (per-user GitHub device flow)
- *   - `/api/auth/providers` + sub   (per-user AI-provider keys; sub = PR-3 OAuth)
+ *   - `/api/auth/providers` + sub   (per-user AI-provider keys; sub = OAuth)
  *   - `/api/auth/me/ai-prefs` + sub  (per-user AI prefs: tiers/aliases/default)
  *
  * NOTE: only GET/POST go through the catch-all, so PUT/DELETE on these paths are

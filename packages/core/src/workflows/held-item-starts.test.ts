@@ -12,6 +12,7 @@ describe('heldStartReads', () => {
     cwd,
     itemKey: `item-${receiptId}`,
     receivedAt: '2026-11-26T00:00:00.000Z',
+    holds: [],
   });
   const starts = [start('1', '/clear'), start('2', '/ambiguous'), start('3', '/clear')];
   const readsWith = (fail: (cwd: string) => Error) =>

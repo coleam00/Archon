@@ -48,20 +48,51 @@ export type RunCompletedOutcome =
   | { readonly kind: 'enum'; readonly value: string };
 
 /**
- * The narrow tuple behind `TERMINAL_WORKFLOW_STATUSES`. It exists only so
- * `RunTerminalStatus` can be derived from the same list the runtime checks
- * against — the exported constant keeps its widened element type because
- * callers pass an arbitrary `WorkflowRunStatus` to `.includes()`.
+ * The one place a run status is classified as live (not finished) or terminal (finished
+ * and unable to transition further). `satisfies` makes a schema status left out of it a
+ * compile error, so every list, type and guard below follows from this record.
  */
-const TERMINAL_STATUS_TUPLE = ['completed', 'failed', 'cancelled'] as const;
-export const terminalWorkflowRunStatusSchema =
-  workflowRunStatusSchema.extract(TERMINAL_STATUS_TUPLE);
+const RUN_STATUS_PHASE = {
+  pending: 'live',
+  running: 'live',
+  paused: 'live',
+  completed: 'terminal',
+  failed: 'terminal',
+  cancelled: 'terminal',
+} as const satisfies Record<WorkflowRunStatus, 'live' | 'terminal'>;
 
-/** Statuses that indicate a run has finished and cannot transition further. */
-export const TERMINAL_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] = TERMINAL_STATUS_TUPLE;
+type RunStatusIn<Phase extends 'live' | 'terminal'> = {
+  [Status in WorkflowRunStatus]: (typeof RUN_STATUS_PHASE)[Status] extends Phase ? Status : never;
+}[WorkflowRunStatus];
 
 /** A finished run's status — the narrow half of `TERMINAL_WORKFLOW_STATUSES`. */
-export type RunTerminalStatus = (typeof TERMINAL_STATUS_TUPLE)[number];
+export type RunTerminalStatus = RunStatusIn<'terminal'>;
+
+/** A run that has not finished — the narrow half of `LIVE_WORKFLOW_STATUSES`. */
+export type LiveRunStatus = RunStatusIn<'live'>;
+
+/** Narrowing membership test for `TERMINAL_WORKFLOW_STATUSES`. */
+export function isTerminalRunStatus(status: WorkflowRunStatus): status is RunTerminalStatus {
+  return RUN_STATUS_PHASE[status] === 'terminal';
+}
+
+/** Narrowing membership test for `LIVE_WORKFLOW_STATUSES`. */
+export function isLiveRunStatus(status: WorkflowRunStatus): status is LiveRunStatus {
+  return RUN_STATUS_PHASE[status] === 'live';
+}
+
+/**
+ * The narrow list behind `TERMINAL_WORKFLOW_STATUSES`, in schema order. The exported
+ * constant keeps its widened element type because callers pass an arbitrary
+ * `WorkflowRunStatus` to `.includes()`.
+ */
+const TERMINAL_STATUS_LIST: readonly RunTerminalStatus[] =
+  workflowRunStatusSchema.options.filter(isTerminalRunStatus);
+export const terminalWorkflowRunStatusSchema =
+  workflowRunStatusSchema.extract(TERMINAL_STATUS_LIST);
+
+/** Statuses that indicate a run has finished and cannot transition further. */
+export const TERMINAL_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] = TERMINAL_STATUS_LIST;
 
 /** Persisted terminal event names; every terminal status must have one. */
 export const TERMINAL_RUN_EVENT_TYPE = {
@@ -74,42 +105,30 @@ export const TERMINAL_RUN_EVENT_TYPES: readonly (typeof TERMINAL_RUN_EVENT_TYPE)
   Object.values(TERMINAL_RUN_EVENT_TYPE);
 
 export function terminalRunStatusForEventType(eventType: string): RunTerminalStatus | undefined {
-  return TERMINAL_STATUS_TUPLE.find(status => TERMINAL_RUN_EVENT_TYPE[status] === eventType);
+  return TERMINAL_STATUS_LIST.find(status => TERMINAL_RUN_EVENT_TYPE[status] === eventType);
 }
 
-/** Narrowing membership test for `TERMINAL_WORKFLOW_STATUSES`. */
-export function isTerminalRunStatus(status: WorkflowRunStatus): status is RunTerminalStatus {
-  return TERMINAL_STATUS_TUPLE.some(terminal => terminal === status);
-}
-
-/**
- * Statuses of a run that has not finished: every status that is not terminal, so a status
- * added to the schema is live or terminal, never neither.
- */
+/** Statuses of a run that has not finished, in schema order. */
 export const LIVE_WORKFLOW_STATUSES: readonly [WorkflowRunStatus, ...WorkflowRunStatus[]] = z
   .tuple([workflowRunStatusSchema], workflowRunStatusSchema)
-  .parse(workflowRunStatusSchema.exclude(TERMINAL_STATUS_TUPLE).options);
+  .parse(workflowRunStatusSchema.options.filter(isLiveRunStatus));
 
 /** Cancellation leaves these statuses untouched; failed runs remain cancellable because they can resume. */
 export const CANCELLATION_NOOP_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
   workflowRunStatusSchema.extract(['completed', 'cancelled']).options;
 
+/** The narrow tuple behind `RESUMABLE_WORKFLOW_STATUSES`; the exported constant keeps its widened type. */
+const RESUMABLE_STATUS_TUPLE = ['failed', 'paused'] as const;
+const resumableWorkflowRunStatusSchema = workflowRunStatusSchema.extract(RESUMABLE_STATUS_TUPLE);
+
 /** Statuses that allow a user to resume execution. */
-export const RESUMABLE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] = [
-  'failed',
-  'paused',
-] as const;
+export const RESUMABLE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
+  resumableWorkflowRunStatusSchema.options;
 
-// ---------------------------------------------------------------------------
-// WorkflowStepStatus
-// ---------------------------------------------------------------------------
+/** A resumable run's status — the narrow half of `RESUMABLE_WORKFLOW_STATUSES`. */
+export type RunResumableStatus = (typeof RESUMABLE_STATUS_TUPLE)[number];
 
-export const workflowStepStatusSchema = z.enum([
-  'pending',
-  'running',
-  'completed',
-  'failed',
-  'skipped',
-]);
-
-export type WorkflowStepStatus = z.infer<typeof workflowStepStatusSchema>;
+/** Narrowing membership test for `RESUMABLE_WORKFLOW_STATUSES`; takes `string` because db rows hold one. */
+export function isResumableRunStatus(status: string): status is RunResumableStatus {
+  return resumableWorkflowRunStatusSchema.safeParse(status).success;
+}

@@ -165,7 +165,6 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenCalledWith('abcd1234', 'codebase-123');
-        expect(mockGetWorkflowRun).toHaveBeenCalledWith(run.id);
         expect(resumeRequest(result.workflow).run).toBe(run);
       });
 
@@ -201,7 +200,6 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenCalledWith('abcd1234', 'codebase-123');
-        expect(mockGetWorkflowRun).toHaveBeenCalledWith(run.id);
         expect(resumeRequest(result.workflow).run).toBe(run);
       });
 
@@ -223,30 +221,27 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(result.message).toBe('Resume requested');
-        expect(mockGetWorkflowRun).toHaveBeenCalledWith(run.id);
         expect(resumeRequest(result.workflow).run).toBe(run);
       });
 
-      for (const command of [
-        'approve abcd1234',
-        'reject abcd1234',
-        'respond abcd1234 approve',
-        'resume abcd1234',
-      ]) {
-        test(`/workflow ${command} refuses a short id that matches more than one run`, async () => {
-          mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([
-            pausedRun({ id: 'abcd1234-0000-4000-8000-000000000001' }),
-            pausedRun({ id: 'abcd1234-0000-4000-8000-000000000002' }),
-          ]);
-          mockGetWorkflowRun.mockClear();
+      // Each verb above resolves through the same lookup, so one verb shows the refusal.
+      test('a short id that matches more than one run is refused before any run is read', async () => {
+        mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([
+          pausedRun({ id: 'abcd1234-0000-4000-8000-000000000001' }),
+          pausedRun({ id: 'abcd1234-0000-4000-8000-000000000002' }),
+        ]);
+        mockGetWorkflowRun.mockClear();
 
-          const result = await handleCommand(projectConversation, `/workflow ${command}`, operator);
+        const result = await handleCommand(
+          projectConversation,
+          '/workflow approve abcd1234',
+          operator
+        );
 
-          expect(result.success).toBe(false);
-          expect(result.message).toContain("Run id 'abcd1234' matches more than one run");
-          expect(mockGetWorkflowRun).not.toHaveBeenCalled();
-        });
-      }
+        expect(result.success).toBe(false);
+        expect(result.message).toContain('matches 2 runs in this project');
+        expect(mockGetWorkflowRun).not.toHaveBeenCalled();
+      });
 
       test('a container run is resolved but points at the CLI instead of resuming', async () => {
         // Chat cannot rewire the container, so dispatching a resume would fail

@@ -1,10 +1,15 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
-import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../../../schemas/loop';
-import { buildHonestGateMessage, type LoopCompletionCheck } from '../../loop-completion';
+import {
+  buildHonestGateMessage,
+  checkLoopCompletion,
+  completionEndsLoop,
+  loopCompletedNotice,
+  sendLoopGateNotice,
+  stopStatusBetweenIterations,
+  type CompletionResult,
+} from '../../loop-completion';
 import {
   runOrStagePause,
   pauseGateRespectingExternalTransition,
-  sendPauseNotice,
   snapshotBodySessionCursorAncestry,
 } from '../../pause';
 import { finishNodeExecution, executionMetadata } from '../../../node-execution';
@@ -19,20 +24,13 @@ import {
   recordDerivedExecution,
   recordNodeState,
 } from '../../../node-event-write';
-import { spellWorkflowCommand } from '../../../deps';
 import { gateOccurrence } from '../../../schemas/workflow-run';
 import type { ApprovalContext } from '../../../schemas';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { declaredOutputPathsFromSchema, canonicalValueText } from '../../../output-ref';
+import { declaredOutputPathsFromSchema } from '../../../output-ref';
 import { logNodeComplete } from '../../../logger';
-import {
-  describeUnmetCompletion,
-  detectCompletionSignal,
-  stripCompletionTags,
-} from '../../../executor-shared';
+import { stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
-import { getLog } from '../../log';
-import { shouldContinueStreamingForStatus } from '../../run-control';
 import { runUntilBash } from '../../until-bash';
 import {
   failLoopNode,
@@ -41,11 +39,7 @@ import {
   type LoopRun,
   type LoopState,
 } from './loop-state';
-import {
-  runIterationAttempts,
-  type IterationFailed,
-  type IterationReply,
-} from './iteration-stream';
+import { runIterationAttempts, type IterationReply } from './iteration-stream';
 
 /**
  * Run one loop iteration. Returns the node's result when the iteration ends the node —
@@ -68,15 +62,15 @@ export async function runLoopIteration(
 
   const reply = await runIterationAttempts(run, state, i, iterationStart);
   if (reply.kind === 'failed') return reply.result;
-  const accepted = await acceptIterationReply(run, state, i, reply);
-  if (accepted.kind === 'failed') return accepted.result;
+  const accepted = await acceptIterationReply(run, state, reply);
 
-  const completionChecks = await checkCompletion(run, state, i, {
+  const completion = await checkCompletion(run, state, i, {
     reply,
     structuredText: accepted.structuredText,
     prevIterationOutput: accepted.prevIterationOutput,
   });
-  if (!Array.isArray(completionChecks)) return completionChecks.result;
+  if (completion.kind === 'failed') return completion.failure;
+  const completionChecks = completion.checks;
 
   const duration = Date.now() - iterationStart;
   const completionDetected = completionChecks.some(check => check.completed);
@@ -89,15 +83,15 @@ export async function runLoopIteration(
     { durationMs: duration }
   );
 
-  // A completion channel fired — exit the loop.
-  // For interactive loops: only honor completion when the AI had user input to evaluate
-  // (i.e., this is a resume iteration with loopUserInput). On the first iteration of a
-  // fresh interactive loop, the user hasn't seen anything yet — always gate first,
-  // UNLESS the author opted into autonomous completion via signal_completes (#2074).
-  // For non-interactive loops: any declared channel can complete the iteration.
-  const interactiveFirstRun = loop.interactive && run.resume.gate === undefined;
-  const signalCompletes = loop.signal_completes === true;
-  if (completionDetected && (!interactiveFirstRun || signalCompletes)) {
+  // Local: a loop's first run is one not resumed from its own gate.
+  const interactiveFirstRun = loop.interactive === true && run.resume.gate === undefined;
+  if (
+    completionEndsLoop({
+      completionDetected,
+      interactiveFirstRun,
+      signalCompletes: loop.signal_completes === true,
+    })
+  ) {
     return completeLoop(run, state, i);
   }
 
@@ -120,36 +114,15 @@ export async function runLoopIteration(
   return undefined;
 }
 
-/**
- * Check for non-running status between iterations. `paused` is tolerated
- * here for the same reason as the streaming check: a sibling approval
- * node in the same topological layer may pause the run while this loop
- * is between iterations — the loop should continue its own iterations
- * regardless of unrelated pauses elsewhere in the DAG.
- */
+/** Fail the loop when the run stopped before iteration `i`. */
 async function stopBeforeIteration(
   run: LoopRun,
   state: LoopState,
   i: number
 ): Promise<NodeExecutionResult | undefined> {
   const { ctx, node } = run;
-  const runStatus = await ctx.deps.store
-    .getWorkflowRunStatus(ctx.workflowRun.id)
-    .catch((cause: unknown) => {
-      throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-    });
-  if (shouldContinueStreamingForStatus(runStatus)) return undefined;
-  const effectiveStatus = runStatus ?? 'deleted';
-  getLog().info(
-    { workflowRunId: ctx.workflowRun.id, nodeId: node.id, iteration: i, status: effectiveStatus },
-    'loop_node.stop_detected'
-  );
-  await safeSendMessage(
-    ctx.platform,
-    ctx.conversationId,
-    `Loop node '${node.id}' stopped at iteration ${String(i)} (${effectiveStatus})`,
-    run.msgContext
-  );
+  const effectiveStatus = await stopStatusBetweenIterations(ctx, node, i);
+  if (effectiveStatus === undefined) return undefined;
   return failLoopNode(ctx, node.id, state, `Workflow ${effectiveStatus}`, {
     failureKind: 'cancelled',
     ...loopSpend(state),
@@ -189,37 +162,11 @@ function recordIterationStarted(run: LoopRun, i: number): void {
 async function acceptIterationReply(
   run: LoopRun,
   state: LoopState,
-  i: number,
   reply: IterationReply
-): Promise<
-  | { kind: 'accepted'; structuredText: string | undefined; prevIterationOutput: string }
-  | IterationFailed
-> {
+): Promise<{ structuredText: string | undefined; prevIterationOutput: string }> {
   const { ctx, node } = run;
-  let structuredText: string | undefined;
-  if (reply.payload !== undefined) {
-    try {
-      structuredText = canonicalValueText(reply.payload);
-    } catch (serializeErr) {
-      const err = serializeErr as Error;
-      return {
-        kind: 'failed',
-        result: await failLoopNode(
-          ctx,
-          node.id,
-          state,
-          `Loop node '${node.id}': failed to serialize structured_output to JSON: ${err.message}`,
-          {
-            failureKind: 'output_contract',
-            ...loopSpend(state),
-            loopIterations: i,
-            data: { iteration: i },
-          }
-        ),
-      };
-    }
-    state.lastStructuredOutput = reply.payload;
-  }
+  const { structuredText } = reply;
+  if (reply.payload !== undefined) state.lastStructuredOutput = reply.payload;
 
   // Stripped from the whole reply: a completion tag can span reply blocks, and each
   // block's own whitespace is part of the text.
@@ -234,11 +181,11 @@ async function acceptIterationReply(
 
   const prevIterationOutput = state.lastOutput;
   state.lastOutput = structuredText ?? (cleanOutput || reply.fullOutput);
-  return { kind: 'accepted', structuredText, prevIterationOutput };
+  return { structuredText, prevIterationOutput };
 }
 
-/** Completion channels, cheapest first; each declared channel reports whether it fired. */
-async function checkCompletion(
+/** The loop's completion channels for one iteration; a cancelled until_bash fails the node. */
+function checkCompletion(
   run: LoopRun,
   state: LoopState,
   i: number,
@@ -247,69 +194,14 @@ async function checkCompletion(
     structuredText: string | undefined;
     prevIterationOutput: string;
   }
-): Promise<LoopCompletionCheck[] | IterationFailed> {
-  const loop = run.node.loop;
+): Promise<CompletionResult<NodeExecutionResult>> {
   const { reply, structuredText } = iteration;
-  const payload = reply.payload;
-  const completionChecks: LoopCompletionCheck[] = [];
-  // Field checks precede signals for gate attribution; bash runs last so a cheaper
-  // completed channel can suppress its potentially side-effecting subprocess.
-  const channels = [
-    ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field === 'until_field'),
-    ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field !== 'until_field'),
-  ];
-  async function evaluateChannel(
-    field: LoopCompletionChannel
-  ): Promise<LoopCompletionCheck | IterationFailed | undefined> {
-    switch (field) {
-      case 'until_field':
-        if (loop.until_field === undefined) break;
-        return {
-          channel: field,
-          field: loop.until_field,
-          completed:
-            payload !== null &&
-            typeof payload === 'object' &&
-            (payload as Record<string, unknown>)[loop.until_field] === true,
-        };
-      case 'until':
-        if (loop.until === undefined) break;
-        // Separate haystacks preserve detection of a signal on the final prose
-        // line even when grammar-constrained output also supplies a payload.
-        return {
-          channel: field,
-          signal: loop.until,
-          completed:
-            detectCompletionSignal(reply.fullOutput, loop.until) ||
-            (structuredText !== undefined && detectCompletionSignal(structuredText, loop.until)),
-        };
-      case 'until_bash': {
-        if (loop.until_bash === undefined) break;
-        let completed = false;
-        if (!completionChecks.some(check => check.completed)) {
-          const bash = await loopUntilBash(run, state, i, {
-            script: loop.until_bash,
-            prevOutput: iteration.prevIterationOutput,
-          });
-          if (typeof bash !== 'boolean') return bash;
-          completed = bash;
-        }
-        return { channel: field, completed };
-      }
-      default: {
-        const unhandled: never = field;
-        return unhandled;
-      }
-    }
-    return undefined;
-  }
-  for (const { field } of channels) {
-    const check = await evaluateChannel(field);
-    if (check === undefined) continue;
-    if ('kind' in check) return check;
-    completionChecks.push(check);
-  }
-  return completionChecks;
+  return checkLoopCompletion(run.node.loop, {
+    outputs: structuredText === undefined ? [reply.fullOutput] : [reply.fullOutput, structuredText],
+    payload: reply.payload,
+    runUntilBash: script =>
+      loopUntilBash(run, state, i, { script, prevOutput: iteration.prevIterationOutput }),
+  });
 }
 
 /** The loop's until_bash for one iteration; a cancelled run fails the node. */
@@ -318,7 +210,7 @@ async function loopUntilBash(
   state: LoopState,
   i: number,
   check: { script: string; prevOutput: string }
-): Promise<boolean | IterationFailed> {
+): Promise<boolean | { failed: NodeExecutionResult }> {
   const outcome = await runUntilBash(run.ctx, run.node, {
     script: check.script,
     iteration: i,
@@ -329,8 +221,7 @@ async function loopUntilBash(
   });
   if (outcome.kind !== 'cancelled') return outcome.kind === 'completed';
   return {
-    kind: 'failed',
-    result: await failLoopNode(run.ctx, run.node.id, state, outcome.message, {
+    failed: await failLoopNode(run.ctx, run.node.id, state, outcome.message, {
       failureKind: 'cancelled',
       ...loopSpend(state),
       loopIterations: i,
@@ -392,9 +283,7 @@ export async function completeLoop(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    exhaustedAt === undefined
-      ? `Loop node '${node.id}' completed after ${String(i)} iteration${i > 1 ? 's' : ''}`
-      : `Loop node '${node.id}' reached max iterations (${String(exhaustedAt)}) ${describeUnmetCompletion(node.loop)} and completed with its last output`,
+    loopCompletedNotice(node, i, exhaustedAt),
     run.msgContext
   );
   // Write node_completed event so resume hydration knows this
@@ -463,7 +352,7 @@ async function pauseAtLoopGate(
   gate: { honestMessage: string; completionDetected: boolean }
 ): Promise<NodeExecutionResult> {
   const { ctx, node } = run;
-  const { deps, platform, conversationId, workflowRun, logDir } = ctx;
+  const { deps, workflowRun, logDir } = ctx;
   const { honestMessage, completionDetected } = gate;
   const suspended = finishNodeExecution(
     state.execution,
@@ -528,32 +417,13 @@ async function pauseAtLoopGate(
         return deferredLoopOutput;
       }
       await recordDerivedExecution({ logDir }, suspended);
-      const gateMsg =
-        `⏸ **Input required** (loop \`${node.id}\`, iteration ${String(i)}): ${honestMessage}\n\n` +
-        `Run ID: \`${workflowRun.id}\`\n` +
-        `Respond: \`${spellWorkflowCommand(platform, `approve ${workflowRun.id} <your feedback>`)}\` | ` +
-        `Cancel: \`${spellWorkflowCommand(platform, `reject ${workflowRun.id}`)}\``;
-      await sendPauseNotice(
-        deps,
-        platform,
-        conversationId,
-        workflowRun.id,
-        node.id,
-        gateOccurrence(paused),
-        run.stepName,
-        gateMsg
-      );
-      deps.store
-        .createWorkflowEvent({
-          workflow_run_id: workflowRun.id,
-          event_type: 'approval_requested',
-          step_name: run.stepName,
-          data: { message: honestMessage, iteration: i, completionSignaled: completionDetected },
-        })
-        .catch((err: Error) => {
-          logIterationEventError(node.id, err, i);
-        });
-
+      await sendLoopGateNotice(ctx, node, {
+        stepName: run.stepName,
+        occurrence: gateOccurrence(paused),
+        iteration: i,
+        honestMessage,
+        completionDetected,
+      });
       return serializeNodeOutput(suspended);
     },
     async selected => {

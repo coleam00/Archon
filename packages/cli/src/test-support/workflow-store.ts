@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isPathInside } from '@archon/paths';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
+import type { IWorkflowHostStore, WorkflowHost } from '@archon/core/workflows/host-store';
+import { providerRegistry } from '@archon/providers';
+import { loadConfig } from '@archon/core/config/config-loader';
+import { createWorkflowOperations } from '@archon/core/operations/workflow-operations';
+import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import type { User } from '@archon/core/schemas/user';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import { defaultCwdKey, isSameDefaultCwd } from '@archon/core/utils/codebase-path';
@@ -33,8 +37,6 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
             })
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
-      findCodebaseByName: async name =>
-        [...codebases.values()].find(row => row.name === name) ?? null,
       findCodebaseByRepoUrl: async url =>
         [...codebases.values()].find(row => row.repository_url === url) ?? null,
       removeUnregisteredCheckout: unsupported,
@@ -74,6 +76,10 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
     },
     users: {
       getUserById: async id => structuredClone(users.get(id) ?? null),
+      findUserByPlatformIdentity: async (platform, id) => {
+        const userId = identities.get(JSON.stringify([platform, id]));
+        return structuredClone((userId && users.get(userId)) || null);
+      },
       findOrCreateUserByPlatformIdentity: async (
         platform,
         id,
@@ -129,4 +135,43 @@ export async function createScratchWorkflowStore(
     root: track(await mkdtemp(join(tmpdir(), 'cli-workflow-store-'))),
     getCodebase: id => records.codebases.getCodebase(id),
   });
+}
+
+/**
+ * An in-process host over `store`, or over a scratch file store `track` removes after the
+ * test. No provider is registered and no run has a live owner: a command that needs either
+ * fails loudly instead of reaching the real machine.
+ */
+export async function createScratchWorkflowHost(
+  track: (root: string) => string,
+  store?: WorkflowHost['deps']['store']
+): Promise<WorkflowHost> {
+  const records = createInMemoryWorkflowHostStore();
+  const hostStore = store ?? (await createScratchWorkflowStore(track, records));
+  const deps = {
+    store: hostStore,
+    providers: providerRegistry,
+    loadConfig,
+    getAgentProvider: (): never => {
+      throw new Error('No AI provider');
+    },
+  };
+  const effect = async (): Promise<never> => {
+    throw new Error('Unexpected host effect');
+  };
+  return {
+    deps,
+    records,
+    engine: new InProcessWorkflowEngine(deps),
+    operations: createWorkflowOperations({
+      store: { ...hostStore, deleteWorkflowRun: effect },
+      hostStore: records,
+      getUserRole: async id => (await records.users.getUserById(id))?.role,
+      requestDetachedRunStop: effect,
+      isRunOwnedByThisProcess: () => false,
+      probeRunOwner: async () => 'absent',
+      reclaimRunWorktree: effect,
+      reclaimContainerEnv: effect,
+    }),
+  };
 }

@@ -15,9 +15,6 @@
  *   `claude.credential_input` from that final env: what Archon handed Claude Code,
  *   not which source Claude Code then picks (its settings or a cloud backend can
  *   still decide).
- * - CLAUDE_USE_GLOBAL_AUTH is an Archon-only boot sentinel (set for solo
- *   installs with no creds — see server/src/boot/claude-auth-posture.ts). The
- *   Claude CLI itself ignores it; it neither gates nor filters env here.
  *
  * Binary resolution:
  * - In compiled binaries, `pathToClaudeCodeExecutable` is resolved from
@@ -381,23 +378,8 @@ function buildBaseClaudeOptions(
       const output = data.trim();
       if (!output) return;
       stderrLines.push(output);
-
-      const isError =
-        output.toLowerCase().includes('error') ||
-        output.toLowerCase().includes('fatal') ||
-        output.toLowerCase().includes('failed') ||
-        output.toLowerCase().includes('exception') ||
-        output.includes('at ') ||
-        output.includes('Error:');
-
-      const isInfoMessage =
-        output.includes('Spawning Claude Code') ||
-        output.includes('--output-format') ||
-        output.includes('--permission-mode');
-
-      if (isError && !isInfoMessage) {
-        getLog().error({ stderr: output }, 'subprocess_error');
-      }
+      // One fixed level: stderr is prose, and a failed turn already carries it as evidence.
+      getLog().debug({ stderr: output }, 'subprocess_stderr');
     },
   };
 }

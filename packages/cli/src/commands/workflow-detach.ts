@@ -1,6 +1,7 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { generatedTaskBranch } from '@archon/isolation';
 import { DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
+import { CHECKOUT_HANDOFF_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   getArchonHome,
@@ -22,11 +23,12 @@ import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight
 import { resolveRunStartInputs } from '@archon/workflows/pack-settings';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
@@ -462,7 +464,7 @@ export interface DetachedLaunch {
   destination: RunDestination;
   declaration: Pick<ContinuationDeclaration, 'stamp' | 'runId'> | undefined;
   prepared: PreparedRunAiConfiguration;
-  resolvedInputs: Record<string, string> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
   runConfig: WorkflowRunConfigInput | undefined;
 }
 
@@ -549,7 +551,7 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
   }
   // `Started` must mean a queryable run, so the row is written before the fork and
   // the child executes it rather than creating its own. Modeled on the
-  // orchestrator's pre-created row (dispatchBackgroundWorkflowOwned), including
+  // orchestrator's pre-created row (`preCreateRun` in core's dispatch/launch.ts), including
   // the stamps the executor only writes when IT creates the row. `working_path` is
   // the one field this process cannot know — the child cuts the worktree — so it
   // stays null until the child fills it in (write-once in the store).
@@ -579,10 +581,13 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
         // Declared inputs (#2554): `$INPUTS` is read off the row, so a pre-created
         // row that omits them starts a run whose inputs silently disappeared.
         ...(resolvedInputs && Object.keys(resolvedInputs).length > 0
-          ? { [SUBRUN_METADATA_KEYS.inputs]: { ...resolvedInputs } }
+          ? runInputsMetadata(resolvedInputs)
           : {}),
         ...(continuationDeclaration
           ? { [CONTINUATION_METADATA_KEY]: continuationDeclaration.stamp }
+          : {}),
+        ...(launch.options.checkoutHandoff
+          ? { [CHECKOUT_HANDOFF_METADATA_KEY]: launch.options.checkoutHandoff }
           : {}),
         ...observesItemMetadata(workflow),
       },
@@ -636,17 +641,24 @@ function buildDetachedChildArgs(
   if (options.conversationId === undefined && childDestination.kind === 'conversation') {
     extraArgs.push('--conversation-id', destinationCorrelationId(childDestination));
   }
-  // Between-run continuation (#2747) — the child re-resolves the adoption
-  // against the live filesystem/database, so pass the declaration through.
-  if (declaration) {
-    extraArgs.push(...continuationChildArgs(declaration));
-  }
-  // Re-pin the source as an ABSOLUTE path (parseArgs is last-wins, same as --cwd).
-  // The original argv may hold a relative `--workflow-source`, and the child is
-  // spawned with a different working directory, so passing it through unresolved
-  // would silently point the child at another directory — or at nothing.
-  if (options.discoveryCwd !== undefined) {
-    extraArgs.push('--workflow-source', options.discoveryCwd);
+  if (options.restartOf !== undefined) {
+    // A nameless `--supersedes` restart: the child re-enters that form, which takes the
+    // workflow, source and lane from this run's record and refuses them as flags. The full
+    // id wins over the operator's possibly-prefixed one (parseArgs is last-wins).
+    extraArgs.push('--supersedes', options.restartOf);
+  } else {
+    // Between-run continuation (#2747) — the child re-resolves the adoption
+    // against the live filesystem/database, so pass the declaration through.
+    if (declaration) {
+      extraArgs.push(...continuationChildArgs(declaration));
+    }
+    // Re-pin the source as an ABSOLUTE path (parseArgs is last-wins, same as --cwd).
+    // The original argv may hold a relative `--workflow-source`, and the child is
+    // spawned with a different working directory, so passing it through unresolved
+    // would silently point the child at another directory — or at nothing.
+    if (options.discoveryCwd !== undefined) {
+      extraArgs.push('--workflow-source', options.discoveryCwd);
+    }
   }
   // Only a row THIS process created is handed over: the child executes it and files
   // its own source capture under that id, so the row and the capture still agree. A

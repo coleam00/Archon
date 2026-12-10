@@ -33,6 +33,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveGitHubHost } from '@archon/git';
 import {
+  appendGitConfigParameters,
+  GH_TOKEN_HELPER,
+  gitConfigParameter,
+} from '@archon/git/credential-helper-env';
+import {
   GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
   ghTokenKeysForHost,
@@ -53,30 +58,6 @@ const STORED_LOGIN_KEYS = ['GH_CONFIG_DIR', 'GIT_CONFIG_PARAMETERS'] as const;
 
 const clearedTokens = (): Record<string, string> =>
   Object.fromEntries(SENSITIVE_KEYS.map(key => [key, '']));
-
-/** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
-function gitConfigParameter(key: string, value: string): string {
-  return `'${`${key}=${value}`.replaceAll("'", "'\\''")}'`;
-}
-
-/**
- * Append entries to the GIT_CONFIG_PARAMETERS in `env`, keeping what is already there.
- * Later entries win, and an empty helper resets the list built before it, so an entry
- * appended here also overrides an inherited one.
- */
-function appendGitConfigParameters(env: NodeJS.ProcessEnv, entries: readonly string[]): string {
-  const inherited = env.GIT_CONFIG_PARAMETERS?.trim();
-  return [...(inherited ? [inherited] : []), ...entries].join(' ');
-}
-
-/**
- * A helper that serves GH_TOKEN as read when git runs; the token never enters the
- * config. It answers only `get`, so git's `store` and `erase` never write the user's
- * token into another helper's store, and with an empty GH_TOKEN it answers nothing,
- * so git fails rather than falling back.
- */
-const GH_TOKEN_HELPER =
-  '!f() { test "$1" = get && test -n "$GH_TOKEN" || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
 
 export function isOrgTokenFallbackAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   const v = env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;

@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./types": "./src/types.ts",
     "./credential-catalog": "./src/credential-catalog.ts",
+    "./recorded-config": "./src/recorded-config.ts",
     "./claude/provider": "./src/claude/provider.ts",
     "./claude/config": "./src/claude/config.ts",
     "./claude/binary-resolver": "./src/claude/binary-resolver.ts",
@@ -31,7 +32,6 @@
     "./pi/config": "./src/community/pi/config.ts",
     "./pi/descriptor": "./src/community/pi/descriptor.ts",
     "./pi/auth-path-env": "./src/community/pi/auth-path-env.ts",
-    "./pi": "./src/community/pi/index.ts",
     "./in-process": "./src/in-process.ts",
     "./descriptor-registration": "./src/descriptor-registration.ts"
   },
@@ -102,6 +102,9 @@
     ],
     [
       "src/native-tools-conformance.test.ts"
+    ],
+    [
+      "src/skill-roots-conformance.test.ts"
     ],
     [
       "src/native-credential-check.test.ts"

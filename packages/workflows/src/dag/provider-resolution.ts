@@ -16,7 +16,12 @@ import {
   resolveSkillDirectoriesFromRoots,
   skillSearchRoots,
 } from '@archon/paths/skills';
-import { type ModelAliasPreset, type TierName, resolvePresetEffort } from '../model-validation';
+import {
+  type ModelAliasPreset,
+  type ResolvedAiProfile,
+  type TierName,
+  resolvePresetEffort,
+} from '../model-validation';
 import {
   type DagNode,
   type EffortLevel,
@@ -29,9 +34,11 @@ import type { SkillUnavailable } from '../schemas/node-execution';
 import { type McpPathResolution, resolveMcpPath, missingMcpConfigMessage } from '../mcp-path';
 import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
+import { type WorkflowScopedField, isWorkflowScoped } from '../compiled-command';
 import {
   type NodeModelResolution,
   type ResolutionOrigin,
+  type WorkflowModelScope,
   providerConflictKey,
   providerConflictMessage,
   resolveNodeModel,
@@ -253,6 +260,41 @@ type ProviderResolutionContext = Pick<
 >;
 
 /**
+ * Where the run resolves a node's provider and model from: its workflow-level scope, the
+ * assistants' default models, and its AI profile. Dispatch resolves every node from this,
+ * and the run-start preflight walks the same start, so both judge the same providers.
+ */
+export function runModelStart(
+  run: Pick<
+    RunLayersContext,
+    | 'workflowProvider'
+    | 'workflowModel'
+    | 'workflowPreset'
+    | 'workflowLevelOptions'
+    | 'config'
+    | 'aiProfile'
+  >
+): {
+  scope: WorkflowModelScope;
+  assistantModels: Readonly<Record<string, string | undefined>>;
+  aiProfile: ResolvedAiProfile | undefined;
+} {
+  return {
+    scope: {
+      provider: run.workflowProvider,
+      model: run.workflowModel,
+      preset: run.workflowPreset,
+      tier: run.workflowLevelOptions.workflowTier,
+      effort: run.workflowLevelOptions.effort,
+      // Only used to LABEL an inherited provider in a dry run; the executor discards it.
+      providerOrigin: 'workflow',
+    },
+    assistantModels: assistantModelDefaults(run.config),
+    aiProfile: run.aiProfile,
+  };
+}
+
+/**
  * Resolve per-node provider and model.
  * Node-level overrides take precedence over workflow defaults.
  *
@@ -296,20 +338,8 @@ export async function resolveNodeProviderAndModel(
   // The chain itself lives in node-model-resolution.ts so `workflow dry-run` reports the
   // same answer this produces (#1764). Everything below is the part a dry run must NOT
   // do: warn the user, throw, and build provider options.
-  const resolution = resolveNodeModel(
-    node,
-    {
-      provider: ctx.workflowProvider,
-      model: ctx.workflowModel,
-      preset: ctx.workflowPreset,
-      tier: workflowLevelOptions.workflowTier,
-      effort: workflowLevelOptions.effort,
-      // Only used to LABEL an inherited provider in a dry run; the executor discards it.
-      providerOrigin: 'workflow',
-    },
-    assistantModelDefaults(config),
-    ctx.aiProfile
-  );
+  const start = runModelStart(ctx);
+  const resolution = resolveNodeModel(node, start.scope, start.assistantModels, start.aiProfile);
   const { provider, model, preset: effectivePreset, declaredEffort, effort } = resolution;
   if (resolution.providerConflict) {
     await warnProviderConflict(ctx, node, resolution.providerConflict, warnedProviderConflicts);
@@ -443,6 +473,9 @@ export function ignoredNodeFields(
 ): IgnoredField[] {
   const inherited = (own: unknown, workflow: unknown): IgnoredField['source'] | undefined =>
     own !== undefined ? 'node' : workflow !== undefined ? 'workflow' : undefined;
+  // A value the collapse pushed from the workflow scope was written at workflow level.
+  const scoped = (field: WorkflowScopedField, own: unknown, workflow: unknown) =>
+    own !== undefined && isWorkflowScoped(node, field) ? 'workflow' : inherited(own, workflow);
   const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
     [
       'allowed_tools/denied_tools',
@@ -458,15 +491,17 @@ export function ignoredNodeFields(
         ? undefined
         : effortOrigin === 'workflow' || effortOrigin === 'model ref'
           ? effortOrigin
-          : 'node',
+          : isWorkflowScoped(node, 'effort')
+            ? 'workflow'
+            : 'node',
     ],
     ['maxBudgetUsd', 'costControl', inherited(node.maxBudgetUsd, undefined)],
     [
       'fallbackModel',
       'fallbackModel',
-      inherited(node.fallbackModel, workflowOptions.fallbackModel),
+      scoped('fallbackModel', node.fallbackModel, workflowOptions.fallbackModel),
     ],
-    ['sandbox', 'sandbox', inherited(node.sandbox, workflowOptions.sandbox)],
+    ['sandbox', 'sandbox', scoped('sandbox', node.sandbox, workflowOptions.sandbox)],
     ['settingSources', 'settingSources', inherited(node.settingSources, undefined)],
     [
       'env',

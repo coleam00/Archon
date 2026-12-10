@@ -1,301 +1,115 @@
-import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
-import * as fs from 'fs/promises';
-import type { Stats } from 'fs';
+import { describe, test, expect } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 
-import { copyWorktreeFile, copyWorktreeFiles, isPathWithinRoot } from '@archon/isolation';
+import { copyWorktreeFile, copyWorktreeFiles, validateWorktreeConfig } from '@archon/isolation';
 
-describe('worktree-copy', () => {
-  describe('isPathWithinRoot', () => {
-    // Unix-style paths
-    test('returns true for simple file in root', () => {
-      expect(isPathWithinRoot('/repo', '.env')).toBe(true);
+const trackTempRoot = trackTempRoots();
+
+/** A canonical repo holding `.env` and `data/fixtures/a.json`, beside an empty worktree. */
+function makeRoots(): { root: string; repo: string; worktree: string } {
+  const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'worktree-copy-')));
+  const repo = join(root, 'repo');
+  const worktree = join(root, 'worktree');
+  mkdirSync(join(repo, 'data', 'fixtures'), { recursive: true });
+  mkdirSync(worktree);
+  writeFileSync(join(repo, '.env'), 'SECRET=1');
+  writeFileSync(join(repo, 'data', 'fixtures', 'a.json'), '{}');
+  return { root, repo, worktree };
+}
+
+describe('copyWorktreeFile', () => {
+  test('copies a file into a nested destination it creates', async () => {
+    const { repo, worktree } = makeRoots();
+    const copied = await copyWorktreeFile(repo, worktree, {
+      source: '.env',
+      destination: 'nested/path/.env',
     });
-
-    test('returns true for nested path', () => {
-      expect(isPathWithinRoot('/repo', 'src/config/.env')).toBe(true);
-    });
-
-    test('returns false for path traversal with ../', () => {
-      expect(isPathWithinRoot('/repo', '../other/.env')).toBe(false);
-    });
-
-    test('returns false for deep path traversal', () => {
-      expect(isPathWithinRoot('/repo', '../../etc/passwd')).toBe(false);
-    });
-
-    test('returns false for traversal hidden in nested path', () => {
-      expect(isPathWithinRoot('/repo', 'src/../../../etc/passwd')).toBe(false);
-    });
-
-    test('returns true for ../ that stays within root', () => {
-      expect(isPathWithinRoot('/repo', 'src/../config/.env')).toBe(true);
-    });
-
-    test('returns true for absolute root path', () => {
-      expect(isPathWithinRoot('/home/user/repo', 'data/file.txt')).toBe(true);
-    });
-
-    // Windows-style paths (these work on all platforms due to normalize)
-    test('handles Windows-style backslashes in file path', () => {
-      expect(isPathWithinRoot('/repo', 'src\\config\\.env')).toBe(true);
-    });
-
-    test('blocks Windows-style path traversal', () => {
-      expect(isPathWithinRoot('/repo', '..\\other\\.env')).toBe(false);
-    });
-
-    // Edge cases
-    test('returns true for empty relative path (root itself)', () => {
-      expect(isPathWithinRoot('/repo', '')).toBe(true);
-    });
-
-    test('returns true for dot (current directory)', () => {
-      expect(isPathWithinRoot('/repo', '.')).toBe(true);
-    });
-
-    test('treats an absolute file path as relative to the root', () => {
-      // On Unix, this creates /repo//etc/passwd which normalizes to /repo/etc/passwd
-      // But the intent is to check if someone passes an absolute path as the file
-      expect(isPathWithinRoot('/repo', '/etc/passwd')).toBe(true); // This is /repo/etc/passwd
-    });
+    expect(copied).toBe(true);
+    expect(readFileSync(join(worktree, 'nested', 'path', '.env'), 'utf8')).toBe('SECRET=1');
   });
 
-  describe('copyWorktreeFile', () => {
-    let statSpy: Mock<typeof fs.stat>;
-    let mkdirSpy: Mock<typeof fs.mkdir>;
-    let copyFileSpy: Mock<typeof fs.copyFile>;
-    let cpSpy: Mock<typeof fs.cp>;
-
-    beforeEach(() => {
-      statSpy = spyOn(fs, 'stat');
-      mkdirSpy = spyOn(fs, 'mkdir');
-      copyFileSpy = spyOn(fs, 'copyFile');
-      cpSpy = spyOn(fs, 'cp');
-
-      mkdirSpy.mockResolvedValue(undefined);
-      copyFileSpy.mockResolvedValue(undefined);
-      cpSpy.mockResolvedValue(undefined);
+  test('copies a directory recursively', async () => {
+    const { repo, worktree } = makeRoots();
+    const copied = await copyWorktreeFile(repo, worktree, {
+      source: 'data/fixtures',
+      destination: 'data/fixtures',
     });
-
-    afterEach(() => {
-      statSpy.mockRestore();
-      mkdirSpy.mockRestore();
-      copyFileSpy.mockRestore();
-      cpSpy.mockRestore();
-    });
-
-    test('copies file when source exists', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: '.env',
-        destination: '.env',
-      });
-
-      expect(result).toBe(true);
-      expect(copyFileSpy).toHaveBeenCalledWith(join('/repo', '.env'), join('/worktree', '.env'));
-    });
-
-    test('copies directory recursively', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => true } as Stats);
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: 'data/fixtures',
-        destination: 'data/fixtures',
-      });
-
-      expect(result).toBe(true);
-      expect(cpSpy).toHaveBeenCalledWith(
-        join('/repo', 'data', 'fixtures'),
-        join('/worktree', 'data', 'fixtures'),
-        { recursive: true }
-      );
-    });
-
-    test('creates destination directory before copying', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
-
-      await copyWorktreeFile('/repo', '/worktree', {
-        source: 'nested/path/.env',
-        destination: 'nested/path/.env',
-      });
-
-      expect(mkdirSpy).toHaveBeenCalledWith(join('/worktree', 'nested', 'path'), {
-        recursive: true,
-      });
-    });
-
-    test('returns false when source does not exist (ENOENT)', async () => {
-      const error = new Error('ENOENT') as NodeJS.ErrnoException;
-      error.code = 'ENOENT';
-      statSpy.mockRejectedValue(error);
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: '.env',
-        destination: '.env',
-      });
-
-      expect(result).toBe(false);
-    });
-
-    test('returns false on permission error (EACCES) without throwing', async () => {
-      const error = new Error('Permission denied') as NodeJS.ErrnoException;
-      error.code = 'EACCES';
-      statSpy.mockRejectedValue(error);
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: '.env',
-        destination: '.env',
-      });
-
-      expect(result).toBe(false);
-    });
-
-    // Path traversal tests
-    test('blocks source path traversal', async () => {
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: '../../../etc/passwd',
-        destination: 'stolen.txt',
-      });
-
-      expect(result).toBe(false);
-      // Should NOT call stat - blocked before any fs operation
-      expect(statSpy).not.toHaveBeenCalled();
-    });
-
-    test('blocks destination path traversal', async () => {
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: '.env',
-        destination: '../../../tmp/evil.txt',
-      });
-
-      expect(result).toBe(false);
-      // Should NOT call stat - blocked before any fs operation
-      expect(statSpy).not.toHaveBeenCalled();
-    });
-
-    // Copy operation failure tests
-    test('returns false when copyFile throws', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
-      copyFileSpy.mockRejectedValue(new Error('Disk full'));
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: '.env',
-        destination: '.env',
-      });
-
-      expect(result).toBe(false);
-    });
-
-    test('returns false when cp throws for directory', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => true } as Stats);
-      cpSpy.mockRejectedValue(new Error('Permission denied'));
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: 'data/',
-        destination: 'data/',
-      });
-
-      expect(result).toBe(false);
-    });
-
-    test('returns false when mkdir fails', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
-      mkdirSpy.mockRejectedValue(new Error('Cannot create directory'));
-
-      const result = await copyWorktreeFile('/repo', '/worktree', {
-        source: 'nested/path/.env',
-        destination: 'nested/path/.env',
-      });
-
-      expect(result).toBe(false);
-    });
+    expect(copied).toBe(true);
+    expect(existsSync(join(worktree, 'data', 'fixtures', 'a.json'))).toBe(true);
   });
 
-  describe('copyWorktreeFiles', () => {
-    let statSpy: Mock<typeof fs.stat>;
-    let mkdirSpy: Mock<typeof fs.mkdir>;
-    let copyFileSpy: Mock<typeof fs.copyFile>;
-    let cpSpy: Mock<typeof fs.cp>;
+  test('a missing source is skipped', async () => {
+    const { repo, worktree } = makeRoots();
+    expect(
+      await copyWorktreeFile(repo, worktree, { source: 'absent', destination: 'absent' })
+    ).toBe(false);
+  });
 
-    beforeEach(() => {
-      statSpy = spyOn(fs, 'stat');
-      mkdirSpy = spyOn(fs, 'mkdir');
-      copyFileSpy = spyOn(fs, 'copyFile');
-      cpSpy = spyOn(fs, 'cp');
+  test('a failed copy returns false instead of throwing', async () => {
+    const { repo, worktree } = makeRoots();
+    // A file where the destination's parent directory must go makes mkdir fail.
+    writeFileSync(join(worktree, 'nested'), 'in the way');
+    expect(
+      await copyWorktreeFile(repo, worktree, { source: '.env', destination: 'nested/.env' })
+    ).toBe(false);
+  });
 
-      mkdirSpy.mockResolvedValue(undefined);
-      copyFileSpy.mockResolvedValue(undefined);
-      cpSpy.mockResolvedValue(undefined);
-    });
+  test.each([
+    { source: '../outside.txt', destination: 'stolen.txt' },
+    { source: '.env', destination: '../outside-copy.txt' },
+  ])('refuses a traversing entry: $source -> $destination', async entry => {
+    const { root, repo, worktree } = makeRoots();
+    writeFileSync(join(root, 'outside.txt'), 'not the repo');
+    expect(await copyWorktreeFile(repo, worktree, entry)).toBe(false);
+    expect(existsSync(join(worktree, 'stolen.txt'))).toBe(false);
+    expect(existsSync(join(root, 'outside-copy.txt'))).toBe(false);
+  });
 
-    afterEach(() => {
-      statSpy.mockRestore();
-      mkdirSpy.mockRestore();
-      copyFileSpy.mockRestore();
-      cpSpy.mockRestore();
-    });
+  test('copies a file whose name starts with two dots', async () => {
+    const { repo, worktree } = makeRoots();
+    writeFileSync(join(repo, '..cache'), 'cached');
+    expect(
+      await copyWorktreeFile(repo, worktree, { source: '..cache', destination: '..cache' })
+    ).toBe(true);
+    expect(readFileSync(join(worktree, '..cache'), 'utf8')).toBe('cached');
+  });
 
-    test('copies multiple files from config', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
+  test.each(['.', './', 'data/..'])('refuses %s, which names the whole repository', async path => {
+    const { repo, worktree } = makeRoots();
+    expect(await copyWorktreeFile(repo, worktree, { source: path, destination: path })).toBe(false);
+    expect(existsSync(join(worktree, '.env'))).toBe(false);
+  });
+});
 
-      const result = await copyWorktreeFiles('/repo', '/worktree', [
-        '.env',
-        '.vscode/settings.json',
-      ]);
+// Validation and copy must read an entry the same way. On POSIX a backslash is part of a
+// file name, so `.\\` is a file, not the repository root.
+test.skipIf(process.platform === 'win32')(
+  'a POSIX file named .\\ passes validation and is copied',
+  async () => {
+    const { repo, worktree } = makeRoots();
+    writeFileSync(join(repo, '.\\'), 'odd');
+    expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] })).not.toThrow();
+    expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] }, repo)).not.toThrow();
+    expect(await copyWorktreeFiles(repo, worktree, ['.\\'])).toHaveLength(1);
+    expect(readFileSync(join(worktree, '.\\'), 'utf8')).toBe('odd');
+  }
+);
 
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({ source: '.env', destination: '.env' });
-      expect(result[1]).toEqual({
-        source: '.vscode/settings.json',
-        destination: '.vscode/settings.json',
-      });
-    });
-
-    test('returns only successfully copied entries', async () => {
-      // First call succeeds, second fails with ENOENT
-      statSpy
-        .mockResolvedValueOnce({ isDirectory: () => false } as Stats)
-        .mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
-
-      const result = await copyWorktreeFiles('/repo', '/worktree', ['.env', '.archon']);
-
-      expect(result).toHaveLength(1);
-      expect(result[0]).toEqual({ source: '.env', destination: '.env' });
-    });
-
-    test('returns empty array when no files configured', async () => {
-      const result = await copyWorktreeFiles('/repo', '/worktree', []);
-
-      expect(result).toHaveLength(0);
-    });
-
-    test('handles mixed files and directories', async () => {
-      statSpy
-        .mockResolvedValueOnce({ isDirectory: () => false } as Stats)
-        .mockResolvedValueOnce({ isDirectory: () => true } as Stats);
-
-      const result = await copyWorktreeFiles('/repo', '/worktree', ['.env', 'data/fixtures/']);
-
-      expect(result).toHaveLength(2);
-      expect(copyFileSpy).toHaveBeenCalledTimes(1);
-      expect(cpSpy).toHaveBeenCalledTimes(1);
-    });
-
-    test('skips entries with path traversal', async () => {
-      statSpy.mockResolvedValue({ isDirectory: () => false } as Stats);
-
-      const result = await copyWorktreeFiles('/repo', '/worktree', [
-        '.env', // Valid
-        '../../../etc/passwd', // Path traversal - blocked
-        'data/config.json', // Valid
-      ]);
-
-      // Path traversal entry should be skipped
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({ source: '.env', destination: '.env' });
-      expect(result[1]).toEqual({ source: 'data/config.json', destination: 'data/config.json' });
-    });
+describe('copyWorktreeFiles', () => {
+  test('returns only the entries it copied, skipping missing and traversing ones', async () => {
+    const { repo, worktree } = makeRoots();
+    const copied = await copyWorktreeFiles(repo, worktree, [
+      '.env',
+      'absent',
+      '../../../etc/passwd',
+      'data/fixtures',
+    ]);
+    expect(copied).toEqual([
+      { source: '.env', destination: '.env' },
+      { source: 'data/fixtures', destination: 'data/fixtures' },
+    ]);
   });
 });

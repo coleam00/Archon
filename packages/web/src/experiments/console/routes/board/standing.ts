@@ -56,6 +56,17 @@ export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefine
 }
 
 /**
+ * How large the item's change is, as the newest of its runs that recorded a size measured it
+ * when it ended: the change's own diff over its landing branch, as `archon workflow runs
+ * --item` prints it. Undefined when no run recorded one. Runs are listed oldest first.
+ */
+export function changeSizeText(read: ItemRead): string | undefined {
+  const size = [...read.runs].reverse().find(run => run.changeSize !== null)?.changeSize;
+  if (size == null) return undefined;
+  return `${size.files} file${size.files === 1 ? '' : 's'}, +${size.added} -${size.removed}`;
+}
+
+/**
  * The run of the item that is stalled, or the first of several. It can be a live sub-run of a
  * run that waits or lost its owner, so the item's state does not say whether it has one.
  */
@@ -190,7 +201,12 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  return stopReason(stop, `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`);
+  return stopReason(
+    stop,
+    stop.cancelled === true
+      ? `${stage} was cancelled`
+      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`
+  );
 }
 
 /**
@@ -239,9 +255,6 @@ export function startHolder(read: ItemRead): StartWait | null {
   if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused.start);
   return read.standing.state === 'queued' ? itemStartWait(read) : null;
 }
-
-export const runPath = (projectId: string, runId: string): string =>
-  `/console/p/${encodeURIComponent(projectId)}/r/${encodeURIComponent(runId)}`;
 
 /**
  * How a done item ended: its change merged, or the outcome that finished it in `outcomeOf`'s

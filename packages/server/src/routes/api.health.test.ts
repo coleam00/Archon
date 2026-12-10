@@ -242,7 +242,7 @@ describe('GET /api/health', () => {
       queuedTotal: 2,
     }));
     mockGetRunningWorkflows.mockImplementationOnce(async () => [
-      { id: 'run-1', conversation_id: 'conv-1', workflow_name: 'assist', started_at: '2026-01-01' },
+      { id: 'run-1', conversation_id: 'conv-1', workflow_name: 'assist' },
     ]);
 
     const app = makeApp();
@@ -284,11 +284,17 @@ describe('GET /api/health', () => {
     expect(response.status).toBe(200);
 
     const body = (await response.json()) as {
-      schema?: { createdAppVersion: string | null; appVersion: string; appliedAt: string | null };
+      schema?: {
+        createdAppVersion: string | null;
+        appVersion: string;
+        createdAt: string | null;
+        appliedAt: string | null;
+      };
     };
     expect(body.schema).toEqual({
       createdAppVersion: '0.5.3',
       appVersion: '0.6.0',
+      createdAt: '2026-01-01T00:00:00.000Z',
       appliedAt: '2026-07-01T00:00:00.000Z',
     });
   });
@@ -367,9 +373,9 @@ describe('GET /api/health', () => {
   test('includes running background workflows in concurrency.active count', async () => {
     mockGetStats.mockImplementationOnce(makeIdleLockStats);
     mockGetRunningWorkflows.mockImplementationOnce(async () => [
-      { id: 'run-1', conversation_id: 'conv-1', workflow_name: 'assist', started_at: '2026-01-01' },
-      { id: 'run-2', conversation_id: 'conv-2', workflow_name: 'plan', started_at: '2026-01-01' },
-      { id: 'run-local', conversation_id: null, workflow_name: 'local', started_at: '2026-01-01' },
+      { id: 'run-1', conversation_id: 'conv-1', workflow_name: 'assist' },
+      { id: 'run-2', conversation_id: 'conv-2', workflow_name: 'plan' },
+      { id: 'run-local', conversation_id: null, workflow_name: 'local' },
     ]);
 
     const app = makeApp();
@@ -391,7 +397,7 @@ describe('GET /api/health', () => {
       activeConversations: [{ conversationId: 'conv-1', acquiredAt: T0, ageMs: 1_000 }],
     }));
     mockGetRunningWorkflows.mockImplementationOnce(async () => [
-      { id: 'run-1', conversation_id: 'conv-1', workflow_name: 'assist', started_at: '2026-01-01' },
+      { id: 'run-1', conversation_id: 'conv-1', workflow_name: 'assist' },
     ]);
 
     const app = makeApp();
@@ -415,7 +421,7 @@ describe('GET /api/health', () => {
       ],
     }));
     mockGetRunningWorkflows.mockImplementationOnce(async () => [
-      { id: 'run-2', conversation_id: 'conv-2', workflow_name: 'plan', started_at: '2026-01-01' },
+      { id: 'run-2', conversation_id: 'conv-2', workflow_name: 'plan' },
     ]);
 
     const app = makeApp();
@@ -613,5 +619,35 @@ describe('GET /api/openapi.json', () => {
     expect(health?.required).toContain('is_wsl');
     expect(health?.required).not.toContain('wsl_distro');
     expect(health?.properties?.['storeId']).toBeDefined();
+  });
+
+  test('publishes the page limits and the 400 the list routes enforce', async () => {
+    const response = await makeApp().request('/api/openapi.json');
+    const doc = (await response.json()) as {
+      paths: Record<
+        string,
+        {
+          get?: {
+            parameters?: { name: string; schema?: Record<string, unknown> }[];
+            responses?: Record<string, unknown>;
+          };
+        }
+      >;
+    };
+    for (const [path, maximum, fallback] of [
+      ['/api/workflows/runs', 200, 50],
+      ['/api/dashboard/runs', 200, 50],
+      ['/api/conversations/{id}/messages', 500, 200],
+    ] as const) {
+      const operation = doc.paths[path]?.get;
+      expect(operation?.responses?.['400']).toBeDefined();
+      const limit = operation?.parameters?.find(parameter => parameter.name === 'limit');
+      expect(limit?.schema).toMatchObject({
+        type: 'integer',
+        minimum: 1,
+        maximum,
+        default: fallback,
+      });
+    }
   });
 });

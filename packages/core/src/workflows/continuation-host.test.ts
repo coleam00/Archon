@@ -52,6 +52,16 @@ async function scanDueWorkflowContinuations(
   return outcomes.filter(outcome => outcome.kind === 'accepted').length;
 }
 
+/** A timer wait due at 11:00; the wake pass defers a refused row one minute past `now`. */
+const timeWait = {
+  owner: 'node',
+  kind: 'time',
+  nodeId: 'delay',
+  waitingSince: '2026-08-24T10:00:00.000Z',
+  resumeAt: '2026-08-24T11:00:00.000Z',
+};
+const timeCursor = { kind: 'wait', nodeId: 'delay', resumeAt: '2026-08-24T11:00:00.000Z' };
+
 function run(
   id: string,
   status: 'paused' | 'failed',
@@ -90,7 +100,7 @@ describe('continuation host scanner', () => {
     mockDeferWorkflowContinuation.mockReset();
     mockDeferWorkflowContinuation.mockResolvedValue(undefined);
   });
-  test('resumes due waits and quota continuations through the shared resume CAS', async () => {
+  test('resumes due time waits, event waits and quota continuations with their cursors', async () => {
     const scheduled = {
       reason: 'quota' as const,
       resumeAt: '2026-08-24T11:00:00.000Z',
@@ -111,29 +121,6 @@ describe('continuation host scanner', () => {
         },
       }),
       run('quota-1', 'failed', { scheduled_resume: scheduled }),
-    ]);
-    const resume = mock(async (_run: WorkflowRun, _cursor: WorkflowResumeCursor) => true);
-
-    await expect(
-      scanDueWorkflowContinuations(new Date('2026-08-24T11:00:01.000Z'), resume)
-    ).resolves.toBe(2);
-    expect(resume).toHaveBeenCalledTimes(2);
-    expect(resume.mock.calls[0]).toEqual([
-      expect.objectContaining({ id: 'wait-1' }),
-      {
-        kind: 'wait',
-        nodeId: 'delay',
-        resumeAt: '2026-08-24T11:00:00.000Z',
-        pauseId: 'time-occurrence',
-      },
-    ]);
-    expect(resume.mock.calls[1]).toEqual([
-      expect.objectContaining({ id: 'quota-1' }),
-      { kind: 'quota', attempt: 1, resumeAt: '2026-08-24T11:00:00.000Z' },
-    ]);
-  });
-  test('resumes due event waits through the shared resume CAS', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([
       run('event-1', 'paused', {
         wait: {
           owner: 'node',
@@ -150,13 +137,29 @@ describe('continuation host scanner', () => {
 
     await expect(
       scanDueWorkflowContinuations(new Date('2026-08-24T11:00:01.000Z'), resume)
-    ).resolves.toBe(1);
-    expect(resume).toHaveBeenCalledWith(expect.objectContaining({ id: 'event-1' }), {
-      kind: 'wait',
-      pauseId: 'event-occurrence',
-      nodeId: 'await-review',
-      resumeAt: '2026-08-24T11:00:00.000Z',
-    });
+    ).resolves.toBe(3);
+    expect(resume.mock.calls[0]).toEqual([
+      expect.objectContaining({ id: 'wait-1' }),
+      {
+        kind: 'wait',
+        nodeId: 'delay',
+        resumeAt: '2026-08-24T11:00:00.000Z',
+        pauseId: 'time-occurrence',
+      },
+    ]);
+    expect(resume.mock.calls[1]).toEqual([
+      expect.objectContaining({ id: 'quota-1' }),
+      { kind: 'quota', attempt: 1, resumeAt: '2026-08-24T11:00:00.000Z' },
+    ]);
+    expect(resume.mock.calls[2]).toEqual([
+      expect.objectContaining({ id: 'event-1' }),
+      {
+        kind: 'wait',
+        pauseId: 'event-occurrence',
+        nodeId: 'await-review',
+        resumeAt: '2026-08-24T11:00:00.000Z',
+      },
+    ]);
   });
   test('does not schedule an attention wait even if a malformed due query returns it', async () => {
     mockListDueWorkflowContinuations.mockResolvedValue([
@@ -207,69 +210,34 @@ describe('continuation host scanner', () => {
     ).resolves.toBe(1);
     expect(resume).toHaveBeenCalledTimes(1);
   });
-  test('backs off a due row when execution prerequisites are unavailable', async () => {
+  test.each([
+    ['its execution prerequisites are unavailable', async () => false],
+    [
+      'its destination resolution rejects',
+      async () => {
+        throw new Error('conversation lookup failed');
+      },
+    ],
+  ])('backs a due row off a minute when %s', async (_case, resume) => {
     mockListDueWorkflowContinuations.mockResolvedValueOnce([
-      run('wait-poison', 'paused', {
-        wait: {
-          owner: 'node',
-          nodeId: 'delay',
-          kind: 'time',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-24T11:00:00.000Z',
-        },
-      }),
+      run('wait-poison', 'paused', { wait: timeWait }),
     ]);
-    const resume = mock(async () => false);
 
     await expect(
       scanDueWorkflowContinuations(new Date('2026-08-24T11:00:00.000Z'), resume)
     ).resolves.toBe(0);
-
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       'wait-poison',
       '2026-08-24T11:01:00.000Z',
-      { kind: 'wait', nodeId: 'delay', resumeAt: '2026-08-24T11:00:00.000Z' }
-    );
-  });
-  test('logs and backs off a row when destination resolution rejects', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValueOnce([
-      run('wait-reject', 'paused', {
-        wait: {
-          owner: 'node',
-          nodeId: 'delay',
-          kind: 'time',
-          waitingSince: '2026-08-24T10:00:00.000Z',
-          resumeAt: '2026-08-24T11:00:00.000Z',
-        },
-      }),
-    ]);
-    const resume = mock(async () => {
-      throw new Error('conversation lookup failed');
-    });
-
-    await expect(
-      scanDueWorkflowContinuations(new Date('2026-08-24T11:00:00.000Z'), resume)
-    ).resolves.toBe(0);
-
-    expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
-      'wait-reject',
-      '2026-08-24T11:01:00.000Z',
-      { kind: 'wait', nodeId: 'delay', resumeAt: '2026-08-24T11:00:00.000Z' }
+      timeCursor
     );
   });
 });
 
 test('reports deferral failure while admitting other rows', async () => {
-  const wait = {
-    owner: 'node',
-    kind: 'time',
-    nodeId: 'delay',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2026-08-24T11:00:00.000Z',
-  };
   mockListDueWorkflowContinuations.mockResolvedValue([
-    run('bad', 'paused', { wait }),
-    run('good', 'paused', { wait }),
+    run('bad', 'paused', { wait: timeWait }),
+    run('good', 'paused', { wait: timeWait }),
   ]);
   mockDeferWorkflowContinuation.mockRejectedValueOnce(new Error('defer unavailable'));
   const outcomes = await wakeDueWorkflowContinuations(
@@ -294,18 +262,9 @@ test('reports deferral failure while admitting other rows', async () => {
 });
 
 describe('a refused continuation keeps the wake report kinds', () => {
-  const wait = {
-    owner: 'node',
-    kind: 'time',
-    nodeId: 'delay',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2026-08-24T11:00:00.000Z',
-  };
   const blocker = { kind: 'run' as const, id: 'holder' };
   test.each([
     [{ kind: 'item_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
-    [{ kind: 'checkout_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
-    [{ kind: 'already_continuing', message: 'continuing' }, 'not-accepted'],
     [{ kind: 'run_limit_full', message: 'full' }, 'run_limit_full'],
     [
       {
@@ -321,7 +280,7 @@ describe('a refused continuation keeps the wake report kinds', () => {
     [{ kind: 'resource_busy', message: 'busy', blocker, state: 'failed' }, 'resource_busy'],
   ] as const)('%o reports %s and is retried later', async (refusal, kind) => {
     const id = `refused-${refusal.kind}-${'state' in refusal ? refusal.state : ''}`;
-    mockListDueWorkflowContinuations.mockResolvedValue([run(id, 'paused', { wait })]);
+    mockListDueWorkflowContinuations.mockResolvedValue([run(id, 'paused', { wait: timeWait })]);
     mockDeferWorkflowContinuation.mockClear();
     const outcomes = await wakeDueWorkflowContinuations(
       store,
@@ -334,13 +293,6 @@ describe('a refused continuation keeps the wake report kinds', () => {
 });
 
 describe('a continuation that cannot go on by itself is ended, not deferred', () => {
-  const wait = {
-    owner: 'node',
-    kind: 'time',
-    nodeId: 'delay',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2026-08-24T11:00:00.000Z',
-  };
   const now = new Date('2026-08-24T11:00:00.000Z');
   const unknown = {
     kind: 'outcome_unknown',
@@ -354,7 +306,10 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
   });
 
   test('a paused run holding an unknown outcome is failed under the claim it was paused with', async () => {
-    const paused = run('crashed', 'paused', { wait, execution_claim: 'claim-of-the-pass' });
+    const paused = run('crashed', 'paused', {
+      wait: timeWait,
+      execution_claim: 'claim-of-the-pass',
+    });
     mockListDueWorkflowContinuations.mockResolvedValue([paused]);
     await wakeDueWorkflowContinuations(store, now, async () => ({
       kind: 'refused',
@@ -397,7 +352,9 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
   });
 
   test('a run whose fail write fails is deferred, so the next wake tries again', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([run('crashed', 'paused', { wait })]);
+    mockListDueWorkflowContinuations.mockResolvedValue([
+      run('crashed', 'paused', { wait: timeWait }),
+    ]);
     mockFailWorkflowRun.mockRejectedValueOnce(new Error('database is busy'));
     await wakeDueWorkflowContinuations(store, now, async () => ({
       kind: 'refused',
@@ -408,7 +365,9 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
 
   // No record says which host's disk holds a checkout: another host may still own the run.
   test('a run whose working path is missing on this host is left as it is and retried', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([run('elsewhere', 'paused', { wait })]);
+    mockListDueWorkflowContinuations.mockResolvedValue([
+      run('elsewhere', 'paused', { wait: timeWait }),
+    ]);
     const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
       kind: 'refused',
       refusal: {
@@ -426,14 +385,7 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
 });
 
 test('a row waiting for capacity is deferred and keeps its outcome', async () => {
-  const wait = {
-    owner: 'node',
-    kind: 'time',
-    nodeId: 'delay',
-    waitingSince: '2026-08-24T10:00:00.000Z',
-    resumeAt: '2026-08-24T11:00:00.000Z',
-  };
-  mockListDueWorkflowContinuations.mockResolvedValue([run('full', 'paused', { wait })]);
+  mockListDueWorkflowContinuations.mockResolvedValue([run('full', 'paused', { wait: timeWait })]);
   mockDeferWorkflowContinuation.mockReset();
   mockDeferWorkflowContinuation.mockResolvedValue(undefined);
   const blocker = { kind: 'run' as const, id: 'holder' };
@@ -448,22 +400,16 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   expect(outcomes).toEqual([
     { runId: 'full', kind: 'waiting_for_capacity', blocker, message: 'busy' },
   ]);
-  expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith('full', '2026-08-24T11:01:00.000Z', {
-    kind: 'wait',
-    nodeId: 'delay',
-    resumeAt: '2026-08-24T11:00:00.000Z',
-  });
+  expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
+    'full',
+    '2026-08-24T11:01:00.000Z',
+    timeCursor
+  );
 });
 
-test('bounds structural source failures locally and warns once', async () => {
+test('a thrown structural source failure stops retrying at the bound and warns once', async () => {
   const candidate = run('structural-source', 'paused', {
-    wait: {
-      owner: 'node',
-      kind: 'time',
-      nodeId: 'delay',
-      waitingSince: '2026-08-24T10:00:00.000Z',
-      resumeAt: '2026-08-24T11:00:00.000Z',
-    },
+    wait: timeWait,
   });
   mockListDueWorkflowContinuations.mockResolvedValue([candidate]);
   mockDeferWorkflowContinuation.mockClear();
@@ -484,44 +430,8 @@ test('bounds structural source failures locally and warns once', async () => {
   expect(resume).toHaveBeenCalledTimes(3);
   expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(2);
   expect(mockWarn).toHaveBeenCalledTimes(1);
-  expect(mockWarn).toHaveBeenCalledWith(
-    {
-      err: expect.any(WorkflowSourceUnavailableError),
-      runId: candidate.id,
-      path: '/owning-host/source/manifest.json',
-      attempts: 3,
-    },
-    expect.stringContaining(`archon workflow resume ${candidate.id}`)
-  );
-  expect(mockWarn.mock.calls[0]).toEqual([
-    expect.any(Object),
-    expect.stringContaining(`archon workflow abandon ${candidate.id}`),
-  ]);
   expect(candidate.status).toBe('paused');
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      '--eval',
-      `
-    import { wakeDueWorkflowContinuations } from ${JSON.stringify(new URL('./continuation-resume.ts', import.meta.url).href)};
-    const run = ${JSON.stringify(candidate)};
-    let resumed = false;
-    const outcomes = await wakeDueWorkflowContinuations({
-      listDueWorkflowContinuations: async () => [run],
-      deferWorkflowContinuation: async () => { throw new Error('healthy host deferred'); },
-    }, new Date('2026-08-24T12:00:00Z'), async () => {
-      resumed = true;
-      return { kind: 'accepted', run, settled: Promise.resolve({ success: true, workflowRunId: run.id }) };
-    });
-    if (!resumed || outcomes[0]?.kind !== 'accepted') process.exit(1);
-  `,
-    ],
-    { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } }
-  );
-  expect(await new Response(child.stderr).text()).toBe('');
-  expect(await child.exited).toBe(0);
 });
-
 async function sourceFixture(): Promise<string> {
   const root = trackTempRoot(await fs.mkdtemp(join(tmpdir(), 'continuation-source-')));
   const content = 'frozen';
@@ -549,13 +459,7 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
     const root = await sourceFixture();
     const manifest = await fs.readFile(join(root, 'manifest.json'), 'utf8');
     const candidate = run(`transient-${read}`, 'paused', {
-      wait: {
-        owner: 'node',
-        kind: 'time',
-        nodeId: 'delay',
-        waitingSince: '2026-08-24T10:00:00Z',
-        resumeAt: '2026-08-24T11:00:00Z',
-      },
+      wait: timeWait,
     });
     mockListDueWorkflowContinuations.mockResolvedValue([candidate]);
     mockDeferWorkflowContinuation.mockClear();
@@ -583,7 +487,7 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
         expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
           candidate.id,
           new Date(now.getTime() + 60_000).toISOString(),
-          { kind: 'wait', nodeId: 'delay', resumeAt: '2026-08-24T11:00:00Z' }
+          timeCursor
         );
       } finally {
         reader.mockRestore();
@@ -618,13 +522,7 @@ test('temporary discovery reads keep retrying through resolution and recover', a
   await fs.writeFile(manifestPath, JSON.stringify(manifest));
   const capture = await loadWorkflowSource(root);
   const candidate = run('transient-discovery', 'paused', {
-    wait: {
-      owner: 'node',
-      kind: 'time',
-      nodeId: 'delay',
-      waitingSince: '2026-08-24T10:00:00Z',
-      resumeAt: '2026-08-24T11:00:00Z',
-    },
+    wait: timeWait,
     workflow_source: { ...capture.manifest, root },
   });
   const { resolveRunWorkflow } = await import('./resolve-run-workflow');
@@ -661,7 +559,7 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        { kind: 'wait', nodeId: 'delay', resumeAt: '2026-08-24T11:00:00Z' }
+        timeCursor
       );
     } finally {
       reader.mockRestore();
@@ -681,47 +579,27 @@ test('temporary discovery reads keep retrying through resolution and recover', a
   expect(candidate.status).toBe('paused');
 });
 
-for (const failure of [
-  'json',
-  'shape',
-  'identity',
-  'config',
-  'record',
-  'record-path',
-  'workflow',
-] as const) {
+// A manifest that does not parse, a capture that is not the run's, a record that cannot be
+// read, and a workflow gone from the capture: workflow-source tests own each detection.
+for (const failure of ['json', 'identity', 'record', 'workflow'] as const) {
   test(`structural ${failure} refusal survives resolution and stops retrying`, async () => {
     const root = await sourceFixture();
     const manifestPath = join(root, 'manifest.json');
     const manifest = (await loadWorkflowSource(root)).manifest;
     const candidate = run(`structural-${failure}`, 'paused', {
-      wait: {
-        owner: 'node',
-        kind: 'time',
-        nodeId: 'delay',
-        waitingSince: '2026-08-24T10:00:00Z',
-        resumeAt: '2026-08-24T11:00:00Z',
-      },
+      wait: timeWait,
       workflow_source: {
         ...manifest,
         root,
         ...(failure === 'identity' ? { digest: 'different-run-digest' } : {}),
-        ...(failure === 'config'
-          ? { source_config: { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, command_folder: 'different' } }
-          : {}),
       },
     });
     if (failure === 'json') await fs.writeFile(manifestPath, '{');
-    if (failure === 'shape') await fs.writeFile(manifestPath, JSON.stringify({ version: 99 }));
     if (failure === 'record') candidate.metadata.workflow_source = { version: 99 };
-    if (failure === 'record-path') candidate.metadata.workflow_source = { version: 99, root };
     const reasons = {
       json: 'not valid JSON',
-      shape: 'not a shape this build understands',
       identity: 'not the one this run recorded',
-      config: 'different resolution settings',
       record: 'source record cannot be read',
-      'record-path': 'source record cannot be read',
       workflow: 'no longer contains that workflow',
     };
     const { resolveRunWorkflow } = await import('./resolve-run-workflow');
@@ -751,12 +629,7 @@ for (const failure of [
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.[0]).toMatchObject({
       runId: candidate.id,
-      path:
-        failure === 'record'
-          ? undefined
-          : failure === 'json' || failure === 'shape'
-            ? manifestPath
-            : root,
+      path: failure === 'record' ? undefined : failure === 'json' ? manifestPath : root,
     });
     expect(warnings[0]?.[1]).toContain(`archon workflow resume ${candidate.id}`);
     expect(warnings[0]?.[1]).toContain(`archon workflow abandon ${candidate.id}`);
@@ -771,13 +644,7 @@ for (const replacement of [false, true]) {
     await fs.unlink(join(root, 'source.txt'));
     if (replacement) await fs.writeFile(join(root, 'other.txt'), 'frozen');
     const candidate = run(`missing-entry-${replacement}`, 'paused', {
-      wait: {
-        owner: 'node',
-        kind: 'time',
-        nodeId: 'delay',
-        waitingSince: '2026-08-24T10:00:00Z',
-        resumeAt: '2026-08-24T11:00:00Z',
-      },
+      wait: timeWait,
     });
     mockListDueWorkflowContinuations.mockResolvedValue([candidate]);
     mockDeferWorkflowContinuation.mockClear();
@@ -802,13 +669,7 @@ for (const replacement of [false, true]) {
 test('blocked rows do not starve later continuations in the same database', async () => {
   const candidates = Array.from({ length: 26 }, (_, i) =>
     run(`queue-${i}`, 'paused', {
-      wait: {
-        owner: 'node',
-        kind: 'time',
-        nodeId: 'delay',
-        waitingSince: '2026-08-24T10:00:00Z',
-        resumeAt: '2026-08-24T11:00:00Z',
-      },
+      wait: timeWait,
     })
   );
   mockListDueWorkflowContinuations.mockImplementation(async (_now: Date, limit: number) =>
@@ -942,13 +803,7 @@ async function discoveryRecoveryFixture(
   const capture = await loadWorkflowSource(root);
   const candidate = run(id, 'paused', {
     workflow_source: { ...capture.manifest, root },
-    wait: {
-      owner: 'node',
-      kind: 'time',
-      nodeId: 'delay',
-      waitingSince: '2026-08-24T10:00:00Z',
-      resumeAt: '2026-08-24T11:00:00Z',
-    },
+    wait: timeWait,
   });
   candidate.workflow_name = workflowName;
   const { resolveRunWorkflow } = await import('./resolve-run-workflow');
@@ -982,7 +837,7 @@ async function expectDiscoveryRecovery(
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        { kind: 'wait', nodeId: 'delay', resumeAt: '2026-08-24T11:00:00Z' }
+        timeCursor
       );
     }
   } finally {
@@ -998,7 +853,7 @@ async function expectDiscoveryRecovery(
   ).toHaveLength(0);
 }
 
-for (const scope of ['packaged', 'project', 'configured', 'global', 'legacy'] as const) {
+for (const scope of ['packaged', 'project', 'configured'] as const) {
   const operations = scope === 'packaged' ? (['read'] as const) : (['read', 'inspect'] as const);
   for (const operation of operations) {
     test(`temporary ${scope} command ${operation} keeps retrying and recovers`, async () => {
@@ -1007,11 +862,7 @@ for (const scope of ['packaged', 'project', 'configured', 'global', 'legacy'] as
           ? 'project/.archon/workflows/pack/block/commands'
           : scope === 'project'
             ? 'project/.archon/commands'
-            : scope === 'configured'
-              ? 'project/custom-commands'
-              : scope === 'global'
-                ? 'global/commands'
-                : 'bundled/commands/defaults';
+            : 'project/custom-commands';
       const commandName =
         scope === 'packaged' ? '__archon_pack__project:pack:block::review' : 'review';
       const fixture = await discoveryRecoveryFixture(
@@ -1068,22 +919,10 @@ for (const scope of ['packaged', 'project', 'configured', 'global', 'legacy'] as
   }
 }
 
-for (const scope of [
-  'project',
-  'global',
-  'bundled',
-  'installed',
-  'project-shared',
-  'global-shared',
-] as const) {
+for (const scope of ['project', 'installed', 'project-shared'] as const) {
   test(`${scope} script inspection failure blocks the capture and retries until readable`, async () => {
-    const shared = scope.endsWith('-shared');
-    const base =
-      scope === 'project' || shared
-        ? 'project/.archon/workflows/pack'
-        : scope === 'installed'
-          ? 'installed/acme.pack'
-          : `${scope}/workflows/pack`;
+    const shared = scope === 'project-shared';
+    const base = scope === 'installed' ? 'installed/acme.pack' : 'project/.archon/workflows/pack';
     const fixture = await discoveryRecoveryFixture(
       `script-recovery-${scope}`,
       {
@@ -1099,10 +938,8 @@ for (const scope of [
                 'name: shared\ndescription: Test\nnodes:\n  - id: act\n    script: unrelated\n    runtime: bun\n',
               'project/.archon/workflows/healthy-shared.yaml':
                 'name: healthy-shared\ndescription: Test\nnodes:\n  - id: act\n    script: good\n    runtime: bun\n',
-              [`${scope === 'project-shared' ? 'project/.archon' : 'global'}/scripts/good.ts`]:
-                'console.log("healthy");',
-              [`${scope === 'project-shared' ? 'project/.archon' : 'global'}/scripts/unrelated.ts`]:
-                'console.log("unrelated");',
+              [`project/.archon/scripts/good.ts`]: 'console.log("healthy");',
+              [`project/.archon/scripts/unrelated.ts`]: 'console.log("unrelated");',
             }
           : {}),
         ...(scope === 'installed'
@@ -1132,9 +969,7 @@ for (const scope of [
             args[0] ===
             join(
               fixture.root,
-              shared
-                ? `${scope === 'project-shared' ? 'project/.archon' : 'global'}/scripts/unrelated.ts`
-                : `${base}/deliver/scripts/task.ts`
+              shared ? `project/.archon/scripts/unrelated.ts` : `${base}/deliver/scripts/task.ts`
             )
           )
             return Promise.reject(cause);

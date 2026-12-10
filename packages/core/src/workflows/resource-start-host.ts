@@ -1,4 +1,6 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import type { Holds } from '@archon/workflows/schemas/hold';
+import { passHolds, skipHeldBinding } from './resource-start-holds';
 import type {
   HeldPreparation,
   RefusedPreparation,
@@ -42,7 +44,7 @@ import {
   withCapturedSource,
 } from '@archon/workflows/run-source';
 import { preparedSourceConfigRoot, runProjectConfigRoot } from '@archon/workflows/workflow-source';
-import { canonicalValueText, type JsonValue } from '@archon/workflows/output-ref';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   readWorkflowRunConfigMetadata,
   WORKFLOW_RUN_CONFIG_METADATA_KEY,
@@ -51,7 +53,7 @@ import {
   RESOURCE_START_METADATA_KEY,
   readResourceStartOrigin,
   readResourceStartReceiptId,
-  ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  admissionMetadata,
   CHECKOUT_HANDOFF_METADATA_KEY,
   PR_HEAD_METADATA_KEY,
   type CheckoutHandoffRunMetadata,
@@ -68,7 +70,7 @@ import type {
 } from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import {
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   WORKFLOW_SOURCE_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
@@ -185,20 +187,6 @@ function resolveBindingIsolation(
     : { kind: 'in-place' };
 }
 
-// The row holds the authored inputs and those naming the judged repository. The run fixes
-// its settings and defaults on the row at start (resolveRunDispatch); a resume reads that.
-function authoredInputsMetadata(inputs: Record<string, JsonValue>): Record<string, JsonValue> {
-  if (Object.keys(inputs).length === 0) return {};
-  return {
-    [SUBRUN_METADATA_KEYS.inputs]: Object.fromEntries(
-      Object.entries(inputs).map(([name, value]) => [name, canonicalValueText(value)])
-    ),
-    ...(Object.values(inputs).some(value => typeof value !== 'string')
-      ? { [SUBRUN_METADATA_KEYS.inputsValues]: inputs }
-      : {}),
-  };
-}
-
 function bindingRunMetadata(
   workflow: ResolvedWorkflow,
   sourceRecord: JsonValue,
@@ -212,11 +200,13 @@ function bindingRunMetadata(
     [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAi.aiConfigurationSnapshot,
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
     [RESOURCE_START_METADATA_KEY]: { ...origin },
-    [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
+    ...admissionMetadata(workflow, preparedAi.requirements),
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
     ...observesItemMetadata(workflow),
-    ...authoredInputsMetadata(inputs),
+    // The authored inputs and those naming the judged repository. The run fixes its
+    // settings and defaults on the row at start (resolveRunDispatch); a resume reads that.
+    ...(Object.keys(inputs).length > 0 ? runInputsMetadata(inputs) : {}),
     ...(preparedAi.runConfigMetadata
       ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAi.runConfigMetadata }
       : {}),
@@ -235,7 +225,7 @@ interface BindingLane {
 /**
  * Freeze one binding's workflow source, inputs and run configuration, then commit it to
  * admission. The capture is kept only when admission keeps a promise to run it: a start
- * the install hold turned back is prepared again, from a fresh capture, after the lift.
+ * a hold turned back is prepared again, from a fresh capture, after the lift.
  */
 async function prepareBinding(
   host: WorkflowHost,
@@ -488,6 +478,8 @@ async function preparePendingBinding(
   if ('document' in binding) return void failures.push({ error: binding.error });
   if (!binding.intent) return;
   const { receiptId, bindingId } = binding;
+  if (await skipHeldBinding(host, pass.holds, pass.reads.projectKeyOf, receiptId, binding.intent))
+    return;
   const identity = { receiptId, bindingId, ownerId: randomUUID() };
   if (!(await host.deps.store.claimStartBindingPreparation(identity))) return;
   let disposition: PreparationResult;
@@ -505,15 +497,20 @@ async function preparePendingBinding(
     await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
 }
 
-/** One drain pass's trigger directory, read at most once, and how a rebuild reads a cause. */
+/**
+ * One drain pass's trigger directory, read at most once, how a rebuild reads a cause, and the
+ * holds read when the pass began.
+ */
 interface FollowPass {
   files: () => Promise<StartFiles>;
   reads: RebuildReads;
+  holds: Holds;
 }
 
-function followPass(host: ResourceStartHost): FollowPass {
+function followPass(host: ResourceStartHost, holds: Holds): FollowPass {
   let files: Promise<StartFiles> | undefined;
   return {
+    holds,
     files: () => (files ??= readStartFiles(getTriggersPath())),
     reads: {
       store: host.deps.store,
@@ -635,17 +632,6 @@ async function startAdmittedRequest(
 }
 
 /**
- * Whether the install hold is set. A host pass then prepares and drains nothing: its
- * bindings stay pending and its requests queued until the lift.
- */
-async function heldPass(host: ResourceStartHost): Promise<boolean> {
-  const hold = await host.deps.store.getInstallHold();
-  // Debug, not info: a server takes a pass every few seconds for as long as the hold lasts.
-  if (hold) log.debug({ hostId: host.hostId, setAt: hold.setAt }, 'resource_start.held');
-  return hold !== null;
-}
-
-/**
  * Prepare every binding of `receiptIds` on this host and start those admitted now, leaving
  * the host's other work to its own drain: what an ending process does for the starts it caused.
  */
@@ -653,9 +639,10 @@ export async function startReceiptBindings(
   host: ResourceStartHost,
   receiptIds: ReadonlySet<string>
 ): Promise<void> {
-  if (await heldPass(host)) return;
+  const holds = await passHolds(host);
+  if (holds === null) return;
   const failures: ResourceStartDrainFailure[] = [];
-  await preparePendingBindings(host, failures, followPass(host), [...receiptIds]);
+  await preparePendingBindings(host, failures, followPass(host, holds), [...receiptIds]);
   if (failures.length > 0) throw new ResourceStartDrainError(failures);
 }
 
@@ -663,18 +650,19 @@ export async function startReceiptBindings(
  * One host pass: admit this host's queued requests while their slots have capacity, then
  * prepare all its pending receipt bindings, handing each admitted start to the host.
  * Queued requests go first because a new start yields to an older runnable request of its
- * host (`decideStart`): after an install hold, a held `overlap: skip` binding
+ * host (`decideStart`): after a hold, a held `overlap: skip` binding
  * would otherwise be dropped behind requests the hold left undrained. A damaged receipt is
  * reported after the pass. Safe to run concurrently with other hosts and processes: the
  * store claims preparation and admission atomically.
  */
 export async function drainResourceStartHost(host: ResourceStartHost): Promise<void> {
-  if (await heldPass(host)) return;
+  const holds = await passHolds(host);
+  if (holds === null) return;
   const failures: ResourceStartDrainFailure[] = [];
   const start = (requestId: string, receiptId?: string): Promise<void> =>
     startAdmittedRequest(host, failures, requestId, receiptId);
 
-  const pass = followPass(host);
+  const pass = followPass(host, holds);
   const listed = await host.deps.store.listQueuedResourceStartsForHost(host.hostId);
   const returned = await returnChangedQueuedStarts(host, pass, listed, failures);
   const queued = listed.filter(request => !returned.has(request.id));

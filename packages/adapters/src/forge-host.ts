@@ -2,15 +2,12 @@
  * The server's reach into the forge seam: where it finds forge plugins and config, and the one
  * read the console needs, whether a change merged. Plugins are found as the CLI finds them,
  * through `hostForgeDiscovery`.
- *
- * Imports only `@archon/forge` and `@archon/paths`, never this package's index, so a host
- * can load it without the chat adapters.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
-import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
   type ForgeRequest,
   type ForgeResponse,
@@ -245,26 +242,10 @@ export function forgePluginsOnce(
   env: NodeJS.ProcessEnv,
   discover: typeof discoverPlugins = discoverPlugins
 ): Discovery {
-  let held: Promise<PluginDiscovery> | null = null;
-  const drop = (settled: Promise<PluginDiscovery>): void => {
-    if (held === settled) held = null;
-  };
-  return () => {
-    if (held !== null) return held;
-    const started = hostForgeDiscovery(env, {
-      readConfig: readForgeBlock,
-    }).then(discover);
-    held = started;
-    started.then(
-      found => {
-        if (found.unavailable.length > 0) drop(started);
-      },
-      () => {
-        drop(started);
-      }
-    );
-    return started;
-  };
+  return discoveryOnce(
+    () => hostForgeDiscovery(env, { readConfig: readForgeBlock }).then(discover),
+    found => found.unavailable.length === 0
+  );
 }
 
 /**

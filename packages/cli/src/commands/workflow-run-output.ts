@@ -14,18 +14,13 @@ import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import {
-  isApprovalContext,
-  runAttention,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
-import { isOperatorPaused } from '@archon/workflows/schemas/pause-cause';
-import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
+import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { WorkflowRunFailedError } from '../utils/workflow-exit-code';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { refusedStartLines } from '@archon/workflows/attention-text';
+import { refusedStartLines, runAttentionLines } from '@archon/workflows/attention-text';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
@@ -217,8 +212,8 @@ export async function presentRunResult(
     console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
     await printRunUsage(host, run);
   } else if (result.success) {
-    // Surface workflow result to Web UI as a result card (mirrors the background dispatch
-    // result message in core's orchestrator/dispatch/background-run.ts).
+    // Surface workflow result to Web UI as a result card (as a chat-started run's result
+    // card does, in core's workflows/run-result-message.ts).
     // Paused workflows are handled in the branch above and intentionally do not get a result card.
     if ('summary' in result && result.summary) {
       await sendResultCard(
@@ -242,42 +237,21 @@ export async function presentRunResult(
 }
 
 function printPausedRun(run: WorkflowRun | null, runId: string): void {
-  if (run !== null && isOperatorPaused(run)) {
-    console.log(`\nWorkflow paused by an operator. Resume: archon workflow resume ${runId}`);
+  // Answers printed here are for the pause this launch showed; a later one is refused.
+  const lines =
+    run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run, { pinGateAnswers: true });
+  if (run === null || lines.length === 0) {
+    // An unavailable row or unclassified pause must not invent an approval request.
+    const detail = run === null ? ' — persisted pause details unavailable' : '';
+    console.log(`\nWorkflow paused${detail}. Inspect: archon workflow get ${runId}`);
     return;
   }
-  const attention = run === null ? null : runAttention(run);
-  if (attention?.kind === 'attention') {
-    console.log('\nWorkflow paused — waiting for an answer to its ask.');
+  console.log('\nWorkflow paused.');
+  for (const line of lines) console.log(`  ${line}`);
+  const kind = runAttention(run)?.kind;
+  // The queue entry holds the full question and the commands pinned to this occurrence.
+  if (kind === 'attention' || kind === 'awaiting_response')
     console.log(`  Read the full question: archon workflow attention ${runId}`);
-    for (const line of attentionAnswerLines(CLI_WORKFLOW_SURFACE, attention))
-      console.log(`  ${line}`);
-    return;
-  }
-  if (attention?.kind === 'awaiting_response') {
-    const approval = run?.metadata.approval;
-    const interactive = isApprovalContext(approval) && approval.type === 'interactive_loop';
-    console.log(
-      interactive
-        ? '\nWorkflow paused — waiting for interactive input.'
-        : '\nWorkflow paused — waiting for approval.'
-    );
-    console.log(`  Read the gate: archon workflow attention ${runId}`);
-    console.log(
-      `  Respond: archon workflow approve ${runId} --occurrence ${attention.occurrence} ` +
-        (interactive ? '<your feedback>' : '[comment]') +
-        ', or reject or respond <decision> the same way.'
-    );
-    return;
-  }
-  // An unavailable row or unclassified pause must not invent an approval request.
-  const detail =
-    attention?.kind === 'unreadable'
-      ? ` — ${attention.detail}`
-      : run === null
-        ? ' — persisted pause details unavailable'
-        : '';
-  console.log(`\nWorkflow paused${detail}. Inspect: archon workflow get ${runId}`);
 }
 
 /** Why the run failed, with this surface's way to name an item when that was refused. */

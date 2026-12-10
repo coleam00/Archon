@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import * as git from '@archon/git';
-import { runNodeRetryLoop } from './retry';
+import { runAttemptsWithRetry, runNodeRetryLoop } from './retry';
 import { assertCheckoutUntouched } from './checkout-guard';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../node-record-serialization';
@@ -39,8 +39,7 @@ describe('retry usage completeness', () => {
         store,
         node.id,
         { maxRetries: 1, delayMs: 0, onError: 'all' },
-        run,
-        unpriced
+        run
       );
       expect(run).toHaveBeenCalledTimes(2);
       expect(result.costUsd).toBe(0.03);
@@ -48,6 +47,26 @@ describe('retry usage completeness', () => {
       expect(result.state).toBe(last.state);
     }
   );
+
+  it('adds nothing for a negative attempt cost', async () => {
+    const run = mock(
+      async (): Promise<NodeExecutionResult> =>
+        run.mock.calls.length === 1
+          ? { ...unpriced, costPartial: undefined, costUsd: -0.5 }
+          : { state: 'completed', output: 'Done', costUsd: 0.03 }
+    );
+    const result = await runNodeRetryLoop(
+      node,
+      createMockPlatform(),
+      'conv',
+      makeWorkflowRun('retry'),
+      createMockStore(),
+      node.id,
+      { maxRetries: 1, delayMs: 0, onError: 'all' },
+      run
+    );
+    expect(result.costUsd).toBe(0.03);
+  });
 
   it('keeps an unpriced attempt when stopped between retries', async () => {
     const store = createMockStore();
@@ -61,8 +80,7 @@ describe('retry usage completeness', () => {
       store,
       node.id,
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run,
-      unpriced
+      run
     );
     expect(run).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
@@ -88,8 +106,7 @@ describe('retry usage completeness', () => {
       createMockStore(),
       'exec',
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run,
-      unpriced
+      run
     );
     expect(run).toHaveBeenCalledTimes(2);
     expect(result.costUsd).toBeUndefined();
@@ -140,5 +157,32 @@ describe('retry usage completeness', () => {
     } finally {
       status.mockRestore();
     }
+  });
+});
+
+describe('runAttemptsWithRetry', () => {
+  it('runs a failure that opts out of retry once, under any on_error', async () => {
+    const store = createMockStore();
+    const run = mock(async () => ({
+      failureKind: 'transient' as const,
+      error: 'Contract',
+      retryable: false as const,
+    }));
+    const retried = await runAttemptsWithRetry(
+      {
+        node,
+        platform: createMockPlatform(),
+        conversationId: 'conv',
+        workflowRun: makeWorkflowRun('retry'),
+        store,
+        stepName: node.id,
+      },
+      { maxRetries: 2, delayMs: 0, onError: 'all' },
+      { run, failure: result => result },
+      1
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(retried.kind).toBe('done');
+    expect(store.createWorkflowEvent).not.toHaveBeenCalled();
   });
 });

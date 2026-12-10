@@ -20,6 +20,7 @@ import {
 import { cliResumeRefusalError, getLog } from './workflow-shared';
 import { type OpenToolCalls, presentRunResult, workflowEventLine } from './workflow-run-output';
 import { maybePrintTierNotice } from './workflow-run-preflight';
+import { restoresReplayedRun } from './workflow-run-admission';
 import {
   destroyRunContainer,
   readUnresolvedWriteback,
@@ -287,7 +288,7 @@ function commonRunOptions(
   onExecutionClaimed: OnExecutionClaimed
 ): CommonRunOptions {
   const { request, admission, codebase, workspace, codebaseDefaultBranch } = launch;
-  // Container run context for the engine (Phase C): the write-back backend port +
+  // Container run context for the engine: the write-back backend port +
   // env id + policy. The executor drives suspend-on-pause and the write-back gate
   // through this. Absent for host/in-place runs.
   const container = ownedContainer(workspace);
@@ -418,6 +419,9 @@ function submitRun(
       ? { modelOverrideLayer: { kind: 'raw' as const, overrides: modelOverrides } }
       : {}),
     ...(runConfig ? { runConfig } : {}),
+    ...(restoresReplayedRun(request, admission)
+      ? { aiConfigurationRunId: admission.aiConfigurationRun?.id }
+      : {}),
     preparedAiConfiguration: launch.preparedAiConfiguration,
     // The frozen source this run executes, captured before the workflow was even
     // selected. A resume ignores it and loads the source recorded on its own row.

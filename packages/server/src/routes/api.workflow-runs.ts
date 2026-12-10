@@ -23,20 +23,25 @@ import {
 } from '@archon/workflows/terminal-record';
 import { resolveWebUserId } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
-import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
+import {
+  apiError,
+  getLog,
+  getValidatedQuery,
+  jsonError,
+  openApiRouteRegistrar,
+} from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
-  dashboardRunsResponseSchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
   workflowRunByWorkerResponseSchema,
   workflowRunDetailSchema,
   workflowRunListResponseSchema,
-  workflowRunStatusSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
+import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -49,6 +54,7 @@ const getDashboardRunsRoute = createRoute({
       content: { 'application/json': { schema: dashboardRunsResponseSchema } },
       description: 'OK',
     },
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });
@@ -80,6 +86,7 @@ const listWorkflowRunsRoute = createRoute({
       content: { 'application/json': { schema: workflowRunListResponseSchema } },
       description: 'OK',
     },
+    400: jsonError('Bad request'),
     500: jsonError('Server error'),
   },
 });
@@ -154,26 +161,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
   // Supports server-side search, status/date filtering, and offset pagination.
   registerOpenApiRoute(getDashboardRunsRoute, async c => {
     try {
-      const rawStatus = c.req.query('status');
-      const validStatuses = workflowRunStatusSchema.options;
-      type DashboardRunStatus = (typeof validStatuses)[number];
-      const status: DashboardRunStatus | undefined =
-        rawStatus && (validStatuses as readonly string[]).includes(rawStatus)
-          ? (rawStatus as DashboardRunStatus)
-          : undefined;
-      const codebaseId = c.req.query('codebaseId') ?? undefined;
-      const search = c.req.query('search')?.trim() || undefined;
-      const after = c.req.query('after') ?? undefined;
-      const before = c.req.query('before') ?? undefined;
-      const limitRaw = Number(c.req.query('limit'));
-      const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(1, limitRaw), 200);
-      const offsetRaw = Number(c.req.query('offset'));
-      const offset = Number.isNaN(offsetRaw) ? 0 : Math.max(0, offsetRaw);
-
+      const { status, codebaseId, search, after, before, limit, offset } = getValidatedQuery(
+        c,
+        dashboardRunsQuerySchema
+      );
       const result = await workflowDb.listDashboardRuns({
         status,
         codebaseId,
-        search,
+        search: search?.trim() || undefined,
         after,
         before,
         limit,
@@ -184,13 +179,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
       return c.json({
         ...result,
         runs: await Promise.all(
-          result.runs.map(async run =>
-            toApiDashboardWorkflowRun(
+          result.runs.map(async run => ({
+            ...toApiDashboardWorkflowRun(
               run,
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
-            )
-          )
+            ),
+            start_origin: run.start_origin,
+          }))
         ),
       });
     } catch (error) {
@@ -217,25 +213,17 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
   // GET /api/workflows/runs - List workflow runs
   registerOpenApiRoute(listWorkflowRunsRoute, async c => {
     try {
-      const conversationId = c.req.query('conversationId') ?? undefined;
-      const rawStatus = c.req.query('status');
-      const validStatuses = workflowRunStatusSchema.options;
-      type WorkflowRunStatus = (typeof validStatuses)[number];
-      const status: WorkflowRunStatus | undefined =
-        rawStatus && (validStatuses as readonly string[]).includes(rawStatus)
-          ? (rawStatus as WorkflowRunStatus)
-          : undefined;
-      const codebaseId = c.req.query('codebaseId') ?? undefined;
-      const limitRaw = Number(c.req.query('limit'));
-      const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(1, limitRaw), 200);
+      const { conversationId, status, codebaseId, limit, mine, open } = getValidatedQuery(
+        c,
+        workflowRunsQuerySchema
+      );
       // Non-enforcing "mine" filter: an anonymous request is not narrowed.
       // Default visibility stays open (everyone sees everyone's runs).
-      const mine = c.req.query('mine') === 'true';
-      const userId = mine ? await resolveWebUserId(c) : undefined;
+      const userId = mine === 'true' ? await resolveWebUserId(c) : undefined;
 
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.
-      if (c.req.query('open') === 'true') {
+      if (open === 'true') {
         const openRuns = await readOpenWorkRuns(createWorkflowStore(), { codebaseId, limit });
         return c.json({ runs: openRuns.map(toApiWorkflowRun) });
       }
@@ -370,8 +358,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
                 },
           adopted_by: adoptedBy,
           usage: await readRunUsageReport(store, run),
-          // The console reads node state from here and keeps no fold of its own.
-          nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
+          // The console reads node state from here and keeps no fold of its own. It is the
+          // engine fold over the stored events, not the terminal record's saved copy: a
+          // record saved under an older rule keeps what that rule said.
+          nodes: buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },

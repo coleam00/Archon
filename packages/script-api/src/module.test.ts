@@ -58,10 +58,11 @@ if (command === 'forge') {
   else {
     if (request.reason) process.stderr.write(request.reason);
     const itemRecord = request.unrecorded ? { itemRecord: { recorded: false, reason: 'no_merge_time' } } : {};
+    const bodyStored = request.rewritten ? { bodyStored: 'differently' } : {};
     if (request.fail)
       answer({ operationId: 'x', ok: false, error: { kind: 'conflict', message: 'head moved' },
         mutation: { op: sub, target: request.ref, outcome: 'refused' }, ...itemRecord }, request.exit ?? 1);
-    else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord }, request.exit ?? 0);
+    else answer({ operationId: 'x', ok: true, result: { op: sub, value: { echoed: request } }, ...itemRecord, ...bodyStored }, request.exit ?? 0);
   }
 } else if (command === 'state' && args.includes('--held')) {
   answer({ ok: false, error: 'not held', code: 3, reason: 'lease_not_held' }, 3);
@@ -137,6 +138,21 @@ test('forge returns the result, and a completed operation the host could not rec
       echoed: { ref, unrecorded: true, reason: unrecorded },
     } as never);
     expect(stderr.mock.calls).toEqual([[unrecorded]]);
+  } finally {
+    stderr.mockRestore();
+  }
+});
+
+test('a body the forge stored differently returns the result and says so on stderr', () => {
+  const stderr = spyOn(console, 'error').mockImplementation(() => undefined);
+  try {
+    const request = { ref, body: 'text  ', rewritten: true };
+    expect(forge('pr.edit-body', request as never)).toEqual({ echoed: request } as never);
+    expect(stderr.mock.calls).toEqual([
+      [
+        "forge pr.edit-body applied; the forge stored the body differently than requested, and bodyDigest is the stored body's.",
+      ],
+    ]);
   } finally {
     stderr.mockRestore();
   }

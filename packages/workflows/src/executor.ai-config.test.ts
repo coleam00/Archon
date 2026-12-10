@@ -184,6 +184,57 @@ describe('recorded launch AI configuration', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    "an adoption that restores another run takes that run's AI configuration with its layer (restores: %p)",
+    async restores => {
+      const deps = makeDeps();
+      deps.sealRunConfig = () => ({
+        version: 1,
+        source: { kind: 'cli', label: 'replay' },
+        ciphertext: 'sealed',
+        keys: ['assistant'],
+      });
+      const workflow = makeWorkflow();
+      deps.loadConfig = configWith({ assistant: 'codex', assistants: { claude: {}, codex: {} } });
+      const donorConfig = await prepareRunAiConfiguration(deps, workflow, '/tmp');
+      deps.loadConfig = configWith({ assistant: 'claude', assistants: { claude: {}, codex: {} } });
+      const stageConfig = await prepareRunAiConfiguration(deps, workflow, '/tmp');
+      const donor = makeRun({
+        id: 'donor',
+        status: 'completed',
+        output_root: join(WS, 'workspaces', 'acme', 'widget'),
+        metadata: { ai_configuration: donorConfig.aiConfigurationSnapshot },
+      });
+      const stage = makeRun({
+        id: 'stage',
+        status: 'failed',
+        metadata: { ai_configuration: stageConfig.aiConfigurationSnapshot },
+      });
+      deps.store.getWorkflowRun = mock(async id =>
+        id === 'donor' ? donor : id === 'stage' ? stage : makeRun({ status: 'completed' })
+      );
+      const started = startWorkflow({
+        deps,
+        workflow,
+        options: {
+          adoptedFromRunId: 'donor',
+          // The stage's own layer, which set its assistant.
+          runConfig: { layer: { assistant: 'claude' }, source: { kind: 'cli', label: 'replay' } },
+          ...(restores ? { aiConfigurationRunId: 'stage' } : {}),
+          preparedAiConfiguration: stageConfig,
+        },
+      });
+      if (restores) {
+        expect((await started).success).toBe(true);
+        expect(dagCall()?.workflowProvider).toBe('claude');
+      } else {
+        // Without it, the layer is an override of the donor's AI configuration.
+        await expect(started).rejects.toThrow('Cannot override AI configuration');
+        expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+      }
+    }
+  );
+
   it('records fresh policy and never backfills a legacy continuation', async () => {
     const updateRun = mock<IWorkflowStore['updateWorkflowRun']>(async () => {});
     const createRun = mock<IWorkflowStore['createWorkflowRun']>(async () => makeRun());
@@ -600,7 +651,6 @@ describe('run-scoped config layer (#2482)', () => {
         defaultProvider: 'codex',
         tiers: { large: { provider: 'codex', model: 'gpt-5.5' } },
       })),
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderEnv: mock(async () => ({
         env: { PROTECTED_TOKEN: 'credential-wins' },
         files: [],

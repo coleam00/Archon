@@ -12,8 +12,12 @@ import * as messageDb from '@archon/core/db/messages';
 import type { WebAdapter } from '../adapters/web';
 import { checkedSSEWriter } from '../adapters/web/sse-writer';
 import { DASHBOARD_STREAM } from '../adapters/web/transport';
-import { isConversationOwnershipEnforced } from '../auth';
-import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
+import { installHasDistinctUsers } from '../auth';
+import {
+  formEntries,
+  type OrchestratorDispatch,
+  persistUploadedFiles,
+} from './api-message-dispatch';
 import {
   authorizeConversation,
   authorizeDispatchConversation,
@@ -24,6 +28,7 @@ import {
   apiError,
   getLog,
   getValidatedBody,
+  getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
@@ -53,6 +58,7 @@ const listMessagesRoute = createRoute({
       content: { 'application/json': { schema: messageListResponseSchema } },
       description: 'Message list',
     },
+    400: jsonError('Bad request'),
     404: jsonError('Not found'),
     401: jsonError('Authentication required'),
     500: jsonError('Server error'),
@@ -139,7 +145,7 @@ export function registerMessageRoutes(
   // GET /api/conversations/:id/messages - Message history
   registerOpenApiRoute(listMessagesRoute, async c => {
     const platformConversationId = c.req.param('id') ?? '';
-    const limit = Math.min(Number(c.req.query('limit') ?? '200'), 500);
+    const { limit } = getValidatedQuery(c, listMessagesQuerySchema);
     try {
       const access = await authorizeConversation(c, { platformId: platformConversationId }, 'read');
       if ('error' in access) return access.error;
@@ -255,7 +261,7 @@ export function registerMessageRoutes(
     // Decided before streamSSE owns the response, so a refused caller gets a JSON
     // error rather than an open stream. A solo install skips the lookup and keeps
     // streaming ids whose row has not been written yet.
-    if (isConversationOwnershipEnforced()) {
+    if (installHasDistinctUsers()) {
       try {
         const access = await authorizeConversation(
           c,
@@ -360,12 +366,6 @@ async function readMultipartMessage(
   }
   getLog().info({ conversationId, fileCount: result.savedFiles.length }, 'message.files_uploaded');
   return { message, savedFiles: result.savedFiles };
-}
-
-/** A multipart field parsed with `all: true` is absent, one entry, or a list of them. */
-function formEntries(raw: string | File | (string | File)[] | undefined): (string | File)[] {
-  if (Array.isArray(raw)) return raw;
-  return raw === undefined ? [] : [raw];
 }
 
 async function readJsonMessage(

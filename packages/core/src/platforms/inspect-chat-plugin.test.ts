@@ -13,15 +13,19 @@ const descriptor: ChatPluginDescriptor = {
   id: 'fixture',
   displayName: 'Fixture',
   version: '1',
-  capabilities: { defaultWorkflowDispatch: 'background' },
+  capabilities: {},
   policy: { workspaceRetention: 'retain' },
 };
 const sentinel = 'secret-message-and-token';
 let mode = 'valid';
-let child: EventEmitter & { pid: number; stdin: PassThrough; stdout: PassThrough };
+let child: EventEmitter & {
+  pid: number;
+  exitCode: null;
+  signalCode: null;
+  stdin: PassThrough;
+  stdout: PassThrough;
+};
 let stopped = false;
-let closing: Promise<void>;
-let beginClose: () => void = () => undefined;
 const nativeSetTimeout = setTimeout;
 const command = process.platform === 'win32' ? 'C:\\fixture.exe' : '/fixture';
 function fakeSpawn(
@@ -34,18 +38,17 @@ function fakeSpawn(
   expect(options.windowsHide).toBe(true);
   if (mode === 'spawn-throw') throw new Error(sentinel);
   stopped = false;
-  closing = new Promise(resolve => {
-    beginClose = resolve;
-  });
   child = Object.assign(new EventEmitter(), {
     pid: 42,
+    exitCode: null,
+    signalCode: null,
     stdin: new PassThrough(),
     stdout: new PassThrough(),
   });
   child.stdin.on('data', data => {
     const request = JSON.parse(String(data));
     expect(request.method).toBe('initialize');
-    if (mode === 'timeout' || mode === 'close-timeout') return;
+    if (mode === 'timeout') return;
     if (mode === 'eof') {
       child.stdout.end();
       return;
@@ -71,27 +74,13 @@ function fakeSpawn(
           };
     child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...reply }) + '\n');
   });
-  if (mode === 'close-timeout') {
-    child.stdin.end = (() => {
-      beginClose();
-      return child.stdin;
-    }) as typeof child.stdin.end;
-    // Complete initialize, then keep writer.close pending until the install deadline.
-    child.stdin.removeAllListeners('data');
-    child.stdin.on('data', data => {
-      const request = JSON.parse(String(data));
-      child.stdout.write(
-        JSON.stringify({ jsonrpc: '2.0', id: request.id, result: descriptor }) + '\n'
-      );
-    });
-  }
   return child as unknown as ReturnType<typeof childProcess.spawn>;
 }
 
 beforeEach(() => {
   spyOn(childProcess, 'spawn').mockImplementation(fakeSpawn as typeof childProcess.spawn);
-  spyOn(pluginProcess, 'terminateTree').mockImplementation(async pid => {
-    expect(pid).toBe(42);
+  spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async target => {
+    expect(target).toBe(child);
     if (mode === 'cleanup-error') throw new Error(sentinel);
     stopped = true;
     child.emit('close');
@@ -128,12 +117,11 @@ for (const failure of [
   'stdin-error',
   'cleanup-error',
   'timeout',
-  'close-timeout',
 ]) {
   test(`inspection fails safely on ${failure}`, async () => {
     mode = failure;
     let callback: (() => void) | undefined;
-    if (failure.includes('timeout')) {
+    if (failure === 'timeout') {
       spyOn(globalThis, 'setTimeout').mockImplementation(
         Object.assign(
           (fn: Parameters<typeof setTimeout>[0]) => {
@@ -147,10 +135,7 @@ for (const failure of [
       );
     }
     const inspection = inspectChatPlugin(command);
-    if (callback) {
-      if (failure === 'close-timeout') await closing;
-      callback();
-    }
+    callback?.();
     const error = await inspection.then(
       () => undefined,
       (error: unknown) => error

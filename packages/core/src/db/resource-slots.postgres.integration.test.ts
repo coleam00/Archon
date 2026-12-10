@@ -18,7 +18,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { Pool as PgPool } from 'pg';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { InstallHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
+import { StartHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
 
 // `retryConflicts` reruns a deadlocked transaction and only warns, so a warning is the one
 // sign that two claims took the admission lock in conflicting orders.
@@ -55,7 +55,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let waits: typeof import('./workflow-run-waits');
   let users: typeof import('./isolation-env-users');
   let transitions: typeof import('./workflow-run-transitions');
-  let hold: typeof import('./install-hold');
+  let hold: typeof import('./holds');
   let conversationId: string;
   let scratchUrl: URL;
   // Set by a test to stop a transaction once: after the first statement that starts with
@@ -112,7 +112,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     waits = await import('./workflow-run-waits');
     users = await import('./isolation-env-users');
     transitions = await import('./workflow-run-transitions');
-    hold = await import('./install-hold');
+    hold = await import('./holds');
     home = mkdtempSync(join(tmpdir(), 'archon-pg-admission-'));
     process.env.ARCHON_HOME = home;
     const { rows } = await db.query<{ id: string }>(
@@ -375,6 +375,22 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     else writeFileSync(configPath, `concurrency:\n  runs: ${limit}\n`);
   }
 
+  /** Stop the next transaction at `after` (see `gate`): `reached` resolves there, `resume` lets it go on. */
+  function stopAt(after: string): { reached: Promise<void>; resume: () => void } {
+    let reach!: () => void;
+    const reached = new Promise<void>(resolve => (reach = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => (resume = resolve));
+    gate = {
+      after,
+      stop: () => {
+        reach();
+        return resumed;
+      },
+    };
+    return { reached, resume };
+  }
+
   test('a claim of a run that does not mutate its checkout waits on no other reader of the admission lock', async () => {
     const [id] = await pendingRuns(1);
     const release = await holdAdmission('shared');
@@ -394,22 +410,12 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('hold set waits for a claim that has made its write but not committed', async () => {
     const [id] = await pendingRuns(1);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     let set: Promise<unknown> | undefined;
     try {
       const claim = transitions.claimPendingWorkflowRun(id);
       await atCommit;
-      set = hold.setInstallHold({ setBy: 'test' });
+      set = hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       const stop = { done: false };
       const first = await Promise.race([admissionWaiter(stop), set.then(() => 'hold set')]);
       stop.done = true;
@@ -421,32 +427,22 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       await set;
       const [late] = await pendingRuns(1);
       await expect(transitions.claimPendingWorkflowRun(late)).rejects.toBeInstanceOf(
-        InstallHeldError
+        StartHeldError
       );
     } finally {
       gate = undefined;
       resume();
       await set?.catch(() => undefined);
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
     }
   });
 
   test('a claim waiting on hold set that has written but not committed is refused', async () => {
     const [id] = await pendingRuns(1);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     let set: Promise<unknown> | undefined;
     try {
-      set = hold.setInstallHold({ setBy: 'test' });
+      set = hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       await atCommit;
       const claim = transitions.claimPendingWorkflowRun(id);
       claim.catch(() => undefined);
@@ -456,28 +452,18 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       expect(first).toBe('waiting');
       resume();
       await set;
-      await expect(claim).rejects.toBeInstanceOf(InstallHeldError);
+      await expect(claim).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       gate = undefined;
       resume();
       await set?.catch(() => undefined);
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
     }
   });
 
   test('a claim waits for another claim of its checkout that has not committed, and is refused', async () => {
     const [first, second] = await pendingRuns(2);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     const stop = { done: false };
     try {
       const winner = transitions.claimPendingWorkflowRun(first, '/checkout/uncommitted');
@@ -504,29 +490,19 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   test('a hold set while a capped claim moves from the shared lock to the exclusive one refuses it', async () => {
     const [id] = await pendingRuns(1);
     await writeRunLimit(1000);
-    let reached!: () => void;
-    const released = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
     // Stop the claim right after it gave up the shared lock, before it asks for the exclusive one.
-    gate = {
-      after: 'ROLLBACK TO SAVEPOINT',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: released, resume } = stopAt('ROLLBACK TO SAVEPOINT');
     try {
       const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
       await released;
-      await hold.setInstallHold({ setBy: 'test' });
+      await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
       resume();
-      await expect(claim).rejects.toBeInstanceOf(InstallHeldError);
+      await expect(claim).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       gate = undefined;
       resume();
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
       await writeRunLimit(undefined);
     }
   });
@@ -571,15 +547,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('a held claim reports the hold even when the run limit config is broken', async () => {
     const [id] = await pendingRuns(1);
-    await hold.setInstallHold({ setBy: 'test' });
+    await hold.setHold({ target: { scope: 'install' }, setBy: 'test', reason: null });
     await writeRunLimit(0);
     try {
-      await expect(transitions.claimPendingWorkflowRun(id)).rejects.toBeInstanceOf(
-        InstallHeldError
-      );
+      await expect(transitions.claimPendingWorkflowRun(id)).rejects.toBeInstanceOf(StartHeldError);
     } finally {
       await writeRunLimit(undefined);
-      await hold.liftInstallHold();
+      await hold.liftHold({ scope: 'install' });
     }
   });
 

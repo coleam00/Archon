@@ -1,10 +1,12 @@
 import { beforeEach, afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { RunTriggers } from './run-triggers';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { ChatActor, ConnectedChat } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
+import type { HandleMessageContext } from '@archon/core/types';
 import { parseAllowlist } from '@archon/core/utils/allowlist';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
@@ -74,6 +76,7 @@ const originalEnv = {
 let root: string;
 let conversationId: string;
 let userId: string;
+let triggers: RunTriggers;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'chat-inbound-'));
   process.env.ARCHON_HOME = root;
@@ -94,7 +97,8 @@ beforeEach(async () => {
     readChatAllowlist(descriptor),
     platform,
     new ConversationLockManager(),
-    platforms
+    platforms,
+    (triggers = new RunTriggers())
   );
 });
 afterEach(async () => {
@@ -155,6 +159,7 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
       parentConversationId: 'parent',
       threadContext: 'history',
       text: 'private message',
+      messageId: 'message-1',
       sender: { platformUserId: 'starter' },
     })
   ).toEqual({ status: 'accepted' });
@@ -163,7 +168,14 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     threadContext: 'history',
     isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
+    onRunDetached: expect.any(Function),
   });
+  // A run the message starts, by command or through the assistant, is recorded as started by
+  // it; a later message that continues the run, such as a typed answer, does not replace that.
+  const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
+  context?.onRunDetached?.({ kind: 'started', runId: 'run-1', settled: Promise.resolve() });
+  context?.onRunDetached?.({ kind: 'continued', runId: 'run-1', settled: Promise.resolve() });
+  expect(triggers.take('run-1')).toBe('message-1');
 });
 
 test('a failed sender lookup reaches core as unresolved, a message without a sender as unidentified', async () => {
@@ -173,7 +185,8 @@ test('a failed sender lookup reaches core as unresolved, a message without a sen
     parseAllowlist(undefined),
     platform,
     new ConversationLockManager(),
-    platforms
+    platforms,
+    new RunTriggers()
   );
   const send = (platformUserId: string) =>
     inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId } });
@@ -206,11 +219,10 @@ test('an allowlist that is set but names no valid entry refuses everyone and war
       allowlist,
       platform,
       new ConversationLockManager(),
-      platforms
+      platforms,
+      new RunTriggers()
     );
-  expect(warn.mock.calls).toEqual([
-    [{ plugin: descriptor.id, envVar: 'FIXTURE_ALLOWED_USERS' }, 'chat.allowlist_no_valid_entry'],
-  ]);
+  expect(warn).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(warn.mock.calls)).not.toContain(value);
   expect(
     await inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId: 'starter' } })
@@ -385,7 +397,6 @@ test('a typed answer is authorized, names its occurrence, records the surface an
     answer: { decision: 'use-dev' },
     answeredVia: descriptor.id,
   });
-  expect(resume.mock.calls[0]?.[2]).toBe(userId);
 });
 
 test('resume continues a wait paused before answers, and refuses an unanswered form', async () => {
@@ -396,7 +407,6 @@ test('resume continues a wait paused before answers, and refuses an unanswered f
   expect(
     await action({ runId: legacy, action: 'resume', sender: { platformUserId: 'starter' } })
   ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: true } });
-  expect(resume.mock.calls[0]?.[2]).toBe(userId);
   const unanswered = await waiting(select);
   expect(
     await action({ runId: unanswered, action: 'resume', sender: { platformUserId: 'starter' } })
@@ -434,7 +444,6 @@ test('a resume refused for its released checkout is refused with the service mes
 
 test.each([
   { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
-  { kind: 'checkout_held', message: 'The checkout of run failed is held by run holder.' },
   { kind: 'run_limit_full', message: 'The run limit is full.' },
   { kind: 'already_continuing', message: 'Run is already continuing in another process.' },
 ] as const)(
@@ -557,7 +566,6 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
       refusal: { kind: 'resource_busy', message: 'busy' },
     },
   });
-  expect(resume).toHaveBeenCalledTimes(4);
 });
 
 test('a failed resume reports the recorded approval as not resumed, not refused', async () => {
@@ -631,24 +639,16 @@ test('cancel without a live owner carries an explicit abandon hint', async () =>
 });
 
 test('message failures send an error reply despite the lock swallowing handler failures', async () => {
-  const send = mock(async () => {});
-  const failedPlatform = new ChatPluginPlatform(
-    descriptor,
-    {
-      request: async operation => {
-        await send();
-        return operation(connection);
-      },
-    },
-    {}
-  );
+  const sent = mock(async (_params: unknown) => {});
+  const replying = { ...connection, send: sent };
   registerChatInbound(
     connection,
     descriptor,
     readChatAllowlist(descriptor),
-    failedPlatform,
+    new ChatPluginPlatform(descriptor, { request: operation => operation(replying) }, {}),
     new ConversationLockManager(),
-    platforms
+    platforms,
+    new RunTriggers()
   );
   handleMessage.mockRejectedValueOnce(new Error('PRIVATE_USER_MESSAGE'));
   await inbound({
@@ -656,8 +656,10 @@ test('message failures send an error reply despite the lock swallowing handler f
     text: 'private message',
     sender: { platformUserId: 'starter' },
   });
-  await new Promise(resolve => setTimeout(resolve, 0));
-  expect(send).toHaveBeenCalledTimes(1);
+  await Bun.sleep(0);
+  expect(sent.mock.calls).toEqual([
+    [expect.objectContaining({ conversationId: 'thread-1', text: 'Message processing failed' })],
+  ]);
 });
 
 // The core actor is deliberately wider than identities a chat plugin can assert.

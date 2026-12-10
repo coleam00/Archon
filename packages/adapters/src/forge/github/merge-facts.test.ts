@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { forgeResponseSchema, type ForgeRequest } from '@archon/forge/operations';
+import {
+  forgeResponseSchema,
+  settledChecks,
+  type CommitChecksObservation,
+  type ForgeRequest,
+} from '@archon/forge/operations';
 import { handleGithubOperation } from './operations';
 
 const repo = { host: 'github.com', path: 'archon/test' };
@@ -13,7 +18,10 @@ interface Call {
   variables?: Record<string, unknown>;
 }
 
-/** A fake GitHub answering REST by URL and GraphQL by the query it receives. */
+/**
+ * A fake GitHub answering REST by URL and GraphQL by the query it receives. An answer that is
+ * a `Response` is sent as it is, so a test can answer with an error status.
+ */
 function fakeGitHub(answer: (call: Call) => unknown): { fetch: typeof fetch; calls: Call[] } {
   const calls: Call[] = [];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -24,7 +32,8 @@ function fakeGitHub(answer: (call: Call) => unknown): { fetch: typeof fetch; cal
     const call: Call =
       url === GRAPHQL ? { url, query: body?.query, variables: body?.variables } : { url };
     calls.push(call);
-    return Response.json(answer(call));
+    const answered = answer(call);
+    return answered instanceof Response ? answered : Response.json(answered);
   }) as typeof fetch;
   return { fetch: fetchImpl, calls };
 }
@@ -52,14 +61,20 @@ const restComment = (id: number, user: { id: number; login: string; type?: strin
 });
 
 describe('workitem.comments', () => {
-  test('reads every page and projects each author, a deleted account as none', async () => {
+  test('reads every page and projects each author: its REST type, unknown as null, deleted as none', async () => {
     const github = fakeGitHub(({ url }) => {
       if (url === `${API}/issues/7`) return issue(true);
       if (url.endsWith('page=1'))
         return Array.from({ length: 100 }, (_, index) =>
           restComment(index + 1, { id: 42, login: 'maintainer', type: 'User' })
         );
-      return [restComment(101, null)];
+      return [
+        restComment(101, null),
+        restComment(102, { id: 1, login: 'ci[bot]', type: 'Bot' }),
+        restComment(103, { id: 2, login: 'acme', type: 'Organization' }),
+        restComment(104, { id: 3, login: 'old' }),
+        restComment(105, { id: 4, login: 'ghost', type: 'Mannequin' }),
+      ];
     });
     const response = await run(
       { operationId: 'c', op: 'workitem.comments', subject: { kind: 'pr', ref } },
@@ -69,7 +84,7 @@ describe('workitem.comments', () => {
       throw new Error(JSON.stringify(response));
     const { workitem, comments } = response.result.value;
     expect(workitem).toMatchObject({ kind: 'pr', ref });
-    expect(comments).toHaveLength(101);
+    expect(comments).toHaveLength(105);
     expect(comments[0]).toEqual({
       id: '1',
       author: { host: 'github.com', id: '42', login: 'maintainer', type: 'user' },
@@ -77,25 +92,7 @@ describe('workitem.comments', () => {
       body: 'comment 1',
     });
     expect(comments[100]?.author).toBeNull();
-  });
-
-  test('maps the REST account type, and a missing or unknown one stays null', async () => {
-    const github = fakeGitHub(({ url }) => {
-      if (url === `${API}/issues/7`) return issue(true);
-      return [
-        restComment(1, { id: 1, login: 'ci[bot]', type: 'Bot' }),
-        restComment(2, { id: 2, login: 'acme', type: 'Organization' }),
-        restComment(3, { id: 3, login: 'old' }),
-        restComment(4, { id: 4, login: 'ghost', type: 'Mannequin' }),
-      ];
-    });
-    const response = await run(
-      { operationId: 'c', op: 'workitem.comments', subject: { kind: 'pr', ref } },
-      github
-    );
-    if (!response.ok || response.result.op !== 'workitem.comments')
-      throw new Error(JSON.stringify(response));
-    expect(response.result.value.comments.map(item => item.author?.type)).toEqual([
+    expect(comments.slice(101).map(item => item.author?.type)).toEqual([
       'bot',
       'organization',
       null,
@@ -150,7 +147,12 @@ describe('checks.commit', () => {
   });
 
   test('reads a given revision without resolving a branch', async () => {
-    const github = fakeGitHub(call => checkReads(call.url));
+    // Only the asked commit has checks, so a read of another commit fails the test.
+    const github = fakeGitHub(({ url }) => {
+      if (!url.includes('/commits/abc/') && !url.includes('head_sha=abc'))
+        throw new Error(`Read of another commit: ${url}`);
+      return checkReads(url);
+    });
     expect(
       await run(
         { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'revision', revision: 'abc' } },
@@ -160,11 +162,151 @@ describe('checks.commit', () => {
     expect(github.calls.some(call => call.url === GRAPHQL)).toBe(false);
   });
 
+  test('a given revision or the default branch carries no required set and reads no policy', async () => {
+    const github = fakeGitHub(call =>
+      call.url === GRAPHQL
+        ? { data: { repository: { defaultBranchRef: { name: 'main', target: { oid: 'm' } } } } }
+        : checkReads(call.url)
+    );
+    for (const at of [{ kind: 'revision', revision: 'abc' }, { kind: 'default_branch' }] as const) {
+      const response = await run({ operationId: 'k', op: 'checks.commit', repo, at }, github);
+      if (!response.ok) throw new Error(`Expected checks, got ${JSON.stringify(response)}`);
+      expect(response.result.value).not.toHaveProperty('required');
+    }
+    expect(github.calls.some(call => call.url.includes('/rules/branches/'))).toBe(false);
+  });
+
   test('a repository with no default branch is not found', async () => {
     const github = fakeGitHub(() => ({ data: { repository: { defaultBranchRef: null } } }));
     expect(
       await run(
         { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'default_branch' } },
+        github
+      )
+    ).toMatchObject({ ok: false, error: { kind: 'not_found' } });
+  });
+});
+
+describe('checks.commit at a named branch', () => {
+  const head = { name: 'release', target: { oid: 'releasesha' } };
+  const requires = (...contexts: string[]) => [
+    {
+      type: 'required_status_checks',
+      parameters: { required_status_checks: contexts.map(context => ({ context })) },
+    },
+  ];
+  const checkRun = (status: string, conclusion: string | null) => ({
+    id: 1,
+    name: 'build',
+    status,
+    conclusion,
+  });
+  /** The branch `release` at `releasesha`, its check runs, and its rulesets (no classic protection). */
+  /**
+   * The branch `release` at `releasesha` beside a default branch `main` at `mainsha`. Only a
+   * lookup of `refs/heads/release` finds it, and only reads of `releasesha` have checks, so
+   * reading the wrong branch's head fails the test.
+   */
+  const branchGitHub = (runs: unknown[], rules: unknown, ref: unknown = head) =>
+    fakeGitHub(({ url, query, variables }) => {
+      if (url === GRAPHQL) {
+        if (query?.includes('defaultBranchRef'))
+          return {
+            data: {
+              repository: { defaultBranchRef: { name: 'main', target: { oid: 'mainsha' } } },
+            },
+          };
+        if (query?.includes('ref(qualifiedName') && variables?.ref === 'refs/heads/release')
+          return { data: { repository: { ref } } };
+        throw new Error(`Unexpected query: ${String(query)}`);
+      }
+      if (url.startsWith(`${API}/rules/branches/release?`)) return rules;
+      if (url === `${API}/branches/release`) return {};
+      if (!url.includes('/commits/releasesha/') && !url.includes('head_sha=releasesha'))
+        throw new Error(`Read of another commit: ${url}`);
+      if (url.includes('/check-runs')) return { check_runs: runs };
+      return checkReads(url);
+    });
+  const read = async (github: ReturnType<typeof fakeGitHub>): Promise<CommitChecksObservation> => {
+    const response = await run(
+      { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'branch', name: 'release' } },
+      github
+    );
+    if (!response.ok || response.result.op !== 'checks.commit')
+      throw new Error(`Expected checks, got ${JSON.stringify(response)}`);
+    return response.result.value;
+  };
+
+  test('reads the checks at the head it resolved for that branch, and the set it requires', async () => {
+    const github = branchGitHub([checkRun('completed', 'success')], requires('build'));
+    const value = await read(github);
+    expect(value).toMatchObject({
+      repo,
+      branch: 'release',
+      revision: 'releasesha',
+      required: { units: [{ unit: { name: 'build' }, state: 'green' }] },
+      requiredUnknownReason: null,
+      runsPending: false,
+    });
+    expect(settledChecks(value)).toBe('green');
+    expect(github.calls[0]?.variables).toMatchObject({ ref: 'refs/heads/release' });
+    expect(github.calls.some(call => call.url.includes('/commits/releasesha/check-runs'))).toBe(
+      true
+    );
+  });
+
+  test.each([
+    ['a red head', [checkRun('completed', 'failure')], requires('build'), 'red'],
+    ['a head whose check still runs', [checkRun('in_progress', null)], requires('build'), null],
+    ['a head with no checks', [], requires('build'), null],
+    ['an unprotected head with no checks', [], [], null],
+    [
+      'an unprotected head whose checks all passed',
+      [checkRun('completed', 'success')],
+      [],
+      'green',
+    ],
+    [
+      'a head whose required check has not reported',
+      [checkRun('completed', 'success')],
+      requires('deploy'),
+      null,
+    ],
+  ] as const)('%s settles as %p', async (_, runs, rules, settled) => {
+    expect(settledChecks(await read(branchGitHub([...runs], rules)))).toBe(settled);
+  });
+
+  test('a branch whose policy cannot be read never settles', async () => {
+    const value = await read(
+      branchGitHub(
+        [checkRun('completed', 'success')],
+        Response.json({ message: 'Resource not accessible' }, { status: 403 })
+      )
+    );
+    expect(value.required).toBeNull();
+    expect(value.requiredUnknownReason).toBeTruthy();
+    expect(settledChecks(value)).toBeNull();
+  });
+
+  test('a branch the repository does not have is not found', async () => {
+    expect(
+      await run(
+        { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'branch', name: 'release' } },
+        branchGitHub([], [], null)
+      )
+    ).toMatchObject({
+      ok: false,
+      error: { kind: 'not_found', message: expect.stringContaining('release') },
+    });
+  });
+
+  test('a repository the token cannot read is not found, not a green read', async () => {
+    const github = fakeGitHub(() => ({
+      errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
+    }));
+    expect(
+      await run(
+        { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'branch', name: 'release' } },
         github
       )
     ).toMatchObject({ ok: false, error: { kind: 'not_found' } });

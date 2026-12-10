@@ -346,8 +346,18 @@ test('a launch failure reaches the watch as a fixed reason, without its diagnost
       for (const output of [text, JSON.stringify(watch.lines)]) {
         expect(output).not.toContain('setup-diagnostic');
         expect(output).not.toContain('Could not create isolated workspace');
-        expect(output).not.toContain(fixture.projectRoot);
       }
+      expect(JSON.stringify(terminal)).not.toContain(fixture.projectRoot);
+      // It ran on no item, so attention keeps it, with the same fixed reason. Its `checkout`
+      // names the project's checkout so its commands work from anywhere, as every entry's does.
+      const kept = await watch.next('kept', line => line.type === 'attention');
+      expect(kept).toMatchObject({
+        item: {
+          kind: 'run_failed',
+          failedIn: { runId },
+          failed: { error: 'launch failed before the first node' },
+        },
+      });
     } finally {
       await watch.close();
     }

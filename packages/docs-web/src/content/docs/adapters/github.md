@@ -17,7 +17,7 @@ Connect Archon to GitHub so you can interact with your AI coding assistant from 
 
 - Archon server running (`archon serve`; see [Web UI](/adapters/web/))
 - GitHub repository with issues enabled
-- A GitHub personal access token set as `GITHUB_TOKEN` in `~/.archon/.env`
+- A GitHub personal access token set as `GH_TOKEN` or `GITHUB_TOKEN` in `~/.archon/.env`. When both are set, Archon uses `GH_TOKEN`. `archon setup` writes both.
 - Public endpoint for webhooks (see ngrok setup below for local development)
 
 ## Step 1: Generate Webhook Secret
@@ -117,6 +117,8 @@ Interact by @mentioning your bot in issue or PR **comments**:
 **Subsequent mentions:**
 - Resumes existing conversation
 - Maintains full context across comments
+
+**Workflows:** a workflow started from a comment runs in the issue's or PR's checkout and does not hold the conversation. Archon comments at once with the run's id, how to cancel it, and a link to the run when `ARCHON_PUBLIC_URL` is set (or a line saying it is not), and the next comment is answered while the run works. The run's questions and its result arrive as comments: the result is the run's final output, or that it finished, failed or was cancelled. A paused run is answered with a comment.
 
 :::note
 Only comments trigger the bot. @mentions in issue or PR descriptions are ignored -- descriptions often contain example commands or documentation that are not intended as bot invocations.

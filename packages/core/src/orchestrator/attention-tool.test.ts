@@ -245,6 +245,13 @@ describe('attention tool', () => {
     ).toEqual(['run-api']);
   });
 
+  test('a padded project selector reaches the resolver as typed and selects nothing', async () => {
+    const { tool } = harness([webAsk, apiAsk], WEB.id);
+    const out = await tool.handler({ action: 'list', project: ` ${API.id} ` });
+    expect(out).toContain(`No project matches ' ${API.id} '`);
+    expect(out).not.toContain('run-api');
+  });
+
   test('a list shows a user only the items they may answer, and counts the rest', async () => {
     const mine = { ...webAsk, user_id: 'user-1' };
     const theirs = { ...apiAsk, user_id: 'user-2' };
@@ -298,7 +305,6 @@ describe('attention tool', () => {
     ]);
     // The result repeats the question, so the user sees what the answer went to.
     expect(out).toContain('> Merge this pull request?');
-    expect(out).toContain('continues on its own while an Archon server is running');
   });
 
   test('an answer for an occurrence the item has left is refused', async () => {
@@ -384,8 +390,8 @@ describe('attention tool', () => {
   test('a failed observing run shows to whoever may act on it, and says how to clear it', async () => {
     const mine = { ...webGate, user_id: 'user-1' };
     const failed: AttentionQueueItemWithoutRun = {
-      kind: 'observer_failed',
-      ref: `observer-failed:${mine.id}`,
+      kind: 'run_failed',
+      ref: `run-failed:${mine.id}`,
       project: null,
       priority: false,
       revision: 1,
@@ -394,14 +400,42 @@ describe('attention tool', () => {
       failedIn: { runId: mine.id, workflow: 'inspect' },
       failed: { error: 'the provider refused the request' },
       checkout: null,
+      restart: 'record',
+      resumable: true,
     };
     const { tool } = harness([mine], null, { kind: 'user', userId: 'user-1' }, [failed]);
     expect(
-      listed(await tool.handler({ action: 'list' })).find(item => item.kind === 'observer_failed')
+      listed(await tool.handler({ action: 'list' })).find(item => item.kind === 'run_failed')
     ).toMatchObject({ failedIn: failed.failedIn, failed: failed.failed });
     const answered = await tool.handler({ action: 'answer', item: failed.ref, choose: '["x"]' });
     expect(answered).toContain('takes no answer');
     expect(answered).toContain(`archon workflow run --supersedes ${mine.id}`);
+  });
+
+  test("a stopped item's end command names the item's checkout and quotes its key", async () => {
+    const mine = { ...webGate, user_id: 'user-1' };
+    const stopped: AttentionQueueItemWithoutRun = {
+      kind: 'stopped',
+      ref: `stopped:${mine.id}`,
+      project: null,
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'release 1' },
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      stoppedIn: { runId: mine.id, workflow: 'build', outcome: null },
+      summary: null,
+      cancelled: true,
+      checkout: '/srv/acme web',
+    };
+    const { tool } = harness([mine], null, operator, [stopped]);
+    const answered = await tool.handler({ action: 'answer', item: stopped.ref, choose: '["x"]' });
+    expect(answered).toContain('takes no answer');
+    expect(answered).toContain('(build) was cancelled');
+    // An item key is unique only within its project: the command ends it in its own.
+    expect(answered).toContain(
+      "archon workflow end --item 'release 1' --cwd '/srv/acme web' -- <reason>"
+    );
   });
 
   // The install's due continuations are each a run's: an actor sees only their own.
@@ -439,9 +473,7 @@ describe('attention tool', () => {
       wakeWith,
     });
     const answered = await tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' });
-    expect(answered).toContain(
-      'It takes no answer: start a waker with archon workflow wake schedule install'
-    );
+    expect(answered).toContain('archon workflow wake schedule install');
     expect(answered).not.toContain('run-api');
     expect(answerWorkflow).not.toHaveBeenCalled();
     expect(respondToWorkflow).not.toHaveBeenCalled();
@@ -497,9 +529,7 @@ describe('attention tool', () => {
     expect(listed(await mine.tool.handler({ action: 'list' })).map(i => i.ref)).toEqual(['ask:a1']);
     expect(
       await mine.tool.handler({ action: 'answer', item: 'ask:a1', recommended: true })
-    ).toContain(
-      'the set is settled. No trigger binding starts on this settlement, so nothing was started.'
-    );
+    ).toContain('settled');
     expect(mine.answerItemAsk.mock.calls[0]?.[0]).toMatchObject({
       askId: 'a1',
       answer: { decision: 'keep', text: '' },

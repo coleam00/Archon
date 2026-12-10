@@ -54,6 +54,7 @@ import {
   readSubrunMetadata,
   type ContinuationMode,
 } from './schemas';
+import type { JsonValue } from './output-ref';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from './schemas/terminal-record';
 import {
@@ -79,8 +80,8 @@ function getLog(): ReturnType<typeof createLogger> {
 /**
  * Resume state may only appear together with `preCreatedRun` — passing prior
  * outputs or usage without the resumed row would silently inject state into a
- * freshly-created run. Lock-token rows (used by `dispatchBackgroundWorkflow`)
- * supply `preCreatedRun` alone.
+ * freshly-created run. A fresh run a dispatch pre-created
+ * (`dispatch/launch.ts` in core) supplies `preCreatedRun` alone.
  */
 type ResumePayload =
   | {
@@ -119,8 +120,6 @@ type ResumePayload =
 export type ExecuteWorkflowOptions = ResumePayload & {
   /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
   noWait?: boolean;
-  /** Refuse, not wait, only for a held checkout: a chat start inside its lock (#6955). */
-  refuseHeldCheckout?: boolean;
   /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
   callerRunId?: string;
   /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
@@ -219,6 +218,10 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    * delivery path (`$INPUTS.<name>` on AI/prompt surfaces, `INPUTS_<UPPER_SNAKE>` for
    * bash/script) reads it and the values survive a cold resume.
    *
+   * Logical values: a restart or detached child passes the map its row recorded
+   * (`readSubrunMetadata`), so a binding's number or boolean stays one. Text from
+   * `--input`, the run route or chat arrives as strings.
+   *
    * ALREADY RESOLVED by the invocation gate (`resolveTopLevelInputs`), which validates
    * against the workflow's declared `inputs:` and its pack's settings before any
    * worktree, clone, or AI cost — like `baseOverride` and `parseWarnings`, this is a
@@ -227,7 +230,7 @@ export type ExecuteWorkflowOptions = ResumePayload & {
    *
    * Ignored on a resume: the row already carries the inputs fixed at its start.
    */
-  inputs?: Readonly<Record<string, string>>;
+  inputs?: Readonly<Record<string, JsonValue>>;
   /**
    * Between-run continuation (#2747): the terminal run whose estate this run
    * adopted (`--adopt`) or superseded (`--supersedes`). Written once onto the
@@ -245,6 +248,12 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   modelOverrideLayer?: import('./run-preflight').RunAiConfigurationOptions['modelOverrideLayer'];
   /** Validated sparse config supplied by a fresh CLI/HTTP workflow invocation. */
   runConfig?: WorkflowRunConfigInput;
+  /**
+   * The run whose recorded AI configuration this fresh run restores, in place of the run it
+   * adopts: a restart replaying that run's record. `runConfig` is then that run's own layer,
+   * so it is restored with it, not refused as an override.
+   */
+  aiConfigurationRunId?: string;
   /**
    * The frozen source this run executes, from {@link prepareWorkflowSource}.
    *

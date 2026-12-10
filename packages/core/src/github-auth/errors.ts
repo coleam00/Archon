@@ -28,3 +28,14 @@ export class AppPrivateKeyError extends Error {
     this.name = 'AppPrivateKeyError';
   }
 }
+
+/** A token was asked for a repository the requesting project's reach does not cover. */
+export class OutsideTokenReachError extends Error {
+  constructor(
+    public readonly project: string,
+    public readonly requested: string
+  ) {
+    super(`${requested} is outside the token reach of ${project}`);
+    this.name = 'OutsideTokenReachError';
+  }
+}

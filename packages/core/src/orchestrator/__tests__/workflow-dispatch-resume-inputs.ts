@@ -3,12 +3,11 @@ import { GitFailure, toBranchName } from '@archon/git';
 import {
   makeCodebase,
   makeDispatchConversation,
-  makeForegroundPlatform,
   makeIsolationEnvironment,
   makePlatform,
   makeResumableRun,
   mockCloseRunLiveOwner,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
@@ -20,6 +19,7 @@ import {
   mockStartRunLiveOwner,
   mockStartWorkflow,
   operator,
+  detachedRuns,
 } from '../../test/orchestrator-agent-harness';
 import { workflowStartRefusal } from '../../operations/workflow-start-admission';
 import { handleMessage } from '../orchestrator-agent';
@@ -47,8 +47,13 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       ])
     );
 
-    const platform = makeForegroundPlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    const platform = makePlatform();
+    const runs = detachedRuns();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+      onRunDetached: runs.onRunDetached,
+    });
+    await runs.settled();
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
     expect(sent).not.toContain("requires input 'diff'");
@@ -77,7 +82,11 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     };
 
     prepare();
-    expect(await workflowStartRefusal(start)).toContain("requires input 'diff'");
+    expect(await workflowStartRefusal(start)).toEqual({
+      kind: 'missing_inputs',
+      message: expect.stringContaining("requires input 'diff'"),
+      inputs: ['diff'],
+    });
 
     prepare();
     mockListResumableRunsByParentConversation.mockReturnValueOnce(
@@ -109,7 +118,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(await workflowStartRefusal(start)).toBeUndefined();
     // Asking changes nothing: no run is resumed, started or queued.
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   // Admission makes the dispatch's adoption decision: the shared resolver picks the lane,
@@ -149,12 +158,16 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       });
 
       if (worktreeEnabled) expect(refusal).toBeUndefined();
-      else expect(refusal).toContain('disables worktrees');
+      else
+        expect(refusal).toEqual({
+          kind: 'continuation_refused',
+          message: expect.stringContaining('disables worktrees'),
+        });
       expect(mockResolveWorkflowAdoption).toHaveBeenCalledWith(
         expect.objectContaining({ adoptedRunId: 'run-to-adopt', codebaseId: makeCodebase().id })
       );
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     }
   );
 
@@ -184,9 +197,12 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         actor: operator,
       });
 
-      expect(refusal).toBe('Cannot adopt /wt/adopted: not this repository.');
+      expect(refusal).toEqual({
+        kind: 'continuation_refused',
+        message: 'Cannot adopt /wt/adopted: not this repository.',
+      });
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     } finally {
       owned.mockClear();
     }
@@ -222,10 +238,10 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         actor: operator,
       });
 
-      expect(refusal).toContain('disables worktrees');
+      expect(refusal?.message).toContain('disables worktrees');
       expect(ownership).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     } finally {
       ownership.mockClear();
       ownership.mockImplementation(async () => {});
@@ -273,12 +289,13 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
         actor: operator,
       });
 
-      expect(refusal).toContain(`Cannot ${mode} run 'declared-target'`);
-      for (const run of runs) expect(refusal).toContain(run.id);
+      expect(refusal?.kind).toBe('continuation_refused');
+      expect(refusal?.message).toContain(`Cannot ${mode} run 'declared-target'`);
+      for (const run of runs) expect(refusal?.message).toContain(run.id);
       expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
       expect(mockHydrateResumableRun).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-      expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+      expect(mockLaunchRun).not.toHaveBeenCalled();
     }
   );
 
@@ -330,7 +347,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowInputs: { diff: 'D-new' },
@@ -360,7 +377,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowModelOverrides: {
@@ -392,7 +409,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowRunConfig: {
@@ -406,7 +423,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(sent).toContain('force a fresh run');
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   test('uses the actual state when explicit resume ignores supplied model bindings', async () => {
@@ -420,7 +437,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       )
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow resume failed-model-resume', {
       actor: operator,
       workflowModelOverrides: { tiers: { large: 'openai/gpt-5.6' } },
@@ -513,7 +530,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       ])
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
@@ -538,18 +555,23 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
       )
     );
 
-    const platform = makeForegroundPlatform();
-    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+    const platform = makePlatform();
+    const runs = detachedRuns();
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+      onRunDetached: runs.onRunDetached,
+    });
+    await runs.settled();
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
     expect(sent).not.toContain("requires input 'diff'");
     expect(mockExecuteWorkflow).toHaveBeenCalled();
   });
 
-  test('a background-default adapter workflow with resumable run resumes foreground (not background)', async () => {
-    // Pins the priority order: resume detection comes before the background-dispatch
-    // gate. A resumable run must resume foreground rather than dispatching a fresh
-    // background run, or it would lose the paused run's worktree state.
+  test('a start with a resumable run resumes it instead of launching a fresh run', async () => {
+    // Pins the priority order: resume detection comes before the launch. A resumable run
+    // must resume in its worktree rather than a fresh run starting, or it would lose the
+    // paused run's worktree state.
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
@@ -568,25 +590,26 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
 
     expect(mockHydrateResumableRun).toHaveBeenCalled();
     expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
     expect(callArgs[3]).toBe('/repos/test-repo/worktrees/web-feature');
   });
 
-  test('calls executeWorkflow on a non-web foreground platform', async () => {
+  test('a start on another chat platform launches in its thread', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
 
     const platform = {
-      ...makeForegroundPlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      ...makePlatform(),
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'slack' as const),
     };
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('conv-1');
   });
 
   test('chat resume: resumes a paused run on chat platform when one exists', async () => {
@@ -610,8 +633,8 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     const platform = {
-      ...makeForegroundPlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      ...makePlatform(),
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'telegram' as const),
     };
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
@@ -639,8 +662,8 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
 
     const platform = {
-      ...makeForegroundPlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      ...makePlatform(),
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'slack' as const),
     };
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
@@ -659,8 +682,8 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     // Default mock returns null — no resumable run
 
     const platform = {
-      ...makeForegroundPlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      ...makePlatform(),
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'discord' as const),
     };
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });

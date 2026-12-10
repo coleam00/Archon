@@ -32,6 +32,7 @@ import {
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { keepHandedOff } from './handed-off-worktree';
+import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
@@ -54,6 +55,7 @@ export type RunTerminalContext = Pick<
   | 'cwd'
   | 'returnsCheckout'
   | 'config'
+  | 'baseBranch'
   | 'workflowRun'
   | 'artifactsDir'
   | 'logDir'
@@ -380,12 +382,7 @@ async function failOnNodeOutcome(
   await safeSendMessage(platform, conversationId, `\u274c ${failMsg}`, {
     workflowId: workflowRun.id,
   });
-  const changeSize = await measureFailedChangeSize(
-    deps.store,
-    workflowRun,
-    ctx.cwd,
-    ctx.execContext
-  );
+  const changeSize = await measureFailedChangeSize(workflowRun, ctx, ctx.execContext);
   await failRun(
     deps,
     workflowRun,
@@ -508,7 +505,7 @@ async function completeRun(
     asksCheckout
   );
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
-  const changeSize = await measureChangeSize(deps.store, workflowRun, ctx.cwd, endCommit);
+  const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
   let written: Awaited<ReturnType<WorkflowDeps['store']['completeWorkflowRun']>>;
   try {
@@ -744,7 +741,11 @@ export async function skipIfStatusChanged(
   workflowRun: WorkflowRun,
   logEvent: string
 ): Promise<boolean> {
-  const status = await deps.store.getWorkflowRunStatus(workflowRun.id);
+  const status = await readRunStatusAtBoundary(
+    deps.store,
+    workflowRun.id,
+    workflowRun.workflow_name
+  );
   if (status === 'running') return false;
   getLog().info({ workflowRunId: workflowRun.id, status: status ?? 'deleted' }, logEvent);
   if (status !== 'paused') {

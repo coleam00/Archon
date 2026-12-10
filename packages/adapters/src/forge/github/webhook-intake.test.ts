@@ -1,7 +1,12 @@
-import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, jest, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
-import { fetchCommentHistory, hasMention, stripMention } from './webhook-intake';
-import type { GitHubApi } from './types';
+import {
+  buildIsolationHints,
+  fetchCommentHistory,
+  hasMention,
+  stripMention,
+} from './webhook-intake';
+import type { GitHubApi, GitHubApiCall } from './types';
 import * as log from './log';
 
 // Failure paths log at error level; keep them out of the test output.
@@ -25,25 +30,12 @@ function makeListCommentsMock(
 }
 
 describe('bot mention detection', () => {
-  test('should detect mention case-insensitively', () => {
-    expect(hasMention('@Dylan please help', 'Dylan')).toBe(true);
+  test('detects and strips a mention case-insensitively, including a bare one', () => {
     expect(hasMention('@dylan please help', 'Dylan')).toBe(true);
-    expect(hasMention('@DYLAN please help', 'Dylan')).toBe(true);
     expect(hasMention('@DyLaN please help', 'Dylan')).toBe(true);
-
+    expect(hasMention('@ARCHON', 'Archon')).toBe(true);
     expect(hasMention('@other-bot please help', 'Dylan')).toBe(false);
     expect(hasMention('no mention here', 'Dylan')).toBe(false);
-  });
-
-  test('should detect mention when it is the entire message', () => {
-    expect(hasMention('@Archon', 'Archon')).toBe(true);
-    expect(hasMention('@ARCHON', 'Archon')).toBe(true);
-    expect(hasMention('@archon', 'Archon')).toBe(true);
-  });
-
-  test('should strip mention case-insensitively', () => {
-    expect(stripMention('@Dylan please help', 'Dylan')).toBe('please help');
-    expect(stripMention('@dylan please help', 'Dylan')).toBe('please help');
     expect(stripMention('@DYLAN please help', 'Dylan')).toBe('please help');
   });
 });
@@ -112,8 +104,74 @@ describe('fetchCommentHistory', () => {
 
     expect(history).toEqual([]);
   });
+});
 
-  test('should handle empty comment list', async () => {
-    expect(await fetchHistory(makeListCommentsMock())).toEqual([]);
+describe('buildIsolationHints', () => {
+  const target = { owner: 'o', repo: 'r', number: 42 };
+  const prHead = { commit: 'abc123def', ref: 'refs/pull/42/head' };
+
+  function client(graphql: GitHubApi['graphql']): {
+    callApi: GitHubApiCall;
+    pullsGet: Mock<() => Promise<unknown>>;
+  } {
+    const pullsGet = mock(async () => ({
+      data: {
+        head: { ref: 'feature', sha: 'abc123def', repo: { full_name: 'o/r' } },
+        base: { repo: { full_name: 'o/r' } },
+      },
+    }));
+    const octokit = { graphql, rest: { pulls: { get: pullsGet } } } as unknown as GitHubApi;
+    return { callApi: (_owner, _repo, fn) => fn(octokit), pullsGet };
+  }
+
+  test('a failed linked-issue lookup is logged with its status and the PR head is still read', async () => {
+    const failure = Object.assign(new Error('Resource not accessible by integration'), {
+      status: 403,
+    });
+    const { callApi } = client(
+      mock(async () => {
+        throw failure;
+      })
+    );
+    silentLog.warn.mockClear();
+    const hints = await buildIsolationHints(callApi, target, true);
+
+    expect(hints.linkedIssues).toBeUndefined();
+    expect(hints.prHead).toEqual(prHead);
+    expect(silentLog.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: failure, status: 403, prNumber: 42 }),
+      'github.pr_linked_issues_fetch_failed'
+    );
+  });
+
+  test('a stalled linked-issue lookup gives up after 10 seconds and the PR head is still read', async () => {
+    // Settles only when the request's signal aborts, as fetch does; without one it never does.
+    const stalled = mock(
+      (_query: string, parameters: Record<string, unknown>) =>
+        new Promise<unknown>((_resolve, reject) => {
+          const signal = (parameters.request as { signal?: AbortSignal } | undefined)?.signal;
+          signal?.addEventListener('abort', () => reject(signal.reason));
+        })
+    );
+    const { callApi, pullsGet } = client(stalled);
+    silentLog.warn.mockClear();
+    jest.useFakeTimers();
+    try {
+      const pending = buildIsolationHints(callApi, target, true);
+      jest.advanceTimersByTime(9_999);
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      expect(pullsGet).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      const hints = await pending;
+
+      expect(hints.linkedIssues).toBeUndefined();
+      expect(hints.prHead).toEqual(prHead);
+      expect(silentLog.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ prNumber: 42 }),
+        'github.pr_linked_issues_fetch_failed'
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

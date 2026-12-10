@@ -16,15 +16,14 @@ import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import type { PackBinding } from './schemas/pack-bindings';
-import { kindedPackBinding } from './schemas/pack-bindings';
+import { kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { resolvedBodyNodes } from './graph-plan';
-import { fanOutBlocks, stageNodes } from './pack-graph-nodes';
+import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
 import {
-  nodeDisplaySchema,
   outcomeDisplaySchema,
   outcomeWords,
   stageDisplay,
@@ -41,28 +40,6 @@ import {
   type WorkflowWithSource,
 } from './schemas/workflow';
 import { packDirectory, splitInstalledPackKey, type WorkflowSourceRoots } from './workflow-source';
-
-const packGraphNodeSchema = z.object({
-  /** The id the engine runs the node under: `<include>__<id>` for an included node. */
-  id: z.string(),
-  kind: z.string(),
-  dependsOn: z.array(z.string()),
-  /**
-   * The loop group whose body the node is in, by that group's id here; null at the top of
-   * the stage. A body node's `id` and `dependsOn` are step names, `<group>.<body id>`, the
-   * names its runs are recorded under.
-   */
-  loopGroup: z.string().nullable(),
-  /** The include blocks the node came from, outermost first; empty when the stage authored it. */
-  blocks: z.array(z.object({ include: z.string(), workflow: z.string() })),
-  /**
-   * An `include:` with `fan_out:` stays one node, because its width is known only at run
-   * time; `workflow` names its body in the graph's `fanOutBlocks`. Null for any other node.
-   */
-  fanOut: z.object({ workflow: z.string() }).nullable(),
-  /** The node's `display:`, an included node's as its included workflow authored it. */
-  display: nodeDisplaySchema.optional(),
-});
 
 const packGraphStageSchema = z.object({
   name: z.string(),
@@ -615,8 +592,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
     }
     const stage = stageName(kinded.binding.run_ended.workflow);
     const to = stageName(kinded.binding.workflow);
-    const { outcome, linked } = kinded.binding.run_ended;
-    return (typeof outcome === 'string' ? [outcome] : outcome).map(value => ({
+    const { linked } = kinded.binding.run_ended;
+    return runEndedOutcomes(kinded.binding.run_ended).map(value => ({
       binding: { binding: id, problems: [...problems] },
       from: { stage, outcome: value },
       to,

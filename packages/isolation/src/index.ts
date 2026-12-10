@@ -43,7 +43,6 @@ export { resolveFolderBackend } from './backend-router';
 export { ContainerBackend } from './backends/container';
 
 // --- Container backend primitives (docker CLI wrapper) ---
-export { dockerCli } from './container/docker-exec';
 export type { DockerRunner } from './container/docker-exec';
 
 // --- Store ---
@@ -76,7 +75,7 @@ export { getPrState, getPrsForCommit } from './pr-state';
 export type { PrLookup } from './pr-state';
 
 // --- Worktree copy utility ---
-export { copyWorktreeFiles, copyWorktreeFile, isPathWithinRoot } from './worktree-copy';
+export { copyWorktreeFiles, copyWorktreeFile } from './worktree-copy';
 
 export { validateWorktreeConfig } from './worktree-config';
 export type { WorktreeSetupExecutor, WorktreeSetupInput } from './types';

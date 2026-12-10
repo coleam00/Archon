@@ -16,6 +16,7 @@ import {
 } from '@archon/provider-contract';
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
+import { collapseWorkflowScope } from './include/workflow-scope';
 import { readComposedFanOutBody } from './compiled-command';
 import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
@@ -27,7 +28,7 @@ import {
 } from './node-model-resolution';
 import type { DagNode, IncludeDirective } from './schemas';
 import { isIncludeDirective } from './schemas';
-import { validateProviderCapabilities } from './validator/capabilities';
+import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
 import type {
   NodeInvocation,
@@ -68,12 +69,16 @@ export { discoverAvailableScripts, validateScript } from './validator/scripts';
  * Call this AFTER parseWorkflow() has passed (Levels 1-2 are prerequisites).
  */
 export async function validateWorkflowResources(
-  workflow: ValidatedWorkflow,
+  authored: ValidatedWorkflow,
   cwd: string,
   providers: ProviderRegistry,
   config?: ValidationConfig,
   defaultProvider?: string
 ): Promise<ValidationIssue[]> {
+  // Judge the graph the run executes: discovery collapses every workflow's own scope onto
+  // its nodes before a run starts, so a draft is collapsed the same way here. A
+  // discovered workflow is already collapsed, and collapsing it again changes nothing.
+  const workflow = collapseWorkflowScope(authored);
   const issues: ValidationIssue[] = [];
   const sourceRoot = config?.sourceRoot ?? cwd;
   const availableCommands = await discoverAvailableCommands(sourceRoot, config);
@@ -89,11 +94,8 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
-    workflowOptions: {
-      fallbackModel: workflow.fallbackModel,
-      sandbox: workflow.sandbox,
-      webSearchMode: workflow.webSearchMode,
-    },
+    // The collapse moved every other workflow-level option onto the nodes.
+    workflowOptions: { webSearchMode: workflow.webSearchMode },
     issues,
   };
   validateWorkflowModel(validation, workflow);
@@ -123,6 +125,7 @@ export async function validateWorkflowResources(
     validateNodeModel(validation, node);
     validateProviderCapabilities(validation, scope);
   }
+  validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
 }
@@ -152,13 +155,13 @@ const PROVIDER_HINT =
 const UNINSTALLED_PROVIDER_HINT =
   'Install the provider, or point the tier, `@alias` or `provider:` the node uses at an installed one.';
 
-function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelScope {
+function unsetModelScope(): WorkflowModelScope {
   return {
     provider: undefined,
     model: undefined,
     preset: undefined,
     tier: undefined,
-    effort,
+    effort: undefined,
     providerOrigin: 'unset',
   };
 }
@@ -181,18 +184,14 @@ function workflowModelScope(
   try {
     return resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
   } catch (error) {
-    if (error instanceof NoDefaultProviderError) return unsetModelScope(workflow.effort);
+    if (error instanceof NoDefaultProviderError) return unsetModelScope();
     if (error instanceof InstallModelError) {
       pushInstallModelIssue(validation, error);
       return workflowModelScope(validation, workflow, { ...models, [error.provider]: undefined });
     }
     if (!recordedModelRefError(error)) throw error;
-    return resolveWorkflowModelScope(
-      { provider: workflow.provider, effort: workflow.effort },
-      assistant,
-      models,
-      validation.aiProfile
-    );
+    // The broken ref is the authored workflow `model:`, already an issue; resolve without it.
+    return resolveWorkflowModelScope({}, assistant, models, validation.aiProfile);
   }
 }
 

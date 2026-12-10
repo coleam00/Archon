@@ -146,11 +146,22 @@ export const checksObservationSchema = checkSetSchema.safeExtend({
   runsPending: z.boolean().nullable().optional(),
 });
 export type ChecksObservation = z.infer<typeof checksObservationSchema>;
-/** Checks on one commit; `branch` names the default branch when that is how the commit was chosen. */
+/**
+ * Checks on one commit. `revision` is the commit read: the one asked for, or the head of
+ * the branch named by `at`. `branch` names that branch (the default branch or the named
+ * one), and is null when a revision was asked for.
+ */
 export const commitChecksObservationSchema = checkSetSchema.safeExtend({
   repo: repoRefSchema,
   branch: z.string().min(1).nullable(),
   revision: gitObjectIdSchema,
+  /**
+   * Present only when a named branch was read: the checks that branch requires, or null
+   * when its policy could not be read. As on `checksObservationSchema`.
+   */
+  required: checkSetSchema.nullable().optional(),
+  /** As on `checksObservationSchema`. */
+  requiredUnknownReason: z.string().min(1).nullable().optional(),
   approvalPending: z.boolean().nullable().optional(),
   /** As on `checksObservationSchema`. */
   runsPending: z.boolean().nullable().optional(),
@@ -262,6 +273,8 @@ export const checksCommitRequestSchema = z.object({
   at: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('revision'), revision: gitObjectIdSchema }),
     z.object({ kind: z.literal('default_branch') }),
+    /** The head of the branch `name`, a short name such as `dev`, not `refs/heads/dev`. */
+    z.object({ kind: z.literal('branch'), name: z.string().min(1) }),
   ]),
 });
 export const forgeRequestSchema = z.discriminatedUnion('op', [
@@ -582,6 +595,13 @@ export function forgeAuditResponse(response: ForgeResponse): ForgeAuditResponse 
     },
   });
 }
+/**
+ * The host's verdict on a body write that was applied: whether the body the forge stored, by
+ * the receipt's `bodyDigest`, is the requested one, or the forge stored it differently (it
+ * rewrote the Markdown, or the item was edited since a recovered create).
+ */
+export const bodyStoredSchema = z.enum(['as_requested', 'differently']);
+export type BodyStored = z.infer<typeof bodyStoredSchema>;
 export const forgeOperationAuditSchema = z.object({
   operationId: z.string().min(1),
   operation: z.enum(forgeRequestSchema.options.map(schema => schema.shape.op.value)),
@@ -591,6 +611,8 @@ export const forgeOperationAuditSchema = z.object({
   // How many times the host repeated a read that failed temporarily before `result`.
   retries: z.number().int().nonnegative(),
   durationMs: z.number().nonnegative(),
+  // Set for an applied body write only; a digest comparison, never the body.
+  bodyStored: bodyStoredSchema.optional(),
 });
 
 export function summarizeChecks(
@@ -605,10 +627,10 @@ export function summarizeChecks(
 }
 
 /**
- * What a pull request's checks came to, or null while they have not settled: while a check
- * is pending, a required check of the base has not reported (a pending unit in `required`),
- * or a CI run has not finished or waits for approval to run (it may have reported no check
- * yet). A plugin that did not establish the required set (`required` null or absent) or
+ * What a pull request's or a branch head's checks came to, or null while they have not
+ * settled: while a check is pending, a check the base or branch requires has not reported
+ * (a pending unit in `required`), or a CI run has not finished or waits for approval to run
+ * (it may have reported no check yet). A plugin that did not establish the required set (`required` null or absent) or
  * whether runs are pending gives no evidence of settling, so nothing settles. The pending
  * count decides, not the state: the state is red as soon as one check fails, while others
  * still run. No checks at all is not settled either: right after a push none may be

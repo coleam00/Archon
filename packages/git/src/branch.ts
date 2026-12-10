@@ -1,5 +1,5 @@
 import { GitFailure } from './errors';
-import { inspectRemoteBranches } from './remote-branches';
+import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import type { RepoPath, BranchName, WorktreePath } from './types';
@@ -12,13 +12,22 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/**
+ * Where a landing (base) branch is read: the remote-tracking ref when the repository has a
+ * remote, the local branch otherwise. A worktree is cut from it and a change is measured
+ * against it, so the two agree on what the landing branch is.
+ */
+export function landingBranchRef(remote: string | null, branch: string): string {
+  return remote === null ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`;
+}
+
 /** Resolve the advertised remote default; never guess or use a stale cached HEAD. */
 export async function getDefaultBranch(
   repoPath: RepoPath,
   remote = 'origin',
   env?: NodeJS.ProcessEnv
 ): Promise<BranchName> {
-  const result = await inspectRemoteBranches({ kind: 'local', repoPath, remote, env });
+  const result = await inspectRemoteDefaultBranch({ kind: 'local', repoPath, remote, env });
   if (result.status === 'available' && result.defaultBranch) return result.defaultBranch;
   const reason = result.status === 'unavailable' ? result.evidence : `${remote}/HEAD is not known`;
   throw new GitFailure(

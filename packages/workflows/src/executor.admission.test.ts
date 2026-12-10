@@ -30,7 +30,7 @@ import type { IWorkflowStore } from './store';
 import {
   CheckoutHeldError,
   ConcurrencyConfigError,
-  InstallHeldError,
+  StartHeldError,
   RunLimitError,
 } from './store/errors';
 import { TerminalStatusWriteError } from './terminal-status-write';
@@ -907,9 +907,15 @@ describe('run limit config', () => {
 });
 
 describe('a start the install holds back', () => {
-  const hold = { setBy: 'operator', setAt: '2026-11-17T10:00:00.000Z' };
+  const hold = {
+    id: 'install',
+    target: { scope: 'install' as const },
+    setBy: 'operator',
+    setAt: '2026-11-17T10:00:00.000Z',
+    reason: null,
+  };
   it.each([
-    ['install hold', 'resource', () => new InstallHeldError(hold)],
+    ['hold on the install', 'resource', () => new StartHeldError([hold])],
     ['run limit', 'resource', () => new RunLimitError({ limit: 1, live: 1 })],
     ['run limit', 'claim', () => new RunLimitError({ limit: 1, live: 1 })],
   ] as const)(
@@ -1067,6 +1073,8 @@ describe('a start on a held checkout', () => {
   async function startHeld(input: {
     holders: { id: string; heldByCaller?: boolean }[];
     status?: (id: string) => Status;
+    /** The status a holder's record reads with when the wait describes it. */
+    holderRecord?: 'running' | 'paused';
     onPoll?: (poll: number) => void;
     options?: ExecuteWorkflowOptions;
     platform?: IWorkflowPlatform;
@@ -1089,7 +1097,9 @@ describe('a start on a held checkout', () => {
       createWorkflowRun: mock(async () => run),
       claimPendingWorkflowRun,
       getWorkflowRun: mock(async (id: string) =>
-        id === run.id ? run : makeRun({ id, workflow_name: 'holding', status: 'running' })
+        id === run.id
+          ? run
+          : makeRun({ id, workflow_name: 'holding', status: input.holderRecord ?? 'running' })
       ),
       getWorkflowRunStatus: mock(async (id: string) => input.status?.(id) ?? 'pending'),
       cancelWorkflowRun: mock(async () => ({ cancelled: true })),
@@ -1126,6 +1136,25 @@ describe('a start on a held checkout', () => {
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
   });
 
+  it('a paused holder: the wait says how to answer it', async () => {
+    let holder: Status = 'running';
+    const { messages } = await startHeld({
+      holders: [{ id: 'holder-run' }],
+      holderRecord: 'paused',
+      status: id => (id === 'holder-run' ? holder : 'pending'),
+      onPoll: () => {
+        holder = 'completed';
+      },
+    });
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+    expect(messages[0]).toStartWith(
+      "⏳ Waiting for this checkout, held by run holder-run of workflow 'holding'"
+    );
+    expect(messages[0]).toContain('That run is paused; to let it continue:');
+    expect(messages[0]).toContain('/workflow approve holder-r');
+    expect(messages[0]).toContain('/workflow reject holder-r');
+  });
+
   it('says so again when another run takes the checkout while it waits', async () => {
     let first: Status = 'running';
     const { messages, store } = await startHeld({
@@ -1155,25 +1184,6 @@ describe('a start on a held checkout', () => {
     // The claim the cancel sends it back to finds the run no longer pending.
     expect(result.success).toBe(false);
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-  });
-
-  it('a chat start is refused at once instead, with what can be done about the holder', async () => {
-    const { result, store, sleeps, messages } = await startHeld({
-      holders: [{ id: 'holder-run' }],
-      options: { refuseHeldCheckout: true },
-    });
-    expect(result).toMatchObject({
-      success: false,
-      error:
-        'Workflow already active on this path (running): holding, run holder-run. Start again once it ends, or stop it: `/workflow cancel holder-run`',
-    });
-    expect(sleeps).toEqual([]);
-    expect(messages[0]).toContain('This worktree is in use');
-    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
-      'starting-run',
-      { cancel_reason: 'precondition_failed', held_by_run_id: 'holder-run' },
-      { pendingOnly: true }
-    );
   });
 
   it.each([

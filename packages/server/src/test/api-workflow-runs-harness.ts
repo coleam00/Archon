@@ -37,12 +37,13 @@ beforeAll(async (): Promise<void> => {
 // ---------------------------------------------------------------------------
 
 let sessionUserId: string | undefined;
-let requireRunIdentity = false;
+let distinctUsers = false;
 export function setSessionUserId(id: string | undefined): void {
   sessionUserId = id;
 }
-export function setRequireRunIdentity(required: boolean): void {
-  requireRunIdentity = required;
+/** Whether the install has distinct users (web auth, or a proxy identity header). */
+export function setDistinctUsers(value: boolean): void {
+  distinctUsers = value;
 }
 mock.module('../auth', () => ({
   getAuth: () =>
@@ -51,10 +52,10 @@ mock.module('../auth', () => ({
           api: { getSession: async () => ({ user: { id: sessionUserId } }) },
         }
       : null,
-  isWebAuthEnabled: () => requireRunIdentity || sessionUserId !== undefined,
+  isWebAuthEnabled: () => sessionUserId !== undefined,
   isApiGateEnabled: () => false,
   // Conversation ownership has its own suite (api.conversation-ownership.test.ts).
-  isConversationOwnershipEnforced: () => false,
+  installHasDistinctUsers: () => distinctUsers,
   getSignupMode: () => 'disabled',
 }));
 export function makeUser(id: string): User {
@@ -74,6 +75,7 @@ export const mockFindOrCreateUser = mock(
 export const realGetUserById = (await import('@archon/core/db/users')).getUserById;
 export const mockGetUserById = mock(async (id: string): Promise<User | null> => makeUser(id));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
   getUserById: mockGetUserById,
 }));
@@ -310,8 +312,6 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => wsRoot(),
   getArchonHome: () => mockArchonHome,
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    join(wsRoot(), owner, repo, 'artifacts', 'runs', runId),
   // Mirrors the real parseOwnerRepo semantics (exactly owner/repo, no
   // traversal segments, GitHub-safe characters only).
   parseOwnerRepo: parseOwnerRepoFake,
@@ -333,8 +333,6 @@ mock.module('@archon/paths', () => ({
       : null;
   },
   getStoragePathsForRoot: storagePathsForRootFake,
-  getRunArtifactsDirForKey: (key: realStorage.ProjectStorageKey, runId: string): string =>
-    join(storageRootFake(key), 'artifacts', 'runs', runId),
   getRunArtifactsDirForRoot: realStorage.getRunArtifactsDirForRoot,
 }));
 
@@ -523,10 +521,11 @@ mock.module('@archon/core/db/resource-starts', () => ({
   readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
 }));
 // The item read reads the install hold; no hold is set here.
-const realInstallHold = { ...(await import('@archon/core/db/install-hold')) };
-mock.module('@archon/core/db/install-hold', () => ({
-  ...realInstallHold,
-  getInstallHold: async () => null,
+const realHolds = { ...(await import('@archon/core/db/holds')) };
+mock.module('@archon/core/db/holds', () => ({
+  ...realHolds,
+  listHolds: async () => ({ holds: [], allows: [] }),
+  holdsKeeping: async () => [],
 }));
 type ItemRulingsDb = typeof import('@archon/core/db/item-rulings');
 export const mockListItemRulings = mock<ItemRulingsDb['listItemRulings']>(async () => []);

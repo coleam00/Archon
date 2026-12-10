@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { decideHostStarts } from './host-start-decision';
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
-import type { PreparedWorkflowLaunch } from './schemas/resource-start';
+import { type PreparedWorkflowLaunch } from './schemas/resource-start';
+import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 
 function start(
   id: string,
@@ -38,6 +39,7 @@ const slot = (
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
   priorityItems: new Set(),
+  usageLimits: new Map(),
 });
 
 const reusable = [{ codebaseId: 'codebase', branch: 'feature', workingPath: '/shared' }];
@@ -81,6 +83,31 @@ test("an admit holds its item on the host's other resources", () => {
   expect(decide(start('b1', {}, 'item'), start('a1', {}, 'item'), start('a2'), 2)).toEqual([
     ['b1', 'admit'],
     ['a1', 'resource'],
+    ['a2', 'admit'],
+  ]);
+});
+
+test('a start whose provider waits for a usage limit keeps its place and the next one is admitted', () => {
+  const on = (id: string, provider: string): QueuedStart => {
+    const queued = start(id);
+    queued.launch.run.metadata[START_PROVIDERS_METADATA_KEY] = [provider];
+    return queued;
+  };
+  const limited = {
+    ...slot([on('a1', 'claude'), on('a2', 'codex')]),
+    usageLimits: new Map([
+      ['claude', { provider: 'claude', runId: 'paused', resumeAt: '2026-12-08T15:00:00.000Z' }],
+    ]),
+  };
+  expect(
+    decideHostStarts({
+      hostId: 'host',
+      slots: new Map([['a', limited]]),
+      order: ['a1', 'a2'],
+      room: 1,
+    }).map(v => [v.start.id, v.verdict === 'admit' ? 'admit' : v.by])
+  ).toEqual([
+    ['a1', 'usage-limit'],
     ['a2', 'admit'],
   ]);
 });

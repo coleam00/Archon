@@ -15,19 +15,25 @@ import {
   openAskItems,
   type AskItemStore,
   stoppedItems,
-  failedObserverItems,
-  type FailedObserverItemStore,
+  runFailedItems,
+  type RunFailedItemStore,
   type StoppedItemStore,
   preparationLostItems,
   type PreparingItemStore,
   refusedStartItems,
   type RefusedStartItemStore,
   unreadableStartItems,
+  usageLimitedStartItems,
   type UnreadableStartItemStore,
+  type UsageLimitedStartItemStore,
 } from '@archon/workflows/queue-items-without-run';
 import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
+import {
+  ambiguousProjectNameMessage,
+  resolveProjectReference,
+} from '../services/project-reference';
 import { observeRunOwner, observeStartExecutor } from '../services/run-attention-watch';
 import {
   awaitingExecution,
@@ -61,10 +67,11 @@ export function attentionQueueSource<
     AskItemStore &
     WaitItemStore &
     StoppedItemStore &
-    FailedObserverItemStore &
+    RunFailedItemStore &
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
+    UsageLimitedStartItemStore &
     Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>,
 >(
   store: Store,
@@ -80,10 +87,11 @@ export function attentionQueueSource<
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),
       ...(await stoppedItems(store, scope)),
-      ...(await failedObserverItems(store, scope)),
+      ...(await runFailedItems(store, scope)),
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),
+      ...(await usageLimitedStartItems(store)),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null
@@ -182,18 +190,10 @@ export async function resolveAttentionProject(
   codebases: Pick<IWorkflowHostStore['codebases'], 'listCodebases'>,
   spec: string
 ): Promise<ProjectRef> {
-  const all = await codebases.listCodebases();
-  const byId = all.find(codebase => codebase.id === spec);
-  if (byId) return projectRefForCodebase(byId);
-  const byName = all.filter(codebase => codebase.name === spec);
-  if (byName.length > 1)
-    throw new Error(
-      `Project name '${spec}' matches ${String(byName.length)} codebases (${byName
-        .map(codebase => codebase.id)
-        .join(', ')}). Name one by id.`
-    );
-  const [named] = byName;
-  if (named) return projectRefForCodebase(named);
+  const reference = resolveProjectReference(await codebases.listCodebases(), spec);
+  if (reference.kind === 'found') return projectRefForCodebase(reference.project);
+  if (reference.kind === 'ambiguous')
+    throw new Error(ambiguousProjectNameMessage(spec, reference.candidates));
   if (stateProjectKeySchema.safeParse(spec).success) return projectRef(spec, null);
   throw new Error(
     `No project matches '${spec}'. Pass a codebase id, a codebase name, or a project key.`

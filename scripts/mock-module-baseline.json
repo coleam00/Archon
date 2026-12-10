@@ -28,7 +28,6 @@
     "packages/chat-slack/src/test/preload.ts": ["@slack/bolt"],
     "packages/cli/src/adapters/cli-adapter.test.ts": ["@archon/paths"],
     "packages/cli/src/commands/ai.test.ts": [
-      "./auth",
       "@archon/core",
       "@archon/core/db/users",
       "@archon/paths"
@@ -73,7 +72,6 @@
     "packages/cli/src/test-support/workflow-harness-core.ts": [
       "@archon/core",
       "@archon/core/config/config-loader",
-      "@archon/core/credentials/config",
       "@archon/core/db/env-vars",
       "@archon/core/handlers/clone",
       "@archon/core/operations/workflow-adoption",
@@ -219,27 +217,6 @@
       "node:fs/promises"
     ],
     "packages/core/src/orchestrator/chat-context-paused.integration.test.ts": ["../db/connection"],
-    "packages/core/src/orchestrator/dispatch/background.test.ts": [
-      "../../config/config-loader",
-      "../../db/codebases",
-      "../../db/conversations",
-      "../../db/isolation-environments",
-      "../../db/sessions",
-      "../../handlers/command-handler",
-      "../../services/cleanup-service",
-      "../../utils/error-formatter",
-      "../../workflows/store-adapter",
-      "../prompt-builder",
-      "@archon/git",
-      "@archon/isolation",
-      "@archon/paths",
-      "@archon/providers",
-      "@archon/workflows/run-resume",
-      "@archon/workflows/run-source",
-      "@archon/workflows/utils/tool-formatter",
-      "@archon/workflows/workflow-discovery",
-      "fs"
-    ],
     "packages/core/src/orchestrator/manage-run-tool.test.ts": ["@archon/paths"],
     "packages/core/src/orchestrator/orchestrator.test.ts": [
       "../config/config-loader",
@@ -248,7 +225,6 @@
       "../db/env-vars",
       "../db/sessions",
       "../db/workflows",
-      "../handlers/command-handler",
       "../handlers/sql-registration",
       "../utils/error-formatter",
       "../workflows/store-adapter",
@@ -293,7 +269,6 @@
     ],
     "packages/core/src/test/orchestrator-agent-harness.ts": [
       "../config/config-loader",
-      "../credentials/config",
       "../db/codebases",
       "../db/conversations",
       "../db/env-vars",
@@ -322,7 +297,6 @@
     "packages/core/src/workflows/registered-worktree.integration.test.ts": ["../db/connection"],
     "packages/core/src/workflows/store-adapter.test.ts": [
       "../config/config-loader",
-      "../credentials/config",
       "../db/codebases",
       "../db/env-vars",
       "../db/user-github-token-store",
@@ -1471,7 +1445,6 @@
       "watch",
       "writeFile"
     ],
-    "packages/cli/src/commands/auth.ts": ["authGithubCommand"],
     "packages/cli/src/routes/route-loader.ts": [
       "closeDb",
       "markDatabaseRouteLoaded",
@@ -1491,7 +1464,6 @@
       "writeConfigFile"
     ],
     "packages/core/src/config/store-selection.ts": ["assertFileStoreConfiguration"],
-    "packages/core/src/credentials/config.ts": ["assertProviderKeysKeyAtBoot"],
     "packages/core/src/credentials/connect-service.ts": [
       "InvalidProviderKeyError",
       "persistProviderApiKey"
@@ -1511,7 +1483,6 @@
       "createManagedCodebase",
       "deleteCodebase",
       "findCodebaseByDefaultCwd",
-      "findCodebaseByName",
       "findCodebaseByPathPrefix",
       "findCodebaseByRepoUrl",
       "getCodebase",
@@ -1709,7 +1680,6 @@
       "inspectProjectBaseBranch",
       "resolveForgeAuth"
     ],
-    "packages/core/src/handlers/command-handler.ts": ["startWorkflow"],
     "packages/core/src/handlers/sql-registration.ts": [
       "ProjectRegistrationError",
       "cloneRepository",
@@ -1745,7 +1715,6 @@
       "getDatabaseType",
       "getDbNotificationListener",
       "getDecryptedAccessToken",
-      "getLinkedIssueNumbers",
       "getPort",
       "getSchemaVersion",
       "getStoredCredentialStatus",
@@ -1754,11 +1723,9 @@
       "handleMessage",
       "initializeWorkflowGitHubAppAuth",
       "inspectProjectBaseBranch",
-      "installCredentialHelper",
       "isConnectableVendor",
       "isEffortRung",
       "isPerUserGitHubEnabled",
-      "isPerUserProviderKeysEnabled",
       "isolationEnvDb",
       "isolationOperations",
       "listConnectableVendors",
@@ -1802,7 +1769,6 @@
       "resolveRegisteredWorktree"
     ],
     "packages/core/src/orchestrator/prompt-builder.ts": [
-      "buildOrchestratorSystemAppend",
       "buildRoutingRulesWithProject",
       "buildRunManagementSection",
       "formatPausedGateSection",
@@ -1842,6 +1808,7 @@
       "GitFailure",
       "InvalidBaseBranchError",
       "addSafeDirectory",
+      "chooseRemote",
       "cloneRepository",
       "countCommitsAhead",
       "countCommitsNotReachedBy",
@@ -1862,7 +1829,8 @@
       "hasIndexHidingChanges",
       "hasUncommittedChanges",
       "hasUncommittedChangesStrict",
-      "inspectRemoteBranches",
+      "inspectRemoteBranch",
+      "inspectRemoteDefaultBranch",
       "isAncestorOf",
       "isBranchMerged",
       "isPatchEquivalent",
@@ -1870,6 +1838,7 @@
       "isSameWorktreePath",
       "isWorktreePath",
       "isWorktreeRegistered",
+      "landingBranchRef",
       "listChildRepos",
       "listWorktrees",
       "localBranchExists",
@@ -1913,7 +1882,6 @@
       "copyWorktreeFiles",
       "getPrState",
       "isGeneratedTaskBranch",
-      "isPathWithinRoot",
       "readWorktreeBranchCreated",
       "readWorktreeCreationId",
       "recordWorktreeAdoption",
@@ -1966,27 +1934,19 @@
       "getCachedUpdateCheck",
       "getCommandFolderSearchPaths",
       "getCredentialKeyPath",
-      "getFolderProjectArtifactsPath",
-      "getFolderProjectLogsPath",
       "getFolderProjectRoot",
-      "getFolderRunArtifactsPath",
       "getHomeCommandsPath",
       "getHomeScriptsPath",
       "getHomeWorkflowsPath",
       "getInstallManifestPath",
       "getLogLevel",
       "getPluginsPath",
-      "getProjectArtifactsPath",
-      "getProjectLogsPath",
       "getProjectRoot",
       "getProjectSourcePath",
       "getProjectStoragePaths",
       "getProjectWorktreesPath",
       "getRepoArchonEnvPath",
-      "getRunArtifactsDirForKey",
       "getRunArtifactsDirForRoot",
-      "getRunArtifactsPath",
-      "getRunLogPath",
       "getRunLogPathForRoot",
       "getRunScratchDir",
       "getRunWorkflowSourceDirForRoot",
@@ -2052,8 +2012,7 @@
       "parseProviderRunModel",
       "piDescriptor",
       "providerRegistry",
-      "registerProvider",
-      "singleVendorCatalog"
+      "registerProvider"
     ],
     "packages/server/src/adapters/web/transport.ts": ["DASHBOARD_STREAM"],
     "packages/server/src/adapters/web/workflow-bridge.ts": [
@@ -2067,7 +2026,6 @@
       "closeAuth",
       "isApiGateEnabled",
       "isArchonOwnedAuthPath",
-      "isConversationOwnershipEnforced",
       "isEmailAllowed",
       "parseAllowedEmails",
       "resetAuthForTest"

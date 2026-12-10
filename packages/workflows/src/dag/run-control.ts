@@ -1,5 +1,7 @@
 import type { WorkflowRunStatus } from '../schemas';
 import type { WorkflowDeps } from '../deps';
+import { ParentStatusReadError } from '../parent-status-read';
+import type { ClaimedWorkPausePolicy } from './run-context';
 import { runSubprocess } from '../subprocess';
 import { getLog } from './log';
 
@@ -25,6 +27,38 @@ export const CANCEL_CHECK_INTERVAL_MS = 10_000;
  */
 export function shouldContinueStreamingForStatus(status: WorkflowRunStatus | null): boolean {
   return status === 'running' || status === 'paused';
+}
+
+/**
+ * Whether the run accepts new work (a next layer, an aggregate write): running, or paused
+ * when claimed work finishes through a parent pause. Unlike
+ * `shouldContinueStreamingForStatus`, which lets in-flight work ride out any pause, a
+ * paused run starts new work only under that policy.
+ */
+export function runAcceptsWork(
+  status: WorkflowRunStatus | null,
+  policy: ClaimedWorkPausePolicy | undefined
+): boolean {
+  return status === 'running' || (status === 'paused' && policy === 'finish_through_parent_pause');
+}
+
+/**
+ * Read the run's status at a boundary whose answer decides whether work continues.
+ * Unlike the polling reads below, a failed read cannot let the caller decide: it throws
+ * ParentStatusReadError (original error as cause), which leaves the node without a
+ * terminal row and the run unresolved for the operator.
+ */
+export async function readRunStatusAtBoundary(
+  store: Pick<WorkflowDeps['store'], 'getWorkflowRunStatus'>,
+  runId: string,
+  /** The node or layer the read follows; a run-level finalization read names the workflow. */
+  boundary: string
+): Promise<WorkflowRunStatus | null> {
+  try {
+    return await store.getWorkflowRunStatus(runId);
+  } catch (cause) {
+    throw new ParentStatusReadError(runId, boundary, cause);
+  }
 }
 
 export async function waitForNodeRetry(

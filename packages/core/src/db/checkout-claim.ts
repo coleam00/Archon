@@ -20,6 +20,7 @@ import {
 import { readStartHolders } from './isolation-env-users';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
 import { normalizeMetadata } from './workflow-run-normalization';
+import { sqlInList } from './sql-in-list';
 
 /** The run that holds the checkout, or what the claimed run records of sharing it. */
 export type CheckoutClaim =
@@ -74,20 +75,19 @@ export async function claimCheckout(
 
 /**
  * Give the pending run this transaction just claimed its checkout: the one it recorded, or
- * `workingPath`, which is then recorded (`CheckoutUse`). Throws when it may not work there.
+ * `workingPath`, which is then recorded (`CheckoutUse`). `checkout` is the claim's decision
+ * (`decideClaim`), read before the write. Throws when the run may not work there: a moved
+ * checkout first, then one another run holds.
  */
 export async function placeClaimedRun(
   query: TransactionQuery,
   run: WorkflowRun,
   workingPath: string | undefined,
-  use: CheckoutUse | undefined
+  use: CheckoutUse | undefined,
+  { heldBy, ...checkout }: CheckoutClaim
 ): Promise<CheckoutClaimedRun> {
   const moved = movedCheckoutRefusal(run, workingPath, use);
   if (moved) throw moved;
-  const { heldBy, ...checkout } = await claimCheckout(query, run.id, 'pending', {
-    ...use,
-    workingPath,
-  });
   if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
   if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
   await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
@@ -120,7 +120,8 @@ async function withAncestors(
   const runs = new Map<string, CheckoutRun>();
   let next = [...new Set(ids)];
   while (next.length > 0) {
-    const named = next.map((_, index) => `$${String(index + 1)}`).join(', ');
+    const params: unknown[] = [];
+    const named = sqlInList(params, next);
     const { rows } = await query<{
       id: string;
       parent_run_id: string | null;
@@ -129,7 +130,7 @@ async function withAncestors(
     }>(
       `SELECT id, parent_run_id, working_path, metadata FROM remote_agent_workflow_runs
         WHERE id IN (${named})`,
-      next
+      params
     );
     for (const row of rows) {
       const id = String(row.id);

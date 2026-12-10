@@ -37,7 +37,6 @@ import type * as WorkflowRouter from '@archon/workflows/router';
 import { quoteCommandArg } from '../utils/command-args';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as IsolationResolver from './dispatch/isolation-resolver';
-import type * as BackgroundDispatch from './dispatch/background';
 import type * as RunLiveOwnerModule from '../services/run-live-owner';
 import type * as PromptBuilder from './prompt-builder';
 import type * as TitleGenerator from '../services/title-generator';
@@ -107,6 +106,8 @@ const mockTouchConversation = mock<typeof ConversationDb.touchConversation>(() =
 mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
+  // A thread start reads its conversation again when it resolves the run's checkout.
+  getConversationById: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
   touchConversation: mockTouchConversation,
 }));
@@ -244,16 +245,18 @@ mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: mock(() => Promise.resolve({})),
 }));
 
-// Command handler mock
-const mockHandleCommand = mock<typeof CommandHandler.handleCommand>(() =>
-  Promise.resolve({ message: '', modified: false, success: true })
-);
+// Routing reads the real chat command table, and the real handler runs unless a
+// test stubs a reply; only parsing is replaced.
+const realCommandHandler = await import('../handlers/command-handler');
+const realHandleCommand = realCommandHandler.handleCommand;
+const mockHandleCommand = mock(realHandleCommand);
 const mockParseCommand = mock<typeof CommandHandler.parseCommand>((message: string) => {
   const parts = message.split(/\s+/);
   return { command: parts[0].substring(1), args: parts.slice(1) };
 });
 
 mock.module('../handlers/command-handler', () => ({
+  ...realCommandHandler,
   handleCommand: mockHandleCommand,
   parseCommand: mockParseCommand,
 }));
@@ -441,16 +444,10 @@ const mockValidateAndResolveIsolation = mock<typeof IsolationResolver.validateAn
       },
     })
 );
-const mockDispatchBackgroundWorkflow = mock<typeof BackgroundDispatch.dispatchBackgroundWorkflow>(
-  () => Promise.resolve()
-);
 
 mock.module('./dispatch/isolation-resolver', () => ({
   ensureIsolationConfigured: mock(() => undefined),
   validateAndResolveIsolation: mockValidateAndResolveIsolation,
-}));
-mock.module('./dispatch/background', () => ({
-  dispatchBackgroundWorkflow: mockDispatchBackgroundWorkflow,
 }));
 
 // The real live owner opens a socket and a lock file keyed by the run id, and every dispatch
@@ -705,7 +702,8 @@ function clearAllMocks(): void {
   mockUpdateSession.mockClear();
   mockDeactivateSession.mockClear();
   mockTransitionSession.mockClear();
-  mockHandleCommand.mockClear();
+  mockHandleCommand.mockReset();
+  mockHandleCommand.mockImplementation(realHandleCommand);
   mockParseCommand.mockClear();
   mockGetAgentProvider.mockClear();
   mockGetProviderCapabilities.mockClear();
@@ -715,7 +713,6 @@ function clearAllMocks(): void {
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockImplementation(() => Promise.resolve(undefined));
   mockValidateAndResolveIsolation.mockClear();
-  mockDispatchBackgroundWorkflow.mockClear();
   mockBuildOrchestratorPrompt.mockClear();
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
@@ -787,9 +784,14 @@ describe('orchestrator-agent handleMessage', () => {
         workflow: { kind: 'start', definition: workflowDefinition, args: 'payload' },
       });
 
+      const detached: Promise<void>[] = [];
       await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
         actor: operator,
+        onRunDetached: ({ settled }) => {
+          detached.push(settled);
+        },
       });
+      await Promise.all(detached);
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'chat-456',
@@ -797,6 +799,33 @@ describe('orchestrator-agent handleMessage', () => {
       );
       expect(mockDiscoverWorkflows).not.toHaveBeenCalled();
       expect(mockExecuteWorkflow).toHaveBeenCalled();
+    });
+
+    test('routes every in-conversation chat command to the command handler, not the agent', async () => {
+      const commands = realCommandHandler.CHAT_COMMANDS.filter(c => c.phase === 'conversation');
+      expect(commands.map(c => c.name)).toContain('commands');
+      mockHandleCommand.mockResolvedValue({ success: true, message: 'handled' });
+
+      for (const { name } of commands) {
+        mockHandleCommand.mockClear();
+        await handleMessage(platform, 'chat-456', `/${name}`, { actor: operator });
+        expect(mockHandleCommand).toHaveBeenCalledWith(
+          expect.anything(),
+          `/${name}`,
+          operator,
+          platform
+        );
+      }
+      expect(mockGetAgentProvider).not.toHaveBeenCalled();
+    });
+
+    test('runs /detach-project before any conversation row is created', async () => {
+      await handleMessage(platform, 'chat-456', '/detach-project "my-app"', { actor: operator });
+
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      expect(mockHandleCommand).not.toHaveBeenCalled();
+      expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+      expect(mockGetAgentProvider).not.toHaveBeenCalled();
     });
 
     test('non-deterministic commands go to AI orchestrator', async () => {

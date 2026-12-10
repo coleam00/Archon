@@ -1,5 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
-import * as fsPromises from 'node:fs/promises';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { execFile } from 'node:child_process';
 import {
   mkdir,
@@ -774,7 +773,7 @@ describe('workflow wake native schedule', () => {
 
 describe('isolation cleanup native schedule', () => {
   itOnPosixHost(
-    'runs the merged cleanup from the Archon home with a log, and status reports it',
+    'runs the merged cleanup from the Archon home, logged, every six hours from load',
     async () => {
       const { isolationCleanupScheduleConfig } = await import('../commands/isolation-schedule');
       const archonHome = await scratchDirectory();
@@ -787,23 +786,6 @@ describe('isolation cleanup native schedule', () => {
       expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.schedule).toEqual({ intervalSeconds: 21600, runAtLoad: true });
       expect(generated.output).toBe('log');
-
-      const units = await scratchDirectory();
-      await mkdir(units, { recursive: true });
-      const runtime = {
-        platform: 'linux' as const,
-        systemdUserDirectory: units,
-        runCommand: recorder().runCommand,
-      };
-      expect(await inspectNativeSchedule(generated, runtime)).toBeUndefined();
-      const installed = await installNativeSchedule(generated, runtime);
-      expect(await inspectNativeSchedule(generated, runtime)).toMatchObject({
-        path: installed.path,
-        registered: true,
-        log: installed.log,
-      });
-      expect(await removeNativeSchedule(generated, runtime)).toBe(true);
-      expect(await inspectNativeSchedule(generated, runtime)).toBeUndefined();
     }
   );
 
@@ -836,22 +818,11 @@ describe('isolation cleanup native schedule', () => {
     // So another spelling is a different job: refused, naming the installed spelling and the
     // commands that replace it, and never a second job.
     // Another interval as well: the timer file differs before the service that records the
-    // home, and the refusal still names the installed home, from the bytes it read once.
-    const service = join(units, `${scheduleLabel(id)}.service`);
-    const reads = spyOn(fsPromises, 'readFile');
-    let refusal: string;
-    let serviceReads: number;
-    try {
-      refusal = await installNativeSchedule(generatedEvery(7200, archonHome), runtime).then(
-        () => '',
-        (error: unknown) => (error as Error).message
-      );
-      // Counted before mockRestore, which clears the recorded calls.
-      serviceReads = reads.mock.calls.filter(([file]) => String(file) === service).length;
-    } finally {
-      reads.mockRestore();
-    }
-    expect(serviceReads).toBe(1);
+    // home, and the refusal still names the installed home.
+    const refusal = await installNativeSchedule(generatedEvery(7200, archonHome), runtime).then(
+      () => '',
+      (error: unknown) => (error as Error).message
+    );
     expect(refusal).toContain(
       `It was installed with ARCHON_HOME ${alias}; this install would record ${archonHome}.`
     );

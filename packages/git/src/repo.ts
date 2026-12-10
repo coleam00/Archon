@@ -1,6 +1,6 @@
 import { GitFailure } from './errors';
 import { gitCredentialOptions, sanitizeGitError } from './credentials';
-import { inspectRemoteBranches, ConfiguredBaseBranchNotFoundError } from './remote-branches';
+import { inspectRemoteBranch, ConfiguredBaseBranchNotFoundError } from './remote-branches';
 import { existsSync } from 'fs';
 import { readdir } from 'fs/promises';
 import { join } from 'path';
@@ -109,28 +109,36 @@ export async function listChildRepos(rootPath: string): Promise<string[]> {
 }
 
 /**
- * Detect the default remote name for a repository.
- *
- * Resolution order:
- *   1. 'origin' — if it exists (standard Git convention)
- *   2. The sole remote — if only one is configured
- *   3. null — ambiguous (multiple non-origin remotes) or no remotes at all
- *
- * Callers can override via `worktree.remote` in `.archon/config.yaml`.
- * Git errors (not a repo, permission denied) propagate — a null return
- * always means "no unambiguous remote", never a swallowed failure.
+ * Which remote a repository's work reads from when none is configured: `origin` when it
+ * exists (standard Git convention), else the sole remote; `none` when it has no remote, and
+ * `ambiguous` when several non-origin remotes leave the choice to `worktree.remote`.
+ * Git errors (not a repo, permission denied) propagate.
  */
-export async function getDefaultRemote(repoPath: RepoPath): Promise<string | null> {
+export type RemoteChoice =
+  | { kind: 'remote'; name: string }
+  | { kind: 'none' }
+  | { kind: 'ambiguous'; remotes: string[] };
+
+export async function chooseRemote(repoPath: RepoPath): Promise<RemoteChoice> {
   const { stdout } = await execFileAsync('git', ['-C', repoPath, 'remote'], { timeout: 10000 });
   // Split on LF or CRLF (Windows git) and trim each entry defensively
   const remotes = stdout
     .split(/\r?\n/)
     .map(r => r.trim())
     .filter(r => r.length > 0);
-  if (remotes.length === 0) return null;
-  if (remotes.includes('origin')) return 'origin';
-  if (remotes.length === 1) return remotes[0];
-  return null;
+  if (remotes.length === 0) return { kind: 'none' };
+  if (remotes.includes('origin')) return { kind: 'remote', name: 'origin' };
+  if (remotes.length === 1) return { kind: 'remote', name: remotes[0] };
+  return { kind: 'ambiguous', remotes };
+}
+
+/**
+ * The default remote's name, or null when `chooseRemote` finds none or an ambiguous set.
+ * Callers can override via `worktree.remote` in `.archon/config.yaml`.
+ */
+export async function getDefaultRemote(repoPath: RepoPath): Promise<string | null> {
+  const choice = await chooseRemote(repoPath);
+  return choice.kind === 'remote' ? choice.name : null;
 }
 
 /**
@@ -253,19 +261,17 @@ async function fetchWorkspaceBranch(
   } catch (error) {
     const err = error as Error;
     if (baseBranch) {
-      const inspection = await inspectRemoteBranches({
-        kind: 'local',
-        repoPath: workspacePath,
-        remote,
-        env,
-      }).catch((inspectionError: unknown) => {
+      const inspection = await inspectRemoteBranch(
+        { kind: 'local', repoPath: workspacePath, remote, env },
+        baseBranch
+      ).catch((inspectionError: unknown) => {
         getLog().warn(
           { err: inspectionError, workspacePath, remote },
           'workspace.fetch_failure_inspection_failed'
         );
         return null;
       });
-      if (inspection?.status === 'available' && !inspection.branches.includes(baseBranch)) {
+      if (inspection?.status === 'available' && !inspection.exists) {
         throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
       }
     }

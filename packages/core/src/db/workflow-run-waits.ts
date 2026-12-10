@@ -41,13 +41,7 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import {
-  getLog,
-  jsonIntExtract,
-  lockedRunRow,
-  normalizeMetadata,
-  validJson,
-} from './workflow-run-shared';
+import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 /** Replace the engine-owned wait object and remove any stale human approval. */
@@ -376,11 +370,7 @@ export async function answerAttentionWait(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const answered =
-        row &&
-        answeredAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          write
-        );
+        row && answeredAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!answered) return { answered: false };
       await writeWaitContext(query, id, answered);
       await insertWorkflowEvent(query, waitAnsweredEvent(id, answered, write.fromRun));
@@ -403,11 +393,7 @@ export async function labelAttentionWait(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const labeled =
-        row &&
-        labeledAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          write
-        );
+        row && labeledAttentionWait({ status: row.status, metadata: row.metadata }, write);
       if (!labeled) return { labeled: false } as const;
       await writeWaitContext(query, id, labeled);
       await insertWorkflowEvent(query, attentionLabeledEvent(id, labeled, write));

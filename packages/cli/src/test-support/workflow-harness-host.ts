@@ -104,7 +104,7 @@ const { createSqlWorkflowOperations } = await import('@archon/core/workflows/sql
 export function createTestWorkflowHost(): import('@archon/core/workflows/host-store').WorkflowHost {
   const host = createSqlWorkflowHost();
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
-  host.deps.store.getInstallHold = async () => null;
+  host.deps.store.listHolds = async () => ({ holds: [], allows: [] });
   host.deps.store.readCheckoutRefusal = async () => undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;
   host.deps.store.persistWorkflowEvent = mockPersistWorkflowEvent;
@@ -125,6 +125,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.loadConfig = coreCapabilities.loadConfig;
   host.deps.getUserAiPrefs = coreCapabilities.getUserAiPrefs;
   host.deps.isPerUserGitHubEnabled = coreCapabilities.isPerUserGitHubEnabled;
+  // No user has connected a stored provider credential; tests that need one set this port.
+  host.deps.getUserProviderCredential = async () => undefined;
   host.deps.getUserGithubToken = async id =>
     (await coreCapabilities.getDecryptedAccessToken(id)) ?? undefined;
   host.operations = createSqlWorkflowOperations();

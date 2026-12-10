@@ -57,6 +57,7 @@ export const serializedNodeDataSchema = z.object({
   retryable: z.literal(false).optional(),
   failure_kind: nodeFailureKindSchema.optional(),
   provider_failure: providerFailureSchema.optional(),
+  failure_provider: z.string().optional(),
   reason: z.union([nodeSkipReasonSchema, z.literal('stale_dependency')]).optional(),
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
@@ -76,6 +77,13 @@ export const serializedNodeDataSchema = z.object({
   invalidating_deps: z.array(z.string()).optional(),
   aggregate: z.boolean().optional(),
   iteration: z.number().optional(),
+  /** `node_retry_scheduled`: the authored node id, the retry class, the one-based retry
+   * attempt, the effective retry budget and the backoff before the next attempt. */
+  nodeId: z.string().optional(),
+  retry_class: z.string().optional(),
+  retry_attempt: z.number().optional(),
+  max_retries: z.number().optional(),
+  delay_ms: z.number().optional(),
   output_type: z.string().optional(),
   status: z.string().optional(),
   maxIterations: z.number().optional(),
@@ -107,14 +115,47 @@ export const NODE_EXECUTION_EVENT_TYPES = {
   failed: 'node_failed',
   skipped: 'node_skipped',
 } as const satisfies Record<NodeExecutionRecord['lifecycle']['status'], string>;
+export type NodeExecutionEventType =
+  (typeof NODE_EXECUTION_EVENT_TYPES)[keyof typeof NODE_EXECUTION_EVENT_TYPES];
+
+/**
+ * A replay row records a resume cache decision. It carries no execution of its own, so it
+ * never carries invocation lineage. Key order is the order of `NODE_STATE_EVENT_TYPES`.
+ */
+export const NODE_REPLAY_EVENT_TYPES = {
+  replayed: 'node_skipped_prior_success',
+  // #2402: a cached prior success thrown away because a dependency re-executed during
+  // this resume (an `always_run: true` upstream, or any dep that re-ran with fresh output).
+  // `data.prior_output` is the stale cached value; `data.invalidating_deps` lists the
+  // upstream node ids whose current output no longer matches the prior snapshot. Absence
+  // never implies the cache was honored: a skipped node only writes `replayed`.
+  invalidated: 'node_prior_cache_invalidated',
+  reset: 'node_always_run_reset',
+} as const satisfies Record<NodeCacheRecord['cache']['action'], string>;
+export type NodeReplayEventType =
+  (typeof NODE_REPLAY_EVENT_TYPES)[keyof typeof NODE_REPLAY_EVENT_TYPES];
+
+const nodeReplayEventTypes = new Set<string>(Object.values(NODE_REPLAY_EVENT_TYPES));
+export function isReplayEvent(eventType: string): eventType is NodeReplayEventType {
+  return nodeReplayEventTypes.has(eventType);
+}
+
+const nodeExecutionEventTypes = new Set<string>(Object.values(NODE_EXECUTION_EVENT_TYPES));
+/** Whether a row of this type records an execution of its own, with invocation lineage. */
+export function isExecutionEvent(eventType: string): eventType is NodeExecutionEventType {
+  return nodeExecutionEventTypes.has(eventType);
+}
+
+/**
+ * An attempt failed and the retry loop scheduled another. Neither an execution nor a
+ * replay: it carries no lineage, and it leaves its node running (`nodeStateOfEvent`).
+ */
+export const NODE_RETRY_SCHEDULED_EVENT_TYPE = 'node_retry_scheduled';
+
 export interface SerializedNodeEvent {
   workflow_run_id: string;
   step_name: string;
-  event_type:
-    | (typeof NODE_EXECUTION_EVENT_TYPES)[keyof typeof NODE_EXECUTION_EVENT_TYPES]
-    | 'node_skipped_prior_success'
-    | 'node_always_run_reset'
-    | 'node_prior_cache_invalidated';
+  event_type: NodeExecutionEventType | NodeReplayEventType | typeof NODE_RETRY_SCHEDULED_EVENT_TYPE;
   data: SerializedNodeData;
 }
 
@@ -239,17 +280,17 @@ function serializeCacheDecision({ node, cache }: NodeCacheRecord): SerializedNod
   switch (cache.action) {
     case 'replayed':
       return {
-        event_type: 'node_skipped_prior_success',
+        event_type: NODE_REPLAY_EVENT_TYPES.replayed,
         data: { node, reason: 'prior_success', ...outputFields(cache.output) },
       };
     case 'reset':
       return {
-        event_type: 'node_always_run_reset',
+        event_type: NODE_REPLAY_EVENT_TYPES.reset,
         data: { node, ...priorOutputFields(cache.prior) },
       };
     case 'invalidated':
       return {
-        event_type: 'node_prior_cache_invalidated',
+        event_type: NODE_REPLAY_EVENT_TYPES.invalidated,
         data: {
           node,
           ...priorOutputFields(cache.prior),
@@ -351,6 +392,9 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
         ...(lifecycle.failureKind !== undefined ? { failure_kind: lifecycle.failureKind } : {}),
         ...(lifecycle.providerFailure !== undefined
           ? { provider_failure: lifecycle.providerFailure }
+          : {}),
+        ...(lifecycle.failureProvider !== undefined
+          ? { failure_provider: lifecycle.failureProvider }
           : {}),
       };
     case 'skipped':

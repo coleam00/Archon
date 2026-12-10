@@ -19,6 +19,7 @@ import { describeRunItemListingConformance } from './workflow-run-listing.confor
 import { describeItemLandingConformance } from './item-landings.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeHoldConformance } from './holds.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
 import {
   describeLinkedStartConformance,
@@ -34,8 +35,9 @@ import {
   replyChunk,
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
-import { describeSqlFailedObserverConformance } from './failed-observers.conformance';
+import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { stoppedItemRunsSql } from './item-stops';
 import { listItemLinksSql } from './item-links';
@@ -124,7 +126,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           .findIndex(line => line.search(/\S/) <= depth || line.trimStart().startsWith('->'));
         return plan.slice(at, details === -1 ? undefined : at + 1 + details).join('\n');
       };
-      const explain = (sql: string, params: string[]): Promise<string[]> =>
+      const explain = (sql: string, params: unknown[]): Promise<string[]> =>
         harness.db.withTransaction(async query => {
           // A tiny table is cheapest to scan; disabling that choice leaves the planner a
           // scan only when the predicate cannot use the index at all.
@@ -132,11 +134,10 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
           return explained.rows.map(row => row['QUERY PLAN']);
         });
-      for (const scope of [undefined, { runs: 2, items: 2 }]) {
-        const plan = await explain(
-          stoppedItemRunsSql(scope),
-          Array.from({ length: (scope?.runs ?? 0) + (scope?.items ?? 0) }, () => randomUUID())
-        );
+      const ids = (): string[] => [randomUUID(), randomUUID()];
+      for (const scope of [undefined, { runs: ids(), items: ids() }]) {
+        const params: unknown[] = [];
+        const plan = await explain(stoppedItemRunsSql(params, scope), params);
         // The later-step check seeks from the run's start, and the last-step seek and it
         // read only steps: neither filters observing runs out after the lookup.
         const later = node(plan, 'n');
@@ -358,6 +359,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeItemLandingConformance(makeHarness);
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
+  describeHoldConformance(makeHarness);
   describeLinkedStartConformance(makeHarness);
   test('a linked start and an unlink of its link are ordered: the unlink waits for the completion', async () => {
     const harness = await makeHarness();
@@ -424,9 +426,10 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
-  describeSqlFailedObserverConformance(makeHarness);
+  describeSqlRunFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);

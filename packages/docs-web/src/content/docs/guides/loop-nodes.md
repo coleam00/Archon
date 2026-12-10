@@ -288,7 +288,10 @@ Controls session continuity between iterations:
 | `true` | Each iteration starts a fresh AI session. No memory of prior iterations. | Work state lives on disk (files, git). Prevents context window exhaustion on long loops. |
 | `false` (default) | Sessions thread — each iteration resumes the prior conversation. | Iterative refinement where the agent needs to remember what it tried before. |
 
-The first iteration is always fresh regardless of this setting.
+The first iteration is always fresh regardless of this setting. Each later iteration resumes
+a fork of the previous iteration's session, so a failed attempt never changes the session the
+iteration started from. A provider that cannot fork (`capabilities.sessionFork` is not set)
+may resume that session in place instead.
 
 A structured-output re-ask (see [`until_field`](#until_field)) does **not** disturb
 threading. On Pi it runs in its own throwaway session so an invalid turn is
@@ -296,7 +299,9 @@ not carried forward as context, and that session is discarded — the next itera
 resumes the conversation the loop was already threading. The repaired answer still
 reaches it through `$LOOP_PREV_OUTPUT`. On Codex the correction continues the
 iteration's own thread with only the schema errors, so that thread stays the one the
-next iteration resumes.
+next iteration resumes. A retry after a failed attempt starts the iteration again from its
+prompt and the previous iteration's session, never inside an earlier attempt's work or
+correction. On a provider that resumes in place, the retry continues after the failed attempt.
 
 ### `until_bash`
 

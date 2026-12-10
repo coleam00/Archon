@@ -18,22 +18,9 @@ import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { BuilderWorkflowDefinition } from '../builder/types';
 import type { WireWorkflowDefinition } from '../builder/types/wire';
 
-type RawNode = components['schemas']['DagNode'];
-
-export async function listWorkflows(cwd?: string): Promise<WorkflowListResult> {
+export async function listWorkflows(cwd: string): Promise<WorkflowListResult> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   return { workflows: res.workflows.map(toWorkflow), recommended: res.recommended ?? [] };
-}
-
-function nodeKind(n: RawNode): WorkflowGraphNode['kind'] {
-  if (n.loop !== undefined) return 'loop';
-  if (n.approval !== undefined) return 'approval';
-  if (n.wait !== undefined) return 'wait';
-  if (n.cancel !== undefined) return 'cancel';
-  if (n.bash !== undefined) return 'bash';
-  if (n.command !== undefined) return 'command';
-  if (n.script !== undefined) return 'script';
-  return 'prompt';
 }
 
 /**
@@ -45,7 +32,7 @@ function nodeKind(n: RawNode): WorkflowGraphNode['kind'] {
  * carry the full DAG, so this trades one extra row of JSON for correctness
  * across subfoldered workflows.
  */
-export async function getWorkflowGraph(name: string, cwd?: string): Promise<WorkflowGraphNode[]> {
+export async function getWorkflowGraph(name: string, cwd: string): Promise<WorkflowGraphNode[]> {
   const res = await requestJson('/api/workflows', 'get', { query: { cwd } });
   const match = res.workflows.find(w => w.workflow.name === name);
   if (match === undefined) {
@@ -56,7 +43,7 @@ export async function getWorkflowGraph(name: string, cwd?: string): Promise<Work
     (n): WorkflowGraphNode => ({
       id: n.id,
       dependsOn: n.depends_on ?? [],
-      kind: nodeKind(n),
+      kind: n.kind,
     })
   );
 }

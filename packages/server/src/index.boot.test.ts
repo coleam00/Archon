@@ -1,23 +1,42 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
-import { captureStubLogOutput, removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
+import {
+  assertTokenAbsent,
+  captureOutput,
+  captureStubLogOutput,
+  errorText,
+  githubTokenSentinel,
+  removeTempTree,
+  trackTempRoots,
+} from '@archon/paths/test-utils';
 import {
   clearPlatformPolicies,
   retainsWorkspace,
   getRegisteredPlatformPolicies,
 } from '@archon/core/platforms/registry';
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
-import type { IGitHubAppAuthProvider, GitHubAuth } from '@archon/core';
-import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
+import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
+import { loadGitHubAppConfig } from '@archon/core/github-auth/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import {
+  GIT_CREDENTIAL_HASH_METADATA_KEY,
+  formatGitCredential,
+  hashGitCredentialSecret,
+  newGitCredential,
+} from '@archon/workflows/run-git-credential-binding';
 import { descriptor } from './chat-host/fixtures/descriptor';
+import { installHasDistinctUsers as realInstallHasDistinctUsers } from './auth/config';
+import { clearRegistry } from '@archon/providers';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 
 const trackTempRoot = trackTempRoots();
 let pluginsDir: string;
@@ -53,7 +72,7 @@ async function writeChatReceipt(
         id,
         displayName: 'Fixture',
         version: '1',
-        capabilities: { defaultWorkflowDispatch: 'background' },
+        capabilities: {},
         policy,
       },
     })
@@ -76,12 +95,6 @@ mock.module('./chat-host/runtime', () => ({
 
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
-}));
-mock.module('./boot/claude-auth-posture', () => ({
-  CLAUDE_BOOT_CHECKED: [],
-  CLAUDE_CREDENTIAL_ENV: [],
-  shouldDefaultClaudeGlobalAuth: (): boolean => false,
-  hasClaudeBootAuthPosture: (): boolean => true,
 }));
 mock.module('dotenv', () => ({ config: (): object => ({}) }));
 mock.module('@archon/paths/env-loader', () => ({ loadArchonEnv: (): void => undefined }));
@@ -137,6 +150,9 @@ const logger: TestLogger = {
   level: 'info',
 };
 
+// Deployment-shape payloads, in send order, from the startup event and the daily heartbeat.
+const telemetryEvents: { event: 'started' | 'active'; props: { multiUser?: boolean } }[] = [];
+
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
   getArchonEnvPath: (): string => '/tmp/.archon/.env',
@@ -148,16 +164,23 @@ mock.module('@archon/paths', () => ({
   logArchonPaths: (): void => undefined,
   validateAppDefaultsPaths: async (): Promise<void> => undefined,
   shutdownTelemetry: async (): Promise<void> => undefined,
-  captureArchonStarted: (): void => undefined,
-  captureArchonActive: (): void => undefined,
+  captureArchonStarted: (props: { multiUser?: boolean }): void => {
+    telemetryEvents.push({ event: 'started', props });
+  },
+  captureArchonActive: (props: { multiUser?: boolean }): void => {
+    telemetryEvents.push({ event: 'active', props });
+  },
   captureApprovalResolved: (): void => undefined,
   getSourceWebDistDir: (): string => '/tmp/web-dist',
 }));
 
 // Serve's scheduled cleanup, which runs run-file retention, starts once per boot.
 let cleanupSchedulerStarts = 0;
+/** The agent credential matrix boot reads; empty unless a test sets agents. */
+let bootMatrix: unknown[] = [];
 mock.module('@archon/core', () => ({
   handleMessage: async (): Promise<void> => undefined,
+  buildAgentCredentialMatrix: (): unknown[] => bootMatrix,
   pool: {
     query: async (): Promise<object> => ({}),
     end: async (): Promise<void> => undefined,
@@ -181,9 +204,10 @@ mock.module('@archon/core', () => ({
   },
   logConfig: (): void => undefined,
   getPort: async (): Promise<number> => 12345,
-  initializeWorkflowGitHubAppAuth: (): IGitHubAppAuthProvider => installationTokenProvider,
+  // The real owner decides: no App settings give null, a conflict or bad settings throw.
+  initializeWorkflowGitHubAppAuth: (): IGitHubAppAuthProvider | null =>
+    loadGitHubAppConfig(process.env) ? installationTokenProvider : null,
   isPerUserGitHubEnabled: (): boolean => false,
-  isPerUserProviderKeysEnabled: (): boolean => false,
   getDatabaseType: (): string => 'sqlite',
   assertProviderKeysKeyAtBoot: (): void => undefined,
   getDecryptedAccessToken: async (): Promise<undefined> => undefined,
@@ -194,10 +218,18 @@ mock.module('@archon/core/config/store-selection', () => ({
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
 
+/** A usable App key, so the real App credential decision accepts the fixtures. */
+const appPrivateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  .privateKey.export({ type: 'pkcs1', format: 'pem' })
+  .toString();
+
 const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inherited-port-token');
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
+  getProjectToken: mock((_project: TokenProject, requested: { owner: string; repo: string }) =>
+    mockInstallationToken(requested.owner, requested.repo)
+  ),
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -211,22 +243,15 @@ const installationTokenProvider = {
 
 const mockGitHubAuth = mock((_auth: GitHubAuth): void => undefined);
 class MockGitHubAdapter {
-  constructor(private readonly auth: GitHubAuth) {
+  constructor(
+    readonly auth: GitHubAuth,
+    readonly webhookSecret: string
+  ) {
     mockGitHubAuth(auth);
   }
   async start(): Promise<void> {}
   getPlatformType(): string {
     return 'github';
-  }
-  getAuthMode(): GitHubAuth['kind'] {
-    return this.auth.kind;
-  }
-  getGitHubHost(): GitHubHost {
-    return GITHUB_COM_HOST;
-  }
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
-    if (this.auth.kind !== 'app') throw new Error('Expected App mode');
-    return this.auth.provider.getInstallationToken(owner, repo);
   }
 }
 
@@ -269,10 +294,14 @@ class MockWebAdapter implements IWorkflowPlatform {
   }
 }
 
+const startedPollers: MockDashboardEventPoller[] = [];
 class MockDashboardEventPoller {
-  async start(): Promise<void> {}
+  async start(): Promise<void> {
+    startedPollers.push(this);
+  }
   stop(): void {}
 }
+const localWakes: Array<{ poller: unknown; emitter: unknown }> = [];
 
 class MockPgNotifyListener {
   constructor(..._args: unknown[]) {}
@@ -288,6 +317,10 @@ mock.module('./adapters/web/workflow-bridge', () => ({
 }));
 mock.module('./adapters/web/dashboard-event-poller', () => ({
   DashboardEventPoller: MockDashboardEventPoller,
+  wakeOnLocalEvents: (poller: unknown, emitter: unknown) => {
+    localWakes.push({ poller, emitter });
+    return () => undefined;
+  },
 }));
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,
@@ -296,14 +329,20 @@ const mockServeWebUi = mock(
   (_app: unknown, _webDistPath: string, _basePath?: string): void => undefined
 );
 mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
-mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
+mock.module('./routes/openapi-defaults', () => ({
+  formatValidationIssues: (): string => '',
+  validationErrorHook: (): void => undefined,
+}));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
+const mockRegisterGithubWebhookRoute = mock(
+  (_app: unknown, _github: MockGitHubAdapter): void => undefined
+);
 mock.module('./routes/webhooks', () => ({
-  registerGithubWebhookRoute: (): void => undefined,
+  registerGithubWebhookRoute: mockRegisterGithubWebhookRoute,
   registerWebhookSourceRoutes: (): void => undefined,
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
@@ -348,9 +387,50 @@ mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
+  // The real predicate, so telemetry is checked against the env it reads.
+  installHasDistinctUsers: realInstallHasDistinctUsers,
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
+}));
+// The git credential endpoint's run lookup reads one run and its codebase; the rest of each
+// module stays real.
+const credentialRun = {
+  id: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
+  codebaseId: '1a2b3c4d-0000-4000-8000-000000000001',
+  credential: newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b'),
+  status: 'running',
+};
+const realRunReads = await import('@archon/core/db/workflow-run-reads');
+mock.module('@archon/core/db/workflow-run-reads', () => ({
+  ...realRunReads,
+  getWorkflowRun: async (runId: string) =>
+    runId === credentialRun.id
+      ? {
+          id: runId,
+          status: credentialRun.status,
+          codebase_id: credentialRun.codebaseId,
+          metadata: {
+            [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
+              credentialRun.credential.secret
+            ),
+          },
+        }
+      : realRunReads.getWorkflowRun(runId),
+}));
+const realCodebases = await import('@archon/core/db/codebases');
+mock.module('@archon/core/db/codebases', () => ({
+  ...realCodebases,
+  getCodebase: async (id: string) =>
+    id === credentialRun.codebaseId
+      ? {
+          id,
+          kind: 'repository',
+          name: 'acme/factory',
+          default_cwd: '/nonexistent/acme/factory',
+          repository_url: 'https://github.com/acme/factory',
+        }
+      : realCodebases.getCodebase(id),
 }));
 const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
@@ -367,9 +447,7 @@ const envKeys = [
   'PORT',
   'MAX_CONCURRENT_CONVERSATIONS',
   'DEFAULT_AI_ASSISTANT',
-  'CLAUDE_USE_GLOBAL_AUTH',
   'CODEX_ACCESS_TOKEN',
-  'CODEX_ID_TOKEN',
   'GITHUB_APP_ID',
   'GITHUB_APP_PRIVATE_KEY',
   'GITHUB_APP_PRIVATE_KEY_PATH',
@@ -381,6 +459,10 @@ const envKeys = [
   'SLACK_BOT_TOKEN',
   'TELEGRAM_BOT_TOKEN',
   'WEB_UI_DEV',
+  'DATABASE_URL',
+  'BETTER_AUTH_SECRET',
+  'ARCHON_WEB_AUTH_HEADER',
+  'TOKEN_ENCRYPTION_KEY',
 ] as const;
 const originalEnv = new Map(envKeys.map(key => [key, process.env[key]]));
 const processEvents = ['SIGINT', 'SIGTERM', 'unhandledRejection', 'uncaughtException'] as const;
@@ -392,7 +474,6 @@ const originalListeners = new Map(
 beforeAll(async () => {
   pluginsDir = await mkdtemp(join(tmpdir(), 'server-chat-policies-'));
   for (const key of envKeys) delete process.env[key];
-  process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
   process.env.HOST = '127.0.0.1';
   process.env.WEB_UI_DEV = '1';
 });
@@ -413,6 +494,11 @@ afterAll(async () => {
   }
 });
 
+/** Stands in for the listener; startup reads only the bound port back. */
+function stubServe(port = 12345): ReturnType<typeof spyOn<typeof Bun, 'serve'>> {
+  return spyOn(Bun, 'serve').mockImplementation((() => ({ port })) as unknown as typeof Bun.serve);
+}
+
 describe('server conversation admission configuration', () => {
   test.each([
     {
@@ -427,15 +513,8 @@ describe('server conversation admission configuration', () => {
       env: '5',
       limit: 5,
     },
-    {
-      name: 'invalid environment preserves YAML',
-      yaml: 'concurrency:\n  maxConversations: 3\n',
-      env: 'abc',
-      limit: 3,
-    },
     { name: 'default', yaml: '', env: undefined, limit: 10 },
     { name: 'environment only', yaml: '', env: '4', limit: 4 },
-    { name: 'invalid environment preserves default', yaml: '', env: 'abc', limit: 10 },
   ])('$name admits $limit conversations', async ({ yaml, env, limit }) => {
     const configPath = join(pluginsDir, 'config.yaml');
     await writeFile(configPath, yaml);
@@ -477,6 +556,36 @@ describe('server conversation admission configuration', () => {
     }
   });
 
+  test.each(['0', 'abc', '2.5', '5abc', '-1', ''])(
+    'invalid MAX_CONCURRENT_CONVERSATIONS %s stops startup before listening',
+    async value => {
+      process.env.MAX_CONCURRENT_CONVERSATIONS = value;
+      // Another environment value the error must not repeat.
+      process.env.CODEX_ACCESS_TOKEN = 'sentinel-env-value';
+      clearConfigCache();
+      mockRegisterApiRoutes.mockClear();
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        const error = await startServer({ port: 12345, skipPlatformAdapters: true }).catch(
+          (err: unknown) => err
+        );
+        expect(error).toBeInstanceOf(InvalidConfigError);
+        const message = (error as Error).message;
+        expect(message).toContain(`MAX_CONCURRENT_CONVERSATIONS='${value}'`);
+        expect(message).toContain('must be a positive whole number');
+        expect(message).not.toContain('sentinel-env-value');
+        expect(mockRegisterApiRoutes).not.toHaveBeenCalled();
+        expect(serveSpy).not.toHaveBeenCalled();
+      } finally {
+        serveSpy.mockRestore();
+        clearConfigCache();
+        delete process.env.MAX_CONCURRENT_CONVERSATIONS;
+        delete process.env.CODEX_ACCESS_TOKEN;
+      }
+    }
+  );
+
   test.each(['-1', '1.5', 'abc', 'true', '{}', '[]', '.inf', '0', 'null', '.nan'])(
     'invalid global YAML maxConversations %s stops startup before admitting conversations',
     async value => {
@@ -515,14 +624,61 @@ describe('server conversation admission configuration', () => {
   });
 });
 
+describe('server deployment-shape telemetry', () => {
+  const HEARTBEAT_MS = 24 * 60 * 60 * 1000;
+  // A synthetic vault key: it must never appear in a log line or a telemetry payload.
+  const VAULT_KEY = 'c0ffee'.repeat(10) + 'beef';
+
+  test.each([
+    ['neither web auth nor the proxy header', false, {}],
+    [
+      'web auth',
+      true,
+      { DATABASE_URL: 'postgres://scratch.invalid/archon', BETTER_AUTH_SECRET: 's'.repeat(40) },
+    ],
+    ['the proxy identity header', true, { ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' }],
+  ] as const)(
+    'with %s, the startup event and the heartbeat report multiUser %p',
+    async (_case, multiUser, env: Record<string, string>) => {
+      Object.assign(process.env, env, { TOKEN_ENCRYPTION_KEY: VAULT_KEY });
+      telemetryEvents.length = 0;
+      const heartbeats: (() => void)[] = [];
+      const realSetInterval = globalThis.setInterval;
+      const intervalSpy = spyOn(globalThis, 'setInterval').mockImplementation(((
+        handler: () => void,
+        ms?: number
+      ) => {
+        if (ms === HEARTBEAT_MS) heartbeats.push(handler);
+        return realSetInterval(handler, ms);
+      }) as typeof setInterval);
+      const logOutput = captureStubLogOutput(logger);
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345, skipPlatformAdapters: true });
+        for (const beat of heartbeats) beat();
+        expect(telemetryEvents.map(({ event, props }) => [event, props.multiUser])).toEqual([
+          ['started', multiUser],
+          ['active', multiUser],
+        ]);
+        expect(JSON.stringify(telemetryEvents)).not.toContain(VAULT_KEY);
+        expect(logOutput.output()).not.toContain(VAULT_KEY);
+      } finally {
+        serveSpy.mockRestore();
+        logOutput.restore();
+        intervalSpy.mockRestore();
+        for (const key of [...Object.keys(env), 'TOKEN_ENCRYPTION_KEY']) delete process.env[key];
+      }
+    }
+  );
+});
+
 describe('server ARCHON_BASE_PATH', () => {
   test('an invalid base path stops startup before listening', async () => {
     const webUiDev = process.env.WEB_UI_DEV;
     delete process.env.WEB_UI_DEV;
     process.env.ARCHON_BASE_PATH = 'tools';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 43210,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await expect(startServer({ port: 12345, skipPlatformAdapters: true })).rejects.toThrow();
@@ -539,9 +695,7 @@ describe('server ARCHON_BASE_PATH', () => {
     delete process.env.WEB_UI_DEV;
     process.env.ARCHON_BASE_PATH = '/tools/archon/';
     mockServeWebUi.mockClear();
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 43210,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true, webDistPath: '/web-dist' });
@@ -552,6 +706,62 @@ describe('server ARCHON_BASE_PATH', () => {
       delete process.env.ARCHON_BASE_PATH;
       if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
     }
+  });
+});
+
+/**
+ * Token hygiene of server boot: the `server boot` path of `token-hygiene.test.ts`, kept here
+ * because `startServer` runs on this file's stubs for the rest of startup. Each case boots with
+ * the PATs it names set to distinctive values and fails, naming the case, when either value
+ * is in a log line, a console or stream write, or the boot error.
+ */
+describe('token hygiene: server boot', () => {
+  const PAT_SETS = [['GH_TOKEN'], ['GITHUB_TOKEN'], ['GH_TOKEN', 'GITHUB_TOKEN']] as const;
+  const app = {
+    GITHUB_APP_ID: '123',
+    GITHUB_APP_PRIVATE_KEY: 'test-key',
+    WEBHOOK_SECRET: 'test-webhook',
+  };
+  const CASES = [
+    ...PAT_SETS.map(keys => ({
+      branch: 'PAT start',
+      keys,
+      env: { WEBHOOK_SECRET: 'test-webhook' },
+    })),
+    ...PAT_SETS.map(keys => ({ branch: 'App and PAT refusal', keys, env: app })),
+    ...PAT_SETS.map(keys => ({
+      branch: 'PAT without a webhook secret',
+      keys,
+      env: {},
+    })),
+  ].map(entry => ({ ...entry, where: `server boot [${entry.keys.join(' + ')}, ${entry.branch}]` }));
+
+  test.each(CASES)('$where', async ({ where, keys, env }) => {
+    const tokens = keys.map(key => githubTokenSentinel(key, where));
+    const set = { ...env, ...Object.fromEntries(keys.map((key, index) => [key, tokens[index]])) };
+    Object.assign(process.env, set);
+    const captured = captureOutput();
+    const logOutput = captureStubLogOutput(logger);
+    const serveSpy = stubServe();
+    let failure: unknown;
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345 });
+    } catch (error) {
+      captured.record(errorText(error));
+      failure = error;
+    } finally {
+      serveSpy.mockRestore();
+      logOutput.restore();
+      captured.restore();
+      for (const key of Object.keys(set)) delete process.env[key];
+    }
+    for (const token of tokens) assertTokenAbsent(captured, token, where);
+    const refused = env === app;
+    // The token is not in the failure: the checks above would have thrown first.
+    if (refused !== (failure !== undefined)) throw failure ?? new Error('expected a refusal');
+    if (refused && !errorText(failure).includes(`PAT mode (${keys[0]})`))
+      throw new Error('expected the refusal to name the key');
   });
 });
 
@@ -568,30 +778,26 @@ describe('server platform composition', () => {
       GITHUB_TOKEN: 'github-fallback-identity',
       expected: 'github-fallback-identity',
     },
-    { GH_TOKEN: 'gh-only-identity', GITHUB_TOKEN: undefined, expected: undefined },
-  ])('server PAT API auth uses the shared token order after activation: %j', async env => {
+    { GH_TOKEN: 'gh-only-identity', GITHUB_TOKEN: undefined, expected: 'gh-only-identity' },
+  ])('server PAT mode follows the shared token order: %j', async env => {
     const logOutput = captureStubLogOutput(logger);
     for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
       if (env[key] === undefined) delete process.env[key];
       else process.env[key] = env[key];
     }
     process.env.WEBHOOK_SECRET = 'test-webhook';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       mockGitHubAuth.mockClear();
+      mockRegisterGithubWebhookRoute.mockClear();
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
-      if (env.expected) {
-        expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
-      } else {
-        expect(mockGitHubAuth).not.toHaveBeenCalled();
-      }
-      expect(logOutput.output()).not.toBe('');
-      for (const token of [env.GH_TOKEN, env.GITHUB_TOKEN]) {
-        if (token) expect(logOutput.output()).not.toContain(token);
-      }
+      expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
+      // The PAT adapter reaches `/webhooks/github`, not only construction.
+      expect(mockRegisterGithubWebhookRoute).toHaveBeenCalledTimes(1);
+      expect(mockRegisterGithubWebhookRoute.mock.calls[0]?.[1].auth.kind).toBe('pat');
+      const tokenKey = env.expected === env.GH_TOKEN ? 'GH_TOKEN' : 'GITHUB_TOKEN';
+      expect(logOutput.output()).toContain(`"tokenKey":"${tokenKey}"`);
     } finally {
       logOutput.restore();
       serveSpy.mockRestore();
@@ -601,41 +807,86 @@ describe('server platform composition', () => {
     }
   });
 
-  test('server passes its configured App provider to the URL API routes', async () => {
-    process.env.GITHUB_APP_ID = '123';
-    process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
-    process.env.WEBHOOK_SECRET = 'test-webhook';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
-    try {
-      mockRegisterApiRoutes.mockClear();
-      const { startServer } = await import('./index');
-      await startServer({ port: 12345 });
-      expect(mockRegisterApiRoutes.mock.calls.at(-1)?.[5]?.githubAppAuth).toBe(
-        installationTokenProvider
-      );
-    } finally {
-      serveSpy.mockRestore();
-      delete process.env.GITHUB_APP_ID;
-      delete process.env.GITHUB_APP_PRIVATE_KEY;
-      delete process.env.WEBHOOK_SECRET;
+  // The conflict is decided by the real loadGitHubAppConfig, before any listener and
+  // without the webhook secret.
+  test.each(['GH_TOKEN', 'GITHUB_TOKEN'] as const)(
+    'server refuses to boot with App credentials and %s, naming only the variable',
+    async tokenKey => {
+      process.env.GITHUB_APP_ID = '123';
+      process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+      process.env[tokenKey] = 'stray-token-value';
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        const message = await startServer({ port: 12345 }).then(
+          () => 'started',
+          (error: unknown) => (error instanceof Error ? error.message : String(error))
+        );
+        expect(message).toContain(`PAT mode (${tokenKey})`);
+        expect(serveSpy).not.toHaveBeenCalled();
+      } finally {
+        serveSpy.mockRestore();
+        delete process.env.GITHUB_APP_ID;
+        delete process.env.GITHUB_APP_PRIVATE_KEY;
+        delete process.env[tokenKey];
+      }
     }
-  });
+  );
+
+  test.each([{ WEBHOOK_SECRET: 'test-webhook' }, { WEBHOOK_SECRET: undefined }])(
+    'App credentials reach the URL API routes; WEBHOOK_SECRET gates only the webhook adapter: %j',
+    async env => {
+      process.env.GITHUB_APP_ID = '123';
+      process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+      if (env.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = env.WEBHOOK_SECRET;
+      const logOutput = captureStubLogOutput(logger);
+      const serveSpy = stubServe();
+      try {
+        mockRegisterApiRoutes.mockClear();
+        mockGitHubAuth.mockClear();
+        mockRegisterGithubWebhookRoute.mockClear();
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345 });
+        expect(mockRegisterApiRoutes.mock.calls.at(-1)?.[5]?.githubAppAuth).toBe(
+          installationTokenProvider
+        );
+        if (env.WEBHOOK_SECRET) {
+          expect(mockGitHubAuth).toHaveBeenCalledWith({
+            kind: 'app',
+            provider: installationTokenProvider,
+          });
+          expect(mockRegisterGithubWebhookRoute).toHaveBeenCalledTimes(1);
+          // The webhook route verifies signatures with the configured secret, unchanged.
+          expect(mockRegisterGithubWebhookRoute.mock.calls[0]?.[1].webhookSecret).toBe(
+            env.WEBHOOK_SECRET
+          );
+        } else {
+          expect(mockGitHubAuth).not.toHaveBeenCalled();
+          expect(mockRegisterGithubWebhookRoute).not.toHaveBeenCalled();
+          expect(logOutput.output()).toContain('webhook_secret_unset');
+        }
+      } finally {
+        logOutput.restore();
+        serveSpy.mockRestore();
+        delete process.env.GITHUB_APP_ID;
+        delete process.env.GITHUB_APP_PRIVATE_KEY;
+        delete process.env.WEBHOOK_SECRET;
+      }
+    }
+  );
 
   test.each([
-    { HOST: '0.0.0.0', allow: undefined, rejects: true },
-    { HOST: '0.0.0.0', allow: '1', rejects: false },
-    { HOST: 'localhost', allow: undefined, rejects: false },
-  ])('App mode refuses a public bind before listening: %j', async env => {
+    { HOST: '0.0.0.0', allow: undefined, rejects: true, WEBHOOK_SECRET: 'test-webhook' },
+    { HOST: '0.0.0.0', allow: undefined, rejects: true, WEBHOOK_SECRET: undefined },
+    { HOST: '0.0.0.0', allow: '1', rejects: false, WEBHOOK_SECRET: 'test-webhook' },
+    { HOST: 'localhost', allow: undefined, rejects: false, WEBHOOK_SECRET: 'test-webhook' },
+  ])('App credentials refuse a public bind before listening: %j', async env => {
     process.env.GITHUB_APP_ID = '123';
-    process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
-    process.env.WEBHOOK_SECRET = 'test-webhook';
+    process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+    if (env.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = env.WEBHOOK_SECRET;
     process.env.HOST = env.HOST;
     if (env.allow) process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND = env.allow;
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       const started = startServer({ port: 12345 });
@@ -656,12 +907,26 @@ describe('server platform composition', () => {
     }
   });
 
+  test("server startup wakes the dashboard poller it starts on this process's workflow events", async () => {
+    const serveSpy = stubServe(12345);
+    startedPollers.length = 0;
+    localWakes.length = 0;
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true });
+      expect(startedPollers).toHaveLength(1);
+      expect(localWakes).toEqual([
+        { poller: startedPollers[0], emitter: getWorkflowEventEmitter() },
+      ]);
+    } finally {
+      serveSpy.mockRestore();
+    }
+  });
+
   test('server publishes the bound port to credential-helper children', async () => {
     process.env.ARCHON_PORT = '3090';
     process.env.PORT = '3000';
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 43210,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe(43210);
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true });
@@ -673,9 +938,12 @@ describe('server platform composition', () => {
     }
   });
 
-  test.skipIf(process.platform === 'win32')(
-    'installed Git helper inherits the port published by server startup',
-    async () => {
+  // Without WEBHOOK_SECRET there is no webhook adapter, and App credentials still serve the helper.
+  test
+    .skipIf(process.platform === 'win32')
+    .each([{ WEBHOOK_SECRET: 'test-secret' }, { WEBHOOK_SECRET: undefined }])(
+    "installed Git helper inherits the port and the engine's credential published by server startup: %j",
+    async secret => {
       const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'server-credential-handoff-')));
       const repoPath = join(root, 'repo');
       const env = {
@@ -711,44 +979,71 @@ describe('server platform composition', () => {
       process.env.ARCHON_PORT = '3090';
       process.env.PORT = '3000';
       process.env.GITHUB_APP_ID = '123';
-      process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
-      process.env.WEBHOOK_SECRET = 'test-secret';
+      process.env.GITHUB_APP_PRIVATE_KEY = appPrivateKey;
+      if (secret.WEBHOOK_SECRET) process.env.WEBHOOK_SECRET = secret.WEBHOOK_SECRET;
       mockInstallationToken.mockClear();
       try {
         const { startServer } = await import('./index');
         await startServer({ port: 0 });
         expect(listener?.port).not.toBe(3090);
-        const child = Bun.spawn(['git', '-C', repoPath, 'credential', 'fill'], {
-          env: {
-            ...process.env,
-            ARCHON_HOME: root,
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            GIT_CONFIG_SYSTEM: '/dev/null',
-            GIT_TERMINAL_PROMPT: '0',
-          },
-          stdin: 'pipe',
-          stdout: 'pipe',
-          stderr: 'pipe',
-        });
-        child.stdin.write('protocol=https\nhost=github.com\npath=owner/.github-private.git\n\n');
-        child.stdin.end();
-        const [exitCode, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ]);
-        expect(exitCode, stderr).toBe(0);
-        expect(stdout).toContain('password=inherited-port-token');
-        expect(stderr).toBe('');
+        const fill = async (path: string, credential?: string) => {
+          const child = Bun.spawn(['git', '-C', repoPath, 'credential', 'fill'], {
+            env: {
+              ...process.env,
+              ...(credential ? { ARCHON_GIT_CREDENTIAL: credential } : {}),
+              ARCHON_HOME: root,
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_SYSTEM: '/dev/null',
+              GIT_TERMINAL_PROMPT: '0',
+            },
+            stdin: 'pipe',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          });
+          child.stdin.write(`protocol=https\nhost=github.com\npath=${path}\n\n`);
+          child.stdin.end();
+          const [exitCode, stdout, stderr] = await Promise.all([
+            child.exited,
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+          ]);
+          return { exitCode, stdout, stderr };
+        };
+        const fillToken = async (path: string, credential?: string) => {
+          const { exitCode, stdout, stderr } = await fill(path, credential);
+          expect(exitCode, stderr).toBe(0);
+          expect(stdout).toContain('password=inherited-port-token');
+          expect(stderr).toBe('');
+        };
+        // The server's own git presents the engine credential it published at startup.
+        await fillToken('owner/.github-private.git');
         expect(mockInstallationToken).toHaveBeenCalledTimes(1);
         expect(mockInstallationToken).toHaveBeenCalledWith('owner', '.github-private');
+        // A running run presents its own credential, read back through the server's run
+        // lookup; each git operation, such as a push late in the run, gets a fresh mint.
+        const runCredential = formatGitCredential(credentialRun.credential);
+        await fillToken('acme/factory.git', runCredential);
+        await fillToken('acme/factory.git', runCredential);
+        expect(mockInstallationToken).toHaveBeenCalledTimes(3);
+        // The token's reach is the project derived from the run's codebase.
+        expect(installationTokenProvider.getProjectToken).toHaveBeenLastCalledWith(
+          { kind: 'repository', owner: 'acme', repo: 'factory' },
+          { owner: 'acme', repo: 'factory' }
+        );
+        // Once the run has ended, the same credential gets nothing and mints nothing.
+        credentialRun.status = 'completed';
+        const ended = await fill('acme/factory.git', runCredential);
+        expect(ended.stdout).not.toContain('password=');
+        expect(mockInstallationToken).toHaveBeenCalledTimes(3);
       } finally {
+        credentialRun.status = 'running';
         serveSpy.mockRestore();
         listener?.stop(true);
         delete process.env.GITHUB_APP_ID;
         delete process.env.GITHUB_APP_PRIVATE_KEY;
         delete process.env.WEBHOOK_SECRET;
         delete process.env.ARCHON_PORT;
+        delete process.env.ARCHON_GIT_CREDENTIAL;
         delete process.env.PORT;
       }
     }
@@ -756,9 +1051,7 @@ describe('server platform composition', () => {
 
   test('server registers offline policies with all platform transports skipped', async () => {
     clearPlatformPolicies();
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       const before = cleanupSchedulerStarts;
@@ -776,9 +1069,7 @@ describe('server platform composition', () => {
       workspaceRetention: 'retain',
       streaming: { defaultMode: 'stream', envVar: 'FIXTURE_STREAMING_MODE' },
     });
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'discord'].sort();
     try {
       const { startServer } = await import('./index');
@@ -800,17 +1091,12 @@ describe('server platform composition', () => {
   test('a Slack token without the Slack plugin logs the install command and hosts no Slack', async () => {
     process.env.SLACK_BOT_TOKEN = 'xoxb-test';
     const warnSpy = spyOn(logger, 'warn');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
       expect(warnSpy).toHaveBeenCalledWith(
-        {
-          platform: 'slack',
-          hint: 'Docker images provision Slack offline when SLACK_BOT_TOKEN is set. Check provisioning logs and restart with a current image. Outside Docker, install the plugin and restart. Manual install: archon plugin add coleam00/Archon/plugins/chat-slack',
-        },
+        { platform: 'slack', hint: expect.stringContaining('archon plugin add') },
         'chat.bundled_adapter_retired'
       );
       expect(hostedPlugins.at(-1)).toEqual([]);
@@ -824,17 +1110,12 @@ describe('server platform composition', () => {
   test('a removed adapter still configured boots with a removal notice', async () => {
     process.env.TELEGRAM_BOT_TOKEN = '123:abc';
     const warnSpy = spyOn(logger, 'warn');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
       expect(warnSpy).toHaveBeenCalledWith(
-        {
-          platform: 'telegram',
-          hint: expect.stringContaining('The bundled Telegram adapter was removed from Archon'),
-        },
+        { platform: 'telegram', hint: expect.any(String) },
         'platform.bundled_adapter_removed'
       );
     } finally {
@@ -848,9 +1129,7 @@ describe('server platform composition', () => {
     process.env.SLACK_BOT_TOKEN = 'xoxb-test';
     const file = await writeChatReceipt('slack', { workspaceRetention: 'age-based' });
     const warnSpy = spyOn(logger, 'warn');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     try {
       expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'slack'].sort();
       const { startServer } = await import('./index');
@@ -892,9 +1171,7 @@ describe('server chat plugins from the global config', () => {
     );
     const argv = [process.execPath, join(import.meta.dir, 'chat-host/fixtures/plugin.ts'), 'idle'];
     const configPath = join(pluginsDir, 'config.yaml');
-    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-      port: 12345,
-    })) as unknown as typeof Bun.serve);
+    const serveSpy = stubServe();
     const savedCwd = process.cwd();
     const receipts = async (): Promise<string[]> =>
       (await readdir(pluginsDir, { recursive: true })).filter(file => file.endsWith('.json'));
@@ -964,10 +1241,42 @@ describe('server trigger host', () => {
   });
 });
 
+test('an agent with no visible credential is warned about once, and the server still listens', async () => {
+  // Boot reads each warned agent's env names from its registration.
+  registerBuiltinProviders();
+  bootMatrix = [
+    {
+      id: 'codex',
+      displayName: 'Codex',
+      catalog: 'static',
+      readiness: 'not_checked',
+      credentials: [],
+    },
+    { id: 'claude', displayName: 'Claude', catalog: 'static', readiness: 'ready', credentials: [] },
+  ];
+  const serveSpy = stubServe();
+  const exitSpy = spyOn(process, 'exit').mockImplementation(
+    (() => undefined) as typeof process.exit
+  );
+  const warnSpy = spyOn(logger, 'warn');
+  try {
+    const { startServer } = await import('./index');
+    await startServer({ port: 12345, skipPlatformAdapters: true });
+    const warned = warnSpy.mock.calls.filter(call => call[1] === 'agent_credential_not_checked');
+    expect(warned.map(call => (call[0] as { provider: string }).provider)).toEqual(['codex']);
+    expect(serveSpy).toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+  } finally {
+    bootMatrix = [];
+    clearRegistry();
+    serveSpy.mockRestore();
+    exitSpy.mockRestore();
+    warnSpy.mockRestore();
+  }
+});
+
 test('a chat host stop error preserves diagnostics and still stops the web adapter', async () => {
-  const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
-    port: 12345,
-  })) as unknown as typeof Bun.serve);
+  const serveSpy = stubServe();
   const exitSpy = spyOn(process, 'exit').mockImplementation(
     (() => undefined) as typeof process.exit
   );

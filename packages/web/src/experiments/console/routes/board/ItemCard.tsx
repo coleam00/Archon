@@ -21,14 +21,14 @@ import {
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
 import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
-import { stuckLabel } from '../../primitives/run';
+import { runDetailPath, stuckLabel } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import {
   CHIP,
+  changeSizeText,
   decisionReason,
   howItEnded,
   needsDecision,
-  runPath,
   runToOpen,
   stalledRunId,
   startHolder,
@@ -38,16 +38,16 @@ import {
 
 /**
  * How a card reads under a highlighted work order (`lit`, the ids of its members): a member
- * gets the accent border, any other card dims. Important (!): theme.css's unlayered
- * `.console-root *` border colour outranks every border utility.
+ * gets the accent border, which it keeps on hover, and any other card dims.
  */
 function litShade(
   lit: ReadonlySet<string> | null | undefined,
   id: string
-): { border: string; dimmed: '' | undefined } {
-  if (lit == null) return { border: 'border-border', dimmed: undefined };
-  if (lit.has(id)) return { border: 'border-accent-bright!', dimmed: undefined };
-  return { border: 'border-border opacity-40', dimmed: '' };
+): { border: string; hoverBorder: string; dimmed: '' | undefined } {
+  const plain = { border: 'border-border', hoverBorder: 'hover:border-border-bright' };
+  if (lit == null) return { ...plain, dimmed: undefined };
+  if (lit.has(id)) return { border: 'border-accent-bright', hoverBorder: '', dimmed: undefined };
+  return { border: 'border-border opacity-40', hoverBorder: plain.hoverBorder, dimmed: '' };
 }
 
 export function ItemCard({
@@ -84,6 +84,7 @@ export function ItemCard({
     run === undefined
       ? undefined
       : `${run.outcome === null ? run.status : words(run, run.outcome)} · ${relativeTime(run.completedAt ?? run.startedAt)}`,
+    changeSizeText(read),
     read.merged === null ? undefined : 'merged',
   ].filter(part => part !== undefined);
   return (
@@ -91,7 +92,7 @@ export function ItemCard({
       data-item={read.item.key}
       data-state={read.standing.state}
       data-dimmed={shade.dimmed}
-      className={`relative flex shrink-0 flex-col gap-2 overflow-hidden rounded-console-12 border ${shade.border} bg-surface p-3 ${open === undefined ? '' : 'motion-safe:transition-colors motion-safe:duration-150 motion-safe:ease-out hover:border-border-bright hover:bg-surface-elevated'}`}
+      className={`relative flex shrink-0 flex-col gap-2 overflow-hidden rounded-console-12 border ${shade.border} bg-surface p-3 ${open === undefined ? '' : `motion-safe:transition-colors motion-safe:duration-150 motion-safe:ease-out ${shade.hoverBorder} hover:bg-surface-elevated`}`}
     >
       {accent === undefined ? null : (
         <span
@@ -103,7 +104,7 @@ export function ItemCard({
       {open === undefined ? null : (
         <Link
           data-card-link
-          to={runPath(projectId, open.id)}
+          to={runDetailPath({ id: open.id, projectId })}
           aria-label={`${progress.keyText}: open its run log`}
           className="absolute inset-0 rounded-console-12"
         />
@@ -189,18 +190,18 @@ function CardActions({
         <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
       )}
       {heldByRun === undefined ? null : (
-        <Link to={runPath(projectId, heldByRun.id)} className={CARD_BUTTON}>
+        <Link to={runDetailPath({ id: heldByRun.id, projectId })} className={CARD_BUTTON}>
           Its run waits for an answer
         </Link>
       )}
       {stuckRuns.map(({ id, label }) => (
-        <Link key={id} to={runPath(projectId, id)} className={CARD_BUTTON}>
+        <Link key={id} to={runDetailPath({ id: id, projectId })} className={CARD_BUTTON}>
           {label} · open its run
         </Link>
       ))}
       {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
       {holder === undefined ? null : (
-        <Link to={runPath(projectId, holder)} className={CARD_BUTTON}>
+        <Link to={runDetailPath({ id: holder, projectId })} className={CARD_BUTTON}>
           Open the run holding it
         </Link>
       )}

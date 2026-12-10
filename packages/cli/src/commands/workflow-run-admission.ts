@@ -46,9 +46,10 @@ import {
   type WorkflowLoadError,
   type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { recordedLaunchInputs } from './workflow-run-restart';
 import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { admitFromSource, withSourceContext } from './workflow-run-source-check';
@@ -144,8 +145,12 @@ export interface OwnedRunAdmission extends RunSelection {
    * The inputs this invocation supplied, read once: an adopt lane re-gates this same map
    * against its branch's YAML rather than reading `--input-file` again.
    */
-  readonly suppliedInputs: Record<string, string> | undefined;
-  resolvedInputs: Record<string, string> | undefined;
+  readonly suppliedInputs: Record<string, JsonValue> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
+  /**
+   * The run whose recorded AI configuration this launch takes. A restart replaying its own
+   * record takes that run's, on either lane; else an adoption takes the adopted run's.
+   */
   aiConfigurationRun: WorkflowRun | undefined;
 }
 
@@ -546,7 +551,7 @@ export async function admitRunExecution(
   const suppliedInputs = options.resume
     ? undefined
     : selection.preCreatedRun
-      ? recordedLaunchInputs(selection.preCreatedRun)
+      ? readSubrunMetadata(selection.preCreatedRun.metadata).inputs
       : await readSuppliedInputs(options);
   const resolvedInputs = options.resume
     ? undefined
@@ -554,7 +559,9 @@ export async function admitRunExecution(
 
   // A continued run, and a detached child, runs as the user its row records, so only a new
   // start needs this lookup to succeed.
-  const cliUser = await resolveCliUser(host);
+  const cliUser = await resolveCliUser(cliId =>
+    host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId)
+  );
   if (!selection.isContinuation && !selection.preCreatedRun) requireStartActor(cliUser);
 
   // Capability gate: hard-fail before the --detach fork and any worktree/clone/
@@ -572,8 +579,37 @@ export async function admitRunExecution(
     wantsIsolation,
     suppliedInputs,
     resolvedInputs,
-    aiConfigurationRun: undefined,
+    aiConfigurationRun: await replayedRun(request, selection.modelOverrides),
   };
+}
+
+/**
+ * The run a restart replays when it takes that run's whole recorded config: the layer
+ * (`configFromRun`, set by `applyRestartLane`) and the AI configuration it ran on, whatever
+ * checkout the restart adopts. An explicit --config or --model is a fresh choice instead.
+ */
+async function replayedRun(
+  { host, options }: OwnedRunRequest,
+  modelOverrides: RunModelOverrides | undefined
+): Promise<WorkflowRun | undefined> {
+  const { restartOf } = options;
+  if (restartOf === undefined || options.configFromRun !== restartOf || modelOverrides) {
+    return undefined;
+  }
+  const run = await host.deps.store.getWorkflowRun(restartOf);
+  if (!run) throw new Error(`Run ${restartOf} is gone; nothing to restart from.`);
+  return run;
+}
+
+/**
+ * Whether the launch restores the AI configuration of the run it replays. That run's own
+ * config layer is then part of what it restores, not an override of it.
+ */
+export function restoresReplayedRun(
+  { options }: OwnedRunRequest,
+  { aiConfigurationRun }: OwnedRunAdmission
+): boolean {
+  return aiConfigurationRun !== undefined && aiConfigurationRun.id === options.restartOf;
 }
 
 /**
@@ -589,7 +625,7 @@ export async function admitRunExecution(
  */
 export async function readSuppliedInputs(
   options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles' | 'recordedInputs'>
-): Promise<Record<string, string> | undefined> {
+): Promise<Record<string, JsonValue> | undefined> {
   const supplied = options.inputs ? parseInputAssignments(options.inputs) : {};
   for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
     if (Object.hasOwn(supplied, name)) {
@@ -711,7 +747,9 @@ async function prepareCredentialPreflight(
     configRoot: preparedSourceConfigRoot(admission.preparedSource, configCwd),
     codebaseId,
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
-    ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
+    ...(preCreatedRun || restoresReplayedRun(request, admission)
+      ? { inheritAiConfiguration: true }
+      : {}),
     userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }

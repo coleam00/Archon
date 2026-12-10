@@ -1,7 +1,12 @@
 /** `archon trigger check`: what every binding this install can start would do, read only. */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
+import {
+  getTriggersPath,
+  readOnBindingsDirectory,
+  type OnBinding,
+} from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
+import { readUnknownTriggerKeys } from '@archon/core/workflows/trigger-files';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
 import { runFailedTriggerCheck } from '@archon/core/workflows/run-failed-checks';
@@ -14,7 +19,7 @@ import { loadConfig } from '@archon/core/config/config-loader';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { checkFireBindings } from '../triggers/fire-binding-check';
-import { writeJsonLine } from '../utils/stdout';
+import { writeJsonLine, writeStderr } from '../utils/stdout';
 
 /**
  * List every trigger binding this install can start, reading only, and check that its
@@ -29,13 +34,24 @@ import { writeJsonLine } from '../utils/stdout';
  * under `observing`; wake bindings a source that does not observe never delivers, under
  * `unobservedWakes` (both `checkedObservation`, from one read of the sources file). `stops`
  * lists the outcomes after which an item would stop (`runEndedStops`); like `observing`, it
- * fails nothing.
+ * fails nothing. `unknownKeys` lists each file in the triggers directory with top-level keys
+ * this binary ignores, as a warning that fails nothing.
+ *
+ * `directoryExists` is false when the triggers directory is missing (one that cannot be read
+ * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is
+ * registered, one plain line on stderr says so, telling a missing directory from an empty one.
+ * That passes, since an install may have none on purpose; `requireBindings` makes it fail with
+ * that line as its failure instead. A failing check returns 1 after its report; it throws only
+ * when it cannot report at all.
  */
 export async function checkTriggers(
   host: WorkflowHost,
-  schedules: NativeScheduleOptions
-): Promise<void> {
-  const bindings = await readOnBindings(getTriggersPath());
+  schedules: NativeScheduleOptions,
+  options: { requireBindings: boolean }
+): Promise<number> {
+  const triggersPath = getTriggersPath();
+  const directory = await readOnBindingsDirectory(triggersPath);
+  const bindings = directory.exists ? directory.bindings : [];
   // The file store has no items, so a binding with `on` can never start anything there.
   if (host.deps.credentialStore === 'files' && bindings.length > 0)
     throw new FileStoreUnsupportedError(
@@ -70,6 +86,7 @@ export async function checkTriggers(
     problems: problems ?? [],
   });
   const fire = await checkFireBindings(deps, schedules);
+  const unknownKeys = await readUnknownTriggerKeys(triggersPath);
   const observation = await import('./wake-observation');
   const { observing, unobservedWakes: unobserved } = await observation.checkedObservation(
     host,
@@ -82,7 +99,13 @@ export async function checkTriggers(
     bindings: fire.checked,
   };
   await writeJsonLine({
-    directory: getTriggersPath(),
+    directory: triggersPath,
+    directoryExists: directory.exists,
+    counts: {
+      runEnded: runEnded.length,
+      runFailed: runFailed.length,
+      asksSettled: asksSettled.length,
+    },
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
       "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now, with the launch checkout's uncommitted changes on top. A run on an item checks the bindings it may fire against the definitions it captured, before it starts.",
@@ -94,13 +117,43 @@ export async function checkTriggers(
     observing,
     // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
     ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
+    ...(unknownKeys.length > 0 ? { unknownKeys } : {}),
   });
+  await warnUnknownKeys(unknownKeys);
+  const none =
+    bindings.length > 0
+      ? undefined
+      : directory.exists
+        ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
+        : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.`;
+  // With --require-bindings the same line is the error, so it is said once.
+  if (none !== undefined && !options.requireBindings) await writeStderr(`${none}\n`);
   const broken = [
     ...checked.runEnded,
     ...checked.runFailed,
     ...checked.asksSettled,
     ...checked.bindings,
   ].filter(entry => entry.problems.length > 0).length;
-  if (broken > 0)
-    throw new Error(`${String(broken)} trigger binding(s) have problems; see "problems" above.`);
+  // One line naming every reason the check fails, so a broken fire-only file does not hide
+  // that no `on` binding is registered. The report is already printed, so the check returns
+  // its status rather than throwing: a thrown error would add a second document under --json.
+  const failures = [
+    ...(broken > 0
+      ? [`${String(broken)} trigger binding(s) have problems; see "problems" above.`]
+      : []),
+    ...(none !== undefined && options.requireBindings
+      ? [`${none} --require-bindings asks for at least one.`]
+      : []),
+  ];
+  if (failures.length === 0) return 0;
+  await writeStderr(`${failures.join(' ')}\n`);
+  return 1;
+}
+
+/** A warning per file, never a failure: a newer binary's file must not refuse runs on this one. */
+async function warnUnknownKeys(found: readonly { file: string; keys: string[] }[]): Promise<void> {
+  for (const { file, keys } of found)
+    await writeStderr(
+      `warning: ${file} has top-level ${keys.length === 1 ? 'key' : 'keys'} ${keys.map(key => `'${key}'`).join(', ')} that this binary does not read and ignores; a misspelled key such as 'schedul' or 'onn' leaves the binding without it.\n`
+    );
 }

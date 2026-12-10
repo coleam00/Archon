@@ -52,11 +52,11 @@ export function stoppedRunIdOfRef(ref: string): string | undefined {
     : undefined;
 }
 
-const OBSERVER_FAILED_REF_PREFIX = 'observer-failed:';
+const RUN_FAILED_REF_PREFIX = 'run-failed:';
 
 /** The ref of a failed run that observes its item; nothing reads it back. */
-export function observerFailedRef(runId: string): string {
-  return `${OBSERVER_FAILED_REF_PREFIX}${runId}`;
+export function runFailedRef(runId: string): string {
+  return `${RUN_FAILED_REF_PREFIX}${runId}`;
 }
 
 const REFUSED_REF_PREFIX = 'refused:';
@@ -80,6 +80,13 @@ export function unreadableStartRef(requestId: string): string {
   return `${UNREADABLE_START_REF_PREFIX}${requestId}`;
 }
 
+const USAGE_LIMITED_START_REF_PREFIX = 'usage-limited-start:';
+
+/** The ref of a queued start a provider's usage limit holds; nothing reads it back. */
+export function usageLimitedStartRef(requestId: string): string {
+  return `${USAGE_LIMITED_START_REF_PREFIX}${requestId}`;
+}
+
 /** The ref of the install's one item of due continuations no waker resumes. */
 export const NO_WAKER_REF = 'no-waker';
 
@@ -89,12 +96,13 @@ export function isItemWithoutRunRef(ref: string): boolean {
     askIdOfRef(ref) !== undefined ||
     waitRunIdOfRef(ref) !== undefined ||
     stoppedRunIdOfRef(ref) !== undefined ||
-    (ref.startsWith(OBSERVER_FAILED_REF_PREFIX) &&
-      ref.length > OBSERVER_FAILED_REF_PREFIX.length) ||
+    (ref.startsWith(RUN_FAILED_REF_PREFIX) && ref.length > RUN_FAILED_REF_PREFIX.length) ||
     (ref.startsWith(REFUSED_REF_PREFIX) && ref.length > REFUSED_REF_PREFIX.length) ||
     (ref.startsWith(PREPARING_REF_PREFIX) && ref.length > PREPARING_REF_PREFIX.length) ||
     (ref.startsWith(UNREADABLE_START_REF_PREFIX) &&
       ref.length > UNREADABLE_START_REF_PREFIX.length) ||
+    (ref.startsWith(USAGE_LIMITED_START_REF_PREFIX) &&
+      ref.length > USAGE_LIMITED_START_REF_PREFIX.length) ||
     ref === NO_WAKER_REF
   );
 }

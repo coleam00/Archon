@@ -32,7 +32,7 @@ import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import { CHECKOUT_HANDOFF_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import {
   CONTINUATION_METADATA_KEY,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type OwnedWorktree,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -116,7 +116,7 @@ export async function launchDetachedOwnedRun(
   const declaration = await resolveContinuationDeclaration(host, options, detachCodebase);
   if (declaration && 'lane' in declaration) {
     assertAdoptionWorktreePolicy(declaration, admission.workflow);
-    admission.aiConfigurationRun = declaration.adoptedRun;
+    admission.aiConfigurationRun ??= declaration.adoptedRun;
   }
   // The item's landing branch is checked here so a missing one refuses before `Started`;
   // the child resolves it again when it cuts the worktree.
@@ -387,7 +387,7 @@ async function bindContinuationLane(
   };
   if (declaration && 'lane' in declaration && codebase) {
     assertAdoptionWorktreePolicy(declaration, admission.workflow);
-    admission.aiConfigurationRun = declaration.adoptedRun;
+    admission.aiConfigurationRun ??= declaration.adoptedRun;
     await bindAdoptionLane(request, admission, declaration, codebase, workspace, continuation);
   } else if (declaration && 'superseded' in declaration) {
     console.log(`Superseding run ${declaration.superseded.id} — fresh lane, provenance recorded.`);
@@ -463,7 +463,7 @@ async function bindResumableRun(
     'workflow.resume_found_resumable'
   );
 
-  // A container run IS resumable (Phase C): the overlay lives on a persisted volume the
+  // A container run IS resumable: the overlay lives on a persisted volume the
   // resume rediscovers and restarts (`prepareFolderExecution` calls backend.resumeEnv
   // when `resumable.metadata.isolation` is 'container').
 
@@ -743,7 +743,7 @@ function createSetupRun(
       ...(preparedAiConfiguration.runConfigMetadata
         ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAiConfiguration.runConfigMetadata }
         : {}),
-      ...(admission.resolvedInputs && { [SUBRUN_METADATA_KEYS.inputs]: admission.resolvedInputs }),
+      ...(admission.resolvedInputs && runInputsMetadata(admission.resolvedInputs)),
       ...(declaration ? { [CONTINUATION_METADATA_KEY]: declaration.stamp } : {}),
       ...(handoff && { [CHECKOUT_HANDOFF_METADATA_KEY]: handoff }),
       ...observesItemMetadata(admission.workflow),

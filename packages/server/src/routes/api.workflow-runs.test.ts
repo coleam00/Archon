@@ -57,6 +57,7 @@ import {
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
+import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 
@@ -284,6 +285,7 @@ describe('workflow run API cancel node metadata', () => {
 describe('GET /api/workflows/runs', () => {
   beforeEach(() => {
     mockListWorkflowRuns.mockReset();
+    mockFindOpenWorkRuns.mockClear();
   });
 
   test.each([null, new Date('2026-11-12T12:00:00.123Z')])(
@@ -327,17 +329,31 @@ describe('GET /api/workflows/runs', () => {
   // What reaches the store is the only observable effect of these query parameters here.
   test.each([
     ['?status=running', { status: 'running' }],
-    ['?status=invalid_status', { status: undefined }],
     ['?conversationId=conv-123', { conversationId: 'conv-123' }],
     ['?codebaseId=cb-uuid-1', { codebaseId: 'cb-uuid-1' }],
-    ['?limit=9999', { limit: 200 }],
+    ['?limit=200', { limit: 200 }],
     ['', { limit: 50 }],
-    ['?limit=invalid', { limit: 50 }],
   ] as const)('passes the list query %s to the store as %o', async (query, expected) => {
     mockListWorkflowRuns.mockImplementationOnce(async () => []);
     const { app } = makeApp();
     expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(200);
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+  });
+
+  test.each([
+    '?status=runing',
+    '?limit=1.5',
+    '?limit=abc',
+    '?limit=-1',
+    '?limit=0',
+    '?limit=201',
+    '?limit=',
+    '?open=true&limit=1.5',
+  ])('refuses the list query %s', async query => {
+    const { app } = makeApp();
+    expect((await app.request(`/api/workflows/runs${query}`)).status).toBe(400);
+    expect(mockListWorkflowRuns).not.toHaveBeenCalled();
+    expect(mockFindOpenWorkRuns).not.toHaveBeenCalled();
   });
 
   test('open work excludes an ended item before applying the requested limit', async () => {
@@ -373,15 +389,7 @@ describe('GET /api/workflows/runs', () => {
   test.each([
     ['', 50],
     ['&limit=2', 2],
-    ['&limit=9999', 200],
-    ['&limit=1.5', 1],
-    ['&limit=0.5', 1],
-    ['&limit=200.5', 200],
-    ['&limit=0', 1],
-    ['&limit=-1', 1],
-    ['&limit=Infinity', 200],
-    ['&limit=invalid', 50],
-    ['&limit=', 1],
+    ['&limit=200', 200],
   ] as const)('open work bounds eligible results for query %s', async (query, expected) => {
     mockFindOpenWorkRuns.mockResolvedValueOnce(
       Array.from({ length: 201 }, (_, index) => ({
@@ -754,6 +762,43 @@ describe('GET /api/workflows/runs/:runId', () => {
       expect(run.terminal_record?.nodes).toEqual(run.nodes);
     });
 
+    test('a node whose failed attempt is followed by a scheduled retry is running', async () => {
+      const run = await getNodes({ ...graphRun, status: 'cancelled' }, [
+        event('node_started', 'flaky'),
+        event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        event('node_retry_scheduled', 'flaky', { nodeId: 'flaky', retry_attempt: 1 }),
+      ]);
+      expect(run.nodes).toEqual([
+        { node_id: 'prepare', state: 'pending' },
+        { node_id: 'flaky', state: 'running' },
+      ]);
+    });
+
+    test('a terminal record saved under the old rule does not override the fold', async () => {
+      // Saved before the retry row was node state: it says the node between attempts failed.
+      const cancelledRun = { ...graphRun, status: 'cancelled' as const };
+      const staleRecord = buildTerminalRecord({
+        run: cancelledRun,
+        events: [
+          event('node_started', 'flaky'),
+          event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        ],
+        artifacts: await observeRunArtifacts(cancelledRun),
+      });
+      expect(staleRecord.nodes).toContainEqual(expect.objectContaining({ state: 'failed' }));
+      const run = await getNodes(cancelledRun, [
+        event('node_started', 'flaky'),
+        event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        event('node_retry_scheduled', 'flaky', { nodeId: 'flaky', retry_attempt: 1 }),
+        event('workflow_cancelled', null, { terminal_record: staleRecord }),
+      ]);
+      expect(run.terminal_record?.nodes).toEqual(staleRecord.nodes);
+      expect(run.nodes).toEqual([
+        { node_id: 'prepare', state: 'pending' },
+        { node_id: 'flaky', state: 'running' },
+      ]);
+    });
+
     test('a run recorded before terminal records still lists its nodes', async () => {
       const run = await getNodes(MOCK_FAILED_RUN, [
         event('node_started', 'build'),
@@ -1031,6 +1076,53 @@ describe('GET /api/dashboard/runs', () => {
       ['issue-3', '#3 Version history for jellies'],
       ['issue-3', null],
     ]);
+  });
+
+  test('serves why a binding started each run: its binding, source, item and the run it followed', async () => {
+    const run = makeDashboardWorkflowRun(MOCK_RUNNING_RUN);
+    const origins = [
+      {
+        ...run,
+        id: 'run-ended',
+        item_key: 'issue-3',
+        start_origin: {
+          bindingId: 'after-plan',
+          cause: {
+            kind: 'run_ended' as const,
+            runId: 'run-before',
+            sourceInstanceId: 'after-plan',
+          },
+        },
+      },
+      {
+        ...run,
+        id: 'run-item',
+        item_key: 'issue-4',
+        start_origin: {
+          bindingId: 'research-lane',
+          cause: { kind: 'receipt' as const, receiptId: 'r-1', sourceInstanceId: 'research-lane' },
+        },
+      },
+      {
+        ...run,
+        id: 'run-none',
+        start_origin: {
+          bindingId: 'nightly',
+          cause: { kind: 'receipt' as const, receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
+        },
+      },
+      { ...run, id: 'run-hand' },
+    ];
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({ runs: origins })
+    );
+    const body = z
+      .object({ runs: z.array(listedWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
+      origins.map(origin => [origin.id, origin.item_key, origin.start_origin])
+    );
+    expect(body.runs.at(-1)?.start_origin).toBeNull();
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {
@@ -1340,20 +1432,34 @@ describe('GET /api/dashboard/runs', () => {
   test.each([
     ['?status=running', { status: 'running' }],
     ['?status=paused', { status: 'paused' }],
-    ['?status=bogus', { status: undefined }],
     ['?codebaseId=cb-1', { codebaseId: 'cb-1' }],
     ['?search=deploy', { search: 'deploy' }],
     [
       '?after=2024-01-01T00:00:00Z&before=2024-12-31T23:59:59Z',
       { after: '2024-01-01T00:00:00Z', before: '2024-12-31T23:59:59Z' },
     ],
-    ['?limit=9999', { limit: 200 }],
+    ['?limit=200', { limit: 200 }],
+    ['', { limit: 50, offset: 0 }],
     ['?offset=50', { offset: 50 }],
   ] as const)('passes the dashboard query %s to the store as %o', async (query, expected) => {
     mockListDashboardRuns.mockImplementationOnce(async () => makeDashboardRunsResult());
     const { app } = makeApp();
     expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(200);
     expect(mockListDashboardRuns.mock.calls[0]?.[0]).toMatchObject(expected);
+  });
+
+  test.each([
+    '?status=runing',
+    '?limit=1.5',
+    '?limit=abc',
+    '?limit=-1',
+    '?limit=201',
+    '?offset=1.5',
+    '?offset=-1',
+  ])('refuses the dashboard query %s', async query => {
+    const { app } = makeApp();
+    expect((await app.request(`/api/dashboard/runs${query}`)).status).toBe(400);
+    expect(mockListDashboardRuns).not.toHaveBeenCalled();
   });
 
   test('returns 500 when DB throws', async () => {

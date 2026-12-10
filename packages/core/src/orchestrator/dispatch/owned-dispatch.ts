@@ -1,3 +1,4 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { resolveRunContinuation } from '../../operations/workflow-continuation';
 import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
@@ -6,8 +7,7 @@ import * as db from '../../db/conversations';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
-import { dispatchBackgroundWorkflow } from './background';
-import { dispatchForeground } from './foreground';
+import { launchRun } from './launch';
 import { prepareDispatchLanding } from './landing';
 import { runSignatureGates, sendRunStartNotices } from './gates';
 import { refuseStart } from '../../operations/workflow/launch-outcome';
@@ -18,17 +18,21 @@ import {
   resolveRequestedWorkflow,
   type Continuation,
 } from './request';
+import { continueResume } from './resume';
 import { buildFailedRunResumePrompt } from './resume-prompt';
-import { createDispatchScope, type DispatchScope, type DispatchTarget } from './scope';
+import {
+  createDispatchScope,
+  type AdoptionLane,
+  type DispatchScope,
+  type DispatchTarget,
+} from './scope';
 import { prepareExecutableSource, prepareLaunchAiConfiguration } from './source';
 
 /**
- * Dispatch a workflow after the orchestrator resolves a project.
- * Auto-attaches the project to the conversation, resolves isolation, and executes.
- * Every early return after a capture leaves it to the target's owner to reclaim.
- *
- * TODO(#988): Move to operations/ once dispatchBackgroundWorkflow is extracted
- * from the orchestrator (currently coupled to SSE bridging infrastructure).
+ * Dispatch a workflow after the orchestrator resolves a project: gate it, prepare it once,
+ * auto-attach the project to the conversation, then continue the detected run or launch a
+ * fresh one. Either way it returns once the run is admitted or published; the run settles
+ * detached. Every early return after a capture leaves it to the target's owner to reclaim.
  */
 export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget): Promise<void> {
   const declaredContinuation = await resolveRunContinuation({
@@ -40,7 +44,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     ...createDispatchScope(target),
     declaredContinuation,
   };
-  const { platform, conversationId, conversation, codebase, options } = scope;
+  const { conversation, codebase } = scope;
 
   const requested = await resolveRequestedWorkflow(scope, target.request);
   if (requested === undefined) return;
@@ -69,6 +73,20 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await sendRunStartNotices(scope, workflow);
   if (await offerResumeChoice(scope, workflow, continuation)) return;
 
+  const attachProject = (): Promise<void> =>
+    db.updateConversation(conversation.id, { codebase_id: codebase.id });
+
+  if (executable.kind === 'continue') {
+    await attachProject();
+    await continueResume(scope, {
+      workflow,
+      resumableRun: executable.run,
+      resumableWorkingPath: executable.workingPath,
+      deferredInputError,
+    });
+    return;
+  }
+
   // A fresh run reads repo config from the project's registered checkout, never from a
   // worktree an earlier run left on this conversation, so uncommitted and gitignored
   // config apply. An adopted worktree stays the estate. The run records the result, and
@@ -77,93 +95,47 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     adoptionLane?.kind === 'reuse-worktree'
       ? adoptionLane.environment.working_path
       : codebase.default_cwd;
-  const prepareLaunch = (
-    definition: ResolvedWorkflow
-  ): ReturnType<typeof prepareLaunchAiConfiguration> =>
-    prepareLaunchAiConfiguration(scope, adoption, definition, launchConfigCwd);
   const preparedAiConfiguration =
     executable.branchPrepared ??
-    (!willContinueExistingRun ? await prepareLaunch(workflow) : undefined);
-  if (preparedAiConfiguration)
-    await assertRunCredentials(createWorkflowDeps(), preparedAiConfiguration, {
-      cwd: launchConfigCwd,
-    });
-
-  // Auto-attach project to conversation
-  await db.updateConversation(conversation.id, {
-    codebase_id: codebase.id,
+    (await prepareLaunchAiConfiguration(scope, adoption, workflow, launchConfigCwd));
+  await assertRunCredentials(createWorkflowDeps(), preparedAiConfiguration, {
+    cwd: launchConfigCwd,
+  });
+  await attachProject();
+  const inputs = await checkLaunchForge(scope, workflow, preparedAiConfiguration, {
+    adoptionLane,
+    launchConfigCwd,
+    resolvedInputs,
+  });
+  // Decided on the definition this dispatch captured and the checkout it runs in, before the
+  // run is published, so the run executes what the landing check judged.
+  const landing = await prepareDispatchLanding({
+    deps: createWorkflowDeps(),
+    codebase,
+    continuedRun: declaredContinuation?.run,
+    workflow,
+    inAdoptedWorktree: executable.adoptedEnvironment !== undefined,
+    userId: scope.userId,
   });
 
-  if (!willContinueExistingRun && platform.capabilities.defaultWorkflowDispatch === 'background') {
-    // Background dispatch: adapter-default workflows with no resumable run.
-    // This is the console's default path, so it is exactly where a console-supplied
-    // input map must not be dropped.
-    await dispatchBackgroundWorkflow(
-      {
-        platform,
-        conversationId,
-        cwd: launchConfigCwd,
-        originalMessage: scope.userMessage,
-        conversationDbId: conversation.id,
-        codebaseId: codebase.id,
-        availableWorkflows: [workflow],
-        isolationHints: scope.isolationHints,
-        userId: scope.userId,
-        reportLaunch: options?.reportLaunch,
-        source: scope.source,
-        parseWarnings: scope.parseWarnings,
-        inputs: resolvedInputs,
-        modelOverrides: options?.modelOverrides,
-        runConfig: options?.runConfig,
-        declaredContinuation,
-        adoptionLane,
-      },
-      workflow
-    );
-    return;
-  }
-
-  // The background path above checks its own start; this is the foreground's.
-  const launchInputs =
-    !willContinueExistingRun && preparedAiConfiguration
-      ? await checkForegroundForge(scope, workflow, preparedAiConfiguration, {
-          adoptionLane,
-          launchConfigCwd,
-          resolvedInputs,
-        })
-      : resolvedInputs;
-
-  // The background path decides its landing on the definition it captures itself.
-  const landing = willContinueExistingRun
-    ? undefined
-    : await prepareDispatchLanding({
-        deps: createWorkflowDeps(),
-        codebase,
-        continuedRun: declaredContinuation?.run,
-        workflow,
-        inAdoptedWorktree: executable.adoptedEnvironment !== undefined,
-        userId: scope.userId,
-      });
-
-  await dispatchForeground(scope, {
+  await launchRun(scope, {
     workflow,
-    continuation,
-    freshCaptured: executable.freshCaptured,
+    captured: executable.captured,
     adoptedEnvironment: executable.adoptedEnvironment,
     adoptionLane,
     preparedAiConfiguration,
-    resolvedInputs: launchInputs,
-    deferredInputError,
+    inputs,
     landing,
   });
 }
 
 /**
- * Check a fresh foreground run's forge needs and return the inputs it starts with: the
- * resolved inputs, plus those naming the repository the check judged. A branch lane's run
- * executes that branch, so its pack settings come from a snapshot of it.
+ * Check a fresh run's forge needs and return the inputs it starts with: the resolved inputs,
+ * plus those naming the repository the check judged. A branch lane's run executes that
+ * branch, so its pack settings come from a snapshot of it; remotes come from the project,
+ * because that snapshot is an archive with none.
  */
-async function checkForegroundForge(
+async function checkLaunchForge(
   { codebase }: DispatchScope,
   workflow: ResolvedWorkflow,
   prepared: Parameters<typeof assertRunForgeAccess>[2],
@@ -172,11 +144,11 @@ async function checkForegroundForge(
     launchConfigCwd,
     resolvedInputs,
   }: {
-    adoptionLane: Parameters<typeof dispatchForeground>[1]['adoptionLane'];
+    adoptionLane: AdoptionLane | undefined;
     launchConfigCwd: string;
-    resolvedInputs: Record<string, string> | undefined;
+    resolvedInputs: Record<string, JsonValue> | undefined;
   }
-): Promise<Record<string, string> | undefined> {
+): Promise<Record<string, JsonValue> | undefined> {
   const checkForge = (settingsCwd: string) =>
     assertRunForgeAccess(createWorkflowDeps(), workflow, prepared, {
       cwd: codebase.default_cwd,
