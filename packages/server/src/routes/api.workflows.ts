@@ -227,6 +227,8 @@ interface WorkflowTarget {
   discoveryCwd: string | null;
   /** The project root of a project target; absent for the home workflows folder. */
   projectRoot?: string;
+  /** The project the request names (`cwd`), whose GET and list must show a saved workflow. */
+  requestRoot: string;
 }
 
 async function resolveWorkflowTarget(
@@ -235,13 +237,19 @@ async function resolveWorkflowTarget(
   const project = await resolveProjectRoot(query.cwd);
   if ('refused' in project) return project;
   if (query.source === 'global') {
-    return { source: 'global', dir: getHomeWorkflowsPath(), discoveryCwd: null };
+    return {
+      source: 'global',
+      dir: getHomeWorkflowsPath(),
+      discoveryCwd: null,
+      requestRoot: project.root,
+    };
   }
   return {
     source: 'project',
     dir: join(project.root, getWorkflowFolderSearchPaths()[0]),
     discoveryCwd: project.root,
     projectRoot: project.root,
+    requestRoot: project.root,
   };
 }
 
@@ -476,9 +484,17 @@ async function saveWorkflowFile(
   if (yaml instanceof Response) return yaml;
 
   // Discovery itself judges the save, over the disk with the new file in it, before
-  // anything is written.
-  const after = await discover(target.discoveryCwd, proposedFiles(destination.path, yaml));
-  const verdict = saveVerdict(before, after, name, target, destination);
+  // anything is written. A home save is judged again as the requesting project reads it.
+  const files = proposedFiles(destination.path, yaml);
+  const judged = { before, after: await discover(target.discoveryCwd, files) };
+  const project =
+    target.discoveryCwd === target.requestRoot
+      ? undefined
+      : {
+          before: await discover(target.requestRoot),
+          after: await discover(target.requestRoot, files),
+        };
+  const verdict = saveVerdict(judged, name, target, destination, project);
   if (verdict.kind === 'refused') return apiError(c, 400, verdict.reason, verdict.detail);
   if (!(await writeSaved(destination, yaml))) {
     return apiError(
