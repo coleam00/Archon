@@ -110,8 +110,8 @@ beforeAll(() => {
     baseUrl: 'http://127.0.0.1:${server.port}/v1',
     api: 'openai-completions',
     apiKey: 'ext-key',
-    models: [{ id: 'x2', name: 'x2', reasoning: true, input: ['text'],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 }],
+    models: ['x2', 'x3'].map(id => ({ id, name: id, reasoning: true, input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 })),
   });
   pi.registerTool({
     name: 'ext_echo',
@@ -455,7 +455,8 @@ test('a resumed or forked Pi node without tool restrictions gets the tools of a 
 test('a Pi node’s effort sets the thinking level for extension and catalog models', async () => {
   // Runs after the first test, so the shared stub answers with plain text.
   const settingsPath = join(agentDir, 'settings.json');
-  // Both of Pi's fallbacks differ from the requested level.
+  // Both of Pi's fallbacks differ from the requested level: x2 has a per-model
+  // entry, x3 falls back to the default.
   const settings = JSON.stringify({
     defaultThinkingLevel: 'high',
     modelThinkingLevels: { 'ext-thinking/x2': 'medium' },
@@ -497,6 +498,7 @@ test('a Pi node’s effort sets the thinking level for extension and catalog mod
     }
 
     expect(await thinkingLevels('ext-thinking/x2', 'low')).toEqual({ change: 'low', reply: 'low' });
+    expect(await thinkingLevels('ext-thinking/x3', 'low')).toEqual({ change: 'low', reply: 'low' });
     // Without an effort, Pi's per-model preference still applies.
     expect(await thinkingLevels('ext-thinking/x2')).toEqual({ change: 'medium', reply: 'medium' });
     expect(await thinkingLevels('mycustom/m2', 'low')).toEqual({ change: 'low', reply: 'low' });
