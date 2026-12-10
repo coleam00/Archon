@@ -16,7 +16,7 @@ import {
   utimesSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -40,7 +40,9 @@ const tempDir = (): string => track(mkdtempSync(join(tmpdir(), 'archon-update-')
 const FROM = 'a'.repeat(40);
 const UPSTREAM = 'b'.repeat(40);
 const CHOSEN = 'c'.repeat(40);
-const CHECKOUT = '/repo';
+// The fake checkout's paths are absolute by the host's rules, as git reports them there.
+const CHECKOUT = resolve('/repo');
+const GIT_DIR = join(CHECKOUT, '.git');
 
 interface Install {
   dirty: string;
@@ -101,7 +103,7 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
   const gitExact: Record<string, () => CommandResult> = {
     'rev-parse HEAD': () => ok(head),
     '--no-optional-locks status --porcelain': () => ok(install.dirty),
-    'rev-parse --path-format=absolute --git-common-dir': () => ok('/repo/.git'),
+    'rev-parse --path-format=absolute --git-common-dir': () => ok(GIT_DIR),
     'symbolic-ref --quiet HEAD': () => (install.upstream ? ok('refs/heads/dev') : no()),
     'rev-parse --verify @{upstream}^{commit}': () => ok(UPSTREAM),
     'rev-parse --verify --quiet main^{commit}': () => ok(CHOSEN),
@@ -255,7 +257,7 @@ describe('archon update on a source install', () => {
       git.indexOf(quarantined)
     );
     const scratch = envs[quarantined];
-    expect(scratch).toMatchObject({ GIT_ALTERNATE_OBJECT_DIRECTORIES: '/repo/.git/objects' });
+    expect(scratch).toMatchObject({ GIT_ALTERNATE_OBJECT_DIRECTORIES: join(GIT_DIR, 'objects') });
     expect(envs[`git merge-base --is-ancestor ${FROM} ${UPSTREAM}`]).toEqual(scratch);
     expect(envs['git fetch --quiet origin refs/heads/dev']).toBeUndefined();
     expect(git.slice(-2)).toEqual([
@@ -571,10 +573,14 @@ describe('the wake job on the new code', () => {
   async function scratchWakeJob() {
     const archonHome = tempDir();
     const config = { ...workflowWakeScheduleConfig(), id: 'workflow-wake-update-test', archonHome };
+    // A job is validated by its scheduler's path rules, and this config holds the host's paths,
+    // so the scheduler is the host's own. Each backend reads only its own options.
     const scheduler: NativeScheduleOptions = {
-      platform: 'darwin',
+      platform: process.platform,
       uid: 501,
       launchAgentsDirectory: tempDir(),
+      systemdUserDirectory: tempDir(),
+      windowsUserId: 'me',
       // The scheduler loads every job and answers every query.
       runCommand: async () => undefined,
     };
@@ -756,10 +762,18 @@ describe('the update command line', () => {
     );
     if (result.status === null)
       throw new Error(`archon update ${args.join(' ')} did not end: ${result.stderr}`);
-    // The whole of stdout is the one report.
+    // The whole of stdout is the one report; without one, the failure carries what went wrong.
+    let report: UpdateResult;
+    try {
+      report = JSON.parse(result.stdout) as UpdateResult;
+    } catch {
+      throw new Error(
+        `archon update ${args.join(' ')} exited ${String(result.status)} without a report: ${result.stderr}`
+      );
+    }
     return {
       status: result.status,
-      report: JSON.parse(result.stdout) as UpdateResult,
+      report,
       home: readdirSync(home),
     };
   }
