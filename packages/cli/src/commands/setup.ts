@@ -40,6 +40,8 @@ import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
 import { updateGlobalConfig } from '@archon/core/config/config-loader';
 import { getArchonConfigPath } from '@archon/paths';
+import { repoScopeRefusal } from '@archon/paths/env-loader';
+import { parse as parseDotenv } from 'dotenv';
 import { copyArchonSkill } from './skill';
 import {
   SetupExit,
@@ -167,6 +169,7 @@ async function runSetup(options: SetupOptions): Promise<void> {
   const target = { scope, force, repoPath: options.repoPath, targetEnvPath };
 
   reportLegacyRepoEnv(options.repoPath);
+  refuseUnloadableProjectEnv(options.repoPath);
   const existing = checkExistingConfig(targetEnvPath);
   const mode = await selectSetupMode(existing, force);
   const s = spinner();
@@ -177,11 +180,11 @@ async function runSetup(options: SetupOptions): Promise<void> {
   const replaceKeys = await reconcilePiCredential(ai, target, inheritedEnv);
   let config: SetupConfig;
   if (mode === 'add') {
-    config = await collectAdditionalConfig(ai, existing, force, s);
+    config = await collectAdditionalConfig(ai, existing, scope, force, s);
   } else {
     const platforms = await collectPlatforms();
     config = { ai, platforms, botDisplayName: 'Archon' };
-    await collectPlatformCredentials(config, platforms);
+    await collectPlatformCredentials(config, platforms, scope);
     config.botDisplayName = await collectBotDisplayName();
   }
   const writeResult = await writeConfiguration(config, target, inheritedEnv, replaceKeys, s);
@@ -236,6 +239,24 @@ function reportLegacyRepoEnv(repoPath: string): void {
   }
 }
 
+/**
+ * Stop before any question when the project's `.archon/.env` is one the env loader
+ * refuses. Setup merges into that file and keeps its keys, so it would report success
+ * for a project Archon then cannot start in.
+ */
+function refuseUnloadableProjectEnv(repoPath: string): void {
+  const projectEnvPath = resolveScopedEnvPath('project', repoPath);
+  if (!existsSync(projectEnvPath)) return;
+  const refusal = repoScopeRefusal(
+    projectEnvPath,
+    parseDotenv(readFileSync(projectEnvPath, 'utf8'))
+  );
+  if (refusal) {
+    cancel(`${refusal} No env files were changed.`);
+    exitSetup(1);
+  }
+}
+
 type SetupMode = 'fresh' | 'add' | 'update';
 type ExistingConfig = ReturnType<typeof checkExistingConfig>;
 
@@ -274,6 +295,7 @@ async function selectSetupMode(existing: ExistingConfig, force: boolean): Promis
 async function collectAdditionalConfig(
   ai: SetupConfig['ai'],
   existing: ExistingConfig,
+  scope: 'home' | 'project',
   force: boolean,
   s: ReturnType<typeof spinner>
 ): Promise<SetupConfig> {
@@ -300,18 +322,20 @@ async function collectAdditionalConfig(
     config,
     createPlatformSelection(
       platform => config.platforms[platform] && (force || !existing?.platforms[platform])
-    )
+    ),
+    scope
   );
   return config;
 }
 
 async function collectPlatformCredentials(
   config: SetupConfig,
-  platforms: SetupConfig['platforms']
+  platforms: SetupConfig['platforms'],
+  scope: 'home' | 'project'
 ): Promise<void> {
   const collectors = {
     github: async () => {
-      config.github = await collectGitHubConfig();
+      config.github = await collectGitHubConfig(scope);
     },
     slack: async () => {
       config.slack = await collectSlackConfig();
