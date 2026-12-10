@@ -159,6 +159,8 @@ async function listItems(ctx: AttentionToolContext, project: string): Promise<st
   const open = selectAttentionQueue(values, { scope, labels: {}, order: { by: 'age' } });
   const items = [];
   for (const item of open) {
+    // The one exception to "everyone reads every item": the agent is offered only what its
+    // user may answer, and the rest is counted below.
     const visible = await visibleAttentionItem(ctx, item, ctx.actor);
     if (visible !== undefined) items.push(visible.item);
   }
@@ -278,6 +280,7 @@ function notAnswered(ref: string, refusal: AnswerRefusal): string {
       return takesNoAnswer(ref, refusal.item);
     case 'already_answered':
       return `attention: item '${ref}' was already answered differently; that answer stands.`;
+    case 'not_permitted':
     case 'answer_invalid':
     case 'input_invalid':
       return `attention: ${refusal.message}`;

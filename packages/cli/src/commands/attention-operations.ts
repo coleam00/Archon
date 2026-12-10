@@ -25,24 +25,16 @@ import { cliActor } from '../utils/calling-node';
 import { servedHosts } from '../utils/install-hosts';
 import { readDataFile } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
+import { retryCommand } from '@archon/workflows/attention-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { admittedByText } from './workflow-item-text';
 import { ATTENTION_COMMAND_ROUTES } from '../routes/attention-operations';
 
 /**
- * The exit code of each refusal: 2, apart from success (0) and a usage or other failure
- * (1). The JSON `refusal.code` says which; scripts branch on it, never on the message.
+ * The exit code of every refusal, apart from success (0) and a usage or other failure (1).
+ * The JSON `refusal.code` says which refusal; scripts branch on it, never on the message.
  */
-export const ATTENTION_REFUSAL_EXIT = {
-  unknown_ref: 2,
-  item_closed: 2,
-  item_moved: 2,
-  takes_no_answer: 2,
-  not_withdrawable: 2,
-  already_answered: 2,
-  answer_invalid: 2,
-  input_invalid: 2,
-} as const satisfies Record<AttentionRefusalCode, number>;
+export const ATTENTION_REFUSAL_EXIT = 2;
 
 /** The parsed flags of one invocation, as the CLI's `parseArgs` gives them. */
 export type AttentionCommandFlags = Record<string, unknown>;
@@ -138,7 +130,8 @@ interface ClosedResult {
 /**
  * What a settling close says about the starts it wrote, from where each stood when the
  * operation returned: prepared, waiting for its host's drain (and whether this install
- * drains that host), or not started, with its receipt and how to start the stage by hand.
+ * drains that host), or not started, with its receipt, the retry that starts it once its cause
+ * is fixed, and how to start the stage by hand when the fix is to the trigger file.
  */
 export async function startsText(
   result: ClosedResult,
@@ -174,13 +167,20 @@ async function describeStarts(
     ...starts.flatMap(start =>
       start.outcome === 'matched'
         ? []
-        : [{ receiptId: start.receiptId, reason: start.reason ?? 'its binding was rejected' }]
+        : [
+            {
+              receiptId: start.receiptId,
+              bindingId: undefined,
+              reason: start.reason ?? 'its binding was rejected',
+            },
+          ]
     ),
     ...bindings.flatMap(binding =>
       binding.status === 'failed' || binding.status === 'rejected' || binding.status === 'unmatched'
         ? [
             {
               receiptId: binding.receiptId,
+              bindingId: binding.bindingId,
               reason: binding.error ?? `its preparation is ${binding.status}`,
             },
           ]
@@ -202,8 +202,8 @@ async function describeStarts(
         : `\nA bound stage waits on host '${hostId}': ${admittedByText(hostId, served)}. Receipt ${receiptId} records it.`
     ),
     ...notStarted.map(
-      ({ receiptId, reason }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Fix what it names, then start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+      ({ receiptId, bindingId, reason }) =>
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. Receipt ${receiptId} records it (archon trigger inspect ${receiptId}). Once what it names is fixed outside the trigger file, start it as its binding would: ${retryCommand(receiptId, bindingId)}. A retry starts only the binding as it was refused, so after a fix to the trigger file start the stage by hand with the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>
@@ -242,7 +242,7 @@ async function printRefusal(refusal: AttentionRefusal, json: boolean | undefined
         ? [`Error: ${refusal.message}`, ...attentionItemLines(refusal.item, 'full')].join('\n')
         : `Error: ${refusal.message}`
     );
-  return ATTENTION_REFUSAL_EXIT[refusal.code];
+  return ATTENTION_REFUSAL_EXIT;
 }
 
 /** What an attention command reads and writes through: the operations' deps, and the store the starts are read back from. */

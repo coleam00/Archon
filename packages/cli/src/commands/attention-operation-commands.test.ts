@@ -34,7 +34,7 @@ test.each(names)('the %s command routes to its operation', async name => {
     expect(run.mock.calls[0]?.[1]).toEqual({ ref: 'ask:a1' });
     expect(run.mock.calls[0]?.[3]).toBe('cli');
     expect(JSON.parse(stdout)).toEqual({ ok: false, refusal });
-    expect(status).toBe(ATTENTION_REFUSAL_EXIT.unknown_ref);
+    expect(status).toBe(ATTENTION_REFUSAL_EXIT);
   } finally {
     run.mockRestore();
   }

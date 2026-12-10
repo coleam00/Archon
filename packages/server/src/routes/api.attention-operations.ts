@@ -20,12 +20,13 @@ import { resolveRunActor } from './api-request-auth';
 import { apiError, getLog, getValidatedBody, getValidatedQuery, jsonError } from './api-route-kit';
 
 /**
- * The status of each refusal: 404 when nothing the caller may see has the ref, 409 when the
- * item's state refuses the request (it closed, moved, takes no answer or was answered), 400
- * when the request itself does not fit the item.
+ * The status of each refusal: 404 when nothing has the ref, 403 when the caller may not act
+ * for the run behind the item, 409 when the item's state refuses the request (it closed,
+ * moved, takes no answer or was answered), 400 when the request itself does not fit the item.
  */
 export const ATTENTION_REFUSAL_STATUS = {
   unknown_ref: 404,
+  not_permitted: 403,
   item_closed: 409,
   item_moved: 409,
   takes_no_answer: 409,
@@ -33,7 +34,7 @@ export const ATTENTION_REFUSAL_STATUS = {
   already_answered: 409,
   answer_invalid: 400,
   input_invalid: 400,
-} as const satisfies Record<AttentionRefusalCode, 400 | 404 | 409>;
+} as const satisfies Record<AttentionRefusalCode, 400 | 403 | 404 | 409>;
 
 type RefusalStatus = (typeof ATTENTION_REFUSAL_STATUS)[AttentionRefusalCode];
 
@@ -47,7 +48,8 @@ export const attentionRefusalErrorSchema = z
 
 const STATUS_TEXT: Record<RefusalStatus, string> = {
   400: 'The request does not fit the item',
-  404: 'Nothing the caller may see has this ref',
+  403: 'The caller may not act for the run behind the item',
+  404: 'Nothing has this ref',
   409: 'The item closed, moved, takes no answer, or was answered differently',
 };
 

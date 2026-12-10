@@ -34,7 +34,7 @@ runAttentionConformance('the CLI', ({ deps, store }) => {
         return { ok: true, result };
       }
       const outcome = printed as unknown as Extract<AttentionSurfaceOutcome, { ok: false }>;
-      if (status !== ATTENTION_REFUSAL_EXIT[outcome.refusal.code])
+      if (status !== ATTENTION_REFUSAL_EXIT)
         throw new Error(`refusal ${outcome.refusal.code} exited ${String(status)}: ${stderr}`);
       return outcome;
     },

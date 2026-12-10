@@ -1,9 +1,10 @@
 /**
- * Answering an attention queue item by its ref: the one operation a surface that lists
- * items answers through. It reads what the ref names now and does what that item needs.
- * For an item a paused run holds, that is the run's own answer operation, held to the
- * run's own permission rule. For an ask a completed run left, it is the ask's answer,
- * held to the rule of the run that left it; an ask can also be withdrawn.
+ * Reading and answering an attention queue item by its ref: the one path a surface that
+ * lists items reads and answers through. Anyone who can reach the install reads every item,
+ * as the list shows it. An answer or a withdrawal is first refused for a kind that takes no
+ * answer, then held to the permission rule of the run behind the item: for an item a paused
+ * run holds, that run's answer operation; for an ask a completed run left, the rule of the
+ * run that left it.
  */
 import { askIdOfRef, waitRunIdOfRef } from '@archon/workflows/attention-item-refs';
 import {
@@ -56,32 +57,22 @@ export interface AttentionItemDeps {
 
 type Answerable = Extract<RunAttentionQueueItem, { kind: 'attention' | 'awaiting_response' }>;
 
-const variants = attentionQueueItemVariants;
+// The kinds an answer moves; every other variant takes no answer.
+const {
+  attention: _ask,
+  awaiting_response: _gate,
+  ...takesNoAnswerVariants
+} = attentionQueueItemVariants;
 
 /**
- * The kinds of item that are open but take no answer: each closes by what its own kind names
- * (its event, a new run, a waker, a drain, a resume or abandon), never by an answer. The one
- * list of them: the answer's refusal, its schema and every surface's text derive from it.
+ * An item that is open but takes no answer: every kind but a question and a gate. Each closes
+ * by what its own kind names (its event, a new run, a waker, a drain, a resume or abandon),
+ * never by an answer, and nothing withdraws it but an overdue wait's own `wait:` ref.
  */
-export const takesNoAnswerItemSchema = z.discriminatedUnion('kind', [
-  variants.usage_limit,
-  variants.stalled,
-  variants.unreadable,
-  variants.owner_lost,
-  variants.overdue_wait,
-  variants.stopped,
-  variants.run_failed,
-  variants.refused_start,
-  variants.preparation_lost,
-  variants.unreadable_start,
-  variants.usage_limited_start,
-  variants.no_waker,
-]);
+export const takesNoAnswerItemSchema = z.union(Object.values(takesNoAnswerVariants));
 export type TakesNoAnswerItem = z.infer<typeof takesNoAnswerItemSchema>;
 
-const TAKES_NO_ANSWER_KINDS: ReadonlySet<string> = new Set(
-  takesNoAnswerItemSchema.options.map(option => option.shape.kind.value)
-);
+const TAKES_NO_ANSWER_KINDS: ReadonlySet<string> = new Set(Object.keys(takesNoAnswerVariants));
 
 /** Whether `item` is open but takes no answer. */
 export function takesNoAnswer(item: AttentionQueueItem): item is TakesNoAnswerItem {
@@ -90,13 +81,15 @@ export function takesNoAnswer(item: AttentionQueueItem): item is TakesNoAnswerIt
 
 /** What became of an answer to the item a ref names. */
 export type AttentionItemAnswerResult =
-  /** Nothing the actor may answer has this ref: no such item, or one they may not answer. */
+  /** Nothing has this ref. */
   | { kind: 'unknown' }
   /** The item is no longer open; `closedAs` says how, for an ask. */
   | { kind: 'none'; closedAs?: ItemAskClosure }
   /** The pause the ref named is over; its run now holds `item`. */
   | { kind: 'moved'; item: AttentionQueueItem }
   | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
+  /** The actor may not answer for the run behind the item; `reason` says whose it is. */
+  | { kind: 'not_permitted'; reason: string }
   /**
    * A gate takes one of its decisions and has no recommendation to accept; an answered ask
    * keeps its answer, so a different one is refused.
@@ -164,31 +157,17 @@ export async function answerPermission(
 }
 
 /**
- * Whether `item` is a start that never became a run: refused, lost in preparation, unreadable,
- * or held by a usage limit. No run holds or left it, so no run's rule can hide it.
- */
-function isStartWithoutRun(item: AttentionQueueItem): boolean {
-  return (
-    !isHeldByRun(item) &&
-    leftByRun(item) === undefined &&
-    item.kind !== 'attention' &&
-    item.kind !== 'no_waker'
-  );
-}
-
-/**
- * `item` as `actor` may see it, with the run whose rule lets them, or undefined when they may
- * see none of it. The install's `no_waker` item names other users' runs too, so it keeps only
- * the continuations whose run the actor may act on. A start that never became a run is seen
- * by whoever sees the queue, and takes no answer. Any other item, an ask whose run is gone
- * included, is seen whole by whoever may answer it.
+ * `item` narrowed to what `actor` may answer, or undefined when they may answer none of it.
+ * The chat tool's list is the one surface that lists through this rather than showing every
+ * item: an agent offered only what it can act on. Every other read, `get` included, shows
+ * every item. The install's `no_waker` item names other users' runs too, so it keeps only
+ * the continuations whose run the actor may act on.
  */
 export async function visibleAttentionItem(
   deps: AttentionItemDeps,
   item: AttentionQueueItem,
   actor: RunActor
-): Promise<{ item: AttentionQueueItem; run?: WorkflowRun } | undefined> {
-  if (isStartWithoutRun(item)) return { item };
+): Promise<{ item: AttentionQueueItem; run: WorkflowRun } | undefined> {
   if (item.kind !== 'no_waker') {
     const permission = await answerPermission(deps, item, actor);
     return permission.kind === 'allowed' ? { item, run: permission.run } : undefined;
@@ -226,9 +205,9 @@ async function runPermission(
 }
 
 /**
- * Answer the item `ref` names, pinned to the pause the ref was handed out at. An item the
- * actor may not answer reads as `unknown`, so a guessed ref tells them nothing about it:
- * not its question and not its current ref.
+ * Answer the item `ref` names, pinned to the pause the ref was handed out at. A kind that
+ * takes no answer is refused before anyone's permission is asked; then the actor must be
+ * allowed to answer for the run behind the item.
  */
 export async function answerAttentionItem(
   deps: AttentionItemDeps,
@@ -240,19 +219,15 @@ export async function answerAttentionItem(
   const askId = askIdOfRef(ref);
   if (askId !== undefined) return answerAsk(deps, askId, answer, actor, via);
   const read = await readAttentionQueueItemByRef(deps.queue, ref);
-  if (read.kind === 'unknown' || read.kind === 'none') return read;
-  const visible = await visibleAttentionItem(deps, read.item, actor);
-  if (visible === undefined) return { kind: 'unknown' };
-  const { item, run: holder } = visible;
-  // An ask is answered by its id above, so an item no run holds here takes no answer.
-  if (!isHeldByRun(item))
-    return takesNoAnswer(item) ? { kind: 'takes_no_answer', item } : { kind: 'unknown' };
-  if (read.kind === 'moved') return read;
+  if (read.kind === 'unknown' || read.kind === 'none' || read.kind === 'moved') return read;
+  const { item } = read;
   if (takesNoAnswer(item)) return { kind: 'takes_no_answer', item };
-  // A held item is visible only through its run's rule, which hands that run back.
-  if (holder === undefined) return { kind: 'unknown' };
+  // An ask is answered by its id above, so an item here is a pause its run holds.
+  if (!isHeldByRun(item)) return { kind: 'unknown' };
+  const permission = await answerPermission(deps, item, actor);
+  if (permission.kind === 'refused') return { kind: 'not_permitted', reason: permission.reason };
   try {
-    return await answerHeldItem(deps, item, holder, answer, actor, via);
+    return await answerHeldItem(deps, item, permission.run, answer, actor, via);
   } catch (error) {
     // The run left the pause between the read above and the answer: say where it is now.
     if (!(error instanceof StaleGateAnswerError)) throw error;
@@ -291,10 +266,10 @@ async function answerHeldItem(
   };
 }
 
-/** What reading the item a ref names found, as `actor` may see it. */
+/** What reading the item a ref names found. */
 export type AttentionItemReadResult =
   | { kind: 'found'; item: AttentionQueueItem }
-  /** Nothing the actor may see has this ref. */
+  /** Nothing has this ref. */
   | { kind: 'unknown' }
   /** The item is no longer open; `closedAs` says how, for an ask. */
   | { kind: 'none'; closedAs?: ItemAskClosure }
@@ -302,41 +277,42 @@ export type AttentionItemReadResult =
   | { kind: 'moved'; item: AttentionQueueItem };
 
 /**
- * Read the item `ref` names, held to the rule an answer is: an item the actor may not
- * answer reads as `unknown`, as it does for an answer. A closed ask says how it closed.
+ * Read the item `ref` names, as the list shows it: anyone who can reach the install reads
+ * every item. A closed ask, no longer listed, is read by id and says how it closed.
  */
 export async function readAttentionItem(
   deps: AttentionItemDeps,
-  ref: string,
-  actor: RunActor
+  ref: string
 ): Promise<AttentionItemReadResult> {
   const read = await readAttentionQueueItemByRef(deps.queue, ref);
-  if (read.kind === 'unknown') return read;
-  if (read.kind === 'none') {
-    const askId = askIdOfRef(ref);
-    if (askId === undefined) return read;
-    // A closed ask is no longer listed: read it by id, held to its run's rule.
-    const found = await answerableAsk(deps, askId, actor);
-    if (found === undefined) return { kind: 'unknown' };
-    return found.ask.closed === null ? read : { kind: 'none', closedAs: found.ask.closed.as };
-  }
-  const visible = await visibleAttentionItem(deps, read.item, actor);
-  if (visible === undefined) return { kind: 'unknown' };
-  return { kind: read.kind, item: visible.item };
+  if (read.kind !== 'none') return read;
+  const askId = askIdOfRef(ref);
+  if (askId === undefined) return read;
+  const ask = await deps.queue.store.getItemAsk(askId);
+  if (ask === null) return { kind: 'unknown' };
+  return ask.closed === null ? read : { kind: 'none', closedAs: ask.closed.as };
 }
 
-/** The ask `askId` names and its queue item, when `actor` may answer it. */
-async function answerableAsk(
+/**
+ * The ask `askId` names and its queue item, read by id rather than from the open list so a
+ * repeated answer finds the answered ask, and whether `actor` may act on it.
+ */
+async function askToAct(
   deps: AttentionItemDeps,
   askId: string,
   actor: RunActor
-): Promise<{ ask: StoredItemAsk; item: AskQueueItem } | undefined> {
-  // Read by id, not from the open list, so a repeated answer finds the answered ask.
+): Promise<
+  | { kind: 'unknown' }
+  | { kind: 'not_permitted'; reason: string }
+  | { kind: 'found'; ask: StoredItemAsk; item: AskQueueItem }
+> {
   const ask = await deps.queue.store.getItemAsk(askId);
-  if (ask === null) return undefined;
+  if (ask === null) return { kind: 'unknown' };
   const item = await askQueueItem(deps.queue.store, ask);
   const permission = await answerPermission(deps, item, actor);
-  return permission.kind === 'allowed' ? { ask, item } : undefined;
+  return permission.kind === 'allowed'
+    ? { kind: 'found', ask, item }
+    : { kind: 'not_permitted', reason: permission.reason };
 }
 
 /** The option `ask` recommends, as an answer accepting the recommendation chooses it. */
@@ -356,8 +332,8 @@ async function answerAsk(
   actor: RunActor,
   via: RecordSurface
 ): Promise<AttentionItemAnswerResult> {
-  const found = await answerableAsk(deps, askId, actor);
-  if (found === undefined) return { kind: 'unknown' };
+  const found = await askToAct(deps, askId, actor);
+  if (found.kind !== 'found') return found;
   const { ask, item } = found;
   const text = request.text ?? '';
   const choose = 'recommended' in request ? [recommendedAskOption(ask, item)] : request.choose;
@@ -390,8 +366,10 @@ async function answerAsk(
 
 /** What became of withdrawing the item a ref names. */
 export type AttentionItemWithdrawResult =
-  /** Nothing the actor may withdraw has this ref. */
+  /** Nothing has this ref. */
   | { kind: 'unknown' }
+  /** The actor may not act for the run behind the item; `reason` says whose it is. */
+  | { kind: 'not_permitted'; reason: string }
   /** The item is no longer open. */
   | { kind: 'none' }
   /** The item is open and takes no answer, so nothing withdraws it either; `item` says what does. */
@@ -416,7 +394,8 @@ export type AttentionItemWithdrawResult =
 /**
  * Withdraw the ask `ref` names: it closes unanswered. Held to the rule an answer is, and
  * settles its set as an answer does. A wait ref withdraws the open waits its run left, held
- * to the same rule: they close unmet and nothing starts.
+ * to the same rule: they close unmet and nothing starts. Any other ref is read; a kind that
+ * takes no answer is refused as such, before anyone's permission is asked.
  */
 export async function withdrawAttentionItem(
   deps: AttentionItemDeps,
@@ -427,9 +406,9 @@ export async function withdrawAttentionItem(
   const waitingRunId = waitRunIdOfRef(ref);
   if (waitingRunId !== undefined) return withdrawWaits(deps, waitingRunId, actor);
   const askId = askIdOfRef(ref);
-  if (askId === undefined) return withdrawOther(deps, ref, actor);
-  const found = await answerableAsk(deps, askId, actor);
-  if (found === undefined) return { kind: 'unknown' };
+  if (askId === undefined) return withdrawOther(deps, ref);
+  const found = await askToAct(deps, askId, actor);
+  if (found.kind !== 'found') return found;
   const result = await deps.queue.store.withdrawItemAsk({
     askId,
     ...(await itemAct(deps.queue.store, actor, via)),
@@ -457,10 +436,9 @@ export async function withdrawAttentionItem(
 /** What withdrawing a ref that names neither an ask nor waits meets: it is read as `get` reads it. */
 async function withdrawOther(
   deps: AttentionItemDeps,
-  ref: string,
-  actor: RunActor
+  ref: string
 ): Promise<AttentionItemWithdrawResult> {
-  const read = await readAttentionItem(deps, ref, actor);
+  const read = await readAttentionItem(deps, ref);
   if (read.kind === 'unknown') return read;
   if (read.kind === 'none') return { kind: 'none' };
   return takesNoAnswer(read.item)
@@ -478,7 +456,8 @@ async function withdrawWaits(
   try {
     await deps.operations.assertRunActionAllowed(run, actor, 'respond');
   } catch (error) {
-    if (error instanceof RunActionForbiddenError) return { kind: 'unknown' };
+    if (error instanceof RunActionForbiddenError)
+      return { kind: 'not_permitted', reason: error.message };
     throw error;
   }
   const result = await deps.queue.store.withdrawItemWaits(runId);

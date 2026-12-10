@@ -70,7 +70,8 @@ For reusable alternate setups, prefer a config layer instead of long flag lists
 | Classify an item without answering it | `archon workflow attention label <run-id> --occurrence <id> --set k=v --json` |
 | Resolve a gate with any declared decision | `archon workflow respond <run-id> <decision> [text]` |
 | Answer an attention wait in its form | `archon workflow answer <run-id> --occurrence <id> [--choose <id>... \| --recommended] [--text <t>] [--as <name>]` |
-| Answer or withdraw an ask a completed run left (it has no `run`) | `archon workflow answer --ref <ref> [--choose <id>...] [--text <t>]`, `archon workflow answer --withdraw <ref>` |
+| Read one item by its ref, as the list shows it | `archon workflow attention --ref <ref> --json` |
+| Answer or withdraw an ask a completed run left (it has no `run`) | `archon workflow answer --ref <ref> [--choose <id>... \| --recommended] [--text <t>]`, `archon workflow withdraw --ref <ref>` (either also takes `--data-file <path\|->` with the JSON input) |
 | Accept an attention wait's recommendation | `archon workflow respond <run-id> --recommended --occurrence <id> [--text <t>] [--as <name>] --json` |
 | Approve (default vocabulary) | `archon workflow approve <run-id> [text]` |
 | Reject (default vocabulary) | `archon workflow reject <run-id> "<reason>"` |
@@ -158,7 +159,9 @@ every item that needs someone, each with its `kind`, `ref`, `form`, `options`,
 `occurrence` and pointers to its transcript and artifacts. Answer an item by its
 `run.id` and `run.occurrence` exactly as above. An ask with no `run` was left by a
 completed run, so nothing is paused on it: answer it with `answer --ref <ref>`, or
-close it unanswered with `answer --withdraw <ref>`. Labels are the user's routing data:
+close it unanswered with `withdraw --ref <ref>`. A refusal exits `2` with
+`{ ok: false, refusal: { code, ... } }`; branch on `code` (`takes_no_answer` carries the
+item and what moves it, `not_permitted` means only the run's starter or an admin may act). Labels are the user's routing data:
 `--label ci=other` selects one class, and `attention label` writes a classification
 without answering. Archon never routes by them.
 

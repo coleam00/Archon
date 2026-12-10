@@ -42,8 +42,13 @@ export const attentionClosedAsSchema = z.enum(['answered', 'withdrawn', 'replace
  * the fields beside it are what a program branches on.
  */
 export const attentionRefusalSchema = z.discriminatedUnion('code', [
-  /** Nothing the caller may see has this ref: no such item, or one they may not answer. */
+  /** Nothing has this ref. */
   z.object({ code: z.literal('unknown_ref'), message: z.string() }),
+  /**
+   * The caller may not act for the run behind the item: only whoever started it, or an
+   * admin, may. Anyone reads the item; this refuses only an answer or a withdrawal.
+   */
+  z.object({ code: z.literal('not_permitted'), message: z.string() }),
   /** The item is no longer open. */
   z.object({
     code: z.literal('item_closed'),
@@ -153,10 +158,14 @@ async function closed(
   };
 }
 
-function unknownRef(ref: string, verb: 'read' | 'answer' | 'withdraw') {
+function unknownRef(ref: string) {
+  return refuse({ code: 'unknown_ref', message: `Nothing has ref '${ref}'.` });
+}
+
+function notPermitted(ref: string, reason: string) {
   return refuse({
-    code: 'unknown_ref',
-    message: `Nothing you may ${verb} has ref '${ref}'.`,
+    code: 'not_permitted',
+    message: `You may not act on item '${ref}': ${reason}`,
   });
 }
 
@@ -196,8 +205,8 @@ const get = operation({
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
   refusals: ['unknown_ref', 'item_closed', 'item_moved'],
-  run: async (deps, { ref }, actor) => {
-    const read = await readAttentionItem(deps, ref, actor);
+  run: async (deps, { ref }) => {
+    const read = await readAttentionItem(deps, ref);
     switch (read.kind) {
       case 'found':
         return {
@@ -205,7 +214,7 @@ const get = operation({
           result: { item: read.item },
         };
       case 'unknown':
-        return unknownRef(ref, 'read');
+        return unknownRef(ref);
       case 'none':
         return itemClosed(ref, read.closedAs);
       case 'moved':
@@ -344,6 +353,7 @@ const ANSWER_REFUSALS = [
   'item_closed',
   'item_moved',
   'takes_no_answer',
+  'not_permitted',
   'already_answered',
   'answer_invalid',
 ] as const;
@@ -378,13 +388,15 @@ async function answerOutcome(
         },
       };
     case 'unknown':
-      return unknownRef(ref, 'answer');
+      return unknownRef(ref);
     case 'none':
       return itemClosed(ref, result.closedAs);
     case 'moved':
       return itemMoved(ref, result.item.ref);
     case 'takes_no_answer':
       return takesNoAnswerRefusal(ref, result.item);
+    case 'not_permitted':
+      return notPermitted(ref, result.reason);
     case 'refused':
       return result.reason === 'already_answered'
         ? refuse({
@@ -432,7 +444,7 @@ const withdraw = operation({
   name: 'withdraw',
   input: withdrawAttentionItemInputSchema,
   result: withdrawAttentionItemResultSchema,
-  refusals: ['unknown_ref', 'item_closed', 'takes_no_answer', 'not_withdrawable'],
+  refusals: ['unknown_ref', 'item_closed', 'takes_no_answer', 'not_permitted', 'not_withdrawable'],
   run: async (deps, { ref }, actor, via) => {
     const result = await withdrawAttentionItem(deps, ref, actor, via);
     const base = { ref, action: 'withdraw' as const };
@@ -445,11 +457,13 @@ const withdraw = operation({
       case 'unchanged':
         return { ok: true, result: { ...base, item: result.item, unchanged: true, starts: [] } };
       case 'unknown':
-        return unknownRef(ref, 'withdraw');
+        return unknownRef(ref);
       case 'none':
         return itemClosed(ref, undefined);
       case 'takes_no_answer':
         return takesNoAnswerRefusal(ref, result.item);
+      case 'not_permitted':
+        return notPermitted(ref, result.reason);
       case 'not_an_ask':
         return refuse({
           code: 'not_withdrawable',

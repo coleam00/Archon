@@ -205,13 +205,13 @@ describe('attention tool', () => {
       kind: 'user',
       userId: 'user-1',
     });
-    for (const hidden of [
-      await denied.tool.handler({ action: 'list' }),
-      await denied.tool.handler({ action: 'answer', item: item?.ref ?? '', choose: '["approve"]' }),
-    ]) {
-      expect(hidden).not.toContain('find / -name zod');
-      expect(hidden).not.toContain('end-turn run-stalled');
-    }
+    // The list offers only what the user may answer; the item itself reads for anyone, and a
+    // stall takes no answer whoever asks.
+    const listedToThem = await denied.tool.handler({ action: 'list' });
+    expect(listedToThem).not.toContain('find / -name zod');
+    expect(
+      await denied.tool.handler({ action: 'answer', item: item?.ref ?? '', choose: '["approve"]' })
+    ).toContain('takes no answer');
     expect(denied.answerWorkflow).not.toHaveBeenCalled();
   });
 
@@ -273,15 +273,15 @@ describe('attention tool', () => {
     expect(out).toContain('1 more item(s) in every project are not listed');
   });
 
-  test('a user who may not answer an item learns nothing about it from its reference', async () => {
+  test("a user who may not answer for an item's run is refused, and records nothing", async () => {
     const theirs = { ...apiAsk, user_id: 'user-2' };
     const { tool, answerWorkflow } = harness([theirs], null, { kind: 'user', userId: 'user-1' });
-    for (const item of ['run-api:pause-api', 'run-api:guessed', 'run-api']) {
-      const out = await tool.handler({ action: 'answer', item, choose: '["merge"]' });
-      expect(out).toContain(`nothing matches item '${item}'`);
-      expect(out).not.toContain('Merge this pull request?');
-      expect(out).not.toContain('pause-api:');
-    }
+    const out = await tool.handler({
+      action: 'answer',
+      item: 'run-api:pause-api',
+      choose: '["merge"]',
+    });
+    expect(out).toContain("You may not act on item 'run-api:pause-api'");
     expect(answerWorkflow).not.toHaveBeenCalled();
   });
 
@@ -483,19 +483,20 @@ describe('attention tool', () => {
       wakeWith,
     });
     const answered = await tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' });
+    // The refusal reads the item whole, as every read does; only the list narrows it.
     expect(answered).toContain('archon workflow wake schedule install');
-    expect(answered).not.toContain('run-api');
     expect(answerWorkflow).not.toHaveBeenCalled();
     expect(respondToWorkflow).not.toHaveBeenCalled();
 
-    // Someone with no due run of their own is not shown the item at all.
+    // Someone with no due run of their own is not offered the item in the list; by its ref
+    // it still reads, and takes no answer.
     const other = harness([theirs], null, { kind: 'user', userId: 'user-1' }, [
       { ...noWaker, continuations: noWaker.continuations.slice(1) },
     ]);
     expect(await other.tool.handler({ action: 'list' })).not.toContain('no-waker');
     expect(
       await other.tool.handler({ action: 'answer', item: 'no-waker', choose: '["x"]' })
-    ).toContain("nothing matches item 'no-waker'");
+    ).toContain('It takes no answer');
   });
 
   // An ask a completed run left is held to that run's rule: its starter, or an admin.
@@ -552,7 +553,7 @@ describe('attention tool', () => {
     expect(out).not.toContain('Keep the flag?');
     expect(
       await theirs.tool.handler({ action: 'answer', item: 'ask:a1', choose: '["keep"]' })
-    ).toContain("nothing matches item 'ask:a1'");
+    ).toContain("You may not act on item 'ask:a1'");
     expect(theirs.answerItemAsk).not.toHaveBeenCalled();
   });
 
@@ -614,6 +615,7 @@ describe('attention tool', () => {
     const inspected: StartReceiptInspection = {
       ...receipt,
       itemKey: 'issue-1',
+      retries: null,
       outcome: 'matched',
       reason: null,
       bindings: [

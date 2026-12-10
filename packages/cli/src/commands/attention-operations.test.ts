@@ -51,7 +51,24 @@ describe('the starts a settling close reports', () => {
     const refused = start({ outcome: 'unmatched', reason: 'no binding names drop' });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);
     expect(text).toContain('The next stage was not started: no binding names drop');
+    expect(text).toContain('archon trigger retry receipt-1');
     expect(text).toContain('--item issue-7');
+  });
+
+  test('a binding that failed its preparation names the retry of that binding', async () => {
+    const failed = start({
+      bindings: [
+        {
+          bindingId: 'build',
+          hostId: 'h',
+          workflow: 'build',
+          status: 'failed',
+          error: 'no provider',
+        },
+      ],
+    });
+    const text = await startsText({ item: ITEM, starts: [failed] }, store, served);
+    expect(text).toContain('archon trigger retry receipt-1 build');
   });
 });
 
