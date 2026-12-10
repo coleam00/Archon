@@ -6,6 +6,7 @@ import {
   type MockModelRuntime,
   mockModelRuntimeCreate,
   mockCatalog,
+  mockCatalogError,
   createMockModel,
   mockSessionList,
   mockDefineTool,
@@ -303,6 +304,17 @@ describe('PiProvider contract', () => {
         signal: new AbortController().signal,
       })
     ).toEqual({ state: 'not_connected' });
+  });
+
+  test('a Pi catalog that did not load is failed with its reason, not not_connected', async () => {
+    mockCatalogError.mockImplementationOnce(() => 'Failed to parse models.json');
+    expect(
+      await createProvider().listModels({
+        scope: 'install',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({ state: 'failed', reason: 'Failed to parse models.json' });
   });
 
   test("Pi user listing offers only the delivered backends' models, with their thinking levels", async () => {

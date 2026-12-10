@@ -106,8 +106,12 @@ export class PiProvider implements IAgentProvider {
           for (const backend of Object.keys(PI_PROVIDER_ENV_VARS))
             await applyPiEnvOverride(runtime, backend, authEnv, false);
           models = await runtime.getAvailable(undefined, { signal });
-          if (models.length === 0) return { state: 'not_connected' };
         }
+        // Pi records a catalog it could not load (models.json, provider composition, an
+        // availability check) here rather than throwing, and leaves the list short or empty.
+        const catalogError = runtime.getError();
+        if (catalogError) throw new Error(catalogError);
+        if (!delivered && models.length === 0) return { state: 'not_connected' };
         return {
           state: 'models',
           models: models.map(model => ({

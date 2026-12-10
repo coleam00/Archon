@@ -26,6 +26,9 @@ async function list(
   const catalog = await new CodexProvider(server, 1).listModels({
     scope: 'install',
     env: { CODEX_API_KEY: '' },
+    // Any existing executable: the fake spawner never runs it, and without a pinned path
+    // binary resolution needs the optional native Codex package.
+    assistantConfig: { codexBinaryPath: process.execPath },
     signal: AbortSignal.timeout(5000),
     ...request,
   });
@@ -96,4 +99,25 @@ test('a Codex model lookup error answers failed without the credential', async (
   expect(catalog).toEqual({ state: 'failed', reason: expect.any(String) });
   expect(JSON.stringify(catalog)).toContain('catalog down');
   expect(JSON.stringify(catalog)).not.toContain('sk-list-secret');
+});
+
+test("a revoked user's login is failed with the app-server's reason, never not_connected", async () => {
+  const { catalog, server } = await list(
+    {
+      errors: {
+        'account/login/start': { code: -32000, message: 'login rejected (401) for sk-revoked' },
+      },
+      modelPages: pages,
+    },
+    {
+      scope: 'user',
+      env: { CODEX_API_KEY: 'sk-revoked' },
+      userCredentialEnvKeys: ['CODEX_API_KEY'],
+    }
+  );
+  expect(catalog.state).toBe('failed');
+  if (catalog.state !== 'failed') throw new Error('expected failed');
+  expect(catalog.reason).toContain('login rejected (401)');
+  expect(catalog.reason).not.toContain('sk-revoked');
+  expect(server.processes[0]?.methods).not.toContain('model/list');
 });

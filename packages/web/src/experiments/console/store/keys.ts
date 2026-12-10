@@ -69,5 +69,10 @@ export const K = {
   githubConnection: 'github-connection' as const,
   providerConnections: 'provider-connections' as const,
   userAiPrefs: 'user-ai-prefs' as const,
-  providerModels: (id: string, scope: string): string => `provider-models:${id}:${scope}`,
+  /**
+   * A provider's model listing for a Settings scope; under `provider-connections`, so
+   * connecting or removing a credential refetches the listings it can change.
+   */
+  providerModels: (id: string, scope: string): string =>
+    `provider-connections:models:${id}:${scope}`,
 } as const;

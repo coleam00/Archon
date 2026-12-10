@@ -11,6 +11,7 @@ import {
 } from '@archon/paths/credential-redaction';
 import {
   consumesStoredCredential,
+  providerModelCatalogSchema,
   withUserCredentials,
   type IAgentProvider,
   type ProviderModelCatalog,
@@ -51,43 +52,24 @@ export async function listProviderModels(
   const { providerId, scope, signal } = request;
   const env = installEnv();
   let delivery: CredentialDelivery | undefined;
+  const redact = (text: string): string =>
+    redactCredentialValues(text, [
+      ...(delivery?.protectedValues ?? []),
+      ...collectCredentialValues(env),
+    ]);
   try {
-    const assistantConfig = (await loadConfig(undefined, { readOnly: true })).assistants[
-      providerId
-    ];
-    const provider = getAgentProvider(providerId);
-    const listing: Parameters<IAgentProvider['listModels']>[0] = {
-      scope,
-      assistantConfig,
-      env,
-      signal,
-    };
-    let catalog: ProviderModelCatalog;
-    if (request.scope === 'install') {
-      catalog = await provider.listModels(listing);
-    } else {
-      const spec = getRegistration(providerId).credentials;
-      const records = await resolveUserProviderCredentials(request.userId, (vendor, kind) =>
-        consumesStoredCredential(spec, vendor, kind)
-      );
-      const usable = [];
-      for (const { provider: vendorId, stored } of records) {
-        // `not_connected` here means the row was deleted after the listing.
-        if (stored.state === 'not_connected') continue;
-        if (stored.state !== 'usable') return { state: 'failed', reason: stored.evidence };
-        usable.push({ provider: vendorId, cred: stored.credential });
-      }
-      // Listing never refreshes a grant, so it takes no rotation callback.
-      if (usable.length === 0) return { state: 'not_connected' };
-      delivery = deliverUserCredentials(usable, [providerId]);
-      catalog = await provider.listModels(
-        withUserCredentials(listing, delivery.providers[providerId])
-      );
-    }
-    // The provider's reason is already redacted; it is the response, not the log.
-    if (catalog.state === 'failed')
-      getLog().warn({ provider: providerId, scope }, 'providers.model_list_failed');
-    return catalog;
+    const catalog = await listFor(request, env, delivered => {
+      delivery = delivered;
+    });
+    // An in-process provider's answer is checked here, as the plugin wire checks a plugin's.
+    const parsed = providerModelCatalogSchema.safeParse(catalog);
+    if (!parsed.success)
+      throw new Error(`the provider answered an invalid model list: ${parsed.error.message}`);
+    if (parsed.data.state !== 'failed') return parsed.data;
+    // A plugin's reason is its own text: it is masked here before it is logged or answered.
+    const reason = redact(parsed.data.reason);
+    getLog().warn({ provider: providerId, scope, reason }, 'providers.model_list_failed');
+    return { state: 'failed', reason };
   } catch (error) {
     const aborted = signal.aborted;
     getLog().warn(
@@ -95,10 +77,7 @@ export async function listProviderModels(
         provider: providerId,
         scope,
         aborted,
-        message: redactCredentialValues(error instanceof Error ? error.message : String(error), [
-          ...(delivery?.protectedValues ?? []),
-          ...collectCredentialValues(env),
-        ]),
+        message: redact(error instanceof Error ? error.message : String(error)),
       },
       'providers.model_list_failed'
     );
@@ -109,4 +88,38 @@ export async function listProviderModels(
         : 'the model lookup failed unexpectedly',
     };
   }
+}
+
+/** The provider's answer for the request's scope; `onDelivery` sees the user's delivery. */
+async function listFor(
+  request: ProviderModelsRequest,
+  env: Record<string, string>,
+  onDelivery: (delivery: CredentialDelivery) => void
+): Promise<ProviderModelCatalog> {
+  const { providerId, scope, signal } = request;
+  const assistantConfig = (await loadConfig(undefined, { readOnly: true })).assistants[providerId];
+  const provider = getAgentProvider(providerId);
+  const listing: Parameters<IAgentProvider['listModels']>[0] = {
+    scope,
+    assistantConfig,
+    env,
+    signal,
+  };
+  if (request.scope === 'install') return provider.listModels(listing);
+  const spec = getRegistration(providerId).credentials;
+  const records = await resolveUserProviderCredentials(request.userId, (vendor, kind) =>
+    consumesStoredCredential(spec, vendor, kind)
+  );
+  const usable = [];
+  for (const { provider: vendorId, stored } of records) {
+    // `not_connected` here means the row was deleted after the listing.
+    if (stored.state === 'not_connected') continue;
+    if (stored.state !== 'usable') return { state: 'failed', reason: stored.evidence };
+    usable.push({ provider: vendorId, cred: stored.credential });
+  }
+  if (usable.length === 0) return { state: 'not_connected' };
+  // Listing never refreshes a grant, so it takes no rotation callback.
+  const delivery = deliverUserCredentials(usable, [providerId]);
+  onDelivery(delivery);
+  return provider.listModels(withUserCredentials(listing, delivery.providers[providerId]));
 }

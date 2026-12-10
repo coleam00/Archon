@@ -475,6 +475,12 @@ describe('GET /api/providers/{id}/models', () => {
     expect(mockListProviderModels).not.toHaveBeenCalled();
   });
 
+  test('the retired unscoped Pi route answers no catalog', async () => {
+    const res = await app.request('/api/providers/pi/models');
+    expect(res.status).not.toBe(200);
+    expect(mockListProviderModels).not.toHaveBeenCalled();
+  });
+
   test('OpenAPI publishes the route with the discriminated catalog, and no Pi-only route', async () => {
     const doc = (await (await app.request('/api/openapi.json')).json()) as {
       paths: Record<string, unknown>;

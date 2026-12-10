@@ -152,6 +152,7 @@ export type MockModelRuntime = Pick<
   ModelRuntime,
   | 'checkAuth'
   | 'getAvailable'
+  | 'getError'
   | 'getModels'
   | 'setRuntimeApiKey'
   | 'getAuth'
@@ -202,6 +203,9 @@ export const mockStreamSimple = mock<ModelRuntime['streamSimple']>(noBackend);
 /** The catalog every mock runtime reports; `getAvailable` keeps the models with auth. */
 export const mockCatalog = mock((): Model<Api>[] => [createMockModel('google', 'gemini-2.5-pro')]);
 
+/** What every mock runtime's `getError` reports: Pi's record of a catalog it could not load. */
+export const mockCatalogError = mock((): string | undefined => undefined);
+
 export const mockModelRuntimeCreate = mock(
   async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
@@ -210,6 +214,7 @@ export const mockModelRuntimeCreate = mock(
       const auth = await Promise.all(models.map(model => mockCheckAuth(model.provider)));
       return models.filter((_model, index) => auth[index] !== undefined);
     },
+    getError: () => mockCatalogError(),
     getModels: () => mockCatalog(),
     setRuntimeApiKey: mockSetRuntimeApiKey,
     getAuth: mockGetAuth,

@@ -53,7 +53,11 @@ let answer: (request: ListRequest) => Promise<ProviderModelCatalog>;
 // Claude reads a delivered credential as env, Pi as request data: their real registrations
 // decide which rows each consumes and how they arrive.
 registerInProcessProviders();
-const real = { claude: getRegistration('claude'), pi: getRegistration('pi') };
+const real = {
+  claude: getRegistration('claude'),
+  codex: getRegistration('codex'),
+  pi: getRegistration('pi'),
+};
 clearRegistry();
 for (const registration of Object.values(real))
   registerProvider({
@@ -80,19 +84,41 @@ beforeEach(async () => {
   answer = async () => MODELS;
   await db.query('DELETE FROM remote_agent_user_provider_keys', []);
 });
-const list = (providerId: string, scope: 'install' | 'user') =>
+const list = (
+  providerId: string,
+  scope: 'install' | 'user',
+  signal = new AbortController().signal
+) =>
   listProviderModels(
     scope === 'install'
-      ? { providerId, scope, signal: new AbortController().signal }
-      : { providerId, scope, userId: 'u-1', signal: new AbortController().signal }
+      ? { providerId, scope, signal }
+      : { providerId, scope, userId: 'u-1', signal }
   );
+/** Sets env keys for one call, restoring what the process had. */
+async function withEnv<T>(values: Record<string, string>, run: () => Promise<T>): Promise<T> {
+  const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
 const connect = (provider: string, apiKey: string) =>
   keys.saveUserProviderKey({ userId: 'u-1', provider, kind: 'api_key', apiKey });
 
-test('the install scope reaches the provider with its config and no user delivery', async () => {
+test("the install scope reaches the provider with its config, the server env and the caller's signal, and no user delivery", async () => {
   await connect('anthropic', 'sk-user-anthropic');
-  expect(await list('claude', 'install')).toEqual(MODELS);
+  const signal = new AbortController().signal;
+  expect(
+    await withEnv({ MODELS_TEST_ENV: 'present' }, () => list('claude', 'install', signal))
+  ).toEqual(MODELS);
   expect(requests[0]).toMatchObject({ scope: 'install', assistantConfig: { model: 'sonnet' } });
+  expect(requests[0]?.env.MODELS_TEST_ENV).toBe('present');
+  expect(requests[0]?.signal).toBe(signal);
   expect(requests[0]?.userCredentialEnvKeys).toBeUndefined();
   expect(requests[0]?.userCredentials).toBeUndefined();
 });
@@ -144,4 +170,36 @@ test('a provider that throws is failed, and neither the answer nor the log carri
   expect(logged).toHaveLength(1);
   expect(Bun.inspect(logged)).toContain('backend refused');
   expect(Bun.inspect(logged)).not.toContain('sk-user-anthropic-secret');
+});
+
+test("a user's Codex credential is the identity Codex lists with, over the install key", async () => {
+  await connect('openai', 'sk-user-openai');
+  expect(
+    await withEnv({ CODEX_API_KEY: 'sk-install-openai' }, () => list('codex', 'user'))
+  ).toEqual(MODELS);
+  expect(requests[0]).toMatchObject({
+    scope: 'user',
+    userCredentialEnvKeys: ['CODEX_API_KEY'],
+    env: expect.objectContaining({ CODEX_API_KEY: 'sk-user-openai' }),
+  });
+});
+
+test("a provider's failed answer is logged and answered with its reason, redacted", async () => {
+  await connect('anthropic', 'sk-user-anthropic-secret');
+  answer = async () => ({ state: 'failed', reason: 'backend 503 for sk-user-anthropic-secret' });
+  expect(await list('claude', 'user')).toEqual({
+    state: 'failed',
+    reason: 'backend 503 for [REDACTED]',
+  });
+  expect(Bun.inspect(logged)).toContain('backend 503');
+  expect(Bun.inspect(logged)).not.toContain('sk-user-anthropic-secret');
+});
+
+test("a provider's answer outside the shared schema is failed, not passed on", async () => {
+  answer = async () => ({ state: 'failed', reason: '' });
+  expect(await list('claude', 'install')).toEqual({
+    state: 'failed',
+    reason: 'the model lookup failed unexpectedly',
+  });
+  expect(Bun.inspect(logged)).toContain('invalid model list');
 });
