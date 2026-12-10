@@ -10,6 +10,6 @@ import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
 import { registerRunAttentionRoutes } from '../routes/api.run-attention';
 
 const app = new OpenAPIHono();
-registerRunAttentionRoutes(app, createSqlWorkflowOperations());
+registerRunAttentionRoutes(app, createSqlWorkflowOperations(), true);
 const body = (await (await app.request('/api/runs/attention')).json()) as { items: unknown[] };
 console.log(JSON.stringify(body.items));

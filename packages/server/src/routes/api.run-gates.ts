@@ -143,22 +143,26 @@ const answerWorkflowRunRoute = createRoute({
 
 /**
  * What happens after a gate answer is recorded. The routes never resume the run:
- * an answered pause that `continuablePause` admits is a due continuation, which the
- * server's continuation scheduler (or `workflow wake`) continues on the platform that
- * started the run. Anything else needs a manual resume.
+ * an answered pause that `continuablePause` admits is a due continuation, which this
+ * server's continuation scheduler continues when it wakes, and another waker otherwise.
+ * A server started with `--no-wake` cannot tell whether another waker runs, so it says
+ * which one to start. Anything else needs a manual resume.
  */
-function continuationNotice(run: WorkflowRun): string {
-  return answeredRunNotice(run.id, continuablePause(run) !== undefined);
+function continuationNotice(run: WorkflowRun, wakes: boolean): string {
+  return answeredRunNotice(run.id, continuablePause(run) !== undefined, wakes);
 }
 
 /**
- * What an answered run does next, for a reply: it continues on its own, or the operator
- * resumes it from the CLI (a container run, which no server host can restart).
+ * What an answered run does next, for a reply. A run no host continues (a container run,
+ * which no server can restart) is resumed from the CLI. A continuable one continues on
+ * its own when this server wakes, and otherwise names the waker to start.
  */
-export function answeredRunNotice(runId: string, continues: boolean): string {
-  return continues
+export function answeredRunNotice(runId: string, continues: boolean, wakes: boolean): string {
+  if (!continues) return `Run \`archon workflow resume ${runId}\` from the CLI to continue it.`;
+  return wakes
     ? 'The run continues on its own.'
-    : `Run \`archon workflow resume ${runId}\` from the CLI to continue it.`;
+    : 'This server continues no runs (it runs with --no-wake). ' +
+        '`archon workflow wake`, `archon workflow wake --watch` or the installed wake job continues it.';
 }
 
 /**
@@ -277,7 +281,9 @@ export function registerRunGateRoutes(
     | 'rejectWorkflow'
     | 'respondToWorkflow'
     | 'answerWorkflow'
-  >
+  >,
+  /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
+  wakes: boolean
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
   const {
@@ -332,7 +338,7 @@ export function registerRunGateRoutes(
 
       return c.json({
         success: true,
-        message: `Workflow approved: ${run.workflow_name}. ${continuationNotice(run)}`,
+        message: `Workflow approved: ${run.workflow_name}. ${continuationNotice(run, wakes)}`,
       });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
@@ -386,8 +392,8 @@ export function registerRunGateRoutes(
       return c.json({
         success: true,
         message: result.newMode
-          ? `Workflow rejected: ${run.workflow_name}. ${continuationNotice(run)}`
-          : `Workflow rejected: ${run.workflow_name}. The on-reject prompt runs when the run continues. ${continuationNotice(run)}`,
+          ? `Workflow rejected: ${run.workflow_name}. ${continuationNotice(run, wakes)}`
+          : `Workflow rejected: ${run.workflow_name}. The on-reject prompt runs when the run continues. ${continuationNotice(run, wakes)}`,
       });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
@@ -440,7 +446,7 @@ export function registerRunGateRoutes(
 
       return c.json({
         success: true,
-        message: `Workflow responded '${decision}': ${run.workflow_name}. ${continuationNotice(run)}`,
+        message: `Workflow responded '${decision}': ${run.workflow_name}. ${continuationNotice(run, wakes)}`,
       });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
@@ -485,7 +491,7 @@ export function registerRunGateRoutes(
       await answerWorkflow(runId, request, actor, origin);
       return c.json({
         success: true,
-        message: `Workflow answered: ${run.workflow_name}. ${continuationNotice(run)}`,
+        message: `Workflow answered: ${run.workflow_name}. ${continuationNotice(run, wakes)}`,
       });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);

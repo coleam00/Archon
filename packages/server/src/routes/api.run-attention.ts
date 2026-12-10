@@ -328,7 +328,11 @@ function settlement(result: Parameters<typeof settledWithNothingStarted>[0]): {
 }
 
 /** The HTTP reply to an answer by ref. */
-function answerReply(ref: string, result: AttentionItemAnswerResult): AttentionItemReply {
+function answerReply(
+  ref: string,
+  result: AttentionItemAnswerResult,
+  wakes: boolean
+): AttentionItemReply {
   const base = { ref, action: 'answer' as const };
   switch (result.kind) {
     case 'ask_answered':
@@ -345,7 +349,7 @@ function answerReply(ref: string, result: AttentionItemAnswerResult): AttentionI
           cancelled: result.cancelled,
           ...(result.cancelled
             ? {}
-            : { message: answeredRunNotice(result.item.run.id, result.continues) }),
+            : { message: answeredRunNotice(result.item.run.id, result.continues, wakes) }),
         },
       };
     case 'unknown':
@@ -379,7 +383,9 @@ export function registerRunAttentionRoutes(
   operations: Pick<
     WorkflowOperations,
     'assertRunActionAllowed' | 'labelAttentionWait' | 'answerWorkflow' | 'respondToWorkflow'
-  >
+  >,
+  /** Whether this server's continuation scheduler wakes due runs (false under `--no-wake`). */
+  wakes: boolean
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
   const { assertRunActionAllowed, labelAttentionWait } = operations;
@@ -461,7 +467,8 @@ export function registerRunAttentionRoutes(
           : { choose: body.choose ?? [], ...text };
       const reply = answerReply(
         body.ref,
-        await answerAttentionItem(answerDeps, body.ref, answer, actor, 'api')
+        await answerAttentionItem(answerDeps, body.ref, answer, actor, 'api'),
+        wakes
       );
       return 'body' in reply ? c.json(reply.body, 200) : apiError(c, reply.status, reply.error);
     } catch (error) {

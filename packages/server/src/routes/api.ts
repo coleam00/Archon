@@ -101,8 +101,13 @@ export function registerApiRoutes(
   },
   registration: Pick<CloneOptions, 'githubAppAuth'> = {},
   commit?: AppCommit,
-  observing: readonly ObservingSource[] = []
+  host: {
+    observing?: readonly ObservingSource[];
+    /** Whether this server wakes due continuations (false under `archon serve --no-wake`). */
+    wakes?: boolean;
+  } = {}
 ): ApiRoutes {
+  const { observing = [], wakes = true } = host;
   const operations = createSqlWorkflowOperations();
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
@@ -157,7 +162,7 @@ export function registerApiRoutes(
 
   registerWorkflowListRoute(app);
   registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
-  registerRunAttentionRoutes(app, operations);
+  registerRunAttentionRoutes(app, operations, wakes);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
   registerAttentionStreamRoute(app, (listener, options) =>
@@ -166,7 +171,7 @@ export function registerApiRoutes(
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
   registerRunControlRoutes(app, { operations, webAdapter });
-  registerRunGateRoutes(app, operations);
+  registerRunGateRoutes(app, operations, wakes);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
   registerMetricsRoute(app, createWorkflowStore());

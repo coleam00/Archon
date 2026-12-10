@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { execFileAsync, getDefaultRemote, isWorktreePath, toRepoPath } from '@archon/git';
 import { createLogger, getProjectSourcePath, parseOwnerRepo } from '@archon/paths';
 import { loadRepoConfig } from '../config/config-loader';
+import { quoteCommandArg } from '../utils/command-args';
 import type { Codebase } from '../schemas/codebase';
 import {
   remoteIdentity,
@@ -292,6 +293,21 @@ async function remoteIdentityOwner<T extends RemoteOwnerCandidate>(
     );
   }
   return owners[0] ?? null;
+}
+
+/** The refusal of a checkout whose remote `owner` already holds, with the way out. */
+export function remoteOwnedError(
+  owner: Codebase,
+  registeredPath: string
+): ProjectRegistrationError {
+  return new ProjectRegistrationError(
+    `Project "${owner.name}" is already registered at ${owner.default_cwd}, ` +
+      `a different clone of the same remote than ${registeredPath}. Two clones of one remote ` +
+      'cannot be separate projects: use worktrees for parallel checkouts (`git worktree add` ' +
+      `from ${owner.default_cwd}, or run workflows with --branch). If this checkout ` +
+      `replaces the registered one, run /update-project ${quoteCommandArg(owner.name)} ` +
+      quoteCommandArg(registeredPath)
+  );
 }
 
 export async function assertProjectRegistrationAvailable(

@@ -65,6 +65,7 @@ export const cliArgOptions: CliArgOptions = {
   after: { type: 'string' },
   port: { type: 'string' },
   'download-only': { type: 'boolean' },
+  'no-wake': { type: 'boolean' },
   scope: { type: 'string' },
   node: { type: 'string' },
   yes: { type: 'boolean' },
