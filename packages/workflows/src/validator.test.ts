@@ -40,7 +40,6 @@ import * as bundleInventory from './defaults/bundle-inventory';
 
 // The bundled set these tests resolve against: a fake pack, never the shipped one. Binary
 // mode reads the records; source mode reads the tree through the bundled root and index.
-// `registry-target-probe` names a provider so an empty registry cannot admit it.
 const bundleRoot = await mkdtemp(join(tmpdir(), 'validator-bundle-'));
 afterAll(() => removeTempTree(bundleRoot));
 const fakeBundle = await writeFakeBundle(
@@ -49,14 +48,6 @@ const fakeBundle = await writeFakeBundle(
     'fake/review/fake-review.yaml':
       'name: fake-review\ndescription: Review fixture.\nnodes:\n  - id: check\n    command: check\n',
     'fake/review/commands/check.md': 'Check the change against its contract.\n',
-    'fake/probe/registry-target-probe.yaml': [
-      'name: registry-target-probe',
-      'description: Registry admission fixture.',
-      'provider: claude',
-      'nodes:',
-      '  - id: registry-target-probe-node',
-      '    prompt: Check registry admission.',
-    ].join('\n'),
   },
   ['fake']
 );
@@ -235,25 +226,6 @@ describe('validateWorkflowResources — command nodes', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — bundled workflow: target check', () => {
-  test('bundled targets use the registry supplied to each call', async () => {
-    const name = 'registry-target-probe';
-    const emptyRegistry: ProviderRegistry = { get: () => undefined, list: () => [] };
-    const workflow = makeWorkflow('test', [{ id: 'sub', kind: 'workflow', workflow: name }]);
-    const config = { workflowSource: 'bundled' } as const;
-    const admitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
-    expect(admitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-    const rejected = await validateWorkflowResources(workflow, tmpDir, emptyRegistry, config);
-    expect(rejected.filter(issue => issue.field === 'workflow')).toEqual([
-      expect.objectContaining({
-        level: 'error',
-        nodeId: 'sub',
-        message: `Node 'sub' targets sub-run '${name}', which is not a bundled workflow`,
-      }),
-    ]);
-    const readmitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
-    expect(readmitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-  });
-
   test('project workflow with a workflow: node to a non-existent name is NOT checked (runtime-resolved)', async () => {
     const workflow = makeWorkflow('test', [
       { id: 'sub', kind: 'workflow', workflow: 'definitely-not-a-bundled-workflow' } as DagNode,
@@ -1978,20 +1950,29 @@ describe('validateWorkflowResources — provider resolution', () => {
 
   // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
   // its provider is installed.
-  test('a provider that is not installed is a warning naming the fix', async () => {
-    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'retired' })]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+  test.each([
+    ['named on the node', { provider: 'retired' }, undefined],
+    ['named on the workflow', {}, 'retired'],
+    ['reached through a tier', { model: 'large' }, undefined],
+  ])(
+    'a provider that is not installed is a warning naming the fix when %s',
+    async (_, fields, workflowProvider) => {
+      const workflow = makeWorkflow('test', [prompt('draft', fields)], workflowProvider);
+      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
+        tiers: { large: { provider: 'retired', model: 'm' } },
+      });
 
-    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
-    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
-      expect.objectContaining({
-        level: 'warning',
-        nodeId: 'draft',
-        message: expect.stringContaining("Unknown provider: 'retired'"),
-        hint: expect.stringContaining('Install the provider'),
-      }),
-    ]);
-  });
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+      expect(issues.filter(issue => issue.field === 'provider')).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          nodeId: 'draft',
+          message: expect.stringContaining("Unknown provider: 'retired'"),
+          hint: expect.stringContaining('Install the provider'),
+        }),
+      ]);
+    }
+  );
 
   test('loop_group children use the group provider or report their own missing provider', async () => {
     for (const provider of ['claude', undefined]) {

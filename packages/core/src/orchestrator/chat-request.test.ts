@@ -18,7 +18,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockSendQuery,
   mockStoredProviderCredentials,
   operator,
@@ -99,10 +98,8 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     ]);
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
-    // generateAndSetTitle(convId, msg, provider, cwd, sessionId?, assistantConfig?, titleOptions)
-    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[6] as
-      | { env?: Record<string, string>; protectedEnvKeys?: readonly string[] }
-      | undefined;
+    // generateAndSetTitle(convId, msg, provider, cwd, workflowName, titleOptions)
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5];
     expect(titleOptions?.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
   });
@@ -267,7 +264,6 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockRequireUserAiPrefs.mockClear();
     mockRequireUserAiPrefs.mockImplementation(async () => ({}));
     mockSendQuery.mockClear();
-    mockParseCommand.mockReturnValue({ command: '', args: [] });
   });
 
   test("per-user default provider wins over the conversation's stored assistant (#2241 chain)", async () => {

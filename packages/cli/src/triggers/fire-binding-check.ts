@@ -25,6 +25,7 @@ import {
   type InstalledSchedule,
   type NativeScheduleOptions,
 } from './native-schedule';
+import { timerConfigPath } from './timer-job';
 
 /** A parsed trigger file `trigger fire` accepts; throws naming what is wrong. */
 export function fireConfig(json: unknown): TriggerConfig {
@@ -86,24 +87,6 @@ async function readDirectoryBindings(): Promise<FireBindingFile[]> {
     files.push({ file: resolve(file), timer: null, ...readFireConfig(json) });
   }
   return files;
-}
-
-/** The config path a timer's `trigger fire` job names, whatever flag `schedule install` wrote it with. */
-function timerConfigPath(programArguments: readonly string[]): string | undefined {
-  const fire = programArguments.findIndex(
-    (argument, index) => argument === 'trigger' && programArguments[index + 1] === 'fire'
-  );
-  if (fire === -1) return undefined;
-  // Timers written before the flag was renamed still carry `--config`; a job is read as it
-  // was written, so both spellings name the binding file here.
-  const flag = [
-    programArguments.indexOf('--binding', fire + 2),
-    programArguments.indexOf('--config', fire + 2),
-  ]
-    .filter(index => index !== -1)
-    .sort((left, right) => left - right)[0];
-  const path = flag === undefined ? undefined : programArguments[flag + 1];
-  return path === undefined ? undefined : resolve(path);
 }
 
 /** Why every tick of a timer fails when its config file cannot be read as a binding. */
