@@ -85,7 +85,7 @@ test('click opens the run with no console tab, or navigates and focuses an exist
   expect(closed.openWindow).toHaveBeenCalledWith('https://archon.example/runs/run-1');
   const openedUrl = closed.openWindow.mock.calls[0]?.[0];
   if (!openedUrl) throw new Error('The notification did not open a window');
-  expect(legacyDestination(new URL(openedUrl).pathname, '')).toBe('/console/r/run-1');
+  expect(legacyDestination(new URL(openedUrl).pathname)).toBe('/console/r/run-1');
   const focus = mock(async () => {});
   const navigate = mock(async (_url: string) => ({ focus }));
   const open = worker([{ url: 'https://archon.example/settings', controlled: true, navigate }]);
