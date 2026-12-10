@@ -8,6 +8,8 @@ import {
   mockCatalog,
   runtimeOverrides,
   mockCatalogError,
+  mockRefreshErrors,
+  mockStoredCredentialAccepted,
   createMockModel,
   mockSessionList,
   mockDefineTool,
@@ -332,7 +334,6 @@ describe('PiProvider contract', () => {
   test('Pi user listing offers only what Pi accepts for the delivered backends, with their thinking levels', async () => {
     // Pi counts the host's own Gemini key as available; it must not reach the user's list.
     runtimeOverrides.google = 'host-backend-secret';
-    runtimeOverrides.openai = 'sk-user-key';
     const catalog = await withCatalog(
       [
         createMockModel('google', 'gemini-2.5-pro'),
@@ -356,11 +357,42 @@ describe('PiProvider contract', () => {
         },
       ],
     });
-    // The runtime reads the delivered credentials, never the host's auth.json.
-    expect(mockModelRuntimeCreate.mock.calls.at(-1)?.[0]?.credentials).toBeDefined();
+    // OpenAI is available only through the delivered key in the runtime's credential store,
+    // and the install's saved catalog is replaced by an in-memory one.
+    const options = mockModelRuntimeCreate.mock.calls.at(-1)?.[0];
+    expect(await options?.credentials?.read('openai')).toEqual({
+      type: 'api_key',
+      key: 'sk-user-key',
+    });
+    expect(options?.modelsStore).toBeDefined();
+  });
+
+  test('a Pi saved catalog that did not load is failed with its reason', async () => {
+    mockRefreshErrors.mockImplementationOnce(
+      () =>
+        new Map([
+          ['openrouter', new Error('Invalid model catalog for provider "openrouter"')],
+          ['groq', new Error('JSON Parse error')],
+          ['google', new Error('JSON Parse error')],
+        ])
+    );
+    expect(
+      await createProvider().listModels({
+        scope: 'install',
+        env: {},
+        signal: new AbortController().signal,
+      })
+    ).toEqual({
+      state: 'failed',
+      reason:
+        'Pi could not load its saved model catalog: openrouter: Invalid model catalog for provider "openrouter"; JSON Parse error (2 providers)',
+    });
+    // The install listing keeps Pi's file-backed saved catalog.
+    expect(mockModelRuntimeCreate.mock.calls.at(-1)?.[0]?.modelsStore).toBeUndefined();
   });
 
   test('a delivered credential Pi does not accept is failed, never an empty list', async () => {
+    mockStoredCredentialAccepted.mockImplementation(() => false);
     const catalog = await withCatalog([createMockModel('anthropic', 'claude-opus')], () =>
       createProvider().listModels({
         scope: 'user',
@@ -368,7 +400,7 @@ describe('PiProvider contract', () => {
         userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: 'sk-rejected-key' }],
         signal: new AbortController().signal,
       })
-    );
+    ).finally(() => mockStoredCredentialAccepted.mockImplementation(() => true));
     expect(catalog).toEqual({
       state: 'failed',
       reason: 'Pi does not accept the connected credential for anthropic.',

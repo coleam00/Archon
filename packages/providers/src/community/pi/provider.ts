@@ -93,14 +93,47 @@ export class PiProvider implements IAgentProvider {
       ensurePiPackageDirShim();
       const oauthFlowsReady = ensurePiOAuthFlowsRegistered();
       const piCodingAgent = await import('@earendil-works/pi-coding-agent');
-      const { getSupportedThinkingLevels } = await import('@earendil-works/pi-ai');
+      const { getSupportedThinkingLevels, InMemoryModelsStore } = await import(
+        '@earendil-works/pi-ai'
+      );
       await oauthFlowsReady;
       const { runtime, release } = await createRequestModelRuntime(
-        options => piCodingAgent.ModelRuntime.create({ ...options, signal }),
+        options =>
+          piCodingAgent.ModelRuntime.create({
+            ...options,
+            signal,
+            // Refreshed below, where its catalog errors are read.
+            refreshOnCreate: false,
+            // The install's saved catalog is narrowed to the install's own accounts (Pi
+            // personalizes OpenRouter's to the key that fetched it), so a personal listing
+            // reads only Pi's bundled catalog.
+            ...(delivered ? { modelsStore: new InMemoryModelsStore() } : {}),
+          }),
         delivered ? deliveredCredentialStore(delivered.entries) : undefined,
         undefined
       );
       try {
+        // Offline: listing restores the saved catalog and fetches nothing. A saved catalog
+        // Pi cannot read is reported here and nowhere else.
+        const { errors } = await runtime.refresh({ allowNetwork: false, signal });
+        if (errors.size > 0) {
+          // An unreadable models-store.json fails every backend with the same message.
+          const backendsByMessage = new Map<string, string[]>();
+          for (const [backend, error] of errors)
+            backendsByMessage.set(error.message, [
+              ...(backendsByMessage.get(error.message) ?? []),
+              backend,
+            ]);
+          throw new Error(
+            `Pi could not load its saved model catalog: ${[...backendsByMessage]
+              .map(([message, backends]) =>
+                backends.length === 1
+                  ? `${backends[0]}: ${message}`
+                  : `${message} (${backends.length} providers)`
+              )
+              .join('; ')}`
+          );
+        }
         // A turn's env key overrides Pi's stored login; the install listing sees the same
         // keys. A delivered credential is authoritative, so no env key overrides it.
         if (!delivered)
