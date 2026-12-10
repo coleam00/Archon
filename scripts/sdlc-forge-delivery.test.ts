@@ -23,6 +23,7 @@ import {
 } from '../.archon/scripts/__tests__/deliver-checks-harness';
 import { FAKE_HOST, initialState, type FakeGitHubState } from './fixtures/sdlc-fake-github';
 import { closeComments, type Closure, planClose } from '../.archon/workflows/sdlc/.shared/close';
+import { publishedReport } from '../.archon/workflows/sdlc/.shared/review-comment';
 
 const { runPackScript } = packScriptRunner();
 const trackTempRoot = trackTempRoots();
@@ -203,7 +204,7 @@ describe('delivery goes through plugin operations', () => {
     expect(state.comments).toEqual([
       {
         id: 900,
-        body: `${MARKER}\nReviewed commit: \`${HEAD_SHA}\`\nVerdict: ready\nContract: complete\n\n${ROUND_TWO}`,
+        body: `${MARKER}\nReviewed commit: \`${HEAD_SHA}\`\nVerdict: ready\nContract: complete\n\n${publishedReport(ROUND_TWO, [])}`,
       },
     ]);
     const writes = state.calls.filter(call => !call.startsWith('GET '));
@@ -278,6 +279,8 @@ function throughForge(host: { argv: string[] }, body: () => void): void {
   const saved = { ...process.env };
   Object.assign(process.env, {
     ARCHON_CLI_COMMAND: JSON.stringify(host.argv),
+    // The comment writer refuses a body naming the run's artifacts directory, so it reads one.
+    ARTIFACTS_DIR: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-artifacts-'))),
   });
   try {
     body();

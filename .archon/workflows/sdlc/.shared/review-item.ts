@@ -41,7 +41,27 @@ export interface Finding {
   readonly round: number;
   /** The action this blocker alone needs; synthesis writes it on blocking records. */
   readonly action?: (typeof FINDING_VALUES.action)[number];
+  /**
+   * Where the finding is, as repository-relative `path:line` locations; synthesis writes
+   * it on blocking records. A blocker verification demotes as pre-existing becomes a
+   * public discovery citing these, never the verifiers' prose.
+   */
+  readonly evidence?: readonly string[];
   readonly verify?: FindingVerify;
+}
+
+/**
+ * A repository-relative `path:line` (or `path:line-line`): the only citation a discovery
+ * may carry onto the pull request. An absolute path, a `~` path or anything naming a
+ * variable such as `$ARTIFACTS_DIR` is a host location no reader can open, and one in
+ * the checkout would only be refused at publication, after the verdict settled. Refuses
+ * the first evidence entry that is not one, naming its owner.
+ */
+export function requireRepositoryLocations(owner: string, evidence: readonly string[]): void {
+  const wrong = evidence.find(location => !/^(?![\\/~]|[A-Za-z]:)[^\s$]+:\d+(?:-\d+)?$/.test(location));
+  if (wrong !== undefined) {
+    throw new Error(`${owner} cites "${wrong}", which is not a repository-relative path:line`);
+  }
 }
 
 const texts = (value: unknown, ...keys: string[]): value is Record<string, unknown> =>
@@ -64,6 +84,8 @@ export function readFindingsFile(file: string): Finding[] {
     Array.isArray(record.sources) &&
     record.sources.every(source => typeof source === 'string') &&
     (record.action === undefined || FINDING_VALUES.action.some(value => value === record.action)) &&
+    (record.evidence === undefined ||
+      (Array.isArray(record.evidence) && record.evidence.every(location => typeof location === 'string'))) &&
     (record.verify === undefined ||
       (isObject(record.verify) &&
         typeof record.verify.against === 'number' &&
@@ -74,6 +96,7 @@ export function readFindingsFile(file: string): Finding[] {
   for (const finding of raw) {
     if (ids.has(finding.id)) throw new Error(`${file}: duplicate finding id ${finding.id}`);
     ids.add(finding.id);
+    requireRepositoryLocations(`${file}: finding ${finding.id}`, finding.evidence ?? []);
   }
   return raw;
 }
