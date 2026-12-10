@@ -938,6 +938,59 @@ test.each(['pr.ready', 'pr.draft'] as const)(
   }
 );
 
+describe('GitHub draft transition read-back', () => {
+  const cases = [
+    ['pr.draft', false],
+    ['pr.ready', true],
+  ] as const;
+
+  test.each(cases)(
+    '%s whose read-back lags the acknowledged write is applied once GitHub shows it',
+    async (op, startDraft) => {
+      const github = fakeGitHub({ pull: pull({ draft: startDraft }), staleReads: 2 });
+      const waits: number[] = [];
+      const response = await handleGithubOperation(
+        { operationId: 'draft-state', op, ref },
+        { token: 'token', fetch: github.fetch, sleep: async ms => void waits.push(ms) }
+      );
+      expect(response).toMatchObject({
+        ok: true,
+        result: {
+          op,
+          value: { outcome: 'applied', changed: true, pr: { is_draft: !startDraft } },
+        },
+      });
+      expect(waits).toHaveLength(2);
+      expect(github.calls.filter(call => call.method !== 'GET')).toHaveLength(1);
+    }
+  );
+
+  test.each(cases)(
+    '%s whose read-back never catches up is unverified after a bounded wait',
+    async (op, startDraft) => {
+      const github = fakeGitHub({ pull: pull({ draft: startDraft }), lose: true });
+      let waited = 0;
+      const response = await handleGithubOperation(
+        { operationId: 'draft-state', op, ref },
+        { token: 'token', fetch: github.fetch, sleep: async ms => void (waited += ms) }
+      );
+      expect(response).toMatchObject({
+        ok: false,
+        error: { kind: 'invalid_response' },
+        mutation: {
+          op,
+          outcome: 'verification_failed',
+          leaveBehind: 'the pull request draft state may have changed',
+          observed: { is_draft: startDraft },
+        },
+      });
+      expect(waited).toBeGreaterThan(0);
+      expect(waited).toBeLessThanOrEqual(15_000);
+      expect(github.calls.filter(call => call.method !== 'GET')).toHaveLength(1);
+    }
+  );
+});
+
 describe('GitHub draft conversion', () => {
   const request = { operationId: 'draft', op: 'pr.draft', ref } satisfies ForgeMutationRequest;
 
@@ -976,9 +1029,11 @@ describe('GitHub draft conversion', () => {
     ['closed read-back', 'verification_failed'],
   ] as const)('reports %s truthfully', async (mode, outcome) => {
     let posted = false;
+    const waits: number[] = [];
     const github = fakeGitHub({ pull: pull({ draft: false }), lose: mode === 'mismatch' });
     const response = await handleGithubOperation(request, {
       token: 'secret-token',
+      sleep: async ms => void waits.push(ms),
       fetch: async (input, init) => {
         if (init?.method === 'POST') {
           posted = true;
@@ -997,6 +1052,8 @@ describe('GitHub draft conversion', () => {
     expect(response).toMatchObject({ ok: false, mutation: { op: 'pr.draft', outcome } });
     expect(forgeResponseSchema.safeParse(response).success).toBe(true);
     expect(JSON.stringify(response)).not.toContain('secret-token');
+    // Only a pull request still open in its old draft state waits for the read-back to catch up.
+    expect(waits.length > 0).toBe(mode === 'mismatch');
   });
 });
 
