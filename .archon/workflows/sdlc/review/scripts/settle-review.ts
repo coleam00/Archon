@@ -39,7 +39,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { artifactsDir, emit, input, refuse } from 'archon:script';
 import { isObject } from '../../.shared/inputs.ts';
-import { FINDING_VALUES, type Finding, readFindings } from '../../.shared/review-item.ts';
+import { FINDING_VALUES, type Finding, readFindings, requireRepositoryLocations } from '../../.shared/review-item.ts';
 
 /** The verifier nodes' numbers; each writes review/verify-<n>.json. */
 const VOTERS = [1, 2, 3] as const;
@@ -108,6 +108,9 @@ try {
     contract_left: JSON.parse(input('contract_left')) as unknown,
   };
   const gaps = JSON.parse(input('coverage_gaps')) as unknown[];
+  // Discoveries are published: refuse an unreadable citation here, before the verdict
+  // settles, rather than at publication after it has.
+  for (const discovery of verdict.discoveries) requireRepositoryLocations(`discovery "${discovery.title}"`, discovery.evidence);
   // A Ready verdict ran no verifier and has nothing to settle.
   if (verdict.ready) {
     emit(verdict);

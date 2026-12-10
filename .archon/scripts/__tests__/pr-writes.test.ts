@@ -540,6 +540,44 @@ describe('publish-review keeps one canonical comment per pull request', () => {
     expect(body).not.toContain('None.');
   });
 
+  // A discovery's citation is checked where the verdict settles: an unreadable one
+  // refuses settle, so no settled verdict is left that publication would then refuse.
+  it.each([
+    ['a relative citation is published', 'src/a.ts:3', true],
+    ['an absolute citation refuses settle', '/home/someone/repo/src/a.ts:3', false],
+  ])('settle then publish: %s', (_label, citation, published) => {
+    const finding = { id: 'R1', severity: 'blocking', sources: ['code'], claim: 'R1 is wrong', status: 'open', round: 1, action: 'correct', evidence: [citation] };
+    const vote = { id: 'R1', real: true, belongs: false, reason: 'R1 is the same at the base' };
+    const settled = runPackScript('review/scripts/settle-review', {
+      inputs: {
+        INPUTS_READY: 'false',
+        INPUTS_ACTION: 'correct',
+        INPUTS_SUMMARY: 'stub',
+        INPUTS_REPORT_POINTER: JSON.stringify({ type: 'archon_artifact', run_id: 'run', path: 'review/report.md' }),
+        INPUTS_DISCOVERIES: '[]',
+        INPUTS_CONTRACT_LEFT: '[]',
+        INPUTS_COVERAGE_GAPS: '[]',
+      },
+      artifacts: {
+        'review/findings.json': JSON.stringify([finding]),
+        'review/report.md': REPORT,
+        'review/verify-1.json': JSON.stringify([vote]),
+        'review/verify-2.json': JSON.stringify([vote]),
+      },
+    });
+    if (!published) {
+      expect(settled.code).not.toBe(0);
+      expect(settled.stderr).toContain(citation);
+      return;
+    }
+    expect(settled.code).toBe(0);
+    const verdict = JSON.parse(settled.stdout) as { discoveries: unknown[] };
+    const result = publishReview({ inputs: { ...report, INPUTS_DISCOVERIES: JSON.stringify(verdict.discoveries) } });
+    expect(result.code).toBe(0);
+    expect(forgeCalls(result).filter(call => call.op === 'comment.upsert')).toHaveLength(1);
+    expect(result.comments[0]?.body).toContain(`  - ${citation}`);
+  });
+
   // A comment is public: a report citing a host path is refused before any write.
   // Each case runs in a checkout outside the artifacts tree, so one guard cannot
   // stand in for the other.
