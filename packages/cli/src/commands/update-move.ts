@@ -63,10 +63,17 @@ export interface Move {
   readonly changeStep: string;
   /** What the update changes, as a stop message names it: "The checkout". */
   readonly subject: string;
+  /**
+   * How an operator runs the CLI being updated, in the commands the report tells them to
+   * run: `archon` in a checkout, the quoted executable path of a release binary.
+   */
+  readonly archon: string;
   /** Local reads, no network: sets `report.from`, or refuses an install it cannot change. */
   inspect(): Promise<void>;
   /** Reads only: sets `report.target` and `report.targetRef`; equal to `from` means there. */
   resolve(): Promise<void>;
+  /** Reads only, once there is something to move: refuses what would stop the move itself. */
+  ready(): Promise<void>;
   /** Preflight's lines about the move. */
   describe(): string[];
   /** The dry run's steps: those before the hold, and those that change the code. */

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import {
@@ -20,7 +20,6 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { bunTarget, releaseAsset } from '@archon/paths/release-asset';
 import {
   forgeReceiptSchema,
   maintainedProviderPluginId,
@@ -38,7 +37,14 @@ import {
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
 import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
-import { updateInstall, type CommandResult, type UpdateDeps, type UpdateFlags } from './update';
+import {
+  updateFromCommandLine,
+  updateInstall,
+  type CommandResult,
+  type RunningArchon,
+  type UpdateDeps,
+  type UpdateFlags,
+} from './update';
 import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
 import { backupSqlite, readServices } from './update-deps';
 import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
@@ -473,12 +479,12 @@ describe('archon update on a source install', () => {
     expect(named.ok).toBe(true);
   });
 
-  it('refuses PostgreSQL without the backup confirmation before any network or write', async () => {
+  it('refuses PostgreSQL without the backup confirmation before any write', async () => {
     const { ran, calls, deps } = fakeInstall();
     deps.store = { kind: 'postgresql' };
     const refused = await update(deps);
     expect(refused.steps[0]?.summary).toContain('pg_dump');
-    expect(ran.some(command => /^git (ls-remote|fetch)/.test(command))).toBe(false);
+    // The target is read first, so an install already there is not asked for a backup.
     expect(writes(ran)).toEqual([]);
     expect(calls).not.toContain('openForWrites');
     const confirmed = fakeInstall();
@@ -590,8 +596,23 @@ describe('archon update on a source install', () => {
 describe('archon update on a quick-installer install', () => {
   const OLD = 'archon v0.19.0';
   const NEW = 'archon v0.20.0';
-  const ASSET = releaseAsset('archon', bunTarget());
+  const NEWER = 'archon v0.21.0';
+  // Named here rather than derived, so a wrong target or arch in the code under test misses.
+  const ASSETS: Record<string, string> = {
+    'darwin-arm64': 'archon-darwin-arm64',
+    'darwin-x64': 'archon-darwin-x64',
+    'linux-arm64': 'archon-linux-arm64',
+    'linux-x64': 'archon-linux-x64',
+    'win32-x64': 'archon-windows-x64.exe',
+  };
+  const ASSET = ASSETS[`${process.platform}-${process.arch}`] ?? 'no asset for this machine';
   const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+  const releaseFiles = (payload: string, listed = payload) => ({
+    [ASSET]: payload,
+    'checksums.txt': `${digest(listed)}  ${ASSET}\n`,
+  });
+  /** How the report tells an operator to run a path: quoted for sh, or PowerShell's `&`. */
+  const run = (path: string) => (process.platform === 'win32' ? `& '${path}'` : `'${path}'`);
 
   const receipt = (id: string, kind: 'provider' | 'forge', name: string) => ({
     schemaVersion: 1,
@@ -638,8 +659,8 @@ describe('archon update on a quick-installer install', () => {
   };
 
   interface Release {
-    /** The release's files: the asset and checksums.txt by default. */
-    files: Record<string, string>;
+    /** Each release's files by tag; each holds its own build. */
+    releases: Record<string, Record<string, string>>;
     latest: string;
     /** The exit code of the staged binary's `version`. */
     probe: number;
@@ -649,14 +670,14 @@ describe('archon update on a quick-installer install', () => {
 
   /**
    * A quick-installer install in a scratch directory: the executable is a real file the swap
-   * replaces, the release answers from `files`, and the engine is `fakeInstall`'s.
+   * replaces, the releases answer from `releases`, and the engine is `fakeInstall`'s.
    */
   function fakeRelease(overrides: Partial<Release> = {}, install: Partial<Install> = {}) {
     const dir = realpathSync(tempDir());
     const executable = join(dir, 'archon');
     writeFileSync(executable, OLD, { mode: 0o755 });
     const release: Release = {
-      files: { [ASSET]: NEW, 'checksums.txt': `${digest(NEW)}  ${ASSET}\n` },
+      releases: { 'v0.20.0': releaseFiles(NEW), 'v0.21.0': releaseFiles(NEWER) },
       latest: 'v0.20.0',
       probe: 0,
       failing: [],
@@ -673,8 +694,8 @@ describe('archon update on a quick-installer install', () => {
       repo: 'coleam00/Archon',
       tag,
       file: async name => {
-        fetched.push(name);
-        const text = release.files[name];
+        fetched.push(`${tag}/${name}`);
+        const text = release.releases[tag]?.[name];
         return text === undefined ? undefined : new TextEncoder().encode(text);
       },
     });
@@ -686,7 +707,7 @@ describe('archon update on a quick-installer install', () => {
     deps.exec = async (argv, cwd, env) => {
       const [program = '', ...args] = argv;
       if (program.startsWith(join(dir, '.archon-update-'))) {
-        // The staged file is only ever run once verified: it holds the new release's bytes.
+        // The staged file is only ever run once verified: it holds the release's bytes.
         probed.push(readFileSync(program, 'utf8'));
         return {
           code: release.probe,
@@ -701,7 +722,7 @@ describe('archon update on a quick-installer install', () => {
       if (release.failing.includes(command)) return { code: 1, stdout: '', stderr: 'failed' };
       return exec(['bun', 'cli', ...args], cwd, env);
     };
-    fake.code.changed = () => readFileSync(executable, 'utf8') === NEW;
+    fake.code.changed = () => readFileSync(executable, 'utf8') !== OLD;
     return { ...fake, dir, executable, fetched, probed, ran };
   }
 
@@ -729,7 +750,9 @@ describe('archon update on a quick-installer install', () => {
   };
 
   it('downloads and verifies the latest release, holds, swaps, updates the plugins, checks on the new binary and lifts', async () => {
-    const { install, dir, executable, probed, ran, cwds, deps } = fakeRelease();
+    const { install, dir, executable, fetched, probed, ran, cwds, deps } = fakeRelease({
+      latest: 'v0.21.0',
+    });
     const report = await update(deps, executable);
     expect(report.ok).toBe(true);
     expect(steps(report)).toEqual([
@@ -749,40 +772,46 @@ describe('archon update on a quick-installer install', () => {
     ]);
     expect(report).toMatchObject({
       from: '0.19.0',
-      target: '0.20.0',
-      targetRef: 'v0.20.0',
+      target: '0.21.0',
+      targetRef: 'v0.21.0',
       executable,
       previous: join(dir, 'archon.previous'),
     });
-    expect(probed).toEqual([NEW]);
+    expect(fetched).toEqual([`v0.21.0/${ASSET}`, 'v0.21.0/checksums.txt']);
+    expect(probed).toEqual([NEWER]);
     // The plugin commands and every check ran on the new binary, in the invoking directory.
     expect(ran).toEqual([
-      `${NEW}: archon provider add claude codex`,
-      `${NEW}: archon plugin update coleam00/Archon/plugins/forge-github@v0.20.0`,
-      `${NEW}: archon doctor`,
-      `${NEW}: archon trigger check --json`,
-      `${NEW}: archon validate workflows --workflow-source /packs/factory --json`,
+      `${NEWER}: archon provider add claude codex`,
+      `${NEWER}: archon plugin update coleam00/Archon/plugins/forge-github@v0.21.0`,
+      `${NEWER}: archon doctor`,
+      `${NEWER}: archon trigger check --json`,
+      `${NEWER}: archon validate workflows --workflow-source /packs/factory --json`,
     ]);
     expect(cwds['archon doctor']).toBe('/projects/site');
     expect(stepOf(report, 'preflight')?.summary).toContain(
       'plugins left as they are: acme/forge/plugins/forge-acme'
     );
-    expect(readFileSync(executable, 'utf8')).toBe(NEW);
+    expect(readFileSync(executable, 'utf8')).toBe(NEWER);
     expect(readFileSync(join(dir, 'archon.previous'), 'utf8')).toBe(OLD);
     expect(readdirSync(dir).sort()).toEqual(['archon', 'archon.previous']);
     expect(install.hold).toBeNull();
-    expect(report.message).toBe('Updated to v0.20.0.');
+    expect(report.message).toBe('Updated to v0.21.0.');
   });
 
-  it('moves to the release --ref names', async () => {
-    const { deps, executable } = fakeRelease({ latest: 'v0.21.0' });
+  it('moves to the release --ref names, not the latest', async () => {
+    const { executable, fetched, ran, deps } = fakeRelease({ latest: 'v0.21.0' });
     const report = await update(deps, executable, { ref: 'v0.20.0' });
     expect(report).toMatchObject({ ok: true, targetRef: 'v0.20.0', target: '0.20.0' });
+    expect(fetched).toEqual([`v0.20.0/${ASSET}`, 'v0.20.0/checksums.txt']);
+    expect(readFileSync(executable, 'utf8')).toBe(NEW);
+    expect(ran).toContain(
+      `${NEW}: archon plugin update coleam00/Archon/plugins/forge-github@v0.20.0`
+    );
   });
 
   it('changes nothing when a checksum does not match', async () => {
     const { calls, dir, executable, probed, deps } = fakeRelease({
-      files: { [ASSET]: NEW, 'checksums.txt': `${digest('another build')}  ${ASSET}\n` },
+      releases: { 'v0.20.0': releaseFiles(NEW, 'another build') },
     });
     const report = await update(deps, executable);
     expect(report.ok).toBe(false);
@@ -805,8 +834,10 @@ describe('archon update on a quick-installer install', () => {
     untouched(dir, executable);
   });
 
-  it('says it is already at the release and writes nothing', async () => {
+  it('says it is already at the release before asking for anything a move needs', async () => {
     const { calls, dir, executable, fetched, deps } = fakeRelease({ latest: 'v0.19.0' });
+    // PostgreSQL without --database-backed-up would refuse a move, not a release already there.
+    deps.store = { kind: 'postgresql' };
     const report = await update(deps, executable);
     expect(report).toMatchObject({ ok: true, message: 'Already at v0.19.0; nothing to update.' });
     expect(fetched).toEqual([]);
@@ -846,7 +877,7 @@ describe('archon update on a quick-installer install', () => {
       ['lift', 'planned'],
     ]);
     expect(stepOf(report, 'plugins')?.summary).toBe(
-      'archon provider add claude codex; archon plugin update coleam00/Archon/plugins/forge-github@v0.20.0'
+      `${run(executable)} provider add claude codex; ${run(executable)} plugin update coleam00/Archon/plugins/forge-github@v0.20.0`
     );
     expect(report.target).toBe('0.20.0');
     expect(fetched).toEqual([]);
@@ -882,18 +913,27 @@ describe('archon update on a quick-installer install', () => {
       {},
       { failing: new Set(['doctor']) }
     );
+    // Another archon on PATH: the report must name the one this update replaced.
+    deps.archonOnPath = () => '/other/archon';
     const report = await update(deps, executable);
     expect(report.ok).toBe(false);
     expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(readFileSync(executable, 'utf8')).toBe(NEW);
     const previous = join(dir, 'archon.previous');
-    expect(report.message).toContain(`archon at ${executable} is now v0.20.0`);
-    expect(report.message).toContain('run: archon doctor.');
-    expect(report.message).toContain('archon hold lift');
+    const exe = run(executable);
+    expect(report.message).toContain(`run: ${exe} doctor.`);
+    expect(report.message).toContain(`${exe} hold lift`);
     expect(report.message).toContain(
-      `To go back to v0.19.0 instead, stop the archon processes that run it, then run: mv "${previous}" "${executable}"; archon provider add claude codex; archon plugin update coleam00/Archon/plugins/forge-github@v0.19.0.`
+      process.platform === 'win32'
+        ? `Move-Item -Force '${previous}' '${executable}'`
+        : `mv '${previous}' '${executable}'`
     );
+    expect(report.message).toContain(`${exe} provider add claude codex`);
+    expect(report.message).toContain(
+      `${exe} plugin update coleam00/Archon/plugins/forge-github@v0.19.0`
+    );
+    expect(report.message).not.toMatch(/(^|[ :;] )archon (doctor|hold|provider|plugin)/);
   });
 
   it('keeps its hold when a plugin does not update, and names the command', async () => {
@@ -901,16 +941,113 @@ describe('archon update on a quick-installer install', () => {
       failing: ['archon provider add claude codex'],
     });
     const report = await update(deps, executable);
+    const exe = run(executable);
     expect(report.steps.at(-1)).toMatchObject({
       name: 'plugins',
       status: 'failed',
-      summary: 'run: archon provider add claude codex',
+      summary: `run: ${exe} provider add claude codex`,
     });
     expect(calls).not.toContain('liftIfSet');
     expect(install.hold?.setBy).toBe('updater');
     expect(report.message).toContain(
-      'Fix the failure, then run: archon provider add claude codex; archon plugin update coleam00/Archon/plugins/forge-github@v0.20.0; archon doctor;'
+      `Fix the failure, then run: ${exe} provider add claude codex; ${exe} plugin update coleam00/Archon/plugins/forge-github@v0.20.0; ${exe} doctor;`
     );
+  });
+
+  describe('from its command line', () => {
+    /** `archon update <values>` as the route runs it, with stdout captured. */
+    async function commandLine(
+      values: Record<string, unknown>,
+      running: Partial<RunningArchon>,
+      connect: (archon: string[]) => Promise<UpdateDeps>
+    ) {
+      let stdout = '';
+      const write = spyOn(process.stdout, 'write').mockImplementation(((
+        text: string | Uint8Array,
+        done?: (error?: Error | null) => void
+      ) => {
+        stdout += String(text);
+        done?.();
+        return true;
+      }) as typeof process.stdout.write);
+      try {
+        const code = await updateFromCommandLine(
+          values,
+          tempDir(),
+          {
+            env: {},
+            execPath: '/nowhere/archon',
+            isBinary: true,
+            version: '0.19.0',
+            cwd: '/projects/site',
+            ...running,
+          },
+          connect
+        );
+        return { code, stdout };
+      } finally {
+        write.mockRestore();
+      }
+    }
+
+    it('plans with --dry-run --json and downloads nothing', async () => {
+      const { executable, fetched, deps } = fakeRelease();
+      const { code, stdout } = await commandLine(
+        { 'dry-run': true, json: true },
+        { execPath: executable },
+        async () => deps
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(stdout)).toMatchObject({
+        ok: true,
+        dryRun: true,
+        installKind: 'quick-installer',
+        executable,
+        targetRef: 'v0.20.0',
+        target: '0.20.0',
+        previous: null,
+      });
+      expect(fetched).toEqual([]);
+    });
+
+    it('updates with --json, running every command through the executable it replaced', async () => {
+      const { dir, executable, ran, deps } = fakeRelease();
+      let connectedWith: string[] = [];
+      const { code, stdout } = await commandLine(
+        { json: true },
+        { execPath: executable },
+        async archon => {
+          connectedWith = archon;
+          deps.archon = (...args) => [...archon, ...args];
+          return deps;
+        }
+      );
+      expect(code).toBe(0);
+      expect(connectedWith).toEqual([executable]);
+      expect(JSON.parse(stdout)).toMatchObject({
+        ok: true,
+        installKind: 'quick-installer',
+        executable,
+        previous: join(dir, 'archon.previous'),
+      });
+      expect(ran).toContain(`${NEW}: archon provider add claude codex`);
+      expect(readFileSync(executable, 'utf8')).toBe(NEW);
+    });
+
+    it('refuses a Homebrew binary before opening anything', async () => {
+      let connected = false;
+      const { code, stdout } = await commandLine(
+        { json: true },
+        { execPath: '/opt/homebrew/Cellar/archon/0.19.0/bin/archon' },
+        async () => {
+          connected = true;
+          return fakeInstall().deps;
+        }
+      );
+      expect(code).toBe(1);
+      expect(JSON.parse(stdout)).toEqual(refusal('homebrew'));
+      expect(connected).toBe(false);
+    });
   });
 });
 

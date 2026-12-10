@@ -124,3 +124,27 @@ test('a trigger file that does not read refuses discovery instead of being skipp
   const deps = await connectUpdateDeps(['archon'], {});
   await expect(deps.discoverSources()).rejects.toThrow('broken.json');
 });
+
+test("a release install reads Archon's own releases", async () => {
+  const deps = await connectUpdateDeps(['archon'], {});
+  const answer = async (input: string | URL | Request) =>
+    String(input).endsWith('/releases/latest')
+      ? new Response(null, {
+          status: 302,
+          headers: { location: '/coleam00/Archon/releases/tag/v0.20.0' },
+        })
+      : new Response('bytes');
+  const fetched = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(answer, { preconnect: fetch.preconnect })
+  );
+  try {
+    expect(await deps.latestRelease()).toBe('v0.20.0');
+    await deps.release('v0.20.0').file('checksums.txt');
+    expect(fetched.mock.calls.map(([input]) => String(input))).toEqual([
+      'https://github.com/coleam00/Archon/releases/latest',
+      'https://github.com/coleam00/Archon/releases/download/v0.20.0/checksums.txt',
+    ]);
+  } finally {
+    fetched.mockRestore();
+  }
+});

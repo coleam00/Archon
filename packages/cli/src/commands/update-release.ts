@@ -41,6 +41,13 @@ export function previousPath(executable: string): string {
   return join(dirname(executable), `${basename(executable, ext)}.previous${ext}`);
 }
 
+/** A path as the platform's shell reads it as one word: PowerShell on Windows, sh elsewhere. */
+export function quoted(path: string, platform: NodeJS.Platform): string {
+  return platform === 'win32'
+    ? `'${path.replaceAll("'", "''")}'`
+    : `'${path.replaceAll("'", `'\\''`)}'`;
+}
+
 /** A command the plugins step runs on the new binary, and how a person would type it. */
 interface PluginCommand {
   args: string[];
@@ -90,6 +97,7 @@ export function pluginsToUpdate({ receipts, broken }: ReceiptScan): {
 export class ReleaseMove implements Move {
   readonly changeStep = 'swap';
   readonly subject: string;
+  readonly archon: string;
   private readonly previous: string;
   private readonly staged: string;
   private readonly asset = releaseAsset('archon', bunTarget());
@@ -109,6 +117,9 @@ export class ReleaseMove implements Move {
   ) {
     const { executable } = install;
     this.subject = `archon at ${executable}`;
+    // PowerShell runs a quoted path only through its call operator.
+    this.archon =
+      platform === 'win32' ? `& ${quoted(executable, platform)}` : quoted(executable, platform);
     this.previous = previousPath(executable);
     this.staged = join(dirname(executable), `.archon-update-${process.pid}${extname(executable)}`);
   }
@@ -118,19 +129,21 @@ export class ReleaseMove implements Move {
   }
 
   async inspect(): Promise<void> {
-    const { install, steps } = this;
-    this.report.from = install.version;
-    const dir = dirname(install.executable);
+    this.report.from = this.install.version;
+    this.installed = pluginsToUpdate(await this.deps.installedPlugins());
+  }
+
+  async ready(): Promise<void> {
+    const dir = dirname(this.install.executable);
     try {
       await access(dir, constants.W_OK);
     } catch {
       // Never sudo: root's ARCHON_HOME is another install.
-      steps.fail(
+      this.steps.fail(
         'preflight',
         `this user cannot write ${dir}, where archon is installed: install archon into a folder you own (the installer's INSTALL_DIR), then run the update from there`
       );
     }
-    this.installed = pluginsToUpdate(await this.deps.installedPlugins());
   }
 
   async resolve(): Promise<void> {
@@ -164,12 +177,12 @@ export class ReleaseMove implements Move {
     const { providers, plugins } = this.installed;
     const commands = plugins.map(id => ({
       args: ['plugin', 'update', `${id}@${tag}`],
-      text: `archon plugin update ${id}@${tag}`,
+      text: `${this.archon} plugin update ${id}@${tag}`,
     }));
     if (providers.length > 0)
       commands.unshift({
         args: ['provider', 'add', ...providers],
-        text: `archon provider add ${providers.join(' ')}`,
+        text: `${this.archon} provider add ${providers.join(' ')}`,
       });
     return commands;
   }
@@ -294,8 +307,8 @@ export class ReleaseMove implements Move {
     const { install, previous, platform } = this;
     const moveBack =
       platform === 'win32'
-        ? `Move-Item -Force "${previous}" "${install.executable}"`
-        : `mv "${previous}" "${install.executable}"`;
+        ? `Move-Item -Force ${quoted(previous, platform)} ${quoted(install.executable, platform)}`
+        : `mv ${quoted(previous, platform)} ${quoted(install.executable, platform)}`;
     const back = [moveBack, ...this.commands(`v${install.version}`).map(command => command.text)];
     return ` archon at ${install.executable} is now ${this.tag}, but the update did not finish. Fix the failure, then run: ${remaining.join('; ')}.${holdNote} To go back to v${install.version} instead, stop the archon processes that run it, then run: ${back.join('; ')}.`;
   }

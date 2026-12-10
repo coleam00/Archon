@@ -18,6 +18,7 @@
 import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { resolveInstallKind, type InstallKindInput } from '@archon/paths/install-kind';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
 import type { WakeJob } from './wake-schedule';
@@ -230,22 +231,30 @@ class Update {
       // The code changed: finish the update by hand before anything reopens starts.
       next = this.move.stoppedAfterChange(
         this.remaining(),
-        mine ? ' Once each passes, lift the hold this update set with `archon hold lift`.' : kept
+        mine
+          ? ` Once each passes, lift the hold this update set with \`${this.move.archon} hold lift\`.`
+          : kept
       );
     else if (mine)
-      next = ` ${this.move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`archon hold lift\`, then run \`archon update\` again.`;
+      next = ` ${this.move.subject} was not changed, and the hold this update set is still set: fix the failure, lift the hold with \`${this.move.archon} hold lift\`, then run \`${this.move.archon} update\` again.`;
     const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
     this.report.message = `Update stopped: ${reason}.${next}`;
     return this.report;
   }
 
   /**
-   * Reads only: a refusal here leaves the install as it was. The move's local reads come
-   * before the network. Returns true when the install is already at the target.
+   * Reads only: a refusal here leaves the install as it was. An install already at the
+   * target is reported as such before anything a move needs is asked for, such as a
+   * PostgreSQL backup. Returns true when the install is already there.
    */
   private async preflight(): Promise<boolean> {
     const { flags, report, deps, move } = this;
     await move.inspect();
+    await move.resolve();
+    if (report.from === report.target) {
+      this.steps.record('preflight', 'done', move.describe().join('; '));
+      return true;
+    }
     if (deps.store.kind === 'postgresql' && !flags.databaseBackedUp && !flags.dryRun)
       this.steps.fail(
         'preflight',
@@ -258,12 +267,12 @@ class Update {
         `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with archon workflow wake schedule install, or remove it, then run the update again`
       );
     this.sources = await this.readSources();
-    await move.resolve();
+    await move.ready();
     report.hold.before = await deps.currentHold();
     const runs = await deps.runs();
     report.restart = [...(await deps.services()), { kind: 'hand-started' }];
     this.steps.record('preflight', 'done', this.describeInstall(runs).join('; '));
-    return report.from === report.target;
+    return false;
   }
 
   private async readSources(): Promise<WorkflowSource[]> {
@@ -403,18 +412,19 @@ class Update {
   /** The checks, each with the step name and summary it records: the command it runs, and where. */
   private checkList(): Check[] {
     const { cwd } = this;
+    const { archon } = this.move;
     return [
-      { name: 'doctor', summary: 'archon doctor', args: ['doctor'], cwd },
+      { name: 'doctor', summary: `${archon} doctor`, args: ['doctor'], cwd },
       {
         name: 'trigger-check',
-        summary: 'archon trigger check',
+        summary: `${archon} trigger check`,
         args: ['trigger', 'check', '--json'],
         cwd,
       },
       ...this.move.checks(),
       ...this.sources.map(({ source, cwd: projectCwd }) => ({
         name: 'validate',
-        summary: `archon validate workflows --workflow-source ${source}, in ${projectCwd}`,
+        summary: `${archon} validate workflows --workflow-source ${source}, in ${projectCwd}`,
         args: ['validate', 'workflows', '--workflow-source', source, '--json'],
         cwd: projectCwd,
       })),
@@ -443,7 +453,7 @@ class Update {
         .map(check => check.summary),
       ...(this.wake.installed && !steps.passed('wake-restart')
         ? [
-            'archon workflow wake schedule status, until it shows a successful pass after the update',
+            `${this.move.archon} workflow wake schedule status, until it shows a successful pass after the update`,
           ]
         : []),
     ];
@@ -620,4 +630,51 @@ export async function updateCommand(
   const result = await updateInstall(flags, entry);
   await writeStdout(json ? `${JSON.stringify(result, null, 2)}\n` : `${renderResult(result)}\n`);
   return result.ok ? 0 : 1;
+}
+
+/** The running Archon, as the route reads it from its process. */
+export interface RunningArchon extends InstallKindInput {
+  /** The version this build reports. */
+  version: string;
+  /** The directory the CLI loaded its environment from, as a real path. */
+  cwd: string;
+}
+
+/**
+ * How the update reaches this install: its kind, and for an install it updates, the CLI the
+ * update and its checks run. A release binary runs as its executable path, so after the swap
+ * every command runs the new binary.
+ */
+export function updateEntry(
+  running: RunningArchon,
+  connect: (archon: string[]) => Promise<UpdateDeps>
+): UpdateEntry {
+  const installKind = resolveInstallKind(running);
+  if (installKind === 'homebrew' || installKind === 'docker') return { installKind };
+  if (installKind === 'quick-installer')
+    return {
+      installKind,
+      executable: running.execPath,
+      version: running.version,
+      invokedFrom: running.cwd,
+      connect: () => connect([running.execPath]),
+    };
+  const checkout = runningCheckout();
+  return {
+    installKind,
+    checkout,
+    invokedFrom: running.cwd,
+    connect: () => connect([running.execPath, join(checkout, 'packages', 'cli', 'src', 'cli.ts')]),
+  };
+}
+
+/** `archon update` from its command line. Homebrew and Docker are refused before anything is read. */
+export async function updateFromCommandLine(
+  values: Record<string, unknown>,
+  archonHome: string,
+  running: RunningArchon,
+  connect: (archon: string[]) => Promise<UpdateDeps>
+): Promise<number> {
+  const flags = parseUpdateFlags(values, archonHome);
+  return updateCommand(values.json === true, flags, updateEntry(running, connect));
 }

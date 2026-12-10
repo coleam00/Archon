@@ -20,6 +20,7 @@ interface Target {
 export class CheckoutMove implements Move {
   readonly changeStep = 'fast-forward';
   readonly subject = 'The checkout';
+  readonly archon = 'archon';
   private target: Target | undefined;
 
   constructor(
@@ -58,6 +59,10 @@ export class CheckoutMove implements Move {
         'the checkout has local changes; commit or move them, then run the update again',
         dirty
       );
+  }
+
+  async ready(): Promise<void> {
+    // A checkout the update can move was already checked by `inspect`: no local changes.
   }
 
   async resolve(): Promise<void> {

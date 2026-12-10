@@ -5,7 +5,7 @@
  */
 import { realpathSync } from 'fs';
 import { resolve } from 'path';
-import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
+import { BUNDLED_IS_BINARY, BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
@@ -329,40 +329,26 @@ export async function runHold({
 
 export async function runUpdate({ values, forgeTrustedEnv }: CliRouteContext): Promise<number> {
   const { getArchonHome } = await import('@archon/paths');
-  const { resolveInstallKind } = await import('@archon/paths/install-kind');
-  const { parseUpdateFlags, runningCheckout, updateCommand } = await import('../commands/update');
-  const flags = parseUpdateFlags(values, getArchonHome());
-  const json = values.json === true;
-  // Read first: Homebrew and Docker are refused before the install or the store is read.
-  const installKind = resolveInstallKind();
-  if (installKind === 'homebrew' || installKind === 'docker')
-    return await updateCommand(json, flags, { installKind });
-  const connect = async (archon: string[]) => {
-    const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
-      database: true,
-    });
-    return connectUpdateDeps(archon, forgeTrustedEnv);
-  };
-  // The directory the CLI loaded its environment from (cli.ts), as a real path.
-  const invokedFrom = realpathSync(process.cwd());
-  if (installKind === 'quick-installer') {
-    // The file the swap replaces, reached through any link to it.
-    const executable = realpathSync(process.execPath);
-    return await updateCommand(json, flags, {
-      installKind,
-      executable,
+  const { updateFromCommandLine } = await import('../commands/update');
+  return await updateFromCommandLine(
+    values,
+    getArchonHome(),
+    {
+      env: process.env,
+      // Real paths: the file a release update replaces, reached through any link to it, and
+      // the directory the CLI loaded its environment from (cli.ts).
+      execPath: realpathSync(process.execPath),
+      isBinary: BUNDLED_IS_BINARY,
       version: BUNDLED_VERSION,
-      invokedFrom,
-      connect: () => connect([executable]),
-    });
-  }
-  const checkout = runningCheckout();
-  return await updateCommand(json, flags, {
-    installKind,
-    checkout,
-    invokedFrom,
-    connect: () => connect([process.execPath, `${checkout}/packages/cli/src/cli.ts`]),
-  });
+      cwd: realpathSync(process.cwd()),
+    },
+    async archon => {
+      const { connectUpdateDeps } = await loadRoute(() => import('../commands/update-deps'), {
+        database: true,
+      });
+      return connectUpdateDeps(archon, forgeTrustedEnv);
+    }
+  );
 }
 
 export async function runVersion(): Promise<number> {
