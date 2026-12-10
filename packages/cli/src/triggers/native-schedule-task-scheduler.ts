@@ -6,7 +6,7 @@
  */
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
 import {
   installedLabels,
@@ -202,7 +202,7 @@ export function taskSchedulerBackend(
           renderTaskDefinition(
             job,
             options.windowsUserId ?? defaultUserId(),
-            options.windowsLauncher ?? cliProgramArguments()
+            options.windowsLauncher ?? scheduledCliProgramArguments()
           )
         ),
       },

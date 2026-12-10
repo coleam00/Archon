@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { captureWorkflowCommand } from '../test-support/command';
 import { isolationCleanupScheduleConfig } from './isolation-schedule';
 import { workflowRunCommand } from './workflow-run-owned';
@@ -97,7 +97,7 @@ describe('isolation cleanup schedule', () => {
     // which is the Archon home and not a git repository.
     const config = isolationCleanupScheduleConfig(undefined, fixture.env);
     expect(config.workingDirectory).toBe(fixture.home);
-    const archonArguments = config.programArguments.slice(cliProgramArguments().length);
+    const archonArguments = config.programArguments.slice(scheduledCliProgramArguments().length);
     const pass = Bun.spawnSync([process.execPath, CLI_ENTRY, ...archonArguments], {
       cwd: config.workingDirectory,
       env: fixture.env,
