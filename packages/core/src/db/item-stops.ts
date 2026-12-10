@@ -17,6 +17,7 @@ import {
   itemStoppedMetadata,
   readItemStopped,
   RUN_STOP_REASON_METADATA_KEY,
+  type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
 } from '@archon/workflows/schemas/run-metadata';
@@ -379,41 +380,68 @@ export async function recordRunRefusedStart(
   runId: string,
   refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Promise<void> {
-  const source = { id: runId };
-  // Locked, so a sibling binding's refusal in another transaction adds to this stop rather
-  // than replacing it: a limit and the preparation refusals of one run's end are kept together.
+  await changeRunStop(query, runId, (stop = { summary: null }) => {
+    const { summary, ...prior } = stop;
+    return itemStoppedMetadata(
+      summary,
+      'limit' in refusal
+        ? { ...prior, limit: refusal.limit }
+        : { ...prior, refused: [...(prior.refused ?? []), refusal.refused] }
+    );
+  });
+}
+
+/**
+ * Inside the write that accepts a retry (`archon trigger retry`), take the refusal of the
+ * binding it retries off the causing run's stop: the retry either starts the start or is
+ * refused again, which records its own refusal there. The refused receipt keeps its row.
+ */
+export async function dropRetriedRefusal(
+  query: Query,
+  retried: { receiptId: string; bindingId: string }
+): Promise<void> {
+  const causedBy = await causingRunOf(query, {
+    ...retried,
+    atLimit: false,
+  });
+  if (causedBy === undefined) return;
+  await changeRunStop(query, causedBy.runId, stop => {
+    // A run that recorded no stop shows no refusal; writing one would make it stop its item.
+    if (stop === undefined) return undefined;
+    const { summary, refused, ...rest } = stop;
+    const kept = (refused ?? []).filter(
+      entry => entry.receiptId !== retried.receiptId || entry.bindingId !== retried.bindingId
+    );
+    return itemStoppedMetadata(summary, { ...rest, ...(kept.length > 0 ? { refused: kept } : {}) });
+  });
+}
+
+/**
+ * Rewrite the stop of `runId` with `change` (undefined writes nothing), when it is a
+ * completed run on an item. Locked,
+ * so a sibling binding's refusal in another transaction adds to this stop rather than
+ * replacing it: a limit and the preparation refusals of one run's end are kept together.
+ */
+async function changeRunStop(
+  query: Query,
+  runId: string,
+  change: (stop: ItemStopped | undefined) => Record<string, unknown> | undefined
+): Promise<void> {
   const run = (
     await query<{ metadata: unknown }>(
       `SELECT metadata FROM remote_agent_workflow_runs
         WHERE id = $1 AND status = 'completed' AND item_id IS NOT NULL${getDialect().rowLock()}`,
-      [source.id]
+      [runId]
     )
   ).rows[0];
   if (run === undefined) return;
+  const changed = change(
+    readItemStopped(normalizeMetadata(run.metadata, { workflowRunId: runId }))
+  );
+  if (changed === undefined) return;
   await query(
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [
-      source.id,
-      JSON.stringify(
-        withRefusal(normalizeMetadata(run.metadata, { workflowRunId: source.id }), refusal)
-      ),
-    ]
-  );
-}
-
-/** The run's stop with `refusal` added: a limit replaces the limit, a refusal is appended. */
-function withRefusal(
-  metadata: Record<string, unknown>,
-  refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
-): Record<string, unknown> {
-  const { summary, ...prior } = readItemStopped(metadata) ?? {
-    summary: null,
-  };
-  return itemStoppedMetadata(
-    summary,
-    'limit' in refusal
-      ? { ...prior, limit: refusal.limit }
-      : { ...prior, refused: [...(prior.refused ?? []), refusal.refused] }
+    [runId, JSON.stringify(changed)]
   );
 }
 

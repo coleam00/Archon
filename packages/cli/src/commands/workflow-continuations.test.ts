@@ -106,6 +106,7 @@ const inspect = mock(
   }): Promise<Awaited<ReturnType<typeof realNativeSchedule.inspectNativeSchedule>> | undefined> =>
     undefined
 );
+const NO_EXECUTABLE = { intervalSeconds: 5, executable: null, executableMissing: false } as const;
 /** The wake job's definition file a watch follows; none unless a test installs one. */
 let wakeJobDefinition: string | undefined;
 mock.module('../triggers/native-schedule', () => ({
@@ -140,7 +141,7 @@ import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import { followedWakeJob, lastPassRecorder, wakeJobChange } from './wake-job';
 import { loadCliEnv } from '../load-cli-env';
 import { setLogSink } from '@archon/paths';
-import { workflowWakeScheduleCommand } from './wake-schedule';
+import { WAKE_SCHEDULE_INSTALL_COMMAND, workflowWakeScheduleCommand } from './wake-schedule';
 import { isolationCleanupScheduleCommand } from './isolation-schedule';
 
 beforeEach(() => {
@@ -386,6 +387,9 @@ test('schedule installs on Windows with a one-minute default and status reports 
       registered: false,
       log: 'log',
       lastRunAt: null,
+      intervalSeconds: 60,
+      executable: null,
+      executableMissing: false,
     });
     expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
     expect(output.at(-1)).toEqual({
@@ -394,11 +398,61 @@ test('schedule installs on Windows with a one-minute default and status reports 
       installed: true,
       path: 'installed',
       registered: false,
+      intervalSeconds: 60,
+      executable: null,
+      executableMissing: false,
     });
     // --interval belongs to install only.
     expect(
       await workflowWakeScheduleCommand(['schedule', 'status'], { json: true, interval: '60' })
     ).toBe(1);
+  }));
+
+test('schedule status reports the installed interval and executable, and repairs by remove then install', () =>
+  onPlatform('darwin', async () => {
+    const executable = '/opt/homebrew/Cellar/archon/1.0/bin/archon';
+    const job = (state: { registered: boolean; executableMissing: boolean }) => ({
+      path: 'installed',
+      log: 'log',
+      lastRunAt: null,
+      intervalSeconds: 30,
+      executable,
+      ...state,
+    });
+    const statusText = async (): Promise<string> => {
+      let text = '';
+      writeStdout.mockImplementationOnce(async value => {
+        text = value;
+      });
+      expect(await workflowWakeScheduleCommand(['schedule', 'status'], {})).toBe(0);
+      return text;
+    };
+    const remove = 'archon workflow wake schedule remove';
+    const install = `${WAKE_SCHEDULE_INSTALL_COMMAND} --interval 30`;
+
+    inspect.mockResolvedValue(job({ registered: true, executableMissing: true }));
+    expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
+    expect(output.at(-1)).toMatchObject({
+      intervalSeconds: 30,
+      executable,
+      executableMissing: true,
+    });
+    const missing = await statusText();
+    expect(missing.indexOf(executable)).toBeLessThan(missing.indexOf(remove));
+    expect(missing.indexOf(remove)).toBeLessThan(missing.indexOf(install));
+
+    // Install refuses to replace a definition that differs, so an unloaded job is repaired
+    // by remove, then install, as well.
+    inspect.mockResolvedValue(job({ registered: false, executableMissing: false }));
+    const unloaded = await statusText();
+    expect(unloaded).not.toContain(executable);
+    expect(unloaded.indexOf(remove)).toBeGreaterThan(-1);
+    expect(unloaded.indexOf(remove)).toBeLessThan(unloaded.indexOf(install));
+
+    inspect.mockResolvedValue(job({ registered: true, executableMissing: false }));
+    const healthy = await statusText();
+    expect(healthy).toContain('30s');
+    expect(healthy).not.toContain(remove);
   }));
 
 test.each([
@@ -554,7 +608,13 @@ test('a watch following the wake job records its last pass, and status reports a
         await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true });
       })
     );
-    inspect.mockResolvedValue({ path: definition, registered: true, log: 'log', lastRunAt: null });
+    inspect.mockResolvedValue({
+      path: definition,
+      registered: true,
+      log: 'log',
+      lastRunAt: null,
+      ...NO_EXECUTABLE,
+    });
     await withHome(otherSpelling, undefined, async () => {
       expect(await workflowWakeScheduleCommand(['schedule', 'status'], { json: true })).toBe(0);
     });
@@ -589,7 +649,13 @@ test('cleanup schedule status and remove reach the job installed under another s
     });
     const installedId = install.mock.calls[0]?.[0].id;
     expect(installedId).toContain('isolation-cleanup-');
-    inspect.mockResolvedValue({ path: 'installed', registered: true, log: 'log', lastRunAt: null });
+    inspect.mockResolvedValue({
+      path: 'installed',
+      registered: true,
+      log: 'log',
+      lastRunAt: null,
+      ...NO_EXECUTABLE,
+    });
     await withHome(`${home}${sep}`, undefined, async () => {
       expect(await isolationCleanupScheduleCommand(['status'], { json: true })).toBe(0);
       expect(await isolationCleanupScheduleCommand(['remove'], { json: true })).toBe(0);

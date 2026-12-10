@@ -79,6 +79,9 @@ function fakeInstall(overrides: Partial<Install> = {}, restarted: Restarted = at
       installed: true,
       path: '/home/job.plist',
       registered: true,
+      intervalSeconds: 60,
+      executable: '/bin/bun',
+      executableMissing: false,
       lastPass: { at: '2026-12-09T09:59:00.000Z', pid: 100, ok: true, parts: {} },
       lastWakePass: pass(100, '2026-12-09T09:59:00.000Z'),
     },
@@ -466,7 +469,14 @@ describe('archon update on a source install', () => {
 
   it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
     const { calls, deps } = fakeInstall({
-      wake: { installed: true, path: '/home/job.plist', registered: false },
+      wake: {
+        installed: true,
+        path: '/home/job.plist',
+        registered: false,
+        intervalSeconds: 60,
+        executable: '/bin/bun',
+        executableMissing: false,
+      },
     });
     const report = await update(deps);
     expect(report.steps).toEqual([
