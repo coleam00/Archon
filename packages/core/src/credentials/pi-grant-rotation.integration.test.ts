@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { type SendQueryOptions, withUserCredentials } from '@archon/provider-contract';
 import { PiProvider } from '@archon/providers/community/pi';
@@ -44,6 +45,10 @@ process.env.ARCHON_HOME = join(root, 'home');
 process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString('hex');
 process.env.PI_CODING_AGENT_DIR = join(root, 'pi-agent');
 process.env.PI_OFFLINE = '1';
+// Loggers take the root level when they are created, which for some is during the first
+// test: set the most verbose level before any, so the log check below sees every line.
+const logLevel = getLogLevel();
+setLogLevel('trace');
 
 /** A ChatGPT access token: Pi and core read the account id from its claim. */
 function access(label: string): string {
@@ -70,6 +75,7 @@ registerInProcessProviders();
 await db.query('INSERT INTO remote_agent_users (id) VALUES ($1)', ['u-1']);
 
 afterAll(async () => {
+  setLogLevel(logLevel);
   void backend.stop(true);
   for (const [key, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[key];
@@ -226,6 +232,9 @@ test('two Pi nodes running at once on one delivered grant both complete, and the
   let now = start;
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
   const endpoint = stubTokenEndpoint();
+  // Every log line of the refresh path, at the most verbose level: key store, delivery and Pi.
+  const lines: string[] = [];
+  const sink = setLogSink(line => lines.push(line));
   try {
     await connect(start);
     const delivery = await deliverStored(['pi']);
@@ -239,7 +248,12 @@ test('two Pi nodes running at once on one delivered grant both complete, and the
     expect(await keys.getDecryptedProviderCredential('u-1', 'openai')).toMatchObject({
       credential: { rawCreds: { refresh: 'refresh-2' } },
     });
+    expect(lines.length).toBeGreaterThan(0);
+    const logged = lines.join('\n');
+    for (const secret of [access('access-1'), 'refresh-1', access('access-2'), 'refresh-2'])
+      expect(logged).not.toContain(secret);
   } finally {
+    setLogSink(sink);
     endpoint.restore();
     clock.mockRestore();
   }

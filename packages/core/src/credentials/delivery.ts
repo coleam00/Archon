@@ -220,7 +220,7 @@ export function deliverUserCredentials(
         ? {
             env: projection.env,
             userCredentials: projection.userCredentials,
-            current: refreshCurrent(current, readCurrent, project),
+            current: refreshCurrent(projection, current, readCurrent, project),
           }
         : { env: projection.env, userCredentials: [] };
   }
@@ -256,22 +256,34 @@ function projectInto(
 }
 
 /**
- * Reads a vendor's current grant from its owner, makes it the vendor's current grant here
- * and projects it into every destination, so later requests carry it.
+ * `projection`'s owner: reads a vendor's current grant from the store, makes it the
+ * vendor's current grant here and projects it into every destination, so later requests
+ * carry it. It answers only with what `projection` itself carries, so a destination never
+ * gets a credential `projectInto` would not give it: neither a vendor it was not delivered
+ * nor, after a reconnect, a kind it does not consume.
  */
 function refreshCurrent(
+  projection: Projection,
   current: Current[],
   readCurrent: ReadCurrentCredential,
   project: () => void
 ): (vendor: string) => Promise<UserCredential> {
+  const carried = (vendor: string): UserCredential | undefined =>
+    projection.userCredentials.find(credential => credential.vendor === vendor);
   return async requested => {
     const vendor = normalizeCredentialVendor(requested);
     const entry = current.find(candidate => candidate.vendor === vendor);
-    if (entry === undefined) {
-      throw new Error(`A provider asked for a '${vendor}' credential this delivery does not hold.`);
+    if (entry === undefined || carried(vendor) === undefined) {
+      throw new Error(`A provider asked for a '${vendor}' credential it was not delivered.`);
     }
     entry.cred = await readCurrent(vendor);
     project();
-    return asUserCredential(vendor, entry.cred);
+    const answer = carried(vendor);
+    if (answer === undefined) {
+      throw new Error(
+        `The connected '${vendor}' credential changed to a kind this provider does not take.`
+      );
+    }
+    return answer;
   };
 }

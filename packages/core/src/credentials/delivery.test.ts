@@ -269,9 +269,44 @@ describe('credentials/delivery', () => {
       expect(delivery.providers.codex?.env[CODEX_CREDENTIAL_ENV.chatgptAccessToken]).toBe(
         'oa-access-2'
       );
-      await expect(pi.current('github-copilot')).rejects.toThrow(
-        "A provider asked for a 'github-copilot' credential this delivery does not hold."
+    });
+
+    test("Pi's `current` answers only with what Pi was delivered: another destination's credential and a reconnected kind Pi does not take are refused", async () => {
+      // A mixed run: an OpenAI key goes to Pi, a Claude subscription to Claude only.
+      const read: string[] = [];
+      const delivery = deliverUserCredentials(
+        [
+          { provider: 'openai', cred: apiKey('oa-key') },
+          { provider: 'anthropic', cred: oauth('cl-tok') },
+        ],
+        ['pi', 'claude'],
+        async vendor => {
+          read.push(vendor);
+          return apiKey('unread');
+        }
       );
+      const pi = delivery.providers.pi;
+      if (!pi || !('current' in pi)) throw new Error('Pi has no owner to ask');
+      expect(pi.userCredentials).toEqual([{ vendor: 'openai', kind: 'api_key', key: 'oa-key' }]);
+      await expect(pi.current('anthropic')).rejects.toThrow(
+        "A provider asked for a 'anthropic' credential it was not delivered."
+      );
+      expect(read).toEqual([]);
+
+      // An Anthropic key Pi was given is reconnected as a Claude subscription, which Pi
+      // does not take: Pi is refused, and Claude's requests carry the subscription.
+      const reconnect = deliverUserCredentials(
+        [{ provider: 'anthropic', cred: apiKey('sk-ant') }],
+        ['pi', 'claude'],
+        async () => oauth('cl-tok-2')
+      );
+      const piAnthropic = reconnect.providers.pi;
+      if (!piAnthropic || !('current' in piAnthropic)) throw new Error('Pi has no owner to ask');
+      await expect(piAnthropic.current('anthropic')).rejects.toThrow(
+        "The connected 'anthropic' credential changed to a kind this provider does not take."
+      );
+      expect(piAnthropic.userCredentials).toEqual([]);
+      expect(reconnect.providers.claude?.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 'cl-tok-2' });
     });
 
     test('a Copilot subscription is the refreshable OAuth grant, never a token in env', () => {
