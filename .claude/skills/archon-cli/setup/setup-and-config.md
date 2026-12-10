@@ -334,9 +334,10 @@ check`, lift the hold (`archon hold lift`), and resume the runs that stopped. A
 release binary also needs its providers added again (`archon provider add <ids>`)
 and its forge plugin updated (`archon plugin update <id>`); the guide says when.
 
-Before updating to a given release, read that release's notes and the "Upgrading to
-<version>" page they link. It lists the breaking changes that need an action from
-the operator; do each one it names before lifting the hold.
+Before updating to a given release, read its page in the "Upgrading" section of the
+docs (https://archon.diy/upgrading/<version>/, linked from the release notes). It
+lists the breaking changes that need an action from the operator; do each one it
+names before lifting the hold.
 
 ## Project initialization for workflow authoring
 
