@@ -8,6 +8,7 @@ import { type DagNode, isExecNode, isAgentNode } from '../schemas';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { recordNodeState } from '../node-event-write';
 import { finishNodeExecution } from '../node-execution';
+import { type HeadRef, readHeadRef } from '../checkout-observation';
 import type { RunLayersContext } from './run-context';
 import { getLog } from './log';
 
@@ -41,14 +42,19 @@ interface CheckoutEntry {
 
 type CheckoutSnapshot = ReadonlyMap<string, CheckoutEntry>;
 
-/**
- * A guarded node's pre-run observation: its dirty paths and, when the run may clean up
- * scratch, the evidence `scratchOnly` needs to prove a path was absent before the node.
- */
-interface GuardBaseline {
+/** What a guarded node is held to: the checkout's dirty paths and what HEAD names. */
+interface GuardObservation {
   paths: CheckoutSnapshot;
+  head: HeadRef;
+}
+
+/**
+ * A guarded node's pre-run observation and, when the run may clean up scratch, the
+ * evidence `scratchOnly` needs to prove a path was absent before the node.
+ */
+interface GuardBaseline extends GuardObservation {
   /** `undefined` when cleanup is off or Git could not say: nothing is then scratch. */
-  absence: { head: string; ignored: readonly string[] } | undefined;
+  absence: { ignored: readonly string[] } | undefined;
 }
 
 async function fingerprint(path: string): Promise<CheckoutContent> {
@@ -113,6 +119,24 @@ export async function snapshotCheckout(
 }
 
 /**
+ * The one observation both sides of a guarded node take, so before and after cannot
+ * drift. `undefined` when either half could not be read: the assertion is then skipped.
+ */
+async function observeGuarded(
+  cwd: string,
+  excludeDirs: readonly string[]
+): Promise<GuardObservation | undefined> {
+  const [paths, head] = await Promise.all([snapshotCheckout(cwd, excludeDirs), readHeadRef(cwd)]);
+  // snapshotCheckout logs its own failure; this logs only the HEAD read's.
+  if (paths === undefined) return undefined;
+  if (head === undefined) {
+    getLog().warn({ cwd }, 'dag_checkout_snapshot_unavailable');
+    return undefined;
+  }
+  return { paths, head };
+}
+
+/**
  * Take a `mutates_checkout: false` node's pre-run snapshot and record it in its
  * concurrent layer's snapshot set, so a sibling's violation can name it. Returns
  * `undefined` for an undeclared node: nothing to assert.
@@ -124,35 +148,31 @@ export async function snapshotGuardedNode(
 ): Promise<GuardBaseline | undefined> {
   if (node.mutates_checkout !== false) return undefined;
   ctx.guardedLayerSnapshots?.add(node.id);
-  const [paths, absence] = await Promise.all([
-    snapshotCheckout(ctx.cwd, excludeDirs),
+  const [observed, absence] = await Promise.all([
+    observeGuarded(ctx.cwd, excludeDirs),
     ctx.guardedScratchCleanup === true ? readAbsenceEvidence(ctx.cwd) : undefined,
   ]);
-  return paths === undefined ? undefined : { paths, absence };
+  return observed === undefined ? undefined : { ...observed, absence };
 }
 
 /**
- * HEAD and the paths Git ignores (a wholly ignored directory as one `dir/` entry): the
- * dirty snapshot omits a clean tracked file and an ignored one, so these say a path
- * the node leaves untracked was not there before. An unborn HEAD or a failed read gives
+ * The paths Git ignores (a wholly ignored directory as one `dir/` entry): the dirty
+ * snapshot omits a clean tracked file and an ignored one, so these and the tracked names
+ * say a path the node leaves untracked was not there before. A failed read gives
  * `undefined`, which only withholds cleanup.
  */
 async function readAbsenceEvidence(cwd: string): Promise<GuardBaseline['absence']> {
   try {
-    const [head, { stdout }] = await Promise.all([
-      readHead(cwd),
-      execFileAsync(
-        'git',
-        ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
-        { cwd, timeout: 10_000 }
-      ),
-    ]);
-    if (head === undefined) return undefined;
+    const { stdout } = await execFileAsync(
+      'git',
+      ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
+      { cwd, timeout: 10_000 }
+    );
     const ignored = stdout
       .split('\0')
       .filter(record => record.startsWith('!! '))
       .map(record => record.slice(3));
-    return { head, ignored };
+    return { ignored };
   } catch (error) {
     getLog().warn({ cwd, err: error }, 'dag_checkout_scratch_evidence_unavailable');
     return undefined;
@@ -160,30 +180,10 @@ async function readAbsenceEvidence(cwd: string): Promise<GuardBaseline['absence'
 }
 
 /**
- * The commit HEAD names. `undefined` for an unborn HEAD or a failed read: that only
- * withholds scratch cleanup, so the node is judged exactly as without it.
- */
-async function readHead(cwd: string): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['rev-parse', '-q', '--verify', 'HEAD^{commit}'],
-      {
-        cwd,
-        timeout: 10_000,
-      }
-    );
-    return stdout.trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * The one validator for scratch cleanup (#6750): the changed paths when the whole report
- * is new scratch, else `undefined`. HEAD was born and did not move, so nothing was
- * committed, an untracking included, and every changed path is untracked now and a file
- * or symlink. Each one must also be absent before the node by a single identity rule:
+ * is new scratch, else `undefined`. The caller established that HEAD did not move; it
+ * must also be born, so nothing was committed, an untracking included, and every
+ * changed path is untracked now and a file or symlink. Each one must also be absent before the node by a single identity rule:
  * neither it nor any of its parent directories is the same filesystem object (device
  * and inode) as a name Git knew, meaning a tracked path at the same depth, or a path
  * that was dirty or ignored before. The checkout's filesystem decides which spellings
@@ -193,11 +193,11 @@ async function readHead(cwd: string): Promise<string | undefined> {
 async function scratchOnly(
   cwd: string,
   before: GuardBaseline,
-  after: { paths: CheckoutSnapshot; head: string | undefined },
+  after: GuardObservation,
   changed: readonly string[]
 ): Promise<string[] | undefined> {
   const { absence } = before;
-  if (absence === undefined || absence.head !== after.head) return undefined;
+  if (absence === undefined || before.head.commit === null) return undefined;
   const untracked = changed.every(path => {
     const entry = after.paths.get(path);
     return (
@@ -325,10 +325,17 @@ export function isCheckoutGuarded(node: DagNode): boolean {
   return node.mutates_checkout === false && (isExecNode(node) || isAgentNode(node));
 }
 
+/** One side of a HEAD move, for the error: `main at <commit>`, `detached HEAD at ...`. */
+function describeHead({ commit, branch }: HeadRef): string {
+  const name = branch === null ? 'detached HEAD' : branch.replace(/^refs\/heads\//, '');
+  return `${name} at ${commit ?? 'no commit'}`;
+}
+
 /**
  * Enforce a node's `mutates_checkout: false` declaration (#2771): when the node ran
- * successfully but the pre-run snapshot changed, rewrite its result to a failure that
- * names the node and lists what moved, and persist the standard `node_failed` event so
+ * successfully but its pre-run observation changed (a dirty path, or HEAD naming another
+ * commit or branch, even with a clean tree), rewrite its result to a failure that names
+ * the node and says what moved, and persist the standard `node_failed` event so
  * the violation surfaces like any other node failure. Applied OUTSIDE the retry loop so
  * the failure is non-retryable by construction — retrying a node that provably mutates
  * would only multiply the damage. A node that already failed keeps its own attributable
@@ -336,8 +343,8 @@ export function isCheckoutGuarded(node: DagNode): boolean {
  *
  * One exception (#6750): when the run may clean up (`guardedScratchCleanup`: it holds
  * its registered worktree alone) and no other guarded node ran in this layer, a change
- * made only of new scratch (`scratchOnly`) is moved out of the checkout with a
- * `workflow_cleanup_warning`, and the node stays completed.
+ * made only of new scratch (`scratchOnly`), with HEAD unmoved, is moved out of the
+ * checkout with a `workflow_cleanup_warning`, and the node stays completed.
  */
 export async function assertCheckoutUntouched(
   ctx: Pick<
@@ -353,12 +360,10 @@ export async function assertCheckoutUntouched(
   if (node.mutates_checkout !== false || before === undefined || result.state !== 'completed') {
     return result;
   }
-  const [afterPaths, afterHead] = await Promise.all([
-    snapshotCheckout(ctx.cwd, excludeDirs),
-    before.absence !== undefined ? readHead(ctx.cwd) : undefined,
-  ]);
-  if (afterPaths === undefined) return result;
-  const after = { paths: afterPaths, head: afterHead };
+  const after = await observeGuarded(ctx.cwd, excludeDirs);
+  if (after === undefined) return result;
+  const headMoved =
+    before.head.commit !== after.head.commit || before.head.branch !== after.head.branch;
   const changed = [...new Set([...before.paths.keys(), ...after.paths.keys()])].filter(path => {
     const a = before.paths.get(path);
     const b = after.paths.get(path);
@@ -370,9 +375,11 @@ export async function assertCheckoutUntouched(
       a.content.value !== b.content.value
     );
   });
-  if (changed.length === 0) return result;
+  if (!headMoved && changed.length === 0) return result;
   const alone = [...(guardedLayerSnapshots ?? [])].every(id => id === node.id);
-  const scratch = alone ? await scratchOnly(ctx.cwd, before, after, changed) : undefined;
+  // A moved HEAD is never scratch: a commit or a switch cannot be moved out of the checkout.
+  const scratch =
+    alone && !headMoved ? await scratchOnly(ctx.cwd, before, after, changed) : undefined;
   if (
     scratch !== undefined &&
     result.execution !== undefined &&
@@ -382,11 +389,29 @@ export async function assertCheckoutUntouched(
   }
   const changedPaths = changed.sort().slice(0, 10).join(', ');
   const concurrentGuardedSiblings = [...(guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
+  const headMove = headMoved
+    ? `from ${describeHead(before.head)} to ${describeHead(after.head)}`
+    : undefined;
   const error =
     concurrentGuardedSiblings.length === 0
-      ? `Node \`${node.id}\` declared \`mutates_checkout: false\` but modified the working tree: ${changedPaths}`
-      : `Node \`${node.id}\` declared \`mutates_checkout: false\`, and the working tree changed; the guarded siblings ${concurrentGuardedSiblings.map(id => `\`${id}\``).join(', ')} also ran in this parallel layer, so the change may not be this node's alone: ${changedPaths}`;
-  getLog().error({ nodeId: node.id, changed: changedPaths }, 'dag_mutates_checkout_violation');
+      ? `Node \`${node.id}\` declared \`mutates_checkout: false\` but ${[
+          ...(headMove === undefined ? [] : [`moved HEAD ${headMove}`]),
+          ...(changed.length === 0 ? [] : [`modified the working tree: ${changedPaths}`]),
+        ].join(', and ')}`
+      : `Node \`${node.id}\` declared \`mutates_checkout: false\`, and ${[
+          ...(headMove === undefined ? [] : [`HEAD moved ${headMove}`]),
+          ...(changed.length === 0 ? [] : ['the working tree changed']),
+        ].join(
+          ' and '
+        )}; the guarded siblings ${concurrentGuardedSiblings.map(id => `\`${id}\``).join(', ')} also ran in this parallel layer, so the change may not be this node's alone${changed.length === 0 ? '' : `: ${changedPaths}`}`;
+  getLog().error(
+    {
+      nodeId: node.id,
+      changed: changedPaths,
+      ...(headMoved ? { head: { before: before.head, after: after.head } } : {}),
+    },
+    'dag_mutates_checkout_violation'
+  );
   if (result.execution === undefined) {
     throw new Error(`Node '${node.id}' completed without its execution record`);
   }

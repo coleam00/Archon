@@ -350,6 +350,26 @@ async function readHead(cwd: string): Promise<Head | undefined> {
   return ref.code === 1 ? { top: read.top, objectFormat, commit: null } : undefined;
 }
 
+/** What HEAD names: a commit (null when unborn) and a branch ref (null when detached). */
+export interface HeadRef {
+  commit: string | null;
+  branch: string | null;
+}
+
+/**
+ * HEAD's commit and branch, or `undefined` when either read failed. `symbolic-ref -q`
+ * exits 1 on a detached HEAD and 0 with the ref on a branch, born or not; any other
+ * status is a failed read.
+ */
+export async function readHeadRef(cwd: string): Promise<HeadRef | undefined> {
+  const [head, symbolic] = await Promise.all([
+    readHead(cwd),
+    runGit(cwd, ['symbolic-ref', '-q', 'HEAD']),
+  ]);
+  if (head === undefined || (symbolic.code !== 0 && symbolic.code !== 1)) return undefined;
+  return { commit: head.commit, branch: symbolic.code === 0 ? text(symbolic.stdout) : null };
+}
+
 /**
  * C-quote a path for `hash-object --stdin-paths`, which unquotes every line that starts
  * with `"`. Quoting every path keeps a name that starts with `"` or holds a newline from

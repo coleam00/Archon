@@ -134,6 +134,52 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     expect(error).toContain('stray.txt');
   });
 
+  describe('HEAD moving fails the node even with a clean tree (#7381)', () => {
+    const commit = 'git -c user.email=t@t -c user.name=t commit -q';
+    const gitOut = async (...args: string[]): Promise<string> =>
+      (await git.execFileAsync('git', args, { cwd: testDir })).stdout.trim();
+
+    it('an empty commit fails and names both commits', async () => {
+      await initRepo(testDir);
+      const before = await gitOut('rev-parse', 'HEAD');
+      const deps = await runBashNode(`${commit} --allow-empty -m x`, true);
+      const after = await gitOut('rev-parse', 'HEAD');
+      const error = nodeFailedError(deps, 'guarded');
+      expect(error).toContain('moved HEAD from');
+      expect(error).toContain(before);
+      expect(error).toContain(after);
+      expect(error).not.toContain('working tree');
+    });
+
+    it('committing a new file fails', async () => {
+      await initRepo(testDir);
+      const deps = await runBashNode(`echo c > c.txt && git add c.txt && ${commit} -m c`, true);
+      expect(nodeFailedError(deps, 'guarded')).toContain('moved HEAD from');
+    });
+
+    it('switching branch at the same commit fails and names both branches', async () => {
+      await initRepo(testDir);
+      const initial = await gitOut('symbolic-ref', '--short', 'HEAD');
+      const head = await gitOut('rev-parse', 'HEAD');
+      const deps = await runBashNode('git switch -q -c other', true);
+      expect(nodeFailedError(deps, 'guarded')).toBe(
+        `Node \`guarded\` declared \`mutates_checkout: false\` but moved HEAD from ${initial} at ${head} to other at ${head}`
+      );
+    });
+
+    it('detaching HEAD fails', async () => {
+      await initRepo(testDir);
+      const deps = await runBashNode('git checkout -q --detach', true);
+      expect(nodeFailedError(deps, 'guarded')).toContain('to detached HEAD at');
+    });
+
+    it('the first commit in an empty repository fails', async () => {
+      await git.execFileAsync('git', ['init', '-q'], { cwd: testDir });
+      const deps = await runBashNode(`${commit} --allow-empty -m first`, true);
+      expect(nodeFailedError(deps, 'guarded')).toContain('at no commit to');
+    });
+  });
+
   it('detects a same-size edit to an already-dirty tracked file', async () => {
     await writeFile(join(testDir, 'tracked.txt'), 'clean');
     await initRepo(testDir);
@@ -638,8 +684,6 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   });
 
   describe('scratch cleanup when the run holds its worktree alone (#6750)', () => {
-    const commitNew = 'git add c.txt && git -c user.email=t@t -c user.name=t commit -qm c';
-
     const run = async (
       nodes: Parameters<typeof dagOptions>[0]['workflow']['nodes']
     ): Promise<ReturnType<typeof createMockDeps>> => {
@@ -831,12 +875,6 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         'existing.txt',
         ['existing.txt'],
       ],
-      [
-        'a commit made by the node beside a new file',
-        `echo c > c.txt && ${commitNew} && touch stray.txt`,
-        'stray.txt',
-        ['stray.txt'],
-      ],
     ])('%s fails exactly as before and moves nothing', async (_, script, named, kept) => {
       await writeFile(join(testDir, 'tracked.txt'), 'clean');
       await initRepo(testDir);
@@ -846,6 +884,20 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         `Node \`guarded\` declared \`mutates_checkout: false\` but modified the working tree: ${named}`
       );
       for (const path of kept) expect(existsSync(join(testDir, path))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a commit beside a new file keeps the file and fails on the moved HEAD', async () => {
+      await initRepo(testDir);
+      const deps = await run([
+        guarded(
+          'echo c > c.txt && git add c.txt && git -c user.email=t@t -c user.name=t commit -qm c && touch stray.txt'
+        ),
+      ]);
+      expect(nodeFailedError(deps, 'guarded')).toMatch(
+        /but moved HEAD from .+, and modified the working tree: stray\.txt$/
+      );
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
 
