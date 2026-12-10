@@ -181,8 +181,9 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
   let raw: unknown;
   try {
     raw = await c.req.json();
-  } catch (parseErr: unknown) {
-    getLog().warn({ err: parseErr }, 'run_workflow.json_parse_failed');
+  } catch {
+    // The parse error quotes the body, so it is not logged.
+    getLog().warn('run_workflow.json_parse_failed');
     return { ok: false, error: 'Invalid JSON in request body' };
   }
   const parsed = workflowRunLaunchJsonSchema.safeParse(raw);

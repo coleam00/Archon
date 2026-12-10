@@ -26,15 +26,12 @@ export const validationErrorHook: DefaultHook = (result, c): Response | undefine
 
 /** App-wide error handler: turns an error thrown during a request into the `{ error }` response. */
 export const appErrorHandler: ErrorHandler = (err, c) => {
-  // Hono raises a 4xx HTTPException only for a request it refused before any
-  // handler ran, such as an unparsable JSON or form body. The status and Hono's
-  // fixed message belong to the client; the message never holds body content.
-  if (err instanceof HTTPException && err.status < 500) {
-    getLog().warn(
-      { path: c.req.path, method: c.req.method, status: err.status },
-      'request_refused'
-    );
-    return c.json({ error: err.message } satisfies ErrorResponse, err.status);
+  // The only HTTPException a route raises is the JSON body validator's 400 for an
+  // unparsable body: no route validates a form body at runtime, and Archon code
+  // throws none. Its message is not forwarded, so no exception text reaches the client.
+  if (err instanceof HTTPException && err.status === 400) {
+    getLog().warn({ path: c.req.path, method: c.req.method }, 'request_body_malformed_json');
+    return c.json({ error: 'Malformed JSON in request body' } satisfies ErrorResponse, 400);
   }
   getLog().error({ err, path: c.req.path, method: c.req.method }, 'unhandled_request_error');
   return c.json({ error: 'Internal server error' } satisfies ErrorResponse, 500);
