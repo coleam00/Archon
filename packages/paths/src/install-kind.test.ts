@@ -14,12 +14,18 @@ describe('resolveInstallKind', () => {
     expect(binary('/Users/op/.local/bin/archon')).toBe('quick-installer');
     expect(binary('/opt/homebrew/Cellar/other/1.0/bin/archon')).toBe('quick-installer');
     expect(binary('C:\\Users\\op\\.archon\\bin\\archon.exe')).toBe('quick-installer');
-    expect(binary('/usr/local/bin/archon', { ARCHON_DOCKER: 'true' })).toBe('quick-installer');
+    expect(binary('/usr/local/bin/archon', { ARCHON_INSTALL_KIND: 'docker' })).toBe(
+      'quick-installer'
+    );
   });
 
-  test("the source tree is docker only in Archon's image", () => {
+  test("the source tree is docker only under the image's marker", () => {
     const source = { execPath: '/usr/local/bin/bun', isBinary: false };
-    expect(resolveInstallKind({ ...source, env: { ARCHON_DOCKER: 'true' } })).toBe('docker');
+    expect(resolveInstallKind({ ...source, env: { ARCHON_INSTALL_KIND: 'docker' } })).toBe(
+      'docker'
+    );
+    // The home marker alone, as compose or a hand-written container sets it, is not the image.
+    expect(resolveInstallKind({ ...source, env: { ARCHON_DOCKER: 'true' } })).toBe('source');
     expect(resolveInstallKind({ ...source, env: {} })).toBe('source');
   });
 });

@@ -15,7 +15,8 @@
  * is printed, never stored.
  */
 import { realpathSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InstallKind } from '@archon/paths/install-kind';
 import type { WakeJob } from './wake-schedule';
@@ -134,8 +135,8 @@ export interface InstallWrites {
  * There is no operation that cancels, abandons or deletes a run.
  */
 export interface UpdateDeps {
-  /** Run a command; never throws for a nonzero exit. */
-  exec(argv: string[], cwd: string): Promise<CommandResult>;
+  /** Run a command, with `env` added to this process's; never throws for a nonzero exit. */
+  exec(argv: string[], cwd: string, env?: Record<string, string>): Promise<CommandResult>;
   /** The Archon CLI of the checkout being updated, so checks run the code just installed. */
   archon: (...args: string[]) => string[];
   store: Store;
@@ -207,8 +208,11 @@ export function refusal(
       return {
         ok: false,
         installKind,
-        instead: ['docker compose pull', 'docker compose up -d'],
-        message: `This Archon runs in Docker; ${notSource} From the directory that holds your docker-compose.yml, pull the new image and recreate the container. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.`,
+        instead: [
+          'docker compose pull && docker compose up -d   # Compose, from the directory with your docker-compose.yml',
+          'docker pull ghcr.io/coleam00/archon:latest   # docker run: then remove the container and run it again with the same options',
+        ],
+        message: `This Archon runs in Docker; ${notSource} Pull the new image and recreate the container from it; a restart alone keeps the old image. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.`,
       };
     case 'homebrew':
       return {
@@ -305,14 +309,20 @@ class Update {
     // An engine read that throws ends the update like a failed step, so the report, and what
     // it says about the hold, is always printed.
     if (!(error instanceof StepFailure)) this.step('unexpected', 'failed', errorText(error));
-    const { hold } = this.report;
-    let holdNote = '';
-    if (hold.setByThisUpdate && !hold.liftedByThisUpdate)
-      holdNote =
-        ' The hold this update set is still set: fix the failure, then lift it with `archon hold lift` (an update run again keeps it, as it did not set it).';
-    else if (hold.before) holdNote = ` The hold set by ${hold.before.setBy} stays set.`;
-    const reason = error instanceof StepFailure ? error.message : this.report.steps.at(-1)?.summary;
-    this.report.message = `Update stopped: ${reason}.${holdNote}`;
+    const { hold, steps, target } = this.report;
+    const mine = hold.setByThisUpdate !== null && !hold.liftedByThisUpdate;
+    const kept = hold.before ? ` The hold set by ${hold.before.setBy} stays set.` : '';
+    let next = kept;
+    if (steps.some(step => step.name === 'fast-forward' && step.status === 'done'))
+      // The checkout moved: finish the update by hand before anything reopens starts.
+      next = ` The checkout is at ${target?.slice(0, 12)}, but the update did not finish. Fix the failure, then run in the checkout: ${this.remaining().join('; ')}.${
+        mine ? ' Once each passes, lift the hold this update set with `archon hold lift`.' : kept
+      }`;
+    else if (mine)
+      next =
+        ' The checkout was not changed, and the hold this update set is still set: fix the failure, lift the hold with `archon hold lift`, then run `archon update` again.';
+    const reason = error instanceof StepFailure ? error.message : steps.at(-1)?.summary;
+    this.report.message = `Update stopped: ${reason}.${next}`;
     return this.report;
   }
 
@@ -330,10 +340,18 @@ class Update {
   }
 
   private async gitOut(name: string, ...args: string[]): Promise<string> {
-    const result = await this.git(...args);
+    return this.checked(name, args, await this.git(...args));
+  }
+
+  private checked(name: string, args: string[], result: CommandResult): string {
     if (result.code !== 0)
       this.fail(name, `git ${args.join(' ')} exited ${result.code}`, tail(result));
     return result.stdout.trim();
+  }
+
+  /** Whether the checkout has local changes; `--no-optional-locks` keeps git from refreshing its index. */
+  private dirty(name: string): Promise<string> {
+    return this.gitOut(name, '--no-optional-locks', 'status', '--porcelain');
   }
 
   /**
@@ -344,7 +362,7 @@ class Update {
   private async preflight(): Promise<Target | undefined> {
     const { options, report, deps } = this;
     report.from = await this.gitOut('preflight', 'rev-parse', 'HEAD');
-    const dirty = await this.gitOut('preflight', 'status', '--porcelain');
+    const dirty = await this.dirty('preflight');
     if (dirty)
       this.fail(
         'preflight',
@@ -365,11 +383,6 @@ class Update {
     this.sources = await this.readSources();
     const target = await this.resolveTarget();
     report.target = target.sha;
-    if ((await this.git('merge-base', '--is-ancestor', report.from, target.sha)).code !== 0)
-      this.fail(
-        'preflight',
-        `${report.targetRef} is not a fast-forward of the checkout's ${report.from}`
-      );
     report.hold.before = await deps.currentHold();
     const runs = await deps.runs();
     report.restart = [...(await deps.services()), { kind: 'hand-started' }];
@@ -378,9 +391,11 @@ class Update {
   }
 
   /**
-   * `--ref` names a commit this checkout knows. The upstream is read from the remote without
-   * moving a ref: `ls-remote` names its commit, and the fetch brings the objects only (no
-   * `FETCH_HEAD`, no remote-tracking ref). A dry run reads the upstream's local ref instead.
+   * The target, checked to be a fast-forward of the checkout. `--ref` names a commit this
+   * checkout knows; a dry run reads the upstream's local ref. Otherwise the upstream is read
+   * from its remote: `ls-remote` names its commit, and its objects are fetched into a scratch
+   * object directory that borrows the checkout's (`inQuarantine`), so a refusal leaves no
+   * object, ref or `FETCH_HEAD` behind. `fast-forward` fetches it into the checkout.
    */
   private async resolveTarget(): Promise<Target> {
     const { options, report } = this;
@@ -392,7 +407,7 @@ class Update {
           'preflight',
           `${options.ref} is not a commit this checkout knows; fetch it first, then run the update again`
         );
-      return { sha: known.stdout.trim() };
+      return this.fastForwardOf({ sha: known.stdout.trim() });
     }
     const noUpstream =
       'the checkout is on no branch with an upstream; name a commit it knows with --ref';
@@ -408,27 +423,65 @@ class Update {
     if (!remote || !remoteRef) return this.fail('preflight', noUpstream);
     report.targetRef = `${remote}/${remoteRef.replace(/^refs\/heads\//, '')}`;
     if (options.dryRun)
-      return {
+      return this.fastForwardOf({
         sha: await this.gitOut('preflight', 'rev-parse', '--verify', '@{upstream}^{commit}'),
         upstream: { remote, remoteRef },
-      };
+      });
     const listed = await this.gitOut('preflight', 'ls-remote', '--exit-code', remote, remoteRef);
     const sha = listed
       .split('\n')
       .map(line => line.split('\t'))
       .find(([, ref]) => ref === remoteRef)?.[0];
     if (!sha) return this.fail('preflight', `${remote} has no ${remoteRef}`);
-    await this.gitOut(
-      'preflight',
-      'fetch',
-      '--quiet',
-      '--no-write-fetch-head',
-      '--refmap=',
-      remote,
-      remoteRef
+    return this.inQuarantine(async env => {
+      const fetch = [
+        'fetch',
+        '--quiet',
+        '--no-write-fetch-head',
+        '--no-auto-maintenance',
+        '--refmap=',
+        remote,
+        remoteRef,
+      ];
+      this.checked(
+        'preflight',
+        fetch,
+        await this.deps.exec(['git', ...fetch], this.options.checkout, env)
+      );
+      return this.fastForwardOf({ sha, upstream: { remote, remoteRef } }, env);
+    });
+  }
+
+  /** `target`, refused unless the checkout's HEAD is its ancestor. */
+  private async fastForwardOf(target: Target, env?: Record<string, string>): Promise<Target> {
+    const { report } = this;
+    const args = ['merge-base', '--is-ancestor', report.from, target.sha];
+    if ((await this.deps.exec(['git', ...args], this.options.checkout, env)).code !== 0)
+      this.fail(
+        'preflight',
+        `${report.targetRef} is not a fast-forward of the checkout's ${report.from}`
+      );
+    return target;
+  }
+
+  /**
+   * Run git with a scratch object directory that reads the checkout's objects as alternates:
+   * what git writes lands in the scratch directory, which is removed afterwards.
+   */
+  private async inQuarantine<T>(read: (env: Record<string, string>) => Promise<T>): Promise<T> {
+    const objects = join(
+      await this.gitOut('preflight', 'rev-parse', '--path-format=absolute', '--git-common-dir'),
+      'objects'
     );
-    await this.gitOut('preflight', 'cat-file', '-e', `${sha}^{commit}`);
-    return { sha, upstream: { remote, remoteRef } };
+    const scratch = await mkdtemp(join(tmpdir(), 'archon-update-objects-'));
+    try {
+      return await read({
+        GIT_OBJECT_DIRECTORY: scratch,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
+      });
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
 
   private async readSources(): Promise<WorkflowSource[]> {
@@ -590,7 +643,7 @@ class Update {
     // A paused run can be answered and resume while the update waits; check once more right
     // before the code changes.
     if ((await this.deps.runs()).live.length > 0) await this.waitForQuiet();
-    if (await this.gitOut('fast-forward', 'status', '--porcelain'))
+    if (await this.dirty('fast-forward'))
       this.fail('fast-forward', 'the checkout changed while the update waited; nothing was merged');
     // The upstream's remote-tracking ref moves now, with the checkout, not in preflight.
     if (target.upstream)
@@ -616,33 +669,69 @@ class Update {
     return this.deps.now();
   }
 
+  /** The checks, each with the step name and summary it records: the command it runs, and where. */
+  private checkList(): { name: string; summary: string; args: string[]; cwd: string }[] {
+    const { checkout } = this.options;
+    return [
+      { name: 'doctor', summary: 'archon doctor', args: ['doctor'], cwd: checkout },
+      {
+        name: 'trigger-check',
+        summary: 'archon trigger check',
+        args: ['trigger', 'check', '--json'],
+        cwd: checkout,
+      },
+      {
+        name: 'validate',
+        summary: 'archon validate workflows, in the checkout',
+        args: ['validate', 'workflows', '--json'],
+        cwd: checkout,
+      },
+      ...this.sources.map(({ source, cwd }) => ({
+        name: 'validate',
+        summary: `archon validate workflows --workflow-source ${source}, in ${cwd}`,
+        args: ['validate', 'workflows', '--workflow-source', source, '--json'],
+        cwd,
+      })),
+    ];
+  }
+
   /** Every check runs, so one report names every failure; any failure keeps the hold. */
   private async checks(): Promise<void> {
-    const check = async (name: string, summary: string, args: string[], cwd: string) => {
+    for (const { name, summary, args, cwd } of this.checkList()) {
       const result = await this.deps.exec(this.deps.archon(...args), cwd);
       this.step(name, result.code === 0 ? 'done' : 'failed', summary, tail(result));
-    };
-    const { checkout } = this.options;
-    await check('doctor', 'archon doctor', ['doctor'], checkout);
-    await check('trigger-check', 'archon trigger check', ['trigger', 'check', '--json'], checkout);
-    await check(
-      'validate',
-      'archon validate workflows, in the checkout',
-      ['validate', 'workflows', '--json'],
-      checkout
-    );
-    for (const { source, cwd } of this.sources)
-      await check(
-        'validate',
-        `archon validate workflows --workflow-source ${source}, in ${cwd}`,
-        ['validate', 'workflows', '--workflow-source', source, '--json'],
-        cwd
+    }
+  }
+
+  /**
+   * What is left to run by hand when the update stopped after the checkout moved: the install,
+   * each check that did not pass, and the wake job's pass. Lifting the hold before these pass
+   * would reopen starts on code nobody checked.
+   */
+  private remaining(): string[] {
+    const passed = (name: string, summary?: string) =>
+      this.report.steps.some(
+        step =>
+          step.name === name &&
+          step.status === 'done' &&
+          (summary === undefined || step.summary === summary)
       );
+    return [
+      ...(passed('install') ? [] : ['bun install --frozen-lockfile']),
+      ...this.checkList()
+        .filter(check => !passed(check.name, check.summary))
+        .map(check => check.summary),
+      ...(this.wake.installed && !passed('wake-restart')
+        ? [
+            'archon workflow wake schedule status, until it shows a successful pass after the update',
+          ]
+        : []),
+    ];
   }
 
   /**
    * The wake job's watch exits when the checkout's engine changes, and its scheduler starts
-   * it again on the new code. A successful pass, recorded after the install by a process
+   * it again on the new code. A successful wake pass (`lastWakePass`), recorded after the install by a process
    * other than the one before, proves it; a failed pass keeps the update waiting for one.
    */
   private async wakeRestart(installedAt: Date): Promise<void> {
@@ -650,16 +739,17 @@ class Update {
     if (!this.wake.installed) return;
     const before = this.wake.lastPass?.pid;
     const deadline = installedAt.getTime() + options.restartSeconds * 1000;
-    let seen = 'no pass from a restarted wake watch';
+    let seen = 'no wake pass from a restarted wake watch';
     for (;;) {
       const job = await deps.wakeJob();
-      const pass = job.installed && job.registered ? job.lastPass : undefined;
+      // A completed wake pass, not just any record: retention can record before the first one.
+      const pass = job.installed && job.registered ? job.lastWakePass : undefined;
       if (pass && pass.pid !== before && Date.parse(pass.at) >= installedAt.getTime()) {
         if (pass.ok) {
           this.step('wake-restart', 'done', `the wake job passes again as pid ${pass.pid}`);
           return;
         }
-        seen = `the restarted wake watch (pid ${pass.pid}) failed its pass at ${pass.at}`;
+        seen = `the restarted wake watch (pid ${pass.pid}) failed its wake pass at ${pass.at}`;
       }
       if (deps.now().getTime() >= deadline) {
         this.step(

@@ -164,8 +164,10 @@ async function remove(config: NativeScheduleConfig): Promise<Outcome> {
 
 /**
  * The wake job as the scheduler and its watcher record it: not installed, or installed (and
- * loaded by the scheduler or not) with the last pass its watcher recorded, or why that record
- * did not read.
+ * loaded by the scheduler or not) with the last record its watcher wrote, or why that record
+ * did not read. `lastWakePass` is the watcher's latest completed wake pass: a record holds
+ * each loop of the process that wrote it, and its retention loop can write one before the
+ * first wake pass, so a record is not by itself proof that wakes run.
  */
 export type WakeJob =
   | { installed: false }
@@ -174,6 +176,7 @@ export type WakeJob =
       path: string;
       registered: boolean;
       lastPass?: WakeLastPass;
+      lastWakePass?: { pid: number; at: string; ok: boolean };
       lastPassUnreadable?: string;
     };
 
@@ -190,6 +193,15 @@ export async function readWakeJob(
     path: installed.path,
     registered: installed.registered,
     ...(recorded.kind === 'read' ? { lastPass: recorded.pass } : {}),
+    ...(recorded.kind === 'read' && recorded.pass.parts.wake
+      ? {
+          lastWakePass: {
+            pid: recorded.pass.pid,
+            at: recorded.pass.parts.wake.at,
+            ok: recorded.pass.parts.wake.ok,
+          },
+        }
+      : {}),
     ...(recorded.kind === 'unreadable' ? { lastPassUnreadable: recorded.reason } : {}),
   };
 }

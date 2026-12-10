@@ -165,6 +165,10 @@ docker compose exec -u appuser app bun run cli version
 `docker compose up -d` recreates the app with the new image and keeps the data
 volumes. A plain restart does not change the image.
 
+For a container you started with `docker run`, pull the image
+(`docker pull ghcr.io/coleam00/archon:latest`), then remove the container and run
+it again with the same options and volumes.
+
 The repository's Docker Compose deployment builds from source. Follow its
 [update instructions](/deployment/docker/#update), retaining the profiles you
 used for deployment; rebuilding and recreating the app loads the updated source.
@@ -190,7 +194,10 @@ archon update
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
 - A step that fails before the lift leaves the hold set and names what to do
-  next; lift it with `archon hold lift` once it is fixed. Restart a running
+  next. If the checkout did not move, fix the failure, lift the hold with
+  `archon hold lift` and run `archon update` again. If it already moved, run
+  what the report lists as left (the dependency install and the checks that did
+  not pass) and lift the hold only once each passes. Restart a running
   `archon serve`, and any archon process you started yourself, afterward; the
   report names them. If you serve the console from source, rebuild it with
   `bun run build:web` first.

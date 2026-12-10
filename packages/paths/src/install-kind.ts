@@ -3,13 +3,15 @@
  * `archon doctor`, telemetry's install channel), so no reader infers it on its own.
  */
 import { BUNDLED_IS_BINARY } from './bundled-build';
-import { isDocker } from './home-paths';
 
 /**
  * - `source`: a checkout run by Bun.
  * - `homebrew`: a compiled binary Homebrew's `archon` formula installed.
  * - `quick-installer`: any other compiled binary (the install script or a downloaded release).
- * - `docker`: Archon's image, which runs the source tree (`ARCHON_DOCKER`, set by the image).
+ * - `docker`: Archon's image, which runs the source tree. The image's Dockerfile sets
+ *   `ARCHON_INSTALL_KIND=docker`. Not `ARCHON_DOCKER`: that one also chooses the home
+ *   (`/.archon`), so the image cannot set it without moving the data of a `docker run`
+ *   deployment that mounts its home elsewhere.
  */
 export type InstallKind = 'source' | 'homebrew' | 'quick-installer' | 'docker';
 
@@ -33,7 +35,7 @@ export function resolveInstallKind(
   }
 ): InstallKind {
   if (input.isBinary) return inHomebrewCellar(input.execPath) ? 'homebrew' : 'quick-installer';
-  return isDocker(input.env) ? 'docker' : 'source';
+  return input.env.ARCHON_INSTALL_KIND === 'docker' ? 'docker' : 'source';
 }
 
 function inHomebrewCellar(execPath: string): boolean {

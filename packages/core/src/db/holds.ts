@@ -75,8 +75,9 @@ async function installSetId(query: TransactionQuery): Promise<string | null | un
 
 /**
  * Every hold and every allow. An allow of the install hold counts only while the install hold
- * it excepted is the one set: by `set_id` when the allow recorded one, else by `set_at`, as an
- * older binary wrote it.
+ * it excepted is the one set: by `set_id` when the allow recorded one. An allow without one (an
+ * older binary wrote it) matches by `set_at`, and only an install hold that has no `set_id`
+ * either: a hold this binary set is a set no such allow can have named.
  */
 export async function readHolds(query: TransactionQuery): Promise<Holds> {
   const install = (
@@ -118,7 +119,8 @@ export async function readHolds(query: TransactionQuery): Promise<Holds> {
          OR (a.excepts_install_set_id IS NOT NULL
              AND a.excepts_install_set_id = (SELECT set_id FROM remote_agent_install_hold WHERE id = $1))
          OR (a.excepts_install_set_id IS NULL
-             AND a.excepts_install_at = (SELECT set_at FROM remote_agent_install_hold WHERE id = $1))
+             AND a.excepts_install_at = (
+               SELECT set_at FROM remote_agent_install_hold WHERE id = $1 AND set_id IS NULL))
       ORDER BY a.set_at, a.id`,
     [INSTALL_HOLD_ID]
   );

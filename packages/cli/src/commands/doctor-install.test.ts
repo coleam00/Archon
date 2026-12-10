@@ -130,20 +130,20 @@ describe('checkTelemetry', () => {
 });
 
 describe('checkInstallKind', () => {
-  const saved = process.env.ARCHON_DOCKER;
+  const saved = process.env.ARCHON_INSTALL_KIND;
   afterEach(() => {
-    if (saved === undefined) delete process.env.ARCHON_DOCKER;
-    else process.env.ARCHON_DOCKER = saved;
+    if (saved === undefined) delete process.env.ARCHON_INSTALL_KIND;
+    else process.env.ARCHON_INSTALL_KIND = saved;
   });
 
   it('reports the kind resolveInstallKind decides, with the checkout for source', async () => {
-    delete process.env.ARCHON_DOCKER;
+    delete process.env.ARCHON_INSTALL_KIND;
     expect(await checkInstallKind()).toEqual({
       label: 'Install',
       status: 'pass',
       message: `source checkout at ${runningCheckout()} (update with archon update)`,
     });
-    process.env.ARCHON_DOCKER = 'true';
+    process.env.ARCHON_INSTALL_KIND = 'docker';
     expect((await checkInstallKind()).message).toBe(
       'docker (archon update prints how to update it)'
     );

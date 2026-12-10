@@ -39,8 +39,18 @@ const INSTALL = { scope: 'install' } as const;
 /** Who set the hold and when, as the report shows it. */
 const installHold = ({ setBy, setAt }: Hold): InstallHold => ({ setBy, setAt });
 
-async function exec(argv: string[], cwd: string): Promise<CommandResult> {
-  const child = Bun.spawn(argv, { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+async function exec(
+  argv: string[],
+  cwd: string,
+  env?: Record<string, string>
+): Promise<CommandResult> {
+  const child = Bun.spawn(argv, {
+    cwd,
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    ...(env ? { env: { ...process.env, ...env } } : {}),
+  });
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
