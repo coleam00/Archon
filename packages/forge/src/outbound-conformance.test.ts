@@ -6,6 +6,7 @@ import {
   type PluginMetadata,
 } from './operations';
 import {
+  runForgeMutationConformance,
   runForgeOverviewConformance,
   runForgePrHeadConformance,
   runForgeReadConformance,
@@ -257,5 +258,48 @@ test('pr.head conformance reports another head, another pull request and a malfo
   ).toEqual(['fork head: no valid head of the requested pull request']);
   expect(await headFailures({ pr: ref, revision: headSha, ref: 'pull/1/head' })).toEqual([
     'fork head: no valid head of the requested pull request',
+  ]);
+});
+
+test('mutation conformance accepts a merge refused as rate-limited, with and without retryAt', async () => {
+  const merge = {
+    operationId: 'merge',
+    op: 'pr.merge',
+    ref,
+    method: 'squash',
+    conditions: { head: 'head' },
+  } as const;
+  const refusal = (retryAt?: string): ForgeResponse => ({
+    operationId: 'merge',
+    ok: false,
+    error: { kind: 'rate_limited', message: 'limited', ...(retryAt ? { retryAt } : {}) },
+    mutation: {
+      op: 'pr.merge',
+      target: ref,
+      outcome: 'refused',
+      merge: { method: 'squash', conditions: { head: 'head' } },
+    },
+  });
+  const metadata = {
+    ...overviewMetadata,
+    capabilities: ['pr.merge'],
+    mutationConditions: { 'pr.merge': ['head'] },
+  } satisfies PluginMetadata;
+  const conformance = (answer: ForgeResponse, retryAt: string | undefined) =>
+    runForgeMutationConformance(async () => answer, metadata, [
+      {
+        name: 'rate limited',
+        request: merge,
+        expectedOutcome: 'refused',
+        expectedError: { kind: 'rate_limited', retryAt },
+      },
+    ]);
+  const resetAt = '2026-12-08T13:00:00Z';
+  // The reset survives validation; an older plugin that sends none stays conformant.
+  expect(await conformance(refusal(resetAt), resetAt)).toEqual([]);
+  expect(await conformance(refusal(), undefined)).toEqual([]);
+  // A boundary that drops the reset the fixture set up is reported.
+  expect(await conformance(refusal(), resetAt)).toEqual([
+    `rate limited: expected error rate_limited until ${resetAt}, received rate_limited until undefined`,
   ]);
 });
