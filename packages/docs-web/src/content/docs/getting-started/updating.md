@@ -204,7 +204,9 @@ above).
    release have no `pack` field either; this release's apply rewrites them
    without `--force` when their binding matches the pack's, so a refusal of a
    "no pack provenance" file you never edited means the engine is older than
-   this release: update it first. New timers are not scheduled unless you add
+   this release: update it first. The `--dry-run` preview lists each such file
+   the apply will rewrite, and each one it refuses with the fields whose values
+   differ from the pack's. New timers are not scheduled unless you add
    `--schedule`; the apply prints the command for each. See
    [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
    rule.
