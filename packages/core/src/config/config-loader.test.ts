@@ -540,7 +540,7 @@ assistants:
           mockFsReadFile.mockResolvedValueOnce(first);
           await updateGlobalConfig({ defaultAssistant: 'claude' });
 
-          expect(first).not.toContain('\r\r');
+          expect(first).toBe(file.replace('defaultAssistant: claude', 'defaultAssistant: pi'));
           expect(mockFsWriteFile.mock.calls[1]?.[1]).toBe(file);
         }
       );
