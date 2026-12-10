@@ -27,7 +27,8 @@ import {
   type WorkflowModelScope,
 } from './node-model-resolution';
 import type { DagNode, IncludeDirective } from './schemas';
-import { isIncludeDirective } from './schemas';
+import { isExecNode, isIncludeDirective } from './schemas';
+import type { ScriptRuntime } from './script-runtime';
 import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
 import type {
@@ -129,6 +130,20 @@ export async function validateWorkflowResources(
   validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
+}
+
+/**
+ * The script runtimes a workflow's nodes run: top level, loop-group bodies and composed
+ * fan-out bodies. The node's declared `runtime` is what runs, for a named script too: a
+ * file that disagrees with it is a `runtime_mismatch` error at validation and at run start.
+ */
+export function scriptRuntimesOf(workflow: ValidatedWorkflow): ReadonlySet<ScriptRuntime> {
+  const runtimes = new Set<ScriptRuntime>();
+  for (const node of [...allNodes(workflow.nodes), ...composedBodyNodes(workflow.nodes)]) {
+    if (isIncludeDirective(node) || !isExecNode(node) || node.runtime === 'sh') continue;
+    runtimes.add(node.runtime);
+  }
+  return runtimes;
 }
 
 /** Every node a composed fan-out runs per instance, through nested groups and fan-outs. */

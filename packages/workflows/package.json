@@ -82,6 +82,7 @@
     "./model-validation": "./src/model-validation.ts",
     "./run-config": "./src/run-config.ts",
     "./script-discovery": "./src/script-discovery.ts",
+    "./script-runtime": "./src/script-runtime.ts",
     "./script-api": "./src/script-api/preload.ts",
     "./command-validation": "./src/command-validation.ts",
     "./fixture-layout": "./src/fixture-layout.ts",
