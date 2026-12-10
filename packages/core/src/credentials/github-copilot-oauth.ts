@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { COPILOT_POLICY_MODEL_IDS } from './copilot-policy-models.generated';
 import {
   credentialString,
+  OAUTH_MIN_VALIDITY_MS,
   oauthRequest,
   subscriptionTokenRequest,
   oauthResponse,
@@ -173,7 +174,7 @@ async function refreshAccess(
     type: 'oauth',
     refresh,
     access: data.token,
-    expires: data.expires_at * 1000 - 300_000,
+    expires: data.expires_at * 1000 - OAUTH_MIN_VALIDITY_MS,
     enterpriseUrl: domain,
   };
 }
@@ -286,6 +287,8 @@ async function login(callbacks: OAuthLoginCallbacks): Promise<SubscriptionOAuthC
 }
 
 export const githubCopilotOAuthProvider: OAuthProviderInterface = {
+  // Pi's stored format for this vendor: expiry five minutes early.
+  storedExpiry: 'early',
   login,
   async refreshToken(credentials, options) {
     const signal = options?.signal ?? new AbortController().signal;

@@ -1,7 +1,10 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import {
+  authorizationCodeFromPaste,
   mintOAuthApiKey,
+  subscriptionTokenRequest,
+  SubscriptionTokenError,
   type SubscriptionOAuthCredentials,
   type OAuthProviderInterface,
 } from './subscription-oauth';
@@ -23,6 +26,7 @@ function makeProvider(overrides?: Partial<OAuthProviderInterface>): {
     })
   );
   const provider: OAuthProviderInterface = {
+    storedExpiry: 'actual',
     login: async () => {
       throw new Error('not under test');
     },
@@ -57,6 +61,28 @@ describe('mintOAuthApiKey', () => {
     expect(result?.newCredentials.access).toBe('refreshed-access');
   });
 
+  // The refresh decision at a fixed clock, 15 seconds either side of where it changes.
+  test.each([
+    ['actual', 'expires 4:45 from now', 4 * 60_000 + 45_000, true],
+    ['actual', 'expires 5:15 from now', 5 * 60_000 + 15_000, false],
+    ['early', 'stored expiry 15s ago', -15_000, true],
+    ['early', 'stored expiry 15s ahead', 15_000, false],
+  ] as const)(
+    'storedExpiry %s, %s → refresh %p',
+    async (storedExpiry, _label, offset, refreshes) => {
+      const now = 1_000_000_000_000;
+      const clock = spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        const { provider, refreshToken } = makeProvider({ storedExpiry });
+        const result = await mintOAuthApiKey(provider, makeCreds(now + offset));
+        expect(refreshToken).toHaveBeenCalledTimes(refreshes ? 1 : 0);
+        expect(result?.apiKey).toBe(refreshes ? 'refreshed-access' : 'stored-access');
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  );
+
   test('refresh failure propagates so the caller can log oauth_refresh_failed', async () => {
     const { provider } = makeProvider({
       refreshToken: async () => {
@@ -74,5 +100,55 @@ describe('mintOAuthApiKey', () => {
 
     expect(await mintOAuthApiKey(provider, creds)).toBeNull();
     expect(refreshToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('authorizationCodeFromPaste', () => {
+  test.each([
+    ['a full redirect URL', 'http://localhost:1455/auth/callback?code=C1&state=S'],
+    ['code#state', 'C1#S'],
+    ['a query fragment', 'code=C1&state=S'],
+    ['a bare code', '  C1  '],
+  ])('takes the code from %s', (_label, input) => {
+    expect(authorizationCodeFromPaste(input, 'S')).toBe('C1');
+  });
+
+  test('a pasted state that differs → state mismatch', () => {
+    expect(() => authorizationCodeFromPaste('C1#other', 'S')).toThrow('OAuth state mismatch.');
+  });
+
+  test('a paste with no code → missing code', () => {
+    expect(() => authorizationCodeFromPaste('   ', 'S')).toThrow('Missing authorization code.');
+    expect(() => authorizationCodeFromPaste('http://localhost/cb?state=S', 'S')).toThrow(
+      'Missing authorization code.'
+    );
+  });
+});
+
+describe('subscriptionTokenRequest', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('a 401 whose body stream fails still rejects with the 401', async () => {
+    globalThis.fetch = Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error('stream broke'));
+            },
+          }),
+          { status: 401 }
+        ),
+      { preconnect: realFetch.preconnect }
+    );
+    const rejected = await subscriptionTokenRequest('https://token.test', {}, 'Test token').catch(
+      (e: unknown) => e
+    );
+    expect(rejected).toBeInstanceOf(SubscriptionTokenError);
+    if (!(rejected instanceof SubscriptionTokenError)) return;
+    expect(rejected.status).toBe(401);
   });
 });
