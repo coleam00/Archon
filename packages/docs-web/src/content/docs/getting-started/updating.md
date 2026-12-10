@@ -30,6 +30,9 @@ you installed. Update it with `archon plugin update coleam00/Archon/plugins/forg
 Docker and source installs run the GitHub forge plugin from source too, so it
 always matches the checkout.
 
+A workflow pack and the bindings written from it do not update with the engine.
+See [update a pack and its bindings](#update-a-pack-and-its-bindings).
+
 ## Update without breaking running work
 
 A run that an older Archon started can lose access it needs once the new
@@ -76,43 +79,161 @@ you update, and resume what waited afterward:
    For PostgreSQL, take a backup with your provider's tools or `pg_dump`; see
    [schema initialization and upgrades](/reference/database/#schema-initialization-and-upgrades).
 
-5. Stop the server, update with your method below, and restart the server. If
-   you removed a wake watcher, install it again, and check that its status
-   shows a successful pass:
+5. Stop the server and update with your method below. Do not start the server
+   yet.
+
+6. Update each workflow pack you use and re-apply its bindings, as
+   [update a pack and its bindings](#update-a-pack-and-its-bindings) describes.
+   The server reads the GitHub source plugin's config only when it starts, so
+   do this before starting it.
+
+7. Start the server. If you removed a wake watcher, install it again, and check
+   that its status shows a successful pass:
 
    ```bash
    archon workflow wake schedule install
    archon workflow wake schedule status
    ```
 
-6. Check the install. `archon doctor` names each check that failed. A failure
+8. Check the install. `archon doctor` names each check that failed. A failure
    for a provider nothing on this install uses does not mean the update went
    wrong. `archon trigger check` reports any binding the new version reads
-   differently.
+   differently, including the files a pack apply just wrote.
 
    ```bash
    archon doctor
    archon trigger check
    ```
 
-7. Lift the hold. Every start that waited under it begins now.
+9. Lift the hold. Every start that waited under it begins now.
 
    ```bash
    archon hold lift
    ```
 
-8. Resume what stopped. Paused runs continue when they are answered or when
-   their wait ends, as usual. A run that failed because it lost access needs
-   `archon workflow resume <run-id>`. Lift the hold first: under the hold, a
-   failed run's resume is refused (`held`).
+10. Resume what stopped. Paused runs continue when they are answered or when
+    their wait ends, as usual. A run that failed because it lost access needs
+    `archon workflow resume <run-id>`. Lift the hold first: under the hold, a
+    failed run's resume is refused (`held`).
 
-   ```bash
-   archon workflow runs --all --status failed
-   archon workflow resume <run-id>
-   ```
+    ```bash
+    archon workflow runs --all --status failed
+    archon workflow resume <run-id>
+    ```
 
 See [`hold`](/reference/cli/#hold) for what the hold keeps and what it lets
 through.
+
+## Update a pack and its bindings
+
+A workflow pack declares its bindings in its `.pack/pack.yaml`, and
+[`archon pack bindings`](/reference/cli/#pack-bindings) writes them as files for
+one repository. An engine update does not rewrite those files, and a pack update
+does not either. Re-apply the bindings of each pack you use after every update
+of the engine or the pack, for each repository you applied them to. Do it under
+the hold, after the engine is updated and before the server starts (step 6
+above).
+
+1. Get the pack at a version that supports the new engine. How depends on where
+   the pack comes from:
+
+   - **The bundled SDLC pack** ships inside Archon, so updating Archon updated
+     it. A copy of it in a project's `.archon/workflows/` does not change; update
+     that copy yourself.
+   - **An installed pack** (`archon plugin add`) declares the Archon versions it
+     supports as the `compatibility.archon` range in its `archon-plugin.json`.
+     `archon plugin list` shows each installed pack's range. Update it with the
+     new Archon in place: `plugin update` checks the range against the running
+     Archon and installs nothing when it is outside it.
+
+     ```bash
+     archon plugin list
+     archon plugin update <owner>/<repo>[/<path>]          # default branch head
+     archon plugin update <owner>/<repo>[/<path>]@<tag>    # a tag
+     ```
+
+   - **A pack folder** that bindings read through `--workflow-source`, such as a
+     clone of the pack's repository, is read as it is: nothing checks its range.
+     Bring the folder to the version you want, then compare the
+     `compatibility.archon` range in its `archon-plugin.json` with
+     `archon version` yourself.
+
+   A run freezes the pack it started with, so a paused run keeps its old copy.
+
+2. Validate the pack with the new engine. For a pack folder, name the folder;
+   for an installed or bundled pack, validate from the checkout the bindings
+   launch in. Exit code 1 means errors: fix them before applying.
+
+   ```bash
+   archon validate workflows --workflow-source <pack folder> --cwd <checkout>
+   archon validate workflows --cwd <checkout>
+   ```
+
+3. Re-apply the bindings with the same flags as the first apply: `--repo`, and
+   `--host`, `--run-as`, `--cwd`, `--out`, `--config`, `--workflow-source` and
+   `--labellers` when you passed them. A flag you leave out takes its default,
+   and the apply then rewrites every file that held another value: leaving out
+   `--config` puts new items' starts on the install's config, and leaving out
+   `--labellers` lets anyone start the label bindings. The command prints each
+   value it chose by default. Preview the apply first; the preview needs
+   `--run-as` even when the apply does not (`archon trigger whoami` prints
+   yours):
+
+   ```bash
+   archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply --dry-run
+   archon pack bindings <pack> --repo <host>/<owner>/<name> [<the same flags>] --apply
+   ```
+
+   `<pack>` is the pack's folder name (`sdlc`), or `<owner>.<name>` for an
+   installed pack; the output names the copy it read. A file belongs to the
+   apply when its `pack` field names the same pack and repository. The apply:
+
+   - adds the files of bindings the pack added;
+   - replaces its own files whose content changed;
+   - removes its own files of bindings the pack dropped, unschedules their
+     timers and reschedules a timer whose interval changed;
+   - names each dropped event binding and where it sits in the GitHub source
+     plugin's config, which you delete yourself;
+   - refuses, and writes nothing, when a file at a path the pack writes
+     belongs to another pack or repository, or has no `pack` field.
+
+   A file with no `pack` field counts as written by hand, and `--force` makes
+   the apply take it over and lose your edit. So `--force` is not the answer to
+   a refusal: read the file first, and use it only when you want the pack's
+   file in its place. A pack's own files written by an engine older than this
+   release have no `pack` field either; this release's apply rewrites them
+   without `--force` when their binding matches the pack's, so a refusal of a
+   "no pack provenance" file you never edited means the engine is older than
+   this release: update it first. The `--dry-run` preview lists each such file
+   the apply will rewrite, and each one it refuses with the fields whose values
+   differ from the pack's. New timers are not scheduled unless you add
+   `--schedule`; the apply prints the command for each. See
+   [apply a pack's bindings](/reference/cli/#apply-a-packs-bindings) for every
+   rule.
+
+4. Bring the event bindings in step. Archon never writes the GitHub source
+   plugin's config, the file `ARCHON_WEBHOOK_SOURCES` names. The apply lists
+   each event binding's file under `Event bindings`; each holds a `binding`
+   object, which is what goes in the `bindings` array of the plugin's `config`.
+   Whenever the apply adds or replaces an event binding's file in `--out`, copy
+   that file's `binding` object into the config, in place of the entry with the
+   same `bindingId`. Copy `binding`, not the whole file: the plugin refuses keys
+   it does not know. Delete each entry the apply names as dropped. The server
+   reads the config only when it starts, so a change reaches it at the next
+   start (step 7 above). A wake watcher that a `wake schedule` job runs starts
+   again on its own when the file changes.
+
+5. Check the bindings. `archon trigger check` checks every file in the triggers
+   directory and every installed timer against the workflow it starts, and
+   names the fix for each problem. It exits 1 when one fails.
+
+   ```bash
+   archon trigger check
+   ```
+
+To update a pack without updating the engine, follow the same steps under the
+hold. When an event binding changed, restart the server afterward so it reads
+the config again.
 
 ## Homebrew
 
