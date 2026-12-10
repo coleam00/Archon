@@ -25,8 +25,11 @@ export interface WaitingStart {
 }
 
 export type StartFile =
-  /** Run it as it is. */
-  | { keep: true }
+  /**
+   * Run it as it is: with the file that made it, unchanged since (its recorded revision), when
+   * it has one; undefined for a start no `on` file made, or whose file is gone.
+   */
+  | { keep: OnBinding | undefined }
   /** Its own file does not read, or two files register it: it waits for the operator. */
   | { unknown: Error }
   /** Its file can no longer start it. */
@@ -46,10 +49,10 @@ export function startFile(start: WaitingStart, files: StartFiles): StartFile {
   const { receipt, intent } = start;
   const source = receipt.sourceActor?.source;
   const form = formOfSource(source);
-  if (form === undefined) return { keep: true };
+  if (form === undefined) return { keep: undefined };
   const entries = files.byStart.get(startFileKey(receipt.sourceInstanceId, intent.hostId)) ?? [];
   const [entry] = entries;
-  if (!entry) return { keep: true };
+  if (!entry) return { keep: undefined };
   if (entries.length > 1)
     return {
       unknown: new Error(
@@ -65,7 +68,7 @@ export function startFile(start: WaitingStart, files: StartFiles): StartFile {
         detail: `the trigger file of '${receipt.sourceInstanceId}' now binds another start`,
       },
     };
-  return startRevision(file) === start.bindingRevision ? { keep: true } : { changed: file };
+  return startRevision(file) === start.bindingRevision ? { keep: file } : { changed: file };
 }
 
 /** A waiting start as its changed file builds it now, through the matcher's own pieces. */

@@ -31,6 +31,7 @@ import {
   type NativeScheduleOptions,
 } from '../triggers/native-schedule';
 import { triggerCommand } from './trigger';
+import type { CheckedFireBinding } from '../triggers/fire-binding-check';
 import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import { workflowWakeScheduleConfig, workflowWakeScheduleTarget } from './wake-schedule';
 
@@ -82,12 +83,8 @@ function hostForTest(): Promise<WorkflowHost> {
 const WORKFLOW =
   'name: stage\ndescription: A stage\ninputs:\n  a: { required: true }\nnodes:\n  - id: one\n    bash: echo one\n';
 
-interface CheckedBinding {
-  file: string;
-  workflowName: string | null;
-  timer: string | null;
-  problems: string[];
-}
+/** A `bindings` entry as `trigger check` prints it. */
+type CheckedBinding = CheckedFireBinding;
 
 async function fixture() {
   const root = tempRoots(await realpath(await mkdtemp(join(tmpdir(), 'archon-trigger-check-'))));
@@ -309,6 +306,47 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     ]);
   });
 
+  test('a file that does not read is listed under unread with its fix and fails the check, after the whole report', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const broken = join(archonHome, 'triggers', 'broken.json');
+    await writeFile(broken, '{ not json');
+    await writeFile(
+      join(archonHome, 'triggers', 'fire-only.json'),
+      JSON.stringify(config({ a: 1 }, false))
+    );
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    expect((checked as unknown as { unread: unknown }).unread).toEqual([
+      {
+        file: broken,
+        reason: expect.stringContaining(`${broken} is not readable JSON`),
+        fix: `fix the JSON in ${broken} or delete it`,
+      },
+    ]);
+    // The rest of the report is still there.
+    expect(checked.bindings.map(binding => binding.file)).toEqual([
+      join(archonHome, 'triggers', 'fire-only.json'),
+    ]);
+    expect(checked.stderr).toContain('1 trigger file(s) do not read');
+  });
+
+  test('a listed file that cannot be opened is listed under unread too, and the report still prints', async () => {
+    const { archonHome, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const unopenable = join(archonHome, 'triggers', 'broken.json');
+    await mkdir(unopenable);
+
+    const checked = await check();
+
+    expect(checked.exitCode).toBe(1);
+    expect((checked as unknown as { unread: unknown }).unread).toEqual([
+      { file: unopenable, reason: expect.stringContaining(unopenable), fix: expect.any(String) },
+    ]);
+  });
+
   test('a top-level key this binary does not read is a warning naming file and key, never a failure', async () => {
     const { archonHome, config, check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
@@ -402,7 +440,12 @@ test('reports a timer that omits a required input, naming it', async () => {
   await writeFile(path, JSON.stringify(config({})));
   await installTimer(path);
 
-  expect((await check()).bindings[0]?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  // A config outside the triggers directory is fixed in place or its timer removed, never
+  // by `trigger remove`, which reaches only the registered directory.
+  const [timer] = (await check()).bindings;
+  expect(timer?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
+  expect(timer?.fix).toStartWith(`fix ${path}, or remove its timer by hand: `);
+  expect(timer?.fix).not.toContain('archon trigger remove');
 });
 
 test('finds a timer when ARCHON_HOME reaches its home through a symlink', async () => {
@@ -454,9 +497,11 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   expect(clean.exitCode).toBe(0);
 
   await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
-  expect((await check()).bindings[0]?.problems).toEqual([
-    expect.stringContaining("does not declare input 'b'"),
-  ]);
+  // With a problem it carries the fix a binding with `on` does.
+  expect((await check()).bindings[0]).toMatchObject({
+    problems: [expect.stringContaining("does not declare input 'b'")],
+    fix: 'archon trigger remove timer',
+  });
 });
 
 test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {

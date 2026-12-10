@@ -290,6 +290,8 @@ function notAnswered(
           return `attention: item '${ref}' is a failed run and takes no answer. ${runFailedLines(result.item).join('. ')}.`;
         case 'no_waker':
           return `attention: item '${ref}' is ${String(result.item.continuations.length)} due continuation(s) (${result.item.continuations.map(due => `run ${due.runId}`).join(', ')}) that no waker on this install resumes. It takes no answer: start a waker with ${result.item.wakeWith.join(' or ')}.`;
+        case 'unread_trigger_files':
+          return `attention: item '${ref}' is ${String(result.item.files.length)} trigger file(s) that do not read (${result.item.files.map(file => `${file.file}: ${file.fix}`).join('; ')}). It takes no answer: fix or remove each file.`;
       }
       return result.item satisfies never;
     case 'refused':

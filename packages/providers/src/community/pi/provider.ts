@@ -164,7 +164,12 @@ export class PiProvider implements IAgentProvider {
       );
       const { runtime } = requestModelRuntime;
       try {
-        await applyPiEnvOverride(runtime, parsed.provider, authEnv, requestModelRuntime.authPath);
+        await applyPiEnvOverride(
+          runtime,
+          parsed.provider,
+          authEnv,
+          requestModelRuntime.usesDeliveredStore
+        );
         const { status } = await resolvePiTurnAuth(
           runtime,
           parsed.provider,

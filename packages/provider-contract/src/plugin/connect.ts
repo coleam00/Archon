@@ -16,6 +16,7 @@ import {
   diagnoseRequestSchema,
   listModelsRequestSchema,
   chunkNotificationSchema,
+  credentialRotatedRequestSchema,
   toolCallRequestSchema,
   logNotificationSchema,
   type ProviderLog,
@@ -43,6 +44,7 @@ export interface ConnectedProvider extends IAgentProvider {
 interface Turn {
   controller: ReadableStreamDefaultController<ProviderChunk>;
   tools: NonNullable<SendQueryOptions['nativeTools']>;
+  onCredentialRotated: SendQueryOptions['onUserCredentialRotated'];
   settled: ProviderSettled | undefined;
   ended: boolean;
   cancelled: boolean;
@@ -101,6 +103,15 @@ export async function connectProvider(
     if (!parsed.success) throw rpc.error('invalid tool input');
     const call = providerCallId === undefined ? undefined : { providerCallId };
     return { text: await tool.handler(parsed.data, call) };
+  });
+  rpc.handle('_archon/credential_rotated', async raw => {
+    const { sessionId, credential } = rpc.parse(credentialRotatedRequestSchema, raw);
+    const turn = turns.get(sessionId);
+    // A rotation can land while the turn is unwinding, so only an unknown session refuses.
+    if (!turn) throw rpc.error('credential rotation names an unknown session');
+    if (!turn.onCredentialRotated) throw rpc.error('the host takes no credential rotation');
+    await turn.onCredentialRotated(credential);
+    return {};
   });
   rpc.on('_archon/log', raw => {
     const record = rpc.parse(logNotificationSchema, raw);
@@ -242,6 +253,7 @@ export async function connectProvider(
           turn = {
             controller,
             tools: options.nativeTools ?? [],
+            onCredentialRotated: options.onUserCredentialRotated,
             settled: undefined,
             ended: false,
             cancelled: false,

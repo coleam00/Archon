@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { shellWord } from '../shell-word';
 import { fileSettingRefusalSchema } from './pack-settings';
-import { stoppedLimitSchema, type StartRefusalReason } from './run-metadata';
+import {
+  stoppedLimitSchema,
+  triggerFileReportSchema,
+  type StartRefusalReason,
+} from './run-metadata';
 
 /**
  * What a checkout promised to another start waits for: that start's preparation, its turn for
@@ -46,7 +50,7 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
  * refuses it, so a read can name the reason without parsing `preparation_error`'s text:
  * a `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing`
  * with the setting it is about, `checkout_refused` with who held the checkout when another
- * start was promised it, or `rejected_by_source` when the source plugin rejected the
+ * start was promised it, a binding that cannot start with its file, why and the fix (`binding`), or `rejected_by_source` when the source plugin rejected the
  * event (its reason stays in `preparation_error`). An item's stop records the limit
  * and the setting on its refused entry too. `reason` reads as any text, so a code a newer binary writes still
  * reads here.
@@ -56,6 +60,7 @@ export const bindingRefusalSchema = z.object({
   limit: stoppedLimitSchema.optional(),
   fileSetting: fileSettingRefusalSchema.optional(),
   checkoutHeld: checkoutHeldSchema.optional(),
+  binding: triggerFileReportSchema.optional(),
 });
 export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 /**

@@ -23,11 +23,15 @@ import { resolveDryRunEnvironment } from './workflow-dry-run';
  * checkout decides which command folder its command nodes name. What the run then DOES
  * is governed separately by the target's config, loaded inside `executeWorkflow`.
  */
-export async function loadWorkflows(cwd: string): Promise<WorkflowLoadResult> {
+/** `config` is how the project's config is read; by default `loadConfig`. */
+export async function loadWorkflows(
+  cwd: string,
+  config: typeof loadConfig = loadConfig
+): Promise<WorkflowLoadResult> {
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically —
     // no option needed since the discovery helper reads them unconditionally.
-    return await discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+    return await discoverWorkflowsWithConfig(cwd, config, providerRegistry);
   } catch (error) {
     const err = error as Error;
     throw new Error(

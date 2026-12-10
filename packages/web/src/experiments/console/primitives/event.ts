@@ -236,15 +236,28 @@ function toIntegrationToolCall(raw: RawWorkflowEvent, base: EventBase): ToolCall
   const data = raw.data;
   const result = data.result;
   const ok = isRecord(result) && result.ok === true;
+  // A refused attempt the forge host waits out before resending the same operation.
+  const resendAt = isRecord(data.limitWait) ? readStringOrNull(data.limitWait, 'until') : null;
   return {
     ...base,
     kind: 'tool_call',
     tool: `${readString(data, 'integration')}.${readString(data, 'operation')}`,
     argsSummary: JSON.stringify(data.target ?? null),
-    args: { operationId: data.operationId, target: data.target, plugin: data.plugin, result },
+    args: {
+      operationId: data.operationId,
+      target: data.target,
+      plugin: data.plugin,
+      result,
+      ...(resendAt ? { limitWait: data.limitWait } : {}),
+    },
     result: ok
       ? { ok: true, durationMs: readNumberOrNull(data, 'durationMs') ?? 0 }
-      : { ok: false, message: integrationErrorMessage(result) },
+      : {
+          ok: false,
+          message: resendAt
+            ? `Rate limited; the host resends at ${resendAt}`
+            : integrationErrorMessage(result),
+        },
   };
 }
 
