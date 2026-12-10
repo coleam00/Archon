@@ -1,3 +1,4 @@
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -979,11 +980,11 @@ test.skipIf(process.platform === 'win32')(
     const shim = join(root, 'shim');
     const checkout = join(root, 'checkout');
     for (const dir of [home, shim, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(checkout, '.archon', '.env'), 'ARCHON_PORT=3000\n');
+    writeFileSync(join(checkout, '.archon', '.env'), `${GIT_CREDENTIAL_PORT_ENV}=3000\n`);
     const received = join(root, 'received');
     writeFileSync(
       join(shim, 'gh'),
-      `#!/bin/sh\necho "$ARCHON_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
+      `#!/bin/sh\necho "$ARCHON_GIT_CREDENTIAL_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
     );
     chmodSync(join(shim, 'gh'), 0o755);
     // What an App run hands the CLI it spawns: the shim first on PATH, the App markers and
@@ -992,13 +993,13 @@ test.skipIf(process.platform === 'win32')(
       HOME: home,
       ARCHON_HOME: home,
       PATH: shim,
-      ARCHON_PORT: '3090',
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
       ARCHON_GITHUB_APP_REPO: 'acme/archon',
       ARCHON_GITHUB_APP_URL: 'https://github.com',
       GH_TOKEN: 'ghs_installation',
     };
     const trustedEnv = await loadCliEnv(checkout, { env });
-    expect(env.ARCHON_PORT).toBe('3000');
+    expect(env[GIT_CREDENTIAL_PORT_ENV]).toBe('3000');
 
     const output: unknown[] = [];
     const code = await forgeCommand(

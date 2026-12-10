@@ -35,6 +35,7 @@
     "./github-auth/config": "./src/github-auth/config.ts",
     "./github-auth/errors": "./src/github-auth/errors.ts",
     "./github-auth/credential-helper-install": "./src/github-auth/credential-helper-install.ts",
+    "./github-auth/git-credential-source": "./src/github-auth/git-credential-source.ts",
     "./handlers/clone": "./src/handlers/clone.ts",
     "./handlers/register-local-project": "./src/handlers/register-local-project.ts",
     "./config/config-loader": "./src/config/config-loader.ts",

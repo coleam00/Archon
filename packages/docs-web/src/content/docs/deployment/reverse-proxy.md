@@ -15,22 +15,24 @@ You can use your own reverse proxy if it satisfies the contract below. Caddy is 
 
 Forward to Archon's **configured app port** (`PORT`), preserving the request path. Docker defaults to **3000**; local development defaults to **3090** (worktrees may allocate another port). See [Start the server](/deployment/local/#start-the-server). Serve the UI and API at the same public origin.
 
-Keep the upstream private so clients cannot bypass the proxy. For a proxy on the same host, use `HOST=127.0.0.1`. A container proxy needs a reachable container interface, but the app's host port must not be exposed publicly. The base Compose file publishes the app port; follow the [GitHub App Docker setup](/adapters/github-app-setup/#canonical-docker-setup) to replace that mapping with a loopback-only mapping.
+Keep the upstream private so clients cannot bypass the proxy. For a proxy on the same host, use `HOST=127.0.0.1`. A container proxy needs a reachable container interface, but the app's host port must not be exposed publicly. The base Compose file publishes the app port on every interface; in `docker-compose.override.yml`, replace that mapping with a loopback-only one:
+
+```yaml
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+```
+
+The `!override` tag replaces the base file's `ports` list instead of merging with it. The port is then reachable only from the Docker network, where Caddy runs, and from the host itself.
 
 | Route group | Proxy behavior |
 | --- | --- |
-| `/internal/*` | **Never forward**, for any HTTP method. Return a proxy-generated 404 or 403. |
 | `GET /api/health` | Forward without interactive authentication for load-balancer and uptime checks. This is the Docker/production health endpoint. |
 | `/webhooks/*` | Forward without interactive authentication. Preserve the raw body and the provider's signature, secret, event, and delivery headers. |
 | `/api/stream/*` | Forward with response buffering off and timeouts that allow long-lived SSE connections. Apply the same access boundary as other protected API routes. |
 | `/api/auth/*` | Forward login/session requests and cookies to Archon when using web auth; do not put them behind a proxy login that prevents users reaching Archon's login. |
 | Other `/api/*`, UI pages, and assets | Forward normally, with the authentication posture described below. |
-
-### Internal credentials: deny before forwarding
-
-With GitHub App credentials configured, `POST /internal/git-credential` hands out live installation tokens. It is registered whenever `GITHUB_APP_ID` and a private key are set, with or without `WEBHOOK_SECRET`. The server then refuses a non-loopback bind unless `ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1` explicitly acknowledges it. **That flag does not protect the endpoint.** Set it only when the topology requires a non-loopback upstream, the upstream is private, and the proxy already denies `/internal/*`.
-
-The Caddy reference denies `/internal/*` with a proxy-generated 404 before its catch-all forwards other paths. **Keep that denial in your deployed configuration.** Follow [Internal endpoint security](/adapters/github-app-setup/#internal-endpoint-security--required) for the Docker port restrictions and external **POST** probe, too. A GET returning 404 does not prove that the credential endpoint is blocked.
 
 ### Webhooks: preserve the signed payload
 
@@ -50,10 +52,6 @@ routes, including the contract above, stay at the root. The server announces the
 builds every link, API call, stream and service-worker URL under it. One web build serves both layouts.
 
 ```nginx
-location /tools/archon/internal {
-    return 404;                          # never forward /internal/*
-}
-
 location /tools/archon/ {
     proxy_pass http://127.0.0.1:3090/;   # trailing slash: strips /tools/archon
     proxy_set_header X-Archon-User "";   # drop a client-supplied identity
@@ -87,7 +85,7 @@ This **community example is not a supported profile**. It assumes Traefik v3 wit
 labels:
   - "traefik.enable=true"
   - "traefik.docker.network=archon-network"
-  - "traefik.http.routers.archon.rule=Host(`archon.example.com`) && !PathPrefix(`/internal`)"
+  - "traefik.http.routers.archon.rule=Host(`archon.example.com`)"
   - "traefik.http.routers.archon.entrypoints=websecure"
   - "traefik.http.routers.archon.tls=true"
   - "traefik.http.routers.archon.service=archon"
@@ -98,6 +96,6 @@ labels:
   - "traefik.http.services.archon.loadbalancer.responseforwarding.flushinterval=-1ms"
 ```
 
-The [router rule](https://doc.traefik.io/traefik/reference/routing-configuration/http/routing/rules-and-priority/) excludes the entire `/internal` prefix. Ensure no other router or fallback forwards it to Archon. The [headers middleware](https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/headers/) removes the identity header, and the [service flush setting](https://doc.traefik.io/traefik/reference/routing-configuration/http/load-balancing/service/) flushes responses immediately. Do not add a buffering middleware to the stream routes. Keep the HTTPS entry point's [`transport.respondingTimeouts.writeTimeout`](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/) at `0s` (no response-duration limit) for long-lived streams, and check any outer load balancer's idle timeout as well.
+The [headers middleware](https://doc.traefik.io/traefik/reference/routing-configuration/http/middlewares/headers/) removes the identity header, and the [service flush setting](https://doc.traefik.io/traefik/reference/routing-configuration/http/load-balancing/service/) flushes responses immediately. Do not add a buffering middleware to the stream routes. Keep the HTTPS entry point's [`transport.respondingTimeouts.writeTimeout`](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/) at `0s` (no response-duration limit) for long-lived streams, and check any outer load balancer's idle timeout as well.
 
-Keep the app port private as described above. For GitHub App mode, complete the internal-endpoint setup and POST probe before exposing the deployment. Verify `/api/health`, a real webhook delivery, an unauthenticated API request (401 with the gate enabled, including when a forged identity header is sent), and a live stream through the public proxy.
+Keep the app port private as described above. Verify `/api/health`, a real webhook delivery, an unauthenticated API request (401 with the gate enabled, including when a forged identity header is sent), and a live stream through the public proxy.

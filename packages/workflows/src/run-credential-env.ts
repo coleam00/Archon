@@ -1,7 +1,11 @@
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
-import { GH_ENTERPRISE_TOKEN_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
+import {
+  GH_ENTERPRISE_TOKEN_KEYS,
+  GIT_CREDENTIAL_PORT_ENV,
+  ghTokenKeysForHost,
+} from '@archon/paths/github-token-env';
 import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
 import { removeArtifactFile, writeArtifactFile } from './artifact-writes';
@@ -183,7 +187,7 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * The GitHub App project a codebase's runs act for: a folder project by its storage slug, or
  * the `owner/repo` of a repository project's stored remote on the GitHub host, or null when
  * it has no remote there. Throws when the remote is on the host but names no `owner/repo`
- * (see {@link githubAppRepository}). Dispatch and the git credential endpoint both ask here,
+ * (see {@link githubAppRepository}). Dispatch and the git credential source both ask here,
  * so they agree on a run's project.
  */
 export function githubAppProject(
@@ -218,9 +222,9 @@ async function resolveAppInstallationForWorkflow(
 /**
  * Put the `gh` shim first on the run's PATH so each `gh` call gets a current
  * installation token instead of the dispatch-time one, which can expire
- * mid-run. The shim's only token source is the App-mode server's loopback
- * endpoint, so a process without ARCHON_PORT (a standalone CLI run) keeps the
- * dispatch token. Codex shells also keep it: Codex's shell snapshot restores a
+ * mid-run. The shim's only token source is the loopback git credential source, so
+ * a process without one (`ARCHON_GIT_CREDENTIAL_PORT` unset, a standalone CLI run)
+ * keeps the dispatch token. Codex shells also keep it: Codex's shell snapshot restores a
  * fixed PATH, and Archon does not override that provider setting. Windows keeps
  * it too: the shim is a POSIX script, and Windows env keys are case-insensitive,
  * so a PATH key here would sit beside the inherited `Path`.
@@ -229,12 +233,12 @@ function resolveGithubCliShimEnv(
   installation: AppInstallation,
   runPath: string | undefined
 ): Record<string, string> {
-  const port = process.env.ARCHON_PORT;
+  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
   if (process.platform === 'win32' || !port) {
     getLog().warn(
       {
         remote: installation.remote,
-        reason: process.platform === 'win32' ? 'windows_unsupported' : 'archon_port_unset',
+        reason: process.platform === 'win32' ? 'windows_unsupported' : 'credential_source_unset',
       },
       'workflow.gh_token_refresh_unavailable'
     );
@@ -244,7 +248,7 @@ function resolveGithubCliShimEnv(
   const shimDir = installation.app.installCliShim();
   return {
     PATH: basePath ? `${shimDir}${delimiter}${basePath}` : shimDir,
-    ARCHON_PORT: port,
+    [GIT_CREDENTIAL_PORT_ENV]: port,
     ARCHON_GITHUB_APP_REPO: installation.repo,
     ARCHON_GITHUB_APP_URL: installation.github.webUrl,
   };
@@ -458,7 +462,7 @@ export async function layerRunCredentials(
 }
 
 /**
- * Give this execution of the run its own credential for Archon's git credential endpoint
+ * Give this execution of the run its own credential for Archon's git credential source
  * (see `run-git-credential-binding.ts`), replacing the engine's that the run's processes
  * would otherwise inherit. Each dispatch and resume mints a new one, so processes left
  * from an earlier attempt are refused. Only the hash is stored, in the run's metadata.
