@@ -17,7 +17,6 @@ import {
   retainStreamTail,
   getRetryDelayMs,
   RATE_LIMIT_RETRY_DELAY_MS,
-  RATE_LIMIT_PAUSE_DELAY_MS,
   rateLimitResumeAt,
   aggregateProviderFailure,
   createProviderLimitDeadlineResolver,
@@ -25,6 +24,7 @@ import {
   nodeFailureKindOf,
   retryClassOf,
 } from './executor-shared';
+import { RATE_LIMIT_BACKOFF_MS } from '@archon/paths/rate-limit-backoff';
 
 describe('isInlineScript', () => {
   // Named identifiers — should return false
@@ -469,10 +469,10 @@ describe('rateLimitResumeAt', () => {
       for (const resetAt of [undefined, '2026-10-16T11:59:00.000Z']) {
         const failure = { class: 'rate_limited' as const, evidence: '429', resetAt };
         Math.random = () => 0;
-        expect(rateLimitResumeAt(failure, now)).toBe(now + RATE_LIMIT_PAUSE_DELAY_MS / 2);
+        expect(rateLimitResumeAt(failure, now)).toBe(now + RATE_LIMIT_BACKOFF_MS / 2);
         Math.random = () => 0.999999;
         expect(rateLimitResumeAt(failure, now)).toBe(
-          now + Math.round(RATE_LIMIT_PAUSE_DELAY_MS * 1.499999)
+          now + Math.round(RATE_LIMIT_BACKOFF_MS * 1.499999)
         );
       }
     } finally {

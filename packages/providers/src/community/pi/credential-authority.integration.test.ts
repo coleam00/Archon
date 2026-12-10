@@ -21,6 +21,18 @@ afterAll(async () => {
 const piCodingAgent = await import('@earendil-works/pi-coding-agent');
 const { ModelRuntime } = piCodingAgent;
 
+// Any built-in Anthropic model serves as the modelOverrides target; reading it from the installed
+// catalog keeps the test independent of which model ids a Pi release ships. An empty in-memory
+// store, so the lookup writes no auth.json: the tests below assert none is ever written.
+const builtinModelId = (
+  await ModelRuntime.create({
+    modelsPath: null,
+    refreshOnCreate: false,
+    credentials: deliveredCredentialStore({}),
+  })
+).getModels('anthropic')[0]?.id;
+if (!builtinModelId) throw new Error('Pi catalog has no built-in anthropic model');
+
 for (const authoritative of [false, true]) {
   test(`real Pi auth preserves ${authoritative ? 'delivered identity' : 'native configuration'} and non-auth headers`, async () => {
     await writeFile(
@@ -47,7 +59,7 @@ for (const authoritative of [false, true]) {
                 },
               ],
               modelOverrides: {
-                'claude-sonnet-4-5': {
+                [builtinModelId]: {
                   headers: { AUTHORIZATION: 'Bearer model-host', 'X-Model': 'kept' },
                 },
               },
@@ -76,7 +88,7 @@ for (const authoritative of [false, true]) {
         );
     try {
       await runtime.refresh({ allowNetwork: false });
-      for (const modelId of ['claude-sonnet-4-5', 'custom-model']) {
+      for (const modelId of [builtinModelId, 'custom-model']) {
         const model = runtime.getModel('anthropic', modelId);
         expect(model).toBeDefined();
         if (!model) throw new Error('missing model');
@@ -114,7 +126,7 @@ test('a delivered OAuth grant resolves from memory, refreshes nothing and writes
   );
   try {
     expect(await runtime.checkAuth('anthropic')).toMatchObject({ type: 'oauth' });
-    const model = runtime.getModel('anthropic', 'claude-sonnet-4-5');
+    const model = runtime.getModel('anthropic', builtinModelId);
     if (!model) throw new Error('missing model');
     expect((await runtime.getAuth(model))?.auth.apiKey).toBe('user-access');
     expect(await delivered.read('anthropic')).toEqual(grant);

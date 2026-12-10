@@ -1,3 +1,4 @@
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import {
 
 const trackTempRoot = trackTempRoots();
 
-describe("Archon's own git in an App-mode server", () => {
+describe("Archon's own git in a process hosting the credential source", () => {
   /** A host whose global config has a helper that records every `store`, as the keychain does. */
   function host(): { env: NodeJS.ProcessEnv; stored: string } {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-home-')));
@@ -36,7 +37,7 @@ describe("Archon's own git in an App-mode server", () => {
       GIT_CONFIG_NOSYSTEM: '1',
       GITHUB_URL: '',
       ARCHON_GIT_CREDENTIAL: 'engine.placeholder',
-      ARCHON_PORT: '3090',
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
     };
     return { env, stored };
   }

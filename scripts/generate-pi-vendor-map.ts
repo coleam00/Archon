@@ -62,7 +62,13 @@ const AMBIENT_VENDORS = new Set(['amazon-bedrock', 'google-vertex']);
  * its OAuth refresh uses the same client Archon's ChatGPT login uses.
  */
 const SUBSCRIPTION_BACKENDS: Record<string, string> = { openai: 'openai-codex' };
-const COVERED_ELSEWHERE = new Set(Object.values(SUBSCRIPTION_BACKENDS));
+/**
+ * Catalog provider ids that produce NO credential spec of their own: the subscription
+ * backends above, and `google-ai-ultra`, which only Pi's native login covers (it signs in
+ * with Pi's own Google client, `pi /login google-ai-ultra`, and has no env API key), so
+ * Archon neither connects nor delivers it.
+ */
+const COVERED_ELSEWHERE = new Set([...Object.values(SUBSCRIPTION_BACKENDS), 'google-ai-ultra']);
 
 /**
  * The subscriptions Pi consumes from Archon. Core owns an Anthropic OAuth flow too, but a

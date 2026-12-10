@@ -5,7 +5,7 @@
  * git, every command in process. Apart from the other item commands because each start cuts
  * a real worktree.
  */
-import { afterAll, beforeAll, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,10 +19,6 @@ import { projectAddCommand } from './project';
 import { workflowLandingCommand } from './workflow-landing';
 import { workflowLinkCommand } from './workflow-link';
 import { workflowRunCommand } from './workflow-run-owned';
-
-mock.module('@archon/core/services/title-generator', () => ({
-  generateAndSetTitle: async (): Promise<void> => undefined,
-}));
 
 const scopeSpy = spyOn(workflowScope, 'readChatProjectScope').mockReturnValue(undefined);
 // A suite run inside a workflow node inherits its run identity; the commands must not act

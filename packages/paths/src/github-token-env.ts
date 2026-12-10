@@ -31,3 +31,10 @@ export const RUN_GITHUB_IDENTITY_HANDOFF_ENV = 'ARCHON_RUN_GITHUB_IDENTITY';
 export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.WORKFLOW_ID) || env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] === '1';
 }
+
+/**
+ * The loopback port of the git credential source that serves this run's GitHub App
+ * token (`startGitCredentialSource` in `@archon/core`). Set only by a process that started
+ * the source; a run that inherits none has no source to refresh from.
+ */
+export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';

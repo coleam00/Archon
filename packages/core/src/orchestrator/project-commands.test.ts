@@ -31,7 +31,6 @@ import {
   mockGetConversationByPlatformId,
   mockGetOrCreateConversation,
   mockListCodebases,
-  mockParseCommand,
   mockRegisterRepository,
   mockRepairCodebaseRegistration,
   mockUpdateCodebase,
@@ -51,7 +50,6 @@ describe('handleMessage — /setproject dispatch', () => {
     mockGetOrCreateConversation.mockReset();
     mockListCodebases.mockReset();
     mockUpdateConversation.mockReset();
-    mockParseCommand.mockReset();
     mockGetActiveSession.mockReset();
     mockDeactivateSession.mockReset();
 
@@ -67,7 +65,6 @@ describe('handleMessage — /setproject dispatch', () => {
   for (const name of ['none', 'clear', '-']) {
     test(`selects a project literally named ${name}`, async () => {
       mockListCodebases.mockResolvedValue([makeNamedCodebase(name)]);
-      mockParseCommand.mockReturnValue({ command: 'setproject', args: [name] });
       await handleMessage(makePlatform(), 'conv-1', `/setproject ${name}`, { actor: operator });
       expect(mockUpdateConversation).toHaveBeenCalledWith(expect.any(String), {
         codebase_id: `id-${name}`,
@@ -93,7 +90,6 @@ describe('handleMessage — /setproject dispatch', () => {
       )
     );
     mockListCodebases.mockImplementation(() => Promise.resolve([makeNamedCodebase(name)]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: [arg] });
 
     await handleMessage(makePlatform(), 'conv-1', `/setproject ${arg}`, { actor: operator });
 
@@ -111,7 +107,6 @@ describe('handleMessage — /setproject dispatch', () => {
     // "Conversation not found: <platform-id>".
     const cb = makeNamedCodebase('my-app');
     mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(
         makeConversation({
@@ -141,7 +136,6 @@ describe('handleMessage — /setproject dispatch', () => {
   test('treats SessionNotFoundError during deactivation as benign (TOCTOU race)', async () => {
     const cb = makeNamedCodebase('my-app');
     mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
     mockGetActiveSession.mockImplementation(() =>
       Promise.resolve(makeSession({ id: 'session-gone', conversation_id: 'conv-1' }))
     );
@@ -165,7 +159,6 @@ describe('handleMessage — /setproject dispatch', () => {
     // untouched (no rebound project with the old session still active).
     const cb = makeNamedCodebase('my-app');
     mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
     mockGetActiveSession.mockImplementation(() => Promise.reject(new Error('db hiccup')));
 
     const platform = makePlatform();
@@ -181,7 +174,6 @@ describe('handleMessage — /setproject dispatch', () => {
   test('rethrows non-SessionNotFoundError deactivation failures without rebinding', async () => {
     const cb = makeNamedCodebase('my-app');
     mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
     mockGetActiveSession.mockImplementation(() =>
       Promise.resolve(makeSession({ id: 'session-123', conversation_id: 'conv-1' }))
     );
@@ -215,7 +207,6 @@ describe('handleMessage — /setproject dispatch', () => {
       )
     );
     mockListCodebases.mockImplementation(() => Promise.resolve([cb]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/setproject my-app', { actor: operator });
@@ -231,7 +222,6 @@ describe('handleMessage — /setproject dispatch', () => {
     mockListCodebases.mockImplementation(() =>
       Promise.resolve([makeNamedCodebase('project-a'), makeNamedCodebase('project-b')])
     );
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['nonexistent'] });
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/setproject nonexistent', { actor: operator });
@@ -245,7 +235,6 @@ describe('handleMessage — /setproject dispatch', () => {
 
   test('returns not-found with /register-project hint when no codebases registered', async () => {
     mockListCodebases.mockImplementation(() => Promise.resolve([]));
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['anything'] });
 
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/setproject anything', { actor: operator });
@@ -256,8 +245,6 @@ describe('handleMessage — /setproject dispatch', () => {
   });
 
   test('returns usage message when no args', async () => {
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: [] });
-
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/setproject', { actor: operator });
 
@@ -273,13 +260,11 @@ describe('handleMessage — /update-project dispatch', () => {
     mockGetOrCreateConversation.mockReset();
     mockListCodebases.mockReset();
     mockUpdateCodebase.mockReset();
-    mockParseCommand.mockReset();
 
     mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));
     mockListCodebases.mockImplementation(() => Promise.resolve([makeNamedCodebase('my-app')]));
     mockUpdateCodebase.mockImplementation(() => Promise.resolve());
     // '/' always exists — the handler's un-mocked existsSync check passes.
-    mockParseCommand.mockReturnValue({ command: 'update-project', args: ['my-app', '/'] });
   });
 
   test('reports success with old and new path', async () => {
@@ -343,11 +328,9 @@ describe('handleMessage — project references on /setproject, /update-project, 
     mockUpdateCodebase.mockReset();
     mockUpdateCodebase.mockImplementation(() => Promise.resolve());
     mockDeleteCodebase.mockClear();
-    mockParseCommand.mockReset();
   });
 
   async function send(command: string, args: string[]): Promise<string> {
-    mockParseCommand.mockReturnValue({ command, args });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', `/${command} ${args.join(' ')}`, { actor: operator });
     return (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
@@ -399,7 +382,6 @@ describe('handleMessage — project references on /setproject, /update-project, 
 
 describe('handleMessage — /detach-project dispatch', () => {
   beforeEach(() => {
-    mockParseCommand.mockReturnValue({ command: 'detach-project', args: ['My App'] });
     mockGetConversationByPlatformId.mockReset();
     mockGetConversationByPlatformId.mockResolvedValue(
       makeConversation({ id: 'database-id', codebase_id: 'project-id' })
@@ -451,11 +433,10 @@ describe('handleMessage — /detach-project dispatch', () => {
     );
   });
 
-  for (const args of [[], ['  '], ['My', 'App']]) {
-    test(`requires one nonempty name: ${JSON.stringify(args)}`, async () => {
-      mockParseCommand.mockReturnValue({ command: 'detach-project', args });
+  for (const message of ['/detach-project', '/detach-project "  "', '/detach-project My App']) {
+    test(`requires one nonempty name: ${message}`, async () => {
       const platform = makePlatform();
-      await handleMessage(platform, 'platform-id', '/detach-project', { actor: operator });
+      await handleMessage(platform, 'platform-id', message, { actor: operator });
       expect(mockDetachConversationProject).not.toHaveBeenCalled();
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(platform.sendMessage).toHaveBeenCalledWith(
@@ -548,8 +529,6 @@ describe('handleMessage — legacy registration recovery', () => {
     mockCreateCodebase.mockClear();
     mockRegisterRepository.mockClear();
     mockListCodebases.mockReset();
-    mockParseCommand.mockReset();
-    mockParseCommand.mockReturnValue({ command: 'register-project', args: ['My-App', '/'] });
   });
 
   test('explicit re-registration repairs the existing ID despite another invalid registration', async () => {
@@ -579,7 +558,6 @@ describe('handleMessage — legacy registration recovery', () => {
 
   test('remove-project renders the shared active-container refusal', async () => {
     mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
-    mockParseCommand.mockReturnValue({ command: 'remove-project', args: ['my-app'] });
     mockDeleteCodebase.mockRejectedValueOnce(
       new ActiveContainerEnvironmentsError(['container-one'])
     );
@@ -595,7 +573,6 @@ describe('handleMessage — legacy registration recovery', () => {
 
   test('remove-project rethrows an unexpected error instead of replying with it', async () => {
     mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
-    mockParseCommand.mockReturnValue({ command: 'remove-project', args: ['my-app'] });
     const unexpected = new Error('internal: connection reset by peer');
     mockDeleteCodebase.mockRejectedValueOnce(unexpected);
     await expect(handleRemoveProject('/remove-project my-app')).rejects.toBe(unexpected);
@@ -605,7 +582,6 @@ describe('handleMessage — legacy registration recovery', () => {
     mockListCodebases.mockResolvedValue([
       { ...makeNamedCodebase('my-app'), default_cwd: 'projects/repo' },
     ]);
-    mockParseCommand.mockReturnValue({ command: 'update-project', args: ['my-app', '/'] });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/update-project my-app /', { actor: operator });
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
@@ -615,7 +591,6 @@ describe('handleMessage — legacy registration recovery', () => {
       }
     );
     mockDeleteCodebase.mockClear();
-    mockParseCommand.mockReturnValue({ command: 'remove-project', args: ['my-app'] });
     await handleMessage(platform, 'conv-1', '/remove-project my-app', { actor: operator });
     expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
   });
@@ -680,7 +655,6 @@ describe('chat adapter project selection and capability transport', () => {
       mockUpdateConversation.mockImplementation(async (_id, updates) => {
         conversation = { ...conversation, ...updates };
       });
-      mockParseCommand.mockReturnValue({ command: 'setproject', args: ['my-app'] });
       const platform = makePlatform();
       platform.getPlatformType.mockReturnValue(adapter);
       try {

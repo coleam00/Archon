@@ -23,7 +23,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockSendQuery,
   mockStoredProviderCredentials,
   operator,
@@ -124,7 +123,7 @@ describe('chat turn credential delivery', () => {
     expect(options?.userCredentialEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
     expect(options?.protectedEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
     // An Anthropic key is one Pi consumes, yet a Claude turn and title get it only as env.
-    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[6] as TurnOptions | undefined;
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5] as TurnOptions | undefined;
     expect(titleOptions?.env?.ANTHROPIC_API_KEY).toBe('ant-key');
     expect(titleOptions?.userCredentials).toBeUndefined();
     expect(options?.userCredentials).toBeUndefined();
@@ -249,10 +248,8 @@ describe('chat turn credential delivery', () => {
     ]);
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello there', { actor: operator });
-    // generateAndSetTitle(convId, msg, provider, cwd, sessionId?, assistantConfig?, titleOptions)
-    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[6] as
-      | { env?: Record<string, string>; protectedEnvKeys?: readonly string[] }
-      | undefined;
+    // generateAndSetTitle(convId, msg, provider, cwd, workflowName, titleOptions)
+    const titleOptions = mockGenerateAndSetTitle.mock.calls[0]?.[5];
     expect(titleOptions?.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
   });
@@ -422,7 +419,6 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockRequireUserAiPrefs.mockClear();
     mockRequireUserAiPrefs.mockImplementation(async () => ({}));
     mockSendQuery.mockClear();
-    mockParseCommand.mockReturnValue({ command: '', args: [] });
   });
 
   test("per-user default provider wins over the conversation's stored assistant (#2241 chain)", async () => {

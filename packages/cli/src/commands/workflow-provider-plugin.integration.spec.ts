@@ -304,12 +304,13 @@ integration(
       expect(await pluginCommand('remove', [ID], env)).toBe(0);
       expect(await Bun.file(join(env.pluginsDir, executable)).exists()).toBe(false);
       expect(await loadProviderPlugins(env.pluginsDir)).toEqual([]);
-      for (const args of [
-        ['validate', 'workflows', 'echo'],
-        ['workflow', 'run', 'echo'],
-      ]) {
+      // A removed provider is a validate warning and a run refusal.
+      for (const [args, refused] of [
+        [['validate', 'workflows', 'echo'], false],
+        [['workflow', 'run', 'echo'], true],
+      ] as const) {
         const removed = await cli(env, [...args, '--cwd', env.projectDir]);
-        expect(removed.code).not.toBe(0);
+        expect(removed.code === 0, removed.output).toBe(!refused);
         expect(removed.output).toContain('test-provider');
         expect(removed.output.toLowerCase()).toContain('unknown provider');
       }

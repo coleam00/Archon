@@ -102,7 +102,6 @@ export async function generateTitleForUser(
       request.provider,
       cwd,
       workflowName,
-      options.assistantConfig,
       options
     );
   } catch {

@@ -1,8 +1,9 @@
 /**
  * AI-powered conversation title generator
  *
- * Generates concise 3-6 word titles using the configured AI assistant.
- * Optionally uses TITLE_GENERATION_MODEL env var for a cheaper/faster model.
+ * Generates concise 3-6 word titles using the configured AI assistant. The caller
+ * (`generateTitleForUser`) resolves the model, including TITLE_GENERATION_MODEL,
+ * and credentials; this module only runs the turn and stores the title.
  * Designed to be fire-and-forget — never throws, all errors logged internally.
  */
 import { getAgentProvider } from './provider-admission';
@@ -30,23 +31,18 @@ const MAX_TITLE_LENGTH = 100;
  * @param assistantType - Provider identifier (e.g. 'claude', 'codex')
  * @param cwd - Working directory for the AI client
  * @param workflowName - Optional workflow name for additional context
- * @param assistantConfig - Optional provider-specific defaults for the selected assistant
- * @param requestOptions - Optional fully resolved request options from the caller
+ * @param requestOptions - Fully resolved request options from the caller
  */
 export async function generateAndSetTitle(
   conversationDbId: string,
   userMessage: string,
   assistantType: string,
   cwd: string,
-  workflowName?: string,
-  assistantConfig?: Record<string, unknown>,
-  requestOptions?: SendQueryOptions
+  workflowName: string | undefined,
+  requestOptions: SendQueryOptions
 ): Promise<void> {
   try {
     getLog().debug({ conversationDbId, assistantType }, 'title.generate_started');
-
-    // Credential-aware callers resolve the literal override before authorizing the model.
-    const titleModel = requestOptions?.model ?? (process.env.TITLE_GENERATION_MODEL || undefined);
 
     // Build the title generation prompt
     const titlePrompt = buildTitlePrompt(userMessage, workflowName);
@@ -55,14 +51,9 @@ export async function generateAndSetTitle(
     let generatedTitle = '';
 
     const options: SendQueryOptions = {
-      ...(requestOptions ?? {}),
+      ...requestOptions,
       purpose: 'title-generation',
-      ...(titleModel ? { model: titleModel } : {}),
-      assistantConfig: requestOptions?.assistantConfig ?? assistantConfig,
-      nodeConfig: {
-        ...(requestOptions?.nodeConfig ?? {}),
-        allowed_tools: [],
-      },
+      nodeConfig: { ...requestOptions.nodeConfig, allowed_tools: [] },
     };
 
     for await (const chunk of client.sendQuery(titlePrompt, cwd, undefined, options)) {
