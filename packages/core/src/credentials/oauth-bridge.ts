@@ -7,17 +7,7 @@ import type {
   OAuthDeviceCodeInfo,
   OAuthProviderInterface,
 } from './subscription-oauth';
-import {
-  subscriptionOAuthProviderFor,
-  SUBSCRIPTION_PROVIDERS,
-  OPENAI_SUBSCRIPTION_VENDOR,
-} from './oauth-providers';
-import {
-  createOpenAiAuthorizeFlow,
-  parseOpenAiAuthorizationInput,
-  exchangeOpenAiAuthorizationCode,
-  type OpenAiOAuthCredentials,
-} from './openai-oauth';
+import { subscriptionOAuthProviderFor } from './oauth-providers';
 import {
   normalizeCredentialVendor,
   type OAuthCredentials as DeliveryOAuthCredentials,
@@ -154,23 +144,6 @@ export interface PollOAuthResult {
   verificationUri?: string;
 }
 
-async function runOpenAiManualLogin(session: OAuthSession): Promise<OpenAiOAuthCredentials> {
-  const flow = createOpenAiAuthorizeFlow();
-  session.url = flow.url;
-  if (session.mode === 'pending') session.mode = 'manual';
-  session.firstSignal.resolve(true);
-  // Rejected by abortSession on cancel/supersede/expiry — same as manual flows.
-  const input = await session.codeDeferred.promise;
-  const parsed = parseOpenAiAuthorizationInput(input);
-  if (parsed.state && parsed.state !== flow.state) {
-    throw new Error('OAuth state mismatch.');
-  }
-  if (!parsed.code) {
-    throw new Error('Missing authorization code.');
-  }
-  return exchangeOpenAiAuthorizationCode(parsed.code, flow.verifier, session.abort.signal);
-}
-
 export async function startOAuth(userId: string, providerId: string): Promise<StartOAuthResult> {
   // Expired sessions may also hold a callback server — include them in the
   // settle-wait below so the port is free before the new login binds it.
@@ -181,9 +154,7 @@ export async function startOAuth(userId: string, providerId: string): Promise<St
     await Promise.race([Promise.all(supersededSettled), sleep(ABORT_SETTLE_MS)]);
   }
   const session = openSession(userId, provider);
-  const loginPromise = oauthProvider
-    ? runProviderLogin(session, oauthProvider)
-    : runOpenAiManualLogin(session);
+  const loginPromise = runProviderLogin(session, oauthProvider);
   getLog().info(
     { userId, provider, sessionId: session.sessionId, mode: session.mode },
     'oauth_bridge.login_started'
@@ -196,21 +167,14 @@ export async function startOAuth(userId: string, providerId: string): Promise<St
 }
 
 /**
- * The OpenAI subscription runs Archon's own manual flow (`oauthProvider`
- * undefined); every other subscription vendor needs a registered provider.
+ * The registered provider for a subscription vendor. Gated here too so the
+ * bridge can't be driven past the route/CLI check.
  */
 function resolveSubscriptionProvider(providerId: string): {
   provider: string;
-  oauthProvider: OAuthProviderInterface | undefined;
+  oauthProvider: OAuthProviderInterface;
 } {
   const provider = normalizeCredentialVendor(providerId);
-  // SUBSCRIPTION_PROVIDERS is the single source of truth for "connectable via
-  // subscription". Gate here too so the bridge can't be driven past the
-  // route/CLI check.
-  if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
-    throw new Error(`Provider '${providerId}' does not support subscription login.`);
-  }
-  if (provider === OPENAI_SUBSCRIPTION_VENDOR) return { provider, oauthProvider: undefined };
   const oauthProvider = subscriptionOAuthProviderFor(provider);
   if (!oauthProvider) {
     throw new Error(`Provider '${providerId}' does not support subscription login.`);
@@ -232,12 +196,12 @@ function resolveSubscriptionProvider(providerId: string): {
 function supersedeCollidingSessions(
   userId: string,
   provider: string,
-  oauthProvider: OAuthProviderInterface | undefined
+  oauthProvider: OAuthProviderInterface
 ): Promise<void>[] {
   const supersededSettled: Promise<void>[] = [];
   for (const [id, s] of sessions) {
     const callbackPortConflict =
-      oauthProvider?.usesCallbackServer === true && s.provider === provider;
+      oauthProvider.usesCallbackServer === true && s.provider === provider;
     if (s.userId === userId || callbackPortConflict) {
       abortSession(
         s,

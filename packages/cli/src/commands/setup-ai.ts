@@ -25,7 +25,7 @@ import { setInstallDefault } from './ai';
 import { defaultChatModelOptions } from './setup-model-options';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
 import { checkProviderDiagnostics } from './doctor-providers';
-import { checkWorkflows } from './doctor-workflow-providers';
+import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 import { providerCommand } from './provider';
 import {
   cancelSetup,
@@ -367,8 +367,8 @@ export async function collectAIConfig(
 /**
  * Diagnoses a provider in the setup target `repoPath` with the models doctor would there: the
  * ones its selection pass resolves for that provider from the existing config, so a Pi model
- * set only on a tier is checked. The selection is resolved once, on the first provider
- * diagnosed.
+ * set only on a tier is checked, and the same label when selection could not read something.
+ * The selection is resolved once, on the first provider diagnosed.
  */
 export function diagnoseWithSelectedModels(
   repoPath: string
@@ -376,9 +376,8 @@ export function diagnoseWithSelectedModels(
   let selection: ReturnType<typeof checkWorkflows> | undefined;
   return async id => {
     selection ??= checkWorkflows(repoPath);
-    const { selectedProviders } = await selection;
     return checkProviderDiagnostics(id, {
-      models: selectedProviders?.get(id),
+      ...diagnosisFor((await selection).selection, id),
       load: () => loadMergedConfig(repoPath),
     });
   };

@@ -630,7 +630,7 @@ function usageLimitedStartLines(
   const { requestId, resource, hostId, workflow } = item.start;
   return [
     `${workflow} queued on ${resource} (host ${hostId}) waits for ${item.provider}'s usage limit, which resets ${item.resetAt}; run ${item.heldBy} waits for it`,
-    `the first drain after the reset admits it in queue order; show it: archon trigger inspect ${requestId}`,
+    `the first drain after the reset decides it again in queue order; show it: archon trigger inspect ${requestId}`,
   ];
 }
 

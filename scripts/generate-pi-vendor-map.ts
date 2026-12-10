@@ -57,11 +57,15 @@ const AMBIENT_VENDORS = new Set(['amazon-bedrock', 'google-vertex']);
 
 /**
  * Catalog provider ids that intentionally produce NO credential spec of their
- * own. `openai-codex` is the ChatGPT-subscription backend — its credential is
- * vendor `openai` kind `subscription` (delivery via auth.json), not a separate
- * vendor.
+ * own, for one of two reasons:
+ * - another vendor's spec covers it: `openai-codex` is the ChatGPT-subscription
+ *   backend, whose credential is vendor `openai` kind `subscription` (delivery
+ *   via auth.json), not a separate vendor;
+ * - only Pi's native login covers it, and Archon neither connects nor delivers
+ *   it: `google-ai-ultra` signs in with Pi's own Google client
+ *   (`pi /login google-ai-ultra`) and has no env API key.
  */
-const COVERED_ELSEWHERE = new Set(['openai-codex']);
+const COVERED_ELSEWHERE = new Set(['openai-codex', 'google-ai-ultra']);
 
 /**
  * The subscriptions Pi consumes from Archon. Core owns an Anthropic OAuth flow too, but a

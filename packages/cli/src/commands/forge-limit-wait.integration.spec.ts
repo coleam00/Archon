@@ -14,7 +14,7 @@ import { GITHUB_APP_CREDENTIAL_KEYS, GITHUB_PAT_KEYS } from '@archon/core/utils/
 import { trackTempRoots } from '@archon/paths/test-utils';
 
 const track = trackTempRoots();
-const cli = join(import.meta.dir, 'fixtures', 'workflow-cli-without-title.ts');
+const cli = join(import.meta.dir, '..', 'cli.ts');
 const plugin = join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts');
 
 test('on the file store, a rate-limited forge read is announced, waited out and sent again', async () => {

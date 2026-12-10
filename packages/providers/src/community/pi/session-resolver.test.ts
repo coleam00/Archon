@@ -8,7 +8,9 @@ const mockOpen = mock((_path: string) => ({ __kind: 'opened' }));
 const mockForkFrom = mock(async (_path: string, _cwd: string) => ({ __kind: 'forked' }));
 const mockList = mock(async (_cwd: string) => [] as { id: string; path: string; cwd: string }[]);
 
-mock.module('@earendil-works/pi-coding-agent', () => ({
+// A deliberate partial mock: only SessionManager is stubbed, the rest of Pi stays real.
+mock.module('@earendil-works/pi-coding-agent', async () => ({
+  ...(await import('@earendil-works/pi-coding-agent')),
   SessionManager: {
     create: mockCreate,
     inMemory: mockInMemory,
