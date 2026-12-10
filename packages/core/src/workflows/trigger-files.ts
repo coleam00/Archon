@@ -279,52 +279,51 @@ export interface OnBindings {
 export async function readOnBindings(directory: string): Promise<OnBindings> {
   const files = await readTriggerFiles(directory);
   if (files === undefined) return { exists: false, bindings: [], unread: [] };
-  const read: ({ binding: OnBinding } | { unread: UnreadTriggerFile })[] = [];
+  // In file-name order: the files with `on` that read, and those that may have `on` but do not.
+  const read = files.flatMap((entry): (OnBinding | UnreadTriggerFile)[] => {
+    if ('unread' in entry) return entry.onFile ? [entry.unread] : [];
+    return entry.binding ? [entry.binding] : [];
+  });
   const bySource = new Map<string, OnBinding[]>();
-  for (const entry of files) {
-    if ('unread' in entry) {
-      if (entry.onFile) read.push({ unread: entry.unread });
-      continue;
-    }
-    const { binding } = entry;
-    if (!binding) continue;
-    read.push({ binding });
-    bySource.set(binding.sourceInstanceId, [
-      ...(bySource.get(binding.sourceInstanceId) ?? []),
-      binding,
-    ]);
-  }
-  const bindings: OnBinding[] = [];
-  const unread: UnreadTriggerFile[] = [];
+  for (const entry of read)
+    if (!('loose' in entry))
+      bySource.set(entry.sourceInstanceId, [
+        ...(bySource.get(entry.sourceInstanceId) ?? []),
+        entry,
+      ]);
+  const result: OnBindings = { exists: true, bindings: [], unread: [] };
   for (const entry of read) {
-    if ('unread' in entry) {
-      unread.push(entry.unread);
-      continue;
-    }
-    const { binding } = entry;
-    const sharing = (bySource.get(binding.sourceInstanceId) ?? []).filter(
-      other => other !== binding
-    );
-    if (sharing.length === 0) {
-      bindings.push(binding);
-      continue;
-    }
-    // Every form makes a receipt's delivery id from the run (and a linked start's from its
-    // holder) without the file, so two files with one source would collide on it and the
-    // second start would replay as the first. Which one was meant cannot be known.
-    unread.push({
-      file: binding.file,
-      reason: `Trigger file ${binding.file} shares sourceInstanceId '${binding.sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with on needs its own`,
-      fix: `${bindingFix(binding)}, or give one of them another sourceInstanceId`,
-      loose: {
-        bindingId: binding.binding.bindingId,
-        sourceInstanceId: binding.sourceInstanceId,
-        hostId: binding.binding.hostId,
-        on: { kind: onKind(binding), workflowName: onWorkflowName(binding) },
-      },
-    });
+    const shared = 'loose' in entry ? undefined : sharedSource(entry, bySource);
+    if ('loose' in entry) result.unread.push(entry);
+    else if (shared) result.unread.push(shared);
+    else result.bindings.push(entry);
   }
-  return { exists: true, bindings, unread };
+  return result;
+}
+
+/**
+ * `binding` as an unread file when another file with `on` shares its `sourceInstanceId`.
+ * Every form makes a receipt's delivery id from the run (and a linked start's from its
+ * holder) without the file, so two files with one source would collide on it and the second
+ * start would replay as the first. Which one was meant cannot be known.
+ */
+function sharedSource(
+  binding: OnBinding,
+  bySource: ReadonlyMap<string, OnBinding[]>
+): UnreadTriggerFile | undefined {
+  const sharing = (bySource.get(binding.sourceInstanceId) ?? []).filter(other => other !== binding);
+  if (sharing.length === 0) return undefined;
+  return {
+    file: binding.file,
+    reason: `Trigger file ${binding.file} shares sourceInstanceId '${binding.sourceInstanceId}' with ${sharing.map(other => other.file).join(', ')}; each binding with on needs its own`,
+    fix: `${bindingFix(binding)}, or give one of them another sourceInstanceId`,
+    loose: {
+      bindingId: binding.binding.bindingId,
+      sourceInstanceId: binding.sourceInstanceId,
+      hostId: binding.binding.hostId,
+      on: { kind: onKind(binding), workflowName: onWorkflowName(binding) },
+    },
+  };
 }
 
 function onKind(binding: OnBinding): OnKind {

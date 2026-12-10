@@ -191,18 +191,28 @@ async function insertReceiptBindings(
         evaluated.bindingRevision,
         evaluated.status,
         evaluated.reason,
-        // An unmatched binding was not refused; a rejection is the hand-off's or the source's.
-        evaluated.status !== 'rejected'
-          ? null
-          : storedBindingRefusal(
-              evaluated.refused?.reason ?? 'rejected_by_source',
-              evaluated.refused?.binding === undefined ? {} : { binding: evaluated.refused.binding }
-            ),
+        evaluatedRefusal(evaluated),
         evaluated.itemKey ?? null,
         evaluated.intent === undefined ? null : storableIntent(evaluated.intent)[0],
       ]
     );
   }
+}
+
+/**
+ * The stored refusal of an evaluated binding. An unmatched binding was not refused; a
+ * rejection is the hand-off's, with the binding's own report when it cannot start, or the
+ * source's.
+ */
+function evaluatedRefusal(
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number]
+): string | null {
+  if (evaluated.status !== 'rejected') return null;
+  const { refused } = evaluated;
+  return storedBindingRefusal(
+    refused?.reason ?? 'rejected_by_source',
+    refused?.binding === undefined ? {} : { binding: refused.binding }
+  );
 }
 
 /**

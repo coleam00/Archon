@@ -150,10 +150,8 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    */
   prHead: prHeadRunMetadataSchema.nullable(),
   /**
-   * The trigger files that did not read when the run completed and may have bound its end,
-   * so a start it should have caused may be missing (`item_stopped.handOffIncomplete`): each
-   * file, why, and the command that fixes it. Kept on the run, so the item read shows it after
-   * a later step moved the item on and its stop no longer shows. Absent when there were none.
+   * The trigger files that may have bound the run's end and did not read when it completed
+   * (`item_stopped.handOffIncomplete`), kept here after a later step hides its stop.
    */
   handOffIncomplete: z.array(triggerFileReportSchema).optional(),
 });

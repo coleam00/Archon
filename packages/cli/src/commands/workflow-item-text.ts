@@ -167,6 +167,12 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
       `            change: ${files} file${files === 1 ? '' : 's'}, +${added} -${removed} at ${commit.slice(0, 12)} from ${base.slice(0, 12)}`
     );
   }
+  return [...lines, ...runStandingLines(run)];
+}
+
+/** What holds a run, or what its end may have left undone: a pause, a wait, a lost hand-off. */
+function runStandingLines(run: ItemRun | WindowItemRun): string[] {
+  const lines: string[] = [];
   if (run.operatorPause) lines.push(`            ${describeOperatorPause(run.operatorPause)}`);
   if (run.awaitingExecution)
     lines.push(`            ${awaitingExecutionText(run.awaitingExecution)}`);

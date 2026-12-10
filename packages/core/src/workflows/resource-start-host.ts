@@ -95,7 +95,6 @@ import {
   launchProjectKey,
   readStartFiles,
   type RebuildReads,
-  type OnBinding,
   type RebuiltStart,
   type StartFiles,
 } from './run-ended';
@@ -582,37 +581,45 @@ async function followedStart(
   identity: BindingIdentity,
   binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
 ): Promise<FollowedStart | undefined> {
-  const { store } = host.deps;
-  const fired = host.fired?.receiptId === binding.receiptId ? host.fired.source : undefined;
-  const unchanged = (source: BindingSource | undefined): FollowedStart =>
-    source === undefined ? { intent: binding.intent } : { intent: binding.intent, source };
-  let fate: RebuiltStart;
-  let file: OnBinding | undefined;
+  let fate: FollowedStart | RefusedByFile;
   try {
-    const start = await waitingStartOf(host, binding);
-    const found = start && startFile(start, await pass.files());
-    if (!start || !found) return unchanged(fired);
-    if ('keep' in found)
-      return unchanged(found.keep === undefined ? fired : bindingSource(found.keep));
-    if ('unknown' in found) throw found.unknown;
-    if ('changed' in found) {
-      file = found.changed;
-      fate = await rebuildStart(file, start, pass.reads);
-    } else fate = found;
-    if (
-      'intent' in fate &&
-      !(await store.replaceStartBindingIntent({ ...identity, intent: fate.intent }))
-    )
-      throw new Error('Preparation ownership changed before the rebuilt binding was written.');
+    fate = await followFile(host, pass, identity, binding);
   } catch (error) {
-    await store.resetStartBindingPreparation(identity);
+    await host.deps.store.resetStartBindingPreparation(identity);
     throw error;
   }
-  if ('intent' in fate)
-    return file === undefined
-      ? { intent: fate.intent }
-      : { intent: fate.intent, source: bindingSource(file) };
-  return await refuseByFile(host, identity, fate);
+  return 'refused' in fate ? await refuseByFile(host, identity, fate) : fate;
+}
+
+type RefusedByFile = Extract<RebuiltStart, { refused: unknown }>;
+
+/** `followedStart` up to the refusal: the start to prepare, or why its file refuses it. */
+async function followFile(
+  host: ResourceStartHost,
+  pass: FollowPass,
+  identity: BindingIdentity,
+  binding: StartBindingInspection & { intent: ResourceStartBindingIntent }
+): Promise<FollowedStart | RefusedByFile> {
+  const fired = host.fired?.receiptId === binding.receiptId ? host.fired.source : undefined;
+  const start = await waitingStartOf(host, binding);
+  const found = start && startFile(start, await pass.files());
+  if (!start || !found) return withSource(binding.intent, fired);
+  if ('keep' in found)
+    return withSource(binding.intent, found.keep === undefined ? fired : bindingSource(found.keep));
+  if ('unknown' in found) throw found.unknown;
+  if ('refused' in found) return found;
+  const fate = await rebuildStart(found.changed, start, pass.reads);
+  if ('refused' in fate) return fate;
+  if (!(await host.deps.store.replaceStartBindingIntent({ ...identity, intent: fate.intent })))
+    throw new Error('Preparation ownership changed before the rebuilt binding was written.');
+  return withSource(fate.intent, bindingSource(found.changed));
+}
+
+function withSource(
+  intent: ResourceStartBindingIntent,
+  source: BindingSource | undefined
+): FollowedStart {
+  return source === undefined ? { intent } : { intent, source };
 }
 
 /**
@@ -622,7 +629,7 @@ async function followedStart(
 async function refuseByFile(
   host: ResourceStartHost,
   identity: BindingIdentity,
-  { refused }: Extract<RebuiltStart, { refused: unknown }>
+  { refused }: RefusedByFile
 ): Promise<undefined> {
   log.info(
     { ...identity, reason: refused.reason, detail: refused.detail },

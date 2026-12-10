@@ -683,15 +683,7 @@ export function bindingReceipt(
           bindingRevision,
           status: 'rejected',
           reason: refused,
-          refused: {
-            workflow: candidate.binding.launch.workflowName,
-            reason: refusal,
-            // An input the binding maps that names nothing is the binding's own fault: the
-            // file that made this start, why, and its fix.
-            ...(refusal === 'inputs_unmapped'
-              ? { binding: bindingReport(candidate, refused) }
-              : {}),
-          },
+          refused: handoffRefusal(candidate, refusal, refused),
           intent: { ...candidate.binding, bindingRevision },
         },
       ],
@@ -705,6 +697,22 @@ export function bindingReceipt(
     handoff
   );
   return sourceReceiptAcceptanceSchema.parse({ receipt, outcome: 'matched', bindings: [binding] });
+}
+
+/**
+ * Why the hand-off refused `candidate`'s start. An input the binding maps that names nothing
+ * is the binding's own fault: the file that made this start, why, and its fix (`binding`).
+ */
+function handoffRefusal(
+  candidate: OnBinding,
+  reason: 'inputs_unmapped' | 'link_refused' | 'checkout_refused',
+  detail: string
+) {
+  return {
+    workflow: candidate.binding.launch.workflowName,
+    reason,
+    ...(reason === 'inputs_unmapped' ? { binding: bindingReport(candidate, detail) } : {}),
+  };
 }
 
 /**
