@@ -74,6 +74,20 @@ const receipts = (fixture: Fixture): ReceiptRow[] =>
       ORDER BY r.rowid`
   );
 
+/** Put a start limit and a grant on a trigger file's binding, as a pack's round limit does. */
+function limitBinding(fixture: Fixture, name: string, fields: Record<string, unknown>): void {
+  const path = join(fixture.home, 'triggers', `${name}.json`);
+  const file = JSON.parse(readFileSync(path, 'utf8')) as { binding: Record<string, unknown> };
+  writeFileSync(path, JSON.stringify({ ...file, binding: { ...file.binding, ...fields } }));
+}
+
+/** The limit and grant the admitted or queued request of a receipt carries. */
+const requestLimits = (fixture: Fixture, receiptId: string) =>
+  fixture.rows<{ start_limit: string | null; grants_limit: string | null }>(
+    `SELECT start_limit, grants_limit FROM remote_agent_resource_start_requests
+      WHERE receipt_id = '${receiptId}'`
+  );
+
 const retry = (fixture: Fixture, ...args: string[]) =>
   fixture.cli(route.trigger, ['trigger', 'retry', ...args]);
 
@@ -86,6 +100,11 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     fixture.git('push', '-q', 'origin', 'main');
     fixture.bindAsks('carry-on-after-answers', 'ask-astray', 'carry-on', {
       progress: { item: 'answers' },
+    });
+    // The retried start is admitted under its binding's round limit and grant.
+    limitBinding(fixture, 'carry-on-after-answers', {
+      limit: { name: 'carry-rounds', starts: 1 },
+      grants: 'build-rounds',
     });
     const started = await fixture.cli(route.run, [
       ...['workflow', 'run', 'ask-astray', '--item', 'issue-1'],
@@ -169,6 +188,9 @@ describe('a start refused at the hand-off, retried from its receipt', () => {
     ]);
     const third = receipts(fixture)[2];
     expect(third).toMatchObject({ retries_receipt_id: second.id, status: 'complete' });
+    expect(requestLimits(fixture, third?.id ?? '')).toEqual([
+      { start_limit: expect.stringContaining('carry-rounds'), grants_limit: 'build-rounds' },
+    ]);
 
     // One retry prepares at most one start: retrying the same receipt replays it.
     const replayed = await retry(fixture, second.id);
@@ -237,6 +259,10 @@ describe('a linked start refused for a missing link, retried once the link exist
     });
     fixture.bind('land-orders', 'split', 'split', 'land');
     writeTrigger(fixture, 'land-orders', linkedOn('/start'));
+    // One land per item until a `pinned` run on it resets the count.
+    limitBinding(fixture, 'land-orders', {
+      limit: { name: 'land-rounds', starts: 1, resetOn: 'pinned' },
+    });
     // A second file whose list names nothing in the result: its whole selection is refused.
     fixture.bind('land-missing', 'split', 'split', 'land');
     writeTrigger(fixture, 'land-missing', linkedOn('/missing'));
@@ -283,6 +309,37 @@ describe('a linked start refused for a missing link, retried once the link exist
     // refusal, retried and refused again, is named by its retry.
     const stop = metadata(all[0]).item_stopped as { refused?: { receiptId: string }[] } | undefined;
     expect((stop?.refused ?? []).map(entry => entry.receiptId)).toEqual([listAgain?.id ?? '']);
+
+    // A second split names order-1 again: its land is refused at the item's limit.
+    const again2 = await fixture.cli(route.run, ['workflow', 'run', 'split', '--item', 'm1']);
+    expect(again2.exitCode, again2.stderr).toBe(0);
+    await fixture.settle();
+    const atLimit = receipts(fixture).find(
+      row => row.refusal?.includes('start_limit') && row.retries_receipt_id === null
+    );
+    expect(atLimit?.status).toBe('rejected');
+
+    // Still at the limit: refused again for it.
+    const stillAtLimit = await retry(fixture, atLimit?.id ?? '');
+    expect(stillAtLimit.exitCode).not.toBe(0);
+    const limitAgain = receipts(fixture).find(row => row.retries_receipt_id === atLimit?.id);
+    expect(limitAgain?.refusal).toContain('start_limit');
+
+    // A run that resets the count lets the retry start it, under the same limit.
+    const reset = await fixture.cli(route.run, ['workflow', 'run', 'pinned', '--item', 'order-1']);
+    expect(reset.exitCode, reset.stderr).toBe(0);
+    const afterReset = await retry(fixture, limitAgain?.id ?? '');
+    expect(afterReset.exitCode, afterReset.stderr).toBe(0);
+    await fixture.settle();
+    const landed = receipts(fixture).find(row => row.retries_receipt_id === limitAgain?.id);
+    expect(landed?.status).toBe('complete');
+    expect(requestLimits(fixture, landed?.id ?? '')).toEqual([
+      { start_limit: expect.stringContaining('land-rounds'), grants_limit: null },
+    ]);
+    const lands = fixture.rows<{ status: string }>(
+      `SELECT status FROM remote_agent_workflow_runs WHERE workflow_name = 'land'`
+    );
+    expect(lands).toEqual([{ status: 'completed' }, { status: 'completed' }]);
   });
 });
 
