@@ -518,6 +518,33 @@ assistants:
         expect(written()).toBe('# note\r\nbotName: Archon\r\ndefaultAssistant: claude\r\n');
       });
 
+      // A comment block above a later key is where `yaml` used to carry each `\r` through,
+      // so every save added one and a blank line in the block broke the second save.
+      test.each(['\n', '\r\n'])(
+        'repeated saves give back the original file (EOL %j)',
+        async eol => {
+          const file = [
+            'defaultAssistant: claude',
+            '',
+            '# Assistant defaults',
+            '# assistants:',
+            '',
+            '# Model tier presets',
+            'tiers:',
+            '  small: { provider: claude, model: sonnet }',
+            '',
+          ].join(eol);
+          mockFsReadFile.mockResolvedValueOnce(file);
+          await updateGlobalConfig({ defaultAssistant: 'pi' });
+          const first = written();
+          mockFsReadFile.mockResolvedValueOnce(first);
+          await updateGlobalConfig({ defaultAssistant: 'claude' });
+
+          expect(first).toBe(file.replace('defaultAssistant: claude', 'defaultAssistant: pi'));
+          expect(mockFsWriteFile.mock.calls[1]?.[1]).toBe(file);
+        }
+      );
+
       test('an unrelated save keeps settings that come through two merge keys', async () => {
         const file = `a: &a { defaultAssistant: claude }
 b: &b { botName: Bot }

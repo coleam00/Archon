@@ -17,6 +17,8 @@ import { discoverWorkflows } from '../workflow-discovery';
 import { captureWorkflowSource, capturedSourceRoots } from '../workflow-source';
 import { readHomeMcpDirectory } from '../compiled-command';
 import { expandWorkflowIncludes } from '../include-expander';
+import { createRunBudgetLedger, emptyRunBudgetUsage } from '../run-budget';
+import { resolveNodeProviderAndModel } from './provider-resolution';
 import {
   createMockStore,
   createMockDeps,
@@ -1567,5 +1569,54 @@ describe('executeDagWorkflow -- a workflow-level provider/model conflict is not 
     expect(conflictMessages).toEqual([]);
     // All three nodes still RESOLVED to codex — only the reporting moved.
     expect(mockSendQueryDag.mock.calls).toHaveLength(3);
+  });
+});
+
+describe('resolveNodeProviderAndModel -- spend the provider cannot see or cap is refused at dispatch', () => {
+  const resolve = (
+    limits: { max_spend_usd?: number; max_work_units?: number },
+    node: DagNode = { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'work' } }
+  ) =>
+    resolveNodeProviderAndModel(
+      {
+        deps: createMockDeps(),
+        workflowProvider: 'codex',
+        workflowModel: undefined,
+        workflowPreset: undefined,
+        workflowLevelOptions: {},
+        aiProfile: undefined,
+        config: minimalConfig,
+        platform: createMockPlatform(),
+        conversationId: 'conv',
+        workflowRun: makeWorkflowRun(),
+        execContext: { kind: 'host' },
+        runBudget: createRunBudgetLedger(limits, emptyRunBudgetUsage()),
+      },
+      node,
+      { resolveAiText: text => text, warnedProviderConflicts: undefined }
+    );
+
+  it('throws before the attempt when the provider cannot report cost', async () => {
+    await expect(resolve({ max_spend_usd: 5 })).rejects.toThrow(
+      "node 'work' runs on provider 'codex', which does not report cost"
+    );
+  });
+
+  it('throws before the attempt when a node caps spend on a provider without cost control', async () => {
+    await expect(
+      resolve(
+        { max_work_units: 2 },
+        {
+          id: 'capped',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'work' },
+          maxBudgetUsd: 1,
+        }
+      )
+    ).rejects.toThrow("Node 'capped' (provider 'codex') names costControl");
+  });
+
+  it('resolves under a work-unit ceiling alone', async () => {
+    await expect(resolve({ max_work_units: 2 })).resolves.toMatchObject({ provider: 'codex' });
   });
 });

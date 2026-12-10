@@ -109,9 +109,10 @@ export function rejectWorkflowSourceOutsideReaders(
   const reads =
     (command === 'workflow' && subcommand === 'run') ||
     (command === 'validate' && subcommand === 'workflows') ||
-    (command === 'pack' && (subcommand === 'bindings' || subcommand === 'graph'));
+    (command === 'pack' && (subcommand === 'bindings' || subcommand === 'graph')) ||
+    command === 'update';
   if (reads) return undefined;
-  return 'Error: --workflow-source can only be used with workflow run, validate workflows, pack bindings, or pack graph.';
+  return 'Error: --workflow-source can only be used with workflow run, validate workflows, pack bindings, pack graph, or update.';
 }
 
 /** The flags another command would otherwise ignore, refused before any command runs. */

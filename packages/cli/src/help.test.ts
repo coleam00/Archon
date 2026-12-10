@@ -622,6 +622,8 @@ Commands:
   plugin copy <id>           Copy an installed workflow pack into this project's .archon/workflows/
   plugin list                Show installed plugins with tag and commit
   doctor                     Verify installed provider diagnostics, DB, and adapters
+  update                     Update a source install: hold new starts, wait for live runs, back up, fast-forward,
+                             check, and lift only the hold it set; other installs are told what to run
   auth github                Connect your GitHub identity via device flow (multi-user installs)
   ai key set <provider>      Connect an AI provider API key (multi-user installs; key read from prompt/stdin)
   ai login <provider>        Connect a Claude, ChatGPT/Codex, or Copilot subscription

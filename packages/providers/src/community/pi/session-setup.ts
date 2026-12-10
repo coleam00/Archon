@@ -303,7 +303,8 @@ async function bindPiExtensions(
 
 /**
  * [LOOKUP-2] Re-check the registry after bindExtensions() for extension-registered
- * models. Safe to call session.setModel() here — no prompt has been sent yet.
+ * models and apply the node's thinking level to the model. Safe to call
+ * session.setModel() here — no prompt has been sent yet.
  */
 async function setExtensionModel(session: AgentSession, request: PiSessionRequest): Promise<void> {
   const { parsed, modelRegistry } = request;
@@ -318,6 +319,9 @@ async function setExtensionModel(session: AgentSession, request: PiSessionReques
   }
   try {
     await session.setModel(model);
+    // setModel re-derives the level from Pi settings (modelThinkingLevels, then
+    // defaultThinkingLevel), replacing the one createAgentSession got without a model.
+    if (request.thinkingLevel) session.setThinkingLevel(request.thinkingLevel);
     request.extensionTurn?.throwIfFailed();
   } catch (err) {
     session.dispose();

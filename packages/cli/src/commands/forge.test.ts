@@ -482,7 +482,8 @@ describe('a merge the forge refused as rate limited', () => {
   /**
    * `archon forge pr.merge` against a plugin that refuses the first merge as rate limited.
    * Without `audit`, the real persistAudit writes through a spied persistWorkflowEvent, so
-   * what the run stores is what is checked; `sleep` records what was stored before it.
+   * what the run stores is what is checked; the wait records what was stored before it. With
+   * `signalled`, the real wait runs and the process receives SIGTERM once the wait is announced.
    */
   async function merge(
     env: NodeJS.ProcessEnv,
@@ -492,7 +493,8 @@ describe('a merge the forge refused as rate limited', () => {
       text: string;
     }) => Promise<void> = async input => {
       notices.push(input);
-    }
+    },
+    signalled = false
   ) {
     const directory = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-forge-limit-cli-')));
     const calls = join(directory, 'calls');
@@ -507,6 +509,13 @@ describe('a merge the forge refused as rate limited', () => {
       }
     );
     const close = spyOn(connection, 'closeDatabase').mockImplementation(async () => {});
+    const stderr: string[] = [];
+    const errors = spyOn(process.stderr, 'write').mockImplementation(chunk => {
+      stderr.push(String(chunk));
+      // A real wait has begun once its announcement is written: stop it as a shell tool would.
+      if (signalled && stderr.length === 1) setTimeout(() => process.emit('SIGTERM'), 0);
+      return true;
+    });
     try {
       const code = await forgeCommand(
         'pr.merge',
@@ -531,11 +540,16 @@ describe('a merge the forge refused as rate limited', () => {
             dispatchForge(request, {
               ...options,
               now: () => Date.parse(retryAt) - 30 * 60_000,
-              sleep: async ms => {
-                waits.push(ms);
-                storedBeforeWait.push(stored.length);
-                noticedBeforeWait.push(notices.length);
-              },
+              ...(signalled || !options?.waitForLimit
+                ? {}
+                : {
+                    waitForLimit: async (ms: number) => {
+                      waits.push(ms);
+                      storedBeforeWait.push(stored.length);
+                      noticedBeforeWait.push(notices.length);
+                      return 'elapsed' as const;
+                    },
+                  }),
             }),
           env: { HOME: directory, ARCHON_HOME: directory, ...env },
           write: async value => {
@@ -553,11 +567,13 @@ describe('a merge the forge refused as rate limited', () => {
         waits,
         storedBeforeWait,
         noticedBeforeWait,
+        stderr,
         calls: callLines(calls),
       };
     } finally {
       persist.mockRestore();
       close.mockRestore();
+      errors.mockRestore();
     }
   }
   let notices: Record<string, unknown>[] = [];
@@ -568,9 +584,8 @@ describe('a merge the forge refused as rate limited', () => {
     readFileSync(file, 'utf8').split('\n').filter(Boolean).length;
 
   test("a node's call is waited out and lands on the resend, with the wait stored first", async () => {
-    const { code, output, audits, waits, storedBeforeWait, noticedBeforeWait, calls } = await merge(
-      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node }
-    );
+    const { code, output, audits, waits, storedBeforeWait, noticedBeforeWait, stderr, calls } =
+      await merge({ WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node });
     expect(code).toBe(0);
     expect(output[0]).toMatchObject({ ok: true, result: { op: 'pr.merge' } });
     expect(calls).toBe(2);
@@ -597,6 +612,49 @@ describe('a merge the forge refused as rate limited', () => {
     expect(audits[1]).toMatchObject({ operation: 'pr.merge', result: { ok: true } });
     expect(audits[1].limitWait).toBeUndefined();
     expect(audits[0].operationId).toBe(audits[1].operationId);
+    // The caller's shell sees the same line, so an agent reading it knows the command waits.
+    expect(stderr).toEqual([`${String(notices[0]?.text)}\n`]);
+  });
+
+  test('a signal during the wait answers the refusal, records it and tells the run', async () => {
+    const { code, output, audits, calls } = await merge(
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
+      undefined,
+      true
+    );
+    expect(code).toBe(1);
+    expect(output[0]).toMatchObject({
+      ok: false,
+      error: { kind: 'rate_limited', retryAt },
+      mutation: { outcome: 'refused' },
+    });
+    expect(calls).toBe(1);
+    // The refused attempt the wait announced, then the same refusal as the call's answer.
+    expect(audits).toHaveLength(2);
+    expect(audits[0].limitWait).toEqual({ until: '2099-01-01T00:00:02.000Z' });
+    expect(audits[1]).toMatchObject({ result: { ok: false, error: { kind: 'rate_limited' } } });
+    expect(audits[1].limitWait).toBeUndefined();
+    expect(audits[1].operationId).toBe(audits[0].operationId);
+    expect(notices.map(notice => notice.text)).toEqual([
+      'Waiting on a forge rate limit (pr.merge); archon forge sends it again at 2099-01-01T00:00:02.000Z.',
+      'The wait on a forge rate limit (pr.merge) ended before the resend; archon forge did not send it again.',
+    ]);
+  });
+
+  test('a signalled wait the run cannot be told has ended still answers the refusal', async () => {
+    let told = 0;
+    const { code, output, stderr } = await merge(
+      { WORKFLOW_ID: 'limited-run', ARCHON_NODE_EXECUTION: node },
+      async () => {
+        told += 1;
+        if (told > 1) throw new Error('Run limited-run has emitted 50 notices');
+      },
+      true
+    );
+    expect(code).toBe(1);
+    expect(output[0]).toMatchObject({ ok: false, error: { kind: 'rate_limited', retryAt } });
+    expect(stderr).toHaveLength(2);
+    expect(stderr[1]).toContain('could not be told that its rate-limit wait ended');
   });
 
   test('a wait the run cannot be told of is not taken', async () => {

@@ -161,13 +161,15 @@ async function liftHold(
   if (options.json)
     await writeJsonLine({ ...lift, drainedHosts: hostIds, failures, elsewhere, stillHeld });
   else console.log(liftText(target, lift, hostIds, elsewhere, stillHeld));
-  for (const failure of failures)
-    process.stderr.write(
-      failure.hostId === undefined
-        ? `The hold is lifted, but a trigger file did not read: ${failure.error}. Fix it, then run archon trigger drain --host <host> for the host it names.\n`
-        : `The hold is lifted, but draining host ${failure.hostId} failed: ${failure.error}. Retry with: archon trigger drain --host ${failure.hostId}\n`
-    );
+  for (const failure of failures) process.stderr.write(`${drainFailureAdvice(failure)}\n`);
   return failures.length === 0 ? 0 : 1;
+}
+
+/** What the operator runs when a drain after a lift failed. `archon update` names it too. */
+export function drainFailureAdvice(failure: { hostId?: string; error: string }): string {
+  return failure.hostId === undefined
+    ? `The hold is lifted, but a trigger file did not read: ${failure.error}. Fix it, then run archon trigger drain --host <host> for the host it names.`
+    : `The hold is lifted, but draining host ${failure.hostId} failed: ${failure.error}. Retry with: archon trigger drain --host ${failure.hostId}`;
 }
 
 function liftText(
