@@ -2261,7 +2261,8 @@ run, it refuses the write (exit `5`) instead of writing to another project. Oper
 An AI node's agent can also write state itself, by running `archon state` from its shell.
 On Claude, Codex and Pi the agent's shell receives the same `WORKFLOW_ID` and
 `ARCHON_NODE_EXECUTION`, and `ARCHON_CLI_COMMAND` on the host (empty in a container run),
-so the write records the run and the AI node's path. On the host the shell's PATH also starts
+so the write records the run and the AI node's path. It also receives `ARTIFACTS_DIR`, the
+same directory `$ARTIFACTS_DIR` names in the node's prompt, where a provider can keep per-run files. On the host the shell's PATH also starts
 with the `archon` shim for that command; a Codex shell keeps Codex's own PATH, so invoke the
 argv there. Configured project env cannot override these keys. Any process that sets a run's `WORKFLOW_ID` and matching
 `ARCHON_NODE_EXECUTION` is recorded as that run: the writer is provenance, not access control.
