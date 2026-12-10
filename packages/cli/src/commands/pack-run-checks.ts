@@ -28,9 +28,8 @@ export function readConfig(cwd?: string) {
 
 /**
  * Check every run-ended file as `archon trigger check` checks it before any is written: a
- * file that fails a run's preflight would fail every item run of its ended workflow once the
- * operator copies it into the triggers directory, and one that never starts or loops is
- * refused with it.
+ * file with a problem would refuse every start it makes once the operator copies it into the
+ * triggers directory, and one that never starts or loops is refused with it.
  */
 async function assertRunEndedChecks(
   ended: readonly { id: string; check: RunEndedBinding }[]

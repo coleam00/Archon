@@ -50,6 +50,23 @@ describe('the starts a settling answer reports', () => {
   });
 });
 
+describe('a start the settlement refused', () => {
+  test('names the retry that starts it once its cause is fixed', async () => {
+    const refused: SourceReceiptAcceptance = {
+      ...CAUSED,
+      outcome: 'unmatched',
+      reason: "the asking run's worktree is on 'work'",
+      bindings: [],
+    };
+    const starts = await startsOf(
+      [refused],
+      { getStartReceipt: async () => null, getWorkflowRun: async () => null },
+      async () => new Set()
+    );
+    expect(starts.text).toContain(`archon trigger retry ${CAUSED.receipt.id}`);
+  });
+});
+
 describe('a settling close that starts nothing', () => {
   test('says nothing was started, so a choice no binding names reads as a stop', () => {
     expect(settlement({ settled: true, startReceipts: [] }, { text: '', json: {} })).toEqual({

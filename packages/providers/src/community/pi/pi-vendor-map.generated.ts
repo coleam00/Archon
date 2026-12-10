@@ -66,6 +66,12 @@ export const PI_PROVIDER_ENV_VARS: Record<string, readonly string[]> = {
 /** Vendors authenticated via ambient cloud credential chains (status-only). */
 export const PI_AMBIENT_VENDORS: readonly string[] = ["amazon-bedrock","google-vertex"];
 
+/**
+ * Vendor → the Pi backend its subscription runs on, where that is not the vendor's own
+ * id. The backend has no credential spec of its own.
+ */
+export const PI_SUBSCRIPTION_BACKENDS: Readonly<Record<string, string>> = {"openai":"openai-codex"};
+
 /** Credential specs for the Pi provider registration (consumption matrix). */
 export const PI_CREDENTIAL_SPECS: CredentialSpec[] = [
   { vendor: "amazon-bedrock", displayName: "Amazon Bedrock", kinds: ["ambient"] },

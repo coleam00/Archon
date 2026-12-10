@@ -1,7 +1,16 @@
 import { describe, expect, mock, test } from 'bun:test';
 import { join } from 'node:path';
 import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
-import { askQueueItem, noWakerItems } from './queue-items-without-run';
+import {
+  askQueueItem,
+  noWakerItems,
+  stoppedQueueItem,
+  unreadTriggerFilesItems,
+} from './queue-items-without-run';
+import { inQuery } from './attention-query';
+import { attentionItemWithoutRunLines } from './attention-text';
+import { projectRef } from './project-ref';
+import { itemStoppedMetadata } from './schemas/run-metadata';
 import type { StoredItemAsk } from './schemas/item-ask';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -116,5 +125,65 @@ describe('due continuations no waker resumes', () => {
     expect(await noWakerItems(store, passing, now)).toEqual([]);
     expect(passing.due).not.toHaveBeenCalled();
     expect(await noWakerItems(store, sourceOf([], null), now)).toEqual([]);
+  });
+});
+
+describe('trigger files that do not read', () => {
+  const file = {
+    file: '/home/triggers/b.json',
+    reason: 'Trigger file /home/triggers/b.json is not readable JSON',
+    fix: 'fix the JSON in /home/triggers/b.json or delete it',
+  };
+
+  test('are one item for the install, listed in every project scope, naming each file, why and its fix', () => {
+    expect(unreadTriggerFilesItems([])).toEqual([]);
+    const [item, ...rest] = unreadTriggerFilesItems([file]);
+    expect(rest).toEqual([]);
+    expect(item).toMatchObject({ kind: 'unread_trigger_files', project: null, files: [file] });
+    if (!item) throw new Error('no item');
+    const project = projectRef('acme/widgets', null);
+    expect(inQuery(item, { scope: { kind: 'project', project }, labels: {} })).toBe(true);
+    expect(attentionItemWithoutRunLines(item).join('\n')).toContain(`fix: ${file.fix}`);
+  });
+
+  test("on a completed run's stop, say its hand-off may be incomplete, naming each file and its fix", async () => {
+    const run: WorkflowRun = {
+      origin: null,
+      id: 'ended',
+      workflow_name: 'plan',
+      conversation_id: null,
+      parent_conversation_id: null,
+      codebase_id: null,
+      status: 'completed',
+      outcome: null,
+      completed_outcome: 'planned',
+      user_message: '',
+      metadata: itemStoppedMetadata(null, { handOffIncomplete: [file] }),
+      active_phase_started_at: null,
+      started_at: new Date('2026-12-09T10:00:00.000Z'),
+      completed_at: new Date('2026-12-09T11:00:00.000Z'),
+      last_activity_at: null,
+      working_path: null,
+      user_id: null,
+      parent_run_id: null,
+      adopted_from_run_id: null,
+      output_root: null,
+      checkout_baseline: null,
+      files_retired_at: null,
+      item_id: 'item-1',
+    };
+    const item = await stoppedQueueItem(
+      {
+        getItem: async () => null,
+        getItemPriority: async () => null,
+        getCodebase: async () => null,
+      },
+      run
+    );
+    expect(item?.handOffIncomplete).toEqual([file]);
+    if (!item) throw new Error('no item');
+    const lines = attentionItemWithoutRunLines(item).join('\n');
+    expect(lines).toContain('hand-off may be incomplete');
+    expect(lines).toContain(`fix: ${file.fix}`);
   });
 });

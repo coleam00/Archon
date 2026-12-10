@@ -335,7 +335,6 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
       ...process.env,
       XAI_API_KEY: '',
       OPENAI_API_KEY: '',
-      ARCHON_PI_AUTH_PATH: '',
       DATABASE_URL: '',
       ARCHON_DOCKER: '',
       WORKSPACE_PATH: '',

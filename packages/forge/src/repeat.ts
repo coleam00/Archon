@@ -33,12 +33,15 @@ function limitWaitUntil(
 ): number | undefined {
   if (response.ok || response.error.kind !== 'rate_limited') return undefined;
   if (isMutationRequest(request) && response.mutation?.outcome !== 'refused') return undefined;
-  const reset =
-    response.error.retryAt === undefined
-      ? Number.NaN
-      : Date.parse(response.error.retryAt) + LIMIT_RESEND_MARGIN_MS;
-  // With no reported reset, the same jittered backoff a provider rate limit waits.
-  const deadline = reset > now ? reset : rateLimitBackoffUntil(now);
+  const { retryAt } = response.error;
+  // With no reported reset, the same jittered backoff a provider rate limit waits. A reported
+  // reset that has already passed (a slow answer, or a host clock ahead of the forge's) waits
+  // the margin from now: it is not a missing reset, and the backoff would stall the node for
+  // minutes, while the margin covers the skew that can make a live limit look past.
+  const deadline =
+    retryAt === undefined
+      ? rateLimitBackoffUntil(now)
+      : Math.max(now, Date.parse(retryAt)) + LIMIT_RESEND_MARGIN_MS;
   return deadline - now > capMs ? undefined : deadline;
 }
 

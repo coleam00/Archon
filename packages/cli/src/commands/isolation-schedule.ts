@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { envPath } from '@archon/paths/env-path';
-import { cliProgramArguments } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds, validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import {
@@ -32,7 +32,7 @@ export function isolationCleanupScheduleConfig(
   const identity = archonHomeIdentity(archonHome);
   return {
     id: `isolation-cleanup-${createHash('sha256').update(identity).digest('hex')}`,
-    programArguments: [...cliProgramArguments(), 'isolation', 'cleanup', '--merged'],
+    programArguments: [...scheduledCliProgramArguments(), 'isolation', 'cleanup', '--merged'],
     // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
     workingDirectory: identity,
     archonHome,
@@ -93,17 +93,29 @@ async function status(config: NativeScheduleConfig): Promise<Outcome> {
   const installed = await inspectNativeSchedule(config);
   if (!installed) return { result: { installed: false }, text: NOT_INSTALLED };
   const result = { installed: true, ...installed };
+  const reinstall =
+    installed.intervalSeconds === null
+      ? 'archon isolation cleanup schedule install'
+      : `archon isolation cleanup schedule install --interval ${String(installed.intervalSeconds)}`;
+  // Install refuses a definition that differs from the installed one, which an older
+  // job's executable can, so the repair is always remove, then install.
+  const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
+  if (installed.executableMissing)
+    return {
+      result,
+      text: `The merged cleanup timer runs ${installed.executable}, which no longer exists, so the scheduler cannot start it: ${installed.path}. ${repair}`,
+    };
   if (!installed.registered)
     return {
       result,
-      text:
-        `The merged cleanup timer is installed, but the scheduler has not loaded it: ${installed.path}. ` +
-        'Install it again with the same --interval to load it, or remove it.',
+      text: `The merged cleanup timer is installed, but the scheduler has not loaded it: ${installed.path}. ${repair}`,
     };
+  const every =
+    installed.intervalSeconds === null ? '' : ` (every ${String(installed.intervalSeconds)}s)`;
   const ran = installed.lastRunAt ? `Last ran ${installed.lastRunAt}` : 'It has not run yet';
   return {
     result,
-    text: `The merged cleanup timer is installed: ${installed.path}. ${ran} (output: ${installed.log}).`,
+    text: `The merged cleanup timer is installed${every}: ${installed.path}. ${ran} (output: ${installed.log}).`,
   };
 }
 

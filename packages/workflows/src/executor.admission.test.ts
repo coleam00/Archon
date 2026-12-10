@@ -720,25 +720,37 @@ describe('run checkout baseline (#3305)', () => {
   });
 });
 
-describe('run-ended binding refusal', () => {
-  /** Starts a pre-created row whose run-ended check fails after `beforeThrow` runs. */
-  async function refused(beforeThrow: (store: IWorkflowStore, runId: string) => Promise<void>) {
-    const root = await mkdtemp(join(tmpdir(), 'run-ended-refusal-'));
+describe('a refused pending start on a real store', () => {
+  /** Starts a pre-created row a refusal turns away, after `beforeStart` runs on it. */
+  async function refused(beforeStart: (store: IWorkflowStore, runId: string) => Promise<void>) {
+    const root = await mkdtemp(join(tmpdir(), 'start-refusal-'));
     try {
       const store = await createFileWorkflowStore({ root });
       const run = await store.createWorkflowRun({
-        workflow_name: 'plan',
+        workflow_name: 'decide',
         user_message: '',
         working_path: '/tmp',
       });
-      const deps = {
-        ...makeDeps(store),
-        checkRunEndedBindings: async () => {
-          await beforeThrow(store, run.id);
-          throw new Error('Trigger file /home/triggers/build.json: workflow build is missing');
-        },
-      };
-      const result = await startWorkflow({ deps, options: { preCreatedRun: run } });
+      await beforeStart(store, run.id);
+      // A workflow that leaves asks, started with no item: refused before the claim.
+      const workflow = makeWorkflow({
+        name: 'decide',
+        nodes: [
+          {
+            id: 'decide',
+            kind: 'agent',
+            source: { kind: 'inline', prompt: 'Decide' },
+            output_format: { type: 'object', properties: {} },
+          },
+        ],
+        returns: 'decide',
+        result: { asks: 'asks' },
+      });
+      const result = await startWorkflow({
+        deps: makeDeps(store),
+        workflow,
+        options: { preCreatedRun: run },
+      });
       expect(result.success).toBe(false);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
       return (await store.getWorkflowRun(run.id))?.status;

@@ -1,13 +1,10 @@
 // @archon-test-isolated
 import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
-import { readFile, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import type { SendQueryOptions, MessageChunk } from '@archon/providers';
 import type { StoredCredential } from '../db/user-provider-key-store';
 import { registerInProcessProviders, registerProvider } from '@archon/providers/in-process';
 import { getRegistration } from '@archon/providers';
 import { resolveUserProviderCredentials } from '../credentials/user-provider-resolution';
-import { PI_AUTH_PATH_ENV } from '../credentials/delivery';
 
 registerInProcessProviders();
 // A provider plugin may resolve its own credentials: a dynamic catalog stores none.
@@ -30,6 +27,7 @@ const read = mock(
 mock.module('../db/user-provider-key-store', () => ({
   listUserProviderKeys: list,
   getDecryptedProviderCredential: read,
+  providerRotationSaver: () => async () => {},
 }));
 const update = mock(async (_id: string, _title: string) => {});
 mock.module('../db/conversations', () => ({ updateConversationTitle: update }));
@@ -154,10 +152,8 @@ test('a delivered credential replaces same-name project env and carries protecti
     OTHER: 'kept',
   });
   expect(send.mock.calls[0]?.[3]?.protectedEnvKeys).toContain('ANTHROPIC_API_KEY');
-  expect(send.mock.calls[0]?.[3]?.userCredentialEnvKeys).toEqual([
-    'ANTHROPIC_API_KEY',
-    'CLAUDE_API_KEY',
-  ]);
+  expect(send.mock.calls[0]?.[3]?.userCredentialEnvKeys).toContain('ANTHROPIC_API_KEY');
+  expect(send.mock.calls[0]?.[3]?.userCredentialEnvKeys).not.toContain('CLAUDE_API_KEY');
   expect(read).toHaveBeenCalledWith('user-a', 'anthropic');
 });
 test('native solo titles do not look up the vault, even with an authenticated user', async () => {
@@ -221,26 +217,17 @@ test('Pi cannot consume a Claude subscription', async () => {
   );
   expect(send).not.toHaveBeenCalled();
 });
-test('concurrent Pi deliveries stay private through consumption and are removed after failure', async () => {
+test('concurrent Pi deliveries each carry their own user credential', async () => {
   connected('openai');
   read.mockImplementation(async user => ({
     state: 'usable',
     source: 'archon',
     credential: { kind: 'api_key', apiKey: user },
   }));
-  const paths: string[] = [];
   const deliveredKeys: string[] = [];
   send.mockImplementation(async function* (_prompt, _cwd, _session, options) {
-    const path = options?.env?.[PI_AUTH_PATH_ENV];
-    expect(path).toBeDefined();
-    if (!path) throw new Error('missing auth');
-    paths.push(path);
-    // Windows stat mode bits do not represent POSIX file permissions.
-    if (process.platform !== 'win32') {
-      expect((await stat(path)).mode & 0o777).toBe(0o600);
-    }
-    const auth = JSON.parse(await readFile(path, 'utf8')) as { openai: { key: string } };
-    deliveredKeys.push(auth.openai.key);
+    const [credential] = options?.userCredentials ?? [];
+    if (credential?.kind === 'api_key') deliveredKeys.push(credential.key);
     await Promise.resolve();
     throw new Error('provider failure');
   });
@@ -256,14 +243,12 @@ test('concurrent Pi deliveries stay private through consumption and are removed 
     )
   );
   expect(deliveredKeys.sort()).toEqual(['user-a', 'user-b']);
-  expect(new Set(paths).size).toBe(2);
-  expect(paths.every(path => !existsSync(path))).toBe(true);
   expect(update).toHaveBeenCalledTimes(2);
   expect(process.env.ANTHROPIC_API_KEY).toBe('host-sentinel');
 });
 
 for (const provider of ['claude', 'codex', 'pi']) {
-  test(`${provider} delivers only the selected subscription and cleans up title auth`, async () => {
+  test(`${provider} delivers only the selected subscription`, async () => {
     const vendor = provider === 'claude' ? 'anthropic' : 'openai';
     list.mockResolvedValue([
       { provider: vendor, kind: 'oauth', label: null },
@@ -280,22 +265,21 @@ for (const provider of ['claude', 'codex', 'pi']) {
       source: 'archon',
       credential: { kind: 'oauth', oauthApiKey: 'user-token', rawCreds },
     });
-    let authPath: string | undefined;
     send.mockImplementation(async function* (_prompt, _cwd, _session, options) {
       if (provider === 'pi') {
-        expect(options?.userCredentialEnvKeys).toEqual([PI_AUTH_PATH_ENV]);
-        authPath = options?.env?.[PI_AUTH_PATH_ENV];
-        expect(authPath).toBeDefined();
-        if (!authPath) throw new Error('missing auth');
-        expect(JSON.parse(await readFile(authPath, 'utf8'))).toEqual({
-          openai: { type: 'oauth', ...rawCreds },
-        });
+        // Request data only: no user credential reaches Pi's env.
+        expect(options?.userCredentialEnvKeys).toEqual([]);
+        expect(options?.userCredentials).toEqual([
+          { vendor: 'openai', kind: 'oauth', grant: rawCreds },
+        ]);
       } else {
         const key =
           provider === 'claude' ? 'CLAUDE_CODE_OAUTH_TOKEN' : 'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN';
         expect(options?.env?.[key]).toBe('user-token');
         expect(options?.protectedEnvKeys).toContain(key);
         expect(options?.userCredentialEnvKeys).toContain(key);
+        // The raw grant goes only to Pi, the one provider that reads it.
+        expect(options?.userCredentials).toBeUndefined();
       }
       yield { type: 'agent_message_chunk', text: 'Generated title' };
       yield { type: 'result' };
@@ -303,7 +287,7 @@ for (const provider of ['claude', 'codex', 'pi']) {
     await generateTitleForUser(
       'conv',
       'Private',
-      { provider, options: { model: provider === 'pi' ? 'openai/gpt-5.5' : undefined } },
+      { provider, options: { model: provider === 'pi' ? 'openai-codex/gpt-5.5' : undefined } },
       '/tmp',
       'user-a'
     );
@@ -311,6 +295,5 @@ for (const provider of ['claude', 'codex', 'pi']) {
     expect(read).toHaveBeenCalledWith('user-a', vendor);
     expect(send).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith('conv', 'Generated title');
-    if (authPath) expect(existsSync(authPath)).toBe(false);
   });
 }

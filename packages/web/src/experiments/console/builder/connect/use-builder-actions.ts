@@ -93,7 +93,8 @@ export function useBuilderActions({
 }: BuilderActionsInput): BuilderActions {
   const doSave = useCallback(async (): Promise<void> => {
     if (currentWorkflow === null || cwd === undefined || name === undefined) return;
-    // Force the in-YAML name to match the route name so filename and `name:` stay in sync.
+    // The route name is the workflow's declared name: the server finds the file by it, so
+    // the saved `name:` must stay the route name.
     const draft: BuilderWorkflowDefinition = { ...toWorkflowDefinition(currentWorkflow), name };
 
     setBusy(true);

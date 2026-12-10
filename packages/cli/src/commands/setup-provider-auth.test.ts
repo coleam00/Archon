@@ -301,7 +301,7 @@ describe('collectPiConfig', () => {
 
   it("leaves the chosen model to Pi's stored login for that backend", async () => {
     const piDir = mkdtempSync(join(tmpdir(), 'archon-setup-pi-login-'));
-    const envKeys = ['PI_CODING_AGENT_DIR', 'ARCHON_PI_AUTH_PATH', 'OPENROUTER_API_KEY'] as const;
+    const envKeys = ['PI_CODING_AGENT_DIR', 'OPENROUTER_API_KEY'] as const;
     const saved = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
     try {
       for (const key of envKeys) delete process.env[key];

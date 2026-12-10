@@ -157,6 +157,8 @@ export function createReceiptOperations(
           ? {
               ...receiptFieldsSchema.parse(row),
               itemKey: null,
+              // A retry names its item, which the file store refuses, so none is here.
+              retries: null,
               outcome: row.outcome,
               reason: row.reason,
               bindings: await Promise.all(

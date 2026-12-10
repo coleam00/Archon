@@ -294,7 +294,9 @@ run is on the issue's item (`--item issue-42`), where the engine admits one buil
 a time, so two runs never build one issue. A round that continues a pull request starts
 its review from the review the earlier round published, not from the start.
 `archon-build-pick` starts a build for every waiting issue, or for the work you describe
-in words: `archon workflow run archon-build-pick "build the retry fix"`.
+in words. It starts each build through the build-queue binding file (see step 10, "Let it
+run on its own"), so it needs that file's path:
+`archon workflow run archon-build-pick --input build_queue_binding=<file> "build the retry fix"`.
 
 ```bash
 archon workflow run archon-merge-queue --item issue-42 --detach
@@ -340,7 +342,7 @@ approves the pull request at the head that was asked about, `return` sends it ba
 the build queue with the answer's text as what to change, and `park` stops work on it.
 A merge answer with text and no option starts nothing. A withdrawn ask starts nothing
 either, and leaves the item asking. A parked pull request comes back when
-you start the merge stage on its item by hand: `archon trigger fire --config <the
+you start the merge stage on its item by hand: `archon trigger fire --binding <the
 merge-queue binding file> --item issue-42`.
 
 Each item says what is being decided, the agent's recommendation and its evidence, the
@@ -404,10 +406,18 @@ server's `ARCHON_TRIGGER_HOST`, else the machine's host name; `--run-as` is the 
 remotes is `--repo`; `--out` is `~/.archon/bindings/<owner>/<name>`, outside the
 checkout. Pass a flag to choose otherwise: `--host` to keep the host an earlier binding
 file names, `--cwd` for a checkout that tracks the default branch when this one does
-not. The command writes one file per binding and prints what registers each. It
-registers and schedules nothing, and refuses to replace a file unless `--force`. A
-binding whose input names another binding's file needs that binding in `--only` too,
-or its file already in `--out`.
+not. The command writes one file per binding and prints what registers each. Without
+`--apply` it registers and schedules nothing, and refuses to replace a file unless
+`--force`. A binding whose input names another binding's file needs that binding in
+`--only` too, or its file already in `--out`.
+
+With `--apply` (and no `--only`), one command also registers the pack's run-ended and
+asks-settled files, removes the files of bindings the pack dropped, and reschedules or
+unschedules its installed timers; `--schedule` also installs the timers it added, and
+`--dry-run` prints the plan without changing anything. Run it again after every pack
+update. It cannot edit the GitHub source plugin's config, so it names a dropped event
+binding for you to delete. See
+[Apply a pack's bindings](https://archon.diy/reference/cli/#apply-a-packs-bindings).
 
 Registering a file starts runs, so ask first:
 
@@ -415,7 +425,7 @@ Registering a file starts runs, so ask first:
   it:
 
   ```bash
-  archon trigger fire --config <file>
+  archon trigger fire --binding <file>
   archon workflow runs
   archon trigger schedule install --config <file>   # macOS
   ```
@@ -433,7 +443,8 @@ Registering a file starts runs, so ask first:
   [observe the waits instead](https://archon.diy/guides/workflow-triggers/#without-a-webhook)
   from `archon workflow wake --watch`.
 - **A run-ended or asks-settled binding** is a whole file: `archon trigger add <file>`
-  registers it, and `archon trigger check` lists the registered ones with any problem.
+  (or `pack bindings --apply`) registers it, `archon trigger remove <binding-id>` turns
+  it off, and `archon trigger check` lists the registered ones with any problem.
 
 **Something has to continue a run after it is answered.** A run that paused for an
 answer continues only when a continuation host picks it up. A running `archon serve`

@@ -17,6 +17,55 @@ import {
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
 
+/**
+ * Each selected provider id, mapped to the distinct models named for it. A node that selects
+ * a provider with no model names none: which model and credential a run then uses is run
+ * preflight's decision, which doctor does not repeat.
+ */
+export type SelectedProviders = ReadonlyMap<string, ReadonlySet<string>>;
+
+/**
+ * The providers this install selects as doctor sees it, and what kept it from seeing all of
+ * them. `models` holds the install default and the user-scope default, every provider a tier
+ * or alias binds, and every provider a discovered workflow node resolves to, each mapped to
+ * the models to diagnose it with (empty when nothing names one). `unresolved` names each
+ * thing that could not be read: a config or workflow file that did not load, stored AI
+ * settings that cannot be used, or a workflow that did not resolve. When it is not empty
+ * any provider may be selected, so the caller diagnoses every provider, each against the
+ * models that did resolve for it.
+ */
+export interface ProviderSelectionResult {
+  models: SelectedProviders;
+  unresolved: readonly string[];
+}
+
+/**
+ * Whether which credential `id` uses depends on its model: true for Pi, whose backends each
+ * have their own vendor, false for a provider with one credential vendor (Claude, Codex).
+ * Only such a provider is checked per model, and only its model-less rows name what kept
+ * selection from resolving, since a missing model explains nothing elsewhere.
+ */
+export function modelDecidesCredential(id: string): boolean {
+  return providerRegistry.get(id)?.credentials.vendorFor(undefined) === undefined;
+}
+
+/**
+ * What to diagnose `id` with. A provider whose credential depends on its model gets every
+ * model selected for it and the reasons selection is incomplete. Any other provider gets its
+ * models only when selection is complete, so its rows do not change with what selection
+ * could or could not read.
+ */
+export function diagnosisFor(
+  selection: ProviderSelectionResult,
+  id: string
+): { models?: ReadonlySet<string>; unresolved: readonly string[] } {
+  if (modelDecidesCredential(id))
+    return { models: selection.models.get(id), unresolved: selection.unresolved };
+  return selection.unresolved.length > 0
+    ? { unresolved: [] }
+    : { models: selection.models.get(id), unresolved: [] };
+}
+
 interface WorkflowChecks {
   /** Whether every discoverable workflow file loads, regardless of provider configuration. */
   files: CheckResult;
@@ -26,15 +75,7 @@ interface WorkflowChecks {
    */
   providers: CheckResult;
   allowEmptyProviderInventory: boolean;
-  /**
-   * The providers this install selects as doctor sees it: the install default and the
-   * user-scope default, every provider a tier or alias binds, and every provider a
-   * discovered workflow node resolves to. Each maps to the models to diagnose it with, empty
-   * when nothing names one. `undefined` when doctor cannot know (a workflow
-   * file did not load, the stored preferences cannot be used, or a workflow did not
-   * resolve); the caller then diagnoses every provider.
-   */
-  selectedProviders: SelectedProviders | undefined;
+  selection: ProviderSelectionResult;
 }
 
 const providers = (status: CheckResult['status'], message: string): CheckResult => ({
@@ -58,18 +99,19 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       files: files('skip', 'config did not load'),
       providers: providers('skip', 'config did not load'),
       allowEmptyProviderInventory: false,
-      selectedProviders: undefined,
+      selection: { models: new Map(), unresolved: ['config did not load'] },
     };
   }
   let discovered: Discovered;
   try {
     discovered = await discoverWorkflowsWithConfig(cwd, async () => config, providerRegistry);
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     return {
-      files: files('fail', error instanceof Error ? error.message : String(error)),
+      files: files('fail', message),
       providers: providers('skip', 'workflows were not discovered'),
       allowEmptyProviderInventory: false,
-      selectedProviders: undefined,
+      selection: { models: new Map(), unresolved: [`workflows were not discovered: ${message}`] },
     };
   }
   const { workflows, errors } = discovered;
@@ -77,15 +119,20 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     errors.length > 0
       ? files('fail', errors.map(error => `${error.filename}: ${error.error}`).join('\n'))
       : files('pass', `${workflows.length} workflow(s) load`);
+  // A file that did not load may select any provider.
+  const unreadFiles =
+    errors.length > 0
+      ? [`workflow files did not load (${errors.map(error => error.filename).join(', ')})`]
+      : [];
   const withProviders = (
     check: CheckResult,
-    selectedProviders: SelectedProviders | undefined,
+    selection: ProviderSelectionResult,
     allowEmptyProviderInventory = false
   ): WorkflowChecks => ({
     files: filesCheck,
     providers: check,
     allowEmptyProviderInventory,
-    selectedProviders,
+    selection,
   });
   const userAiPrefs = await readUserAiPrefs(readInstallUserAiPrefs);
   const problems = userAiPrefsProblems(userAiPrefs);
@@ -93,20 +140,33 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   try {
     aiProfile = buildBaseAiProfile(userAiPrefs, config);
   } catch (error) {
-    return withProviders(
-      providers('fail', error instanceof Error ? error.message : String(error)),
-      undefined
-    );
+    const message = error instanceof Error ? error.message : String(error);
+    return withProviders(providers('fail', message), {
+      models: new Map(),
+      unresolved: [...unreadFiles, message],
+    });
   }
   const selection = resolveSelectedProviders(config, workflows, aiProfile);
-  // A file that did not load, or a stored binding that cannot be used, may select any provider.
-  const selectedProviders =
-    selection.ok && errors.length === 0 && problems.length === 0 ? selection.providers : undefined;
+  const selected: ProviderSelectionResult = {
+    models: selection.providers,
+    unresolved: [
+      ...unreadFiles,
+      // A stored binding that cannot be used may select any provider. Setup prints no
+      // Workflow providers row, so the reason carries the problem itself.
+      ...(problems.length > 0 ? [`stored AI settings cannot be used: ${problems.join(' ')}`] : []),
+      // Named, not quoted: one tier nothing sets fails every workflow that uses it.
+      ...(selection.failures.length > 0
+        ? [
+            `workflows did not resolve (${selection.failures.map(failure => failure.workflowName).join(', ')}); run \`archon validate workflows\``,
+          ]
+        : []),
+    ],
+  };
   const prefsCheck = checkUserAiPrefs(config, workflows, aiProfile, problems);
   const withPrefs = (check: CheckResult, allowEmptyProviderInventory = false) =>
     withProviders(
       prefsCheck && (prefsCheck.status === 'fail' || check.status !== 'fail') ? prefsCheck : check,
-      selectedProviders,
+      selected,
       allowEmptyProviderInventory
     );
   if (config.assistant !== undefined)
@@ -115,7 +175,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   if (check.status === 'pass' && errors.length > 0)
     // A file that did not load may still need a provider, so do not vouch for an empty inventory.
     return withPrefs(providers('skip', 'not every workflow file loaded; see Workflow files'));
-  return withPrefs(check, selection.ok && !selection.workflowNeedsProvider);
+  return withPrefs(check, selection.failures.length === 0 && !selection.workflowNeedsProvider);
 }
 
 /**
@@ -163,19 +223,20 @@ function checkUserAiPrefs(
 type MergedConfig = Awaited<ReturnType<typeof loadMergedConfig>>;
 type Discovered = Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
 
-/** Each selected provider id, mapped to the distinct models to diagnose it with. */
-type SelectedProviders = ReadonlyMap<string, ReadonlySet<string>>;
-
-type ProviderSelection =
-  | { ok: true; providers: SelectedProviders; workflowNeedsProvider: boolean }
-  | { ok: false; error: unknown; workflowName: string };
+interface ProviderSelection {
+  providers: SelectedProviders;
+  workflowNeedsProvider: boolean;
+  /** Each workflow that did not resolve, in discovery order. */
+  failures: { workflowName: string; error: unknown }[];
+}
 
 /**
  * The providers the profile and the discovered workflows select, each with every distinct
  * model selected for it: its `assistants.<id>.model`, each model a workflow node resolves to
  * for it, and the model of each tier or alias that binds it. Checking only one would let a
  * missing credential for another backend pass doctor and fail the run. A workflow node
- * resolves the way a run's preflight does; the first workflow that does not resolve stops it.
+ * resolves the way a run's preflight does; one that does not resolve is recorded and the
+ * rest still count.
  */
 function resolveSelectedProviders(
   config: MergedConfig,
@@ -199,6 +260,7 @@ function resolveSelectedProviders(
   for (const id of [config.assistant, aiProfile.defaultProvider])
     if (id !== undefined) select(id, undefined);
   let workflowNeedsProvider = false;
+  const failures: ProviderSelection['failures'] = [];
   for (const { workflow } of workflows) {
     try {
       const scope = resolveWorkflowModelScope(
@@ -216,20 +278,21 @@ function resolveSelectedProviders(
         workflowNeedsProvider = true;
       }
     } catch (error) {
-      return { ok: false, error, workflowName: workflow.name };
+      failures.push({ workflowName: workflow.name, error });
     }
   }
   for (const { provider, model } of Object.values(aiProfile.aliases)) select(provider, model);
-  return { ok: true, providers: selected, workflowNeedsProvider };
+  return { providers: selected, workflowNeedsProvider, failures };
 }
 
 /** Without a default provider, fails on the first workflow that needs one. */
 function checkProviderSelection(selection: ProviderSelection): CheckResult {
-  if (selection.ok)
+  const [failure] = selection.failures;
+  if (!failure)
     return selection.workflowNeedsProvider
       ? providers('pass', 'Workflows select their providers explicitly')
       : providers('pass', 'Discovered workflows need no provider');
-  const { error, workflowName } = selection;
+  const { error, workflowName } = failure;
   if (error instanceof NoDefaultProviderError)
     return providers(
       'fail',

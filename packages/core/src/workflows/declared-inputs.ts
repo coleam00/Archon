@@ -1,7 +1,7 @@
 /**
  * The inputs a workflow declares, and the reads a binding makes of a run's own inputs
  * (`{ input: <name> }`) that its workflow does not declare. Run-ended, asks-settled and wake
- * bindings read a run's inputs the same way, so every check of them, in a run's preflight,
+ * bindings read a run's inputs the same way, so every check of them, at a run's end,
  * `trigger check`, `pack bindings`, `validate workflows` and before a wake meets its wait,
  * uses these.
  */

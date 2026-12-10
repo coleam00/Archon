@@ -375,8 +375,9 @@ async function readJsonMessage(
   let body: unknown;
   try {
     body = await c.req.json();
-  } catch (parseErr: unknown) {
-    getLog().warn({ err: parseErr, conversationId }, 'message.json_parse_failed');
+  } catch {
+    // The parse error quotes the body, so it is not logged.
+    getLog().warn({ conversationId }, 'message.json_parse_failed');
     return c.json({ error: 'Invalid JSON in request body' }, 400);
   }
 

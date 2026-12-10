@@ -106,6 +106,9 @@ function classOfStartupFailure(reason: SDKStartupFailureReason): ProviderFailure
     case 'gateway_signin_required':
     case 'gateway_access_denied':
     case 'org_config_refused': // the sign-in or an admin's change is the fix, not a retry
+    case 'consumer_terms_review_in_terminal':
+    case 'consumer_terms_accept_on_web': // the account holder must accept the Consumer Terms first
+    case 'org_signin_ended': // the organization removed this sign-in
       return 'auth';
     case 'provider_not_allowed': // the session is set up for a provider managed settings disallow
     case 'managed_settings_invalid':
@@ -120,6 +123,7 @@ function classOfStartupFailure(reason: SDKStartupFailureReason): ProviderFailure
     case 'initialize_not_first': // the host or a wrapper script wrote the wrong first line
     case 'managed_settings_not_delivered':
     case 'initialize_fields_not_delivered':
+    case 'sideload_flags_disabled': // managed settings refuse the plugins, agents or MCP servers the launch names
       return 'misconfigured';
     case 'worktree_unverified':
     case 'org_config_required_unavailable': // the org's required settings could not be loaded
@@ -128,6 +132,7 @@ function classOfStartupFailure(reason: SDKStartupFailureReason): ProviderFailure
     case 'remote_settings_required_unavailable': // unreachable or missing; the reason does not say which
     case 'session_held_by_background':
     case 'worktree_resume_refused':
+    case 'resume_target_not_found': // recovery is the result's `sessionNotFound`, not a class
       return 'unknown';
     default: {
       // A reason newer than this mapping. Unclassified is honest; the evidence names it.
