@@ -599,6 +599,11 @@ export interface WorkflowWithSource {
    * it is absent only on entries built by hand (tests, fixtures).
    */
   readonly origin?: WorkflowOrigin;
+  /**
+   * The file's own parsed definition: includes as written, commands and scripts as the
+   * author named them, no execution plan. Discovery sets it with `origin`.
+   */
+  readonly definition?: WorkflowDefinition;
 }
 
 /**

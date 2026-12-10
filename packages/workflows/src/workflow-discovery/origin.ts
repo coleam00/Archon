@@ -4,9 +4,7 @@ import type { ProviderRegistry } from '@archon/provider-contract';
 import type { WorkflowOrigin, WorkflowWithSource } from '../schemas';
 import { BUNDLED_WORKFLOWS } from '../defaults/bundled-defaults';
 import { parseWorkflow, type ParseResult } from '../loader';
-import { loadPackParseContext } from '../pack-schemas';
-import { directoryPackFiles } from '../pack-files';
-import { parseBundledWorkflow } from './scopes';
+import { parsePackWorkflowText } from './load-dir';
 
 export { liveConfiguredEnvNames } from './env-names';
 
@@ -24,45 +22,38 @@ export async function readWorkflowOrigin(origin: WorkflowOrigin): Promise<string
 }
 
 /**
- * Parse `content` as the text of the file discovery read `entry` from, by the rule
- * discovery parsed it with: alone, with its bundled pack, or with its scope pack's settings
- * and named schemas. The result is the file's own definition, before include expansion
- * and resource qualification. An installed workflow is never parsed here; its pack owns it.
+ * Parse `content` as the new text of the project or home workflow file discovery read
+ * `entry` from, by the rule discovery parses that file with: alone, or with its pack's
+ * settings and named schemas. Shipped and installed workflows are never saved, so they are
+ * never parsed here.
  */
-export async function parseAsDiscovered(
+export function parseAsDiscovered(
   entry: WorkflowWithSource,
   content: string,
   providers: ProviderRegistry,
   /** The env names discovery parsed with (`liveConfiguredEnvNames`). */
   configuredEnvNames: ReadonlySet<string>
-): Promise<ParseResult> {
+): Promise<ParseResult> | ParseResult {
   const { origin, workflow, source } = entry;
-  if (origin === undefined) {
-    throw new Error(`Discovered workflow '${workflow.name}' has no origin`);
+  if ((source !== 'project' && source !== 'global') || origin?.kind !== 'file') {
+    throw new Error(`Workflow '${workflow.name}' is not a project or home workflow file`);
   }
   const filename = basename(origin.relativePath);
   const pack = workflow.pack;
   if (pack === undefined) return parseWorkflow(content, filename, providers, configuredEnvNames);
-  if (source === 'bundled') {
-    // Only the pack key decides the parse; the owner's workflow folder qualifies resources.
-    return parseBundledWorkflow({ providers, configuredEnvNames }, content, filename, {
-      pack: pack.key,
-      workflow: pack.workflow,
-    });
-  }
-  if (origin.kind !== 'file') {
-    throw new Error(`Packaged workflow '${workflow.name}' of a user scope has no file`);
-  }
-  // A packaged file is `<pack>/<workflow>/<file>`, and live discovery reads its pack through
-  // `packFilesAt`, which is `directoryPackFiles` of that folder.
-  const { context } = await loadPackParseContext(
-    directoryPackFiles(dirname(dirname(origin.path))),
+  // A packaged file is `<pack>/<workflow>/<file>`, so its pack is two folders up. A scope
+  // pack is loaded under its key, which also labels it.
+  return parsePackWorkflowText(
     {
-      key: pack.key,
-      source: pack.source,
+      providers,
+      configuredEnvNames,
+      pack: pack.key,
+      source,
+      label: pack.key,
       ...(pack.published ? { published: pack.published } : {}),
     },
-    pack.key
+    dirname(dirname(origin.path)),
+    filename,
+    content
   );
-  return parseWorkflow(content, filename, providers, configuredEnvNames, context);
 }

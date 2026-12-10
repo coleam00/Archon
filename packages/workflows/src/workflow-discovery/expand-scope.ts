@@ -148,7 +148,7 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
 }
 
 function expandedWorkflow(
-  { workflow, source, parseWarnings, origin }: ScopeFile,
+  { workflow, definition, source, parseWarnings, origin }: ScopeFile,
   expanded: ResolvedWorkflow
 ): WorkflowWithSource {
   // Expansion collapses workflow-level node config onto the nodes and removes it
@@ -177,5 +177,6 @@ function expandedWorkflow(
     ...(warnings.length > 0 ? { parseWarnings: warnings } : {}),
     ...(Object.keys(declared).length > 0 ? { declared } : {}),
     origin,
+    definition,
   };
 }

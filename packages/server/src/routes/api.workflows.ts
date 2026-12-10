@@ -390,21 +390,13 @@ async function getWorkflowDefinition(
   }
   const origin = originOf(entry);
   const content = await readWorkflowOrigin(origin);
-  // The file's own definition, as the builder edits it: includes as written, no plan.
-  const parsed = await parseAsDiscovered(
-    entry,
-    content,
-    providerRegistry,
-    await liveConfiguredEnvNames(workingDir, loadConfig)
-  );
-  if (parsed.error) {
-    // Discovery loaded this file, so a parse failure here is a defect, not bad input.
-    getLog().error({ name, error: parsed.error.error }, 'workflow.fetch_reparse_failed');
-    return apiError(c, 500, `Workflow file is invalid: ${parsed.error.error}`);
+  if (entry.definition === undefined) {
+    throw new Error(`Discovered workflow '${entry.workflow.name}' has no definition`);
   }
   const shipped = isShipped(entry);
   return c.json({
-    workflow: parsed.workflow,
+    // The file's own definition, as discovery parsed it: includes as written, no plan.
+    workflow: entry.definition,
     authored: authoredForm(content),
     // A shipped workflow is reported under its bare file name, as bundled defaults always were.
     filename: shipped ? basename(origin.relativePath) : origin.relativePath,

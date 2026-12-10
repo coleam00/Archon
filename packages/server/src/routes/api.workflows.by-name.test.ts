@@ -678,6 +678,36 @@ test('a bundled workflow saves into a project as an override unless it uses its 
   expect(await exists(join(workflows, 'coded.yaml'))).toBe(false);
 });
 
+test('a live bundled workflow that names a schema only the live bundle holds opens as listed', async () => {
+  const bundle = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-wf-by-name-bundle-')));
+  // Discovery loads only the packs the bundle index names, so the fake pack takes that name.
+  await writeTree(bundle, {
+    'sdlc/.shared/schemas/review-probe-verdict.yaml': JSON.stringify({
+      type: 'object',
+      properties: { approved: { type: 'boolean' } },
+      required: ['approved'],
+      additionalProperties: false,
+    }),
+    'sdlc/probe/probe.yaml': JSON.stringify({
+      name: 'probe',
+      description: 'Probe',
+      provider: 'codex',
+      nodes: [{ id: 'check', prompt: 'Check.', output_format: 'review-probe-verdict' }],
+    }),
+  });
+  bundledRoot.mockReturnValue(bundle);
+  const dir = await project({});
+  const app = makeApp();
+  expect(await listedNames(app, dir)).toContain('probe');
+  const fetched = await app.request(`/api/workflows/probe?cwd=${dir}`);
+  expect(fetched.status).toBe(200);
+  expect(await fetched.json()).toMatchObject({
+    source: 'bundled',
+    filename: 'probe.yaml',
+    workflow: { name: 'probe', description: 'Probe' },
+  });
+});
+
 test("in Archon's own source checkout, the shipped packs discovery lists as project read as bundled and cannot be changed", async () => {
   const shipped = '.archon/workflows/core-pack/build/build.yaml';
   const shippedYaml = 'name: shipped\ndescription: Ships\nnodes:\n  - id: a\n    bash: echo a\n';

@@ -17,8 +17,8 @@ import { loadPackParseContext, type PackParseContext } from '../pack-schemas';
 import { packFilesAt } from '../pack-file-source';
 import type { WorkflowSourceRoots } from '../workflow-source/roots';
 import { MAX_DISCOVERY_DEPTH } from '../command-validation';
-import { parseWorkflow } from '../loader';
-import { qualifyWorkflowResources } from '../packaged-workflow';
+import { parseWorkflow, type ParseResult } from '../loader';
+import { qualifyWorkflowResources, type WorkflowResourceOwner } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import { getLog } from './log';
 import {
@@ -57,8 +57,26 @@ export interface ParsedWorkflowFile {
   /** Where the text was read; carried out of discovery on `WorkflowWithSource.origin`. */
   origin: WorkflowOrigin;
   workflow: WorkflowDefinition;
+  /** The file's own definition, before pack qualification and include expansion. */
+  definition: WorkflowDefinition;
   /** Empty for a clean file. */
   parseWarnings: readonly string[];
+}
+
+/**
+ * One parsed workflow file. `definition` is kept before `owner` qualifies the workflow's
+ * commands and scripts in place, so a by-name read serves the file as written without
+ * parsing it again by a second copy of discovery's rules.
+ */
+export function parsedWorkflowFile(
+  workflow: WorkflowDefinition,
+  parseWarnings: readonly string[],
+  origin: WorkflowOrigin,
+  owner?: WorkflowResourceOwner
+): ParsedWorkflowFile {
+  const definition = structuredClone(workflow);
+  if (owner !== undefined) qualifyWorkflowResources(workflow, owner);
+  return { workflow, definition, parseWarnings, origin };
 }
 
 /** A discovered workflow file with the scope it came from. */
@@ -243,11 +261,14 @@ async function loadDirEntry(
     });
     return;
   }
-  into.workflows.set(entry, {
-    workflow: result.workflow,
-    parseWarnings: result.warnings,
-    origin: { kind: 'file', path: resolve(entryPath), relativePath: `${relativeDir}${entry}` },
-  });
+  into.workflows.set(
+    entry,
+    parsedWorkflowFile(result.workflow, result.warnings, {
+      kind: 'file',
+      path: resolve(entryPath),
+      relativePath: `${relativeDir}${entry}`,
+    })
+  );
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
 
@@ -307,6 +328,36 @@ async function packWorkflowParseContext(
   }
 }
 
+function parsePackText(
+  pack: PackLoad,
+  packContext: PackParseContext,
+  filename: string,
+  content: string
+): ParseResult {
+  return parseWorkflow(content, filename, pack.providers, pack.configuredEnvNames, packContext);
+}
+
+/**
+ * Parse `content` as the text of the workflow file `filename` of the pack at `packPath`,
+ * with the pack context discovery loads that pack with. A writer checks the new text of a
+ * packaged workflow by it.
+ */
+export async function parsePackWorkflowText(
+  pack: PackLoad,
+  packPath: string,
+  filename: string,
+  content: string
+): Promise<ParseResult> {
+  const packContext = await packWorkflowParseContext(pack, packPath);
+  if (packContext instanceof PackSettingsError) {
+    return {
+      workflow: null,
+      error: { filename, error: packContext.message, errorType: 'validation_error' },
+    };
+  }
+  return parsePackText(pack, packContext, filename, content);
+}
+
 /** Load the workflow at an explicit path, where sibling workflow folders may reuse its filename. */
 export async function loadPackWorkflowAt(
   pack: PackLoad,
@@ -341,32 +392,17 @@ async function loadPackWorkflowFile(
   } catch (error) {
     return fileSystemError(`${folderLabel}/${filename}`, 'File read', error);
   }
-  const parsed = parseWorkflow(
-    content,
-    filename,
-    pack.providers,
-    pack.configuredEnvNames,
-    packContext
-  );
+  const parsed = parsePackText(pack, packContext, filename, content);
   if (!parsed.workflow) return { ...parsed.error, filename: errorFilename };
-  qualifyWorkflowResources(parsed.workflow, {
-    source: pack.source,
-    pack: pack.pack,
-    workflow: folder,
-  });
-
   return {
     folder,
     filename,
-    parsed: {
-      workflow: parsed.workflow,
-      parseWarnings: [...parsed.warnings, ...packContext.declarationWarnings],
-      origin: {
-        kind: 'file',
-        path: resolve(path, filename),
-        relativePath: `${folderLabel}/${filename}`,
-      },
-    },
+    parsed: parsedWorkflowFile(
+      parsed.workflow,
+      [...parsed.warnings, ...packContext.declarationWarnings],
+      { kind: 'file', path: resolve(path, filename), relativePath: `${folderLabel}/${filename}` },
+      { source: pack.source, pack: pack.pack, workflow: folder }
+    ),
   };
 }
 
