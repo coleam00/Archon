@@ -236,7 +236,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   assertWebAuthAtBoot();
   // In App mode, runs and the server's own git get their tokens from a loopback-only
   // source, never from the public listener below.
-  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider);
+  if (githubAppAuthProvider) startGitCredentialSource(githubAppAuthProvider, createWorkflowStore());
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());

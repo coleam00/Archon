@@ -225,7 +225,7 @@ describe('a scrubbed run against stored logins', () => {
         'echo username=x-access-token; echo "password=archon-$p"\n',
       { mode: 0o755 }
     );
-    const env = { ...host, ...archonCredentialHelperEnv(helper, 'none', host) };
+    const env = { ...host, ...archonCredentialHelperEnv(helper, host) };
     const filled = spawnSync('git', ['credential', 'fill'], {
       env,
       input: 'protocol=https\nhost=github.com\npath=acme/api.git\n\n',
@@ -233,31 +233,6 @@ describe('a scrubbed run against stored logins', () => {
     }).stdout;
     expect(filled).toContain('password=archon-acme/api.git');
     expect(filled).not.toContain('host-operator');
-  });
-
-  test("when Archon's helper cannot answer, a run's git falls back to its GH_TOKEN, not the host's login", () => {
-    const host = hostWithStoredLogins();
-    const env = {
-      ...host,
-      GH_TOKEN: 'ghs_dispatch',
-      ...archonCredentialHelperEnv('/archon/bin/missing-helper', 'installation-token', host),
-    };
-    const fill = (runEnv: NodeJS.ProcessEnv): string =>
-      spawnSync('git', ['credential', 'fill'], {
-        env: runEnv,
-        input: 'protocol=https\nhost=github.com\npath=acme/api.git\n\n',
-        encoding: 'utf8',
-      }).stdout;
-    const filled = fill(env);
-    expect(filled).toContain('password=ghs_dispatch');
-    expect(filled).not.toContain('host-operator');
-    // A folder run holds no installation token, so an inherited GH_TOKEN is never served.
-    const folder = fill({
-      ...host,
-      GH_TOKEN: 'inherited',
-      ...archonCredentialHelperEnv('/archon/bin/missing-helper', 'none', host),
-    });
-    expect(folder).not.toContain('password=');
   });
 
   test("after git uses Archon's credential, no host helper stores it", () => {
@@ -290,7 +265,7 @@ describe('a scrubbed run against stored logins', () => {
 
     approve({
       ...host,
-      ...archonCredentialHelperEnv('/archon/bin/git-credential-archon', 'installation-token', host),
+      ...archonCredentialHelperEnv('/archon/bin/git-credential-archon', host),
     });
     expect(existsSync(stored)).toBe(false);
   });

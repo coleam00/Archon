@@ -15,11 +15,6 @@ const archonHelper = expect.stringMatching(
   /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
 );
 
-/** Without a credential source, a repository run's git asks for its own start-time token. */
-const startTokenHelper = expect.stringMatching(
-  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get \|\| exit 0; test -n "\$GH_TOKEN"/
-);
-
 describe('gh shim activation', () => {
   let previousPort: string | undefined;
   beforeEach(() => {
@@ -62,9 +57,15 @@ describe('gh shim activation', () => {
     async () => {
       process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
       const deps = githubDeps();
-      const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {
-        envVars: { PATH: '/run/bin' },
-      });
+      const environment = await resolveWorkflowGithubEnvironment(
+        deps,
+        'codebase-1',
+        undefined,
+        {
+          envVars: { PATH: '/run/bin' },
+        },
+        { unselectedGitHubGit: 'inherit' }
+      );
       expect(environment.envVars).toEqual({
         GIT_CONFIG_PARAMETERS: archonHelper,
         GH_TOKEN: 'ghs_dispatch',
@@ -83,7 +84,7 @@ describe('gh shim activation', () => {
   );
 
   it('on an Enterprise Server, mints for its repositories only and puts the token where gh reads it', async () => {
-    delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
     const previous = process.env.GITHUB_URL;
     process.env.GITHUB_URL = 'https://github.example.com';
     try {
@@ -92,10 +93,11 @@ describe('gh shim activation', () => {
         enterprise,
         'codebase-1',
         undefined,
-        {}
+        {},
+        { unselectedGitHubGit: 'inherit' }
       );
-      expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: startTokenHelper,
+      expect(environment.envVars).toMatchObject({
+        GIT_CONFIG_PARAMETERS: archonHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
@@ -105,7 +107,13 @@ describe('gh shim activation', () => {
 
       // A github.com repository is not the App's host here, so it gets no App token.
       const dotcom = githubDeps();
-      const inherited = await resolveWorkflowGithubEnvironment(dotcom, 'codebase-1', undefined, {});
+      const inherited = await resolveWorkflowGithubEnvironment(
+        dotcom,
+        'codebase-1',
+        undefined,
+        {},
+        { unselectedGitHubGit: 'inherit' }
+      );
       expect(inherited.envVars).toEqual({});
       expect(dotcom.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
     } finally {
@@ -115,27 +123,20 @@ describe('gh shim activation', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'keeps the dispatch token and warns once without a credential source',
+    'fails the run, naming why, when this process serves no credential source',
     async () => {
       delete process.env[GIT_CREDENTIAL_PORT_ENV];
       const deps = githubDeps();
-      mockLogFn.mockClear();
-      const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {});
-      expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: startTokenHelper,
-        GH_TOKEN: 'ghs_dispatch',
-        GITHUB_TOKEN: 'ghs_dispatch',
-      });
+      await expect(
+        resolveWorkflowGithubEnvironment(
+          deps,
+          'codebase-1',
+          undefined,
+          {},
+          { unselectedGitHubGit: 'inherit' }
+        )
+      ).rejects.toThrow('serves no git credential source (ARCHON_GIT_CREDENTIAL_PORT is unset)');
       expect(deps.githubApp.installCliShim).not.toHaveBeenCalled();
-      const warnings = (mockLogFn.mock.calls as unknown[][]).filter(
-        call => call[1] === 'workflow.gh_token_refresh_unavailable'
-      );
-      expect(warnings).toEqual([
-        [
-          { remote: 'https://github.com/acme/demo', reason: 'credential_source_unset' },
-          'workflow.gh_token_refresh_unavailable',
-        ],
-      ]);
     }
   );
 
@@ -146,7 +147,13 @@ describe('gh shim activation', () => {
     it(`leaves ${name} unrefreshed`, async () => {
       process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
       const deps = githubDeps({ token });
-      const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', 'u-1', {});
+      const environment = await resolveWorkflowGithubEnvironment(
+        deps,
+        'codebase-1',
+        'u-1',
+        {},
+        { unselectedGitHubGit: 'inherit' }
+      );
       expect(environment.envVars?.GH_TOKEN).toBe(expected);
       expect(environment.envVars).not.toHaveProperty('PATH');
       expect(environment.envVars).not.toHaveProperty('ARCHON_GITHUB_APP_REPO');
@@ -159,7 +166,8 @@ describe('gh shim activation', () => {
       githubDeps({ token: undefined }),
       'codebase-1',
       'u-1',
-      {}
+      {},
+      { unselectedGitHubGit: 'inherit' }
     );
     expect(environment.envVars?.GH_CONFIG_DIR).toContain('archon-gh-scrubbed-');
     // Appended after the git settings the process inherited (the test runner sets one).
@@ -173,6 +181,49 @@ describe('gh shim activation', () => {
       'GITHUB_ENTERPRISE_TOKEN',
       'COPILOT_GITHUB_TOKEN',
     ]);
+  });
+
+  describe('with no helper chain selected', () => {
+    const modes = ['inherit', 'refuse'] as const;
+    const resolve = (
+      deps: Parameters<typeof resolveWorkflowGithubEnvironment>[0],
+      mode: (typeof modes)[number],
+      userId?: string
+    ) =>
+      resolveWorkflowGithubEnvironment(
+        deps,
+        'codebase-1',
+        userId,
+        { envVars: { GIT_CONFIG_PARAMETERS: "'user.name=Project'" } },
+        { unselectedGitHubGit: mode }
+      );
+
+    it('a project the App cannot reach inherits, or refuses through Archon’s helper', async () => {
+      const deps = githubDeps(undefined, 'https://gitlab.com/acme/demo');
+      expect((await resolve(deps, 'inherit')).envVars?.GIT_CONFIG_PARAMETERS).toBe(
+        "'user.name=Project'"
+      );
+      const refused = (await resolve(deps, 'refuse')).envVars?.GIT_CONFIG_PARAMETERS;
+      expect(refused).toStartWith("'user.name=Project' ");
+      expect(refused).toEqual(archonHelper);
+      expect(deps.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+    });
+
+    it("a connected user's chain is the same in both modes", async () => {
+      process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
+      const deps = githubDeps({ token: 'gho_user' });
+      const [inherit, refuse] = await Promise.all(modes.map(mode => resolve(deps, mode, 'u-1')));
+      expect(refuse.envVars?.GIT_CONFIG_PARAMETERS).toBe(inherit.envVars?.GIT_CONFIG_PARAMETERS);
+      expect(refuse.envVars?.GIT_CONFIG_PARAMETERS).not.toContain('git-credential-archon');
+    });
+
+    it('outside App mode neither mode adds a helper', async () => {
+      const { githubApp: _app, ...deps } = githubDeps();
+      for (const mode of modes)
+        expect((await resolve(deps, mode)).envVars).toEqual({
+          GIT_CONFIG_PARAMETERS: "'user.name=Project'",
+        });
+    });
   });
 });
 

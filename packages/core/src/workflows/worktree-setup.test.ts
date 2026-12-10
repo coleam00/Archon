@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { captureLogLines, trackTempRoots } from '@archon/paths/test-utils';
@@ -12,8 +12,10 @@ import { WorktreePostCreateError, classifyIsolationError } from '@archon/isolati
 import type { WorkflowEventInput } from '@archon/workflows/store';
 import type { WorktreeSetupInput } from '@archon/isolation';
 
+/** The project's file config `env`; a test may add to it. */
+let fileEnv: Record<string, string> = {};
 mock.module('../config/config-loader', () => ({
-  loadConfig: async () => ({ envVars: { FILE_VALUE: 'file', PRECEDENCE: 'file' } }),
+  loadConfig: async () => ({ envVars: fileEnv }),
   loadGlobalConfig: async () => ({}),
   loadRepoConfig: async () => ({}),
 }));
@@ -42,6 +44,7 @@ const input = (commands: string[], timeout = 300000): WorktreeSetupInput => ({
 });
 
 beforeEach(async () => {
+  fileEnv = { FILE_VALUE: 'file', PRECEDENCE: 'file' };
   root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-setup-')));
   process.env.ARCHON_HOME = join(root, 'home');
   rows = [];
@@ -377,8 +380,9 @@ for (const scenario of [
       GITHUB_TOKEN: 'host-setup-credential',
       COPILOT_GITHUB_TOKEN: 'host-copilot-credential',
       ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK: String(scenario.fallback),
+      // An App-mode process serves a git credential source; the bot cases put its shim on PATH.
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
     });
-    delete process.env[GIT_CREDENTIAL_PORT_ENV];
     try {
       const credentialsDeps = {
         store: {
@@ -393,9 +397,7 @@ for (const scenario of [
         },
         githubApp: {
           resolveInstallationToken: async () => 'bot-setup-credential',
-          installCliShim: () => {
-            throw new Error('the credential source port is unset in this test');
-          },
+          installCliShim: () => '/archon/bin/gh-shim',
           folderHasTokenReach: async () => false,
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
@@ -414,7 +416,8 @@ for (const scenario of [
         credentialsDeps,
         'project',
         scenario.user,
-        {}
+        {},
+        { unselectedGitHubGit: 'refuse' }
       );
       const bash = await runSubprocess({ kind: 'host' }, resolveBashPath(), ['-c', probe], {
         cwd: root,
@@ -477,6 +480,266 @@ test.each([false, true])(
       if (fails) expect(String(error)).not.toContain('project');
     } finally {
       capture.restore();
+    }
+  }
+);
+
+/**
+ * An App-mode process (it serves a credential source and holds the engine credential) whose
+ * setup worktree is a managed clone, beside the operator's own askpass program, global git
+ * helper and `gh`, each of which records that it was reached.
+ */
+async function appModeSetup({ appMode = true }: { appMode?: boolean } = {}) {
+  const keys = [
+    'ARCHON_GIT_CREDENTIAL',
+    GIT_CREDENTIAL_PORT_ENV,
+    'GITHUB_URL',
+    'GIT_ASKPASS',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_NOSYSTEM',
+    'GIT_CONFIG_PARAMETERS',
+    'PATH',
+  ];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const marker = (name: string) => join(root, `${name}-reached`);
+  await writeFile(
+    join(root, 'askpass'),
+    `#!/bin/sh\ntouch '${marker('askpass')}'\necho operator\n`,
+    {
+      mode: 0o755,
+    }
+  );
+  await writeFile(
+    join(root, 'operator.gitconfig'),
+    `[credential]\n\thelper = "!f() { touch '${marker('helper')}'; echo username=operator; echo password=operator; }; f"\n`
+  );
+  // A script, never a copied system binary: the operator's `gh`, which the shim would run.
+  await mkdir(join(root, 'operator-bin'));
+  await writeFile(join(root, 'operator-bin', 'gh'), `#!/bin/sh\ntouch '${marker('gh')}'\n`, {
+    mode: 0o755,
+  });
+  Object.assign(process.env, {
+    GIT_ASKPASS: join(root, 'askpass'),
+    GIT_CONFIG_GLOBAL: join(root, 'operator.gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_PARAMETERS: '',
+    PATH: `${join(root, 'operator-bin')}:${process.env.PATH ?? ''}`,
+  });
+  delete process.env.GITHUB_URL;
+  const { startGitCredentialSource } = await import('../github-auth/git-credential-source');
+  const { installCredentialHelperScript } = await import(
+    '../github-auth/credential-helper-install'
+  );
+  const { installGitHubCliShim } = await import('../github-auth/gh-shim-install');
+  const { credentialHelperCommand } = await import('@archon/git/credential-helper-env');
+  const getProjectToken = mock(async () => 'ghs_engine-reach');
+  const source = appMode
+    ? startGitCredentialSource(
+        { getProjectToken },
+        { getWorkflowRun: async () => null, getCodebase: async () => null }
+      )
+    : undefined;
+  const helper = installCredentialHelperScript();
+  expect(Bun.spawnSync(['git', 'init', '-q', root]).exitCode).toBe(0);
+  // In App mode the worktree is a managed clone: Archon's helper is registered for the host.
+  if (appMode)
+    for (const [key, value] of [
+      ['credential.https://github.com.helper', credentialHelperCommand(helper)],
+      ['credential.https://github.com.useHttpPath', 'true'],
+    ])
+      expect(Bun.spawnSync(['git', '-C', root, 'config', key, value]).exitCode).toBe(0);
+  const appDeps = {
+    ...deps,
+    store: {
+      ...deps.store,
+      getCodebase: async () => ({
+        id: 'project',
+        name: 'acme/project',
+        repository_url: 'https://github.com/acme/project',
+        default_cwd: root,
+        kind: 'repo' as const,
+      }),
+    },
+    githubApp: {
+      resolveInstallationToken: async () => 'ghs_setup-start',
+      installCliShim: installGitHubCliShim,
+      folderHasTokenReach: async () => false,
+      installCredentialHelper: installCredentialHelperScript,
+    },
+  };
+  return {
+    appDeps,
+    getProjectToken,
+    helper,
+    reached: async (name: string) => await Bun.file(marker(name)).exists(),
+    fill: (path: string, out: string) =>
+      `printf 'protocol=https\\nhost=github.com\\npath=${path}\\n\\n' | git credential fill > ${out} 2>> fill-errors || true`,
+    restore: () => {
+      source?.stop();
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    },
+  };
+}
+
+/** No setup fill got a password, Archon's helper said why, and no operator credential answered. */
+async function expectSetupGitRefused(
+  app: Awaited<ReturnType<typeof appModeSetup>>,
+  outs: string[]
+) {
+  for (const out of outs)
+    expect(await readFile(join(root, out), 'utf8')).not.toContain('password=');
+  expect(await readFile(join(root, 'fill-errors'), 'utf8')).toContain(
+    'git-credential-archon: no Archon git credential'
+  );
+  expect(app.getProjectToken).not.toHaveBeenCalled();
+  expect(await app.reached('askpass')).toBe(false);
+  expect(await app.reached('helper')).toBe(false);
+}
+
+test.skipIf(process.platform === 'win32')(
+  "App-mode run setup gets no authenticated git or gh and never reaches the operator's credentials",
+  async () => {
+    const app = await appModeSetup();
+    try {
+      // The host's own git reaches a repository outside any run's project.
+      // Async: the source answers from this process's event loop.
+      const ask = `printf 'protocol=https\\nhost=github.com\\npath=acme/outside.git\\n\\n' | '${app.helper}' get`;
+      const host = Bun.spawn(['sh', '-c', ask], { env: process.env, stdout: 'pipe' });
+      expect(await new Response(host.stdout).text()).toContain('password=ghs_engine-reach');
+      app.getProjectToken.mockClear();
+
+      await createRunWorktreeSetupExecutor(
+        app.appDeps,
+        run,
+        {}
+      )(
+        input([
+          app.fill('acme/project.git', 'own'),
+          app.fill('acme/outside.git', 'outside'),
+          `gh api user 2> gh-errors; echo $? > gh-status; printf %s "$GH_TOKEN" > gh-token`,
+        ])
+      );
+      await expectSetupGitRefused(app, ['own', 'outside']);
+      // The gh shim refuses instead of running the operator's gh with the App token, while a
+      // hook can still read the repository-scoped token itself.
+      expect((await readFile(join(root, 'gh-status'), 'utf8')).trim()).not.toBe('0');
+      expect(await readFile(join(root, 'gh-errors'), 'utf8')).toContain('gh (archon shim):');
+      expect(await app.reached('gh')).toBe(false);
+      expect(await readFile(join(root, 'gh-token'), 'utf8')).toBe('ghs_setup-start');
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  "App-mode standalone setup (worktree create) never reaches the operator's git credentials",
+  async () => {
+    // Project config carries an unrelated git setting in the same channel as the reset.
+    fileEnv.GIT_CONFIG_PARAMETERS = "'user.name=Project Fixture'";
+    const app = await appModeSetup();
+    try {
+      await executeStandaloneWorktreeSetup(
+        input([app.fill('acme/project.git', 'own'), 'git config user.name > name'])
+      );
+      await expectSetupGitRefused(app, ['own']);
+      expect((await readFile(join(root, 'name'), 'utf8')).trim()).toBe('Project Fixture');
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  'setup outside App mode keeps the git helpers it inherits',
+  async () => {
+    const app = await appModeSetup({ appMode: false });
+    try {
+      await executeStandaloneWorktreeSetup(input([app.fill('acme/project.git', 'own')]));
+      expect(await readFile(join(root, 'own'), 'utf8')).toContain('password=operator');
+      expect(await app.reached('helper')).toBe(true);
+      expect(await app.reached('askpass')).toBe(false);
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  "App-mode run setup in a project the App cannot reach refuses git instead of reaching the operator's credentials",
+  async () => {
+    const app = await appModeSetup();
+    try {
+      for (const project of [
+        { kind: 'repo' as const, repository_url: 'https://gitlab.com/acme/project' },
+        // A folder project with no token reach (`folderHasTokenReach` is false).
+        { kind: 'folder' as const, repository_url: null },
+      ]) {
+        await writeFile(join(root, 'fill-errors'), '');
+        const unreachable = {
+          ...app.appDeps,
+          store: {
+            ...app.appDeps.store,
+            getCodebase: async () => ({
+              id: 'project',
+              name: 'acme/project',
+              default_cwd: root,
+              ...project,
+            }),
+          },
+        };
+        // Project config carries an unrelated git setting in the same channel as the reset.
+        await createRunWorktreeSetupExecutor(unreachable, run, {
+          envVars: { GIT_CONFIG_PARAMETERS: "'user.name=Project Fixture'" },
+        })(input([app.fill('acme/project.git', 'own'), 'git config user.name > name']));
+        await expectSetupGitRefused(app, ['own']);
+        expect((await readFile(join(root, 'name'), 'utf8')).trim()).toBe('Project Fixture');
+      }
+    } finally {
+      app.restore();
+    }
+  }
+);
+
+test.skipIf(process.platform === 'win32')(
+  "a connected user's setup git uses their own token, whatever project config sets",
+  async () => {
+    const app = await appModeSetup();
+    try {
+      const connected = {
+        ...app.appDeps,
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: async () => 'personal-setup-credential',
+      };
+      const { resolveWorkflowGithubEnvironment } = await import(
+        '@archon/workflows/run-credential-env'
+      );
+      // Project config holding exactly the git settings the resolver selects for this user.
+      const selected = (
+        await resolveWorkflowGithubEnvironment(
+          connected,
+          'project',
+          'user',
+          {},
+          { unselectedGitHubGit: 'refuse' }
+        )
+      ).envVars?.GIT_CONFIG_PARAMETERS;
+      expect(selected).toBeString();
+      await createRunWorktreeSetupExecutor(
+        connected,
+        { ...run, user_id: 'user' },
+        { envVars: { GIT_CONFIG_PARAMETERS: selected ?? '' } }
+      )(input([app.fill('acme/project.git', 'own')]));
+      expect(await readFile(join(root, 'own'), 'utf8')).toContain(
+        'password=personal-setup-credential'
+      );
+      expect(await app.reached('helper')).toBe(false);
+      expect(await app.reached('askpass')).toBe(false);
+    } finally {
+      app.restore();
     }
   }
 );

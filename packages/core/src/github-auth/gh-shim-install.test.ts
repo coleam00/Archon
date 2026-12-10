@@ -92,7 +92,8 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
       },
       'codebase-1',
       undefined,
-      { envVars: { PATH: path, ARCHON_GIT_CREDENTIAL: CREDENTIAL } }
+      { envVars: { PATH: path, ARCHON_GIT_CREDENTIAL: CREDENTIAL } },
+      { unselectedGitHubGit: 'inherit' }
     );
     try {
       const { stdout, stderr } = await runSubprocess(

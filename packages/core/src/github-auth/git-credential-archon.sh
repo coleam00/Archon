@@ -18,22 +18,24 @@
 #
 # Talks to Archon's credential source over loopback only; the source binds 127.0.0.1
 # itself. Sends ARCHON_GIT_CREDENTIAL, which the source checks before it answers (see
-# run-git-credential-binding.ts). On any fall-through (malformed request, refused host,
-# source unreachable, empty response) the script exits 0 with no stdout AND
-# a one-line stderr diagnostic so git falls through to the next helper /
-# surfaces a clear failure to an unattended workflow without losing the
-# root cause.
+# run-git-credential-binding.ts). On any failure (malformed request, refused host,
+# source unreachable, empty response) the script exits 0 with a one-line stderr
+# diagnostic. When ARCHON_GIT_CREDENTIAL is set, even empty, it also prints `quit=1`, so
+# git stops there; only where it is unset (the operator's own shell) does git fall
+# through to the next helper. See fail() below.
 
 action="$1"
 [ "$action" = "get" ] || exit 0
 
-# A process that holds an Archon git credential (a run, or Archon's own git) gets its GitHub
-# credential from Archon or not at all: on any failure git stops here (`quit=1`) instead of
-# asking a later helper, an askpass program or the terminal, any of which would answer as the
-# operator. A process without one (the operator's own shell) falls through as before.
+# A process Archon started or runs (a run, worktree setup, Archon's own git) has
+# ARCHON_GIT_CREDENTIAL set, empty when it holds no credential (setup, before its run binds
+# one). It gets its GitHub credential from Archon or not at all: on any failure git stops here
+# (`quit=1`) instead of asking a later helper, an askpass program or the terminal, any of which
+# would answer as the operator. A process where it is unset (the operator's own shell) falls
+# through as before.
 fail() {
   printf 'git-credential-archon: %s\n' "$1" >&2
-  [ -n "${ARCHON_GIT_CREDENTIAL:-}" ] && printf 'quit=1\n'
+  [ -n "${ARCHON_GIT_CREDENTIAL+set}" ] && printf 'quit=1\n'
   exit 0
 }
 
