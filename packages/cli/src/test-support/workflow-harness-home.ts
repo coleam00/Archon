@@ -81,8 +81,15 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   expandTilde: mockExpandTilde,
   isDocker,
+  // The real resolution order, with testHome in place of ~/.archon.
   getArchonHome: mock((env: NodeJS.ProcessEnv = process.env) =>
-    isDocker(env) ? '/.archon' : env.ARCHON_HOME ? mockExpandTilde(env.ARCHON_HOME) : testHome
+    isDocker(env)
+      ? '/.archon'
+      : env.ARCHON_HOME
+        ? mockExpandTilde(env.ARCHON_HOME)
+        : env.ARCHON_INSTALL_HOME
+          ? mockExpandTilde(env.ARCHON_INSTALL_HOME)
+          : testHome
   ),
   getProjectStoragePaths: getProjectStoragePathsReal,
   getRunArtifactsDirForRoot: getRunArtifactsDirForRootReal,

@@ -922,41 +922,49 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect(await readFile(marker, 'utf-8')).toBe('1');
   });
 
-  // Script nodes act on the install by design. The second case is a foreground run started
+  // Script nodes act on the install by design. The carrier case is a foreground run started
   // from an agent's shell: the engine has ARCHON_HOME blank and the home in the carrier.
-  it("gives a script subprocess the install's ARCHON_HOME, also when the engine runs on the carrier", async () => {
+  it.each([
+    ['the engine has it', false],
+    ['the engine runs on the carrier', true],
+  ] as const)("gives a script subprocess the install's ARCHON_HOME when %s", async (_, carried) => {
     const home = process.env.ARCHON_HOME ?? '';
     expect(home).toBeTruthy();
-    const readHome = async (engineEnv: Record<string, string>): Promise<string> => {
-      const marker = join(testDir, 'home-probe');
-      const saved = { ARCHON_HOME: home, ARCHON_INSTALL_HOME: '' };
-      Object.assign(process.env, engineEnv);
-      try {
-        await executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(),
-            cwd: testDir,
-            workflow: {
-              name: 'home-probe',
-              nodes: [
-                {
-                  id: 'probe',
-                  kind: 'exec',
-                  runtime: 'bun',
-                  script: `Bun.write(${JSON.stringify(marker)}, process.env.ARCHON_HOME ?? "unset")`,
-                },
-              ],
-            },
-            workflowRun: makeWorkflowRun('home-probe-run'),
-          })
-        );
-      } finally {
-        Object.assign(process.env, saved);
-      }
-      return readFile(marker, 'utf-8');
-    };
-    expect(await readHome({})).toBe(home);
-    expect(await readHome({ ARCHON_HOME: '', ARCHON_INSTALL_HOME: home })).toBe(home);
+    const marker = join(testDir, 'home-probe');
+    const deps = createMockDeps();
+    if (carried) {
+      process.env.ARCHON_HOME = '';
+      process.env.ARCHON_INSTALL_HOME = home;
+    }
+    try {
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          cwd: testDir,
+          workflow: {
+            name: 'home-probe',
+            nodes: [
+              {
+                id: 'probe',
+                kind: 'exec',
+                runtime: 'bun',
+                script: `Bun.write(${JSON.stringify(marker)}, process.env.ARCHON_HOME ?? "unset")`,
+              },
+            ],
+          },
+          workflowRun: makeWorkflowRun('home-probe-run'),
+        })
+      );
+    } finally {
+      process.env.ARCHON_HOME = home;
+      process.env.ARCHON_INSTALL_HOME = '';
+    }
+    expect(
+      persistedEvents(deps.store).some(
+        event => event.event_type === 'node_completed' && event.step_name === 'probe'
+      )
+    ).toBe(true);
+    expect(await readFile(marker, 'utf-8')).toBe(home);
   });
 
   it('keeps inline scripts in memory even when an unrelated captured file changes', async () => {

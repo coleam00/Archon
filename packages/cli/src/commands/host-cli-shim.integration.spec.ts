@@ -16,12 +16,18 @@ const agentShellCli = join(import.meta.dir, 'fixtures', 'workflow-cli-with-agent
 
 // The run's home is not ~/.archon, so this also proves an agent, whose ARCHON_HOME is blank,
 // reaches that home through the carried ARCHON_INSTALL_HOME, by the shim and by the raw argv.
+// The run's config env blanks ARCHON_HOME, which would name a second home ($HOME/.archon):
+// every node still gets the engine's home, not one the run env resolves.
 test.skipIf(process.platform === 'win32')(
   "agent and bash nodes reach the run's engine and home, not an archon earlier on PATH",
   async () => {
     const root = track(await mkdtemp(join(tmpdir(), 'host-cli-shim-')));
     const project = join(root, 'project');
     const home = join(root, 'home');
+    const userHome = join(root, 'user');
+    await mkdir(userHome);
+    const runConfig = join(root, 'blank-home.yaml');
+    await writeFile(runConfig, 'env:\n  ARCHON_HOME: ""\n');
     const wrongBin = join(root, 'wrong-bin');
     await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
     await mkdir(wrongBin);
@@ -63,6 +69,7 @@ nodes:
       ...noForgeCredentials,
       PATH: wrongBin + delimiter + (process.env.PATH ?? ''),
       ARCHON_HOME: home,
+      HOME: userHome,
       DATABASE_URL: '',
       WORKFLOW_ID: '',
       ARCHON_NODE_EXECUTION: '',
@@ -93,6 +100,8 @@ nodes:
       'run',
       'which-archon',
       '--folder',
+      '--config',
+      runConfig,
     ]);
     expect(run.code, run.out).toBe(0);
     const engine = await output([...archonCliInvocation(), 'version']);

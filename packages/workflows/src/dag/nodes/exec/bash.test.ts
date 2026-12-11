@@ -913,7 +913,8 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.WORKFLOW_ID).toBe('identity-run');
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
       expect(env.ARCHON_HOME).toBe('');
-      expect(env.ARCHON_INSTALL_HOME).toBe(shadowingEnv.ARCHON_HOME);
+      // Project env cannot move the install either: the carrier is the engine's own home.
+      expect(env.ARCHON_INSTALL_HOME).toBe(process.env.ARCHON_HOME ?? '');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
     });
 
@@ -960,9 +961,10 @@ describe('executeDagWorkflow -- env var injection', () => {
       }
     }
 
-    it("project env cannot shadow a host shell node's CLI command or its archon shim", async () => {
+    it("project env cannot shadow a host shell node's CLI command, archon shim or home", async () => {
       const env = await shellNodeEnv({ ...shadowingEnv, PATH: '/project/bin' });
       expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
+      expect(env.ARCHON_HOME).toBe(process.env.ARCHON_HOME);
       expect(env.PATH).toBe(shimDir() + delimiter + '/project/bin');
     });
 

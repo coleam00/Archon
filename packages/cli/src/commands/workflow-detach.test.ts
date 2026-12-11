@@ -539,7 +539,8 @@ describe('workflowRunCommand — detach', () => {
       payload = payloadIndex >= 0 ? spawnOptions.cmd[payloadIndex + 1] : undefined;
       expect(spawnOptions.env?.ARCHON_INTERNAL_DETACHED_RUN_CONFIG).toBeUndefined();
       expect(spawnOptions.env?.TOKEN_ENCRYPTION_KEY).toBe('ab'.repeat(32));
-      expect(spawnOptions.env?.ARCHON_HOME).toBe('');
+      // The harness's getArchonHome default stands in for ~/.archon.
+      expect(spawnOptions.env?.ARCHON_HOME).toBe(testHome);
       expect(fs.readdirSync(join(testHome, 'logs'))).toHaveLength(1);
     } finally {
       process.argv = savedArgv;
@@ -1020,6 +1021,26 @@ describe('workflowRunCommand — detach', () => {
 
     expect(child.unref).not.toHaveBeenCalled();
     expect(consoleSpy).not.toHaveBeenCalled();
+  });
+
+  // The engine's own processes keep ARCHON_HOME: an owner launched from an agent's shell,
+  // where ARCHON_HOME is blank and the home is carried in ARCHON_INSTALL_HOME, gets the home.
+  it("gives an owner launched from an agent's shell the install's ARCHON_HOME", async () => {
+    const child = createDetachedChildFixture();
+    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
+    const saved = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = '';
+    process.env.ARCHON_INSTALL_HOME = testHome;
+    try {
+      const launch = spawnDetachedWorkflowRun('/test/path', 'agent-shell-owner', []);
+      await finishStartupWindow(launch, spawnSpy);
+      await launch;
+      expect(firstDetachedSpawnOptions(spawnSpy).env?.ARCHON_HOME).toBe(testHome);
+    } finally {
+      process.env.ARCHON_HOME = saved;
+      process.env.ARCHON_INSTALL_HOME = '';
+      spawnSpy.mockRestore();
+    }
   });
 
   it('reports log close failure without changing a successful detached launch', async () => {
@@ -2115,10 +2136,10 @@ describe('buildDetachedRunCmd', () => {
 });
 
 describe('resolveDetachedRunEncryptionEnv', () => {
-  it('pins both absence and a relative home before the child changes cwd', () => {
+  it('pins the resolved home, relative or carried, before the child changes cwd', () => {
     expect(resolveDetachedRunEncryptionEnv({}, '/parent/repo')).toEqual({
       TOKEN_ENCRYPTION_KEY: '',
-      ARCHON_HOME: '',
+      ARCHON_HOME: testHome,
       ARCHON_DOCKER: '',
       WORKSPACE_PATH: '',
       HOME: '',
@@ -2139,6 +2160,13 @@ describe('resolveDetachedRunEncryptionEnv', () => {
       USERPROFILE: '',
       ARCHON_INSTALL_HOME: '',
     });
+    const installHome = resolve('/install-home');
+    expect(
+      resolveDetachedRunEncryptionEnv(
+        { ARCHON_HOME: '', ARCHON_INSTALL_HOME: installHome },
+        '/parent'
+      ).ARCHON_HOME
+    ).toBe(installHome);
     expect(resolveDetachedRunEncryptionEnv({ ARCHON_HOME: '~/.archon-custom' }, '/parent')).toEqual(
       {
         TOKEN_ENCRYPTION_KEY: '',
