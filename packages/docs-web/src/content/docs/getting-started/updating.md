@@ -296,10 +296,10 @@ archon version
   hard links, as local disks do.
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
-- A wake job installed before this release never records a pass the update can
-  count, so the update refuses it: run `archon workflow wake schedule remove`,
-  then `archon workflow wake schedule install`, and wait for `status` to show a
-  pass before you update.
+- A wake job installed by an earlier version is upgraded by the update on the
+  new code, so its own watch records its passes, and the hold lifts only once
+  that watch passes on the new code. If the update stops,
+  `archon workflow wake schedule status` says whether it has.
 
 See [`update`](/reference/cli/#update) for every step and the `--json` report.
 
@@ -366,10 +366,10 @@ archon update
   with no upstream, needs it.
 - On PostgreSQL, take a backup with your provider's tools or `pg_dump`, then
   run `archon update --database-backed-up`.
-- A wake job installed before this release never records a pass the update can
-  count, so the update refuses it: run `archon workflow wake schedule remove`,
-  then `archon workflow wake schedule install`, and wait for `status` to show a
-  pass before you update.
+- A wake job installed by an earlier version is upgraded by the update on the
+  new code, so its own watch records its passes, and the hold lifts only once
+  that watch passes on the new code. If the update stops,
+  `archon workflow wake schedule status` says whether it has.
 - A step that fails before the lift leaves the hold set and names what to do
   next. If the checkout did not move, fix the failure, lift the hold with
   `archon hold lift` and run `archon update` again. If it already moved, run

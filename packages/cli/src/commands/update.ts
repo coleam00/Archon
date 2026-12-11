@@ -21,7 +21,7 @@ import { join, resolve } from 'node:path';
 import { resolveInstallKind, type InstallKindInput } from '@archon/paths/install-kind';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '../utils/github-release';
-import type { WakeJob } from './wake-schedule';
+import { defaultWakeIntervalSeconds, wakeJobPassesOn, type WakeJob } from './wake-schedule';
 import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import { CheckoutMove } from './update-checkout';
@@ -107,11 +107,13 @@ export interface UpdateDeps {
   currentHold(): Promise<InstallHold | null>;
   runs(): Promise<LiveRuns>;
   wakeJob(): Promise<WakeJob>;
+  /** The installation `archon` runs (`installationOf`), which the wake job must run too. */
+  installation(): string | undefined;
   /**
-   * The engine installed now (`engineFingerprint`): the checkout's commit, or the binary's
+   * The revision installed now (`engineFingerprint`): the checkout's commit, or the binary's
    * file identity. The wake job's watch records the one it loaded in each pass.
    */
-  engine(): string | undefined;
+  revision(): string | undefined;
   /** `archon serve`, when this home records one that runs. */
   services(): Promise<Restart[]>;
   /** The pack sources the install's trigger files name. */
@@ -167,6 +169,9 @@ function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'che
   };
 }
 
+/** The command whose `passesHere` says whether the wake job's own watch passes on this archon. */
+const WAKE_STATUS = ['workflow', 'wake', 'schedule', 'status'];
+
 /**
  * One update: the sequence every install kind shares, with the kind's `Move` changing the
  * code. Each step records itself in the report, and a failed step throws `StepFailure`.
@@ -205,7 +210,9 @@ class Update {
       if ((await this.deps.runs()).live.length > 0) await this.waitForQuiet();
       const changedAt = await this.move.apply();
       await this.checks();
-      await this.wakeRestart(changedAt);
+      const restartFrom = await this.wakeDefinition(changedAt);
+      if (restartFrom) await this.wakeRestart(restartFrom);
+      else this.steps.record('wake-restart', 'skipped', 'the wake job definition was not upgraded');
       const failed = this.report.steps.filter(entry => entry.status === 'failed');
       if (failed.length > 0)
         throw new StepFailure(`checks failed: ${failed.map(entry => entry.name).join(', ')}`);
@@ -237,7 +244,7 @@ class Update {
       // The code changed: finish the update by hand before anything reopens starts.
       const wakePass =
         this.wake.installed && !this.steps.passed('wake-restart')
-          ? ' The wake job status must show a successful wake pass from after the update.'
+          ? ` Lift the hold only once \`${this.move.command(WAKE_STATUS)}\` says the job's own watch passed a wake on this archon.`
           : '';
       next = this.move.stoppedAfterChange(
         this.remaining(),
@@ -269,18 +276,17 @@ class Update {
         'the install uses PostgreSQL, which the update does not back up: take a backup with pg_dump or your provider, then run again with --database-backed-up'
       );
     this.wake = await deps.wakeJob();
-    const reinstall = `${move.command(['workflow', 'wake', 'schedule', 'remove'])}, then ${move.command(['workflow', 'wake', 'schedule', 'install'])}`;
     if (this.wake.installed && !this.wake.registered)
       this.steps.fail(
         'preflight',
         `the wake job is installed but the scheduler has not loaded it (${this.wake.path}), so nothing would run it on the new code: load it with ${move.command(['workflow', 'wake', 'schedule', 'install'])}, or remove it, then run the update again`
       );
-    // The restart is proven by the job's own record, so the record must already show the
-    // job's watch passing on the code this update replaces.
-    if (this.wake.installed && !this.passedOn(this.wake, deps.engine()))
+    // The job belongs to the home, so another copy of archon sharing it can own it; its
+    // restart would not run the code this update installs.
+    if (this.wake.installed && this.wake.installation !== deps.installation())
       this.steps.fail(
         'preflight',
-        `the wake job of this home has recorded no pass of its watch on the archon this update replaces, so the update could not tell that it restarts on the new code: a job installed by another copy of archon, or before this version, never records one; reinstall it from this archon with ${reinstall}, wait for its first pass in ${move.command(['workflow', 'wake', 'schedule', 'status'])}, then run the update again`
+        `the wake job of this home runs ${this.wake.installation ?? `a command that does not resolve (${this.wake.path})`}, not the archon this update replaces (${deps.installation() ?? 'unknown'}), so its restart would not run the new code: install it from this archon with ${move.command(['workflow', 'wake', 'schedule', 'remove'])}, then ${move.command(['workflow', 'wake', 'schedule', 'install'])}, then run the update again`
       );
     this.sources = await this.readSources();
     await move.ready();
@@ -349,11 +355,17 @@ class Update {
     );
     for (const { name, summary } of moves.apply) steps.record(name, 'planned', summary);
     for (const { name, summary } of this.checkList()) steps.record(name, 'planned', summary);
+    if (this.wakeDefinitionArgs())
+      steps.record(
+        'wake-definition',
+        'planned',
+        'upgrade the wake job definition an earlier version installed, on the new code, so its own watch records its passes'
+      );
     steps.record(
       'wake-restart',
       'planned',
       wake.installed
-        ? 'wait for a successful pass of the wake job on the new code (its watch exits when the engine changes)'
+        ? "wait for the wake job's own watch to pass a wake on the new code (its watch exits when the code changes)"
         : 'no wake job to restart'
     );
     steps.record(
@@ -461,6 +473,7 @@ class Update {
    */
   private remaining(): string[] {
     const { steps } = this;
+    const upgrade = this.wakeDefinitionArgs();
     return [
       ...this.move.handSteps(),
       // Rendered from the argv and directory each check ran with, so the retry is that check.
@@ -469,31 +482,52 @@ class Update {
         .map(check =>
           this.move.command(check.args, check.cwd === this.cwd ? undefined : check.cwd)
         ),
+      ...(upgrade && !steps.passed('wake-definition') ? [this.move.command(upgrade)] : []),
       ...(this.wake.installed && !steps.passed('wake-restart')
-        ? [this.move.command(['workflow', 'wake', 'schedule', 'status'])]
+        ? [this.move.command(WAKE_STATUS)]
         : []),
     ];
   }
 
   /**
-   * Whether the job's record was written by its watch on `engine`. Only the watch the
-   * scheduler starts writes that record (`--scheduled`), and it names the engine it loaded,
-   * so a watch started by hand, or a job that runs another copy of archon, never matches.
+   * The new code's `wake schedule install`, when the installed definition has no launch key:
+   * an earlier version installed it, its watch can never write the job's record, and only the
+   * new code knows how to add the key. Its own interval, so the schedule does not change.
    */
-  private passedOn(
-    job: WakeJob,
-    engine: string | undefined
-  ): job is Extract<WakeJob, { installed: true }> {
-    return (
-      job.installed && job.registered && engine !== undefined && job.lastPass?.engine === engine
+  private wakeDefinitionArgs(): string[] | undefined {
+    const { wake } = this;
+    if (!wake.installed || wake.key !== undefined) return undefined;
+    const interval = wake.intervalSeconds ?? defaultWakeIntervalSeconds();
+    return ['workflow', 'wake', 'schedule', 'install', '--interval', String(interval)];
+  }
+
+  /**
+   * Upgrades a definition without a launch key (`wakeDefinitionArgs`). Returns when the wake
+   * restart's wait starts: `changedAt`, or the time the upgrade finished; `undefined` when it
+   * failed.
+   */
+  private async wakeDefinition(changedAt: Date): Promise<Date | undefined> {
+    const args = this.wakeDefinitionArgs();
+    if (!args) return changedAt;
+    const result = await this.deps.exec(this.deps.archon(...args), this.cwd);
+    const ok = result.code === 0;
+    this.steps.record(
+      'wake-definition',
+      ok ? 'done' : 'failed',
+      ok
+        ? 'the wake job definition carries its launch key'
+        : 'the wake job definition was not upgraded',
+      tail(result)
     );
+    return ok ? this.deps.now() : undefined;
   }
 
   /**
    * The wake job's watch exits when the engine it loaded changes (`engineFingerprint`: the
    * checkout's commit, or the binary's file identity), and its scheduler starts it again on
-   * the new code. A successful wake pass (`lastWakePass`) in a record of the job's watch on
-   * the new engine proves it; a failed pass keeps the update waiting.
+   * the new code. A successful wake pass of the job's own watch on this installation at the
+   * new revision (`wakeJobPassesOn`) proves it; a failed pass keeps the update waiting.
+   * `changedAt` starts the wait: when the code moved, or when its definition was upgraded.
    */
   private async wakeRestart(changedAt: Date): Promise<void> {
     const { deps, flags } = this;
@@ -503,7 +537,7 @@ class Update {
     for (;;) {
       const job = await deps.wakeJob();
       // A completed wake pass, not just any record: retention can record before the first one.
-      const pass = this.passedOn(job, deps.engine()) ? job.lastWakePass : undefined;
+      const pass = wakeJobPassesOn(job, deps.installation(), deps.revision());
       if (pass) {
         if (pass.ok) {
           this.steps.record('wake-restart', 'done', `the wake job passes again as pid ${pass.pid}`);
@@ -515,7 +549,7 @@ class Update {
         this.steps.record(
           'wake-restart',
           'failed',
-          `${seen} within ${flags.restartSeconds}s; check ${this.move.command(['workflow', 'wake', 'schedule', 'status'])}`
+          `${seen} within ${flags.restartSeconds}s; check ${this.move.command(WAKE_STATUS)}`
         );
         return;
       }

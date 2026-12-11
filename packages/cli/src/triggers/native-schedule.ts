@@ -1,11 +1,12 @@
 /**
  * Native schedules: a timer the operating system owns that runs one Archon command at an
  * interval, as the installing user, with exactly `ARCHON_HOME` and the installing shell's
- * `PATH`. Ownership, idempotency, rollback and status are decided here once; each backend
+ * `PATH`, and a keyed job's launch key. Ownership, idempotency, rollback and status are decided here once; each backend
  * only renders its scheduler's files, reads them back for `trigger check`, and drives its
  * scheduler's CLI.
  */
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { link, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, posix, win32 } from 'node:path';
 import { promisify } from 'node:util';
@@ -15,6 +16,12 @@ import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
 
 const LABEL_PREFIX = 'com.archon.trigger.';
+
+/**
+ * The environment variable a keyed job's definition sets to its launch key, so a process can
+ * tell it was started by that definition: a hand-started copy of its command lacks it.
+ */
+export const SCHEDULE_KEY_ENV = 'ARCHON_SCHEDULE_KEY';
 
 export interface NativeScheduleConfig {
   id: string;
@@ -30,6 +37,11 @@ export interface NativeScheduleConfig {
   };
   /** 'log' appends stdout and stderr to the job's log file; 'discard' drops them. */
   output: 'log' | 'discard';
+  /**
+   * Whether the definition carries a launch key (`ScheduledJob.key`) in its environment, as
+   * `SCHEDULE_KEY_ENV`. An unkeyed job renders as it always has.
+   */
+  keyed: boolean;
   /** The commands a refused reinstall tells the operator to run, in order; not part of the job. */
   removeCommand: string;
   installCommand: string;
@@ -42,6 +54,12 @@ export type NativeScheduleTarget = Pick<NativeScheduleConfig, 'id' | 'archonHome
 export interface ScheduledJob extends NativeScheduleConfig {
   label: string;
   log: string;
+  /**
+   * A keyed job's launch key: its label and a digest of everything the definition makes the
+   * scheduler run. Deterministic, so an identical definition renders identical files and
+   * install stays idempotent, while any change to the definition gives it another key.
+   */
+  key?: string;
 }
 
 /**
@@ -89,6 +107,10 @@ export interface OwnedFile {
 export interface InstalledJob {
   archonHome: string;
   programArguments: string[];
+  /** The PATH the job runs with; absent from a job installed before PATH was recorded. */
+  path?: string;
+  /** The launch key, on a keyed job. */
+  key?: string;
 }
 
 /** One installed job, as its files on disk say; `unreadable` when the file is not one a backend wrote. */
@@ -186,7 +208,28 @@ export function scheduledJob(
   ) {
     throw new Error('Native schedule intervalSeconds must be a positive integer');
   }
-  return { ...config, label, log: scheduleLogPath(config.archonHome, label, platform) };
+  const key = config.keyed
+    ? `${label}:${createHash('sha256')
+        .update(
+          JSON.stringify([
+            config.programArguments,
+            config.workingDirectory,
+            config.archonHome,
+            config.path,
+            config.schedule.intervalSeconds,
+            config.schedule.runAtLoad,
+            config.output,
+          ])
+        )
+        .digest('hex')
+        .slice(0, 32)}`
+    : undefined;
+  return {
+    ...config,
+    label,
+    log: scheduleLogPath(config.archonHome, label, platform),
+    ...(key === undefined ? {} : { key }),
+  };
 }
 
 function defaultRunCommand(): RunCommand {
@@ -457,6 +500,17 @@ export async function inspectNativeSchedule(
   target: NativeScheduleTarget,
   options: NativeScheduleOptions = {}
 ): Promise<NativeScheduleStatus | undefined> {
+  return (await inspectInstalledSchedule(target, options))?.status;
+}
+
+/**
+ * The job as `inspectNativeSchedule` reports it, with what its recorded definition says
+ * (`job`, `undefined` when that file is missing or is not one Archon wrote), read once.
+ */
+export async function inspectInstalledSchedule(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<{ status: NativeScheduleStatus; job: InstalledJob | undefined } | undefined> {
   const backend = requireBackend(target, options);
   const label = scheduleLabel(target.id);
   const paths = backend.filePaths(label);
@@ -468,19 +522,37 @@ export async function inspectNativeSchedule(
   } catch (error) {
     if (errorCode(error) !== 'ENOENT') throw error;
   }
-  const recorded = await readExisting(backend.recorded.path(label));
-  const executable =
-    recorded && backend.recorded.read(recorded.toString('utf8'))?.programArguments[0];
+  const job = await recordedJob(backend, label);
+  const executable = job?.programArguments[0];
   return {
-    path: paths[0],
-    registered: await backend.isRegistered(label),
-    log,
-    lastRunAt,
-    intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,
-    ...(executable
-      ? { executable, executableMissing: !(await pathExists(executable)) }
-      : { executable: null, executableMissing: false }),
+    status: {
+      path: paths[0],
+      registered: await backend.isRegistered(label),
+      log,
+      lastRunAt,
+      intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,
+      ...(executable
+        ? { executable, executableMissing: !(await pathExists(executable)) }
+        : { executable: null, executableMissing: false }),
+    },
+    job,
   };
+}
+
+async function recordedJob(
+  backend: ScheduleBackend,
+  label: string
+): Promise<InstalledJob | undefined> {
+  const recorded = await readExisting(backend.recorded.path(label));
+  return recorded && backend.recorded.read(recorded.toString('utf8'));
+}
+
+/** The launch key the installed definition of `target` carries; undefined when it has none. */
+export async function installedScheduleKey(
+  target: NativeScheduleTarget,
+  options: NativeScheduleOptions = {}
+): Promise<string | undefined> {
+  return (await recordedJob(requireBackend(target, options), scheduleLabel(target.id)))?.key;
 }
 
 /** ENOENT and ENOTDIR mean the path is gone; any other failure is not an answer. */

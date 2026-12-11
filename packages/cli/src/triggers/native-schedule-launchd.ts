@@ -9,6 +9,7 @@ import {
   type RunCommand,
   type ScheduleBackend,
   type ScheduledJob,
+  SCHEDULE_KEY_ENV,
 } from './native-schedule';
 
 const LAUNCHCTL = '/bin/launchctl';
@@ -70,7 +71,13 @@ ${programArguments}
       ${xmlString(job.archonHome)}
       <key>PATH</key>
       ${xmlString(job.path)}
-    </dict>
+${
+  job.key === undefined
+    ? ''
+    : `      <key>${SCHEDULE_KEY_ENV}</key>
+      ${xmlString(job.key)}
+`
+}    </dict>
     <key>StartInterval</key>
     <integer>${String(job.schedule.intervalSeconds)}</integer>
     <key>RunAtLoad</key>
@@ -83,12 +90,21 @@ ${output}  </dict>
 /** The inverse of `renderMacosLaunchAgent` for what check needs; undefined for any other plist. */
 export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist)?.[1];
-  const home = /<key>ARCHON_HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1];
+  const value = (key: string) =>
+    new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1];
+  const home = value('ARCHON_HOME');
+  const path = value('PATH');
+  const key = value(SCHEDULE_KEY_ENV);
   if (array === undefined || home === undefined) return undefined;
   const programArguments = [...array.matchAll(/<string>([^<]*)<\/string>/g)].map(match =>
     unescapeXml(match[1])
   );
-  return { archonHome: unescapeXml(home), programArguments };
+  return {
+    archonHome: unescapeXml(home),
+    programArguments,
+    ...(path === undefined ? {} : { path: unescapeXml(path) }),
+    ...(key === undefined ? {} : { key: unescapeXml(key) }),
+  };
 }
 
 export function launchdBackend(run: RunCommand, options: NativeScheduleOptions): ScheduleBackend {

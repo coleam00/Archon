@@ -29,16 +29,19 @@ import type { BrokenReceipt } from '@archon/plugin-manifest/store';
 import { maintainedDescriptors } from '@archon/providers';
 import { writeServerRecord } from '@archon/paths/server-discovery';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  recordWakePass,
-  wakeLastPassPath,
-  wakerPassPath,
-  writeWakeLastPass,
-  type WakeLastPass,
-} from '@archon/core/workflows/wake-last-pass';
 import type { Hold } from '@archon/workflows/schemas/hold';
 import type { HeldStart } from '@archon/workflows/resource-start-store';
-import { installNativeSchedule, type NativeScheduleOptions } from '../triggers/native-schedule';
+import {
+  installedScheduleKey,
+  installNativeSchedule,
+  listNativeSchedules,
+  removeNativeSchedule,
+  replaceNativeSchedule,
+  SCHEDULE_KEY_ENV,
+  type NativeScheduleConfig,
+  type NativeScheduleOptions,
+} from '../triggers/native-schedule';
+import { cliProgramArguments, installationOf } from '../utils/cli-program-arguments';
 import {
   updateFromCommandLine,
   updateInstall,
@@ -51,7 +54,13 @@ import { shellCommand } from './update-move';
 import { refusal, type InstallHold, type UpdateReport, type UpdateResult } from './update-report';
 import { backupSqlite, readServices } from './update-deps';
 import { followedWakeJob, lastPassRecorder } from './wake-job';
-import { readWakeJob, workflowWakeScheduleConfig, type WakeJob } from './wake-schedule';
+import {
+  installWakeJob,
+  readWakeJob,
+  workflowWakeScheduleConfig,
+  workflowWakeScheduleTarget,
+  type WakeJob,
+} from './wake-schedule';
 import { listLiveRuns } from './workflow-held-starts';
 
 const track = trackTempRoots();
@@ -76,36 +85,44 @@ interface Install {
   wake: WakeJob;
 }
 
-/**
- * A wake pass of the job's watch, with the engine that watch loaded (`old` or `new`); none in
- * a record an older archon wrote.
- */
-type WakePass = { pid: number; at: string; ok: boolean; engine: string | undefined };
-const pass = (pid: number, at: string, engine: string | undefined, ok = true): WakePass => ({
+/** The installation the fake update runs, and the launch key of its wake job's definition. */
+const INSTALLATION = '/installs/archon';
+const KEY = 'com.archon.trigger.workflow-wake-fake:key';
+
+/** A wake pass of the job's watch, with the writer the record names. */
+type WakePass = {
+  pid: number;
+  at: string;
+  ok: boolean;
+  revision: string;
+  key?: string;
+  installation?: string;
+};
+const pass = (pid: number, at: string, revision: string, ok = true): WakePass => ({
   pid,
   at,
   ok,
-  engine,
+  revision,
+  key: KEY,
+  installation: INSTALLATION,
 });
 
 /** `job` with `recorded` as its watch's latest record, as `readWakeJob` reports it. */
 function withPass(job: WakeJob, recorded: WakePass): WakeJob {
   if (!job.installed) return job;
-  const { engine, ...wake } = recorded;
+  const { pid, at, ok, ...writer } = recorded;
   return {
     ...job,
-    lastPass: { at: wake.at, pid: wake.pid, ok: wake.ok, parts: {}, ...(engine && { engine }) },
-    lastWakePass: wake,
+    lastPass: { at, pid, ok, parts: {}, ...writer },
+    lastWakePass: { pid, at, ok },
   };
 }
 
-/**
- * A fake source install: git answers as git does, the engine deps answer from `install`, and
- * every command (with its directory) and dep call is recorded, so a test can say what was
- * and was not done.
- */
-/** A wake job whose watch passed on `engine` before the update. */
-function wakeJobOf(registered = true, engine = 'old'): WakeJob {
+/** A keyed wake job of `INSTALLATION` whose own watch passed on the old code before the update. */
+function wakeJobOf(
+  registered = true,
+  definition: { key?: string | undefined; installation?: string | undefined } = {}
+): WakeJob {
   return withPass(
     {
       installed: true,
@@ -114,11 +131,19 @@ function wakeJobOf(registered = true, engine = 'old'): WakeJob {
       intervalSeconds: 60,
       executable: '/bin/archon',
       executableMissing: false,
+      key: KEY,
+      installation: INSTALLATION,
+      ...definition,
     },
-    pass(100, '2026-12-09T09:59:00.000Z', engine)
+    pass(100, '2026-12-09T09:59:00.000Z', 'old')
   );
 }
 
+/**
+ * A fake source install: git answers as git does, the engine deps answer from `install`, and
+ * every command (with its directory) and dep call is recorded, so a test can say what was
+ * and was not done.
+ */
 function fakeInstall(overrides: Partial<Install> = {}) {
   const install: Install = {
     dirty: '',
@@ -174,6 +199,9 @@ function fakeInstall(overrides: Partial<Install> = {}) {
       if (argv[0] === 'git') return answerGit(argv.slice(1));
       const name = command.replace(/^archon /, '').split(' --')[0] ?? '';
       if (install.failing.has(name)) return { code: 1, stdout: '', stderr: `${name} failed` };
+      // The new code's install adds the launch key to a definition an earlier version wrote.
+      if (name === 'workflow wake schedule install' && install.wake.installed)
+        install.wake = { ...install.wake, key: KEY };
       return ok();
     },
     archon: (...args) => ['bun', 'cli', ...args],
@@ -188,7 +216,8 @@ function fakeInstall(overrides: Partial<Install> = {}) {
       return { live: Array.from({ length: live }, (_, index) => `r${index}`), paused: 0 };
     },
     wakeJob: async () => install.wake,
-    engine: () => (code.changed() ? 'new' : 'old'),
+    installation: () => INSTALLATION,
+    revision: () => (code.changed() ? 'new' : 'old'),
     services: async () => [{ kind: 'serve', pid: 42, port: 3090 }],
     discoverSources: async () => [{ source: '/packs/factory', cwd: '/projects/site' }],
     openForWrites: async () => {
@@ -230,7 +259,8 @@ function fakeInstall(overrides: Partial<Install> = {}) {
     sleep: async ms => {
       clock += ms;
       // The wake job's scheduler starts a new watch once the old one saw the new code.
-      if (code.changed())
+      // Only a keyed definition's watch writes the record.
+      if (code.changed() && install.wake.installed && install.wake.key !== undefined)
         install.wake = withPass(install.wake, pass(200, new Date(clock).toISOString(), 'new'));
     },
     now: () => new Date(clock),
@@ -533,6 +563,37 @@ describe('archon update on a source install', () => {
     const updated = await update(confirmed.deps, { databaseBackedUp: true });
     expect(updated.ok).toBe(true);
     expect(stepOf(updated, 'backup')?.status).toBe('skipped');
+  });
+
+  it('upgrades a wake job definition an earlier version installed on the new code, then lifts on its watch', async () => {
+    const { install, ran, deps } = fakeInstall({ wake: wakeJobOf(true, { key: undefined }) });
+    const planned = await update(fakeInstall({ wake: wakeJobOf(true, { key: undefined }) }).deps, {
+      dryRun: true,
+    });
+    expect(stepOf(planned, 'wake-definition')?.status).toBe('planned');
+    const report = await update(deps);
+    // After the checks, on the new code, with the definition's own interval.
+    expect(ran.indexOf('archon workflow wake schedule install --interval 60')).toBeGreaterThan(
+      ran.indexOf('archon doctor')
+    );
+    expect(stepOf(report, 'wake-definition')?.status).toBe('done');
+    expect(stepOf(report, 'wake-restart')?.status).toBe('done');
+    expect(install.hold).toBeNull();
+  });
+
+  it('keeps its hold and names the install when the wake job definition is not upgraded', async () => {
+    const { install, deps } = fakeInstall({
+      wake: wakeJobOf(true, { key: undefined }),
+      failing: new Set(['workflow wake schedule install']),
+    });
+    const report = await update(deps);
+    expect(stepOf(report, 'wake-definition')?.status).toBe('failed');
+    expect(stepOf(report, 'wake-restart')?.status).toBe('skipped');
+    expect(install.hold?.setBy).toBe('updater');
+    expect(report.message).toContain('\n  bun cli workflow wake schedule install --interval 60\n');
+    expect(report.message).toContain(
+      "Lift the hold only once `bun cli workflow wake schedule status` says the job's own watch passed a wake on this archon."
+    );
   });
 
   it('refuses a wake job the scheduler has not loaded before holding anything', async () => {
@@ -992,44 +1053,24 @@ describe('archon update on a quick-installer install', () => {
   });
 
   it.each([
-    ['another copy of archon', 'elsewhere'],
-    ['an older archon', undefined],
-  ])(
-    'refuses a wake job whose record holds no pass of this archon: one of %s',
-    async (_, engine) => {
-      const wake = withPass(wakeJobOf(), pass(100, '2026-12-09T09:59:00.000Z', engine));
-      const { calls, dir, executable, deps } = fakeRelease({}, { wake });
-      const report = await update(deps, executable);
-      expect(report.steps).toEqual([
-        expect.objectContaining({
-          name: 'preflight',
-          status: 'failed',
-          summary: expect.stringContaining(
-            `has recorded no pass of its watch on the archon this update replaces`
-          ),
-        }),
-      ]);
-      expect(report.steps[0]?.summary).toContain(
-        `reinstall it from this archon with ${executable} workflow wake schedule remove, then ${executable} workflow wake schedule install`
-      );
-      expect(calls).not.toContain('openForWrites');
-      untouched(dir, executable);
-    }
-  );
-
-  it('does not count a wake pass recorded on another engine', async () => {
-    const { install, executable, deps } = fakeRelease();
-    const read = deps.wakeJob;
-    let reads = 0;
-    // After preflight another copy's watch passes in the home's record.
-    deps.wakeJob = async () =>
-      ++reads === 1
-        ? read()
-        : withPass(wakeJobOf(), pass(300, deps.now().toISOString(), 'elsewhere'));
+    ['another installation', '/elsewhere/archon'],
+    ['a command that does not resolve', undefined],
+  ])('refuses a wake job that runs %s, before holding anything', async (_, installation) => {
+    const wake = wakeJobOf(true, { installation });
+    const { calls, dir, executable, deps } = fakeRelease({}, { wake });
     const report = await update(deps, executable);
-    expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
-    expect(report.hold.liftedByThisUpdate).toBe(false);
-    expect(install.hold?.setBy).toBe('updater');
+    expect(report.steps).toEqual([
+      expect.objectContaining({
+        name: 'preflight',
+        status: 'failed',
+        summary: expect.stringContaining(`not the archon this update replaces (${INSTALLATION})`),
+      }),
+    ]);
+    expect(report.steps[0]?.summary).toContain(
+      `install it from this archon with ${executable} workflow wake schedule remove, then ${executable} workflow wake schedule install`
+    );
+    expect(calls).not.toContain('openForWrites');
+    untouched(dir, executable);
   });
 
   it.skipIf(process.platform === 'win32')(
@@ -1181,95 +1222,184 @@ describe('shellCommand', () => {
 });
 
 describe('the wake job on the new code', () => {
-  /** A wake job installed for a scratch home, read through `readWakeJob` as the update reads it. */
-  async function scratchWakeJob() {
-    const archonHome = tempDir();
-    const config = { ...workflowWakeScheduleConfig(), id: 'workflow-wake-update-test', archonHome };
-    // A job is validated by its scheduler's path rules, and this config holds the host's paths,
-    // so the scheduler is the host's own. Each backend reads only its own options.
+  /**
+   * The wake job, the watch that writes its record and the update that reads it, all real,
+   * over one scratch home and one scratch scheduler directory: install writes the definition,
+   * `followedWakeJob` and `lastPassRecorder` write as a watch does, and the update reads
+   * through `readWakeJob`.
+   */
+  async function scratchInstall() {
+    const home = tempDir();
+    const directory = tempDir();
     const scheduler: NativeScheduleOptions = {
-      platform: process.platform,
       uid: 501,
-      launchAgentsDirectory: tempDir(),
-      systemdUserDirectory: tempDir(),
-      windowsUserId: 'me',
+      launchAgentsDirectory: directory,
+      systemdUserDirectory: directory,
+      windowsUserId: 'user',
       // The scheduler loads every job and answers every query.
       runCommand: async () => undefined,
     };
-    await installNativeSchedule(config, scheduler);
-    mkdirSync(join(archonHome, 'schedules'), { recursive: true });
-    const record = (recorded: WakeLastPass) =>
-      writeWakeLastPass(wakeLastPassPath(config), recorded);
-    await record(wakeRecord(100, '2026-12-09T09:59:00.000Z', 'old'));
-    return { read: () => readWakeJob(config, scheduler), record, archonHome };
+    const saved = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    const restore = () => {
+      if (saved === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = saved;
+    };
+    const target = workflowWakeScheduleTarget();
+    const key = () => installedScheduleKey(target, scheduler);
+    return { home, scheduler, target, key, restore };
+  }
+  type Scratch = Awaited<ReturnType<typeof scratchInstall>>;
+
+  /** A watch of `revision` started with `launchKey` in its environment ('' for none) passes. */
+  async function watch(scratch: Scratch, launchKey: string, revision: string): Promise<void> {
+    process.env[SCHEDULE_KEY_ENV] = launchKey;
+    const job = await followedWakeJob(true, revision, scratch.scheduler);
+    await lastPassRecorder(job)('wake', true, []);
   }
 
-  /**
-   * A record as the job's watch writes it, naming the engine it loaded (none from an older
-   * archon); `parts` names the loops that ran, a wake pass by default.
-   */
-  const wakeRecord = (
-    pid: number,
-    at: string,
-    engine: string | undefined,
-    ok = true,
-    parts: WakeLastPass['parts'] = { wake: { at, ok, errors: ok ? [] : ['wake failed'] } }
-  ): WakeLastPass => ({ at, pid, ok, parts, ...(engine && { engine }) });
-
-  type ScratchJob = Awaited<ReturnType<typeof scratchWakeJob>>;
-
-  /** Update, with `next` run on each poll once the hold is set: what the watches write. */
-  async function updateWith(next: (at: string, job: ScratchJob) => Promise<void>) {
-    const job = await scratchWakeJob();
-    const { install, deps } = fakeInstall();
-    deps.wakeJob = job.read;
+  /** Update, with `onPoll` run on each poll once the hold is set: what the watches do. */
+  async function updateWith(scratch: Scratch, onPoll: () => Promise<void>) {
+    const fake = fakeInstall();
+    const { install, deps } = fake;
+    deps.wakeJob = () => readWakeJob(workflowWakeScheduleConfig(), scratch.scheduler);
+    deps.installation = () => installationOf(cliProgramArguments());
+    // The new code's `wake schedule install`, on the scratch scheduler.
+    const exec = deps.exec;
+    deps.exec = async (argv, cwd, env) => {
+      const [, , ...args] = argv;
+      if (args.slice(0, 4).join(' ') !== 'workflow wake schedule install')
+        return exec(argv, cwd, env);
+      await installWakeJob(workflowWakeScheduleConfig(Number(args[5])), scratch.scheduler);
+      return { code: 0, stdout: '', stderr: '' };
+    };
     const sleep = deps.sleep;
     deps.sleep = async ms => {
       await sleep(ms);
-      if (install.hold) await next(deps.now().toISOString(), job);
+      if (install.hold) await onPoll();
     };
-    return { report: await update(deps), install };
+    return { ...fake, report: await update(deps) };
   }
 
-  /** The job's watch records `recorded` on each poll. */
-  const records = (recorded: (at: string) => WakeLastPass) => (at: string, job: ScratchJob) =>
-    job.record(recorded(at));
+  /** Runs `body` on a scratch install; the job is installed from `config` first. */
+  async function on<T>(
+    config: (scratch: Scratch) => NativeScheduleConfig,
+    body: (scratch: Scratch) => Promise<T>
+  ): Promise<T> {
+    const scratch = await scratchInstall();
+    try {
+      await installNativeSchedule(config(scratch), scratch.scheduler);
+      return await body(scratch);
+    } finally {
+      scratch.restore();
+      process.env[SCHEDULE_KEY_ENV] = '';
+    }
+  }
+  const current = () => workflowWakeScheduleConfig();
 
-  it('passes on a successful wake pass of the job watch on the new engine', async () => {
-    const { report, install } = await updateWith(records(at => wakeRecord(200, at, 'new')));
-    expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
-    expect(install.hold).toBeNull();
-  });
+  it("lifts on a pass of the installed definition's own watch on the new code", () =>
+    on(current, async scratch => {
+      const { report, install } = await updateWith(scratch, async () =>
+        watch(scratch, (await scratch.key()) ?? '', 'new')
+      );
+      expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
+      expect(install.hold).toBeNull();
+    }));
 
-  it.each([
-    ['a failed wake pass on the new engine', records(at => wakeRecord(200, at, 'new', false))],
-    ['a pass of the watch still on the old engine', records(at => wakeRecord(100, at, 'old'))],
-    [
-      'a pass an older archon recorded, naming no engine',
-      records(at => wakeRecord(300, at, undefined)),
-    ],
-    [
-      'a record on the new engine before its first wake pass (retention only)',
-      records(at =>
-        wakeRecord(200, at, 'new', true, {
-          retention: { at, ok: true, errors: [], runs: 0, bytes: 0, kept: [], unlocated: [] },
-        })
-      ),
-    ],
-    [
-      // The job is installed and its definition matches; the scheduler started no new watch.
-      'passes of a watch started by hand on the new code',
-      async (_at: string, job: ScratchJob) => {
-        await lastPassRecorder(followedWakeJob(false, 'new'))('wake', true, []);
-        await recordWakePass('watch', true, [], wakerPassPath('watch', job.archonHome));
+  it('keeps the hold on a watch started by hand, or from a copy of the job command, without its launch key', () =>
+    on(current, async scratch => {
+      const { report, install } = await updateWith(scratch, () => watch(scratch, '', 'new'));
+      expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
+      expect(install.hold?.setBy).toBe('updater');
+    }));
+
+  it('does not count a pass of a definition since replaced', () =>
+    on(current, async scratch => {
+      const earlier = (await scratch.key()) ?? '';
+      let polls = 0;
+      const { report, install } = await updateWith(scratch, async () => {
+        await watch(scratch, earlier, 'new');
+        // The definition changes after its watch passed once; that watch keeps going.
+        if (++polls === 1)
+          await replaceNativeSchedule(
+            scratch.target,
+            workflowWakeScheduleConfig(process.platform === 'win32' ? 120 : 7),
+            scratch.scheduler
+          );
+      });
+      expect(await scratch.key()).not.toBe(earlier);
+      expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
+      expect(install.hold?.setBy).toBe('updater');
+    }));
+
+  it("refuses a job whose definition runs another checkout's cli.ts at the same commit", () =>
+    on(
+      scratch => {
+        const cli = join(scratch.home, 'other', 'packages', 'cli', 'src', 'cli.ts');
+        mkdirSync(dirname(cli), { recursive: true });
+        writeFileSync(cli, '');
+        const [bun, , ...args] = current().programArguments;
+        return { ...current(), programArguments: [bun, cli, ...args] };
       },
-    ],
-  ])('keeps the hold on %s', async (_, next) => {
-    const { report, install } = await updateWith(next);
-    expect(stepOf(report, 'wake-restart')?.status).toBe('failed');
-    expect(report.hold.liftedByThisUpdate).toBe(false);
-    expect(install.hold?.setBy).toBe('updater');
-  });
+      async scratch => {
+        const { report, calls } = await updateWith(scratch, async () => undefined);
+        expect(report.steps).toEqual([
+          expect.objectContaining({
+            name: 'preflight',
+            status: 'failed',
+            summary: expect.stringContaining('not the archon this update replaces'),
+          }),
+        ]);
+        expect(calls).not.toContain('openForWrites');
+      }
+    ));
+
+  it('upgrades a definition an earlier version installed, then lifts on its own watch', () =>
+    on(
+      () => ({ ...current(), keyed: false }),
+      async scratch => {
+        expect(await scratch.key()).toBeUndefined();
+        const { report, install } = await updateWith(scratch, async () =>
+          watch(scratch, (await scratch.key()) ?? '', 'new')
+        );
+        expect(stepOf(report, 'wake-definition')?.status).toBe('done');
+        expect(await scratch.key()).toBeString();
+        expect(stepOf(report, 'wake-restart')).toMatchObject({ status: 'done' });
+        expect(install.hold).toBeNull();
+      }
+    ));
+
+  it('install upgrades a definition an earlier version installed for this archon, keeping its command and PATH, and refuses one of another', () =>
+    on(
+      () => ({ ...current(), keyed: false, path: '/legacy/bin' }),
+      async scratch => {
+        const upgraded = await installWakeJob(current(), scratch.scheduler);
+        expect(upgraded.result).toMatchObject({ upgraded: true });
+        const job = await readWakeJob(current(), scratch.scheduler);
+        expect(job).toMatchObject({ installed: true, key: expect.any(String) });
+        const [recorded] = await listNativeSchedules(scratch.home, scratch.scheduler);
+        expect(recorded).toMatchObject({
+          path: '/legacy/bin',
+          programArguments: current().programArguments,
+        });
+        // The upgraded definition is what install writes from the job's own PATH, so installing
+        // it again changes nothing; another installation's definition is refused.
+        const again = await installWakeJob(
+          { ...current(), path: '/legacy/bin' },
+          scratch.scheduler
+        );
+        expect(again.result).not.toHaveProperty('upgraded');
+        await removeNativeSchedule(scratch.target, scratch.scheduler);
+        const [bun, , ...args] = current().programArguments;
+        await installNativeSchedule(
+          { ...current(), keyed: false, programArguments: [bun, '/elsewhere/cli.ts', ...args] },
+          scratch.scheduler
+        );
+        await expect(installWakeJob(current(), scratch.scheduler)).rejects.toThrow(
+          'Refusing to replace an existing native schedule'
+        );
+      }
+    ));
 });
 
 describe('archon update on another install kind', () => {

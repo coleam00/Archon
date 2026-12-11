@@ -268,7 +268,7 @@ export async function workflowContinuationCommand(
     return await wake(host, args, values, json, await observation?.());
   } catch (error) {
     onFailure?.(errorMessage(error));
-    if (action === 'wake' && values.watch === true && values.scheduled === true)
+    if (action === 'wake' && values.watch === true)
       await recordWakeStartFailure(errorMessage(error));
     if (json)
       await writeJsonLine({ ok: false, action, signaled: false, error: errorMessage(error) });
@@ -730,16 +730,12 @@ async function wake(
   json: boolean,
   observation?: WakeObservation
 ): Promise<number> {
-  validateFlags(values, ['watch', 'sources', 'scheduled']);
-  if (args.length || (values.scheduled === true && values.watch !== true))
-    throw new Error(
-      'Usage: archon workflow wake [--watch [--scheduled]] [--sources <file>] [--json]'
-    );
+  validateFlags(values, ['watch', 'sources']);
+  if (args.length)
+    throw new Error('Usage: archon workflow wake [--watch] [--sources <file>] [--json]');
   await announceObserving(observation, values.watch === true, json);
   const loaded = await loadedEngine(values.watch === true, json);
-  // `--scheduled` is the installed job's own flag: only a watch its scheduler started
-  // writes the job's record, so a watch started by hand never stands in for the job.
-  const job = followedWakeJob(values.scheduled === true, loaded);
+  const job = await followedWakeJob(values.watch === true, loaded);
   const record = lastPassRecorder(job);
   const { control, stop } = wakeControl(loaded, job, json);
   process.on('SIGINT', stop);

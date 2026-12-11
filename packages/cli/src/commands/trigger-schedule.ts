@@ -100,6 +100,7 @@ function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConf
     path: process.env.PATH ?? '',
     schedule: config.schedule,
     output: 'log',
+    keyed: false,
     removeCommand: `archon trigger schedule remove --config ${shellQuote(configPath)}`,
     installCommand: `archon trigger schedule install --config ${shellQuote(configPath)}`,
   };

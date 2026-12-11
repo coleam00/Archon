@@ -22,12 +22,14 @@ import {
   inspectNativeSchedule,
   installNativeSchedule,
   installedScheduleInterval,
+  installedScheduleKey,
   replaceNativeSchedule,
   scheduleLabel,
   listNativeSchedules,
   NativeScheduleUnsupportedError,
   removeNativeSchedule,
   scheduledJob,
+  SCHEDULE_KEY_ENV,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
 } from './native-schedule';
@@ -55,6 +57,7 @@ function config(overrides: Partial<NativeScheduleConfig> = {}): NativeScheduleCo
     path: '/Users/example/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin',
     schedule: { intervalSeconds: 37, runAtLoad: false },
     output: 'log',
+    keyed: false,
     removeCommand: 'archon trigger schedule remove --config /tmp/a&b.json',
     installCommand: 'archon trigger schedule install --config /tmp/a&b.json',
     ...overrides,
@@ -387,7 +390,6 @@ describe('an installed job across an upgrade', () => {
         'workflow',
         'wake',
         '--watch',
-        '--scheduled',
         '--json',
       ]);
     }
@@ -796,6 +798,77 @@ describe('reading installed jobs back', () => {
     expect(await installedScheduleInterval({ id: 'source-refresh', archonHome }, win32)).toBe(300);
   });
 
+  /** Installs a keyed job and reads back its key and PATH; another definition gets another key. */
+  async function keyedRoundTrip(
+    archonHome: string,
+    scheduler: Parameters<typeof installNativeSchedule>[1],
+    keyed: (intervalSeconds: number) => Parameters<typeof installNativeSchedule>[0]
+  ): Promise<void> {
+    const target = { id: 'source-refresh', archonHome };
+    const { key } = scheduledJob(keyed(300), scheduler?.platform);
+    expect(key).toStartWith(`${LABEL}:`);
+    await installNativeSchedule(keyed(300), scheduler);
+    // Identical definitions render identical files: installing again changes nothing.
+    await installNativeSchedule(keyed(300), scheduler);
+    expect(await installedScheduleKey(target, scheduler)).toBe(key);
+    expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
+      expect.objectContaining({ key, path: keyed(300).path }),
+    ]);
+    await replaceNativeSchedule(target, keyed(600), scheduler);
+    const replaced = await installedScheduleKey(target, scheduler);
+    expect(replaced).toBe(scheduledJob(keyed(600), scheduler?.platform).key);
+    expect(replaced).not.toBe(key);
+  }
+
+  itOnPosixHost.each([
+    [
+      'launchd',
+      (directory: string) => ({
+        platform: 'darwin' as const,
+        uid: 501,
+        launchAgentsDirectory: directory,
+      }),
+    ],
+    [
+      'systemd',
+      (directory: string) => ({ platform: 'linux' as const, systemdUserDirectory: directory }),
+    ],
+  ] as const)(
+    "%s renders a keyed job's launch key into its environment and reads it back with its PATH",
+    async (_, options) => {
+      const root = await scratchDirectory();
+      const archonHome = join(root, 'home');
+      const scheduler = { ...options(join(root, 'jobs')), runCommand: recorder().runCommand };
+      await keyedRoundTrip(archonHome, scheduler, intervalSeconds =>
+        config({ archonHome, keyed: true, schedule: { intervalSeconds, runAtLoad: false } })
+      );
+      // An unkeyed job carries none.
+      expect(scheduledJob(config()).key).toBeUndefined();
+      expect(renderMacosLaunchAgent(scheduledJob(config()))).not.toContain(SCHEDULE_KEY_ENV);
+      expect(renderSystemdUnits(scheduledJob(config())).service).not.toContain(SCHEDULE_KEY_ENV);
+    }
+  );
+
+  it("Task Scheduler renders a keyed job's launch key into its wrapper and reads it back", async () => {
+    const archonHome = await scratchDirectory();
+    const win32 = {
+      platform: 'win32' as const,
+      windowsUserId: 'me',
+      runCommand: recorder().runCommand,
+    };
+    await keyedRoundTrip(archonHome, win32, intervalSeconds =>
+      config({
+        archonHome,
+        keyed: true,
+        programArguments: ['C:\\archon\\archon.exe', 'workflow', 'wake', '--watch'],
+        workingDirectory: 'C:\\Users\\me',
+        path: 'C:\\Windows\\System32',
+        schedule: { intervalSeconds, runAtLoad: false },
+      })
+    );
+    expect(renderTaskWrapper(scheduledJob(config(), 'win32'))).not.toContain(SCHEDULE_KEY_ENV);
+  });
+
   itOnPosixHost(
     'replace puts the old job back when the scheduler fails after removing it',
     async () => {
@@ -876,11 +949,10 @@ describe('workflow wake native schedule', () => {
         if (home === undefined) delete process.env.ARCHON_HOME;
         else process.env.ARCHON_HOME = home;
       }
-      expect(generated.programArguments.slice(-5)).toEqual([
+      expect(generated.programArguments.slice(-4)).toEqual([
         'workflow',
         'wake',
         '--watch',
-        '--scheduled',
         '--json',
       ]);
       // The executable by the link that outlives an upgrade, when there is one.
@@ -943,7 +1015,7 @@ describe('workflow wake native schedule', () => {
     expect(definition).toContain('<Interval>PT1M</Interval>');
     expect(definition).toContain('<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>');
     expect(await readFile(join(schedules, `${label}.cmd`), 'utf8')).toContain(
-      '"workflow" "wake" "--watch" "--scheduled" "--json") >nul 2>&1'
+      '"workflow" "wake" "--watch" "--json") >nul 2>&1'
     );
     expect(await inspectNativeSchedule(job, win32)).toMatchObject({ path, registered: true });
 

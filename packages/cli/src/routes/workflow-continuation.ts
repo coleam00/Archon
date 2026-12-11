@@ -19,9 +19,7 @@ export async function runWorkflowContinuation(
   if (wakeSchedule) return await workflowWakeScheduleCommand(positionals.slice(2), values);
   // Registered here, not in the command, because it lasts until the process exits.
   const fatal =
-    subcommand === 'wake' && values.watch === true && values.scheduled === true
-      ? await watchExitRecord()
-      : undefined;
+    subcommand === 'wake' && values.watch === true ? await watchExitRecord() : undefined;
   try {
     const { createCliWorkflowHost } = await import('../utils/workflow-host');
     const host = await createCliWorkflowHost({ forgeTrustedEnv });
@@ -52,5 +50,8 @@ async function watchExitRecord() {
     import('../commands/workflow-continuations'),
     import('../utils/engine-fingerprint'),
   ]);
-  return recordFatalWakeExit(followedWakeJob(true, engineFingerprint()), WAKE_ENGINE_CHANGED_EXIT);
+  return recordFatalWakeExit(
+    await followedWakeJob(true, engineFingerprint()),
+    WAKE_ENGINE_CHANGED_EXIT
+  );
 }
